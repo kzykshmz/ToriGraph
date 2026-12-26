@@ -1088,9 +1088,12 @@ QString detectDelimiterFromSampleLines(const QStringList &sampleLines, const QSt
     return isCsvExt ? QStringLiteral(",") : QStringLiteral("\t");
 }
 
-void parseDelimitedRecordsFast(const QString &text, int startPos, const QString &sep,
+bool parseDelimitedRecordsFast(const QString &text, int startPos, const QString &sep,
                                bool whitespaceDelim, bool trimSpaces, bool simplifySpaces,
-                               QVector<QVector<LabCsvCell>> &outRecords, int &outMaxCols)
+                               QVector<QVector<LabCsvCell>> &outRecords, int &outMaxCols,
+                               int existingCols = 0, int existingRows = 0, int maxTotalCols = 0,
+                               qint64 maxTotalCells = 0, int minBlockCols = 0,
+                               bool skipStarLines = false)
 {
     outRecords.clear();
     outMaxCols = 0;
@@ -1108,37 +1111,74 @@ void parseDelimitedRecordsFast(const QString &text, int startPos, const QString 
             }
             QVector<LabCsvCell> row;
             int p = pos;
-            while (p < lineEnd) {
-                while (p < lineEnd && (buf[p] == QLatin1Char(' ') || buf[p] == QLatin1Char('\t')))
-                    ++p;
-                if (p >= lineEnd)
-                    break;
-                LabCsvCell cell;
-                if (buf[p] == QLatin1Char('"')) {
-                    cell.quoted = true;
-                    ++p;
-                    while (p < lineEnd) {
-                        if (buf[p] == QLatin1Char('"')) {
-                            if (p + 1 < lineEnd && buf[p + 1] == QLatin1Char('"')) {
-                                cell.value.append(QLatin1Char('"'));
-                                p += 2;
-                            } else {
-                                ++p;
-                                break;
-                            }
-                        } else {
-                            cell.value.append(buf[p++]);
-                        }
-                    }
-                } else {
-                    const int tokStart = p;
-                    while (p < lineEnd && buf[p] != QLatin1Char(' ') && buf[p] != QLatin1Char('\t'))
+            while (p < lineEnd && (buf[p] == QLatin1Char(' ') || buf[p] == QLatin1Char('\t')))
+                ++p;
+            const bool unquotedStarLine =
+                    (skipStarLines && p < lineEnd && buf[p] == QLatin1Char('*'));
+            if (!unquotedStarLine) {
+                while (p < lineEnd) {
+                    while (p < lineEnd
+                           && (buf[p] == QLatin1Char(' ') || buf[p] == QLatin1Char('\t')))
                         ++p;
-                    cell.value = QString(buf + tokStart, p - tokStart);
+                    if (p >= lineEnd)
+                        break;
+                    const bool checkStarFirst = (skipStarLines && row.isEmpty());
+                    if (!checkStarFirst && maxTotalCols > 0
+                        && static_cast<qint64>(existingCols) + row.size() + 1 > maxTotalCols) {
+                        outRecords.clear();
+                        outMaxCols = 0;
+                        return false;
+                    }
+                    LabCsvCell cell;
+                    if (buf[p] == QLatin1Char('"')) {
+                        cell.quoted = true;
+                        ++p;
+                        while (p < lineEnd) {
+                            if (buf[p] == QLatin1Char('"')) {
+                                if (p + 1 < lineEnd && buf[p + 1] == QLatin1Char('"')) {
+                                    cell.value.append(QLatin1Char('"'));
+                                    p += 2;
+                                } else {
+                                    ++p;
+                                    break;
+                                }
+                            } else {
+                                cell.value.append(buf[p++]);
+                            }
+                        }
+                    } else {
+                        const int tokStart = p;
+                        while (p < lineEnd && buf[p] != QLatin1Char(' ')
+                               && buf[p] != QLatin1Char('\t'))
+                            ++p;
+                        cell.value = QString(buf + tokStart, p - tokStart);
+                    }
+                    if (checkStarFirst && cell.value.trimmed().startsWith(QLatin1Char('*'))) {
+                        break;
+                    }
+                    if (checkStarFirst && maxTotalCols > 0
+                        && static_cast<qint64>(existingCols) + row.size() + 1 > maxTotalCols) {
+                        outRecords.clear();
+                        outMaxCols = 0;
+                        return false;
+                    }
+                    row.append(std::move(cell));
                 }
-                row.append(std::move(cell));
             }
-            if (!row.isEmpty()) {
+            if (!row.isEmpty()
+                && !(skipStarLines && row[0].value.trimmed().startsWith(QLatin1Char('*')))) {
+                const int nextCols = std::max({ outMaxCols, row.size(), minBlockCols });
+                const int nextRows = std::max(existingRows, outRecords.size() + 1);
+                if ((maxTotalCols > 0
+                     && static_cast<qint64>(existingCols) + nextCols > maxTotalCols)
+                    || (maxTotalCells > 0
+                        && (static_cast<qint64>(existingCols) + nextCols)
+                                        * static_cast<qint64>(nextRows)
+                                > maxTotalCells)) {
+                    outRecords.clear();
+                    outMaxCols = 0;
+                    return false;
+                }
                 outMaxCols = std::max(outMaxCols, row.size());
                 outRecords.append(std::move(row));
             }
@@ -1151,7 +1191,7 @@ void parseDelimitedRecordsFast(const QString &text, int startPos, const QString 
                 ++pos;
             }
         }
-        return;
+        return true;
     }
 
     const QString effSep = sep.isEmpty() ? QStringLiteral(",") : sep;
@@ -1239,6 +1279,7 @@ void parseDelimitedRecordsFast(const QString &text, int startPos, const QString 
         outMaxCols = std::max(outMaxCols, row.size());
         outRecords.append(std::move(row));
     }
+    return true;
 }
 
 future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &effTableName,
@@ -2302,21 +2343,15 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
             const QString body = decoded.mid(bodyStart, std::max(0, intEnd - bodyStart));
             QVector<QVector<LabCsvCell>> rasRows;
             int rasCols = 0;
-            parseDelimitedRecordsFast(body, 0, QStringLiteral(" "), true, true, true, rasRows,
-                                      rasCols);
-            // Drop '*' metadata lines that may sit inside a block (in one pass: removing them
-            // one by one moved all the later rows each time).
-            {
-                int kept = 0;
-                for (int r = 0; r < rasRows.size(); ++r) {
-                    if (!rasRows[r].isEmpty()
-                        && rasRows[r][0].value.trimmed().startsWith(QLatin1Char('*')))
-                        continue;
-                    if (kept != r)
-                        rasRows[kept] = std::move(rasRows[r]);
-                    ++kept;
-                }
-                rasRows.resize(kept);
+            if (!parseDelimitedRecordsFast(body, 0, QStringLiteral(" "), true, true, true, rasRows,
+                                           rasCols, cols.size(), totalRows, g_maxImportColumns,
+                                           g_maxImportCells, 2, true)) {
+                qDeleteAll(cols);
+                g_lastImportReport.refusal =
+                        QObject::tr("Import exceeds maximum allowed size (%1 columns / %2 cells).")
+                                .arg(g_maxImportColumns)
+                                .arg(g_maxImportCells);
+                return nullptr;
             }
             const int nRows = rasRows.size();
             if (nRows == 0 && blockIdx > 0)
@@ -2335,8 +2370,9 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                     return nullptr;
                 }
             }
-            if (cols.size() + rasCols > g_maxImportColumns
-                || qint64(cols.size() + rasCols) * qint64(std::max(totalRows, nRows))
+            if (static_cast<qint64>(cols.size()) + rasCols > g_maxImportColumns
+                || (static_cast<qint64>(cols.size()) + rasCols)
+                                * qint64(std::max(totalRows, nRows))
                         > g_maxImportCells) {
                 qDeleteAll(cols);
                 g_lastImportReport.refusal =
@@ -2366,7 +2402,12 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                             if (fOk && std::isfinite(fv) && fv > 0.0)
                                 scaled = v * fv;
                         }
-                        (*vec)[r] = scaled;
+                        if (std::isfinite(scaled)) {
+                            (*vec)[r] = scaled;
+                        } else {
+                            inv.add(r);
+                            ++missingCells;
+                        }
                     } else {
                         inv.add(r);
                         ++missingCells;

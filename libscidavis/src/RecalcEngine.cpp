@@ -25,6 +25,7 @@
 #include "Plot.h"
 #include "PlotCurve.h"
 #include "PolynomialFit.h"
+#include "SafeModalDialog.h"
 #include "SmoothFilter.h"
 #include "Table.h"
 #include "Workbook.h"
@@ -2954,9 +2955,11 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         if (g && smOk && smIdx >= 0 && smIdx < textKeys.size())
             link.summaryMarkerId = textKeys.at(smIdx);
         const QString savedSrcTblName = a.value(QLatin1String("srcTable")).toString();
+        const QString savedResTblName = a.value(QLatin1String("resultTable")).toString();
+        const QString savedPlotTblName = a.value(QLatin1String("plotTable")).toString();
         const QString srcTblName = mappedTableName(savedSrcTblName);
-        const QString resTblName = mappedTableName(a.value(QLatin1String("resultTable")).toString());
-        const QString plotTblName = mappedTableName(a.value(QLatin1String("plotTable")).toString());
+        const QString resTblName = mappedTableName(savedResTblName);
+        const QString plotTblName = mappedTableName(savedPlotTblName);
 
         while (!r.atEnd()) {
             r.readNext();
@@ -2980,6 +2983,7 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
             continue;
 
         Table *src = findExactTable(srcTblName);
+        const bool srcFromExactLookup = (src != nullptr);
         if (!src && g) {
             if (auto *dc = dynamic_cast<DataCurve *>(g->curve(link.srcCurveTitle)))
                 src = dc->table();
@@ -2992,23 +2996,72 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         if (!g && !res)
             continue; // graphless link requires its result table
 
-        if (!savedSrcTblName.isEmpty() && src->name() != savedSrcTblName) {
-            const QString oldPrefix = savedSrcTblName + QLatin1Char('_');
-            const QString newPrefix = src->name() + QLatin1Char('_');
-            auto remapPrefix = [&](QString &title) {
-                if (title.startsWith(oldPrefix))
-                    title = newPrefix + title.mid(oldPrefix.size());
-            };
-            remapPrefix(link.srcCurveTitle);
-            remapPrefix(link.outCurveTitle);
-            remapPrefix(link.desiredOutTitle);
-            for (QString &extra : link.extraCurveTitles)
-                remapPrefix(extra);
-        }
-
         Table *plotTbl = findExactTable(plotTblName);
         if (plotTbl == src)
             plotTbl = nullptr;
+
+        auto remapPrefixPair = [](QString &title, const QString &oldTbl, const QString &newTbl) {
+            if (oldTbl.isEmpty() || newTbl.isEmpty() || oldTbl == newTbl)
+                return;
+            const QString oldPrefix = oldTbl + QLatin1Char('_');
+            if (title.startsWith(oldPrefix))
+                title = newTbl + QLatin1Char('_') + title.mid(oldPrefix.size());
+        };
+
+        const QString origSrcCurveTitle = link.srcCurveTitle;
+        if (srcFromExactLookup && !savedSrcTblName.isEmpty() && src->name() != savedSrcTblName)
+            remapPrefixPair(link.srcCurveTitle, savedSrcTblName, src->name());
+
+        struct TblRenameEntry
+        {
+            QString oldName;
+            QString newName;
+        };
+        QVector<TblRenameEntry> outCandidates;
+        if (!savedResTblName.isEmpty())
+            outCandidates.append({ savedResTblName, res ? res->name() : savedResTblName });
+        if (!savedPlotTblName.isEmpty())
+            outCandidates.append({ savedPlotTblName, plotTbl ? plotTbl->name() : savedPlotTblName });
+        std::sort(outCandidates.begin(), outCandidates.end(),
+                  [](const TblRenameEntry &lhs, const TblRenameEntry &rhs) {
+                      return lhs.oldName.size() > rhs.oldName.size();
+                  });
+
+        auto remapBestOutPrefix = [&](QString &title) {
+            for (const TblRenameEntry &c : outCandidates) {
+                if (title.startsWith(c.oldName + QLatin1Char('_'))) {
+                    if (!c.newName.isEmpty() && c.newName != c.oldName)
+                        remapPrefixPair(title, c.oldName, c.newName);
+                    return;
+                }
+            }
+        };
+
+        remapBestOutPrefix(link.outCurveTitle);
+        remapBestOutPrefix(link.desiredOutTitle);
+        static const QStringList kBandSuffixes = { QStringLiteral("_PredUpper"),
+                                                   QStringLiteral("_PredLower"),
+                                                   QStringLiteral("_ConfUpper"),
+                                                   QStringLiteral("_ConfLower") };
+        for (QString &extra : link.extraCurveTitles) {
+            bool isSrcBand = false;
+            if (!origSrcCurveTitle.isEmpty()) {
+                for (const QString &sfx : kBandSuffixes) {
+                    if (extra == origSrcCurveTitle + sfx) {
+                        isSrcBand = true;
+                        break;
+                    }
+                }
+            }
+            if (isSrcBand) {
+                if (srcFromExactLookup && !savedSrcTblName.isEmpty()
+                    && src->name() != savedSrcTblName) {
+                    remapPrefixPair(extra, savedSrcTblName, src->name());
+                }
+            } else {
+                remapBestOutPrefix(extra);
+            }
+        }
 
         link.app = effApp;
         link.graph = g;
@@ -3565,47 +3618,54 @@ void DialogThemeManager::deleteTheme(const QString &toolId, const QString &theme
 
 void DialogThemeManager::showManageThemesDialog(QWidget *parent, const QString &toolId)
 {
-    QDialog dlg(parent);
-    dlg.setWindowTitle(QObject::tr("Manage Analysis Dialog Themes"));
-    dlg.setMinimumSize(500, 380);
-    QVBoxLayout *mainLay = new QVBoxLayout(&dlg);
+    const QString toolIdCopy = toolId;
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(parent)) };
+    if (!dlgGuard.ptr)
+        return;
+    QDialog *dlg = dlgGuard.ptr;
+    dlg->setWindowTitle(QObject::tr("Manage Analysis Dialog Themes"));
+    dlg->setMinimumSize(500, 380);
+    QVBoxLayout *mainLay = new QVBoxLayout(dlg);
 
     QHBoxLayout *topLay = new QHBoxLayout();
-    topLay->addWidget(new QLabel(QObject::tr("Filter by Tool:"), &dlg));
-    QComboBox *toolCombo = new QComboBox(&dlg);
+    topLay->addWidget(new QLabel(QObject::tr("Filter by Tool:"), dlg));
+    QPointer<QComboBox> toolCombo(new QComboBox(dlg));
     toolCombo->addItem(QObject::tr("(All Tools)"), QString());
 
-    auto populateToolCombo = [&]() {
+    auto populateToolCombo = [toolCombo, toolIdCopy]() {
+        if (!toolCombo)
+            return;
         QString curData = toolCombo->currentData().toString();
-        toolCombo->blockSignals(true);
+        QSignalBlocker blocker(toolCombo.data());
         toolCombo->clear();
         toolCombo->addItem(QObject::tr("(All Tools)"), QString());
         const auto &cache = themeMemoryCache();
         QStringList tids = cache.keys();
-        if (!toolId.isEmpty() && !tids.contains(toolId))
-            tids.append(toolId);
+        if (!toolIdCopy.isEmpty() && !tids.contains(toolIdCopy))
+            tids.append(toolIdCopy);
         tids.sort();
         for (const QString &t : tids) {
             toolCombo->addItem(t, t);
-            if ((!curData.isEmpty() && t == curData) || (curData.isEmpty() && t == toolId))
+            if ((!curData.isEmpty() && t == curData) || (curData.isEmpty() && t == toolIdCopy))
                 toolCombo->setCurrentIndex(toolCombo->count() - 1);
         }
-        toolCombo->blockSignals(false);
     };
     populateToolCombo();
-    topLay->addWidget(toolCombo, 1);
+    topLay->addWidget(toolCombo.data(), 1);
     mainLay->addLayout(topLay);
 
-    QListWidget *themeList = new QListWidget(&dlg);
-    mainLay->addWidget(themeList, 1);
+    QPointer<QListWidget> themeList(new QListWidget(dlg));
+    mainLay->addWidget(themeList.data(), 1);
 
-    QPlainTextEdit *previewBox = new QPlainTextEdit(&dlg);
+    QPointer<QPlainTextEdit> previewBox(new QPlainTextEdit(dlg));
     previewBox->setReadOnly(true);
     previewBox->setMaximumHeight(110);
     previewBox->setPlaceholderText(QObject::tr("Select a saved theme to inspect its parameters..."));
-    mainLay->addWidget(previewBox);
+    mainLay->addWidget(previewBox.data());
 
-    auto refreshThemeList = [&]() {
+    auto refreshThemeList = [themeList, previewBox, toolCombo]() {
+        if (!themeList || !previewBox || !toolCombo)
+            return;
         themeList->clear();
         previewBox->clear();
         QString filterTid = toolCombo->currentData().toString();
@@ -3615,7 +3675,7 @@ void DialogThemeManager::showManageThemesDialog(QWidget *parent, const QString &
                 continue;
             for (auto kt = it.value().cbegin(); kt != it.value().cend(); ++kt) {
                 auto *item = new QListWidgetItem(
-                        QStringLiteral("[%1] %2").arg(it.key(), kt.key()), themeList);
+                        QStringLiteral("[%1] %2").arg(it.key(), kt.key()), themeList.data());
                 item->setData(Qt::UserRole, it.key());
                 item->setData(Qt::UserRole + 1, kt.key());
             }
@@ -3623,11 +3683,13 @@ void DialogThemeManager::showManageThemesDialog(QWidget *parent, const QString &
     };
     refreshThemeList();
 
-    QObject::connect(toolCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-                     [&](int) { refreshThemeList(); });
+    QObject::connect(toolCombo.data(), QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
+                     [refreshThemeList](int) { refreshThemeList(); });
 
-    QObject::connect(themeList, &QListWidget::currentItemChanged,
-                     [&](QListWidgetItem *cur, QListWidgetItem *) {
+    QObject::connect(themeList.data(), &QListWidget::currentItemChanged, dlg,
+                     [previewBox](QListWidgetItem *cur, QListWidgetItem *) {
+                         if (!previewBox)
+                             return;
                          previewBox->clear();
                          if (!cur)
                              return;
@@ -3641,46 +3703,54 @@ void DialogThemeManager::showManageThemesDialog(QWidget *parent, const QString &
                      });
 
     QHBoxLayout *actLay = new QHBoxLayout();
-    QPushButton *dupBtn = new QPushButton(QObject::tr("Duplicate / Rename..."), &dlg);
-    QPushButton *delBtn = new QPushButton(QObject::tr("Delete Selected"), &dlg);
+    QPushButton *dupBtn = new QPushButton(QObject::tr("Duplicate / Rename..."), dlg);
+    QPushButton *delBtn = new QPushButton(QObject::tr("Delete Selected"), dlg);
     actLay->addWidget(dupBtn);
     actLay->addWidget(delBtn);
     actLay->addStretch();
     mainLay->addLayout(actLay);
 
-    QObject::connect(dupBtn, &QPushButton::clicked, [&]() {
-        QListWidgetItem *cur = themeList->currentItem();
-        if (!cur)
-            return;
-        QString tid = cur->data(Qt::UserRole).toString();
-        QString oldName = cur->data(Qt::UserRole + 1).toString();
-        bool ok = false;
-        QString newName = QInputDialog::getText(&dlg, QObject::tr("Duplicate Theme"),
-                                                QObject::tr("New theme name:"), QLineEdit::Normal,
-                                                oldName + QStringLiteral("_Copy"), &ok);
-        if (ok && !newName.trimmed().isEmpty()) {
-            saveTheme(tid, newName.trimmed(), loadTheme(tid, oldName));
-            populateToolCombo();
-            refreshThemeList();
-        }
-    });
+    QPointer<QDialog> dlgPtr(dlg);
+    QObject::connect(dupBtn, &QPushButton::clicked, dlg,
+                     [dlgPtr, themeList, populateToolCombo, refreshThemeList]() {
+                         if (!dlgPtr || !themeList)
+                             return;
+                         QListWidgetItem *cur = themeList->currentItem();
+                         if (!cur)
+                             return;
+                         const QString tid = cur->data(Qt::UserRole).toString();
+                         const QString oldName = cur->data(Qt::UserRole + 1).toString();
+                         bool ok = false;
+                         const QString newName = SafeModal::getText(
+                                 dlgPtr.data(), QObject::tr("Duplicate Theme"),
+                                 QObject::tr("New theme name:"), QLineEdit::Normal,
+                                 oldName + QStringLiteral("_Copy"), &ok);
+                         if (!dlgPtr || !ok || newName.trimmed().isEmpty())
+                             return;
+                         saveTheme(tid, newName.trimmed(), loadTheme(tid, oldName));
+                         populateToolCombo();
+                         refreshThemeList();
+                     });
 
-    QObject::connect(delBtn, &QPushButton::clicked, [&]() {
-        QListWidgetItem *cur = themeList->currentItem();
-        if (!cur)
-            return;
-        QString tid = cur->data(Qt::UserRole).toString();
-        QString tname = cur->data(Qt::UserRole + 1).toString();
-        deleteTheme(tid, tname);
-        populateToolCombo();
-        refreshThemeList();
-    });
+    QObject::connect(delBtn, &QPushButton::clicked, dlg,
+                     [themeList, populateToolCombo, refreshThemeList]() {
+                         if (!themeList)
+                             return;
+                         QListWidgetItem *cur = themeList->currentItem();
+                         if (!cur)
+                             return;
+                         const QString tid = cur->data(Qt::UserRole).toString();
+                         const QString tname = cur->data(Qt::UserRole + 1).toString();
+                         deleteTheme(tid, tname);
+                         populateToolCombo();
+                         refreshThemeList();
+                     });
 
-    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Close, dlg);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     mainLay->addWidget(btns);
 
-    dlg.exec();
+    dlg->exec();
 }
 
 // ============================================================================
@@ -4714,26 +4784,38 @@ void XFunctionDialogFrame::onThemeActivated(int idx)
 
 void XFunctionDialogFrame::onSaveThemeClicked()
 {
+    QPointer<XFunctionDialogFrame> self(this);
+    QPointer<QWidget> dlgGuard(d_dlg);
+    QPointer<QComboBox> comboGuard(d_theme_combo);
+    const QString toolId = d_tool_id;
     bool ok = false;
-    const QString name = QInputDialog::getText(d_dlg, tr("Save Dialog Theme"),
-                                               tr("Theme name:"), QLineEdit::Normal,
-                                               QString(), &ok);
-    if (!ok || name.trimmed().isEmpty())
+    const QString name = SafeModal::getText(dlgGuard.data(), tr("Save Dialog Theme"),
+                                            tr("Theme name:"), QLineEdit::Normal,
+                                            QString(), &ok);
+    const QString trimmedName = name.trimmed();
+    if (!ok || trimmedName.isEmpty() || !self || !dlgGuard)
         return;
     QVariantMap s;
-    writeCommonTheme(s);
-    emit themeRequestedForSave(s);
-    DialogThemeManager::saveTheme(d_tool_id, name.trimmed(), s);
-    refreshThemeCombo();
-    const int idx = d_theme_combo->findData(name.trimmed());
+    self->writeCommonTheme(s);
+    emit self->themeRequestedForSave(s);
+    if (!self)
+        return;
+    DialogThemeManager::saveTheme(toolId, trimmedName, s);
+    self->refreshThemeCombo();
+    if (!comboGuard)
+        return;
+    const int idx = comboGuard->findData(trimmedName);
     if (idx >= 0)
-        d_theme_combo->setCurrentIndex(idx);
+        comboGuard->setCurrentIndex(idx);
 }
 
 void XFunctionDialogFrame::onManageThemesClicked()
 {
+    QPointer<XFunctionDialogFrame> self(this);
     DialogThemeManager::showManageThemesDialog(d_dlg, d_tool_id);
-    refreshThemeCombo();
+    if (!self)
+        return;
+    self->refreshThemeCombo();
 }
 
 // ============================================================================
@@ -4810,8 +4892,8 @@ void LinearFitXDialog::accept()
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);
     if (!okFrom || !okTo || !(xFrom < xTo)) {
-        QMessageBox::warning(this, tr("Input error"),
-                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
+        SafeModal::warning(this, tr("Input error"),
+                           tr("Please enter valid X limits that satisfy Xmin < Xmax."));
         return;
     }
 
@@ -4998,8 +5080,8 @@ void IntegrationXDialog::accept()
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);
     if (!okFrom || !okTo || !(xFrom < xTo)) {
-        QMessageBox::warning(this, tr("Input error"),
-                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
+        SafeModal::warning(this, tr("Input error"),
+                           tr("Please enter valid X limits that satisfy Xmin < Xmax."));
         return;
     }
 
@@ -5160,8 +5242,8 @@ void DifferentiationXDialog::accept()
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);
     if (!okFrom || !okTo || !(xFrom < xTo)) {
-        QMessageBox::warning(this, tr("Input error"),
-                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
+        SafeModal::warning(this, tr("Input error"),
+                           tr("Please enter valid X limits that satisfy Xmin < Xmax."));
         return;
     }
 

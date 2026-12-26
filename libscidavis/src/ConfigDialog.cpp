@@ -38,6 +38,7 @@
 #include "PlotStyleLimits.h"
 #include "future/core/Project.h"
 #include "I18nJapanese.h"
+#include "SafeModalDialog.h"
 #include "UserAssist.h"
 
 #include <QUndoStack>
@@ -48,8 +49,6 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QFont>
-#include <QFontDialog>
-#include <QColorDialog>
 #include <QTabWidget>
 #include <QStackedWidget>
 #include <QWidget>
@@ -58,7 +57,7 @@
 #include <QRadioButton>
 #include <QStyleFactory>
 #include <QRegExp>
-#include <QMessageBox>
+#include <QPointer>
 #include <QTranslator>
 #include <QApplication>
 #include <QDir>
@@ -1327,10 +1326,12 @@ bool ConfigDialog::applySettings()
         if (itemsList)
             itemsList->setCurrentRow(1);
         generalDialog->setCurrentWidget(tables);
-        QMessageBox::warning(
+        QPointer<ConfigDialog> self(this);
+        SafeModal::warning(
                 this, tr("Import options error"),
                 tr("The separator must not contain the following characters: 0-9eE.+-"));
-        boxSeparator->setFocus();
+        if (self && boxSeparator)
+            boxSeparator->setFocus();
         return false;
     }
 
@@ -1568,8 +1569,10 @@ int ConfigDialog::curveStyle()
 
 void ConfigDialog::pickBgColor()
 {
-    QColor c = QColorDialog::getColor(buttonBackground->color(), this);
-    if (!c.isValid() || c == buttonBackground->color())
+    QPointer<ConfigDialog> self(this);
+    const QColor prev = buttonBackground->color();
+    QColor c = SafeModal::getColor(prev, this);
+    if (!self || !buttonBackground || !c.isValid() || c == prev)
         return;
 
     buttonBackground->setColor(c);
@@ -1577,8 +1580,10 @@ void ConfigDialog::pickBgColor()
 
 void ConfigDialog::pickTextColor()
 {
-    QColor c = QColorDialog::getColor(buttonText->color(), this);
-    if (!c.isValid() || c == buttonText->color())
+    QPointer<ConfigDialog> self(this);
+    const QColor prev = buttonText->color();
+    QColor c = SafeModal::getColor(prev, this);
+    if (!self || !buttonText || !c.isValid() || c == prev)
         return;
 
     buttonText->setColor(c);
@@ -1586,8 +1591,10 @@ void ConfigDialog::pickTextColor()
 
 void ConfigDialog::pickHeaderColor()
 {
-    QColor c = QColorDialog::getColor(buttonHeader->color(), this);
-    if (!c.isValid() || c == buttonHeader->color())
+    QPointer<ConfigDialog> self(this);
+    const QColor prev = buttonHeader->color();
+    QColor c = SafeModal::getColor(prev, this);
+    if (!self || !buttonHeader || !c.isValid() || c == prev)
         return;
 
     buttonHeader->setColor(c);
@@ -1595,24 +1602,22 @@ void ConfigDialog::pickHeaderColor()
 
 void ConfigDialog::pickTextFont()
 {
-    bool ok;
-    QFont font = QFontDialog::getFont(&ok, textFont, this);
-    if (ok) {
-        textFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(textFont, font);
-    } else {
+    bool ok = false;
+    QPointer<ConfigDialog> self(this);
+    QFont font = SafeModal::getFont(&ok, textFont, this);
+    if (!self || !ok)
         return;
-    }
+    textFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(textFont, font);
 }
 
 void ConfigDialog::pickHeaderFont()
 {
-    bool ok;
-    QFont font = QFontDialog::getFont(&ok, headerFont, this);
-    if (ok) {
-        headerFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(headerFont, font);
-    } else {
+    bool ok = false;
+    QPointer<ConfigDialog> self(this);
+    QFont font = SafeModal::getFont(&ok, headerFont, this);
+    if (!self || !ok)
         return;
-    }
+    headerFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(headerFont, font);
 }
 
 void ConfigDialog::updatePlotFontButtons()
@@ -1639,63 +1644,61 @@ void ConfigDialog::updatePlotFontButtons()
 
 void ConfigDialog::pickLegendFont()
 {
-    bool ok;
-    QFont font = QFontDialog::getFont(&ok, legendFont, this);
-    if (ok) {
-        if (font.family().trimmed().isEmpty())
-            font.setFamily(QStringLiteral("Arial"));
-        legendFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(legendFont, font);
-        updatePlotFontButtons();
-    } else {
+    bool ok = false;
+    QPointer<ConfigDialog> self(this);
+    QFont font = SafeModal::getFont(&ok, legendFont, this);
+    if (!self || !ok)
         return;
-    }
+    if (font.family().trimmed().isEmpty())
+        font.setFamily(QStringLiteral("Arial"));
+    legendFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(legendFont, font);
+    updatePlotFontButtons();
 }
 
 void ConfigDialog::pickAxesFont()
 {
-    bool ok;
-    QFont font = QFontDialog::getFont(&ok, axesFont, this);
-    if (ok) {
-        if (font.family().trimmed().isEmpty())
-            font.setFamily(QStringLiteral("Arial"));
-        axesFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(axesFont, font);
-        updatePlotFontButtons();
-    } else {
+    bool ok = false;
+    QPointer<ConfigDialog> self(this);
+    QFont font = SafeModal::getFont(&ok, axesFont, this);
+    if (!self || !ok)
         return;
-    }
+    if (font.family().trimmed().isEmpty())
+        font.setFamily(QStringLiteral("Arial"));
+    axesFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(axesFont, font);
+    updatePlotFontButtons();
 }
 
 void ConfigDialog::pickNumbersFont()
 {
-    bool ok;
-    QFont font = QFontDialog::getFont(&ok, numbersFont, this);
-    if (ok) {
-        if (font.family().trimmed().isEmpty())
-            font.setFamily(QStringLiteral("Arial"));
-        numbersFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(numbersFont, font);
-        updatePlotFontButtons();
-    } else {
+    bool ok = false;
+    QPointer<ConfigDialog> self(this);
+    QFont font = SafeModal::getFont(&ok, numbersFont, this);
+    if (!self || !ok)
         return;
-    }
+    if (font.family().trimmed().isEmpty())
+        font.setFamily(QStringLiteral("Arial"));
+    numbersFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(numbersFont, font);
+    updatePlotFontButtons();
 }
 
 void ConfigDialog::pickTitleFont()
 {
-    bool ok;
-    QFont font = QFontDialog::getFont(&ok, titleFont, this);
-    if (ok) {
-        if (font.family().trimmed().isEmpty())
-            font.setFamily(QStringLiteral("Arial"));
-        titleFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(titleFont, font);
-        updatePlotFontButtons();
-    } else
+    bool ok = false;
+    QPointer<ConfigDialog> self(this);
+    QFont font = SafeModal::getFont(&ok, titleFont, this);
+    if (!self || !ok)
         return;
+    if (font.family().trimmed().isEmpty())
+        font.setFamily(QStringLiteral("Arial"));
+    titleFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(titleFont, font);
+    updatePlotFontButtons();
 }
 
 void ConfigDialog::pickDataMaxColor()
 {
-    QColor c = QColorDialog::getColor(QColor(COLORVALUE(plot3DColors[0])), this);
-    if (!c.isValid())
+    QPointer<ConfigDialog> self(this);
+    QColor c = SafeModal::getColor(QColor(COLORVALUE(plot3DColors[0])), this);
+    if (!self || !c.isValid())
         return;
 
     plot3DColors[0] = c.name();
@@ -1703,8 +1706,9 @@ void ConfigDialog::pickDataMaxColor()
 
 void ConfigDialog::pickDataMinColor()
 {
-    QColor c = QColorDialog::getColor(QColor(COLORVALUE(plot3DColors[4])), this);
-    if (!c.isValid())
+    QPointer<ConfigDialog> self(this);
+    QColor c = SafeModal::getColor(QColor(COLORVALUE(plot3DColors[4])), this);
+    if (!self || !c.isValid())
         return;
 
     plot3DColors[4] = c.name();
@@ -1712,8 +1716,9 @@ void ConfigDialog::pickDataMinColor()
 
 void ConfigDialog::pick3DBackgroundColor()
 {
-    QColor c = QColorDialog::getColor(QColor(COLORVALUE(plot3DColors[7])), this);
-    if (!c.isValid())
+    QPointer<ConfigDialog> self(this);
+    QColor c = SafeModal::getColor(QColor(COLORVALUE(plot3DColors[7])), this);
+    if (!self || !c.isValid())
         return;
 
     plot3DColors[7] = c.name();
@@ -1721,8 +1726,9 @@ void ConfigDialog::pick3DBackgroundColor()
 
 void ConfigDialog::pickMeshColor()
 {
-    QColor c = QColorDialog::getColor(QColor(COLORVALUE(plot3DColors[2])), this);
-    if (!c.isValid())
+    QPointer<ConfigDialog> self(this);
+    QColor c = SafeModal::getColor(QColor(COLORVALUE(plot3DColors[2])), this);
+    if (!self || !c.isValid())
         return;
 
     plot3DColors[2] = c.name();
@@ -1730,8 +1736,9 @@ void ConfigDialog::pickMeshColor()
 
 void ConfigDialog::pickGridColor()
 {
-    QColor c = QColorDialog::getColor(QColor(COLORVALUE(plot3DColors[3])), this);
-    if (!c.isValid())
+    QPointer<ConfigDialog> self(this);
+    QColor c = SafeModal::getColor(QColor(COLORVALUE(plot3DColors[3])), this);
+    if (!self || !c.isValid())
         return;
 
     plot3DColors[3] = c.name();
@@ -1739,8 +1746,9 @@ void ConfigDialog::pickGridColor()
 
 void ConfigDialog::pick3DAxesColor()
 {
-    QColor c = QColorDialog::getColor(QColor(COLORVALUE(plot3DColors[6])), this);
-    if (!c.isValid())
+    QPointer<ConfigDialog> self(this);
+    QColor c = SafeModal::getColor(QColor(COLORVALUE(plot3DColors[6])), this);
+    if (!self || !c.isValid())
         return;
 
     plot3DColors[6] = c.name();
@@ -1748,8 +1756,9 @@ void ConfigDialog::pick3DAxesColor()
 
 void ConfigDialog::pick3DNumbersColor()
 {
-    QColor c = QColorDialog::getColor(QColor(COLORVALUE(plot3DColors[5])), this);
-    if (!c.isValid())
+    QPointer<ConfigDialog> self(this);
+    QColor c = SafeModal::getColor(QColor(COLORVALUE(plot3DColors[5])), this);
+    if (!self || !c.isValid())
         return;
 
     plot3DColors[5] = c.name();
@@ -1757,8 +1766,9 @@ void ConfigDialog::pick3DNumbersColor()
 
 void ConfigDialog::pick3DLabelsColor()
 {
-    QColor c = QColorDialog::getColor(QColor(COLORVALUE(plot3DColors[1])), this);
-    if (!c.isValid())
+    QPointer<ConfigDialog> self(this);
+    QColor c = SafeModal::getColor(QColor(COLORVALUE(plot3DColors[1])), this);
+    if (!self || !c.isValid())
         return;
 
     plot3DColors[1] = c.name();
@@ -1766,34 +1776,34 @@ void ConfigDialog::pick3DLabelsColor()
 
 void ConfigDialog::pick3DTitleFont()
 {
-    bool ok;
-    QFont font = QFontDialog::getFont(&ok, plot3DTitleFont, this);
-    if (ok)
-        plot3DTitleFont =
-                PlotStyleLimits::preserveFractionalPtAfterFontDialog(plot3DTitleFont, font);
-    else
+    bool ok = false;
+    QPointer<ConfigDialog> self(this);
+    QFont font = SafeModal::getFont(&ok, plot3DTitleFont, this);
+    if (!self || !ok)
         return;
+    plot3DTitleFont =
+            PlotStyleLimits::preserveFractionalPtAfterFontDialog(plot3DTitleFont, font);
 }
 
 void ConfigDialog::pick3DNumbersFont()
 {
-    bool ok;
-    QFont font = QFontDialog::getFont(&ok, plot3DNumbersFont, this);
-    if (ok)
-        plot3DNumbersFont =
-                PlotStyleLimits::preserveFractionalPtAfterFontDialog(plot3DNumbersFont, font);
-    else
+    bool ok = false;
+    QPointer<ConfigDialog> self(this);
+    QFont font = SafeModal::getFont(&ok, plot3DNumbersFont, this);
+    if (!self || !ok)
         return;
+    plot3DNumbersFont =
+            PlotStyleLimits::preserveFractionalPtAfterFontDialog(plot3DNumbersFont, font);
 }
 
 void ConfigDialog::pick3DAxesFont()
 {
-    bool ok;
-    QFont font = QFontDialog::getFont(&ok, plot3DAxesFont, this);
-    if (ok)
-        plot3DAxesFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(plot3DAxesFont, font);
-    else
+    bool ok = false;
+    QPointer<ConfigDialog> self(this);
+    QFont font = SafeModal::getFont(&ok, plot3DAxesFont, this);
+    if (!self || !ok)
         return;
+    plot3DAxesFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(plot3DAxesFont, font);
 }
 
 void ConfigDialog::setColumnSeparator(const QString &sep)

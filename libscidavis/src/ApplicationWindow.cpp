@@ -107,6 +107,7 @@
 #include "OpenProjectDialog.h"
 #include "IconLoader.h"
 #include "MenuDisposal.h"
+#include "SafeModalDialog.h"
 #include "core/Project.h"
 #include "core/aspectcommands.h"
 #include "core/column/Column.h"
@@ -1863,7 +1864,7 @@ void ApplicationWindow::scriptError(const QString &message, const QString &scrip
     Q_UNUSED(lineNumber)
     if (isNonInteractiveContext(this))
         return;
-    QMessageBox::critical(this, tr("ToriGraph") + " - " + tr("Script Error"), message);
+    SafeModal::critical(this, tr("ToriGraph") + " - " + tr("Script Error"), message);
 }
 
 void ApplicationWindow::scriptPrint(const QString &text)
@@ -1925,7 +1926,7 @@ void ApplicationWindow::restartScriptingEnv()
     if (setScriptingLang(scriptEnv->objectName(), true))
         executeNotes();
     else if (!isNonInteractiveContext(this))
-        QMessageBox::critical(
+        SafeModal::critical(
                 this, tr("Scripting Error"),
                 tr("Scripting language \"%1\" failed to initialize.").arg(scriptEnv->objectName()));
 }
@@ -2133,13 +2134,13 @@ bool ApplicationWindow::renameWindow(MyWidget *w, const QString &text)
     newName.replace("-", "_");
     if (newName.isEmpty()) {
         if (!nonInteractive)
-            QMessageBox::critical(this, tr("Error"), tr("Please enter a valid name!"));
+            SafeModal::critical(this, tr("Error"), tr("Please enter a valid name!"));
         return false;
     } else if (newName.contains(QRegularExpression(
                        QStringLiteral("[^\\p{L}\\p{N}_]"),
                        QRegularExpression::UseUnicodePropertiesOption))) {
         if (!nonInteractive) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Error"),
                     tr("The name you chose is not valid: only letters and digits are allowed!") + "<p>"
                             + tr("Please choose another name!"));
@@ -2155,11 +2156,11 @@ bool ApplicationWindow::renameWindow(MyWidget *w, const QString &text)
 
     while (alreadyUsedName(newName) || bookNameTaken) {
         if (!nonInteractive) {
-            QMessageBox::critical(this, tr("Error"),
-                                  tr("Name <b>%1</b> already exists!").arg(newName) + "<p>"
-                                          + tr("Please choose another name!") + "<p>"
-                                          + tr("Warning: for internal consistency reasons the "
-                                               "underscore character is replaced with a minus sign."));
+            SafeModal::critical(this, tr("Error"),
+                                tr("Name <b>%1</b> already exists!").arg(newName) + "<p>"
+                                        + tr("Please choose another name!") + "<p>"
+                                        + tr("Warning: for internal consistency reasons the "
+                                             "underscore character is replaced with a minus sign."));
         }
         return false;
     }
@@ -2168,7 +2169,7 @@ bool ApplicationWindow::renameWindow(MyWidget *w, const QString &text)
         QStringList labels = ((Table *)w)->colNames();
         if (labels.contains(newName)) {
             if (!nonInteractive) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         this, tr("Error"),
                         tr("The table name must be different from the names of its columns!") + "<p>"
                                 + tr("Please choose another name!"));
@@ -2243,8 +2244,8 @@ MyWidget *ApplicationWindow::clone()
     MyWidget *w = (MyWidget *)d_workspace.activeSubWindow();
     if (!w) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(this, tr("Duplicate window error"),
-                                  tr("There are no windows available in this project!"));
+            SafeModal::critical(this, tr("Duplicate window error"),
+                                tr("There are no windows available in this project!"));
         }
         return 0;
     }
@@ -2273,8 +2274,8 @@ MyWidget *ApplicationWindow::clone(MyWidget *w)
         if (!g->hasData()) {
             QApplication::restoreOverrideCursor();
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::warning(this, tr("Duplicate error"),
-                                     tr("Empty 3D surface plots cannot be duplicated!"));
+                SafeModal::warning(this, tr("Duplicate error"),
+                                   tr("Empty 3D surface plots cannot be duplicated!"));
             }
             return 0;
         }
@@ -3384,22 +3385,34 @@ bool ApplicationWindow::confirmSaveBeforeClose()
     if (!saved) {
         QString s = tr("Save changes to project: <p><b> %1 </b> ?").arg(projectname);
         // Verb buttons instead of Yes/No: the answer must be readable without the question.
-        switch (QMessageBox::information(this, tr("ToriGraph"), s, tr("&Save"), tr("Do&n't Save"),
-                                         tr("Cancel"), 0, 2)) {
-        case 0:
+        QPointer<ApplicationWindow> self(this);
+        SafeWidgetGuard<QMessageBox> boxGuard{
+            QPointer<QMessageBox>(new QMessageBox(QMessageBox::Information, tr("ToriGraph"), s,
+                                                  QMessageBox::NoButton, this))
+        };
+        if (!boxGuard.ptr)
+            return false;
+        QPushButton *saveBtn = boxGuard.ptr->addButton(tr("&Save"), QMessageBox::AcceptRole);
+        QPushButton *discardBtn =
+                boxGuard.ptr->addButton(tr("Do&n't Save"), QMessageBox::DestructiveRole);
+        QPushButton *cancelBtn = boxGuard.ptr->addButton(tr("Cancel"), QMessageBox::RejectRole);
+        boxGuard.ptr->setDefaultButton(saveBtn);
+        boxGuard.ptr->setEscapeButton(cancelBtn);
+        boxGuard.ptr->exec();
+        if (!self || !boxGuard.ptr)
+            return false;
+        QAbstractButton *clicked = boxGuard.ptr->clickedButton();
+        if (clicked == saveBtn) {
             if (!saveProject())
                 return false;
             saveSettings(); // the recent projects must be saved
             return true;
-
-        case 1:
-        default:
+        }
+        if (clicked == discardBtn) {
             saveSettings(); // the recent projects must be saved
             return true;
-
-        case 2:
-            return false;
         }
+        return false;
     }
 
     saveSettings(); // the recent projects must be saved
@@ -4077,7 +4090,7 @@ void ApplicationWindow::dropEvent(QDropEvent *e)
         msg += QStringLiteral("\n\n") + unsupportedFiles.join(QStringLiteral("\n"));
         setProperty("torigraph_last_drop_unsupported_message", msg);
         if (!isNonInteractiveContext(this))
-            QMessageBox::information(this, tr("File Not Imported"), msg);
+            SafeModal::information(this, tr("File Not Imported"), msg);
         else
             statusBar()->showMessage(msg.section(QLatin1Char('\n'), 0, 0), 15000);
     }
@@ -4122,16 +4135,29 @@ void ApplicationWindow::closeEvent(QCloseEvent *ce)
             const QString err = property("_toriLastOleSaveError").toString();
             modifiedProject();
             if (!isNonInteractiveContext(this)) {
-                const int choice = QMessageBox::warning(
-                        this, tr("Could not save embedded PowerPoint object"),
-                        tr("Failed to update the embedded PowerPoint object before closing%1.\n\n"
-                           "Keep ToriGraph open so you can save a backup copy with File -> Save "
-                           "Project As, or close anyway without updating PowerPoint?")
-                                .arg(err.isEmpty() ? QString() : QStringLiteral(": ") + err),
-                        tr("Keep Open"), tr("Close Without Updating"), QString(), 0, 0);
-                if (!self)
+                SafeWidgetGuard<QMessageBox> boxGuard{
+                    QPointer<QMessageBox>(new QMessageBox(
+                            QMessageBox::Warning, tr("Could not save embedded PowerPoint object"),
+                            tr("Failed to update the embedded PowerPoint object before closing%1.\n\n"
+                               "Keep ToriGraph open so you can save a backup copy with File -> Save "
+                               "Project As, or close anyway without updating PowerPoint?")
+                                    .arg(err.isEmpty() ? QString() : QStringLiteral(": ") + err),
+                            QMessageBox::NoButton, this))
+                };
+                if (!boxGuard.ptr) {
+                    ce->ignore();
                     return;
-                if (choice == 0) {
+                }
+                QPushButton *keepBtn =
+                        boxGuard.ptr->addButton(tr("Keep Open"), QMessageBox::RejectRole);
+                QPushButton *closeBtn = boxGuard.ptr->addButton(tr("Close Without Updating"),
+                                                                QMessageBox::DestructiveRole);
+                boxGuard.ptr->setDefaultButton(keepBtn);
+                boxGuard.ptr->setEscapeButton(keepBtn);
+                boxGuard.ptr->exec();
+                if (!self || !boxGuard.ptr)
+                    return;
+                if (boxGuard.ptr->clickedButton() != closeBtn) {
                     ce->ignore();
                     return;
                 }
@@ -4388,16 +4414,19 @@ void ApplicationWindow::chooseHelpFolder()
     if (!locateDefaultHelp.isEmpty()) {
         helpFilePath = locateDefaultHelp;
     } else {
-        const QString dir = QFileDialog::getExistingDirectory(
+        QPointer<ApplicationWindow> self(this);
+        const QString dir = SafeModal::getExistingDirectory(
                 this, tr("Choose the location of the ToriGraph help folder!"),
                 qApp->applicationDirPath());
+        if (!self)
+            return;
 
         if (!dir.isEmpty()) {
             const QString picked = pickGuideInDir(dir);
             // TODO: Probably some kind of validity check to make sure that the
             // index.html file belongs to sciDavis
             if (picked.isEmpty()) {
-                QMessageBox::information(
+                SafeModal::information(
                         this, tr("index.html File Not Found!"),
                         tr("There is no file called <b>index.html</b> in this folder."
                            "<br>Please choose another folder!"));
@@ -4424,11 +4453,11 @@ void ApplicationWindow::showHelp()
                 10000);
     }
     if (!QDesktopServices::openUrl(url)) {
-        QMessageBox::information(this, tr("Help"),
-                                 tr("The guide could not be opened automatically. Open this "
-                                    "address in a web browser:")
-                                         + QStringLiteral("<p><a href=\"%1\">%1</a></p>")
-                                                   .arg(url.toString().toHtmlEscaped()));
+        SafeModal::information(this, tr("Help"),
+                               tr("The guide could not be opened automatically. Open this "
+                                  "address in a web browser:")
+                                       + QStringLiteral("<p><a href=\"%1\">%1</a></p>")
+                                                 .arg(url.toString().toHtmlEscaped()));
     }
 }
 
@@ -4438,12 +4467,15 @@ void ApplicationWindow::confirmClearLogInfo()
     // back once cleared. clearLogInfo() itself, used by scripts and tests, asks nothing.
     if (logInfo.isEmpty())
         return;
-    if (!isNonInteractiveContext(this)
-        && QMessageBox::question(this, tr("Clear Log Information"),
-                                 tr("Clear all results in the log? This cannot be undone."),
-                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
-                != QMessageBox::Yes)
-        return;
+    if (!isNonInteractiveContext(this)) {
+        QPointer<ApplicationWindow> self(this);
+        const auto btn = SafeModal::question(
+                this, tr("Clear Log Information"),
+                tr("Clear all results in the log? This cannot be undone."),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (!self || btn != QMessageBox::Yes)
+            return;
+    }
     clearLogInfo();
 }
 
@@ -4524,6 +4556,7 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
     if (num_args == 0)
         return;
 
+    QPointer<ApplicationWindow> self(this);
     QString str;
     bool exec = false;
     int scriptArg = 0;
@@ -4532,10 +4565,12 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
         str = args[i];
         if ((str == "-a" || str == "--about") || (str == "-m" || str == "--manual")) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(this, tr("Error"),
-                                      tr("<b> %1 </b>: This command line option must be used without "
-                                         "other arguments!")
-                                              .arg(str));
+                SafeModal::critical(this, tr("Error"),
+                                    tr("<b> %1 </b>: This command line option must be used without "
+                                       "other arguments!")
+                                            .arg(str));
+                if (!self)
+                    return;
             }
         } else if (str == "-v" || str == "--version") {
             QString s = SciDAVis::versionString() + SciDAVis::extraVersion() + "\n";
@@ -4547,7 +4582,7 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                 std::cout << s.toStdString();
             } else {
                 hide();
-                QMessageBox::information(this, tr("ToriGraph") + " - " + tr("Version"), s);
+                SafeModal::information(this, tr("ToriGraph") + " - " + tr("Version"), s);
             }
 #else
             std::cout << s.toStdString();
@@ -4587,7 +4622,7 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                 std::cout << s.toStdString();
             } else {
                 hide();
-                QMessageBox::information(this, tr("ToriGraph - Help"), s);
+                SafeModal::information(this, tr("ToriGraph - Help"), s);
             }
 #else
             std::cout << s.toStdString();
@@ -4598,11 +4633,14 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
             if (locales.contains(locale))
                 switchToLanguage(locale);
 
-            if (!locales.contains(locale) && !isNonInteractiveContext(this))
-                QMessageBox::critical(
+            if (!locales.contains(locale) && !isNonInteractiveContext(this)) {
+                SafeModal::critical(
                         this, tr("Error"),
                         tr("<b> %1 </b>: Wrong locale option or no translation available!")
                                 .arg(locale));
+                if (!self)
+                    return;
+            }
         } else if (str.startsWith("--execute") || str.startsWith("-x"))
             exec = true;
         else if (str.startsWith("--ui-style=")) {
@@ -4614,10 +4652,12 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                 setUiStyleByName(args[++i].trimmed(), false);
         } else if (str.startsWith("-") || str.startsWith("--")) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(this, tr("Error"),
-                                      tr("<b> %1 </b> unknown command line option!").arg(str) + "\n"
-                                              + tr("Type %1 to see the list of the valid options.")
-                                                        .arg("'scidavis -h'"));
+                SafeModal::critical(this, tr("Error"),
+                                    tr("<b> %1 </b> unknown command line option!").arg(str) + "\n"
+                                            + tr("Type %1 to see the list of the valid options.")
+                                                      .arg("'scidavis -h'"));
+                if (!self)
+                    return;
             }
         }
         if (str.startsWith("-"))
@@ -4639,22 +4679,22 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
         QFileInfo fi(file_name);
         if (fi.isDir()) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         this, tr("File opening error"),
                         tr("<b>%1</b> is a directory, please specify a file name!").arg(file_name));
             }
             return;
         } else if (!fi.isReadable()) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(this, tr("File opening error"),
-                                      tr("You don't have the permission to open this file: <b>%1</b>")
-                                              .arg(file_name));
+                SafeModal::critical(this, tr("File opening error"),
+                                    tr("You don't have the permission to open this file: <b>%1</b>")
+                                            .arg(file_name));
             }
             return;
         } else if (!fi.exists()) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(this, tr("File opening error"),
-                                      tr("The file: <b>%1</b> doesn't exist!").arg(file_name));
+                SafeModal::critical(this, tr("File opening error"),
+                                    tr("The file: <b>%1</b> doesn't exist!").arg(file_name));
             }
             return;
         }
@@ -4852,9 +4892,13 @@ void ApplicationWindow::renameFolder(QTreeWidgetItem *it, int col, const QString
     if (!parent) // the parent folder is the project folder (it always exists)
         parent = projectFolder();
 
+    QPointer<ApplicationWindow> self(this);
     if (text.isEmpty()) {
-        if (!isNonInteractiveContext(this))
-            QMessageBox::critical(this, tr("Error"), tr("Please enter a valid name!"));
+        if (!isNonInteractiveContext(this)) {
+            SafeModal::critical(this, tr("Error"), tr("Please enter a valid name!"));
+            if (!self)
+                return;
+        }
         restoreFolderSignals();
         return;
     }
@@ -4863,14 +4907,15 @@ void ApplicationWindow::renameFolder(QTreeWidgetItem *it, int col, const QString
     lst.removeAll(current_folder->name());
     if (lst.contains(text)) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(this, tr("Error"),
-                                  tr("Name already exists!") + "\n"
-                                          + tr("Please choose another name!"));
+            SafeModal::critical(this, tr("Error"),
+                                tr("Name already exists!") + "\n"
+                                        + tr("Please choose another name!"));
+            if (!self)
+                return;
         }
         it->setText(0, current_folder->name());
         restoreFolderSignals();
         if (!isNonInteractiveContext(this)) {
-            QPointer<ApplicationWindow> self(this);
             QTimer::singleShot(0, this, [self]() {
                 if (self)
                     self->startRenameFolder();
@@ -5082,15 +5127,30 @@ bool ApplicationWindow::deleteFolder(Folder *f)
     if (!f || f == projectFolder())
         return false;
 
-    if (confirmCloseFolder && !isNonInteractiveContext(this)
-        && QMessageBox::question(
-                this, tr("Delete folder?"),
-                tr("Delete folder '%1' and all the windows it contains?\nThis operation cannot be "
-                   "undone.")
-                        .arg(f->name()),
-                tr("&Delete"), tr("&Cancel"), QString(), 1, 1)
-                != 0) {
-        return false;
+    QPointer<ApplicationWindow> self(this);
+    QPointer<Folder> safeF(f);
+    if (confirmCloseFolder && !isNonInteractiveContext(this)) {
+        SafeWidgetGuard<QMessageBox> boxGuard{
+            QPointer<QMessageBox>(new QMessageBox(
+                    QMessageBox::Question, tr("Delete folder?"),
+                    tr("Delete folder '%1' and all the windows it contains?\nThis operation cannot "
+                       "be undone.")
+                            .arg(safeF->name()),
+                    QMessageBox::NoButton, this))
+        };
+        if (!boxGuard.ptr)
+            return false;
+        QPushButton *deleteBtn =
+                boxGuard.ptr->addButton(tr("&Delete"), QMessageBox::DestructiveRole);
+        QPushButton *cancelBtn = boxGuard.ptr->addButton(tr("&Cancel"), QMessageBox::RejectRole);
+        boxGuard.ptr->setDefaultButton(cancelBtn);
+        boxGuard.ptr->setEscapeButton(cancelBtn);
+        boxGuard.ptr->exec();
+        if (!self || !safeF || safeF == self->projectFolder() || !boxGuard.ptr
+            || boxGuard.ptr->clickedButton() != deleteBtn) {
+            return false;
+        }
+        f = safeF.data();
     }
 
     // Collect the subtree in bottom-up (post-order) BEFORE deleting any Folder or FolderListItem,
@@ -5115,18 +5175,24 @@ bool ApplicationWindow::deleteFolder(Folder *f)
     }
 
     for (const QPointer<Folder> &fp : doomedFolders) {
+        if (!self)
+            return false;
         Folder *df = fp.data();
         if (!df)
             continue;
         d_folder_active_windows.remove(df);
         const QList<MyWidget *> wins = df->windowsList();
         for (MyWidget *w : wins) {
+            if (!self)
+                return false;
             if (!w)
                 continue;
             w->askOnCloseEvent(false);
             closeWindow(w);
         }
     }
+    if (!self)
+        return false;
 
     // Remove any folder entries referencing the deleted subtree from lv.
     for (int i = lv.topLevelItemCount() - 1; i >= 0; --i) {
@@ -5138,7 +5204,7 @@ bool ApplicationWindow::deleteFolder(Folder *f)
         }
     }
 
-    FolderListItem *rootFi = f->folderListItem();
+    FolderListItem *rootFi = safeF ? safeF->folderListItem() : nullptr;
     for (const QPointer<Folder> &fp : doomedFolders) {
         if (fp)
             fp->setFolderListItem(nullptr);
@@ -5667,8 +5733,8 @@ void ApplicationWindow::find(const QString &s, bool windowNames, bool labels, bo
     }
 
     if (!isNonInteractiveContext(this)) {
-        QMessageBox::warning(this, tr("No match found"),
-                             tr("Sorry, no match found for string: '%1'").arg(s));
+        SafeModal::warning(this, tr("No match found"),
+                           tr("Sorry, no match found for string: '%1'").arg(s));
     }
 }
 
@@ -5677,28 +5743,63 @@ void ApplicationWindow::dropFolderItems(QTreeWidgetItem *dest)
     if (!dest || draggedItems.isEmpty())
         return;
 
-    Folder *dest_f = ((FolderListItem *)dest)->folder();
+    const QList<QTreeWidgetItem *> items = draggedItems;
+    draggedItems.clear();
 
+    QPointer<Folder> dest_f = ((FolderListItem *)dest)->folder();
+    if (!dest_f)
+        return;
+
+    auto isLiveTreeItem = [&](QTreeWidgetItem *target) -> bool {
+        if (!target)
+            return false;
+        for (QTreeWidgetItemIterator fIt(&folders); *fIt; ++fIt) {
+            if (*fIt == target)
+                return true;
+        }
+        for (QTreeWidgetItemIterator lIt(&lv); *lIt; ++lIt) {
+            if (*lIt == target)
+                return true;
+        }
+        return false;
+    };
+
+    QPointer<ApplicationWindow> self(this);
+    QPointer<Folder> safeCurFolder(current_folder);
     QTreeWidgetItem *it;
     QStringList subfolders = dest_f->subfolders();
+    bool treeMutated = false;
 
-    foreach (it, draggedItems) {
+    foreach (it, items) {
+        if (!self)
+            return;
+        if (!it || (treeMutated && !isLiveTreeItem(it)))
+            continue;
+        if (!dest_f || (treeMutated && !isLiveTreeItem(dest)))
+            return;
+
         if (it->type() == FolderListItem::FolderType) {
             Folder *f = ((FolderListItem *)it)->folder();
+            if (!f)
+                continue;
             FolderListItem *src = f->folderListItem();
+            if (!src)
+                continue;
             if (dest_f == f) {
                 if (!isNonInteractiveContext(this))
-                    QMessageBox::critical(this, tr("Error"), tr("Cannot move an object to itself!"));
+                    SafeModal::critical(this, tr("Error"), tr("Cannot move an object to itself!"));
                 return;
             }
 
             if (((FolderListItem *)dest)->isChildOf(src)) {
                 if (!isNonInteractiveContext(this)) {
-                    QMessageBox::critical(this, tr("Error"),
-                                          tr("Cannot move a parent folder into a child folder!"));
+                    SafeModal::critical(this, tr("Error"),
+                                        tr("Cannot move a parent folder into a child folder!"));
+                    if (!self)
+                        return;
                 }
-                draggedItems.clear();
-                folders.setCurrentItem(current_folder->folderListItem());
+                if (safeCurFolder && current_folder == safeCurFolder)
+                    folders.setCurrentItem(safeCurFolder->folderListItem());
                 return;
             }
 
@@ -5710,13 +5811,21 @@ void ApplicationWindow::dropFolderItems(QTreeWidgetItem *dest)
 
             if (subfolders.contains(f->name())) {
                 if (!isNonInteractiveContext(this)) {
-                    QMessageBox::critical(this, tr("ToriGraph") + " - " + tr("Skipped moving folder"),
-                                          tr("The destination folder already contains a folder called "
-                                             "'%1'! Folder skipped!")
-                                                  .arg(f->name()));
+                    SafeModal::critical(this, tr("ToriGraph") + " - " + tr("Skipped moving folder"),
+                                        tr("The destination folder already contains a folder called "
+                                           "'%1'! Folder skipped!")
+                                                .arg(f->name()));
+                    if (!self)
+                        return;
+                    if (current_folder != safeCurFolder)
+                        return;
+                    treeMutated = true;
                 }
-            } else
+            } else {
                 moveFolder(src, (FolderListItem *)dest);
+                safeCurFolder = current_folder;
+                treeMutated = true;
+            }
         } else {
             if (dest_f == current_folder)
                 return;
@@ -5727,15 +5836,18 @@ void ApplicationWindow::dropFolderItems(QTreeWidgetItem *dest)
                     if (Table *sheet = qobject_cast<Table *>(w))
                         if (!wb->bookOf(sheet).isEmpty())
                             wb->detachSheet(sheet, false); // D8
-                current_folder->removeWindow(w);
+                if (current_folder)
+                    current_folder->removeWindow(w);
                 w->hide();
                 dest_f->addWindow(w);
                 delete it;
+                treeMutated = true;
             }
         }
     }
 
-    draggedItems.clear();
+    if (!dest_f)
+        return;
     current_folder = dest_f;
     folders.setCurrentItem(dest_f->folderListItem());
     changeFolder(dest_f, true);
@@ -5968,10 +6080,11 @@ void ApplicationWindow::runPythonScriptDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    const QString path = QFileDialog::getOpenFileName(
+    QPointer<ApplicationWindow> self(this);
+    const QString path = SafeModal::getOpenFileName(
             this, tr("Open Python Automation Script"), workingDir,
             tr("Python Scripts (*.py);;All Files (*)"));
-    if (path.isEmpty())
+    if (!self || path.isEmpty())
         return;
     workingDir = QFileInfo(path).absolutePath();
     runPythonScriptFile(path);
@@ -6848,11 +6961,16 @@ void ApplicationWindow::copyStatusBarText()
 
 void ApplicationWindow::showStatusBarContextMenu(const QPoint &pos)
 {
-    if (isNonInteractiveContext(this))
+    if (isNonInteractiveContext(this) || !d_status_info)
         return;
-    QMenu cm(this);
-    cm.addAction(actionCopyStatusBarText);
-    cm.exec(d_status_info->mapToGlobal(pos));
+    QPointer<ApplicationWindow> self(this);
+    SafeWidgetGuard<QMenu> cm{ QPointer<QMenu>(new QMenu(this)) };
+    if (!cm.ptr)
+        return;
+    cm.ptr->addAction(actionCopyStatusBarText);
+    cm.ptr->exec(d_status_info->mapToGlobal(pos));
+    if (!self)
+        return;
 }
 
 void ApplicationWindow::setActiveWindowFromAction()

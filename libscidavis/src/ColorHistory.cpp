@@ -14,6 +14,7 @@
  ***************************************************************************/
 #include "ColorHistory.h"
 #include "ApplicationWindow.h"
+#include "SafeModalDialog.h"
 
 #include <QColorDialog>
 #include <QCursor>
@@ -213,8 +214,8 @@ QColor ColorPickerPopup::pick(QWidget *anchor, const QColor &initial, const QStr
         QColorDialog::ColorDialogOptions opts = QColorDialog::DontUseNativeDialog;
         if (allowAlpha)
             opts |= QColorDialog::ShowAlphaChannel;
-        chosen = QColorDialog::getColor(initial.isValid() ? initial : QColor(Qt::black), dlgParent,
-                                        dlgTitle, opts);
+        chosen = SafeModal::getColor(initial.isValid() ? initial : QColor(Qt::black), dlgParent,
+                                     dlgTitle, opts);
     }
     if (chosen.isValid())
         ColorHistory::add(chosen);

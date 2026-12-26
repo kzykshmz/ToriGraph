@@ -20,6 +20,7 @@
 #include "Table.h"
 #include "core/column/Column.h"
 
+#include <qwt_plot.h>
 #include <qwt_plot_curve.h>
 #include <qwt_symbol.h>
 
@@ -54,6 +55,31 @@
 #include <vector>
 
 namespace {
+
+struct DialogGuard
+{
+    QPointer<QDialog> ptr;
+    ~DialogGuard() { delete ptr.data(); }
+};
+
+QMessageBox::StandardButton execSafeMessageBox(QMessageBox::Icon icon,
+                                               ApplicationWindow *app,
+                                               const QString &title,
+                                               const QString &text,
+                                               QMessageBox::StandardButtons buttons = QMessageBox::Ok,
+                                               QMessageBox::StandardButton defaultButton = QMessageBox::NoButton)
+{
+    QPointer<ApplicationWindow> appGuard(app);
+    struct MsgBoxGuard
+    {
+        QPointer<QMessageBox> ptr;
+        ~MsgBoxGuard() { delete ptr.data(); }
+    } boxGuard{ QPointer<QMessageBox>(new QMessageBox(icon, title, text, buttons, appGuard.data())) };
+    if (defaultButton != QMessageBox::NoButton)
+        boxGuard.ptr->setDefaultButton(defaultButton);
+    const int ret = boxGuard.ptr->exec();
+    return boxGuard.ptr ? static_cast<QMessageBox::StandardButton>(ret) : QMessageBox::NoButton;
+}
 
 class SilentNonLinearFit : public NonLinearFit
 {
@@ -313,6 +339,19 @@ struct HingeContext
         gsl_vector *C = gsl_vector_alloc(p);
         gsl_matrix *cov = gsl_matrix_alloc(p, p);
         gsl_multifit_linear_workspace *ws = gsl_multifit_linear_alloc(n, p);
+        if (!X || !Y || !C || !cov || !ws) {
+            if (ws)
+                gsl_multifit_linear_free(ws);
+            if (cov)
+                gsl_matrix_free(cov);
+            if (C)
+                gsl_vector_free(C);
+            if (Y)
+                gsl_vector_free(Y);
+            if (X)
+                gsl_matrix_free(X);
+            return false;
+        }
 
         for (size_t i = 0; i < n; ++i) {
             gsl_matrix_set(X, i, 0, 1.0);
@@ -352,9 +391,9 @@ struct HingeContext
     double evalObjective(const std::vector<double> &tau) const
     {
         std::vector<double> c;
-        double rss = 1e100;
-        if (!solveAtKnots(tau, c, rss))
-            return 1e100;
+        double rss = std::numeric_limits<double>::infinity();
+        if (!solveAtKnots(tau, c, rss) || !std::isfinite(rss))
+            return std::numeric_limits<double>::infinity();
         return rss;
     }
 
@@ -594,7 +633,8 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
     ctx.minGap = std::max(1e-4, 0.5 / double(uDistinct.size()));
 
     std::vector<double> bestTau(size_t(S - 1), 0.5);
-    double bestRss = 1e100;
+    double bestRss = std::numeric_limits<double>::infinity();
+    bool haveBest = false;
 
     if (S == 2) {
         struct IntervalCand {
@@ -610,9 +650,10 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
                 const double mid = 0.5 * (ilo + ihi);
                 const double mrss = ctx.evalObjective({ mid });
                 intervals.push_back({ ilo, ihi, mrss });
-                if (mrss < bestRss) {
+                if (std::isfinite(mrss) && (!haveBest || mrss < bestRss)) {
                     bestRss = mrss;
                     bestTau[0] = mid;
+                    haveBest = true;
                 }
             }
         }
@@ -621,9 +662,10 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
         for (int gIdx = 0; gIdx <= nGrid; ++gIdx) {
             const double cand = tauLo + (tauHi - tauLo) * double(gIdx) / double(nGrid);
             const double rVal = ctx.evalObjective({ cand });
-            if (rVal < bestRss) {
+            if (std::isfinite(rVal) && (!haveBest || rVal < bestRss)) {
                 bestRss = rVal;
                 bestTau[0] = cand;
+                haveBest = true;
             }
         }
 
@@ -633,9 +675,10 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
         for (size_t k = 0; k < nRefine; ++k) {
             double xOpt = 0.5 * (intervals[k].lo + intervals[k].hi);
             const double fOpt = goldenSectionMinimize1D(ctx, intervals[k].lo, intervals[k].hi, xOpt);
-            if (fOpt < bestRss) {
+            if (std::isfinite(fOpt) && (!haveBest || fOpt < bestRss)) {
                 bestRss = fOpt;
                 bestTau[0] = xOpt;
+                haveBest = true;
             }
         }
 
@@ -644,9 +687,10 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
         const double fWideOpt = goldenSectionMinimize1D(
                 ctx, std::max(tauLo, bestTau[0] - wideHalf),
                 std::min(tauHi, bestTau[0] + wideHalf), xWideOpt);
-        if (fWideOpt < bestRss) {
+        if (std::isfinite(fWideOpt) && (!haveBest || fWideOpt < bestRss)) {
             bestRss = fWideOpt;
             bestTau[0] = xWideOpt;
+            haveBest = true;
         }
     } else {
         struct PairSeed {
@@ -664,7 +708,7 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
                 if (t2 - t1 < ctx.minGap)
                     continue;
                 const double rVal = ctx.evalObjective({ t1, t2 });
-                if (rVal < 1e90)
+                if (std::isfinite(rVal))
                     seeds.push_back({ t1, t2, rVal });
             }
         }
@@ -675,6 +719,7 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
         if (!seeds.empty()) {
             bestTau = { seeds[0].t1, seeds[0].t2 };
             bestRss = seeds[0].rss;
+            haveBest = true;
         }
 
         const size_t nStarts = std::min<size_t>(seeds.size(), 6);
@@ -686,6 +731,13 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
 
             gsl_vector *x0 = gsl_vector_alloc(2);
             gsl_vector *ss = gsl_vector_alloc(2);
+            if (!x0 || !ss) {
+                if (ss)
+                    gsl_vector_free(ss);
+                if (x0)
+                    gsl_vector_free(x0);
+                continue;
+            }
             gsl_vector_set(x0, 0, seeds[sIdx].t1);
             gsl_vector_set(x0, 1, seeds[sIdx].t2);
             gsl_vector_set_all(ss, 0.03 * (tauHi - tauLo));
@@ -702,10 +754,11 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
                     if (gsl_multimin_test_size(sz, 1e-11) == GSL_SUCCESS)
                         break;
                 }
-                if (sim->fval < bestRss) {
+                if (std::isfinite(sim->fval) && (!haveBest || sim->fval < bestRss)) {
                     bestRss = sim->fval;
                     bestTau[0] = gsl_vector_get(sim->x, 0);
                     bestTau[1] = gsl_vector_get(sim->x, 1);
+                    haveBest = true;
                 }
                 gsl_multimin_fminimizer_free(sim);
             }
@@ -715,7 +768,7 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
     }
 
     std::vector<double> coeffs;
-    if (!ctx.solveAtKnots(bestTau, coeffs, bestRss))
+    if (!haveBest || !ctx.solveAtKnots(bestTau, coeffs, bestRss))
         return false;
 
     const double alpha0 = coeffs[0];
@@ -822,12 +875,12 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
                 std::vector<double> trial = bestTau;
                 trial[size_t(knotIdx)] = cand;
                 const double r = ctx.evalObjective(trial);
-                if (r >= critRss && r < 1e90) {
+                if (r >= critRss && std::isfinite(r)) {
                     const double prevCand = t0 - (t0 - loLim) * double(s - 1) / double(nProbe);
                     std::vector<double> prevTrial = bestTau;
                     prevTrial[size_t(knotIdx)] = prevCand;
                     const double rPrev = ctx.evalObjective(prevTrial);
-                    const double frac = (r > rPrev + 1e-30 * tssRef)
+                    const double frac = (std::isfinite(rPrev) && r > rPrev + 1e-30 * tssRef)
                             ? std::clamp((critRss - rPrev) / (r - rPrev), 0.0, 1.0)
                             : 0.5;
                     tLeft = prevCand + frac * (cand - prevCand);
@@ -841,12 +894,12 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
                 std::vector<double> trial = bestTau;
                 trial[size_t(knotIdx)] = cand;
                 const double r = ctx.evalObjective(trial);
-                if (r >= critRss && r < 1e90) {
+                if (r >= critRss && std::isfinite(r)) {
                     const double prevCand = t0 + (hiLim - t0) * double(s - 1) / double(nProbe);
                     std::vector<double> prevTrial = bestTau;
                     prevTrial[size_t(knotIdx)] = prevCand;
                     const double rPrev = ctx.evalObjective(prevTrial);
-                    const double frac = (r > rPrev + 1e-30 * tssRef)
+                    const double frac = (std::isfinite(rPrev) && r > rPrev + 1e-30 * tssRef)
                             ? std::clamp((critRss - rPrev) / (r - rPrev), 0.0, 1.0)
                             : 0.5;
                     tRight = prevCand + frac * (cand - prevCand);
@@ -1751,6 +1804,19 @@ PiecewiseAndRobustFit::fitMultipleLinearRegression(ApplicationWindow *app, Table
     gsl_vector *C = gsl_vector_alloc(size_t(p));
     gsl_matrix *cov = gsl_matrix_alloc(size_t(p), size_t(p));
     gsl_multifit_linear_workspace *ws = gsl_multifit_linear_alloc(size_t(n), size_t(p));
+    if (!X || !Y || !C || !cov || !ws) {
+        if (ws)
+            gsl_multifit_linear_free(ws);
+        if (cov)
+            gsl_matrix_free(cov);
+        if (C)
+            gsl_vector_free(C);
+        if (Y)
+            gsl_vector_free(Y);
+        if (X)
+            gsl_matrix_free(X);
+        return res;
+    }
 
     for (int i = 0; i < n; ++i) {
         gsl_matrix_set(X, size_t(i), 0, 1.0);
@@ -1888,6 +1954,19 @@ PiecewiseAndRobustFit::fitMultipleLinearRegression(ApplicationWindow *app, Table
         gsl_vector *Csub = gsl_vector_alloc(size_t(k));
         gsl_matrix *covSub = gsl_matrix_alloc(size_t(k), size_t(k));
         gsl_multifit_linear_workspace *wsSub = gsl_multifit_linear_alloc(size_t(n), size_t(k));
+        if (!Xsub || !Ysub || !Csub || !covSub || !wsSub) {
+            if (wsSub)
+                gsl_multifit_linear_free(wsSub);
+            if (covSub)
+                gsl_matrix_free(covSub);
+            if (Csub)
+                gsl_vector_free(Csub);
+            if (Ysub)
+                gsl_vector_free(Ysub);
+            if (Xsub)
+                gsl_matrix_free(Xsub);
+            std::fill(res.vif.begin(), res.vif.end(), 1.0);
+        } else {
 
         for (int m = 0; m < k; ++m) {
             double meanXm = 0.0;
@@ -1943,6 +2022,7 @@ PiecewiseAndRobustFit::fitMultipleLinearRegression(ApplicationWindow *app, Table
         gsl_vector_free(Csub);
         gsl_vector_free(Ysub);
         gsl_matrix_free(Xsub);
+        }
     }
 
     gsl_multifit_linear_free(ws);
@@ -2844,7 +2924,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                                               : QObject::tr("Linear Predictor Score z = X·β"));
                     gp->setYAxisTitle(QObject::tr("Probability P(%1 = 1)")
                                               .arg(srcTable->colLabel(yCol)));
-                    gp->setScale(2, -0.05, 1.05);
+                    gp->setScale(QwtPlot::yLeft, -0.05, 1.05);
                     gp->initFonts(axisFnt, numFnt);
                     if (gp->legend())
                         gp->legend()->setFont(legFnt);
@@ -2902,19 +2982,21 @@ void PiecewiseAndRobustFit::showPiecewiseFitDialog(ApplicationWindow *app, Graph
         return;
     g = resolveDialogGraph(app, g);
     if (!g || g->curves() <= 0) {
-        QMessageBox::information(app, QObject::tr("Piecewise Linear Fit"),
-                                 QObject::tr("Please activate a graph with at least one data curve."));
+        execSafeMessageBox(QMessageBox::Information, app, QObject::tr("Piecewise Linear Fit"),
+                           QObject::tr("Please activate a graph with at least one data curve."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Piecewise Linear Breakpoint Fit"));
-    dlg.setMinimumWidth(380);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Piecewise Linear Breakpoint Fit"));
+    dlg->setMinimumWidth(380);
 
-    auto *mainLay = new QVBoxLayout(&dlg);
+    auto *mainLay = new QVBoxLayout(dlg);
     auto *form = new QFormLayout();
 
-    auto *curveCombo = new QComboBox(&dlg);
+    auto *curveCombo = new QComboBox(dlg);
     QStringList curves = g->analysableCurvesList();
     if (curves.isEmpty()) {
         for (int i = 0; i < g->curves(); ++i) {
@@ -2925,16 +3007,16 @@ void PiecewiseAndRobustFit::showPiecewiseFitDialog(ApplicationWindow *app, Graph
     curveCombo->addItems(curves);
     form->addRow(QObject::tr("Target Curve:"), curveCombo);
 
-    auto *segSpin = new QSpinBox(&dlg);
+    auto *segSpin = new QSpinBox(dlg);
     segSpin->setRange(2, 3);
     segSpin->setValue(2);
     form->addRow(QObject::tr("Number of Linear Segments:"), segSpin);
 
-    auto *annotateChk = new QCheckBox(QObject::tr("Add summary box on graph"), &dlg);
+    auto *annotateChk = new QCheckBox(QObject::tr("Add summary box on graph"), dlg);
     annotateChk->setChecked(true);
     form->addRow(QString(), annotateChk);
 
-    auto *livePreviewChk = new QCheckBox(QObject::tr("Live preview on graph"), &dlg);
+    auto *livePreviewChk = new QCheckBox(QObject::tr("Live preview on graph"), dlg);
     livePreviewChk->setChecked(true);
     form->addRow(QString(), livePreviewChk);
 
@@ -2963,29 +3045,31 @@ void PiecewiseAndRobustFit::showPiecewiseFitDialog(ApplicationWindow *app, Graph
         }
     };
 
-    QObject::connect(curveCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(curveCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { updatePiecewisePreview(); });
-    QObject::connect(segSpin, QOverload<int>::of(&QSpinBox::valueChanged), &dlg,
+    QObject::connect(segSpin, QOverload<int>::of(&QSpinBox::valueChanged), dlg,
                      [&](int) { updatePiecewisePreview(); });
-    QObject::connect(livePreviewChk, &QCheckBox::toggled, &dlg,
+    QObject::connect(livePreviewChk, &QCheckBox::toggled, dlg,
                      [&](bool) { updatePiecewisePreview(); });
     updatePiecewisePreview();
 
-    auto *btns = new QDialogButtonBox(&dlg);
+    auto *btns = new QDialogButtonBox(dlg);
     QPushButton *okBtn = btns->addButton(QObject::tr("Fit"), QDialogButtonBox::AcceptRole);
     QPushButton *cancelBtn = btns->addButton(QObject::tr("Cancel"), QDialogButtonBox::RejectRole);
-    QObject::connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-    QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(okBtn, &QPushButton::clicked, dlg, &QDialog::accept);
+    QObject::connect(cancelBtn, &QPushButton::clicked, dlg, &QDialog::reject);
     mainLay->addWidget(btns);
 
-    const int rc = dlg.exec();
+    const int rc = dlg->exec();
     previewGuard.clear();
-    if (rc == QDialog::Accepted && previewGuard.graph) {
-        const auto out = fitPiecewiseLinear(app, previewGuard.graph.data(), curveCombo->currentText(),
-                                            segSpin->value(), annotateChk->isChecked());
-        if (!out.converged) {
-            QMessageBox::warning(app, QObject::tr("Piecewise Linear Fit"),
-                                 QObject::tr("Piecewise fit could not converge on the selected curve."));
+    if (rc == QDialog::Accepted && appGuard && dlgGuard.ptr && previewGuard.graph) {
+        const auto out = fitPiecewiseLinear(appGuard.data(), previewGuard.graph.data(),
+                                            curveCombo->currentText(), segSpin->value(),
+                                            annotateChk->isChecked());
+        if (!out.converged && appGuard) {
+            execSafeMessageBox(QMessageBox::Warning, appGuard.data(),
+                               QObject::tr("Piecewise Linear Fit"),
+                               QObject::tr("Piecewise fit could not converge on the selected curve."));
         }
     }
 }
@@ -2996,19 +3080,21 @@ void PiecewiseAndRobustFit::showRobustFitDialog(ApplicationWindow *app, Graph *g
         return;
     g = resolveDialogGraph(app, g);
     if (!g || g->curves() <= 0) {
-        QMessageBox::information(app, QObject::tr("Robust / Quantile Regression"),
-                                 QObject::tr("Please activate a graph with at least one data curve."));
+        execSafeMessageBox(QMessageBox::Information, app, QObject::tr("Robust / Quantile Regression"),
+                           QObject::tr("Please activate a graph with at least one data curve."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Robust & Quantile Linear Regression"));
-    dlg.setMinimumWidth(400);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Robust & Quantile Linear Regression"));
+    dlg->setMinimumWidth(400);
 
-    auto *mainLay = new QVBoxLayout(&dlg);
+    auto *mainLay = new QVBoxLayout(dlg);
     auto *form = new QFormLayout();
 
-    auto *curveCombo = new QComboBox(&dlg);
+    auto *curveCombo = new QComboBox(dlg);
     QStringList curves = g->analysableCurvesList();
     if (curves.isEmpty()) {
         for (int i = 0; i < g->curves(); ++i) {
@@ -3019,14 +3105,14 @@ void PiecewiseAndRobustFit::showRobustFitDialog(ApplicationWindow *app, Graph *g
     curveCombo->addItems(curves);
     form->addRow(QObject::tr("Target Curve:"), curveCombo);
 
-    auto *methodCombo = new QComboBox(&dlg);
+    auto *methodCombo = new QComboBox(dlg);
     methodCombo->addItem(QObject::tr("Tukey Bisquare M-Estimator (c = 4.685)"), int(TukeyBisquare));
     methodCombo->addItem(QObject::tr("Huber M-Estimator (c = 1.345)"), int(HuberM));
     methodCombo->addItem(QObject::tr("Quantile Regression (Pinball Loss)"), int(QuantileReg));
     methodCombo->addItem(QObject::tr("Ordinary Least Squares (OLS)"), int(OrdinaryLS));
     form->addRow(QObject::tr("Estimator:"), methodCombo);
 
-    auto *tauSpin = new QDoubleSpinBox(&dlg);
+    auto *tauSpin = new QDoubleSpinBox(dlg);
     tauSpin->setRange(0.01, 0.99);
     tauSpin->setSingleStep(0.05);
     tauSpin->setDecimals(2);
@@ -3034,11 +3120,11 @@ void PiecewiseAndRobustFit::showRobustFitDialog(ApplicationWindow *app, Graph *g
     tauSpin->setEnabled(false);
     form->addRow(QObject::tr("Quantile (tau):"), tauSpin);
 
-    auto *annotateChk = new QCheckBox(QObject::tr("Add summary box on graph"), &dlg);
+    auto *annotateChk = new QCheckBox(QObject::tr("Add summary box on graph"), dlg);
     annotateChk->setChecked(true);
     form->addRow(QString(), annotateChk);
 
-    auto *livePreviewChk = new QCheckBox(QObject::tr("Live preview on graph"), &dlg);
+    auto *livePreviewChk = new QCheckBox(QObject::tr("Live preview on graph"), dlg);
     livePreviewChk->setChecked(true);
     form->addRow(QString(), livePreviewChk);
 
@@ -3069,36 +3155,37 @@ void PiecewiseAndRobustFit::showRobustFitDialog(ApplicationWindow *app, Graph *g
         }
     };
 
-    QObject::connect(methodCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(methodCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [methodCombo, tauSpin, &updateRobustPreview](int) {
                          tauSpin->setEnabled(methodCombo->currentData().toInt() == int(QuantileReg));
                          updateRobustPreview();
                      });
-    QObject::connect(curveCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(curveCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { updateRobustPreview(); });
-    QObject::connect(tauSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
+    QObject::connect(tauSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), dlg,
                      [&](double) { updateRobustPreview(); });
-    QObject::connect(livePreviewChk, &QCheckBox::toggled, &dlg,
+    QObject::connect(livePreviewChk, &QCheckBox::toggled, dlg,
                      [&](bool) { updateRobustPreview(); });
     updateRobustPreview();
 
-    auto *btns = new QDialogButtonBox(&dlg);
+    auto *btns = new QDialogButtonBox(dlg);
     QPushButton *okBtn = btns->addButton(QObject::tr("Fit"), QDialogButtonBox::AcceptRole);
     QPushButton *cancelBtn = btns->addButton(QObject::tr("Cancel"), QDialogButtonBox::RejectRole);
-    QObject::connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-    QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(okBtn, &QPushButton::clicked, dlg, &QDialog::accept);
+    QObject::connect(cancelBtn, &QPushButton::clicked, dlg, &QDialog::reject);
     mainLay->addWidget(btns);
 
-    const int rc = dlg.exec();
+    const int rc = dlg->exec();
     previewGuard.clear();
-    if (rc == QDialog::Accepted && previewGuard.graph) {
+    if (rc == QDialog::Accepted && appGuard && dlgGuard.ptr && previewGuard.graph) {
         const auto m = static_cast<RobustMethod>(methodCombo->currentData().toInt());
-        const auto out = fitRobustOrQuantileLinear(app, previewGuard.graph.data(),
+        const auto out = fitRobustOrQuantileLinear(appGuard.data(), previewGuard.graph.data(),
                                                    curveCombo->currentText(), m,
                                                    tauSpin->value(), annotateChk->isChecked());
-        if (!out.converged) {
-            QMessageBox::warning(app, QObject::tr("Robust / Quantile Regression"),
-                                 QObject::tr("Regression could not converge on the selected curve."));
+        if (!out.converged && appGuard) {
+            execSafeMessageBox(QMessageBox::Warning, appGuard.data(),
+                               QObject::tr("Robust / Quantile Regression"),
+                               QObject::tr("Regression could not converge on the selected curve."));
         }
     }
 }
@@ -3109,19 +3196,22 @@ void PiecewiseAndRobustFit::showCompareDatasetsDialog(ApplicationWindow *app, Gr
         return;
     g = resolveDialogGraph(app, g);
     if (!g || g->curves() < 2) {
-        QMessageBox::information(
-                app, QObject::tr("Compare Datasets (Extra-Sum-of-Squares F-Test)"),
+        execSafeMessageBox(
+                QMessageBox::Information, app,
+                QObject::tr("Compare Datasets (Extra-Sum-of-Squares F-Test)"),
                 QObject::tr("Please activate a graph containing at least two data curves."));
         return;
     }
 
+    QPointer<ApplicationWindow> appGuard(app);
     QPointer<Graph> safeGraph(g);
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Compare Datasets (Extra-Sum-of-Squares F-Test)"));
-    dlg.setMinimumWidth(420);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Compare Datasets (Extra-Sum-of-Squares F-Test)"));
+    dlg->setMinimumWidth(420);
 
-    auto *mainLay = new QVBoxLayout(&dlg);
-    auto *grp = new QGroupBox(QObject::tr("Select Datasets to Compare (>= 2)"), &dlg);
+    auto *mainLay = new QVBoxLayout(dlg);
+    auto *grp = new QGroupBox(QObject::tr("Select Datasets to Compare (>= 2)"), dlg);
     auto *grpLay = new QVBoxLayout(grp);
     auto *listWidget = new QListWidget(grp);
     listWidget->setSelectionMode(QAbstractItemView::NoSelection);
@@ -3142,7 +3232,7 @@ void PiecewiseAndRobustFit::showCompareDatasetsDialog(ApplicationWindow *app, Gr
     mainLay->addWidget(grp);
 
     auto *form = new QFormLayout();
-    auto *modelCombo = new QComboBox(&dlg);
+    auto *modelCombo = new QComboBox(dlg);
     QStringList models = NonLinearFit::builtInModelNames();
     if (!models.contains(QStringLiteral("Linear")))
         models.prepend(QStringLiteral("Linear"));
@@ -3158,31 +3248,33 @@ void PiecewiseAndRobustFit::showCompareDatasetsDialog(ApplicationWindow *app, Gr
     form->addRow(QObject::tr("Model Function:"), modelCombo);
     mainLay->addLayout(form);
 
-    auto *btns = new QDialogButtonBox(&dlg);
+    auto *btns = new QDialogButtonBox(dlg);
     QPushButton *okBtn = btns->addButton(QObject::tr("Compare"), QDialogButtonBox::AcceptRole);
     QPushButton *cancelBtn = btns->addButton(QObject::tr("Cancel"), QDialogButtonBox::RejectRole);
-    QObject::connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-    QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(okBtn, &QPushButton::clicked, dlg, &QDialog::accept);
+    QObject::connect(cancelBtn, &QPushButton::clicked, dlg, &QDialog::reject);
     mainLay->addWidget(btns);
 
-    if (dlg.exec() == QDialog::Accepted && safeGraph) {
+    if (dlg->exec() == QDialog::Accepted && appGuard && dlgGuard.ptr && safeGraph) {
         QStringList chosen;
         for (int i = 0; i < listWidget->count(); ++i) {
             if (listWidget->item(i)->checkState() == Qt::Checked)
                 chosen << listWidget->item(i)->text();
         }
         if (chosen.size() < 2) {
-            QMessageBox::warning(app, QObject::tr("Compare Datasets"),
-                                 QObject::tr("Please check at least two datasets."));
+            execSafeMessageBox(QMessageBox::Warning, appGuard.data(),
+                               QObject::tr("Compare Datasets"),
+                               QObject::tr("Please check at least two datasets."));
             return;
         }
         QString modelKey = modelCombo->currentData().toString();
         if (modelKey.isEmpty())
             modelKey = modelCombo->currentText();
-        const auto out = compareDatasets(app, safeGraph.data(), chosen, modelKey);
-        if (!out.valid) {
-            QMessageBox::warning(app, QObject::tr("Compare Datasets"),
-                                 QObject::tr("Dataset comparison failed (insufficient degrees of freedom or model mismatch)."));
+        const auto out = compareDatasets(appGuard.data(), safeGraph.data(), chosen, modelKey);
+        if (!out.valid && appGuard) {
+            execSafeMessageBox(
+                    QMessageBox::Warning, appGuard.data(), QObject::tr("Compare Datasets"),
+                    QObject::tr("Dataset comparison failed (insufficient degrees of freedom or model mismatch)."));
         }
     }
 }
@@ -3200,35 +3292,37 @@ void PiecewiseAndRobustFit::showMLRDialog(ApplicationWindow *app)
         }
     }
     if (tables.isEmpty()) {
-        QMessageBox::information(app, QObject::tr("Multiple Linear Regression"),
-                                 QObject::tr("Please open a worksheet with at least two numeric columns."));
+        execSafeMessageBox(QMessageBox::Information, app, QObject::tr("Multiple Linear Regression"),
+                           QObject::tr("Please open a worksheet with at least two numeric columns."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Multiple Linear Regression (OLS & VIF)"));
-    dlg.setMinimumWidth(430);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Multiple Linear Regression (OLS & VIF)"));
+    dlg->setMinimumWidth(430);
 
-    auto *mainLay = new QVBoxLayout(&dlg);
+    auto *mainLay = new QVBoxLayout(dlg);
     auto *form = new QFormLayout();
 
-    auto *tblCombo = new QComboBox(&dlg);
+    auto *tblCombo = new QComboBox(dlg);
     for (const QPointer<Table> &t : tables)
         tblCombo->addItem(t->name());
     form->addRow(QObject::tr("Worksheet:"), tblCombo);
 
-    auto *yCombo = new QComboBox(&dlg);
+    auto *yCombo = new QComboBox(dlg);
     form->addRow(QObject::tr("Dependent Variable (Y):"), yCombo);
     mainLay->addLayout(form);
 
-    auto *xGrp = new QGroupBox(QObject::tr("Predictor Variables (X1, X2, ...)"), &dlg);
+    auto *xGrp = new QGroupBox(QObject::tr("Predictor Variables (X1, X2, ...)"), dlg);
     auto *xLay = new QVBoxLayout(xGrp);
     auto *xList = new QListWidget(xGrp);
     xList->setSelectionMode(QAbstractItemView::NoSelection);
     xLay->addWidget(xList);
     mainLay->addWidget(xGrp);
 
-    auto *diagChk = new QCheckBox(QObject::tr("Create Predicted vs. Actual && Residual Diagnostic Graph"), &dlg);
+    auto *diagChk = new QCheckBox(QObject::tr("Create Predicted vs. Actual && Residual Diagnostic Graph"), dlg);
     diagChk->setChecked(true);
     mainLay->addWidget(diagChk);
 
@@ -3255,18 +3349,18 @@ void PiecewiseAndRobustFit::showMLRDialog(ApplicationWindow *app)
                 xList->item(0)->setCheckState(Qt::Checked);
         }
     };
-    QObject::connect(tblCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(tblCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [repopulateCols](int) { repopulateCols(); });
     repopulateCols();
 
-    auto *btns = new QDialogButtonBox(&dlg);
+    auto *btns = new QDialogButtonBox(dlg);
     QPushButton *okBtn = btns->addButton(QObject::tr("Run Regression"), QDialogButtonBox::AcceptRole);
     QPushButton *cancelBtn = btns->addButton(QObject::tr("Cancel"), QDialogButtonBox::RejectRole);
-    QObject::connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-    QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(okBtn, &QPushButton::clicked, dlg, &QDialog::accept);
+    QObject::connect(cancelBtn, &QPushButton::clicked, dlg, &QDialog::reject);
     mainLay->addWidget(btns);
 
-    if (dlg.exec() == QDialog::Accepted) {
+    if (dlg->exec() == QDialog::Accepted && appGuard && dlgGuard.ptr) {
         const int idx = tblCombo->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
@@ -3280,14 +3374,17 @@ void PiecewiseAndRobustFit::showMLRDialog(ApplicationWindow *app)
                 xNames << xList->item(i)->text();
         }
         if (xNames.isEmpty()) {
-            QMessageBox::warning(app, QObject::tr("Multiple Linear Regression"),
-                                 QObject::tr("Please select at least one predictor column distinct from Y."));
+            execSafeMessageBox(QMessageBox::Warning, appGuard.data(),
+                               QObject::tr("Multiple Linear Regression"),
+                               QObject::tr("Please select at least one predictor column distinct from Y."));
             return;
         }
-        const auto out = fitMultipleLinearRegression(app, t, yName, xNames, diagChk->isChecked());
-        if (!out.valid) {
-            QMessageBox::warning(app, QObject::tr("Multiple Linear Regression"),
-                                 QObject::tr("Multiple linear regression failed (insufficient valid rows)."));
+        const auto out = fitMultipleLinearRegression(appGuard.data(), t, yName, xNames,
+                                                     diagChk->isChecked());
+        if (!out.valid && appGuard) {
+            execSafeMessageBox(QMessageBox::Warning, appGuard.data(),
+                               QObject::tr("Multiple Linear Regression"),
+                               QObject::tr("Multiple linear regression failed (insufficient valid rows)."));
         }
     }
 }
@@ -3305,29 +3402,31 @@ void PiecewiseAndRobustFit::showLogisticRegressionDialog(ApplicationWindow *app)
         }
     }
     if (tables.isEmpty()) {
-        QMessageBox::information(
-                app, QObject::tr("Binary Logistic Regression"),
+        execSafeMessageBox(
+                QMessageBox::Information, app, QObject::tr("Binary Logistic Regression"),
                 QObject::tr("Please open a worksheet with a binary Y column and at least one predictor column."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Binary Logistic Regression (MLE & Odds Ratios)"));
-    dlg.setMinimumWidth(440);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Binary Logistic Regression (MLE & Odds Ratios)"));
+    dlg->setMinimumWidth(440);
 
-    auto *mainLay = new QVBoxLayout(&dlg);
+    auto *mainLay = new QVBoxLayout(dlg);
     auto *form = new QFormLayout();
 
-    auto *tblCombo = new QComboBox(&dlg);
+    auto *tblCombo = new QComboBox(dlg);
     for (const QPointer<Table> &t : tables)
         tblCombo->addItem(t->name());
     form->addRow(QObject::tr("Worksheet:"), tblCombo);
 
-    auto *yCombo = new QComboBox(&dlg);
+    auto *yCombo = new QComboBox(dlg);
     form->addRow(QObject::tr("Binary Response (Y in {0, 1}):"), yCombo);
     mainLay->addLayout(form);
 
-    auto *xGrp = new QGroupBox(QObject::tr("Predictor Variables (X1, X2, ...)"), &dlg);
+    auto *xGrp = new QGroupBox(QObject::tr("Predictor Variables (X1, X2, ...)"), dlg);
     auto *xLay = new QVBoxLayout(xGrp);
     auto *xList = new QListWidget(xGrp);
     xList->setSelectionMode(QAbstractItemView::NoSelection);
@@ -3335,7 +3434,7 @@ void PiecewiseAndRobustFit::showLogisticRegressionDialog(ApplicationWindow *app)
     mainLay->addWidget(xGrp);
 
     auto *probChk = new QCheckBox(
-            QObject::tr("Plot Logistic Probability && 95% CI Curve"), &dlg);
+            QObject::tr("Plot Logistic Probability && 95% CI Curve"), dlg);
     probChk->setChecked(true);
     mainLay->addWidget(probChk);
 
@@ -3362,19 +3461,19 @@ void PiecewiseAndRobustFit::showLogisticRegressionDialog(ApplicationWindow *app)
                 xList->item(0)->setCheckState(Qt::Checked);
         }
     };
-    QObject::connect(tblCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(tblCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [repopulateCols](int) { repopulateCols(); });
     repopulateCols();
 
-    auto *btns = new QDialogButtonBox(&dlg);
+    auto *btns = new QDialogButtonBox(dlg);
     QPushButton *okBtn =
             btns->addButton(QObject::tr("Run Logistic Regression"), QDialogButtonBox::AcceptRole);
     QPushButton *cancelBtn = btns->addButton(QObject::tr("Cancel"), QDialogButtonBox::RejectRole);
-    QObject::connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-    QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(okBtn, &QPushButton::clicked, dlg, &QDialog::accept);
+    QObject::connect(cancelBtn, &QPushButton::clicked, dlg, &QDialog::reject);
     mainLay->addWidget(btns);
 
-    if (dlg.exec() == QDialog::Accepted) {
+    if (dlg->exec() == QDialog::Accepted && appGuard && dlgGuard.ptr) {
         const int idx = tblCombo->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
@@ -3388,15 +3487,18 @@ void PiecewiseAndRobustFit::showLogisticRegressionDialog(ApplicationWindow *app)
                 xNames << xList->item(i)->text();
         }
         if (xNames.isEmpty()) {
-            QMessageBox::warning(
-                    app, QObject::tr("Binary Logistic Regression"),
+            execSafeMessageBox(
+                    QMessageBox::Warning, appGuard.data(),
+                    QObject::tr("Binary Logistic Regression"),
                     QObject::tr("Please select at least one predictor column distinct from Y."));
             return;
         }
-        const auto out = runLogisticRegression(app, t, yName, xNames, probChk->isChecked());
-        if (!out.converged) {
-            QMessageBox::warning(
-                    app, QObject::tr("Binary Logistic Regression"),
+        const auto out = runLogisticRegression(appGuard.data(), t, yName, xNames,
+                                               probChk->isChecked());
+        if (!out.converged && appGuard) {
+            execSafeMessageBox(
+                    QMessageBox::Warning, appGuard.data(),
+                    QObject::tr("Binary Logistic Regression"),
                     QObject::tr("Logistic regression could not converge (ensure Y has two distinct binary outcomes and sufficient valid rows)."));
         }
     }

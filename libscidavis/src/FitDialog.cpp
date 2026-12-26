@@ -58,6 +58,7 @@
 #include <QLabel>
 #include <QStackedWidget>
 #include <QWidget>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QComboBox>
 #include <QWidgetList>
@@ -943,7 +944,7 @@ void FitDialog::initAdvancedPage()
     lblPoints = new QLabel(tr("Points"));
 
     generatePointsBox = new QSpinBox();
-    generatePointsBox->setRange(0, 1000000);
+    generatePointsBox->setRange(2, 1000000);
     generatePointsBox->setSingleStep(10);
     generatePointsBox->setValue(app->fitPoints);
     connect(generatePointsBox, SIGNAL(valueChanged(int)), this, SLOT(enableApplyChanges(int)));
@@ -1068,14 +1069,14 @@ void FitDialog::showParametersTable()
 {
     QString tableName = paramTableName->text();
     if (tableName.isEmpty()) {
-        QMessageBox::critical(parentWidget(), tr("Error"),
-                              tr("Please enter a valid name for the parameters table."));
+        SafeModal::critical(parentWidget(), tr("Error"),
+                            tr("Please enter a valid name for the parameters table."));
         return;
     }
 
     if (!d_fitter) {
-        QMessageBox::critical(parentWidget(), tr("Error"),
-                              tr("Please perform a fit first and try again."));
+        SafeModal::critical(parentWidget(), tr("Error"),
+                            tr("Please perform a fit first and try again."));
         return;
     }
 
@@ -1090,14 +1091,14 @@ void FitDialog::showCovarianceMatrix()
 {
     QString matrixName = covMatrixName->text();
     if (matrixName.isEmpty()) {
-        QMessageBox::critical(parentWidget(), tr("Error"),
-                              tr("Please enter a valid name for the covariance matrix."));
+        SafeModal::critical(parentWidget(), tr("Error"),
+                            tr("Please enter a valid name for the covariance matrix."));
         return;
     }
 
     if (!d_fitter) {
-        QMessageBox::critical(parentWidget(), tr("Error"),
-                              tr("Please perform a fit first and try again."));
+        SafeModal::critical(parentWidget(), tr("Error"),
+                            tr("Please perform a fit first and try again."));
         return;
     }
 
@@ -1111,8 +1112,8 @@ void FitDialog::showCovarianceMatrix()
 void FitDialog::showResidualPlot()
 {
     if (!d_fitter) {
-        QMessageBox::critical(parentWidget(), tr("Error"),
-                              tr("Please perform a fit first and try again."));
+        SafeModal::critical(parentWidget(), tr("Error"),
+                            tr("Please perform a fit first and try again."));
         return;
     }
     d_fitter->createResidualPlotWindow();
@@ -1128,24 +1129,26 @@ void FitDialog::showBootstrapDialog()
     }
 
     QPointer<Fit> fitterGuard(d_fitter);
-    QDialog dlg(parentWidget());
-    dlg.setWindowTitle(tr("Bootstrap / Monte Carlo Confidence Intervals"));
-    dlg.setMinimumWidth(380);
-    QFormLayout *fl = new QFormLayout(&dlg);
+    SafeWidgetGuard<QDialog> dlg{ QPointer<QDialog>(new QDialog(parentWidget())) };
+    if (!dlg.ptr)
+        return;
+    dlg.ptr->setWindowTitle(tr("Bootstrap / Monte Carlo Confidence Intervals"));
+    dlg.ptr->setMinimumWidth(380);
+    QFormLayout *fl = new QFormLayout(dlg.ptr);
 
-    QSpinBox *samplesSpin = new QSpinBox(&dlg);
+    QSpinBox *samplesSpin = new QSpinBox(dlg.ptr);
     samplesSpin->setRange(20, 5000);
     samplesSpin->setSingleStep(50);
     samplesSpin->setValue(300);
 
-    QDoubleSpinBox *confSpin = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *confSpin = new QDoubleSpinBox(dlg.ptr);
     confSpin->setRange(50.0, 99.9);
     confSpin->setDecimals(1);
     confSpin->setSingleStep(1.0);
     confSpin->setSuffix(QStringLiteral("%"));
     confSpin->setValue(95.0);
 
-    QComboBox *modeCombo = new QComboBox(&dlg);
+    QComboBox *modeCombo = new QComboBox(dlg.ptr);
     modeCombo->addItem(tr("Residual Resampling (Homoscedastic / Weighted)"));
     modeCombo->addItem(tr("Wild Bootstrap (Heteroscedastic Rademacher)"));
 
@@ -1154,25 +1157,28 @@ void FitDialog::showBootstrapDialog()
     fl->addRow(tr("Resampling Mode:"), modeCombo);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg.ptr);
+    connect(btns, &QDialogButtonBox::accepted, dlg.ptr.data(), &QDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, dlg.ptr.data(), &QDialog::reject);
     fl->addRow(btns);
 
-    if (dlg.exec() != QDialog::Accepted || !self || !fitterGuard || !d_fitter)
+    if (dlg.ptr->exec() != QDialog::Accepted || !dlg.ptr || !self || !fitterGuard || !d_fitter)
         return;
 
+    const int nSamples = samplesSpin->value();
+    const double confPct = confSpin->value();
+    const int bootMode = modeCombo->currentIndex();
+
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    Fit::BootstrapResult boot = d_fitter->runBootstrapCI(
-            samplesSpin->value(), confSpin->value() / 100.0, modeCombo->currentIndex());
+    Fit::BootstrapResult boot = d_fitter->runBootstrapCI(nSamples, confPct / 100.0, bootMode);
     QApplication::restoreOverrideCursor();
 
     if (!self)
         return;
 
     if (!boot.valid) {
-        QMessageBox::warning(parentWidget(), tr("Bootstrap Confidence Intervals"),
-                             tr("Bootstrap resampling failed to converge on enough replicates."));
+        SafeModal::warning(parentWidget(), tr("Bootstrap Confidence Intervals"),
+                           tr("Bootstrap resampling failed to converge on enough replicates."));
         return;
     }
 
@@ -1184,7 +1190,7 @@ void FitDialog::showBootstrapDialog()
         QString msg = QString("[%1 - %2 (%3 %4, %5% CI)]\n")
                               .arg(tr("Bootstrap CI"), bootDatasetLabel,
                                    QString::number(boot.nSuccess), tr("replicates"),
-                                   QLocale().toString(confSpin->value(), 'f', 1));
+                                   QLocale().toString(confPct, 'f', 1));
         for (int i = 0; i < boxParams->rowCount() && i < boot.meanParams.size(); ++i) {
             QString pName = boxParams->item(i, 0) ? boxParams->item(i, 0)->text()
                                                   : QString("p%1").arg(i + 1);
@@ -1199,19 +1205,21 @@ void FitDialog::showBootstrapDialog()
 
     // Always display bootstrap intervals directly to the user even if Results Log output is off.
     if (!ApplicationWindow::isNonInteractiveContext(this)) {
-        QDialog resDlg(parentWidget());
-        resDlg.setWindowTitle(tr("Bootstrap Confidence Intervals"));
-        resDlg.setMinimumSize(460, 260);
-        QVBoxLayout *rvl = new QVBoxLayout(&resDlg);
+        SafeWidgetGuard<QDialog> resDlg{ QPointer<QDialog>(new QDialog(parentWidget())) };
+        if (!resDlg.ptr)
+            return;
+        resDlg.ptr->setWindowTitle(tr("Bootstrap Confidence Intervals"));
+        resDlg.ptr->setMinimumSize(460, 260);
+        QVBoxLayout *rvl = new QVBoxLayout(resDlg.ptr);
         QLabel *hdr = new QLabel(
                 tr("Curve: %1 | Successful replicates: %2 | Confidence level: %3%")
                         .arg(bootDatasetLabel, QString::number(boot.nSuccess),
-                             QLocale().toString(confSpin->value(), 'f', 1)),
-                &resDlg);
+                             QLocale().toString(confPct, 'f', 1)),
+                resDlg.ptr);
         rvl->addWidget(hdr);
 
         const int nRows = qMin(boxParams->rowCount(), int(boot.meanParams.size()));
-        QTableWidget *tbl = new QTableWidget(nRows, 5, &resDlg);
+        QTableWidget *tbl = new QTableWidget(nRows, 5, resDlg.ptr);
         tbl->setHorizontalHeaderLabels(
                 { tr("Parameter"), tr("Mean"), tr("SE"), tr("CI Low"), tr("CI High") });
         tbl->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -1227,10 +1235,10 @@ void FitDialog::showBootstrapDialog()
         }
         rvl->addWidget(tbl, 1);
 
-        QDialogButtonBox *okBox = new QDialogButtonBox(QDialogButtonBox::Ok, &resDlg);
-        connect(okBox, &QDialogButtonBox::accepted, &resDlg, &QDialog::accept);
+        QDialogButtonBox *okBox = new QDialogButtonBox(QDialogButtonBox::Ok, resDlg.ptr);
+        connect(okBox, &QDialogButtonBox::accepted, resDlg.ptr.data(), &QDialog::accept);
         rvl->addWidget(okBox);
-        resDlg.exec();
+        resDlg.ptr->exec();
         if (!self)
             return;
     }
@@ -1626,22 +1634,22 @@ void FitDialog::saveUserFunction()
     QPointer<FitDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
     if (editBox->toPlainText().isEmpty()) {
-        QMessageBox::critical(msgParent.data(), tr("Input function error"),
-                              tr("Please enter a valid function!"));
+        SafeModal::critical(msgParent.data(), tr("Input function error"),
+                            tr("Please enter a valid function!"));
         if (!self)
             return;
         editBox->setFocus();
         return;
     } else if (boxName->text().isEmpty()) {
-        QMessageBox::critical(msgParent.data(), tr("Input function error"),
-                              tr("Please enter a function name!"));
+        SafeModal::critical(msgParent.data(), tr("Input function error"),
+                            tr("Please enter a function name!"));
         if (!self)
             return;
         boxName->setFocus();
         return;
     } else if (boxParam->text().remove(QRegExp("[,;\\s]")).isEmpty()) {
-        QMessageBox::critical(msgParent.data(), tr("Input function error"),
-                              tr("Please enter at least one parameter name!"));
+        SafeModal::critical(msgParent.data(), tr("Input function error"),
+                            tr("Please enter at least one parameter name!"));
         if (!self)
             return;
         boxParam->setFocus();
@@ -1649,10 +1657,10 @@ void FitDialog::saveUserFunction()
     }
 
     if (d_built_in_function_names.contains(boxName->text())) {
-        QMessageBox::critical(msgParent.data(), tr("Error: function name"),
-                              "<p><b>" + boxName->text() + "</b>"
-                                      + tr(" is a built-in function name"
-                                           "<p>You must choose another name for your function!"));
+        SafeModal::critical(msgParent.data(), tr("Error: function name"),
+                            "<p><b>" + boxName->text() + "</b>"
+                                    + tr(" is a built-in function name"
+                                         "<p>You must choose another name for your function!"));
         if (!self)
             return;
         editBox->setFocus();
@@ -1661,8 +1669,8 @@ void FitDialog::saveUserFunction()
     QRegularExpression selfRe(QStringLiteral("\\b") + QRegularExpression::escape(boxName->text())
                               + QStringLiteral("\\b"));
     if (selfRe.match(editBox->toPlainText()).hasMatch()) {
-        QMessageBox::critical(msgParent.data(), tr("Input function error"),
-                              tr("You can't define functions recursively!"));
+        SafeModal::critical(msgParent.data(), tr("Input function error"),
+                            tr("You can't define functions recursively!"));
         if (!self)
             return;
         editBox->setFocus();
@@ -1966,13 +1974,20 @@ void FitDialog::addUserFunctions(const QStringList &list)
     for (int i = 0; i < list.count(); i++) {
         QString s = list.at(i).simplified();
         if (!s.isEmpty()) {
+            int pos1 = s.indexOf('(', 0);
+            int pos2 = (pos1 >= 0) ? s.indexOf(')', pos1) : -1;
+            if (pos1 < 0 || pos2 <= pos1)
+                continue;
+            const QString args = s.mid(pos1 + 1, pos2 - pos1 - 1);
+            const int commaPos = args.indexOf(',');
+            if (commaPos < 0)
+                continue;
+            const QString params = args.mid(commaPos + 1).trimmed();
+            if (params.isEmpty())
+                continue;
             d_user_functions << s;
-
-            int pos1 = s.indexOf("(", 0);
-            d_user_function_names << s.left(pos1);
-
-            int pos2 = s.indexOf(")", pos1);
-            d_user_function_params << s.mid(pos1 + 4, pos2 - pos1 - 4);
+            d_user_function_names << s.left(pos1).trimmed();
+            d_user_function_params << params;
         }
     }
 }
@@ -2187,13 +2202,23 @@ bool FitDialog::selectRecentModel(const QString &modelName)
 void FitDialog::choosePluginsFolder()
 {
     QPointer<FitDialog> self(this);
-    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent());
+    QPointer<ApplicationWindow> app(qobject_cast<ApplicationWindow *>(this->parent()));
     if (!app)
         return;
     QPointer<QWidget> dlgParent(parentWidget());
-    QString dir = QFileDialog::getExistingDirectory(dlgParent.data(), tr("Choose the plugins folder"),
-                                                    QDir::currentPath(), QFileDialog::ShowDirsOnly);
-    if (!self || dir.isEmpty())
+    SafeWidgetGuard<QFileDialog> fileGuard{ QPointer<QFileDialog>(
+            new QFileDialog(dlgParent.data(), tr("Choose the plugins folder"),
+                            QDir::currentPath())) };
+    if (!fileGuard.ptr)
+        return;
+    fileGuard.ptr->setFileMode(QFileDialog::Directory);
+    fileGuard.ptr->setOption(QFileDialog::ShowDirsOnly, true);
+    const int res = fileGuard.ptr->exec();
+    if (!self || !app || !fileGuard.ptr || res != QDialog::Accepted)
+        return;
+    const QStringList selected = fileGuard.ptr->selectedFiles();
+    const QString dir = selected.isEmpty() ? QString() : selected.first();
+    if (dir.isEmpty())
         return;
     {
         d_plugin_files_list.clear();
@@ -2437,7 +2462,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
         curve = boxCurve->currentText();
         QStringList curvesList = d_graph->analysableCurvesList();
         if (curve.isEmpty() || (!curvesList.contains(curve) && !d_graph->curvesList().contains(curve))) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     msgParent.data(), tr("Warning"),
                     tr("The curve <b> %1 </b> doesn't exist anymore! Operation aborted!").arg(curve));
             if (!self)
@@ -2459,8 +2484,8 @@ bool FitDialog::performFit(int maxIterationsOverride)
                      && d_exact_from == cMin && d_exact_to == cMax);
         }
     } else if (!d_source_table || inputXColBox->count() == 0 || inputYColBox->count() == 0) {
-        QMessageBox::warning(msgParent.data(), tr("Warning"),
-                             tr("Please select a valid table and X/Y columns."));
+        SafeModal::warning(msgParent.data(), tr("Warning"),
+                           tr("Please select a valid table and X/Y columns."));
         return false;
     }
 
@@ -2470,7 +2495,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
     double start = 0.0, end = 0.0, eps = 0.0;
     QString errMsg;
     if (!resolveEffectiveRange(&start, &end, &errMsg)) {
-        QMessageBox::critical(msgParent.data(), tr("Range limit error"), errMsg);
+        SafeModal::critical(msgParent.data(), tr("Range limit error"), errMsg);
         if (!self)
             return false;
         boxFrom->setFocus();
@@ -2478,8 +2503,8 @@ bool FitDialog::performFit(int maxIterationsOverride)
     }
 
     if (start >= end) {
-        QMessageBox::critical(msgParent.data(), tr("Input error"),
-                              tr("Please enter x limits that satisfy: from < end!"));
+        SafeModal::critical(msgParent.data(), tr("Input error"),
+                            tr("Please enter x limits that satisfy: from < end!"));
         if (!self)
             return false;
         boxTo->setFocus();
@@ -2487,7 +2512,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
     }
 
     if (!evalScalarExpr(boxTolerance->text().toLower(), &eps, &errMsg)) {
-        QMessageBox::critical(msgParent.data(), tr("Tolerance input error"), errMsg);
+        SafeModal::critical(msgParent.data(), tr("Tolerance input error"), errMsg);
         if (!self)
             return false;
         boxTolerance->setFocus();
@@ -2495,8 +2520,8 @@ bool FitDialog::performFit(int maxIterationsOverride)
     }
 
     if (eps <= 0.0 || eps >= 1.0) {
-        QMessageBox::critical(msgParent.data(), tr("Tolerance input error"),
-                              tr("The tolerance value must be positive and less than 1!"));
+        SafeModal::critical(msgParent.data(), tr("Tolerance input error"),
+                            tr("The tolerance value must be positive and less than 1!"));
         if (!self)
             return false;
         boxTolerance->setFocus();
@@ -2535,7 +2560,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
 
         double v = 0.0;
         if (!evalScalarExpr(valItem->text(), &v, &errMsg)) {
-            QMessageBox::critical(msgParent.data(), tr("Initial guess error"), errMsg);
+            SafeModal::critical(msgParent.data(), tr("Initial guess error"), errMsg);
             if (!self)
                 return false;
             boxParams->setCurrentCell(i, 1);
@@ -2550,7 +2575,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
             double loVal = -std::numeric_limits<double>::infinity();
             double hiVal = std::numeric_limits<double>::infinity();
             if (!loTxt.isEmpty() && !evalScalarExpr(loTxt, &loVal, &errMsg)) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         msgParent.data(), tr("Bound input error"),
                         tr("Invalid lower bound for parameter '%1': %2").arg(nameItem->text(), errMsg));
                 if (!self)
@@ -2559,7 +2584,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
                 return false;
             }
             if (!hiTxt.isEmpty() && !evalScalarExpr(hiTxt, &hiVal, &errMsg)) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         msgParent.data(), tr("Bound input error"),
                         tr("Invalid upper bound for parameter '%1': %2").arg(nameItem->text(), errMsg));
                 if (!self)
@@ -2568,7 +2593,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
                 return false;
             }
             if (loVal > hiVal) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         msgParent.data(), tr("Bound input error"),
                         tr("Lower bound must be <= upper bound for parameter '%1'.")
                                 .arg(nameItem->text()));
@@ -2589,14 +2614,14 @@ bool FitDialog::performFit(int maxIterationsOverride)
     QString builtInFuncName;
     if (useBuiltInCat) {
         if (!funcBox->currentItem()) {
-            QMessageBox::warning(msgParent.data(), tr("Input error"),
-                                 tr("Please select a fit function."));
+            SafeModal::warning(msgParent.data(), tr("Input error"),
+                               tr("Please select a fit function."));
             return false;
         }
         builtInFuncName = funcBox->currentItem()->text();
         auto checkTauNonZero = [&](int idx) -> bool {
             if (idx < rows && std::abs(paramsInit[static_cast<size_t>(idx)]) < 1e-300) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         msgParent.data(), tr("Initial guess error"),
                         tr("Initial time constant '%1' cannot be zero.")
                                 .arg(parameters.value(idx)));
@@ -2617,8 +2642,8 @@ bool FitDialog::performFit(int maxIterationsOverride)
     } else if (usePluginCat) {
         const int pluginRow = funcBox ? funcBox->currentRow() : -1;
         if (pluginRow < 0 || pluginRow >= d_plugin_files_list.size()) {
-            QMessageBox::warning(msgParent.data(), tr("Input error"),
-                                 tr("Please select a plugin fit function."));
+            SafeModal::warning(msgParent.data(), tr("Input error"),
+                               tr("Please select a plugin fit function."));
             return false;
         }
     }
@@ -2628,20 +2653,72 @@ bool FitDialog::performFit(int maxIterationsOverride)
 
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent());
 
+    QPointer<MultiLayer> createdPlotMl;
+    const bool tableModeBefore = (d_graph == nullptr);
+    QString tableXShort;
+    QString tableYShort;
+    int tableRowStart = 0;
+    int tableRowEnd = -1;
+    if (tableModeBefore && d_source_table) {
+        tableXShort = inputXColBox ? inputXColBox->currentText() : QString();
+        tableYShort = inputYColBox ? inputYColBox->currentText() : QString();
+        tableRowStart = rowFromSpin ? qMax(0, rowFromSpin->value() - 1) : 0;
+        tableRowEnd = rowToSpin ? qMax(tableRowStart, rowToSpin->value() - 1) : -1;
+    }
+
     if (!d_graph && maxIterationsOverride <= 0 && chkPlotFitCurve && chkPlotFitCurve->isChecked()
         && app && d_source_table && inputYColBox) {
-        const QString yFull = d_source_table->name() + "_" + inputYColBox->currentText();
+        const QString xFull =
+                tableXShort.isEmpty() ? QString() : (d_source_table->name() + "_" + tableXShort);
+        const QString yFull = d_source_table->name() + "_" + tableYShort;
         if (MultiLayer *ml = app->multilayerPlot(d_source_table, QStringList() << yFull,
-                                                 Graph::Scatter)) {
-            if (Graph *newG = ml->activeGraph()) {
+                                                 Graph::Scatter, tableRowStart, tableRowEnd,
+                                                 xFull)) {
+            Graph *newG = ml->activeGraph();
+            const QStringList curves = newG ? newG->analysableCurvesList() : QStringList();
+            if (newG && !curves.isEmpty()) {
+                createdPlotMl = ml;
                 d_graph = newG;
-                curve = newG->analysableCurvesList().isEmpty()
-                        ? QString()
-                        : newG->analysableCurvesList().first();
+                d_result_box = nullptr;
+                d_result_box_graph = nullptr;
+                d_result_box_key = -1;
+                updateTableModeUi();
+                curve = curves.first();
+                if (boxCurve) {
+                    boxCurve->clear();
+                    boxCurve->addItems(curves);
+                    const int cIdx = boxCurve->findText(curve);
+                    if (cIdx >= 0)
+                        boxCurve->setCurrentIndex(cIdx);
+                }
+                connect(d_graph, SIGNAL(closedGraph()), this, SLOT(close()));
+                connect(d_graph, &QObject::destroyed, this, [this]() {
+                    d_graph = nullptr;
+                    close();
+                });
+                connect(d_graph, SIGNAL(dataRangeChanged()), this, SLOT(changeDataRange()));
                 isAutoFullRange = true;
+            } else {
+                ml->askOnCloseEvent(false);
+                ml->close();
             }
         }
     }
+
+    auto rollbackCreatedPlot = [&]() {
+        if (!createdPlotMl)
+            return;
+        if (d_graph) {
+            disconnect(d_graph, nullptr, this, nullptr);
+            d_graph = nullptr;
+        }
+        curve.clear();
+        isAutoFullRange = false;
+        updateTableModeUi();
+        createdPlotMl->askOnCloseEvent(false);
+        createdPlotMl->close();
+        createdPlotMl = nullptr;
+    };
 
     if (d_fitter) {
         delete d_fitter;
@@ -2668,6 +2745,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
             delete d_fitter;
             d_fitter = 0;
             activeFitter = nullptr;
+            rollbackCreatedPlot();
             return false;
         }
         const int needP = d_fitter->numParameters();
@@ -2720,6 +2798,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
         delete d_fitter;
         d_fitter = 0;
         activeFitter = nullptr;
+        rollbackCreatedPlot();
         return false;
     }
 
@@ -2739,21 +2818,22 @@ bool FitDialog::performFit(int maxIterationsOverride)
         return false;
     if (!weightOk) {
         if (weightIdx == 4 || weightIdx == 6) {
-            QMessageBox::critical(msgParent.data(), tr("Weighting Error"),
-                                  tr("Could not read valid weight/variance values from column %1.")
-                                          .arg(colFullName));
+            SafeModal::critical(msgParent.data(), tr("Weighting Error"),
+                                tr("Could not read valid weight/variance values from column %1.")
+                                        .arg(colFullName));
         }
         if (!self)
             return false;
         delete d_fitter;
         d_fitter = 0;
         activeFitter = nullptr;
+        rollbackCreatedPlot();
         return false;
     }
 
     if (boxLinearConstraints && !boxLinearConstraints->text().trimmed().isEmpty()) {
         if (!d_fitter->setLinearConstraintExpr(boxLinearConstraints->text().trimmed())) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     msgParent.data(), tr("Linear Constraint Error"),
                     tr("Invalid or inconsistent linear parameter constraint expression:\n%1")
                             .arg(boxLinearConstraints->text().trimmed()));
@@ -2762,6 +2842,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
             delete d_fitter;
             d_fitter = 0;
             activeFitter = nullptr;
+            rollbackCreatedPlot();
             return false;
         }
     }
@@ -2887,12 +2968,12 @@ bool FitDialog::performFit(int maxIterationsOverride)
     if (!isStepIter && !d_fitter->converged() && (!app || !app->isHeadlessMode())
         && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
         registerFitDialogJapaneseStrings();
-        QMessageBox::warning(msgParent.data(), tr("Fit Warning"),
-                             tr("The fit did not converge.") + "\n" + d_fitter->convergenceMessage()
-                                     + "\n\n"
-                                     + tr("The curve and parameters shown are the last iterate. "
-                                          "Check the initial values, increase the number of "
-                                          "iterations, or fix some parameters, and fit again."));
+        SafeModal::warning(msgParent.data(), tr("Fit Warning"),
+                           tr("The fit did not converge.") + "\n" + d_fitter->convergenceMessage()
+                                   + "\n\n"
+                                   + tr("The curve and parameters shown are the last iterate. "
+                                        "Check the initial values, increase the number of "
+                                        "iterations, or fix some parameters, and fit again."));
         if (!self || !d_fitter)
             return false;
     }
@@ -3082,11 +3163,12 @@ void FitDialog::initXFunctionHeaderBar(QVBoxLayout *mainLayout)
             applyFitThemeSettings(s);
     });
     connect(btnSave, &QPushButton::clicked, this, [this]() {
+        QPointer<FitDialog> self(this);
         bool ok = false;
-        const QString name = QInputDialog::getText(this, tr("Save Dialog Theme"),
-                                                   tr("Theme name:"), QLineEdit::Normal,
-                                                   QString(), &ok);
-        if (!ok || name.trimmed().isEmpty())
+        const QString name = SafeModal::getText(this, tr("Save Dialog Theme"),
+                                                tr("Theme name:"), QLineEdit::Normal,
+                                                QString(), &ok);
+        if (!self || !ok || name.trimmed().isEmpty())
             return;
         DialogThemeManager::saveTheme(QStringLiteral("NLFit"), name.trimmed(),
                                       captureFitThemeSettings());
@@ -3096,7 +3178,10 @@ void FitDialog::initXFunctionHeaderBar(QVBoxLayout *mainLayout)
             d_theme_combo->setCurrentIndex(idx);
     });
     connect(btnManage, &QPushButton::clicked, this, [this]() {
+        QPointer<FitDialog> self(this);
         DialogThemeManager::showManageThemesDialog(this, QStringLiteral("NLFit"));
+        if (!self)
+            return;
         refreshThemeCombo();
     });
 
@@ -3329,8 +3414,8 @@ bool FitDialog::validInitialValues()
     for (int i = 0; i < boxParams->rowCount(); i++) {
         QTableWidgetItem *valItem = boxParams->item(i, 1);
         if (!valItem || valItem->text().trimmed().isEmpty()) {
-            QMessageBox::critical(msgParent.data(), tr("Input error"),
-                                  tr("Please enter initial guesses for your parameters!"));
+            SafeModal::critical(msgParent.data(), tr("Input error"),
+                                tr("Please enter initial guesses for your parameters!"));
             if (self)
                 boxParams->setCurrentCell(i, 1);
             return false;
@@ -3339,7 +3424,7 @@ bool FitDialog::validInitialValues()
         double val = 0.0;
         QString errMsg;
         if (!evalScalarExpr(valItem->text(), &val, &errMsg)) {
-            QMessageBox::critical(msgParent.data(), tr("Initial guess error"), errMsg);
+            SafeModal::critical(msgParent.data(), tr("Initial guess error"), errMsg);
             if (self)
                 boxParams->setCurrentCell(i, 1);
             return false;

@@ -1148,6 +1148,7 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
 
     struct CurveEntrySpec {
         int ci = -1;
+        long curveKey = -1;
         QString label;
     };
     QVector<CurveEntrySpec> specs;
@@ -1173,13 +1174,19 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
             if (!tail.isEmpty() && tail.trimmed() != autoMacro)
                 currentLbl = tail;
         }
-        specs.append({ ci, currentLbl });
+        specs.append({ ci, g->curveKey(ci), currentLbl });
     }
 
     bool canReuse = (d_leg_rows_graph == g && d_leg_curve_rows.size() == specs.size());
     for (int i = 0; canReuse && i < specs.size(); ++i) {
         if (d_leg_curve_rows[i].curveIndex != specs[i].ci || !d_leg_curve_rows[i].edit
             || !d_leg_curve_rows[i].swatchLabel || !d_leg_curve_rows[i].previewLabel) {
+            canReuse = false;
+            break;
+        }
+        const QVariant cachedKey = d_leg_curve_rows[i].edit->property("_tgCurveKey");
+        if (!cachedKey.isValid()
+            || static_cast<long>(cachedKey.toLongLong()) != specs[i].curveKey) {
             canReuse = false;
         }
     }
@@ -1210,6 +1217,7 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
 
     for (const CurveEntrySpec &spec : specs) {
         const int ci = spec.ci;
+        const long curveKey = spec.curveKey;
         QWidget *rowW = new QWidget(d_leg_entries_wrap);
         QVBoxLayout *rowWrapLay = new QVBoxLayout(rowW);
         rowWrapLay->setContentsMargins(0, 0, 0, 0);
@@ -1224,6 +1232,7 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
         swLbl->setFixedSize(24, 16);
 
         QLineEdit *edit = new QLineEdit(rowW);
+        edit->setProperty("_tgCurveKey", QVariant::fromValue<qlonglong>(curveKey));
         edit->installEventFilter(this);
         syncLineEditClean(edit, spec.label);
         wirePendingEditCue(edit);
@@ -1243,9 +1252,12 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
         resetBtn->setToolTip(tr("Reset to automatic curve name"));
 
         const QPointer<Graph> gp(g);
-        auto commitCurveLabel = [this, gp, ci](const QString &newLbl) {
-            if (d_syncing_props || !gp || !d_target_ml)
+        auto commitCurveLabel = [this, gp, ci, curveKey](const QString &newLbl) {
+            if (d_syncing_props || !gp || !d_target_ml
+                || gp->multiLayerParent() != d_target_ml.data() || ci < 0
+                || ci >= gp->curves() || gp->curveKey(ci) != curveKey) {
                 return;
+            }
             const QString before = d_target_ml->captureUndoSnapshot();
             const bool createdLegend = !gp->hasLegend();
             if (createdLegend)
@@ -1321,8 +1333,8 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
             commitCurveLabel(edit->text());
         });
 
-        connect(resetBtn, &QToolButton::clicked, this, [gp, ci, edit, commitCurveLabel]() {
-            if (!gp || ci < 0 || ci >= gp->curves())
+        connect(resetBtn, &QToolButton::clicked, this, [gp, ci, curveKey, edit, commitCurveLabel]() {
+            if (!gp || ci < 0 || ci >= gp->curves() || gp->curveKey(ci) != curveKey)
                 return;
             QwtPlotCurve *c = gp->curve(ci);
             // 自動の曲線名（列から作る名前）に戻す。独自ラベルは commitCurveLabel が外す。

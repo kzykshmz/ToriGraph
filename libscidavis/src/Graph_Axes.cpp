@@ -79,6 +79,7 @@
 #include <QFile>
 #include <QImage>
 #include <QMessageBox>
+#include "SafeModalDialog.h"
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPainter>
@@ -1466,7 +1467,7 @@ void Graph::setLabelsTextFormat(int axis, Table *table, const QString &columnNam
         if (aw && aw->isNonInteractive())
             return;
 
-        QMessageBox::critical(
+        SafeModal::critical(
                 this, tr("Internal Error"),
                 tr("<html>Failed to set axis labels on Graph %1. Maybe you're trying to open a "
                    "corrupted"
@@ -1509,8 +1510,8 @@ void Graph::setLabelsDateTimeFormat(int axis, AxisType type, const QString &form
 #endif
     if ((int)list.count() < 2 || list[1].isEmpty()) {
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::critical(this, tr("Error"),
-                                  tr("Couldn't change the axis type to the requested format!"));
+            SafeModal::critical(this, tr("Error"),
+                                tr("Couldn't change the axis type to the requested format!"));
         }
         return;
     }

@@ -29,6 +29,7 @@
 #include "IconLoader.h"
 #include "core/column/Column.h"
 #include "future/table/TableModel.h"
+#include "SafeModalDialog.h"
 
 #include <qwt_plot.h>
 #include <qwt_plot_canvas.h>
@@ -1859,7 +1860,7 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
     const QString blocker = plotBlockerForTable(table, type);
     if (!blocker.isEmpty()) {
         if (!isNonInteractiveContext(this))
-            QMessageBox::information(this, tr("Nothing to plot yet"), blocker);
+            SafeModal::information(this, tr("Nothing to plot yet"), blocker);
         else
             statusBar()->showMessage(QString(blocker).replace(QStringLiteral("<p>"),
                                                               QStringLiteral(" ")),
@@ -1883,18 +1884,23 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
                 settings.value(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"), false)
                         .toBool();
         if (!autoPlotAllY && !isNonInteractiveContext(this)) {
-            QDialog dlg(this);
-            dlg.setObjectName(QStringLiteral("OriginPlotSetupDialog"));
-            dlg.setAccessibleName(tr("Plot Setup"));
-            dlg.setWindowTitle(tr("Plot Setup"));
-            dlg.setMinimumWidth(360);
+            QPointer<ApplicationWindow> safeSelf(this);
+            QPointer<Table> safeTable(table);
+            SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(this)) };
+            if (!dlgGuard.ptr)
+                return nullptr;
+            QDialog *dlg = dlgGuard.ptr.data();
+            dlg->setObjectName(QStringLiteral("OriginPlotSetupDialog"));
+            dlg->setAccessibleName(tr("Plot Setup"));
+            dlg->setWindowTitle(tr("Plot Setup"));
+            dlg->setMinimumWidth(360);
 
-            auto *vbox = new QVBoxLayout(&dlg);
+            auto *vbox = new QVBoxLayout(dlg);
             vbox->addWidget(new QLabel(
-                    tr("No worksheet columns are selected. Choose columns to plot:"), &dlg));
+                    tr("No worksheet columns are selected. Choose columns to plot:"), dlg));
 
             auto *form = new QFormLayout();
-            auto *xCombo = new QComboBox(&dlg);
+            auto *xCombo = new QComboBox(dlg);
             xCombo->setObjectName(QStringLiteral("OriginPlotSetup_XCombo"));
             xCombo->setAccessibleName(tr("X Column"));
             xCombo->addItem(tr("(Default X / Row Index)"), QString());
@@ -1909,8 +1915,8 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
             form->addRow(tr("X Column:"), xCombo);
             vbox->addLayout(form);
 
-            vbox->addWidget(new QLabel(tr("Y / Data Columns:"), &dlg));
-            auto *yList = new QListWidget(&dlg);
+            vbox->addWidget(new QLabel(tr("Y / Data Columns:"), dlg));
+            auto *yList = new QListWidget(dlg);
             yList->setObjectName(QStringLiteral("OriginPlotSetup_YList"));
             yList->setAccessibleName(tr("Y / Data Columns"));
             const bool singleVar =
@@ -1936,7 +1942,7 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
             QCheckBox *attachErrCheck = nullptr;
             if (hasErrCols && !singleVar) {
                 attachErrCheck = new QCheckBox(
-                        tr("Attach designated X/Y error columns to selected Y curves"), &dlg);
+                        tr("Attach designated X/Y error columns to selected Y curves"), dlg);
                 attachErrCheck->setObjectName(QStringLiteral("OriginPlotSetup_AttachErrCheck"));
                 attachErrCheck->setAccessibleName(
                         tr("Attach designated X/Y error columns to selected Y curves"));
@@ -1945,21 +1951,23 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
             }
 
             auto *autoCheck = new QCheckBox(
-                    tr("Always plot all Y columns automatically when nothing is selected"), &dlg);
+                    tr("Always plot all Y columns automatically when nothing is selected"), dlg);
             autoCheck->setObjectName(QStringLiteral("OriginPlotSetup_AutoPlotAllYCheck"));
             autoCheck->setAccessibleName(
                     tr("Always plot all Y columns automatically when nothing is selected"));
             vbox->addWidget(autoCheck);
 
-            auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
             bb->setObjectName(QStringLiteral("OriginPlotSetup_Buttons"));
             bb->setAccessibleName(tr("Plot Setup Buttons"));
             vbox->addWidget(bb);
-            connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-            connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            connect(bb, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+            connect(bb, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
 
-            if (dlg.exec() != QDialog::Accepted)
+            if (dlgGuard.ptr->exec() != QDialog::Accepted || !safeSelf || !safeTable
+                || !dlgGuard.ptr) {
                 return nullptr;
+            }
 
             if (autoCheck->isChecked())
                 settings.setValue(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"), true);
@@ -2301,12 +2309,13 @@ void ApplicationWindow::offerPlotAfterImport(Table *table)
                 Table *rawTable = safeTable.data();
                 const QString tblName = rawTable ? rawTable->name() : QString();
                 const QString colName = rawTable ? rawTable->colName(candX) : QString();
-                const QMessageBox::StandardButton ans = QMessageBox::question(
+                QPointer<ApplicationWindow> self(this);
+                const QMessageBox::StandardButton ans = SafeModal::question(
                         this, tr("Set X Column"),
                         tr("No X column is assigned in \"%1\". Set column \"%2\" as X and plot now?")
                                 .arg(tblName, colName),
                         QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
-                if (ans != QMessageBox::Yes || !safeTable)
+                if (ans != QMessageBox::Yes || !self || !safeTable)
                     return;
                 safeTable->setColPlotDesignation(candX, SciDAVis::X);
             }
@@ -2386,7 +2395,11 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
                          tr("Edit Reference Line..."), this, [this, safeG, refIdx]() {
                              if (!safeG)
                                  return;
-                             if (safeG->editReferenceLineDialog(refIdx) && d_graph_inspector_dock)
+                             QPointer<ApplicationWindow> self(this);
+                             const bool edited = safeG->editReferenceLineDialog(refIdx);
+                             if (!self)
+                                 return;
+                             if (edited && d_graph_inspector_dock)
                                  d_graph_inspector_dock->refreshAll();
                          });
             cm.addAction(IconLoader::duotoneIcon(QStringLiteral("delete"), 16),

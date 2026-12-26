@@ -39,6 +39,7 @@
 #include "ApplicationWindow.h"
 #include "Folder.h"
 #include "IconLoader.h"
+#include "SafeModalDialog.h"
 
 #include <QPushButton>
 #include <QLabel>
@@ -55,8 +56,6 @@
 #include <QMenu>
 #include <QPointer>
 #include <QSignalBlocker>
-
-#include <QMessageBox>
 
 namespace {
 
@@ -399,12 +398,16 @@ void CurvesDialog::showPlotAssociations()
     ApplicationWindow *app = appWindow();
     if (app) {
         QPointer<CurvesDialog> self(this);
-        AssociationsDialog ad(app, Qt::WindowStaysOnTopHint);
+        SafeWidgetGuard<AssociationsDialog> ad{ QPointer<AssociationsDialog>(
+                new AssociationsDialog(app, Qt::WindowStaysOnTopHint)) };
+        if (!ad.ptr)
+            return;
         if (MultiLayer *ml = d_graphGuard->multiLayerParent())
-            ad.setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
-        ad.setGraph(d_graphGuard.data());
-        ad.initTablesList(app->tableList(), curve);
-        ad.exec();
+            ad.ptr->setProperty("targetMultiLayerPtr",
+                                QVariant::fromValue(static_cast<QObject *>(ml)));
+        ad.ptr->setGraph(d_graphGuard.data());
+        ad.ptr->initTablesList(app->tableList(), curve);
+        ad.ptr->exec();
         if (!self)
             return;
         if (d_graphGuard) {
@@ -437,31 +440,45 @@ QSize CurvesDialog::sizeHint() const
 
 void CurvesDialog::contextMenuEvent(QContextMenuEvent *e)
 {
-    QPoint pos = available->viewport()->mapFromGlobal(QCursor::pos());
-    QRect rect = available->visualItemRect(available->currentItem());
-    if (rect.contains(pos)) {
-        QMenu contextMenu(this);
-        QList<QListWidgetItem *> lst = available->selectedItems();
-        if (lst.size() > 1)
-            contextMenu.addAction(tr("&Plot Selection"), this, SLOT(addCurves()));
-        else if (lst.size() == 1)
-            contextMenu.addAction(tr("&Plot"), this, SLOT(addCurves()));
-        contextMenu.exec(QCursor::pos());
-    }
-
-    pos = contents->viewport()->mapFromGlobal(QCursor::pos());
-    rect = contents->visualItemRect(contents->currentItem());
-    if (rect.contains(pos)) {
-        QMenu contextMenu(this);
-        QList<QListWidgetItem *> lst = contents->selectedItems();
-        if (lst.size() > 1)
-            contextMenu.addAction(tr("&Delete Selection"), this, SLOT(removeCurves()));
-        else if (lst.size() == 1)
-            contextMenu.addAction(tr("&Delete Curve"), this, SLOT(removeCurves()));
-        contextMenu.exec(QCursor::pos());
-    }
-
     e->accept();
+    QPointer<CurvesDialog> self(this);
+    QPointer<QListWidget> availGuard(available);
+    QPointer<QListWidget> contentsGuard(contents);
+    if (availGuard) {
+        QPoint pos = availGuard->viewport()->mapFromGlobal(QCursor::pos());
+        QRect rect = availGuard->visualItemRect(availGuard->currentItem());
+        if (rect.contains(pos)) {
+            SafeWidgetGuard<QMenu> contextMenu{ QPointer<QMenu>(new QMenu(this)) };
+            if (!contextMenu.ptr)
+                return;
+            QList<QListWidgetItem *> lst = availGuard->selectedItems();
+            if (lst.size() > 1)
+                contextMenu.ptr->addAction(tr("&Plot Selection"), this, SLOT(addCurves()));
+            else if (lst.size() == 1)
+                contextMenu.ptr->addAction(tr("&Plot"), this, SLOT(addCurves()));
+            contextMenu.ptr->exec(QCursor::pos());
+            if (!self)
+                return;
+        }
+    }
+
+    if (contentsGuard) {
+        QPoint pos = contentsGuard->viewport()->mapFromGlobal(QCursor::pos());
+        QRect rect = contentsGuard->visualItemRect(contentsGuard->currentItem());
+        if (rect.contains(pos)) {
+            SafeWidgetGuard<QMenu> contextMenu{ QPointer<QMenu>(new QMenu(this)) };
+            if (!contextMenu.ptr)
+                return;
+            QList<QListWidgetItem *> lst = contentsGuard->selectedItems();
+            if (lst.size() > 1)
+                contextMenu.ptr->addAction(tr("&Delete Selection"), this, SLOT(removeCurves()));
+            else if (lst.size() == 1)
+                contextMenu.ptr->addAction(tr("&Delete Curve"), this, SLOT(removeCurves()));
+            contextMenu.ptr->exec(QCursor::pos());
+            if (!self)
+                return;
+        }
+    }
 }
 
 void CurvesDialog::init()
@@ -636,23 +653,28 @@ void CurvesDialog::addCurves()
         d_graphGuard->updatePlot();
     if (addedAny && ml)
         ml->pushUndoSnapshot(tr("Add Curves"), beforeSnap);
+    QPointer<CurvesDialog> self(this);
     Graph::showPlotErrorMessage(this, emptyColumns);
-    if (!missingXColumns.isEmpty() && !ApplicationWindow::isNonInteractiveContext(this)) {
-        QMessageBox::warning(
-                this, tr("Error"),
+    if (!self)
+        return;
+    if (!missingXColumns.isEmpty() && !ApplicationWindow::isNonInteractiveContext(self.data())) {
+        SafeModal::warning(
+                self.data(), tr("Error"),
                 tr("Please set a default X column for this table, first!")
                         + QStringLiteral("<p>")
                         + tr("Right-click the header of the column to use as X and choose "
                              "\"Set Column(s) As\" > \"X\", then plot again."));
-    } else if (!selfXColumns.isEmpty() && !ApplicationWindow::isNonInteractiveContext(this)) {
-        QMessageBox::warning(
-                this, tr("Error"),
+    } else if (!selfXColumns.isEmpty() && !ApplicationWindow::isNonInteractiveContext(self.data())) {
+        SafeModal::warning(
+                self.data(), tr("Error"),
                 tr("Please select a Y column to plot!")
                         + QStringLiteral("<p>")
                         + tr("Click the header of the Y column(s) to plot (Ctrl+click for "
                              "several). A column becomes Y via right-click > \"Set Column(s) "
                              "As\" > \"Y\"."));
     }
+    if (!self)
+        return;
 
     showCurveRange(boxShowRange->isChecked());
     showCurveBtn(contents->currentRow());

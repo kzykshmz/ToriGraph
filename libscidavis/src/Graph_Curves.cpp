@@ -78,6 +78,7 @@
 #include <QFile>
 #include <QImage>
 #include <QMessageBox>
+#include "SafeModalDialog.h"
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPainter>
@@ -2527,16 +2528,22 @@ bool Graph::modifyFunctionCurve(ApplicationWindow *parent, int curve, int type,
     c->setRange(ranges[0], ranges[1]);
     c->setFormulas(effFormulas);
     c->setVariable(var);
+    QPointer<Graph> self(this);
+    QPointer<FunctionCurve> safeC(c);
     if (!c->loadData(points)) {
-        c->copy(&backup);
-        c->loadData(points);
+        if (!safeC || !self)
+            return false;
+        safeC->copy(&backup);
+        safeC->loadData(points);
         return false;
     }
+    if (!safeC || !self)
+        return false;
 
     if (type == FunctionCurve::Polar) {
         double maxR = 0.0;
-        for (int k = 0; k < c->dataSize(); ++k) {
-            const double rk = std::hypot(c->x(k), c->y(k));
+        for (int k = 0; k < safeC->dataSize(); ++k) {
+            const double rk = std::hypot(safeC->x(k), safeC->y(k));
             if (std::isfinite(rk) && rk > maxR)
                 maxR = rk;
         }
@@ -2549,10 +2556,10 @@ bool Graph::modifyFunctionCurve(ApplicationWindow *parent, int curve, int type,
         }
     }
 
-    if (legendMarkerID >= 0) { // update the legend marker
+    if (legendMarkerID >= 0 && safeC) { // update the legend marker
         Legend *mrk = (Legend *)d_plot->marker(legendMarkerID);
         if (mrk) {
-            QString text = (mrk->text()).replace(backup.legend(), c->legend());
+            QString text = (mrk->text()).replace(backup.legend(), safeC->legend());
             mrk->setText(text);
         }
     }
@@ -2604,8 +2611,14 @@ bool Graph::addFunctionCurve(ApplicationWindow *parent, int type, const QStringL
     c->setRange(ranges[0], ranges[1]);
     c->setFormulas(effFormulas);
     c->setVariable(effVar);
+    QPointer<Graph> self(this);
+    QPointer<FunctionCurve> safeC(c);
     if (!c->loadData(points)) {
-        delete c;
+        delete safeC.data();
+        return false;
+    }
+    if (!self || !safeC) {
+        delete safeC.data();
         return false;
     }
 
@@ -2661,6 +2674,12 @@ bool Graph::addFunctionCurve(ApplicationWindow *parent, int type, const QStringL
 bool Graph::insertFunctionCurve(ApplicationWindow *parent, const QStringList &func_spec, int points,
                                 int fileVersion)
 {
+    if (func_spec.isEmpty())
+        return false;
+    constexpr int kMinFuncPoints = 2;
+    constexpr int kMaxFuncPoints = 1000000;
+    points = qBound(kMinFuncPoints, points, kMaxFuncPoints);
+
     int type = FunctionCurve::Normal;
     QStringList formulas;
     QString var, name;
@@ -2713,13 +2732,19 @@ bool Graph::insertFunctionCurve(ApplicationWindow *parent, const QStringList &fu
         return true;
 
     } else if (fileVersion < 87) {
+        if (curve.isEmpty() || curve[0].isEmpty())
+            return false;
         if (curve[0][0] == 'f') {
+            if (curve.size() < 4)
+                return false;
             type = FunctionCurve::Normal;
             formulas += curve[0].section('=', 1, 1);
             var = curve[1];
             ranges += curve[2].toDouble();
             ranges += curve[3].toDouble();
         } else if (curve[0][0] == 'X') {
+            if (curve.size() < 5)
+                return false;
             type = FunctionCurve::Parametric;
             formulas += curve[0].section('=', 1, 1);
             formulas += curve[1].section('=', 1, 1);
@@ -2727,14 +2752,20 @@ bool Graph::insertFunctionCurve(ApplicationWindow *parent, const QStringList &fu
             ranges += curve[3].toDouble();
             ranges += curve[4].toDouble();
         } else if (curve[0][0] == 'R') {
+            if (curve.size() < 5)
+                return false;
             type = FunctionCurve::Polar;
             formulas += curve[0].section('=', 1, 1);
             formulas += curve[1].section('=', 1, 1);
             var = curve[2];
             ranges += curve[3].toDouble();
             ranges += curve[4].toDouble();
+        } else {
+            return false;
         }
     } else {
+        if (curve.size() < 6)
+            return false;
         type = curve[0].toInt();
         name = curve[1];
 
@@ -2744,11 +2775,15 @@ bool Graph::insertFunctionCurve(ApplicationWindow *parent, const QStringList &fu
             ranges += curve[4].toDouble();
             ranges += curve[5].toDouble();
         } else if (type == FunctionCurve::Polar || type == FunctionCurve::Parametric) {
+            if (curve.size() < 7)
+                return false;
             formulas << curve[2];
             formulas << curve[3];
             var = curve[4];
             ranges += curve[5].toDouble();
             ranges += curve[6].toDouble();
+        } else {
+            return false;
         }
     }
     return addFunctionCurve(parent, type, formulas, var, ranges, points, name);
@@ -3536,8 +3571,8 @@ bool Graph::validCurvesDataSize() const
 {
     if (!n_curves) {
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::warning(const_cast<Graph *>(this), tr("Warning"),
-                                 tr("There are no curves available on this plot!"));
+            SafeModal::warning(const_cast<Graph *>(this), tr("Warning"),
+                               tr("There are no curves available on this plot!"));
         }
         return false;
     } else {
@@ -3550,9 +3585,9 @@ bool Graph::validCurvesDataSize() const
             }
         }
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::warning(const_cast<Graph *>(this), tr("Error"),
-                                 tr("There are no curves with more than two points on this plot. "
-                                    "Operation aborted!"));
+            SafeModal::warning(const_cast<Graph *>(this), tr("Error"),
+                               tr("There are no curves with more than two points on this plot. "
+                                  "Operation aborted!"));
         }
         return false;
     }
@@ -3618,6 +3653,115 @@ void Graph::updateCurveNames(const QString &oldName, const QString &newName, boo
 
     const bool extraTagsChanged =
             ExtraPlotTypes::updateGraphTagsForRename(this, oldName, newName, updateTableName, false);
+
+    bool metaChanged = false;
+    QList<Table *> graphTables;
+    for (int i = 0; i < n_curves && i < c_keys.size(); ++i) {
+        if (auto *dc = dynamic_cast<DataCurve *>(d_plot->plotItem(c_keys[i]))) {
+            if (Table *tbl = dc->table()) {
+                if (!graphTables.contains(tbl))
+                    graphTables.append(tbl);
+            }
+        }
+    }
+    auto hasLongerLiveTableOwner = [&](const QString &ref, int prefixLen) -> bool {
+        if (prefixLen < 0 || prefixLen >= ref.size())
+            return false;
+        for (Table *tbl : graphTables) {
+            if (!tbl)
+                continue;
+            const QString tn = tbl->name();
+            if (tn.size() > prefixLen && ref.startsWith(tn + QLatin1Char('_'))
+                && tbl->colIndex(ref.mid(tn.size() + 1)) >= 0) {
+                return true;
+            }
+        }
+        ApplicationWindow *aw = nullptr;
+        for (QObject *p = parent(); p && !aw; p = p->parent())
+            aw = qobject_cast<ApplicationWindow *>(p);
+        if (aw) {
+            for (MyWidget *mw : aw->windowsList()) {
+                Table *tbl = qobject_cast<Table *>(mw);
+                if (!tbl)
+                    continue;
+                const QString tn = tbl->name();
+                if (tn.size() > prefixLen && ref.startsWith(tn + QLatin1Char('_'))
+                    && tbl->colIndex(ref.mid(tn.size() + 1)) >= 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    const QString oldTablePrefix = oldName + QLatin1Char('_');
+    const QString newTablePrefix = newName + QLatin1Char('_');
+    auto remapColRef = [&](QString &ref, Table *explicitOwner) -> bool {
+        if (ref.isEmpty())
+            return false;
+        if (updateTableName) {
+            if (!ref.startsWith(oldTablePrefix))
+                return false;
+            if (explicitOwner) {
+                const QString ownerName = explicitOwner->name();
+                if (ownerName != oldName && ownerName != newName)
+                    return false;
+            } else if (hasLongerLiveTableOwner(ref, oldName.size())) {
+                return false;
+            }
+            ref = newTablePrefix + ref.mid(oldTablePrefix.size());
+            return true;
+        }
+        if (explicitOwner) {
+            const QString tblPrefix = explicitOwner->name() + QLatin1Char('_');
+            const bool ownedRename = oldName.startsWith(tblPrefix) && newName.startsWith(tblPrefix)
+                    && (explicitOwner->colIndex(newName) >= 0
+                        || explicitOwner->colIndex(oldName) >= 0);
+            if (!ownedRename)
+                return false;
+            if (ref == oldName) {
+                ref = newName;
+                return true;
+            }
+            if (ref == oldName.mid(tblPrefix.size())) {
+                ref = newName.mid(tblPrefix.size());
+                return true;
+            }
+            return false;
+        }
+        if (ref == oldName) {
+            ref = newName;
+            return true;
+        }
+        return false;
+    };
+
+    for (int i = 0; i < axesFormatInfo.size() && i < axisType.size(); ++i) {
+        if (axisType[i] == AxisType::Txt) {
+            if (updateTableName && axesFormatInfo[i] == oldName) {
+                axesFormatInfo[i] = newName;
+                metaChanged = true;
+            } else if (remapColRef(axesFormatInfo[i], nullptr)) {
+                metaChanged = true;
+            }
+        } else if (axisType[i] == AxisType::ColHeader && updateTableName) {
+            if (axesFormatInfo[i] == oldName) {
+                axesFormatInfo[i] = newName;
+                metaChanged = true;
+            }
+        }
+    }
+    if (remapColRef(d_group_spec.pointZColumn, nullptr))
+        metaChanged = true;
+    for (int i = 0; i < n_curves && i < c_keys.size(); ++i) {
+        auto it = d_curve_label_specs.find(long(c_keys[i]));
+        if (it == d_curve_label_specs.end())
+            continue;
+        DataCurve *dc = dynamic_cast<DataCurve *>(d_plot->plotItem(c_keys[i]));
+        Table *owner = dc ? dc->table() : nullptr;
+        if (remapColRef(it.value().labelColumn, owner))
+            metaChanged = true;
+    }
 
     if (Legend *mrk = legend()) {
         auto isIdentChar = [](QChar ch) -> bool {
@@ -3750,9 +3894,9 @@ void Graph::updateCurveNames(const QString &oldName, const QString &newName, boo
 
         if (anyLegendChanged)
             mrk->setText(lst.join(QLatin1Char('\n')));
-        if (anyLegendChanged || !changedList.isEmpty() || extraTagsChanged)
+        if (anyLegendChanged || !changedList.isEmpty() || extraTagsChanged || metaChanged)
             d_plot->replot();
-    } else if (!changedList.isEmpty() || extraTagsChanged) {
+    } else if (!changedList.isEmpty() || extraTagsChanged || metaChanged) {
         d_plot->replot();
     }
 }

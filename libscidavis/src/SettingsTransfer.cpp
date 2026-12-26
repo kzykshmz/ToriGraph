@@ -8,6 +8,7 @@
 #include "ApplicationWindow.h"
 #include "I18nJapanese.h"
 #include "MultiLayer.h"
+#include "SafeModalDialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -20,12 +21,15 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QList>
 #include <QMessageBox>
+#include <QPair>
 #include <QPointer>
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QTemporaryFile>
 
 #include <mutex>
 
@@ -90,6 +94,7 @@ void registerSettingsTransferTranslations()
         reg("The file contains no settings.", "ファイルに設定がありません。");
         reg("The file does not exist.", "ファイルがありません。");
         reg("The file is not a valid INI file.", "INI ファイルとして読めません。");
+        reg("Could not save imported settings.", "読み込んだ設定を保存できませんでした。");
     });
 }
 
@@ -258,8 +263,24 @@ int SettingsTransfer::exportToIni(QSettings &src, const QString &path, QString *
     const QFileInfo fi(path);
     if (!fi.dir().exists())
         QDir().mkpath(fi.dir().absolutePath());
-    const QString tmpPath = fi.absoluteFilePath() + QStringLiteral(".tmp");
-    QFile::remove(tmpPath);
+    QTemporaryFile tmpFile(
+            QDir(fi.absolutePath()).filePath(QStringLiteral("torigraph-export-XXXXXX.ini")));
+    tmpFile.setAutoRemove(false);
+    if (!tmpFile.open()) {
+        if (error)
+            *error = QStringLiteral("cannot write '%1'").arg(path);
+        return -1;
+    }
+    const QString tmpPath = tmpFile.fileName();
+    tmpFile.close();
+    struct TempFileGuard {
+        QString path;
+        ~TempFileGuard()
+        {
+            if (!path.isEmpty())
+                QFile::remove(path);
+        }
+    } tmpGuard { tmpPath };
     int n = 0;
     {
         QSettings out(tmpPath, QSettings::IniFormat);
@@ -285,23 +306,50 @@ int SettingsTransfer::exportToIni(QSettings &src, const QString &path, QString *
         }
         out.sync();
         if (out.status() != QSettings::NoError) {
-            QFile::remove(tmpPath);
             if (error)
                 *error = QStringLiteral("cannot write '%1'").arg(path);
             return -1;
         }
     }
-    // Replace the target only once the new file is complete.
-    if (QFile::exists(fi.absoluteFilePath()) && !QFile::remove(fi.absoluteFilePath())) {
-        QFile::remove(tmpPath);
+    // Replace the target atomically so the original file survives any failure.
+    QFile tf(tmpPath);
+    if (!tf.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = QStringLiteral("cannot write '%1'").arg(path);
+        return -1;
+    }
+    QSaveFile sf(fi.absoluteFilePath());
+    if (!sf.open(QIODevice::WriteOnly)) {
+        tf.close();
+        if (error)
+            *error = QStringLiteral("cannot write '%1'").arg(path);
+        return -1;
+    }
+    bool copyOk = true;
+    char buf[65536];
+    for (;;) {
+        const qint64 got = tf.read(buf, sizeof(buf));
+        if (got < 0) {
+            copyOk = false;
+            break;
+        }
+        if (got == 0)
+            break;
+        if (sf.write(buf, got) != got) {
+            copyOk = false;
+            break;
+        }
+    }
+    tf.close();
+    if (!copyOk) {
+        sf.cancelWriting();
         if (error)
             *error = QStringLiteral("cannot replace '%1'").arg(path);
         return -1;
     }
-    if (!QFile::rename(tmpPath, fi.absoluteFilePath())) {
-        QFile::remove(tmpPath);
+    if (!sf.commit()) {
         if (error)
-            *error = QStringLiteral("cannot write '%1'").arg(path);
+            *error = QStringLiteral("cannot replace '%1'").arg(path);
         return -1;
     }
     return n;
@@ -322,6 +370,10 @@ int SettingsTransfer::importFromIni(QSettings &dst, const QString &path, QString
     }
     const QStringList keys = in.allKeys();
     int n = 0;
+    bool hasPendingPresets = false;
+    QString pendingPresetPath;
+    QByteArray pendingPresetJson;
+    QList<QPair<QString, QVariant>> pendingValues;
     for (const QString &key : keys) {
         if (isBookkeepingKey(key) || isPersonalKey(key))
             continue;
@@ -332,22 +384,109 @@ int SettingsTransfer::importFromIni(QSettings &dst, const QString &path, QString
             const QString presetPath = stylePresetsFileFor(dst);
             if (!json.isEmpty() && parseErr.error == QJsonParseError::NoError
                 && (doc.isObject() || doc.isArray()) && !presetPath.isEmpty()) {
-                QDir().mkpath(QFileInfo(presetPath).absolutePath());
-                QSaveFile sf(presetPath);
-                if (sf.open(QIODevice::WriteOnly) && sf.write(json) == json.size() && sf.commit())
-                    ++n;
+                hasPendingPresets = true;
+                pendingPresetPath = presetPath;
+                pendingPresetJson = json;
             }
             continue;
         }
-        dst.setValue(key, in.value(key));
-        ++n;
+        pendingValues.append(qMakePair(key, in.value(key)));
     }
-    if (n == 0) {
+    if (pendingValues.isEmpty() && !hasPendingPresets) {
         if (error)
             *error = trST("The file contains no settings.");
         return -1;
     }
+    bool presetExisted = false;
+    bool readPrevPresetOk = false;
+    QByteArray prevPresetBytes;
+    if (hasPendingPresets) {
+        presetExisted = QFileInfo(pendingPresetPath).isFile();
+        readPrevPresetOk = !presetExisted;
+        if (presetExisted) {
+            QFile prevFile(pendingPresetPath);
+            if (prevFile.open(QIODevice::ReadOnly)) {
+                prevPresetBytes = prevFile.readAll();
+                readPrevPresetOk = (prevFile.error() == QFileDevice::NoError);
+            }
+        }
+        if (presetExisted && !readPrevPresetOk) {
+            qWarning("SettingsTransfer::importFromIni: refusing to overwrite unreadable presets "
+                     "file '%s'.",
+                     qPrintable(pendingPresetPath));
+            if (error) {
+                *error = trST("Could not save imported settings.")
+                        + QStringLiteral(" (existing presets file could not be read)");
+            }
+            return -1;
+        }
+        QDir().mkpath(QFileInfo(pendingPresetPath).absolutePath());
+        QSaveFile sf(pendingPresetPath);
+        if (sf.open(QIODevice::WriteOnly) && sf.write(pendingPresetJson) == pendingPresetJson.size()
+            && sf.commit()) {
+            ++n;
+        } else {
+            if (error)
+                *error = trST("Could not save imported settings.");
+            return -1;
+        }
+    }
+    struct PrevSettingEntry {
+        QString key;
+        bool existed = false;
+        QVariant value;
+    };
+    QList<PrevSettingEntry> prevValues;
+    prevValues.reserve(pendingValues.size());
+    for (const auto &kv : pendingValues) {
+        PrevSettingEntry entry;
+        entry.key = kv.first;
+        entry.existed = dst.contains(kv.first);
+        if (entry.existed)
+            entry.value = dst.value(kv.first);
+        prevValues.append(entry);
+    }
+    for (const auto &kv : pendingValues) {
+        dst.setValue(kv.first, kv.second);
+        ++n;
+    }
     dst.sync();
+    if (dst.status() != QSettings::NoError) {
+        for (int i = prevValues.size() - 1; i >= 0; --i) {
+            const PrevSettingEntry &entry = prevValues.at(i);
+            if (entry.existed)
+                dst.setValue(entry.key, entry.value);
+            else
+                dst.remove(entry.key);
+        }
+        QString rollbackNote;
+        if (hasPendingPresets) {
+            if (presetExisted && readPrevPresetOk) {
+                QSaveFile restoreSf(pendingPresetPath);
+                if (restoreSf.open(QIODevice::WriteOnly)) {
+                    if (restoreSf.write(prevPresetBytes) != prevPresetBytes.size()
+                        || !restoreSf.commit()) {
+                        restoreSf.cancelWriting();
+                        qWarning("SettingsTransfer::importFromIni: failed to restore '%s'.",
+                                 qPrintable(pendingPresetPath));
+                        rollbackNote = QStringLiteral(" (failed to restore previous presets file)");
+                    }
+                } else {
+                    qWarning("SettingsTransfer::importFromIni: failed to open '%s' for rollback.",
+                             qPrintable(pendingPresetPath));
+                    rollbackNote = QStringLiteral(" (failed to restore previous presets file)");
+                }
+            } else if (!presetExisted && QFile::exists(pendingPresetPath)
+                       && !QFile::remove(pendingPresetPath)) {
+                qWarning("SettingsTransfer::importFromIni: failed to remove '%s' during rollback.",
+                         qPrintable(pendingPresetPath));
+                rollbackNote = QStringLiteral(" (failed to remove imported presets file)");
+            }
+        }
+        if (error)
+            *error = trST("Could not save imported settings.") + rollbackNote;
+        return -1;
+    }
     return n;
 }
 
@@ -450,19 +589,20 @@ QAction *SettingsTransfer::action(ApplicationWindow *app, ActionId id)
 
 void SettingsTransfer::exportInteractive(ApplicationWindow *app)
 {
-    if (!app)
+    QPointer<ApplicationWindow> callerGuard(app);
+    if (!callerGuard)
         return;
     if (saveSuppressed()) {
-        const auto ans = QMessageBox::question(
-                app, trST("Export Settings"),
+        const auto ans = SafeModal::question(
+                callerGuard.data(), trST("Export Settings"),
                 trST("Settings were recently reset or imported in this session and will finish "
                      "taking effect after restarting ToriGraph.\n\n"
                      "Export the currently stored settings on disk anyway?"),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (ans != QMessageBox::Yes)
+        if (!callerGuard || ans != QMessageBox::Yes)
             return;
     } else {
-        app->saveSettings(); // write the current in-memory state first
+        callerGuard->saveSettings(); // write the current in-memory state first
     }
     QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     if (dir.isEmpty())
@@ -470,50 +610,54 @@ void SettingsTransfer::exportInteractive(ApplicationWindow *app)
     const QString suggested = QDir(dir).filePath(
             QStringLiteral("ToriGraph-settings-%1.ini")
                     .arg(QDate::currentDate().toString(QStringLiteral("yyyyMMdd"))));
-    const QString path = QFileDialog::getSaveFileName(app, trST("Export Settings"), suggested,
-                                                      trST("INI files (*.ini);;All files (*)"));
-    if (path.isEmpty())
+    const QString path = SafeModal::getSaveFileName(
+            callerGuard.data(), trST("Export Settings"), suggested,
+            trST("INI files (*.ini);;All files (*)"));
+    if (!callerGuard || path.isEmpty())
         return;
     QString err;
     const int n = exportToIni(ApplicationWindow::getSettings(), path, &err);
     if (n < 0) {
-        QMessageBox::warning(app, trST("Export Settings"),
-                             trST("The settings could not be written:\n%1").arg(err));
+        SafeModal::warning(callerGuard.data(), trST("Export Settings"),
+                           trST("The settings could not be written:\n%1").arg(err));
         return;
     }
-    QMessageBox::information(app, trST("Export Settings"),
-                             trST("%1 settings were written to\n%2")
-                                     .arg(n)
-                                     .arg(QDir::toNativeSeparators(path)));
+    SafeModal::information(callerGuard.data(), trST("Export Settings"),
+                           trST("%1 settings were written to\n%2")
+                                   .arg(n)
+                                   .arg(QDir::toNativeSeparators(path)));
 }
 
 void SettingsTransfer::importInteractive(ApplicationWindow *app)
 {
-    if (!app)
+    QPointer<ApplicationWindow> callerGuard(app);
+    if (!callerGuard)
         return;
     QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     if (dir.isEmpty())
         dir = QDir::homePath();
-    const QString path = QFileDialog::getOpenFileName(app, trST("Import Settings"), dir,
-                                                      trST("INI files (*.ini);;All files (*)"));
-    if (path.isEmpty())
+    const QString path = SafeModal::getOpenFileName(
+            callerGuard.data(), trST("Import Settings"), dir,
+            trST("INI files (*.ini);;All files (*)"));
+    if (!callerGuard || path.isEmpty())
         return;
-    if (QMessageBox::question(app, trST("Import Settings"),
-                              trST("Read the settings in\n%1\n\nSettings found in the file "
-                                   "replace your current ones. Continue?")
-                                      .arg(QDir::toNativeSeparators(path)),
-                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+    if (SafeModal::question(callerGuard.data(), trST("Import Settings"),
+                            trST("Read the settings in\n%1\n\nSettings found in the file "
+                                 "replace your current ones. Continue?")
+                                    .arg(QDir::toNativeSeparators(path)),
+                            QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
         != QMessageBox::Yes)
+        return;
+    if (!callerGuard)
         return;
     QString err;
     const int n = importFromIni(ApplicationWindow::getSettings(), path, &err);
     if (n < 0) {
-        QMessageBox::warning(app, trST("Import Settings"),
-                             trST("The settings could not be read:\n%1").arg(err));
+        SafeModal::warning(callerGuard.data(), trST("Import Settings"),
+                           trST("The settings could not be read:\n%1").arg(err));
         return;
     }
     setSaveSuppressed(true);
-    QPointer<ApplicationWindow> callerGuard(app);
     bool appliedToCaller = false;
     auto applyLiveToWindow = [](ApplicationWindow *aw, bool isPrimary) {
         if (!aw)
@@ -542,7 +686,9 @@ void SettingsTransfer::importInteractive(ApplicationWindow *app)
     if (!appliedToCaller && callerGuard)
         applyLiveToWindow(callerGuard.data(), true);
     ApplicationWindow::getSettings().sync();
-    QMessageBox::information(
+    if (!callerGuard)
+        return;
+    SafeModal::information(
             callerGuard.data(), trST("Import Settings"),
             trST("%1 settings were read and applied live (language, theme colors, fonts, "
                  "numeric format, and auto-save).\n\n"
@@ -553,10 +699,11 @@ void SettingsTransfer::importInteractive(ApplicationWindow *app)
 
 void SettingsTransfer::resetInteractive(ApplicationWindow *app)
 {
-    if (!app)
+    QPointer<ApplicationWindow> callerGuard(app);
+    if (!callerGuard)
         return;
-    if (QMessageBox::warning(
-                app, trST("Reset Settings"),
+    if (SafeModal::warning(
+                callerGuard.data(), trST("Reset Settings"),
                 trST("Erase all ToriGraph settings (recent files, preferences, window layout, "
                      "style presets chosen as default...) and return to the defaults?\n\n"
                      "Projects and data files are not touched. This cannot be undone; use "
@@ -564,9 +711,11 @@ void SettingsTransfer::resetInteractive(ApplicationWindow *app)
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
         != QMessageBox::Yes)
         return;
+    if (!callerGuard)
+        return;
     resetAll(ApplicationWindow::getSettings());
     setSaveSuppressed(true);
-    QMessageBox::information(
-            app, trST("Reset Settings"),
+    SafeModal::information(
+            callerGuard.data(), trST("Reset Settings"),
             trST("The settings were erased. Restart ToriGraph to start with the defaults."));
 }

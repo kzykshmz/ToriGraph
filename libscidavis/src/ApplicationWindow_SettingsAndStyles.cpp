@@ -70,6 +70,7 @@
 #include "XlsxImport.h"
 #include "PptxExport.h"
 #include "Workbook.h"
+#include "SafeModalDialog.h"
 #include "ImageExportDialog.h"
 #include "SmoothCurveDialog.h"
 #include "FilterDialog.h"
@@ -1999,24 +2000,26 @@ void ApplicationWindow::applyAspectRatioByAction()
         return;
     }
 
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
+    QPointer<ApplicationWindow> self(this);
+    QPointer<MultiLayer> mlGuard(static_cast<MultiLayer *>(d_workspace.activeSubWindow()));
     double ratio = act->data().toDouble();
     if (ratio <= 0.0) {
         if (isNonInteractiveContext(this))
             return;
         bool ok = false;
-        double currentRatio = ml->targetAspectRatio() > 0.0 ? ml->targetAspectRatio() : 1.0;
-        ratio = QInputDialog::getDouble(this, tr("Custom Graph Aspect Ratio"),
-                                        tr("Aspect ratio (Width / Height):"), currentRatio, 0.2,
-                                        5.0, 3, &ok);
-        if (!ok || ratio <= 0.0)
+        double currentRatio =
+                mlGuard->targetAspectRatio() > 0.0 ? mlGuard->targetAspectRatio() : 1.0;
+        ratio = SafeModal::getDouble(this, tr("Custom Graph Aspect Ratio"),
+                                     tr("Aspect ratio (Width / Height):"), currentRatio, 0.2,
+                                     5.0, 3, &ok);
+        if (!self || !mlGuard || !ok || ratio <= 0.0)
             return;
     }
-    const QString before = ml->captureUndoSnapshot();
-    ml->applyAspectRatioPreset(ratio, true);
-    ml->pushUndoSnapshot(tr("Graph Aspect Ratio"), before);
+    const QString before = mlGuard->captureUndoSnapshot();
+    mlGuard->applyAspectRatioPreset(ratio, true);
+    mlGuard->pushUndoSnapshot(tr("Graph Aspect Ratio"), before);
     if (actionKeepAspectRatio)
-        actionKeepAspectRatio->setChecked(ml->keepAspectRatio());
+        actionKeepAspectRatio->setChecked(mlGuard->keepAspectRatio());
     emit modified();
 }
 
@@ -2038,10 +2041,13 @@ void ApplicationWindow::showPreferencesDialog()
 {
     if (isNonInteractiveContext(this))
         return;
+    QPointer<ApplicationWindow> self(this);
     ConfigDialog *cd = new ConfigDialog(this);
     cd->setAttribute(Qt::WA_DeleteOnClose);
     cd->setColumnSeparator(columnSeparator);
     cd->exec();
+    if (!self)
+        return;
 
     const int effectiveLimit = qMax(1, undoLimit);
     if (d_project && d_project->undoStack())
@@ -4044,7 +4050,7 @@ void ApplicationWindow::addLinkedTopRightLayer()
         if (statusBar())
             statusBar()->showMessage(msg, 4500);
         if (!isNonInteractiveContext(this))
-            QMessageBox::information(this, tr("Add Linked Layer"), msg);
+            SafeModal::information(this, tr("Add Linked Layer"), msg);
         return;
     }
     if (ml->isEmpty())
@@ -4073,7 +4079,7 @@ void ApplicationWindow::addZoomInsetLayer()
         if (statusBar())
             statusBar()->showMessage(msg, 4500);
         if (!isNonInteractiveContext(this))
-            QMessageBox::information(this, tr("Add Inset Layer"), msg);
+            SafeModal::information(this, tr("Add Inset Layer"), msg);
         return;
     }
     if (ml->isEmpty())
@@ -4165,16 +4171,19 @@ void ApplicationWindow::saveCurrentAsUserFramePreset()
     Graph *g = activeGraphForAnalysis(this, d_workspace, btnPointer, false);
     if (!g)
         return;
+    QPointer<ApplicationWindow> self(this);
+    QPointer<Graph> safeG(g);
     bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("Add Frame Preset"), tr("Preset name:"),
-                                               QLineEdit::Normal, QString(), &ok);
-    if (!ok || name.trimmed().isEmpty())
+    const QString name = SafeModal::getText(this, tr("Add Frame Preset"), tr("Preset name:"),
+                                            QLineEdit::Normal, QString(), &ok);
+    if (!self || !safeG || !ok || name.trimmed().isEmpty())
         return;
-    const Graph::UserFramePreset spec = Graph::captureFramePresetFromGraph(g, name.trimmed());
+    const Graph::UserFramePreset spec =
+            Graph::captureFramePresetFromGraph(safeG.data(), name.trimmed());
     QString err;
     if (!Graph::saveUserFramePreset(spec, &err)) {
         if (!isNonInteractiveContext(this))
-            QMessageBox::warning(this, tr("Add Frame Preset"), err);
+            SafeModal::warning(this, tr("Add Frame Preset"), err);
         return;
     }
     rebuildFramePresetsMenu();
@@ -4990,56 +4999,68 @@ void ApplicationWindow::mergeOpenGraphsDialog()
     if (isNonInteractiveContext(this))
         return;
 
-    QList<MultiLayer *> folderGraphs;
-    QList<MultiLayer *> allGraphs;
+    QList<QPointer<MultiLayer>> folderGraphs;
+    QList<QPointer<MultiLayer>> allGraphs;
+    QSet<MultiLayer *> seenGraphs;
     const QList<MyWidget *> folderWins =
             current_folder ? current_folder->windowsList() : QList<MyWidget *>();
     for (MyWidget *mw : folderWins) {
         if (mw && mw->inherits("MultiLayer") && !static_cast<MultiLayer *>(mw)->isEmpty()) {
             MultiLayer *ml = static_cast<MultiLayer *>(mw);
-            folderGraphs.append(ml);
-            allGraphs.append(ml);
+            if (!seenGraphs.contains(ml)) {
+                seenGraphs.insert(ml);
+                folderGraphs.append(ml);
+                allGraphs.append(ml);
+            }
         }
     }
     for (MyWidget *mw : windowsList()) {
         if (mw && mw->inherits("MultiLayer") && !static_cast<MultiLayer *>(mw)->isEmpty()) {
             MultiLayer *ml = static_cast<MultiLayer *>(mw);
-            if (!allGraphs.contains(ml))
+            if (!seenGraphs.contains(ml)) {
+                seenGraphs.insert(ml);
                 allGraphs.append(ml);
+            }
         }
     }
 
     if (allGraphs.size() < 2) {
-        QMessageBox::information(
+        SafeModal::information(
                 this, tr("Merge Graph Windows"),
                 tr("At least two 2D graph windows are required to merge into a multi-panel figure."));
         return;
     }
 
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Merge Graph Windows"));
-    dlg.setMinimumWidth(480);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> safeSelf(this);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(this)) };
+    if (!dlgGuard.ptr)
+        return;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Merge Graph Windows"));
+    dlg->setMinimumWidth(480);
+    QVBoxLayout *vbox = new QVBoxLayout(dlg);
 
     vbox->addWidget(new QLabel(
-            tr("Check and order the graph windows to merge into a new multi-panel page:"), &dlg));
+            tr("Check and order the graph windows to merge into a new multi-panel page:"), dlg));
 
     QCheckBox *chkCurFolder = new QCheckBox(
             tr("Current folder only (%1)")
                     .arg(current_folder ? current_folder->name() : tr("Project")),
-            &dlg);
+            dlg);
     const bool hasMultipleFolders = (allGraphs.size() > folderGraphs.size());
     chkCurFolder->setChecked(hasMultipleFolders && folderGraphs.size() >= 2);
     chkCurFolder->setVisible(hasMultipleFolders);
     vbox->addWidget(chkCurFolder);
 
-    QListWidget *graphList = new QListWidget(&dlg);
+    QListWidget *graphList = new QListWidget(dlg);
     graphList->setDragDropMode(QAbstractItemView::InternalMove);
     graphList->setSelectionMode(QAbstractItemView::SingleSelection);
     auto populateMergeGraphList = [&](bool currentOnly) {
         graphList->clear();
-        const QList<MultiLayer *> &src = currentOnly ? folderGraphs : allGraphs;
-        for (MultiLayer *ml : src) {
+        const QList<QPointer<MultiLayer>> &src = currentOnly ? folderGraphs : allGraphs;
+        for (const QPointer<MultiLayer> &ml : src) {
+            if (!ml)
+                continue;
             const int origIdx = allGraphs.indexOf(ml);
             QString lbl = ml->windowLabel().isEmpty()
                     ? QString(ml->name())
@@ -5059,10 +5080,10 @@ void ApplicationWindow::mergeOpenGraphsDialog()
     vbox->addWidget(graphList, 1);
 
     QHBoxLayout *listBtns = new QHBoxLayout();
-    QPushButton *btnUp = new QPushButton(tr("Move Up"), &dlg);
-    QPushButton *btnDown = new QPushButton(tr("Move Down"), &dlg);
-    QPushButton *btnSelAll = new QPushButton(tr("Select All"), &dlg);
-    QPushButton *btnClrAll = new QPushButton(tr("Clear All"), &dlg);
+    QPushButton *btnUp = new QPushButton(tr("Move Up"), dlg);
+    QPushButton *btnDown = new QPushButton(tr("Move Down"), dlg);
+    QPushButton *btnSelAll = new QPushButton(tr("Select All"), dlg);
+    QPushButton *btnClrAll = new QPushButton(tr("Clear All"), dlg);
     listBtns->addWidget(btnUp);
     listBtns->addWidget(btnDown);
     listBtns->addStretch(1);
@@ -5070,7 +5091,7 @@ void ApplicationWindow::mergeOpenGraphsDialog()
     listBtns->addWidget(btnClrAll);
     vbox->addLayout(listBtns);
 
-    QGroupBox *layoutGrp = new QGroupBox(tr("Multi-Panel Layout && Publication Style"), &dlg);
+    QGroupBox *layoutGrp = new QGroupBox(tr("Multi-Panel Layout && Publication Style"), dlg);
     QFormLayout *form = new QFormLayout(layoutGrp);
 
     auto computeDefaultGrid = [](int count, int &outRows, int &outCols) {
@@ -5140,9 +5161,9 @@ void ApplicationWindow::mergeOpenGraphsDialog()
     vbox->addWidget(layoutGrp);
 
     bool userEditedGrid = false;
-    QObject::connect(spinRows, QOverload<int>::of(&QSpinBox::valueChanged), &dlg,
+    QObject::connect(spinRows, QOverload<int>::of(&QSpinBox::valueChanged), dlg,
                      [&](int) { userEditedGrid = true; });
-    QObject::connect(spinCols, QOverload<int>::of(&QSpinBox::valueChanged), &dlg,
+    QObject::connect(spinCols, QOverload<int>::of(&QSpinBox::valueChanged), dlg,
                      [&](int) { userEditedGrid = true; });
 
     auto syncGridIfAuto = [&]() {
@@ -5163,13 +5184,13 @@ void ApplicationWindow::mergeOpenGraphsDialog()
         }
     };
 
-    QObject::connect(chkCurFolder, &QCheckBox::toggled, &dlg, [&](bool on) {
+    QObject::connect(chkCurFolder, &QCheckBox::toggled, dlg, [&](bool on) {
         populateMergeGraphList(on);
         syncGridIfAuto();
     });
-    QObject::connect(graphList, &QListWidget::itemChanged, &dlg,
+    QObject::connect(graphList, &QListWidget::itemChanged, dlg,
                      [&](QListWidgetItem *) { syncGridIfAuto(); });
-    QObject::connect(btnUp, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnUp, &QPushButton::clicked, dlg, [&]() {
         const int row = graphList->currentRow();
         if (row > 0) {
             QListWidgetItem *it = graphList->takeItem(row);
@@ -5177,7 +5198,7 @@ void ApplicationWindow::mergeOpenGraphsDialog()
             graphList->setCurrentRow(row - 1);
         }
     });
-    QObject::connect(btnDown, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnDown, &QPushButton::clicked, dlg, [&]() {
         const int row = graphList->currentRow();
         if (row >= 0 && row < graphList->count() - 1) {
             QListWidgetItem *it = graphList->takeItem(row);
@@ -5185,22 +5206,22 @@ void ApplicationWindow::mergeOpenGraphsDialog()
             graphList->setCurrentRow(row + 1);
         }
     });
-    QObject::connect(btnSelAll, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnSelAll, &QPushButton::clicked, dlg, [&]() {
         for (int i = 0; i < graphList->count(); ++i)
             graphList->item(i)->setCheckState(Qt::Checked);
     });
-    QObject::connect(btnClrAll, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnClrAll, &QPushButton::clicked, dlg, [&]() {
         for (int i = 0; i < graphList->count(); ++i)
             graphList->item(i)->setCheckState(Qt::Unchecked);
     });
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     vbox->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlgGuard.ptr->exec() != QDialog::Accepted || !safeSelf || !dlgGuard.ptr)
         return;
 
     QList<MultiLayer *> chosenGraphs;
@@ -5213,8 +5234,8 @@ void ApplicationWindow::mergeOpenGraphsDialog()
         }
     }
     if (chosenGraphs.size() < 2) {
-        QMessageBox::warning(this, tr("Merge Graph Windows"),
-                             tr("Please select at least two graph windows to merge."));
+        SafeModal::warning(this, tr("Merge Graph Windows"),
+                           tr("Please select at least two graph windows to merge."));
         return;
     }
 
@@ -5676,8 +5697,8 @@ void ApplicationWindow::showBatchPlotDialog()
     if (isNonInteractiveContext(this))
         return;
 
-    QList<MultiLayer *> allGraphs;
-    QList<Table *> allTables;
+    QList<QPointer<MultiLayer>> allGraphs;
+    QList<QPointer<Table>> allTables;
     for (MyWidget *mw : windowsList()) {
         if (!mw)
             continue;
@@ -5688,15 +5709,15 @@ void ApplicationWindow::showBatchPlotDialog()
     }
 
     if (allTables.isEmpty()) {
-        QMessageBox::information(this, tr("Duplicate (Batch Plotting)"),
-                                 tr("No worksheets are available in this project."));
+        SafeModal::information(this, tr("Duplicate (Batch Plotting)"),
+                               tr("No worksheets are available in this project."));
         return;
     }
 
     QWidget *activeW = d_workspace.activeSubWindow();
     MultiLayer *initialGraph = (activeW && activeW->inherits("MultiLayer"))
             ? static_cast<MultiLayer *>(activeW)
-            : (allGraphs.isEmpty() ? nullptr : allGraphs.last());
+            : (allGraphs.isEmpty() ? nullptr : allGraphs.last().data());
     Table *initialTable = (activeW && activeW->inherits("Table"))
             ? static_cast<Table *>(activeW)
             : nullptr;
@@ -5717,42 +5738,49 @@ void ApplicationWindow::showBatchPlotDialog()
     if (!initialTable)
         initialTable = allTables.first();
 
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Duplicate (Batch Plotting)"));
-    dlg.setMinimumWidth(480);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> safeSelf(this);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(this)) };
+    if (!dlgGuard.ptr)
+        return;
+    QPointer<QDialog> dlgPtr = dlgGuard.ptr;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Duplicate (Batch Plotting)"));
+    dlg->setMinimumWidth(480);
+    QVBoxLayout *vbox = new QVBoxLayout(dlg);
 
     QFormLayout *topForm = new QFormLayout();
     QHBoxLayout *tplSrcRow = new QHBoxLayout();
     tplSrcRow->setContentsMargins(0, 0, 0, 0);
-    QComboBox *srcGraphCombo = new QComboBox(&dlg);
+    QComboBox *srcGraphCombo = new QComboBox(dlg);
     for (int i = 0; i < allGraphs.size(); ++i) {
         srcGraphCombo->addItem(allGraphs[i]->name(), i);
         if (allGraphs[i] == initialGraph)
             srcGraphCombo->setCurrentIndex(i);
     }
     QString selectedQptPath;
-    QPushButton *btnBrowseQpt = new QPushButton(tr("Browse .qpt..."), &dlg);
+    QPushButton *btnBrowseQpt = new QPushButton(tr("Browse .qpt..."), dlg);
     tplSrcRow->addWidget(srcGraphCombo, 1);
     tplSrcRow->addWidget(btnBrowseQpt);
     topForm->addRow(tr("Template Graph:"), tplSrcRow);
-    QLabel *qptPathLbl = new QLabel(&dlg);
+    QLabel *qptPathLbl = new QLabel(dlg);
     qptPathLbl->setVisible(false);
     qptPathLbl->setWordWrap(true);
     topForm->addRow(QString(), qptPathLbl);
     vbox->addLayout(topForm);
 
     QCheckBox *chkAutoScaleAxes = new QCheckBox(
-            tr("Auto-scale axes to each target dataset"), &dlg);
+            tr("Auto-scale axes to each target dataset"), dlg);
     chkAutoScaleAxes->setChecked(true);
     vbox->addWidget(chkAutoScaleAxes);
 
-    QTabWidget *modeTabs = new QTabWidget(&dlg);
-    QObject::connect(btnBrowseQpt, &QPushButton::clicked, &dlg, [&]() {
-        const QString fn = QFileDialog::getOpenFileName(
-                &dlg, tr("Choose 2D Graph Template (.qpt)"), templatesDir,
+    QTabWidget *modeTabs = new QTabWidget(dlg);
+    QObject::connect(btnBrowseQpt, &QPushButton::clicked, dlg, [&]() {
+        if (!safeSelf || !dlgPtr)
+            return;
+        const QString fn = SafeModal::getOpenFileName(
+                dlgPtr.data(), tr("Choose 2D Graph Template (.qpt)"), templatesDir,
                 tr("ToriGraph 2D Graph Template (*.qpt)"));
-        if (fn.isEmpty())
+        if (!safeSelf || !dlgPtr || fn.isEmpty())
             return;
         templatesDir = QFileInfo(fn).absolutePath();
         selectedQptPath = fn;
@@ -5770,7 +5798,7 @@ void ApplicationWindow::showBatchPlotDialog()
     });
 
     // Tab 0: Clone across selected worksheets
-    QWidget *wsPage = new QWidget(&dlg);
+    QWidget *wsPage = new QWidget(dlg);
     QVBoxLayout *wsLayout = new QVBoxLayout(wsPage);
     wsLayout->addWidget(new QLabel(tr("Select target worksheets to clone the template graph onto:"),
                                    wsPage));
@@ -5792,18 +5820,18 @@ void ApplicationWindow::showBatchPlotDialog()
     wsBtnRow->addWidget(btnClrAllWs);
     wsBtnRow->addStretch();
     wsLayout->addLayout(wsBtnRow);
-    QObject::connect(btnSelAllWs, &QPushButton::clicked, &dlg, [=]() {
+    QObject::connect(btnSelAllWs, &QPushButton::clicked, dlg, [=]() {
         for (int i = 0; i < wsList->count(); ++i)
             wsList->item(i)->setCheckState(Qt::Checked);
     });
-    QObject::connect(btnClrAllWs, &QPushButton::clicked, &dlg, [=]() {
+    QObject::connect(btnClrAllWs, &QPushButton::clicked, dlg, [=]() {
         for (int i = 0; i < wsList->count(); ++i)
             wsList->item(i)->setCheckState(Qt::Unchecked);
     });
     modeTabs->addTab(wsPage, tr("Batch Across Worksheets"));
 
     // Tab 1: Clone across Y columns in a single worksheet
-    QWidget *colPage = new QWidget(&dlg);
+    QWidget *colPage = new QWidget(dlg);
     QVBoxLayout *colLayout = new QVBoxLayout(colPage);
     QFormLayout *colForm = new QFormLayout();
     QComboBox *targetTblCombo = new QComboBox(colPage);
@@ -5824,6 +5852,8 @@ void ApplicationWindow::showBatchPlotDialog()
         if (ti < 0 || ti >= allTables.size())
             return;
         Table *tbl = allTables[ti];
+        if (!tbl)
+            return;
         for (int c = 0; c < tbl->numCols(); ++c) {
             if (tbl->colPlotDesignation(c) == SciDAVis::X)
                 continue;
@@ -5837,30 +5867,32 @@ void ApplicationWindow::showBatchPlotDialog()
                                                                         : Qt::Unchecked);
         }
     };
-    QObject::connect(targetTblCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(targetTblCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [=](int) { repopulateYCols(); });
     repopulateYCols();
     modeTabs->addTab(colPage, tr("Batch Across Y Columns"));
     vbox->addWidget(modeTabs);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     vbox->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlgGuard.ptr->exec() != QDialog::Accepted || !safeSelf || !dlgGuard.ptr)
         return;
 
     const int graphDataIdx = srcGraphCombo->currentData().toInt();
-    MultiLayer *srcMl = nullptr;
+    QPointer<MultiLayer> srcMl;
     QPointer<MultiLayer> tempQptMl;
     if (graphDataIdx == -1 && !selectedQptPath.isEmpty()) {
         QString qptErr;
         tempQptMl = openMultiLayerFromTemplateFile(selectedQptPath, &qptErr);
+        if (!safeSelf)
+            return;
         if (!tempQptMl) {
-            QMessageBox::warning(this, tr("Duplicate (Batch Plotting)"),
-                                 qptErr.isEmpty() ? tr("Failed to open template file.") : qptErr);
+            SafeModal::warning(this, tr("Duplicate (Batch Plotting)"),
+                               qptErr.isEmpty() ? tr("Failed to open template file.") : qptErr);
             return;
         }
         srcMl = tempQptMl;
@@ -5875,12 +5907,15 @@ void ApplicationWindow::showBatchPlotDialog()
 
     if (modeTabs->currentIndex() == 0) {
         for (int i = 0; i < wsList->count() && i < allTables.size(); ++i) {
-            if (wsList->item(i)->checkState() == Qt::Checked)
+            if (!safeSelf || !dlgGuard.ptr || !srcMl)
+                break;
+            if (wsList->item(i)->checkState() == Qt::Checked && allTables[i])
                 batchCloneGraphToTable(srcMl, allTables[i]);
         }
     } else {
         const int ti = targetTblCombo->currentIndex();
-        if (ti < 0 || ti >= allTables.size()) {
+        Table *tbl = (ti >= 0 && ti < allTables.size()) ? allTables[ti].data() : nullptr;
+        if (!tbl) {
             srcMl->setProperty("_tg_batch_preserve_scales", QVariant());
             if (tempQptMl) {
                 tempQptMl->askOnCloseEvent(false);
@@ -5888,7 +5923,6 @@ void ApplicationWindow::showBatchPlotDialog()
             }
             return;
         }
-        Table *tbl = allTables[ti];
         Graph *srcG = srcMl->activeGraph() ? srcMl->activeGraph()
                                            : (srcMl->layersList().isEmpty()
                                                       ? nullptr
@@ -5897,6 +5931,8 @@ void ApplicationWindow::showBatchPlotDialog()
         const CopiedLayerFormatSpec fmtSpec = captureLayerFormat(srcG);
 
         for (int i = 0; i < yColList->count(); ++i) {
+            if (!safeSelf || !dlgGuard.ptr || !srcMl)
+                break;
             if (yColList->item(i)->checkState() != Qt::Checked)
                 continue;
             const int yColIdx = yColList->item(i)->data(Qt::UserRole).toInt();
@@ -5932,10 +5968,12 @@ void ApplicationWindow::showBatchPlotDialog()
                 newMl->fitPageZoomToViewport();
             }
         }
-        emit modified();
+        if (safeSelf)
+            emit modified();
     }
-    srcMl->setProperty("_tg_batch_preserve_scales", QVariant());
-    if (tempQptMl) {
+    if (srcMl)
+        srcMl->setProperty("_tg_batch_preserve_scales", QVariant());
+    if (safeSelf && tempQptMl) {
         tempQptMl->askOnCloseEvent(false);
         closeWindow(tempQptMl);
     }
@@ -5998,32 +6036,41 @@ void ApplicationWindow::showApplyStylePresetToMultipleGraphsDialog()
     if (isNonInteractiveContext(this))
         return;
 
-    QList<MultiLayer *> allGraphs;
+    QList<QPointer<MultiLayer>> allGraphs;
+    QSet<MultiLayer *> seenGraphs;
     for (MyWidget *w : (current_folder ? current_folder->windowsList() : windowsList())) {
         if (MultiLayer *ml = qobject_cast<MultiLayer *>(w)) {
-            if (!ml->isEmpty())
+            if (!ml->isEmpty() && !seenGraphs.contains(ml)) {
+                seenGraphs.insert(ml);
                 allGraphs << ml;
+            }
         }
     }
     for (MyWidget *w : windowsList()) {
         if (MultiLayer *ml = qobject_cast<MultiLayer *>(w)) {
-            if (!ml->isEmpty() && !allGraphs.contains(ml))
+            if (!ml->isEmpty() && !seenGraphs.contains(ml)) {
+                seenGraphs.insert(ml);
                 allGraphs << ml;
+            }
         }
     }
     if (allGraphs.isEmpty()) {
-        QMessageBox::information(this, tr("Apply Style Preset to Multiple Graphs"),
-                                 tr("There are no 2D graphs in this project."));
+        SafeModal::information(this, tr("Apply Style Preset to Multiple Graphs"),
+                               tr("There are no 2D graphs in this project."));
         return;
     }
 
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Apply Style Preset to Multiple Graphs"));
-    dlg.setMinimumWidth(460);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> safeSelf(this);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(this)) };
+    if (!dlgGuard.ptr)
+        return;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Apply Style Preset to Multiple Graphs"));
+    dlg->setMinimumWidth(460);
+    QVBoxLayout *vbox = new QVBoxLayout(dlg);
 
     QFormLayout *topForm = new QFormLayout();
-    QComboBox *presetCombo = new QComboBox(&dlg);
+    QComboBox *presetCombo = new QComboBox(dlg);
     const QVector<MultiLayer::GraphStylePresetSpec> presets = MultiLayer::listStylePresets();
     QVector<MultiLayer::GraphStylePresetSpec> orderedPresets;
     QVector<MultiLayer::GraphStylePresetSpec> legacyPresets;
@@ -6049,8 +6096,8 @@ void ApplicationWindow::showApplyStylePresetToMultipleGraphsDialog()
     topForm->addRow(tr("Style Preset:"), presetCombo);
     vbox->addLayout(topForm);
 
-    vbox->addWidget(new QLabel(tr("Select graph windows to style:"), &dlg));
-    QListWidget *graphList = new QListWidget(&dlg);
+    vbox->addWidget(new QLabel(tr("Select graph windows to style:"), dlg));
+    QListWidget *graphList = new QListWidget(dlg);
     for (int i = 0; i < allGraphs.size(); ++i) {
         MultiLayer *ml = allGraphs[i];
         QString lbl = ml->windowLabel().isEmpty()
@@ -6067,33 +6114,35 @@ void ApplicationWindow::showApplyStylePresetToMultipleGraphsDialog()
     vbox->addWidget(graphList, 1);
 
     QHBoxLayout *selRow = new QHBoxLayout();
-    QPushButton *btnAll = new QPushButton(tr("Select All"), &dlg);
-    QPushButton *btnNone = new QPushButton(tr("Clear All"), &dlg);
+    QPushButton *btnAll = new QPushButton(tr("Select All"), dlg);
+    QPushButton *btnNone = new QPushButton(tr("Clear All"), dlg);
     selRow->addWidget(btnAll);
     selRow->addWidget(btnNone);
     selRow->addStretch(1);
     vbox->addLayout(selRow);
-    QObject::connect(btnAll, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnAll, &QPushButton::clicked, dlg, [&]() {
         for (int i = 0; i < graphList->count(); ++i)
             graphList->item(i)->setCheckState(Qt::Checked);
     });
-    QObject::connect(btnNone, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnNone, &QPushButton::clicked, dlg, [&]() {
         for (int i = 0; i < graphList->count(); ++i)
             graphList->item(i)->setCheckState(Qt::Unchecked);
     });
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     vbox->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlgGuard.ptr->exec() != QDialog::Accepted || !safeSelf || !dlgGuard.ptr)
         return;
 
     const QString presetId = presetCombo->currentData().toString();
     int styledCount = 0;
     for (int i = 0; i < graphList->count(); ++i) {
+        if (!safeSelf || !dlgGuard.ptr)
+            return;
         QListWidgetItem *it = graphList->item(i);
         if (!it || it->checkState() != Qt::Checked)
             continue;
@@ -6111,7 +6160,7 @@ void ApplicationWindow::showApplyStylePresetToMultipleGraphsDialog()
         ++styledCount;
     }
 
-    if (styledCount > 0) {
+    if (styledCount > 0 && safeSelf && dlgGuard.ptr) {
         updateUndoRedoActionsForActiveWindow();
         emit modified();
         if (statusBar()) {

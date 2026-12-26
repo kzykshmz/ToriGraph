@@ -29,8 +29,11 @@
 #include "FunctionCurve.h"
 #include "ApplicationWindow.h"
 
+#include "SafeModalDialog.h"
+#include <qwt_plot.h>
 #include <QApplication>
 #include <QMessageBox>
+#include <QPointer>
 #include <QScopedPointer>
 #include <cmath>
 #include <limits>
@@ -99,6 +102,9 @@ bool FunctionCurve::loadData(int points)
         points = dataSize();
     if (points <= 0)
         points = 100;
+    constexpr int kMaxFuncPoints = 1000000;
+    if (points < 2 || points > kMaxFuncPoints)
+        return false;
 
     if (!scriptEnv)
         return dataSize() > 0;
@@ -112,9 +118,35 @@ bool FunctionCurve::loadData(int points)
             return dataSize() > 0;
     }
 
+    QPointer<FunctionCurve> self(this);
+    struct LoadDataErrorGuard
+    {
+        QPointer<FunctionCurve> curve;
+        bool prevInLoad = false;
+        bool prevErrShown = false;
+        explicit LoadDataErrorGuard(FunctionCurve *c) : curve(c)
+        {
+            if (curve) {
+                prevInLoad = curve->property("_tg_in_load_data").toBool();
+                prevErrShown = curve->property("_tg_load_data_err_shown").toBool();
+                curve->setProperty("_tg_in_load_data", true);
+                if (!prevInLoad)
+                    curve->setProperty("_tg_load_data_err_shown", false);
+            }
+        }
+        ~LoadDataErrorGuard()
+        {
+            if (curve) {
+                curve->setProperty("_tg_in_load_data", prevInLoad);
+                curve->setProperty("_tg_load_data_err_shown", prevErrShown);
+            }
+        }
+    } errGuard(this);
+
     double *X = new double[points];
     double *Y = new double[points];
     double step = (points > 1) ? ((d_to - d_from) / (double)(points - 1)) : 0.0;
+    const QByteArray varName = d_variable.toUtf8();
 
     switch (d_function_type) {
     case Normal: {
@@ -133,9 +165,13 @@ bool FunctionCurve::loadData(int points)
         for (int i = 0; i < points; i++) {
             const double x = d_from + i * step;
             X[i] = std::isfinite(x) ? x : kNaN;
-            script->setDouble(x, d_variable.toUtf8().constData());
+            if (!script->setDouble(x, varName.constData()) || !self) {
+                delete[] X;
+                delete[] Y;
+                return false;
+            }
             QVariant result = script->eval();
-            if (result.type() != QVariant::Double) {
+            if (!self || result.type() != QVariant::Double) {
                 delete[] X;
                 delete[] Y;
                 return false;
@@ -157,11 +193,21 @@ bool FunctionCurve::loadData(int points)
         const double kNaN = std::numeric_limits<double>::quiet_NaN();
         for (int i = 0; i < points; i++) {
             const double par = d_from + i * step;
-            script_x->setDouble(par, d_variable.toUtf8().constData());
-            script_y->setDouble(par, d_variable.toUtf8().constData());
+            if (!script_x->setDouble(par, varName.constData())
+                || !script_y->setDouble(par, varName.constData()) || !self) {
+                delete[] X;
+                delete[] Y;
+                return false;
+            }
             QVariant result_x = script_x->eval();
+            if (!self) {
+                delete[] X;
+                delete[] Y;
+                return false;
+            }
             QVariant result_y = script_y->eval();
-            if (result_x.type() != QVariant::Double || result_y.type() != QVariant::Double) {
+            if (!self || result_x.type() != QVariant::Double
+                || result_y.type() != QVariant::Double) {
                 delete[] X;
                 delete[] Y;
                 return false;
@@ -182,6 +228,11 @@ bool FunctionCurve::loadData(int points)
         }
         break;
     }
+    }
+    if (!self) {
+        delete[] X;
+        delete[] Y;
+        return false;
     }
     setData(X, Y, points);
     delete[] X;
@@ -255,12 +306,25 @@ void FunctionCurve::scriptError(const QString &message, const QString &scriptNam
 {
     if (property("_tg_suppress_script_err").toBool())
         return;
+    const bool inLoad = property("_tg_in_load_data").toBool();
+    if (inLoad && property("_tg_load_data_err_shown").toBool())
+        return;
+    QWidget *fallbackApp = nullptr;
     for (QWidget *tlw : QApplication::topLevelWidgets()) {
         if (ApplicationWindow *aw = qobject_cast<ApplicationWindow *>(tlw)) {
             if (aw->isNonInteractive())
                 return;
+            if (!fallbackApp)
+                fallbackApp = aw;
         }
     }
-    QMessageBox::critical(0, tr("Input function error"),
-                          QString("%1:%2\n\n%3").arg(scriptName).arg(lineNumber).arg(message));
+    if (inLoad)
+        setProperty("_tg_load_data_err_shown", true);
+    QWidget *parentWidget = qobject_cast<QWidget *>(plot());
+    if (!parentWidget)
+        parentWidget = QApplication::activeWindow();
+    if (!parentWidget)
+        parentWidget = fallbackApp;
+    SafeModal::critical(parentWidget, tr("Input function error"),
+                        QString("%1:%2\n\n%3").arg(scriptName).arg(lineNumber).arg(message));
 }

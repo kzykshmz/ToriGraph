@@ -28,6 +28,7 @@
  ***************************************************************************/
 #include "RenameWindowDialog.h"
 #include "ApplicationWindow.h"
+#include "SafeModalDialog.h"
 #include "Table.h"
 
 #include <QPushButton>
@@ -35,7 +36,7 @@
 #include <QLineEdit>
 #include <QTextEdit>
 #include <QRadioButton>
-#include <QMessageBox>
+#include <QPointer>
 #include <QButtonGroup>
 #include <QRegExp>
 #include <QHBoxLayout>
@@ -124,33 +125,47 @@ MyWidget::CaptionPolicy RenameWindowDialog::getCaptionPolicy()
 
 void RenameWindowDialog::accept()
 {
+    if (!window) {
+        close();
+        return;
+    }
     QString name = window->name();
     QString text = boxNameLine->text().remove("=").remove(QRegExp("\\s"));
     QString label = boxLabelEdit->toPlainText();
 
     MyWidget::CaptionPolicy policy = getCaptionPolicy();
-    if (text == name && label == window->windowLabel() && window->captionPolicy() == policy)
+    if (text == name && label == window->windowLabel() && window->captionPolicy() == policy) {
         close();
+        return;
+    }
 
     ApplicationWindow *app = (ApplicationWindow *)parentWidget();
     if (!app)
         return;
 
+    QPointer<RenameWindowDialog> self(this);
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<MyWidget> winGuard(window);
     if (text.contains("_")) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("For internal consistency reasons the underscore character is "
-                                "replaced with a minus sign."));
+        SafeModal::warning(this, tr("Warning"),
+                           tr("For internal consistency reasons the underscore character is "
+                              "replaced with a minus sign."));
+        if (!self || !appGuard || !winGuard)
+            return;
     }
 
     if (text.replace("_", "-") != name) {
-        if (!app->renameWindow(window, text))
+        if (!appGuard->renameWindow(winGuard.data(), text))
+            return;
+        if (!self || !appGuard || !winGuard)
             return;
     }
 
     label.replace("\n", " ").replace("\t", " ");
-    window->setWindowLabel(label);
-    window->setCaptionPolicy(policy);
-    app->setListViewLabel(window->name(), label);
-    app->modifiedProject(window);
-    close();
+    winGuard->setWindowLabel(label);
+    winGuard->setCaptionPolicy(policy);
+    appGuard->setListViewLabel(winGuard->name(), label);
+    appGuard->modifiedProject(winGuard.data());
+    if (self)
+        close();
 }

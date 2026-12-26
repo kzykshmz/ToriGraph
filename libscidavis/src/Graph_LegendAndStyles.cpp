@@ -78,6 +78,7 @@
 #include <QFile>
 #include <QImage>
 #include <QMessageBox>
+#include "SafeModalDialog.h"
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPainter>
@@ -1197,7 +1198,7 @@ ImageMarker *Graph::addImage(const QString &fileName)
 {
     if (fileName.isEmpty() || !QFile::exists(fileName)) {
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::warning(
+            SafeModal::warning(
                     0, tr("File open error"),
                     tr("Image file: <p><b> %1 </b><p>does not exist anymore!").arg(fileName));
         }
@@ -1266,7 +1267,7 @@ void Graph::insertImageMarker(const QStringList &lst, int fileVersion)
     if (!mrk) {
         if (fn.isEmpty() || !QFile::exists(fn)) {
             if (!ApplicationWindow::isNonInteractiveContext(this)) {
-                QMessageBox::warning(
+                SafeModal::warning(
                         0, tr("File open error"),
                         tr("Image file: <p><b> %1 </b><p>does not exist anymore!").arg(fn));
             }
@@ -2005,14 +2006,17 @@ bool Graph::showColorPaletteEditor(QWidget *parent, Graph *targetGraph)
             ? safeTarget->multiLayerParent()->captureUndoSnapshot()
             : QString();
 
-    QDialog dlg(parent);
-    dlg.setWindowTitle(tr("Color Palette & Gradient Editor"));
-    dlg.setMinimumSize(560, 480);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(parent)) };
+    if (!dlgGuard.ptr)
+        return false;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Color Palette & Gradient Editor"));
+    dlg->setMinimumSize(560, 480);
 
-    QVBoxLayout *mainLayout = new QVBoxLayout(&dlg);
+    QVBoxLayout *mainLayout = new QVBoxLayout(dlg);
 
     // 1. Preset / Custom Palette Selector Row
-    QGroupBox *presetGroup = new QGroupBox(tr("Color Palette Preset / Custom Palettes"), &dlg);
+    QGroupBox *presetGroup = new QGroupBox(tr("Color Palette Preset / Custom Palettes"), dlg);
     QHBoxLayout *presetLayout = new QHBoxLayout(presetGroup);
     QComboBox *comboPalettes = new QComboBox(presetGroup);
     comboPalettes->addItems(allPaletteNames());
@@ -2025,7 +2029,7 @@ bool Graph::showColorPaletteEditor(QWidget *parent, Graph *targetGraph)
     mainLayout->addWidget(presetGroup);
 
     // 2. Color List & Swatch Editor
-    QGroupBox *colorsGroup = new QGroupBox(tr("Palette Colors (Swatches && Hex Codes)"), &dlg);
+    QGroupBox *colorsGroup = new QGroupBox(tr("Palette Colors (Swatches && Hex Codes)"), dlg);
     QHBoxLayout *colorsLayout = new QHBoxLayout(colorsGroup);
     QListWidget *colorListWidget = new QListWidget(colorsGroup);
     colorListWidget->setIconSize(QSize(36, 18));
@@ -2049,7 +2053,7 @@ bool Graph::showColorPaletteEditor(QWidget *parent, Graph *targetGraph)
     mainLayout->addWidget(colorsGroup, 1);
 
     // 3. Gradient Generator Group
-    QGroupBox *gradGroup = new QGroupBox(tr("Gradient Generator"), &dlg);
+    QGroupBox *gradGroup = new QGroupBox(tr("Gradient Generator"), dlg);
     QGridLayout *gradLayout = new QGridLayout(gradGroup);
     ColorButton *btnStartColor = new ColorButton(gradGroup);
     btnStartColor->setColor(QColor("#1f77b4"));
@@ -2076,7 +2080,7 @@ bool Graph::showColorPaletteEditor(QWidget *parent, Graph *targetGraph)
     mainLayout->addWidget(gradGroup);
 
     // 4. Application Mode Group
-    QGroupBox *modeGroup = new QGroupBox(tr("Application Mode"), &dlg);
+    QGroupBox *modeGroup = new QGroupBox(tr("Application Mode"), dlg);
     QHBoxLayout *modeLayout = new QHBoxLayout(modeGroup);
     QRadioButton *radioCycle = new QRadioButton(tr("Cycle Palette Colors"), modeGroup);
     QRadioButton *radioGradient =
@@ -2092,15 +2096,26 @@ bool Graph::showColorPaletteEditor(QWidget *parent, Graph *targetGraph)
 
     // 5. Dialog Action Buttons
     QHBoxLayout *bottomLayout = new QHBoxLayout();
-    QPushButton *btnApplyGraph = new QPushButton(tr("Apply to Active Graph"), &dlg);
-    QPushButton *btnOk = new QPushButton(tr("OK"), &dlg);
-    QPushButton *btnCancel = new QPushButton(tr("Cancel"), &dlg);
+    QPushButton *btnApplyGraph = new QPushButton(tr("Apply to Active Graph"), dlg);
+    QPushButton *btnOk = new QPushButton(tr("OK"), dlg);
+    QPushButton *btnCancel = new QPushButton(tr("Cancel"), dlg);
     btnOk->setDefault(true);
     bottomLayout->addWidget(btnApplyGraph);
     bottomLayout->addStretch();
     bottomLayout->addWidget(btnOk);
     bottomLayout->addWidget(btnCancel);
     mainLayout->addLayout(bottomLayout);
+
+    QPointer<QComboBox> safeComboPalettes(comboPalettes);
+    QPointer<QPushButton> safeBtnDeleteCustom(btnDeleteCustom);
+    QPointer<QListWidget> safeColorListWidget(colorListWidget);
+    QPointer<ColorButton> safeBtnStartColor(btnStartColor);
+    QPointer<QCheckBox> safeChkMidColor(chkMidColor);
+    QPointer<ColorButton> safeBtnMidColor(btnMidColor);
+    QPointer<ColorButton> safeBtnEndColor(btnEndColor);
+    QPointer<QSpinBox> safeSpinGradSteps(spinGradSteps);
+    QPointer<QRadioButton> safeRadioGradient(radioGradient);
+    QPointer<QCheckBox> safeChkSymbols(chkSymbols);
 
     auto makeSwatchIcon = [](const QColor &c) -> QIcon {
         QPixmap pm(36, 18);
@@ -2114,23 +2129,27 @@ bool Graph::showColorPaletteEditor(QWidget *parent, Graph *targetGraph)
     };
 
     auto populateList = [&](const QList<QColor> &cols) {
-        colorListWidget->clear();
+        if (!dlgGuard.ptr || !safeColorListWidget)
+            return;
+        safeColorListWidget->clear();
         for (int i = 0; i < cols.size(); ++i) {
             const QColor &c = cols[i];
             QListWidgetItem *item = new QListWidgetItem(
                     makeSwatchIcon(c),
                     QString("#%1  %2").arg(i + 1, 2, 10, QChar('0')).arg(c.name().toUpper()));
             item->setData(Qt::UserRole, c);
-            colorListWidget->addItem(item);
+            safeColorListWidget->addItem(item);
         }
-        if (colorListWidget->count() > 0)
-            colorListWidget->setCurrentRow(0);
+        if (safeColorListWidget->count() > 0)
+            safeColorListWidget->setCurrentRow(0);
     };
 
     auto currentColorsFromList = [&]() -> QList<QColor> {
         QList<QColor> cols;
-        for (int i = 0; i < colorListWidget->count(); ++i) {
-            QColor c = colorListWidget->item(i)->data(Qt::UserRole).value<QColor>();
+        if (!dlgGuard.ptr || !safeColorListWidget)
+            return cols;
+        for (int i = 0; i < safeColorListWidget->count(); ++i) {
+            QColor c = safeColorListWidget->item(i)->data(Qt::UserRole).value<QColor>();
             if (c.isValid())
                 cols.append(c);
         }
@@ -2138,8 +2157,10 @@ bool Graph::showColorPaletteEditor(QWidget *parent, Graph *targetGraph)
     };
 
     auto renumberItems = [&]() {
-        for (int i = 0; i < colorListWidget->count(); ++i) {
-            QListWidgetItem *it = colorListWidget->item(i);
+        if (!dlgGuard.ptr || !safeColorListWidget)
+            return;
+        for (int i = 0; i < safeColorListWidget->count(); ++i) {
+            QListWidgetItem *it = safeColorListWidget->item(i);
             QColor c = it->data(Qt::UserRole).value<QColor>();
             it->setIcon(makeSwatchIcon(c));
             it->setText(QString("#%1  %2").arg(i + 1, 2, 10, QChar('0')).arg(c.name().toUpper()));
@@ -2149,131 +2170,158 @@ bool Graph::showColorPaletteEditor(QWidget *parent, Graph *targetGraph)
     populateList(paletteColors(comboPalettes->currentText()));
     btnDeleteCustom->setEnabled(!builtInPaletteNames().contains(comboPalettes->currentText()));
 
-    QObject::connect(comboPalettes, &QComboBox::currentTextChanged, &dlg, [&](const QString &name) {
-        if (name.isEmpty())
+    QObject::connect(comboPalettes, &QComboBox::currentTextChanged, dlg, [&](const QString &name) {
+        if (!dlgGuard.ptr || !safeBtnDeleteCustom || name.isEmpty())
             return;
         populateList(paletteColors(name));
-        btnDeleteCustom->setEnabled(!builtInPaletteNames().contains(name));
+        safeBtnDeleteCustom->setEnabled(!builtInPaletteNames().contains(name));
     });
 
     QObject::connect(chkMidColor, &QCheckBox::toggled, btnMidColor, &QWidget::setEnabled);
 
-    QObject::connect(btnAddColor, &QPushButton::clicked, &dlg, [&]() {
-        QColor c = QColorDialog::getColor(QColor("#1f77b4"), &dlg, tr("Select Color"),
-                                          QColorDialog::DontUseNativeDialog);
-        if (!c.isValid())
+    QObject::connect(btnAddColor, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr)
+            return;
+        const QColor c = SafeModal::getColor(QColor("#1f77b4"), dlgGuard.ptr.data(),
+                                             tr("Select Color"),
+                                             QColorDialog::DontUseNativeDialog);
+        if (!dlgGuard.ptr || !safeColorListWidget || !c.isValid())
             return;
         QListWidgetItem *item = new QListWidgetItem(makeSwatchIcon(c), c.name().toUpper());
         item->setData(Qt::UserRole, c);
-        colorListWidget->addItem(item);
+        safeColorListWidget->addItem(item);
         renumberItems();
-        colorListWidget->setCurrentItem(item);
+        safeColorListWidget->setCurrentItem(item);
     });
 
     auto editSelectedColor = [&]() {
-        QListWidgetItem *item = colorListWidget->currentItem();
+        if (!dlgGuard.ptr || !safeColorListWidget)
+            return;
+        const int row = safeColorListWidget->currentRow();
+        QListWidgetItem *item = safeColorListWidget->item(row);
         if (!item)
             return;
-        QColor initial = item->data(Qt::UserRole).value<QColor>();
-        QColor c = QColorDialog::getColor(initial, &dlg, tr("Edit Color"),
-                                          QColorDialog::DontUseNativeDialog);
-        if (!c.isValid())
+        const QColor initial = item->data(Qt::UserRole).value<QColor>();
+        const QColor c = SafeModal::getColor(initial, dlgGuard.ptr.data(), tr("Edit Color"),
+                                             QColorDialog::DontUseNativeDialog);
+        if (!dlgGuard.ptr || !safeColorListWidget || !c.isValid())
             return;
-        item->setData(Qt::UserRole, c);
+        QListWidgetItem *curItem = safeColorListWidget->item(row);
+        if (!curItem)
+            return;
+        curItem->setData(Qt::UserRole, c);
         renumberItems();
     };
 
-    QObject::connect(btnEditColor, &QPushButton::clicked, &dlg, editSelectedColor);
-    QObject::connect(colorListWidget, &QListWidget::itemDoubleClicked, &dlg,
+    QObject::connect(btnEditColor, &QPushButton::clicked, dlg, editSelectedColor);
+    QObject::connect(colorListWidget, &QListWidget::itemDoubleClicked, dlg,
                      [&](QListWidgetItem *) { editSelectedColor(); });
 
-    QObject::connect(btnRemoveColor, &QPushButton::clicked, &dlg, [&]() {
-        int row = colorListWidget->currentRow();
-        if (row < 0 || colorListWidget->count() <= 1)
+    QObject::connect(btnRemoveColor, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr || !safeColorListWidget)
             return;
-        delete colorListWidget->takeItem(row);
+        int row = safeColorListWidget->currentRow();
+        if (row < 0 || safeColorListWidget->count() <= 1)
+            return;
+        delete safeColorListWidget->takeItem(row);
         renumberItems();
     });
 
-    QObject::connect(btnMoveUp, &QPushButton::clicked, &dlg, [&]() {
-        int row = colorListWidget->currentRow();
+    QObject::connect(btnMoveUp, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr || !safeColorListWidget)
+            return;
+        int row = safeColorListWidget->currentRow();
         if (row <= 0)
             return;
-        QListWidgetItem *it = colorListWidget->takeItem(row);
-        colorListWidget->insertItem(row - 1, it);
-        colorListWidget->setCurrentRow(row - 1);
+        QListWidgetItem *it = safeColorListWidget->takeItem(row);
+        safeColorListWidget->insertItem(row - 1, it);
+        safeColorListWidget->setCurrentRow(row - 1);
         renumberItems();
     });
 
-    QObject::connect(btnMoveDown, &QPushButton::clicked, &dlg, [&]() {
-        int row = colorListWidget->currentRow();
-        if (row < 0 || row >= colorListWidget->count() - 1)
+    QObject::connect(btnMoveDown, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr || !safeColorListWidget)
             return;
-        QListWidgetItem *it = colorListWidget->takeItem(row);
-        colorListWidget->insertItem(row + 1, it);
-        colorListWidget->setCurrentRow(row + 1);
+        int row = safeColorListWidget->currentRow();
+        if (row < 0 || row >= safeColorListWidget->count() - 1)
+            return;
+        QListWidgetItem *it = safeColorListWidget->takeItem(row);
+        safeColorListWidget->insertItem(row + 1, it);
+        safeColorListWidget->setCurrentRow(row + 1);
         renumberItems();
     });
 
-    QObject::connect(btnGenerateGrad, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnGenerateGrad, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr || !safeBtnStartColor || !safeChkMidColor || !safeBtnMidColor
+            || !safeBtnEndColor || !safeSpinGradSteps) {
+            return;
+        }
         QList<QColor> anchors;
-        anchors.append(btnStartColor->color());
-        if (chkMidColor->isChecked())
-            anchors.append(btnMidColor->color());
-        anchors.append(btnEndColor->color());
-        populateList(interpolatePalette(anchors, spinGradSteps->value()));
+        anchors.append(safeBtnStartColor->color());
+        if (safeChkMidColor->isChecked())
+            anchors.append(safeBtnMidColor->color());
+        anchors.append(safeBtnEndColor->color());
+        populateList(interpolatePalette(anchors, safeSpinGradSteps->value()));
     });
 
-    QObject::connect(btnSaveCustom, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnSaveCustom, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr)
+            return;
         bool ok = false;
-        QString name = QInputDialog::getText(&dlg, tr("Save Custom Palette"),
-                                             tr("Custom Palette Name:"), QLineEdit::Normal,
-                                             tr("My Custom Palette"), &ok)
-                               .trimmed();
-        if (!ok || name.isEmpty())
+        const QString name = SafeModal::getText(dlgGuard.ptr.data(), tr("Save Custom Palette"),
+                                                tr("Custom Palette Name:"), QLineEdit::Normal,
+                                                tr("My Custom Palette"), &ok)
+                                     .trimmed();
+        if (!dlgGuard.ptr || !ok || name.isEmpty())
             return;
         QString saveError;
         if (!saveCustomPalette(name, currentColorsFromList(), &saveError)) {
-            QMessageBox::warning(&dlg, tr("Save Custom Palette"), saveError);
+            if (dlgGuard.ptr)
+                SafeModal::warning(dlgGuard.ptr.data(), tr("Save Custom Palette"), saveError);
             return;
         }
-        comboPalettes->blockSignals(true);
-        comboPalettes->clear();
-        comboPalettes->addItems(allPaletteNames());
-        comboPalettes->setCurrentText(name);
-        comboPalettes->blockSignals(false);
-        btnDeleteCustom->setEnabled(!builtInPaletteNames().contains(name));
+        if (!dlgGuard.ptr || !safeComboPalettes || !safeBtnDeleteCustom)
+            return;
+        safeComboPalettes->blockSignals(true);
+        safeComboPalettes->clear();
+        safeComboPalettes->addItems(allPaletteNames());
+        safeComboPalettes->setCurrentText(name);
+        safeComboPalettes->blockSignals(false);
+        safeBtnDeleteCustom->setEnabled(!builtInPaletteNames().contains(name));
     });
 
-    QObject::connect(btnDeleteCustom, &QPushButton::clicked, &dlg, [&]() {
-        const QString name = comboPalettes->currentText();
+    QObject::connect(btnDeleteCustom, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr || !safeComboPalettes)
+            return;
+        const QString name = safeComboPalettes->currentText();
         if (builtInPaletteNames().contains(name))
             return;
         removeCustomPalette(name);
-        comboPalettes->clear();
-        comboPalettes->addItems(allPaletteNames());
+        safeComboPalettes->clear();
+        safeComboPalettes->addItems(allPaletteNames());
     });
 
     bool appliedAny = false;
     auto applyToTarget = [&]() {
-        if (!safeTarget)
+        if (!safeTarget || !dlgGuard.ptr || !safeRadioGradient || !safeChkSymbols)
             return;
         QList<QColor> cols = currentColorsFromList();
         if (!cols.isEmpty()) {
-            safeTarget->applyColorPalette(cols, radioGradient->isChecked(),
-                                          chkSymbols->isChecked());
+            safeTarget->applyColorPalette(cols, safeRadioGradient->isChecked(),
+                                          safeChkSymbols->isChecked());
             appliedAny = true;
         }
     };
 
-    QObject::connect(btnApplyGraph, &QPushButton::clicked, &dlg, applyToTarget);
-    QObject::connect(btnOk, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnApplyGraph, &QPushButton::clicked, dlg, applyToTarget);
+    QObject::connect(btnOk, &QPushButton::clicked, dlg, [&]() {
         applyToTarget();
-        dlg.accept();
+        if (dlgGuard.ptr)
+            dlgGuard.ptr->accept();
     });
-    QObject::connect(btnCancel, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(btnCancel, &QPushButton::clicked, dlg, &QDialog::reject);
 
-    const int res = dlg.exec();
+    const int res = dlgGuard.ptr->exec();
     const bool changed = (res == QDialog::Accepted) || appliedAny;
     if (changed && appliedAny && safeTarget && safeTarget->multiLayerParent()
         && !beforeSnap.isEmpty()) {

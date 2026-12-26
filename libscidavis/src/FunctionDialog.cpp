@@ -30,6 +30,9 @@
 #include "MyParser.h"
 #include "ApplicationWindow.h"
 #include "FunctionCurve.h"
+#include "SafeModalDialog.h"
+
+#include <QPointer>
 
 #include <QTextEdit>
 #include <QLineEdit>
@@ -265,7 +268,10 @@ bool FunctionDialog::acceptFunction()
         parser.SetExpr(from);
         start = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("Start limit error"), QStringFromString(e.GetMsg()));
+        QPointer<FunctionDialog> self(this);
+        SafeModal::critical(0, tr("Start limit error"), QStringFromString(e.GetMsg()));
+        if (!self)
+            return false;
         boxFrom->setFocus();
         return false;
     }
@@ -274,14 +280,20 @@ bool FunctionDialog::acceptFunction()
         parser.SetExpr(to);
         end = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("End limit error"), QStringFromString(e.GetMsg()));
+        QPointer<FunctionDialog> self(this);
+        SafeModal::critical(0, tr("End limit error"), QStringFromString(e.GetMsg()));
+        if (!self)
+            return false;
         boxTo->setFocus();
         return false;
     }
 
     if (start >= end) {
-        QMessageBox::critical(0, tr("Input error"),
-                              tr("Please enter x limits that satisfy: from < end!"));
+        QPointer<FunctionDialog> self(this);
+        SafeModal::critical(0, tr("Input error"),
+                            tr("Please enter x limits that satisfy: from < end!"));
+        if (!self)
+            return false;
         boxTo->setFocus();
         return false;
     }
@@ -325,7 +337,10 @@ bool FunctionDialog::acceptParametric()
         parser.SetExpr(from);
         start = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("Start limit error"), QStringFromString(e.GetMsg()));
+        QPointer<FunctionDialog> self(this);
+        SafeModal::critical(0, tr("Start limit error"), QStringFromString(e.GetMsg()));
+        if (!self)
+            return false;
         boxParFrom->setFocus();
         return false;
     }
@@ -335,14 +350,20 @@ bool FunctionDialog::acceptParametric()
         parser.SetExpr(to);
         end = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("End limit error"), QStringFromString(e.GetMsg()));
+        QPointer<FunctionDialog> self(this);
+        SafeModal::critical(0, tr("End limit error"), QStringFromString(e.GetMsg()));
+        if (!self)
+            return false;
         boxParTo->setFocus();
         return false;
     }
 
     if (start >= end) {
-        QMessageBox::critical(0, tr("Input error"),
-                              tr("Please enter parameter limits that satisfy: from < end!"));
+        QPointer<FunctionDialog> self(this);
+        SafeModal::critical(0, tr("Input error"),
+                            tr("Please enter parameter limits that satisfy: from < end!"));
+        if (!self)
+            return false;
         boxParTo->setFocus();
         return false;
     }
@@ -390,7 +411,10 @@ bool FunctionDialog::acceptPolar()
         parser.SetExpr(from);
         start = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("Start limit error"), QStringFromString(e.GetMsg()));
+        QPointer<FunctionDialog> self(this);
+        SafeModal::critical(0, tr("Start limit error"), QStringFromString(e.GetMsg()));
+        if (!self)
+            return false;
         boxPolarFrom->setFocus();
         return false;
     }
@@ -400,14 +424,20 @@ bool FunctionDialog::acceptPolar()
         parser.SetExpr(to);
         end = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("End limit error"), QStringFromString(e.GetMsg()));
+        QPointer<FunctionDialog> self(this);
+        SafeModal::critical(0, tr("End limit error"), QStringFromString(e.GetMsg()));
+        if (!self)
+            return false;
         boxPolarTo->setFocus();
         return false;
     }
 
     if (start >= end) {
-        QMessageBox::critical(0, tr("Input error"),
-                              tr("Please enter parameter limits that satisfy: from < end!"));
+        QPointer<FunctionDialog> self(this);
+        SafeModal::critical(0, tr("Input error"),
+                            tr("Please enter parameter limits that satisfy: from < end!"));
+        if (!self)
+            return false;
         boxPolarTo->setFocus();
         return false;
     }

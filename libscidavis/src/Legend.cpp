@@ -1046,6 +1046,9 @@ QwtArray<long> Legend::itemsHeight(int y, int symbolLineLength, int &width, int 
 
 int Legend::symbolsMaxLineLength() const
 {
+    if (!d_plot)
+        return 0;
+
     QList<int> cvs = d_plot->curveKeys();
     Graph *g = d_plot ? qobject_cast<Graph *>(d_plot->parent()) : nullptr;
 

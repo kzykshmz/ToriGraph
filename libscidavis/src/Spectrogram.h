@@ -200,7 +200,15 @@ public:
         if (!d_matrix || n_rows <= 0 || n_cols <= 0)
             return;
 
-        d_data.resize(n_rows * n_cols);
+        constexpr qint64 kMaxMatrixCells = 25000000LL;
+        const qint64 totalCells = static_cast<qint64>(n_rows) * static_cast<qint64>(n_cols);
+        if (totalCells <= 0 || totalCells > kMaxMatrixCells
+            || totalCells > static_cast<qint64>(std::numeric_limits<int>::max())) {
+            n_rows = 0;
+            n_cols = 0;
+            return;
+        }
+        d_data.resize(static_cast<int>(totalCells));
 
         min_z = std::numeric_limits<double>::max();
         max_z = -std::numeric_limits<double>::max();
@@ -208,8 +216,9 @@ public:
         const bool masked = (d_flags & (FlagMaskInvalid | FlagLog10)) != 0;
         const bool logScale = (d_flags & FlagLog10) != 0;
         for (int i = 0; i < n_rows; i++) {
-            const int rowOff = i * n_cols;
+            const size_t rowOff = static_cast<size_t>(i) * static_cast<size_t>(n_cols);
             for (int j = 0; j < n_cols; j++) {
+                const int cellIdx = static_cast<int>(rowOff + static_cast<size_t>(j));
                 double val = d_matrix->cell(i, j);
                 if (masked) {
                     // E11b: keep missing cells as NaN (drawn transparent, no contour)
@@ -219,7 +228,7 @@ public:
                                 : std::numeric_limits<double>::quiet_NaN();
                     if (!std::isfinite(val))
                         val = std::numeric_limits<double>::quiet_NaN();
-                    d_data[rowOff + j] = val;
+                    d_data[cellIdx] = val;
                     if (std::isfinite(val)) {
                         anyFinite = true;
                         min_z = std::min(min_z, val);
@@ -248,13 +257,13 @@ public:
                         // no finite neighbour (a block of 3x3 or more missing cells): keep it
                         // missing (transparent, no contour) instead of inventing a 0 that
                         // would also stretch the colour range
-                        d_data[rowOff + j] = std::numeric_limits<double>::quiet_NaN();
+                        d_data[cellIdx] = std::numeric_limits<double>::quiet_NaN();
                         d_has_unfilled = true;
                         continue;
                     }
                     val = av / double(cnt);
                 }
-                d_data[rowOff + j] = val;
+                d_data[cellIdx] = val;
                 min_z = std::min(min_z, val);
                 max_z = std::max(max_z, val);
             }
@@ -319,7 +328,9 @@ public:
 
     virtual QSize rasterHint(const QwtDoubleRect &) const override
     {
-        return QSize(qBound(1, n_cols * 4, 1024), qBound(1, n_rows * 4, 1024));
+        const qint64 w = qBound<qint64>(1, static_cast<qint64>(n_cols) * 4LL, 1024);
+        const qint64 h = qBound<qint64>(1, static_cast<qint64>(n_rows) * 4LL, 1024);
+        return QSize(static_cast<int>(w), static_cast<int>(h));
     }
 
     virtual double value(double x, double y) const override;

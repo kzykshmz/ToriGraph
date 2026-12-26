@@ -32,6 +32,7 @@
 #include "Graph.h"
 #include "Interpolation.h"
 #include "RecalcEngine.h"
+#include "SafeModalDialog.h"
 
 #include <QComboBox>
 #include <QGridLayout>
@@ -39,12 +40,10 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
-#include <QScopedValueRollback>
 #include <QSpinBox>
 #include <QVBoxLayout>
-#include <memory>
 
 InterpolationDialog::InterpolationDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
 {
@@ -147,8 +146,9 @@ void InterpolationDialog::accept()
 
 void InterpolationDialog::interpolate()
 {
-    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
-    if (!app) {
+    QPointer<InterpolationDialog> self(this);
+    QPointer<ApplicationWindow> appGuard(qobject_cast<ApplicationWindow *>(parent()));
+    if (!appGuard) {
         QDialog::accept();
         return;
     }
@@ -157,8 +157,8 @@ void InterpolationDialog::interpolate()
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);
     if (!okFrom || !okTo || !(xFrom < xTo)) {
-        QMessageBox::warning(this, tr("Input error"),
-                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
+        SafeModal::warning(this, tr("Input error"),
+                           tr("Please enter valid X limits that satisfy Xmin < Xmax."));
         return;
     }
 
@@ -169,12 +169,35 @@ void InterpolationDialog::interpolate()
     RecalcManager::recordLastAnalysisTool(QStringLiteral("Interpolate"), settings);
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
 
-    Graph *g = d_frame->graph();
-    Table *srcTbl = d_frame->selectedTable();
+    QPointer<Graph> g(d_frame->graph());
+    const bool hasGraph = (g != nullptr);
+    QPointer<Table> srcTbl(d_frame->selectedTable());
     const bool plotCurve = d_frame->plotResultToGraph();
-    QScopedValueRollback<bool> logGuard(app->writeFitResultsToLog, d_frame->writeToLog());
+    const QString selectedXCol = d_frame->selectedXColumnName();
+    const QString selectedYCol = d_frame->selectedYColumnName();
+    const int startRow = d_frame->selectedStartRow();
+    const int endRow = d_frame->selectedEndRow();
+    const auto outDest = d_frame->outputDestination();
 
-    std::unique_ptr<Interpolation> interp;
+    struct LogFlagGuard
+    {
+        QPointer<ApplicationWindow> app;
+        bool saved = false;
+        LogFlagGuard(ApplicationWindow *a, bool val) : app(a)
+        {
+            if (app) {
+                saved = app->writeFitResultsToLog;
+                app->writeFitResultsToLog = val;
+            }
+        }
+        ~LogFlagGuard()
+        {
+            if (app)
+                app->writeFitResultsToLog = saved;
+        }
+    } logGuard(appGuard.data(), d_frame->writeToLog());
+
+    SafeWidgetGuard<Interpolation> interp;
     QString curveTitle;
     QStringList curvesBefore;
     if (g) {
@@ -182,36 +205,38 @@ void InterpolationDialog::interpolate()
         if (curveTitle.isEmpty() && !g->analysableCurvesList().isEmpty())
             curveTitle = g->analysableCurvesList().first();
         curvesBefore = g->curvesList();
-        interp.reset(new Interpolation(app, g, curveTitle, xFrom, xTo, method));
+        interp.ptr = new Interpolation(appGuard.data(), g.data(), curveTitle, xFrom, xTo, method);
     } else if (srcTbl) {
-        interp.reset(new Interpolation(app, method));
-        interp->setDataFromTable(srcTbl, d_frame->selectedXColumnName(),
-                                 d_frame->selectedYColumnName(), d_frame->selectedStartRow(),
-                                 d_frame->selectedEndRow(), xFrom, xTo);
+        interp.ptr = new Interpolation(appGuard.data(), method);
+        if (interp.ptr) {
+            interp.ptr->setDataFromTable(srcTbl.data(), selectedXCol, selectedYCol, startRow,
+                                         endRow, xFrom, xTo);
+        }
     }
-    if (!interp || interp->error())
+    if (!self || !appGuard || !interp.ptr || interp.ptr->error())
         return;
 
-    interp->setMethod(method);
-    interp->setOutputPoints(nPts);
-    interp->setColor(color);
-    interp->setPlotResult(plotCurve && g != nullptr);
-    if (interp->error() || !interp->run())
+    interp.ptr->setMethod(method);
+    interp.ptr->setOutputPoints(nPts);
+    interp.ptr->setColor(color);
+    interp.ptr->setPlotResult(plotCurve && hasGraph);
+    if (interp.ptr->error() || !interp.ptr->run())
+        return;
+    if (!self || !appGuard || !interp.ptr)
         return;
 
-    Table *outSheet = nullptr;
-    const auto outDest = d_frame->outputDestination();
-    if (outDest != XFunctionDialogFrame::OutputNone && !interp->lastOutputX().empty()) {
+    QPointer<Table> outSheet;
+    if (outDest != XFunctionDialogFrame::OutputNone && !interp.ptr->lastOutputX().empty()) {
         Table *targetBookTbl = (outDest == XFunctionDialogFrame::OutputSourceWorkbookSheet)
-                ? srcTbl
+                ? srcTbl.data()
                 : nullptr;
-        const Column *srcX = srcTbl
-                ? srcTbl->column(d_frame->selectedXColumnName())
-                : nullptr;
+        const Column *srcX = srcTbl ? srcTbl->column(selectedXCol) : nullptr;
         outSheet = RecalcManager::writeCurveResultSheet(
-                app, targetBookTbl, QStringLiteral("Interpolate"), tr("Interpolate"), srcX,
-                tr("Interpolated Y"), QString(), interp->lastOutputX(), interp->lastOutputY(),
-                g == nullptr);
+                appGuard.data(), targetBookTbl, QStringLiteral("Interpolate"), tr("Interpolate"),
+                srcX, tr("Interpolated Y"), QString(), interp.ptr->lastOutputX(),
+                interp.ptr->lastOutputY(), !hasGraph);
+        if (!self || !appGuard)
+            return;
     }
 
     bool linkRegistered = false;
@@ -220,9 +245,10 @@ void InterpolationDialog::interpolate()
         linkParams.insert(QStringLiteral("method"), method);
         linkParams.insert(QStringLiteral("points"), nPts);
         // An X range left at its default is stored as automatic (N1-05).
-        d_frame->writeRangeParams(linkParams, xFrom, xTo, g == nullptr);
+        if (d_frame)
+            d_frame->writeRangeParams(linkParams, xFrom, xTo, !hasGraph);
         linkParams.insert(QStringLiteral("color"), color.name());
-        if (g && !curveTitle.isEmpty()) {
+        if (hasGraph && g && !curveTitle.isEmpty()) {
             const QStringList curvesAfter = g->curvesList();
             QString outCurveTitle;
             for (int i = curvesAfter.size() - 1; i >= 0; --i) {
@@ -232,26 +258,32 @@ void InterpolationDialog::interpolate()
                 }
             }
             if (!outCurveTitle.isEmpty()) {
-                const int linkId = RecalcManager::instance(app)->registerLink(
-                        app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpInterpolate,
-                        linkParams, outSheet, rMode);
+                const int linkId =
+                        RecalcManager::instance(appGuard.data())
+                                ->registerLink(appGuard.data(), g.data(), srcTbl.data(), curveTitle,
+                                               outCurveTitle, RecalcManager::OpInterpolate,
+                                               linkParams, outSheet.data(), rMode);
                 linkRegistered = (linkId > 0);
             }
-        } else if (!g && outSheet) {
-            const QString wsLabel = QStringLiteral("%1:%2")
-                                            .arg(d_frame->selectedXColumnName(),
-                                                 d_frame->selectedYColumnName());
-            const int linkId = RecalcManager::instance(app)->registerLink(
-                    app, nullptr, srcTbl, wsLabel, QString(), RecalcManager::OpInterpolate,
-                    linkParams, outSheet, rMode);
+        } else if (!hasGraph && outSheet) {
+            const QString wsLabel = QStringLiteral("%1:%2").arg(selectedXCol, selectedYCol);
+            const int linkId =
+                    RecalcManager::instance(appGuard.data())
+                            ->registerLink(appGuard.data(), nullptr, srcTbl.data(), wsLabel,
+                                           QString(), RecalcManager::OpInterpolate, linkParams,
+                                           outSheet.data(), rMode);
             linkRegistered = (linkId > 0);
         }
+        if (!self || !appGuard)
+            return;
     }
     if (!linkRegistered && srcTbl && outSheet) {
-        RecalcManager::instance(app)->markStaticResultTable(srcTbl, outSheet, tr("Interpolate"));
+        RecalcManager::instance(appGuard.data())
+                ->markStaticResultTable(srcTbl.data(), outSheet.data(), tr("Interpolate"));
     }
 
-    QDialog::accept();
+    if (self)
+        QDialog::accept();
 }
 
 void InterpolationDialog::setGraph(Graph *g)

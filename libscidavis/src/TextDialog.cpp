@@ -32,6 +32,7 @@
 #include "CanvasInlineTextEditor.h"
 #include "Graph.h"
 #include "PlotStyleLimits.h"
+#include "SafeModalDialog.h"
 
 #include <QFontDialog>
 #include <QColorDialog>
@@ -326,20 +327,26 @@ void TextDialog::setAlignment(int align)
 
 void TextDialog::customFont()
 {
-    bool okF = false;
-    QFont fnt = QFontDialog::getFont(&okF, selectedFont, this);
-    if (okF) {
-        if (fnt.family().trimmed().isEmpty())
-            fnt.setFamily(QStringLiteral("Arial"));
-        selectedFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(selectedFont, fnt);
-        clampFontPointSize(selectedFont);
-        if (boxFontSize) {
-            QSignalBlocker sb(boxFontSize);
-            boxFontSize->setValue(PlotStyleLimits::effectiveFontPointSizeF(selectedFont, 12.0));
-        }
-        if (textEditBox)
-            textEditBox->setFont(selectedFont);
+    QPointer<TextDialog> self(this);
+    SafeWidgetGuard<QFontDialog> dlgGuard{
+        QPointer<QFontDialog>(new QFontDialog(selectedFont, this))
+    };
+    if (!dlgGuard.ptr)
+        return;
+    const int res = dlgGuard.ptr->exec();
+    if (!self || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    QFont fnt = dlgGuard.ptr->selectedFont();
+    if (fnt.family().trimmed().isEmpty())
+        fnt.setFamily(QStringLiteral("Arial"));
+    selectedFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(selectedFont, fnt);
+    clampFontPointSize(selectedFont);
+    if (boxFontSize) {
+        QSignalBlocker sb(boxFontSize);
+        boxFontSize->setValue(PlotStyleLimits::effectiveFontPointSizeF(selectedFont, 12.0));
     }
+    if (textEditBox)
+        textEditBox->setFont(selectedFont);
 }
 
 void TextDialog::setAngle(int angle)

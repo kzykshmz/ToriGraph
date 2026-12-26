@@ -1342,11 +1342,23 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                         availModels);
             }
         } else if (!customFormula.isEmpty()) {
+            const QJsonArray rawParams = params.value(QStringLiteral("param_names")).toArray();
+            if (rawParams.size() > 512) {
+                throwInvalidParams(QStringLiteral(
+                        "Custom nonlinear 'param_names' exceeds maximum input length (512)."));
+            }
             QStringList pNames;
-            for (const QJsonValue &pv : params.value(QStringLiteral("param_names")).toArray()) {
+            QSet<QString> seenParams;
+            for (const QJsonValue &pv : rawParams) {
                 const QString pn = pv.toString().trimmed();
-                if (!pn.isEmpty())
+                if (!pn.isEmpty() && !seenParams.contains(pn)) {
+                    seenParams.insert(pn);
                     pNames << pn;
+                    if (pNames.size() > 64) {
+                        throwInvalidParams(QStringLiteral(
+                                "Custom nonlinear 'param_names' exceeds maximum unique parameter count (64)."));
+                    }
+                }
             }
             if (pNames.isEmpty())
                 throwInvalidParams(QStringLiteral(
@@ -1646,13 +1658,28 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         Graph *g = resolveGraphLayer(ml, params);
         QStringList curveTitles;
         if (params.value(QStringLiteral("curves")).isArray()) {
-            for (const QJsonValue &cv : params.value(QStringLiteral("curves")).toArray()) {
+            const QJsonArray rawCurves = params.value(QStringLiteral("curves")).toArray();
+            if (rawCurves.size() > 200) {
+                throwInvalidParams(
+                        QStringLiteral("analysis.fit_global 'curves' exceeds maximum count (200)."));
+            }
+            QSet<QString> seenCurves;
+            for (const QJsonValue &cv : rawCurves) {
                 QJsonObject tmp;
                 tmp[QStringLiteral("curve")] = cv;
-                curveTitles << resolveCurveTitle(g, tmp, QStringLiteral("curve"), true);
+                const QString ct = resolveCurveTitle(g, tmp, QStringLiteral("curve"), true);
+                if (!seenCurves.contains(ct)) {
+                    seenCurves.insert(ct);
+                    curveTitles << ct;
+                }
             }
         } else {
             curveTitles = g->analysableCurvesList();
+            if (curveTitles.size() > 200) {
+                throwInvalidParams(
+                        QStringLiteral("analysis.fit_global supports at most 200 curves (got %1).")
+                                .arg(curveTitles.size()));
+            }
         }
         if (curveTitles.size() < 2)
             throwInvalidParams(
@@ -1703,11 +1730,23 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 }
             }
         } else if (!customFormula.isEmpty()) {
+            const QJsonArray rawParams = params.value(QStringLiteral("param_names")).toArray();
+            if (rawParams.size() > 512) {
+                throwInvalidParams(QStringLiteral(
+                        "Custom global fit 'param_names' exceeds maximum input length (512)."));
+            }
             QStringList pNames;
-            for (const QJsonValue &pv : params.value(QStringLiteral("param_names")).toArray()) {
+            QSet<QString> seenParams;
+            for (const QJsonValue &pv : rawParams) {
                 const QString pn = pv.toString().trimmed();
-                if (!pn.isEmpty())
+                if (!pn.isEmpty() && !seenParams.contains(pn)) {
+                    seenParams.insert(pn);
                     pNames << pn;
+                    if (pNames.size() > 64) {
+                        throwInvalidParams(QStringLiteral(
+                                "Custom global fit 'param_names' exceeds maximum unique parameter count (64)."));
+                    }
+                }
             }
             if (pNames.isEmpty()) {
                 throwInvalidParams(QStringLiteral(
@@ -1939,6 +1978,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         }
 
         auto sortedMedian = [](std::vector<double> &v) -> double {
+            v.erase(std::remove_if(v.begin(), v.end(),
+                                   [](double val) { return !std::isfinite(val); }),
+                    v.end());
             if (v.empty())
                 return 0.0;
             std::sort(v.begin(), v.end());
@@ -2509,8 +2551,22 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         resolveGraphAndCurveOrAutoPlot(d_app, params, ml, g, curveTitle);
 
         QStringList models;
-        for (const QJsonValue &mv : params.value(QStringLiteral("models")).toArray())
-            models << mv.toString().trimmed();
+        static const QRegularExpression rxPoly(
+                QStringLiteral("^poly(?:nomial)?[_\\s-]*(-?\\d+)$"),
+                QRegularExpression::CaseInsensitiveOption);
+        for (const QJsonValue &mv : params.value(QStringLiteral("models")).toArray()) {
+            const QString m = mv.toString().trimmed();
+            const QRegularExpressionMatch pm = rxPoly.match(m);
+            if (pm.hasMatch()) {
+                bool okOrd = false;
+                const qint64 ord = pm.captured(1).toLongLong(&okOrd);
+                if (!okOrd || ord < 0 || ord > 99) {
+                    throwInvalidParams(QStringLiteral(
+                            "Polynomial model '%1' order must be in [0, 99].").arg(m));
+                }
+            }
+            models << m;
+        }
         if (models.size() < 2)
             models = QStringList{ QStringLiteral("ExpDec1"), QStringLiteral("ExpDec2") };
 
@@ -3244,22 +3300,27 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                     QStringLiteral("Unsupported smooth method '%1' (expected 'savgol', 'whittaker', 'lowess', 'median', 'fft', 'average', or 'gaussian').")
                             .arg(mStr));
 
+        static constexpr int kMaxSmoothHalfPoints = 5000;
+        static constexpr int kMaxSmoothWindow = 2 * kMaxSmoothHalfPoints + 1;
+        const int maxWin = std::min(nPts, kMaxSmoothWindow);
         int win = std::min(7, nPts);
         if (params.contains(QStringLiteral("window")) && !params.value(QStringLiteral("window")).isNull()) {
             win = parseStrictJsonInt(params.value(QStringLiteral("window")), QStringLiteral("window"));
-            if (win < 2 || win > nPts)
+            if (win < 2 || win > maxWin)
                 throwInvalidParams(
-                        QStringLiteral("signal.smooth 'window' (%1) must satisfy 2 <= window <= %2 (curve points).")
+                        QStringLiteral("signal.smooth 'window' (%1) must satisfy 2 <= window <= %2 (curve points; max %3).")
                                 .arg(win)
-                                .arg(nPts));
+                                .arg(maxWin)
+                                .arg(kMaxSmoothWindow));
         } else if (params.contains(QStringLiteral("points"))
                    && !params.value(QStringLiteral("points")).isNull()) {
             win = parseStrictJsonInt(params.value(QStringLiteral("points")), QStringLiteral("points"));
-            if (win < 2 || win > nPts)
+            if (win < 2 || win > maxWin)
                 throwInvalidParams(
-                        QStringLiteral("signal.smooth 'points' (%1) must satisfy 2 <= points <= %2 (curve points).")
+                        QStringLiteral("signal.smooth 'points' (%1) must satisfy 2 <= points <= %2 (curve points; max %3).")
                                 .arg(win)
-                                .arg(nPts));
+                                .arg(maxWin)
+                                .arg(kMaxSmoothWindow));
         }
 
         int halfLeft = (win - 1) / 2;
@@ -3268,23 +3329,31 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             && !params.value(QStringLiteral("left_points")).isNull()) {
             halfLeft = parseStrictJsonInt(params.value(QStringLiteral("left_points")),
                                           QStringLiteral("left_points"));
-            if (halfLeft < 0)
-                throwInvalidParams(QStringLiteral("signal.smooth 'left_points' must be >= 0."));
+            if (halfLeft < 0 || halfLeft > kMaxSmoothHalfPoints) {
+                throwInvalidParams(
+                        QStringLiteral("signal.smooth 'left_points' must be in [0, %1].")
+                                .arg(kMaxSmoothHalfPoints));
+            }
         }
         if (params.contains(QStringLiteral("right_points"))
             && !params.value(QStringLiteral("right_points")).isNull()) {
             halfRight = parseStrictJsonInt(params.value(QStringLiteral("right_points")),
                                            QStringLiteral("right_points"));
-            if (halfRight < 0)
-                throwInvalidParams(QStringLiteral("signal.smooth 'right_points' must be >= 0."));
+            if (halfRight < 0 || halfRight > kMaxSmoothHalfPoints) {
+                throwInvalidParams(
+                        QStringLiteral("signal.smooth 'right_points' must be in [0, %1].")
+                                .arg(kMaxSmoothHalfPoints));
+            }
         }
-        const int totalWin = halfLeft + halfRight + 1;
-        if (totalWin < 2 || totalWin > nPts) {
+        const qint64 totalWin64 = qint64(halfLeft) + qint64(halfRight) + 1;
+        if (totalWin64 < 2 || totalWin64 > qint64(maxWin)) {
             throwInvalidParams(
-                    QStringLiteral("signal.smooth window (%1) must satisfy 2 <= window <= %2 (curve points).")
-                            .arg(totalWin)
-                            .arg(nPts));
+                    QStringLiteral("signal.smooth window (%1) must satisfy 2 <= window <= %2 (curve points; max %3).")
+                            .arg(totalWin64)
+                            .arg(maxWin)
+                            .arg(kMaxSmoothWindow));
         }
+        const int totalWin = static_cast<int>(totalWin64);
 
         if (isGaussianKernel) {
             std::vector<double> xs, ys;
@@ -3442,14 +3511,18 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             if (derivOrder < 1 || derivOrder > 3)
                 throwInvalidParams(QStringLiteral("'order' / 'deriv_order' must be 1, 2, or 3."));
         }
+        static constexpr int kMaxSmoothHalfPoints = 5000;
+        static constexpr int kMaxSmoothWindow = 2 * kMaxSmoothHalfPoints + 1;
+        const int maxWin = std::min(nPts, kMaxSmoothWindow);
         int win = std::min(9, (nPts % 2 == 1) ? nPts : (nPts - 1));
         if (params.contains(QStringLiteral("window")) && !params.value(QStringLiteral("window")).isNull()) {
             win = parseStrictJsonInt(params.value(QStringLiteral("window")), QStringLiteral("window"));
-            if (win < 5 || win > nPts)
+            if (win < 5 || win > maxWin)
                 throwInvalidParams(
-                        QStringLiteral("signal.savgol_derivative 'window' (%1) must satisfy 5 <= window <= %2.")
+                        QStringLiteral("signal.savgol_derivative 'window' (%1) must satisfy 5 <= window <= %2 (max %3).")
                                 .arg(win)
-                                .arg(nPts));
+                                .arg(maxWin)
+                                .arg(kMaxSmoothWindow));
         }
         int poly = std::min(3, win - 1);
         if (params.contains(QStringLiteral("poly_order"))

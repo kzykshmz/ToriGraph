@@ -31,6 +31,7 @@
 #include "ColorButton.h"
 #include "Graph.h"
 #include "RecalcEngine.h"
+#include "SafeModalDialog.h"
 #include "SmoothFilter.h"
 
 #include <QComboBox>
@@ -39,12 +40,10 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
-#include <QScopedValueRollback>
 #include <QSpinBox>
 #include <QVBoxLayout>
-#include <memory>
 
 SmoothCurveDialog::SmoothCurveDialog(int method, QWidget *parent, Qt::WindowFlags fl)
     : QDialog(parent, fl), smooth_method(method)
@@ -248,8 +247,9 @@ void SmoothCurveDialog::accept()
 
 void SmoothCurveDialog::smooth()
 {
-    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
-    if (!app) {
+    QPointer<SmoothCurveDialog> self(this);
+    QPointer<ApplicationWindow> appGuard(qobject_cast<ApplicationWindow *>(parent()));
+    if (!appGuard) {
         QDialog::accept();
         return;
     }
@@ -258,8 +258,8 @@ void SmoothCurveDialog::smooth()
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);
     if (!okFrom || !okTo || !(xFrom < xTo)) {
-        QMessageBox::warning(this, tr("Input error"),
-                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
+        SafeModal::warning(this, tr("Input error"),
+                           tr("Please enter valid X limits that satisfy Xmin < Xmax."));
         return;
     }
 
@@ -268,12 +268,41 @@ void SmoothCurveDialog::smooth()
     RecalcManager::recordLastAnalysisTool(QStringLiteral("Smooth"), settings);
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
 
-    Graph *g = d_frame->graph();
-    Table *srcTbl = d_frame->selectedTable();
+    QPointer<Graph> g(d_frame->graph());
+    const bool hasGraph = (g != nullptr);
+    QPointer<Table> srcTbl(d_frame->selectedTable());
     const bool plotCurve = d_frame->plotResultToGraph();
-    QScopedValueRollback<bool> logGuard(app->writeFitResultsToLog, d_frame->writeToLog());
+    const QString selectedXCol = d_frame->selectedXColumnName();
+    const QString selectedYCol = d_frame->selectedYColumnName();
+    const int startRow = d_frame->selectedStartRow();
+    const int endRow = d_frame->selectedEndRow();
+    const int leftPts = boxPointsLeft->value();
+    const int rightPts = boxPointsRight->value();
+    const int polyOrder = boxOrder->value();
+    const double lowessSpan = boxLowessSpan->value();
+    const double whittakerLambda = boxWhittakerLambda->value();
+    const QColor color = btnColor->color();
+    const auto outDest = d_frame->outputDestination();
 
-    std::unique_ptr<SmoothFilter> sf;
+    struct LogFlagGuard
+    {
+        QPointer<ApplicationWindow> app;
+        bool saved = false;
+        LogFlagGuard(ApplicationWindow *a, bool val) : app(a)
+        {
+            if (app) {
+                saved = app->writeFitResultsToLog;
+                app->writeFitResultsToLog = val;
+            }
+        }
+        ~LogFlagGuard()
+        {
+            if (app)
+                app->writeFitResultsToLog = saved;
+        }
+    } logGuard(appGuard.data(), d_frame->writeToLog());
+
+    SafeWidgetGuard<SmoothFilter> sf;
     QString curveTitle;
     QStringList curvesBefore;
     if (g) {
@@ -281,61 +310,76 @@ void SmoothCurveDialog::smooth()
         if (curveTitle.isEmpty() && !g->analysableCurvesList().isEmpty())
             curveTitle = g->analysableCurvesList().first();
         curvesBefore = g->curvesList();
-        sf.reset(new SmoothFilter(app, g, curveTitle, xFrom, xTo, methodId));
+        sf.ptr = new SmoothFilter(appGuard.data(), g.data(), curveTitle, xFrom, xTo, methodId);
     } else if (srcTbl) {
-        sf.reset(new SmoothFilter(app, methodId));
-        sf->setDataFromTable(srcTbl, d_frame->selectedXColumnName(),
-                             d_frame->selectedYColumnName(), d_frame->selectedStartRow(),
-                             d_frame->selectedEndRow(), xFrom, xTo);
+        sf.ptr = new SmoothFilter(appGuard.data(), methodId);
+        if (sf.ptr) {
+            sf.ptr->setDataFromTable(srcTbl.data(), selectedXCol, selectedYCol, startRow, endRow,
+                                     xFrom, xTo);
+        }
     }
-    if (!sf || sf->error())
+    if (!self || !appGuard || !sf.ptr || sf.ptr->error())
         return;
 
     if (methodId == int(SmoothFilter::SavitzkyGolay)) {
-        sf->setSmoothPoints(boxPointsRight->value(), boxPointsLeft->value());
-        sf->setPolynomOrder(boxOrder->value());
+        // Reset polynom order to 0 before setSmoothPoints so default order=2 never clashes
+        // with valid inputs such as (left=0, right=1, order=1) or (left=0, right=0, order=0).
+        sf.ptr->setPolynomOrder(0);
+        if (!self || !appGuard || !sf.ptr || sf.ptr->error())
+            return;
+        sf.ptr->setSmoothPoints(rightPts, leftPts);
+        if (!self || !appGuard || !sf.ptr || sf.ptr->error())
+            return;
+        sf.ptr->setPolynomOrder(polyOrder);
+        if (!self || !appGuard || !sf.ptr)
+            return;
     } else if (methodId == int(SmoothFilter::LOWESS)) {
-        sf->setLowessSpan(boxLowessSpan->value());
+        sf.ptr->setLowessSpan(lowessSpan);
     } else if (methodId == int(SmoothFilter::Whittaker)) {
-        sf->setWhittakerLambda(boxWhittakerLambda->value());
+        sf.ptr->setWhittakerLambda(whittakerLambda);
     } else {
-        sf->setSmoothPoints(boxPointsLeft->value(), 0);
+        sf.ptr->setSmoothPoints(leftPts, 0);
+        if (!self || !appGuard || !sf.ptr)
+            return;
     }
 
-    sf->setColor(btnColor->color());
-    sf->setPlotResult(plotCurve && g != nullptr);
-    if (sf->error() || !sf->run())
+    sf.ptr->setColor(color);
+    sf.ptr->setPlotResult(plotCurve && hasGraph);
+    if (sf.ptr->error() || !sf.ptr->run())
+        return;
+    if (!self || !appGuard || !sf.ptr)
         return;
 
-    Table *outSheet = nullptr;
-    const auto outDest = d_frame->outputDestination();
-    if (outDest != XFunctionDialogFrame::OutputNone && !sf->lastOutputX().empty()) {
+    QPointer<Table> outSheet;
+    if (outDest != XFunctionDialogFrame::OutputNone && !sf.ptr->lastOutputX().empty()) {
         Table *targetBookTbl = (outDest == XFunctionDialogFrame::OutputSourceWorkbookSheet)
-                ? srcTbl
+                ? srcTbl.data()
                 : nullptr;
-        const Column *srcX = srcTbl
-                ? srcTbl->column(d_frame->selectedXColumnName())
-                : nullptr;
+        const Column *srcX = srcTbl ? srcTbl->column(selectedXCol) : nullptr;
         outSheet = RecalcManager::writeCurveResultSheet(
-                app, targetBookTbl, QStringLiteral("Smooth"), tr("Smoothed"), srcX,
-                tr("Smoothed Y"), QString(), sf->lastOutputX(), sf->lastOutputY(), g == nullptr);
+                appGuard.data(), targetBookTbl, QStringLiteral("Smooth"), tr("Smoothed"), srcX,
+                tr("Smoothed Y"), QString(), sf.ptr->lastOutputX(), sf.ptr->lastOutputY(),
+                !hasGraph);
+        if (!self || !appGuard)
+            return;
     }
 
     bool linkRegistered = false;
     if (rMode != RecalcManager::Disabled && srcTbl) {
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("method"), methodId);
-        linkParams.insert(QStringLiteral("points"), boxPointsLeft->value());
-        linkParams.insert(QStringLiteral("leftPoints"), boxPointsLeft->value());
-        linkParams.insert(QStringLiteral("rightPoints"), boxPointsRight->value());
-        linkParams.insert(QStringLiteral("polyOrder"), boxOrder->value());
-        linkParams.insert(QStringLiteral("lowessSpan"), boxLowessSpan->value());
-        linkParams.insert(QStringLiteral("whittakerLambda"), boxWhittakerLambda->value());
-        linkParams.insert(QStringLiteral("color"), btnColor->color().name());
+        linkParams.insert(QStringLiteral("points"), leftPts);
+        linkParams.insert(QStringLiteral("leftPoints"), leftPts);
+        linkParams.insert(QStringLiteral("rightPoints"), rightPts);
+        linkParams.insert(QStringLiteral("polyOrder"), polyOrder);
+        linkParams.insert(QStringLiteral("lowessSpan"), lowessSpan);
+        linkParams.insert(QStringLiteral("whittakerLambda"), whittakerLambda);
+        linkParams.insert(QStringLiteral("color"), color.name());
         // The X range is stored for the graph input too, so that a recalculation smooths the
         // same part of the curve (N1-07); a range left at its default is automatic (N1-05).
-        d_frame->writeRangeParams(linkParams, xFrom, xTo, g == nullptr);
-        if (g && !curveTitle.isEmpty()) {
+        if (d_frame)
+            d_frame->writeRangeParams(linkParams, xFrom, xTo, !hasGraph);
+        if (hasGraph && g && !curveTitle.isEmpty()) {
             const QStringList curvesAfter = g->curvesList();
             QString outCurveTitle;
             for (int i = curvesAfter.size() - 1; i >= 0; --i) {
@@ -345,26 +389,31 @@ void SmoothCurveDialog::smooth()
                 }
             }
             if (!outCurveTitle.isEmpty()) {
-                const int linkId = RecalcManager::instance(app)->registerLink(
-                        app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpSmooth,
-                        linkParams, outSheet, rMode);
+                const int linkId = RecalcManager::instance(appGuard.data())
+                                           ->registerLink(appGuard.data(), g.data(), srcTbl.data(),
+                                                          curveTitle, outCurveTitle,
+                                                          RecalcManager::OpSmooth, linkParams,
+                                                          outSheet.data(), rMode);
                 linkRegistered = (linkId > 0);
             }
-        } else if (!g && outSheet) {
-            const QString wsLabel = QStringLiteral("%1:%2")
-                                            .arg(d_frame->selectedXColumnName(),
-                                                 d_frame->selectedYColumnName());
-            const int linkId = RecalcManager::instance(app)->registerLink(
-                    app, nullptr, srcTbl, wsLabel, QString(), RecalcManager::OpSmooth, linkParams,
-                    outSheet, rMode);
+        } else if (!hasGraph && outSheet) {
+            const QString wsLabel = QStringLiteral("%1:%2").arg(selectedXCol, selectedYCol);
+            const int linkId = RecalcManager::instance(appGuard.data())
+                                       ->registerLink(appGuard.data(), nullptr, srcTbl.data(),
+                                                      wsLabel, QString(), RecalcManager::OpSmooth,
+                                                      linkParams, outSheet.data(), rMode);
             linkRegistered = (linkId > 0);
         }
+        if (!self || !appGuard)
+            return;
     }
     if (!linkRegistered && srcTbl && outSheet) {
-        RecalcManager::instance(app)->markStaticResultTable(srcTbl, outSheet, tr("Smooth"));
+        RecalcManager::instance(appGuard.data())
+                ->markStaticResultTable(srcTbl.data(), outSheet.data(), tr("Smooth"));
     }
 
-    QDialog::accept();
+    if (self)
+        QDialog::accept();
 }
 
 void SmoothCurveDialog::setGraph(Graph *g)

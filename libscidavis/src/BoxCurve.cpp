@@ -37,8 +37,39 @@
 #include <gsl/gsl_sort.h>
 #include <gsl/gsl_statistics.h>
 #include <cmath>
+#include <limits>
 
 namespace {
+
+bool canTransformScale(const QwtScaleMap &map, double val)
+{
+    if (!std::isfinite(val))
+        return false;
+    if (map.transformation() && map.transformation()->type() == QwtScaleTransformation::Log10
+        && val <= 0.0)
+        return false;
+    return true;
+}
+
+bool safeMapTransform(const QwtScaleMap &map, double val, int &outPx)
+{
+    if (!canTransformScale(map, val))
+        return false;
+    const double pxD = map.xTransform(val);
+    if (!std::isfinite(pxD)
+        || pxD < static_cast<double>(std::numeric_limits<int>::min() / 2)
+        || pxD > static_cast<double>(std::numeric_limits<int>::max() / 2))
+        return false;
+    outPx = qRound(pxD);
+    return true;
+}
+
+double clampedQuantileFraction(double pct)
+{
+    if (!std::isfinite(pct))
+        return 0.5;
+    return qBound(0.0, 0.01 * pct, 1.0);
+}
 
 QPen scaledBoxPen(const QPen &src, double sc)
 {
@@ -159,15 +190,27 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
     QPen cPen = scaledBoxPen(QwtPlotCurve::pen(), sc);
     painter->setPen(cPen);
 
+    int px = 0;
+    if (!safeMapTransform(xMap, x(0), px))
+        return;
     const double pxF = xMap.xTransform(x(0));
-    const int px = qRound(pxF);
-    const double pxSpan = std::fabs(xMap.xTransform(x(0) + 0.5) - xMap.xTransform(x(0) - 0.5));
-    const int box_width = qMax(4, qRound(pxSpan * double(b_width) / 100.0));
+    double pxSpan = 0.0;
+    if (canTransformScale(xMap, x(0) + 0.5) && canTransformScale(xMap, x(0) - 0.5)) {
+        const double spanVal = std::fabs(xMap.xTransform(x(0) + 0.5) - xMap.xTransform(x(0) - 0.5));
+        if (std::isfinite(spanVal))
+            pxSpan = spanVal;
+    }
+    const double rawBoxWidth = pxSpan * double(qMax(0, b_width)) / 100.0;
+    const double clampedBoxWidth = std::isfinite(rawBoxWidth) ? qBound(0.0, rawBoxWidth, 1.0e5)
+                                                              : 0.0;
+    const int box_width = qMax(4, qRound(clampedBoxWidth));
     const int hbw = d_violin_mode ? qMax(qMax(1, qRound(3.5 * sc)), box_width / 8)
                                   : qMax(qMax(1, qRound(2.0 * sc)), box_width / 2);
     const int violin_hbw = qMax(qMax(2, qRound(8.0 * sc)), box_width / 2);
-    const int median = yMap.transform(gsl_stats_median_from_sorted_data(dat, 1, size));
-    int b_lowerq, b_upperq;
+    int median = 0;
+    const bool hasMedian = safeMapTransform(yMap, gsl_stats_median_from_sorted_data(dat, 1, size),
+                                            median);
+    int b_lowerq = 0, b_upperq = 0;
     double sd = 0;
     double se = 0;
     double mean = 0;
@@ -235,7 +278,7 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
             leftPts.reserve(nSteps + 1);
             rightPts.reserve(nSteps + 1);
             for (int k = 0; k <= nSteps; ++k) {
-                if (isLogY && yGrid[k] <= 0.0)
+                if (!canTransformScale(yMap, yGrid[k]))
                     continue;
                 const double py = yMap.xTransform(yGrid[k]);
                 if (!std::isfinite(py))
@@ -285,6 +328,8 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
         const double dotRadius = qMax(0.5, 2.7 * sc);
 
         for (int i = 0; i < size; ++i) {
+            if (!canTransformScale(yMap, dat[i]))
+                continue;
             const double frac = (size == 1)
                     ? 0.0
                     : (2.0 * std::fmod((i + 1) * 0.6180339887498949, 1.0) - 1.0);
@@ -305,57 +350,59 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
         painter->restore();
     }
 
+    double bLoVal = 0.0, bHiVal = 0.0;
     if (b_range == SD) {
-        b_lowerq = yMap.transform(mean - sd * b_coeff);
-        b_upperq = yMap.transform(mean + sd * b_coeff);
+        bLoVal = mean - sd * b_coeff;
+        bHiVal = mean + sd * b_coeff;
     } else if (b_range == SE) {
-        b_lowerq = yMap.transform(mean - se * b_coeff);
-        b_upperq = yMap.transform(mean + se * b_coeff);
+        bLoVal = mean - se * b_coeff;
+        bHiVal = mean + se * b_coeff;
     } else if (b_range == Tukey15IQR) {
-        double wLoVal = 0.0, wHiVal = 0.0, fenceLo = 0.0, fenceHi = 0.0, tol = 0.0;
-        computeTukeyWhiskers(dat, size, wLoVal, wHiVal, fenceLo, fenceHi, tol);
-        b_lowerq = yMap.transform(wLoVal);
-        b_upperq = yMap.transform(wHiVal);
+        double fenceLo = 0.0, fenceHi = 0.0, tol = 0.0;
+        computeTukeyWhiskers(dat, size, bLoVal, bHiVal, fenceLo, fenceHi, tol);
     } else {
-        b_lowerq = yMap.transform(
-                gsl_stats_quantile_from_sorted_data(dat, 1, size, 1 - 0.01 * b_coeff));
-        b_upperq =
-                yMap.transform(gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.01 * b_coeff));
+        bLoVal = gsl_stats_quantile_from_sorted_data(dat, 1, size,
+                                                     clampedQuantileFraction(100.0 - b_coeff));
+        bHiVal = gsl_stats_quantile_from_sorted_data(dat, 1, size,
+                                                     clampedQuantileFraction(b_coeff));
     }
+    const bool hasBox = safeMapTransform(yMap, bLoVal, b_lowerq)
+            && safeMapTransform(yMap, bHiVal, b_upperq);
 
     // 3. Draw whiskers, inner box, and median ON TOP of violin KDE & jittered points
     const int eff_box_width = 2 * hbw;
     if (w_range) {
         const int l = qMax(qMax(1, qRound(2.0 * sc)), int(0.16 * eff_box_width));
-        int w_upperq, w_lowerq;
+        double wLoVal = 0.0, wHiVal = 0.0;
         if (w_range == SD) {
-            w_lowerq = yMap.transform(mean - sd * w_coeff);
-            w_upperq = yMap.transform(mean + sd * w_coeff);
+            wLoVal = mean - sd * w_coeff;
+            wHiVal = mean + sd * w_coeff;
         } else if (w_range == SE) {
-            w_lowerq = yMap.transform(mean - se * w_coeff);
-            w_upperq = yMap.transform(mean + se * w_coeff);
+            wLoVal = mean - se * w_coeff;
+            wHiVal = mean + se * w_coeff;
         } else if (w_range == Tukey15IQR) {
-            double wLoVal = 0.0, wHiVal = 0.0, fenceLo = 0.0, fenceHi = 0.0, tol = 0.0;
+            double fenceLo = 0.0, fenceHi = 0.0, tol = 0.0;
             computeTukeyWhiskers(dat, size, wLoVal, wHiVal, fenceLo, fenceHi, tol);
-            w_lowerq = yMap.transform(wLoVal);
-            w_upperq = yMap.transform(wHiVal);
         } else {
-            w_lowerq = yMap.transform(
-                    gsl_stats_quantile_from_sorted_data(dat, 1, size, 1 - 0.01 * w_coeff));
-            w_upperq = yMap.transform(
-                    gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.01 * w_coeff));
+            wLoVal = gsl_stats_quantile_from_sorted_data(dat, 1, size,
+                                                         clampedQuantileFraction(100.0 - w_coeff));
+            wHiVal = gsl_stats_quantile_from_sorted_data(dat, 1, size,
+                                                         clampedQuantileFraction(w_coeff));
         }
+        int w_upperq = 0, w_lowerq = 0;
+        if (safeMapTransform(yMap, wLoVal, w_lowerq) && safeMapTransform(yMap, wHiVal, w_upperq)) {
+            painter->drawLine(px - l, w_lowerq, px + l, w_lowerq);
+            painter->drawLine(px - l, w_upperq, px + l, w_upperq);
 
-        painter->drawLine(px - l, w_lowerq, px + l, w_lowerq);
-        painter->drawLine(px - l, w_upperq, px + l, w_upperq);
-
-        if (b_style) {
-            if (w_upperq != b_upperq)
-                painter->drawLine(px, w_upperq, px, b_upperq);
-            if (w_lowerq != b_lowerq)
-                painter->drawLine(px, w_lowerq, px, b_lowerq);
-        } else
-            painter->drawLine(px, w_upperq, px, w_lowerq);
+            if (b_style && hasBox) {
+                if (w_upperq != b_upperq)
+                    painter->drawLine(px, w_upperq, px, b_upperq);
+                if (w_lowerq != b_lowerq)
+                    painter->drawLine(px, w_lowerq, px, b_lowerq);
+            } else {
+                painter->drawLine(px, w_upperq, px, w_lowerq);
+            }
+        }
     }
 
     QBrush boxBrush = QwtPlotCurve::brush();
@@ -367,14 +414,14 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
         boxBrush = QBrush(tint, Qt::SolidPattern);
     }
 
-    if (b_style == Rect) {
+    if (hasBox && b_style == Rect) {
         const int topY = qMin(b_upperq, b_lowerq);
         const int botY = qMax(b_upperq, b_lowerq);
         const QRect r(px - hbw, topY, eff_box_width, qMax(1, botY - topY));
         if (boxBrush.style() != Qt::NoBrush)
             painter->fillRect(r, boxBrush);
         painter->drawRect(r);
-    } else if (b_style == Diamond) {
+    } else if (hasBox && hasMedian && b_style == Diamond) {
         QPolygon pa(4);
         pa[0] = QPoint(px, b_upperq);
         pa[1] = QPoint(px + hbw, median);
@@ -383,22 +430,25 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
 
         painter->setBrush(boxBrush);
         painter->drawPolygon(pa);
-    } else if (b_style == WindBox) {
-        const int lowerq = yMap.transform(gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.25));
-        const int upperq = yMap.transform(gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.75));
-        QPolygon pa(8);
-        pa[0] = QPoint(px + hbw, b_upperq);
-        pa[1] = QPoint(int(px + 0.4 * eff_box_width), upperq);
-        pa[2] = QPoint(int(px + 0.4 * eff_box_width), lowerq);
-        pa[3] = QPoint(px + hbw, b_lowerq);
-        pa[4] = QPoint(px - hbw, b_lowerq);
-        pa[5] = QPoint(int(px - 0.4 * eff_box_width), lowerq);
-        pa[6] = QPoint(int(px - 0.4 * eff_box_width), upperq);
-        pa[7] = QPoint(px - hbw, b_upperq);
+    } else if (hasBox && b_style == WindBox) {
+        int lowerq = 0, upperq = 0;
+        if (safeMapTransform(yMap, gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.25), lowerq)
+            && safeMapTransform(yMap, gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.75),
+                                upperq)) {
+            QPolygon pa(8);
+            pa[0] = QPoint(px + hbw, b_upperq);
+            pa[1] = QPoint(int(px + 0.4 * eff_box_width), upperq);
+            pa[2] = QPoint(int(px + 0.4 * eff_box_width), lowerq);
+            pa[3] = QPoint(px + hbw, b_lowerq);
+            pa[4] = QPoint(px - hbw, b_lowerq);
+            pa[5] = QPoint(int(px - 0.4 * eff_box_width), lowerq);
+            pa[6] = QPoint(int(px - 0.4 * eff_box_width), upperq);
+            pa[7] = QPoint(px - hbw, b_upperq);
 
-        painter->setBrush(boxBrush);
-        painter->drawPolygon(pa);
-    } else if (b_style == Notch) {
+            painter->setBrush(boxBrush);
+            painter->drawPolygon(pa);
+        }
+    } else if (hasBox && hasMedian && b_style == Notch) {
         const double q25 = gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.25);
         const double q50 = gsl_stats_median_from_sorted_data(dat, 1, size);
         const double q75 = gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.75);
@@ -406,27 +456,31 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
         const double halfNotch = (size > 0) ? (1.57 * iqr / sqrt((double)size)) : 0.0;
         const int yTop = qMin(b_upperq, b_lowerq);
         const int yBot = qMax(b_upperq, b_lowerq);
-        const int lowerCI = qBound(yTop, yMap.transform(q50 - halfNotch), yBot);
-        const int upperCI = qBound(yTop, yMap.transform(q50 + halfNotch), yBot);
+        int rawLoCI = 0, rawHiCI = 0;
+        if (safeMapTransform(yMap, q50 - halfNotch, rawLoCI)
+            && safeMapTransform(yMap, q50 + halfNotch, rawHiCI)) {
+            const int lowerCI = qBound(yTop, rawLoCI, yBot);
+            const int upperCI = qBound(yTop, rawHiCI, yBot);
 
-        QPolygon pa(10);
-        pa[0] = QPoint(px + hbw, b_upperq);
-        pa[1] = QPoint(px + hbw, upperCI);
-        pa[2] = QPoint(int(px + 0.25 * hbw), median);
-        pa[3] = QPoint(px + hbw, lowerCI);
-        pa[4] = QPoint(px + hbw, b_lowerq);
-        pa[5] = QPoint(px - hbw, b_lowerq);
-        pa[6] = QPoint(px - hbw, lowerCI);
-        pa[7] = QPoint(int(px - 0.25 * hbw), median);
-        pa[8] = QPoint(px - hbw, upperCI);
-        pa[9] = QPoint(px - hbw, b_upperq);
+            QPolygon pa(10);
+            pa[0] = QPoint(px + hbw, b_upperq);
+            pa[1] = QPoint(px + hbw, upperCI);
+            pa[2] = QPoint(int(px + 0.25 * hbw), median);
+            pa[3] = QPoint(px + hbw, lowerCI);
+            pa[4] = QPoint(px + hbw, b_lowerq);
+            pa[5] = QPoint(px - hbw, b_lowerq);
+            pa[6] = QPoint(px - hbw, lowerCI);
+            pa[7] = QPoint(int(px - 0.25 * hbw), median);
+            pa[8] = QPoint(px - hbw, upperCI);
+            pa[9] = QPoint(px - hbw, b_upperq);
 
-        painter->setBrush(boxBrush);
-        painter->drawPolygon(pa);
+            painter->setBrush(boxBrush);
+            painter->drawPolygon(pa);
+        }
     }
 
     // Draw crisp median line above box fill
-    if (b_style != Notch && b_style != NoBox) {
+    if (hasMedian && b_style != Notch && b_style != NoBox) {
         painter->save();
         QPen medPen = cPen;
         if (medPen.style() != Qt::NoPen)
@@ -447,7 +501,9 @@ void BoxCurve::drawSymbols(QPainter *painter, const QwtScaleMap &xMap, const Qwt
     if (!painter || size <= 0)
         return;
 
-    const int px = xMap.transform(x(0));
+    int px = 0;
+    if (!safeMapTransform(xMap, x(0), px))
+        return;
     const double sc = renderPenScale();
 
     QwtSymbol s = this->symbol();
@@ -479,7 +535,12 @@ void BoxCurve::drawSymbols(QPainter *painter, const QwtScaleMap &xMap, const Qwt
     painter->setPen(symPen);
     painter->setBrush(s.brush());
 
-    auto drawBoxSymAt = [&](QwtSymbol::Style st, int py) {
+    auto drawBoxSymAt = [&](QwtSymbol::Style st, double val) {
+        if (st == QwtSymbol::NoSymbol)
+            return;
+        int py = 0;
+        if (!safeMapTransform(yMap, val, py))
+            return;
         s.setStyle(st);
         s.draw(painter, QRect(px - symSz / 2, py - symSz / 2, symSz, symSz));
     };
@@ -489,25 +550,21 @@ void BoxCurve::drawSymbols(QPainter *painter, const QwtScaleMap &xMap, const Qwt
         computeTukeyWhiskers(dat, size, wLoVal, wHiVal, fenceLo, fenceHi, tol);
         for (int i = 0; i < size; ++i) {
             if (dat[i] < fenceLo - tol) {
-                if (min_style != QwtSymbol::NoSymbol)
-                    drawBoxSymAt(min_style, yMap.transform(dat[i]));
+                drawBoxSymAt(min_style, dat[i]);
             } else if (dat[i] > fenceHi + tol) {
-                if (max_style != QwtSymbol::NoSymbol)
-                    drawBoxSymAt(max_style, yMap.transform(dat[i]));
+                drawBoxSymAt(max_style, dat[i]);
             }
         }
     } else {
-        if (min_style != QwtSymbol::NoSymbol)
-            drawBoxSymAt(min_style, yMap.transform(dat[0]));
-        if (max_style != QwtSymbol::NoSymbol)
-            drawBoxSymAt(max_style, yMap.transform(dat[size - 1]));
+        drawBoxSymAt(min_style, dat[0]);
+        drawBoxSymAt(max_style, dat[size - 1]);
     }
     if (p1_style != QwtSymbol::NoSymbol)
-        drawBoxSymAt(p1_style, yMap.transform(gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.01)));
+        drawBoxSymAt(p1_style, gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.01));
     if (p99_style != QwtSymbol::NoSymbol)
-        drawBoxSymAt(p99_style, yMap.transform(gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.99)));
+        drawBoxSymAt(p99_style, gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.99));
     if (mean_style != QwtSymbol::NoSymbol)
-        drawBoxSymAt(mean_style, yMap.transform(gsl_stats_mean(dat, 1, size)));
+        drawBoxSymAt(mean_style, gsl_stats_mean(dat, 1, size));
 
     painter->restore();
 }
@@ -541,8 +598,10 @@ void BoxCurve::setBoxRange(int type, double coeff)
         b_coeff = 100.0;
     else if (b_range == Tukey15IQR)
         b_coeff = 1.5;
+    else if (b_range == SD || b_range == SE)
+        b_coeff = std::isfinite(coeff) ? qMax(0.0, coeff) : 1.0;
     else
-        b_coeff = coeff;
+        b_coeff = std::isfinite(coeff) ? qBound(0.0, coeff, 100.0) : 75.0;
 }
 
 void BoxCurve::setWhiskersRange(int type, double coeff)
@@ -561,8 +620,10 @@ void BoxCurve::setWhiskersRange(int type, double coeff)
         w_coeff = 100.0;
     else if (w_range == Tukey15IQR)
         w_coeff = 1.5;
+    else if (w_range == SD || w_range == SE)
+        w_coeff = std::isfinite(coeff) ? qMax(0.0, coeff) : 1.0;
     else
-        w_coeff = coeff;
+        w_coeff = std::isfinite(coeff) ? qBound(0.0, coeff, 100.0) : 95.0;
 }
 
 double BoxCurve::position() const
@@ -624,6 +685,11 @@ bool BoxCurve::loadData()
 
     QVector<double> Y(endR - startR + 1);
     const auto yColType = (ycol >= 0) ? d_table->columnType(ycol) : y_col_ptr->columnMode();
+    QLocale locNoGroup;
+    locNoGroup.setNumberOptions((locNoGroup.numberOptions() & ~QLocale::OmitGroupSeparator)
+                                | QLocale::RejectGroupSeparator);
+    QLocale cLocNoGroup = QLocale::c();
+    cLocNoGroup.setNumberOptions(QLocale::RejectGroupSeparator);
     int size = 0;
     for (int row = startR; row <= endR; row++) {
         if (y_col_ptr->isInvalid(row) || y_col_ptr->isMasked(row))
@@ -632,9 +698,9 @@ bool BoxCurve::loadData()
         if (yColType == SciDAVis::ColumnMode::Text) {
             const QString yval = y_col_ptr->textAt(row);
             bool valid_data = false;
-            val = QLocale().toDouble(yval, &valid_data);
+            val = locNoGroup.toDouble(yval, &valid_data);
             if (!valid_data)
-                val = QLocale::c().toDouble(yval, &valid_data);
+                val = cLocNoGroup.toDouble(yval, &valid_data);
             if (!valid_data)
                 continue;
         } else {

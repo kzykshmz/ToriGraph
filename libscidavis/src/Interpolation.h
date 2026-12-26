@@ -81,7 +81,7 @@ private:
     void calculateOutputData(std::vector<double>&  x, std::vector<double>& y) override;
 
     //! the interpolation method
-    int d_method;
+    int d_method = Linear;
     bool d_range_clipped = false;
     double d_data_x_min = 0.0;
     double d_data_x_max = 0.0;

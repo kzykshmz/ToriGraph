@@ -33,6 +33,7 @@
 #include "future/matrix/MatrixView.h"
 #include "future/table/AsciiTableImportFilter.h"
 #include "ScriptEdit.h"
+#include "SafeModalDialog.h"
 
 #include <QtGlobal>
 #include <QTextStream>
@@ -79,6 +80,12 @@ namespace {
 QHash<const Matrix *, QString> &storedMatrixNames()
 {
     static QHash<const Matrix *, QString> map;
+    return map;
+}
+
+QHash<const Matrix *, int> &savedMatrixRows()
+{
+    static QHash<const Matrix *, int> map;
     return map;
 }
 
@@ -174,10 +181,7 @@ void Matrix::init(int, int)
 Matrix::~Matrix()
 {
     storedMatrixNames().remove(this);
-    if (dMatrix) {
-        freeMatrixData(dMatrix, d_future_matrix ? d_future_matrix->rowCount() : 0);
-        dMatrix = 0;
-    }
+    forgetSavedCells();
     if (d_future_matrix && !d_future_matrix->parentAspect() && d_future_matrix->view() == this) {
         future::Matrix *fm = d_future_matrix.data();
         d_future_matrix.clear();
@@ -520,13 +524,13 @@ double Matrix::determinant()
 
     if (rows != cols) {
         if (!nonInteractive)
-            QMessageBox::critical(0, tr("Error"), tr("Calculation failed, the matrix is not square!"));
+            SafeModal::critical(0, tr("Error"), tr("Calculation failed, the matrix is not square!"));
         return GSL_POSINF;
     }
     if (rows <= 0 || rows > 4096) {
         if (!nonInteractive)
-            QMessageBox::critical(0, tr("Error"),
-                                  tr("Matrix size (%1x%1) exceeds dense LU limit (4096).").arg(rows));
+            SafeModal::critical(0, tr("Error"),
+                                tr("Matrix size (%1x%1) exceeds dense LU limit (4096).").arg(rows));
         return std::numeric_limits<double>::quiet_NaN();
     }
 
@@ -555,13 +559,13 @@ void Matrix::invert()
 
     if (rows != cols) {
         if (!nonInteractive)
-            QMessageBox::critical(0, tr("Error"), tr("Inversion failed, the matrix is not square!"));
+            SafeModal::critical(0, tr("Error"), tr("Inversion failed, the matrix is not square!"));
         return;
     }
     if (rows <= 0 || rows > 4096) {
         if (!nonInteractive)
-            QMessageBox::critical(0, tr("Error"),
-                                  tr("Matrix size (%1x%1) exceeds dense LU limit (4096).").arg(rows));
+            SafeModal::critical(0, tr("Error"),
+                                tr("Matrix size (%1x%1) exceeds dense LU limit (4096).").arg(rows));
         return;
     }
 
@@ -573,8 +577,8 @@ void Matrix::invert()
     if (lu.singular || lu.nonFinite) {
         if (!nonInteractive) {
             QApplication::restoreOverrideCursor();
-            QMessageBox::critical(0, tr("Error"),
-                                  tr("Inversion failed, the matrix is singular or ill-conditioned!"));
+            SafeModal::critical(0, tr("Error"),
+                                tr("Inversion failed, the matrix is singular or ill-conditioned!"));
         }
         return;
     }
@@ -623,8 +627,8 @@ void Matrix::invert()
     if (badEntry || !std::isfinite(rcond) || rcond < 1e-13 * double(n)) {
         if (!nonInteractive) {
             QApplication::restoreOverrideCursor();
-            QMessageBox::critical(0, tr("Error"),
-                                  tr("Inversion failed, the matrix is singular or ill-conditioned!"));
+            SafeModal::critical(0, tr("Error"),
+                                tr("Inversion failed, the matrix is singular or ill-conditioned!"));
         }
         return;
     }
@@ -651,9 +655,16 @@ void Matrix::transpose()
 
 void Matrix::saveCellsToMemory()
 {
+    if (dMatrix)
+        forgetSavedCells();
+    if (!d_future_matrix)
+        return;
     int rows = numRows();
     int cols = numCols();
+    if (rows <= 0 || cols <= 0)
+        return;
     dMatrix = allocateMatrixData(rows, cols);
+    savedMatrixRows()[this] = rows;
     for (int i = 0; i < rows; i++)
         for (int j = 0; j < cols; j++)
             dMatrix[i][j] = d_future_matrix->cell(i, j);
@@ -661,8 +672,13 @@ void Matrix::saveCellsToMemory()
 
 void Matrix::forgetSavedCells()
 {
-    freeMatrixData(dMatrix, numRows());
-    dMatrix = 0;
+    const int savedRows = savedMatrixRows().take(this);
+    if (dMatrix) {
+        freeMatrixData(dMatrix,
+                       savedRows > 0 ? savedRows
+                                     : (d_future_matrix ? d_future_matrix->rowCount() : 0));
+        dMatrix = 0;
+    }
 }
 
 bool Matrix::recalculate()
@@ -834,13 +850,28 @@ void Matrix::customEvent(QEvent *e)
 void Matrix::closeEvent(QCloseEvent *e)
 {
     if (askOnClose && !ApplicationWindow::isNonInteractiveContext(this)) {
-        switch (QMessageBox::information(this, tr("ToriGraph"),
-                                         tr("Do you want to hide or delete") + "<p><b>'"
-                                                 + objectName() + "'</b> ?",
-                                         tr("Delete"), tr("Hide"), tr("Cancel"), 1, 2)) {
-        case 0: {
+        QPointer<Matrix> self(this);
+        SafeWidgetGuard<QMessageBox> boxGuard{ QPointer<QMessageBox>(new QMessageBox(
+                QMessageBox::Information, tr("ToriGraph"),
+                tr("Do you want to hide or delete") + "<p><b>'" + objectName() + "'</b> ?",
+                QMessageBox::NoButton, this)) };
+        if (!boxGuard.ptr)
+            return;
+        QPushButton *deleteBtn =
+                boxGuard.ptr->addButton(tr("Delete"), QMessageBox::DestructiveRole);
+        QPushButton *hideBtn = boxGuard.ptr->addButton(tr("Hide"), QMessageBox::AcceptRole);
+        QPushButton *cancelBtn = boxGuard.ptr->addButton(tr("Cancel"), QMessageBox::RejectRole);
+        boxGuard.ptr->setDefaultButton(hideBtn);
+        boxGuard.ptr->setEscapeButton(cancelBtn);
+        boxGuard.ptr->exec();
+        if (!self)
+            return;
+        if (!boxGuard.ptr) {
+            e->ignore();
+            return;
+        }
+        if (boxGuard.ptr->clickedButton() == deleteBtn) {
             e->accept();
-            QPointer<Matrix> self(this);
             const bool retainForUndo = d_future_matrix && d_future_matrix->parentAspect()
                     && d_future_matrix->undoStack() != nullptr;
             if (d_future_matrix)
@@ -849,15 +880,11 @@ void Matrix::closeEvent(QCloseEvent *e)
                 self->deleteLater();
             return;
         }
-
-        case 1:
+        if (boxGuard.ptr->clickedButton() == hideBtn) {
             e->ignore();
             emit hiddenWindow(this);
-            break;
-
-        case 2:
+        } else {
             e->ignore();
-            break;
         }
     } else {
         e->accept();
@@ -1007,14 +1034,24 @@ void Matrix::range(double *min, double *max)
 double **Matrix::allocateMatrixData(int rows, int columns)
 {
     double **data = new double *[rows];
-    for (int i = 0; i < rows; ++i)
-        data[i] = new double[columns];
+    int i = 0;
+    try {
+        for (; i < rows; ++i)
+            data[i] = new double[columns];
+    } catch (...) {
+        for (int j = 0; j < i; ++j)
+            delete[] data[j];
+        delete[] data;
+        throw;
+    }
 
     return data;
 }
 
 void Matrix::freeMatrixData(double **data, int rows)
 {
+    if (!data)
+        return;
     for (int i = 0; i < rows; i++)
         delete[] data[i];
 

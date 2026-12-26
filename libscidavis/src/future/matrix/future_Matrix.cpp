@@ -38,6 +38,7 @@
 #include "lib/XmlStreamReader.h"
 #include "IconLoader.h"
 #include "ModernUiTheme.h"
+#include "SafeModalDialog.h"
 
 #include <QtCore>
 #include <QtGui>
@@ -45,6 +46,7 @@
 #include <QMenu>
 #include <QInputDialog>
 #include <QFileDialog>
+#include <QMessageBox>
 #include <QProgressDialog>
 
 #include <stdlib.h>
@@ -59,6 +61,9 @@
 namespace future {
 
 namespace {
+constexpr int kMaxMatrixLoadDim = 25000000;
+constexpr qint64 kMaxMatrixLoadCells = 25000000LL;
+
 class MatrixLangChangeFilter : public QObject
 {
 public:
@@ -166,6 +171,13 @@ void Matrix::insertColumns(int before, int count)
 {
     if (count < 1 || before < 0 || before > columnCount())
         return;
+    const qint64 newCols = static_cast<qint64>(columnCount()) + static_cast<qint64>(count);
+    if (newCols > kMaxMatrixLoadDim
+        || newCols * static_cast<qint64>(rowCount()) > kMaxMatrixLoadCells) {
+        qWarning() << "Matrix::insertColumns: dimensions exceed limit:" << rowCount() << "x"
+                   << newCols;
+        return;
+    }
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: insert %2 column(s)").arg(name()).arg(count));
     exec(new MatrixInsertColumnsCmd(d_matrix_private, before, count));
@@ -175,7 +187,8 @@ void Matrix::insertColumns(int before, int count)
 
 void Matrix::removeColumns(int first, int count)
 {
-    if (count < 1 || first < 0 || first + count > columnCount())
+    if (count < 1 || first < 0
+        || static_cast<qint64>(first) + static_cast<qint64>(count) > columnCount())
         return;
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: remove %2 column(s)").arg(name()).arg(count));
@@ -186,7 +199,8 @@ void Matrix::removeColumns(int first, int count)
 
 void Matrix::removeRows(int first, int count)
 {
-    if (count < 1 || first < 0 || first + count > rowCount())
+    if (count < 1 || first < 0
+        || static_cast<qint64>(first) + static_cast<qint64>(count) > rowCount())
         return;
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: remove %2 row(s)").arg(name()).arg(count));
@@ -199,6 +213,13 @@ void Matrix::insertRows(int before, int count)
 {
     if (count < 1 || before < 0 || before > rowCount())
         return;
+    const qint64 newRows = static_cast<qint64>(rowCount()) + static_cast<qint64>(count);
+    if (newRows > kMaxMatrixLoadDim
+        || newRows * static_cast<qint64>(columnCount()) > kMaxMatrixLoadCells) {
+        qWarning() << "Matrix::insertRows: dimensions exceed limit:" << newRows << "x"
+                   << columnCount();
+        return;
+    }
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: insert %2 row(s)").arg(name()).arg(count));
     exec(new MatrixInsertRowsCmd(d_matrix_private, before, count));
@@ -210,6 +231,11 @@ void Matrix::setDimensions(int rows, int cols)
 {
     if ((rows < 0) || (cols < 0) || (rows == rowCount() && cols == columnCount()))
         return;
+    if (rows > kMaxMatrixLoadDim || cols > kMaxMatrixLoadDim
+        || static_cast<qint64>(rows) * static_cast<qint64>(cols) > kMaxMatrixLoadCells) {
+        qWarning() << "Matrix::setDimensions: dimensions exceed limit:" << rows << "x" << cols;
+        return;
+    }
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: set matrix size to %2x%3").arg(name()).arg(rows).arg(cols));
     int col_diff = cols - columnCount();
@@ -963,14 +989,15 @@ void Matrix::goToCell()
     if (!d_view)
         return;
     bool ok;
+    QPointer<Matrix> self(this);
 
-    int col = QInputDialog::getInt(0, tr("Go to Cell"), tr("Enter column"), 1, 1, columnCount(), 1,
-                                   &ok);
-    if (!ok)
+    int col = SafeModal::getInt(0, tr("Go to Cell"), tr("Enter column"), 1, 1, columnCount(), 1,
+                                &ok);
+    if (!self || !ok)
         return;
 
-    int row = QInputDialog::getInt(0, tr("Go to Cell"), tr("Enter row"), 1, 1, rowCount(), 1, &ok);
-    if (!ok)
+    int row = SafeModal::getInt(0, tr("Go to Cell"), tr("Enter row"), 1, 1, rowCount(), 1, &ok);
+    if (!self || !ok || !d_view)
         return;
 
     d_view->goToCell(row - 1, col - 1);
@@ -983,6 +1010,11 @@ void Matrix::copy(Matrix *other)
     int rows = other->rowCount();
     int columns = other->columnCount();
     setDimensions(rows, columns);
+    if (rowCount() != rows || columnCount() != columns) {
+        endMacro();
+        RESET_CURSOR;
+        return;
+    }
     for (int i = 0; i < rows; i++)
         setRowHeight(i, other->rowHeight(i));
     for (int i = 0; i < columns; i++)
@@ -1045,16 +1077,27 @@ void Matrix::setCells(const QVector<qreal> &data)
 void Matrix::dimensionsDialog()
 {
     bool ok;
+    QPointer<Matrix> self(this);
 
-    int cols = QInputDialog::getInt(0, tr("Set Matrix Dimensions"), tr("Enter number of columns"),
-                                    columnCount(), 1, 1e9, 1, &ok);
-    if (!ok)
+    int cols = SafeModal::getInt(0, tr("Set Matrix Dimensions"), tr("Enter number of columns"),
+                                 columnCount(), 1, kMaxMatrixLoadDim, 1, &ok);
+    if (!self || !ok)
         return;
 
-    int rows = QInputDialog::getInt(0, tr("Set Matrix Dimensions"), tr("Enter number of rows"),
-                                    rowCount(), 1, 1e9, 1, &ok);
-    if (!ok)
+    int rows = SafeModal::getInt(0, tr("Set Matrix Dimensions"), tr("Enter number of rows"),
+                                 rowCount(), 1, kMaxMatrixLoadDim, 1, &ok);
+    if (!self || !ok)
         return;
+
+    if (static_cast<qint64>(rows) * static_cast<qint64>(cols) > kMaxMatrixLoadCells) {
+        SafeModal::warning(
+                0, tr("Set Matrix Dimensions"),
+                tr("Matrix dimensions (%1 x %2) exceed the maximum allowed size (%3 cells).")
+                        .arg(rows)
+                        .arg(cols)
+                        .arg(kMaxMatrixLoadCells));
+        return;
+    }
 
     setDimensions(rows, cols);
 }
@@ -1069,9 +1112,12 @@ void Matrix::importImageDialog()
     for (int i = 0; i < formats.count(); i++)
         filter += " *." + formats.at(i) + " (*." + formats.at(i) + ");;";
 
+    QPointer<Matrix> self(this);
     QString images_path = global("images_path").toString();
     QString file_name =
-            QFileDialog::getOpenFileName(0, tr("Import image from file"), images_path, filter);
+            SafeModal::getOpenFileName(0, tr("Import image from file"), images_path, filter);
+    if (!self)
+        return;
     if (!file_name.isEmpty()) {
         QFileInfo file_info(file_name);
         images_path = file_info.canonicalPath();
@@ -1080,11 +1126,15 @@ void Matrix::importImageDialog()
         Matrix *matrix = NULL;
         if (!image.isNull())
             matrix = Matrix::fromImage(image);
+        if (!self) {
+            delete matrix;
+            return;
+        }
         if (matrix) {
             copy(matrix);
             delete matrix;
         } else
-            QMessageBox::information(0, tr("Error importing image"),
+            SafeModal::information(0, tr("Error importing image"),
                                      tr("Import of image '%1' failed").arg(file_name));
     }
 }
@@ -1128,8 +1178,16 @@ void Matrix::addRows()
 {
     if (!d_view)
         return;
-    WAIT_CURSOR;
     int count = d_view->selectedRowCount(false);
+    if (count < 1)
+        return;
+    const qint64 newRows = static_cast<qint64>(rowCount()) + static_cast<qint64>(count);
+    if (newRows > kMaxMatrixLoadDim
+        || newRows * static_cast<qint64>(columnCount()) > kMaxMatrixLoadCells) {
+        qWarning() << "Matrix::addRows: dimensions exceed limit:" << newRows << "x" << columnCount();
+        return;
+    }
+    WAIT_CURSOR;
     beginMacro(QObject::tr("%1: add %2 rows(s)").arg(name()).arg(count));
     exec(new MatrixInsertRowsCmd(d_matrix_private, rowCount(), count));
     endMacro();
@@ -1140,8 +1198,17 @@ void Matrix::addColumns()
 {
     if (!d_view)
         return;
-    WAIT_CURSOR;
     int count = d_view->selectedColumnCount(false);
+    if (count < 1)
+        return;
+    const qint64 newCols = static_cast<qint64>(columnCount()) + static_cast<qint64>(count);
+    if (newCols > kMaxMatrixLoadDim
+        || newCols * static_cast<qint64>(rowCount()) > kMaxMatrixLoadCells) {
+        qWarning() << "Matrix::addColumns: dimensions exceed limit:" << rowCount() << "x"
+                   << newCols;
+        return;
+    }
+    WAIT_CURSOR;
     beginMacro(QObject::tr("%1: add %2 column(s)").arg(name()).arg(count));
     exec(new MatrixInsertColumnsCmd(d_matrix_private, columnCount(), count));
     endMacro();
@@ -1319,10 +1386,9 @@ bool Matrix::load(XmlStreamReader *reader)
             return false;
         }
         // A crafted rows/columns pair allocated rows * columns doubles at once (gigabytes, or
-        // bad_alloc): the same 25M-cell limit as an imported Origin matrix (ImportOPJU).
-        constexpr qint64 kMaxLoadCells = 25000000LL;
-        if (rows < 0 || cols < 0 || rows > (1 << 26) || cols > 65536
-            || static_cast<qint64>(rows) * cols > kMaxLoadCells) {
+        // bad_alloc): the same 25M-cell limit as setDimensions() / ImportOPJU.
+        if (rows < 0 || cols < 0 || rows > kMaxMatrixLoadDim || cols > kMaxMatrixLoadDim
+            || static_cast<qint64>(rows) * static_cast<qint64>(cols) > kMaxMatrixLoadCells) {
             reader->raiseError(tr("row or column count out of range"));
             return false;
         }
@@ -1340,6 +1406,10 @@ bool Matrix::load(XmlStreamReader *reader)
             }
         } signalGuard(d_matrix_private);
         setDimensions(rows, cols);
+        if (rowCount() != rows || columnCount() != cols) {
+            reader->raiseError(tr("row or column count out of range"));
+            return false;
+        }
 
         // read child elements
         while (!reader->atEnd()) {
@@ -1604,7 +1674,8 @@ void Matrix::setCells(
         const int startRow, const int startCol,
                       const std::vector<std::vector<std::pair<double, bool>>> &values)
 {
-    if (values.empty() || startRow < 0 || startCol < 0)
+    if (values.empty() || startRow < 0 || startCol < 0 || startRow >= rowCount()
+        || startCol >= columnCount())
         return;
     const auto maxRowIt = std::max_element(
             values.cbegin(), values.cend(),
@@ -1615,8 +1686,12 @@ void Matrix::setCells(
     if (maxRowIt->empty())
         return;
     WAIT_CURSOR;
-    auto lastRow = startRow + static_cast<int>(values.size()) - 1;
-    auto lastCol = startCol + static_cast<int>(maxRowIt->size()) - 1;
+    const size_t maxRows =
+            std::min(values.size(), static_cast<size_t>(rowCount() - startRow));
+    const size_t maxCols =
+            std::min(maxRowIt->size(), static_cast<size_t>(columnCount() - startCol));
+    const int lastRow = startRow + static_cast<int>(maxRows) - 1;
+    const int lastCol = startCol + static_cast<int>(maxCols) - 1;
     exec(new MatrixSetCellsCmd(d_matrix_private, startRow, lastRow, startCol, lastCol, values));
     RESET_CURSOR;
 }
@@ -1673,6 +1748,11 @@ Matrix *Matrix::fromImage(const QImage &image)
 {
     int cols = image.width();
     int rows = image.height();
+    if (rows <= 0 || cols <= 0 || rows > kMaxMatrixLoadDim || cols > kMaxMatrixLoadDim
+        || static_cast<qint64>(rows) * static_cast<qint64>(cols) > kMaxMatrixLoadCells) {
+        qWarning() << "Matrix::fromImage: invalid or oversized dimensions:" << rows << "x" << cols;
+        return nullptr;
+    }
 
     QProgressDialog progress;
     progress.setRange(0, cols);
@@ -1680,19 +1760,28 @@ Matrix *Matrix::fromImage(const QImage &image)
     progress.raise();
 
     Matrix *matrix = new Matrix(0, rows, cols, tr("Matrix %1").arg(1));
+    if (matrix->rowCount() != rows || matrix->columnCount() != cols) {
+        delete matrix;
+        return nullptr;
+    }
+    QPointer<Matrix> safeMat(matrix);
 
     QVector<qreal> values;
     values.resize(rows);
 
     for (int i = 0; i < cols; i++) {
+        if (!safeMat)
+            return nullptr;
         for (int j = 0; j < rows; j++)
             values[j] = qGray(image.pixel(i, rows - 1 - j));
 
-        matrix->setColumnCells(i, 0, rows - 1, values);
+        safeMat->setColumnCells(i, 0, rows - 1, values);
 
         if (i % 5 == 4) {
             progress.setValue(i);
             QApplication::processEvents();
+            if (!safeMat)
+                return nullptr;
         }
 
         if (progress.wasCanceled())
@@ -1700,10 +1789,10 @@ Matrix *Matrix::fromImage(const QImage &image)
     }
 
     if (progress.wasCanceled()) {
-        delete matrix;
-        return NULL;
+        delete safeMat.data();
+        return nullptr;
     }
-    return matrix;
+    return safeMat.data();
 }
 
 /* ========================== Matrix::Private ====================== */
@@ -1721,8 +1810,15 @@ Matrix::Private::Private(Matrix *owner) : d_owner(owner), d_column_count(0), d_r
 
 void Matrix::Private::insertColumns(int before, int count)
 {
-    Q_ASSERT(before >= 0);
-    Q_ASSERT(before <= d_column_count);
+    if (count < 1 || before < 0 || before > d_column_count)
+        return;
+    const qint64 newCols = static_cast<qint64>(d_column_count) + static_cast<qint64>(count);
+    if (newCols > kMaxMatrixLoadDim
+        || newCols * static_cast<qint64>(d_row_count) > kMaxMatrixLoadCells) {
+        qWarning() << "Matrix::Private::insertColumns: dimensions exceed limit:" << d_row_count
+                   << "x" << newCols;
+        return;
+    }
 
     emit d_owner->columnsAboutToBeInserted(before, count);
     for (int i = 0; i < count; i++) {
@@ -1748,9 +1844,17 @@ void Matrix::Private::removeColumns(int first, int count)
 
 void Matrix::Private::insertRows(int before, int count)
 {
+    if (count < 1 || before < 0 || before > d_row_count)
+        return;
+    const qint64 newRows = static_cast<qint64>(d_row_count) + static_cast<qint64>(count);
+    if (newRows > kMaxMatrixLoadDim
+        || newRows * static_cast<qint64>(d_column_count) > kMaxMatrixLoadCells) {
+        qWarning() << "Matrix::Private::insertRows: dimensions exceed limit:" << newRows << "x"
+                   << d_column_count;
+        return;
+    }
+
     emit d_owner->rowsAboutToBeInserted(before, count);
-    Q_ASSERT(before >= 0);
-    Q_ASSERT(before <= d_row_count);
     for (int col = 0; col < d_column_count; col++)
         for (int i = 0; i < count; i++)
             d_data[col].insert(before + i, 0.0);
@@ -1793,7 +1897,8 @@ void Matrix::Private::setCell(int row, int col, double value)
 
 void Matrix::Private::setCells(const QVector<qreal> &data)
 {
-    if (rowCount() * columnCount() != data.size())
+    if (static_cast<qint64>(rowCount()) * static_cast<qint64>(columnCount())
+        != static_cast<qint64>(data.size()))
         return;
     int k = 0;
     for (int i = 0; i < columnCount(); i++) {
@@ -1946,7 +2051,8 @@ std::vector<std::vector<std::pair<double, bool>>> Matrix::Private::getCells(cons
 void Matrix::Private::setCells(const int startRow, const int startCol,
                                const std::vector<std::vector<std::pair<double, bool>>> &values)
 {
-    if (values.empty() || startRow < 0 || startCol < 0)
+    if (values.empty() || startRow < 0 || startCol < 0 || startRow >= rowCount()
+        || startCol >= columnCount())
         return;
     const auto maxRowIt = std::max_element(
             values.cbegin(), values.cend(),
@@ -1956,25 +2062,27 @@ void Matrix::Private::setCells(const int startRow, const int startCol,
             });
     if (maxRowIt->empty())
         return;
+    const size_t maxRows =
+            std::min(values.size(), static_cast<size_t>(rowCount() - startRow));
+    const size_t maxCols =
+            std::min(maxRowIt->size(), static_cast<size_t>(columnCount() - startCol));
     blockChangeSignals(true);
-    for (size_t ii = 0u; values.size() > ii; ++ii) {
+    for (size_t ii = 0u; ii < maxRows; ++ii) {
         const auto &row = values[ii];
         const int r = startRow + static_cast<int>(ii);
-        if (r < 0 || r >= rowCount())
-            continue;
-        for (size_t jj = 0u; row.size() > jj; ++jj) {
+        const size_t rowCols =
+                std::min(row.size(), static_cast<size_t>(columnCount() - startCol));
+        for (size_t jj = 0u; jj < rowCols; ++jj) {
             const auto &pair = row[jj];
             if (!pair.second)
                 continue;
             const int c = startCol + static_cast<int>(jj);
-            if (c < 0 || c >= columnCount())
-                continue;
             setCell(r, c, pair.first);
         }
     }
     blockChangeSignals(false);
-    auto endRow = std::min(rowCount() - 1, startRow + static_cast<int>(values.size()) - 1);
-    auto endCol = std::min(columnCount() - 1, startCol + static_cast<int>(maxRowIt->size()) - 1);
+    const int endRow = startRow + static_cast<int>(maxRows) - 1;
+    const int endCol = startCol + static_cast<int>(maxCols) - 1;
     if (endRow >= startRow && endCol >= startCol)
         emit d_owner->dataChanged(startRow, startCol, endRow, endCol);
 }

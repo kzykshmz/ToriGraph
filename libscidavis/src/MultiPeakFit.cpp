@@ -51,12 +51,14 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QLocale>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QPointer>
 #include <QRegExp>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 using namespace std;
@@ -71,6 +73,31 @@ bool isNonInteractiveFit(const QObject *parentObj, bool silent = false)
         return true;
     const ApplicationWindow *app = dynamic_cast<const ApplicationWindow *>(parentObj);
     return app && app->isHeadlessMode();
+}
+
+struct DialogGuard
+{
+    QPointer<QDialog> ptr;
+    ~DialogGuard() { delete ptr.data(); }
+};
+
+QMessageBox::StandardButton execSafeMessageBox(QMessageBox::Icon icon,
+                                               ApplicationWindow *app,
+                                               const QString &title,
+                                               const QString &text,
+                                               QMessageBox::StandardButtons buttons = QMessageBox::Ok,
+                                               QMessageBox::StandardButton defaultButton = QMessageBox::NoButton)
+{
+    QPointer<ApplicationWindow> appGuard(app);
+    struct MsgBoxGuard
+    {
+        QPointer<QMessageBox> ptr;
+        ~MsgBoxGuard() { delete ptr.data(); }
+    } boxGuard{ QPointer<QMessageBox>(new QMessageBox(icon, title, text, buttons, appGuard.data())) };
+    if (defaultButton != QMessageBox::NoButton)
+        boxGuard.ptr->setDefaultButton(defaultButton);
+    const int ret = boxGuard.ptr->exec();
+    return boxGuard.ptr ? static_cast<QMessageBox::StandardButton>(ret) : QMessageBox::NoButton;
 }
 
 inline double effectiveDoniachAlpha(double alpha)
@@ -514,13 +541,20 @@ int MultiPeakFit::custom_multi_peak_f(const gsl_vector *x, void *params, gsl_vec
     MultiPeakFit *mp = static_cast<MultiPeakFit *>(data->fit);
     const size_t n = data->n;
     const size_t p = data->p;
+    if (p == 0)
+        return GSL_EINVAL;
 
     std::vector<double> par(p);
-    for (size_t j = 0; j < p; ++j)
+    for (size_t j = 0; j < p; ++j) {
         par[j] = gsl_vector_get(x, j);
+        if (!std::isfinite(par[j]))
+            return GSL_EBADFUNC;
+    }
     mp->applyDoubletConstraints(par);
 
     const double y0 = par[p - 1];
+    if (!std::isfinite(y0))
+        return GSL_EBADFUNC;
     for (size_t i = 0; i < n; ++i) {
         const double sig = data->sigma ? data->sigma[i] : 1.0;
         if (!std::isfinite(sig) || sig <= 0.0 || sig >= 1e140) {
@@ -530,7 +564,10 @@ int MultiPeakFit::custom_multi_peak_f(const gsl_vector *x, void *params, gsl_vec
         double yi = y0;
         for (int k = 0; k < mp->d_peaks; ++k)
             yi += mp->evalPeakAt(par, k, data->X[i], false);
-        gsl_vector_set(f, i, (yi - data->Y[i]) / sig);
+        const double resid = (yi - data->Y[i]) / sig;
+        if (!std::isfinite(resid))
+            return GSL_EBADFUNC;
+        gsl_vector_set(f, i, resid);
     }
     return GSL_SUCCESS;
 }
@@ -541,10 +578,15 @@ int MultiPeakFit::custom_multi_peak_df(const gsl_vector *x, void *params, gsl_ma
     MultiPeakFit *mp = static_cast<MultiPeakFit *>(data->fit);
     const size_t n = data->n;
     const size_t p = data->p;
+    if (p == 0)
+        return GSL_EINVAL;
 
     std::vector<double> parBase(p);
-    for (size_t j = 0; j < p; ++j)
+    for (size_t j = 0; j < p; ++j) {
         parBase[j] = gsl_vector_get(x, j);
+        if (!std::isfinite(parBase[j]))
+            return GSL_EBADFUNC;
+    }
 
     for (size_t col = 0; col + 1 < p; ++col) {
         if (mp->isParameterFixed(int(col))) {
@@ -563,6 +605,8 @@ int MultiPeakFit::custom_multi_peak_df(const gsl_vector *x, void *params, gsl_ma
         const double y0p = parPlus[p - 1];
         const double y0m = parMinus[p - 1];
         const double inv2h = 0.5 / h;
+        if (!std::isfinite(h) || !std::isfinite(inv2h) || !std::isfinite(y0p) || !std::isfinite(y0m))
+            return GSL_EBADFUNC;
         for (size_t i = 0; i < n; ++i) {
             const double sig = data->sigma ? data->sigma[i] : 1.0;
             if (!std::isfinite(sig) || sig <= 0.0 || sig >= 1e140) {
@@ -575,7 +619,10 @@ int MultiPeakFit::custom_multi_peak_df(const gsl_vector *x, void *params, gsl_ma
                 yp += mp->evalPeakAt(parPlus, k, data->X[i], false);
                 ym += mp->evalPeakAt(parMinus, k, data->X[i], false);
             }
-            gsl_matrix_set(J, i, col, ((yp - ym) * inv2h) / sig);
+            const double deriv = ((yp - ym) * inv2h) / sig;
+            if (!std::isfinite(deriv))
+                return GSL_EBADFUNC;
+            gsl_matrix_set(J, i, col, deriv);
         }
     }
 
@@ -585,7 +632,10 @@ int MultiPeakFit::custom_multi_peak_df(const gsl_vector *x, void *params, gsl_ma
             || sig >= 1e140) {
             gsl_matrix_set(J, i, p - 1, 0.0);
         } else {
-            gsl_matrix_set(J, i, p - 1, 1.0 / sig);
+            const double d = 1.0 / sig;
+            if (!std::isfinite(d))
+                return GSL_EBADFUNC;
+            gsl_matrix_set(J, i, p - 1, d);
         }
     }
     return GSL_SUCCESS;
@@ -594,16 +644,22 @@ int MultiPeakFit::custom_multi_peak_df(const gsl_vector *x, void *params, gsl_ma
 int MultiPeakFit::custom_multi_peak_fdf(const gsl_vector *x, void *params, gsl_vector *f,
                                         gsl_matrix *J)
 {
-    custom_multi_peak_f(x, params, f);
-    custom_multi_peak_df(x, params, J);
-    return GSL_SUCCESS;
+    const int status = custom_multi_peak_f(x, params, f);
+    if (status != GSL_SUCCESS)
+        return status;
+    return custom_multi_peak_df(x, params, J);
 }
 
 double MultiPeakFit::custom_multi_peak_d(const gsl_vector *x, void *params)
 {
     FitData *data = static_cast<FitData *>(params);
     gsl_vector *f = gsl_vector_alloc(data->n);
-    custom_multi_peak_f(x, params, f);
+    if (!f)
+        return std::numeric_limits<double>::quiet_NaN();
+    if (custom_multi_peak_f(x, params, f) != GSL_SUCCESS) {
+        gsl_vector_free(f);
+        return std::numeric_limits<double>::quiet_NaN();
+    }
     double val = 0.0;
     for (size_t i = 0; i < data->n; ++i) {
         double r = gsl_vector_get(f, i);
@@ -2613,8 +2669,8 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
     gsl_matrix *m = gsl_matrix_alloc(d_points, d_peaks);
     if (!m) {
         if (!isNonInteractiveFit(app, d_silent))
-            QMessageBox::warning(app, tr("Fit Error"),
-                                 tr("Could not allocate enough memory for the fit curves!"));
+            SafeModal::warning(app, tr("Fit Error"),
+                               tr("Could not allocate enough memory for the fit curves!"));
         return;
     }
 
@@ -3814,19 +3870,21 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
     if (curves.isEmpty())
         curves = g->curvesList();
     if (curves.isEmpty()) {
-        QMessageBox::information(app, tr("Batch Peak Analyzer"),
-                                 tr("There are no data curves available on the active graph."));
+        execSafeMessageBox(QMessageBox::Information, app, tr("Batch Peak Analyzer"),
+                           tr("There are no data curves available on the active graph."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(tr("Batch Peak Analyzer"));
-    dlg.resize(440, 410);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Batch Peak Analyzer"));
+    dlg->resize(440, 410);
 
-    QVBoxLayout *mainLayout = new QVBoxLayout(&dlg);
+    QVBoxLayout *mainLayout = new QVBoxLayout(dlg);
     mainLayout->addWidget(new QLabel(tr("Select curves to analyze:")));
 
-    QListWidget *curveList = new QListWidget(&dlg);
+    QListWidget *curveList = new QListWidget(dlg);
     for (const QString &cName : curves) {
         QListWidgetItem *item = new QListWidgetItem(cName, curveList);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
@@ -3837,7 +3895,7 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
     mainLayout->addWidget(curveList);
 
     QFormLayout *form = new QFormLayout();
-    QComboBox *profileBox = new QComboBox(&dlg);
+    QComboBox *profileBox = new QComboBox(dlg);
     profileBox->addItem(tr("Gaussian"), int(Gauss));
     profileBox->addItem(tr("Lorentzian"), int(Lorentz));
     profileBox->addItem(tr("Gaussian (Amplitude)"), int(GaussAmp));
@@ -3851,7 +3909,7 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
     profileBox->addItem(tr("Doniach-Sunjic"), int(DoniachSunjic));
     form->addRow(tr("Peak Profile:"), profileBox);
 
-    QComboBox *baseBox = new QComboBox(&dlg);
+    QComboBox *baseBox = new QComboBox(dlg);
     baseBox->addItem(tr("Constant"), int(BaselineConstant));
     baseBox->addItem(tr("Zero (y = 0)"), int(BaselineZero));
     baseBox->addItem(tr("Linear Endpoints"), int(BaselineLinear));
@@ -3860,11 +3918,11 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
     baseBox->setCurrentIndex(2); // BaselineLinear default
     form->addRow(tr("Baseline Mode:"), baseBox);
 
-    QCheckBox *negPeaksChk = new QCheckBox(tr("Allow negative peaks (troughs)"), &dlg);
+    QCheckBox *negPeaksChk = new QCheckBox(tr("Allow negative peaks (troughs)"), dlg);
     form->addRow(QString(), negPeaksChk);
 
     QCheckBox *livePreviewChk =
-            new QCheckBox(tr("Live composite initial-guess preview on graph"), &dlg);
+            new QCheckBox(tr("Live composite initial-guess preview on graph"), dlg);
     livePreviewChk->setChecked(true);
     form->addRow(QString(), livePreviewChk);
 
@@ -3894,7 +3952,7 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
     previewGuard.graph = g;
 
     auto updateCompositePreview = [&]() {
-        if (!previewGuard.graph || !previewGuard.graph->plotWidget()
+        if (!appGuard || !previewGuard.graph || !previewGuard.graph->plotWidget()
             || !livePreviewChk->isChecked()) {
             previewGuard.clear();
             return;
@@ -3918,7 +3976,7 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
         const PeakProfile prof = static_cast<PeakProfile>(profileBox->currentData().toInt());
         const BaselineMode bMode = static_cast<BaselineMode>(baseBox->currentData().toInt());
 
-        MultiPeakFit mpf(app, previewGuard.graph, prof, 1);
+        MultiPeakFit mpf(appGuard.data(), previewGuard.graph, prof, 1);
         mpf.d_silent = true;
         mpf.d_suppress_curve_output = true;
         mpf.enablePeakCurves(false);
@@ -3957,29 +4015,29 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
         previewGuard.graph->replot();
     };
 
-    QObject::connect(profileBox, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(profileBox, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { updateCompositePreview(); });
-    QObject::connect(baseBox, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(baseBox, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { updateCompositePreview(); });
-    QObject::connect(negPeaksChk, &QCheckBox::toggled, &dlg,
+    QObject::connect(negPeaksChk, &QCheckBox::toggled, dlg,
                      [&](bool) { updateCompositePreview(); });
-    QObject::connect(livePreviewChk, &QCheckBox::toggled, &dlg,
+    QObject::connect(livePreviewChk, &QCheckBox::toggled, dlg,
                      [&](bool) { updateCompositePreview(); });
-    QObject::connect(curveList, &QListWidget::currentRowChanged, &dlg,
+    QObject::connect(curveList, &QListWidget::currentRowChanged, dlg,
                      [&](int) { updateCompositePreview(); });
-    QObject::connect(curveList, &QListWidget::itemChanged, &dlg,
+    QObject::connect(curveList, &QListWidget::itemChanged, dlg,
                      [&](QListWidgetItem *) { updateCompositePreview(); });
     updateCompositePreview();
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     mainLayout->addWidget(btns);
 
-    const int rc = dlg.exec();
+    const int rc = dlg->exec();
     previewGuard.clear();
-    if (rc != QDialog::Accepted || !previewGuard.graph)
+    if (rc != QDialog::Accepted || !appGuard || !dlgGuard.ptr || !previewGuard.graph)
         return;
 
     QStringList selectedCurves;
@@ -3992,7 +4050,7 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
 
     PeakProfile selProf = static_cast<PeakProfile>(profileBox->currentData().toInt());
     BaselineMode selBase = static_cast<BaselineMode>(baseBox->currentData().toInt());
-    batchAnalyzeCurves(app, previewGuard.graph.data(), selectedCurves, selProf, selBase,
+    batchAnalyzeCurves(appGuard.data(), previewGuard.graph.data(), selectedCurves, selProf, selBase,
                        negPeaksChk->isChecked());
 }
 

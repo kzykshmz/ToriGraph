@@ -37,6 +37,7 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QLocale>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 
 #include <algorithm>
@@ -72,6 +73,11 @@ SmoothFilter::SmoothFilter(ApplicationWindow *parent, int m)
 bool SmoothFilter::setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
                                     int startRow, int endRow, double xFrom, double xTo)
 {
+    const int m = static_cast<int>(d_method);
+    if (m < SavitzkyGolay || m > Median) {
+        d_init_err = true;
+        return false;
+    }
     d_init_err = false;
     d_table = t;
     d_curve = nullptr;
@@ -90,12 +96,20 @@ bool SmoothFilter::setDataFromTable(Table *t, const QString &xColName, const QSt
 
 void SmoothFilter::output()
 {
+    const int m = static_cast<int>(d_method);
+    if (d_init_err || m < SavitzkyGolay || m > Median) {
+        d_init_err = true;
+        return;
+    }
     std::vector<double> X(d_points);
     std::vector<double> Y(d_points);
+    QPointer<SmoothFilter> self(this);
     calculateOutputData(X, Y);
+    if (!self || d_init_err)
+        return;
     d_last_out_x = X;
     d_last_out_y = Y;
-    if (d_plot_result && d_graph)
+    if (self && d_plot_result && d_graph)
         addResultCurve(X, Y);
 }
 
@@ -173,12 +187,17 @@ void SmoothFilter::init(int m)
 void SmoothFilter::setMethod(int m)
 {
     if (m < 1 || m > 6) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Unknown smooth filter. Valid values are: 1 - Savitzky-Golay, "
-                                     "2 - FFT, 3 - Moving Window Average, 4 - LOWESS, "
-                                     "5 - Whittaker, 6 - Median."));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Unknown smooth filter. Valid values are: 1 - Savitzky-Golay, "
+                                   "2 - FFT, 3 - Moving Window Average, 4 - LOWESS, "
+                                   "5 - Whittaker, 6 - Median."));
+            if (!self)
+                return;
+        }
+        d_method = static_cast<SmoothMethod>(0);
         d_init_err = true;
         return;
     }
@@ -187,6 +206,13 @@ void SmoothFilter::setMethod(int m)
 
 void SmoothFilter::calculateOutputData(std::vector<double>& x, std::vector<double>&  y)
 {
+    const int m = static_cast<int>(d_method);
+    if (m < SavitzkyGolay || m > Median) {
+        d_init_err = true;
+        x.clear();
+        y.clear();
+        return;
+    }
     const size_t n = std::min(d_x.size(), d_y.size());
     d_points = static_cast<int>(n);
     x.resize(n);
@@ -207,15 +233,45 @@ void SmoothFilter::calculateOutputData(std::vector<double>& x, std::vector<doubl
     bool uniform = true;
     double maxDevPct = 0.0;
     if (nCopy >= 3) {
-        const double meanStep = (d_x[size_t(nCopy - 1)] - d_x[0]) / double(nCopy - 1);
-        for (int i = 1; i < nCopy; ++i) {
-            const double dx = d_x[size_t(i)] - d_x[size_t(i - 1)];
-            if (!(dx * meanStep > 0.0))
-                monotonic = false;
-            if (std::fabs(meanStep) > 0.0)
-                maxDevPct = std::max(maxDevPct, 100.0 * std::fabs(dx - meanStep) / std::fabs(meanStep));
+        const double last = d_x[size_t(nCopy - 1)];
+        const double first = d_x[0];
+        double span = last - first;
+        double scale = 1.0;
+        if (!std::isfinite(span)) {
+            scale = 0.5;
+            span = last * scale - first * scale;
+        } else {
+            for (int i = 1; i < nCopy; ++i) {
+                if (!std::isfinite(d_x[size_t(i)] - d_x[size_t(i - 1)])) {
+                    scale = 0.5;
+                    span = last * scale - first * scale;
+                    break;
+                }
+            }
         }
-        uniform = monotonic && maxDevPct <= 0.1;
+        const double meanStep = span / double(nCopy - 1);
+        bool devNonFinite = !std::isfinite(meanStep);
+        const double absMean = std::fabs(meanStep);
+        for (int i = 1; i < nCopy; ++i) {
+            const double xPrev = d_x[size_t(i - 1)];
+            const double xCurr = d_x[size_t(i)];
+            const bool sameDir = (meanStep > 0.0) ? (xCurr > xPrev)
+                    : ((meanStep < 0.0) ? (xCurr < xPrev) : false);
+            if (!sameDir)
+                monotonic = false;
+            if (!devNonFinite && absMean > 0.0) {
+                const double dx = (scale == 1.0) ? (xCurr - xPrev)
+                                                 : (xCurr * scale - xPrev * scale);
+                const double dev = (std::fabs(dx - meanStep) / absMean) * 100.0;
+                if (!std::isfinite(dx) || !std::isfinite(dev))
+                    devNonFinite = true;
+                else if (dev > maxDevPct)
+                    maxDevPct = dev;
+            }
+        }
+        if (devNonFinite)
+            maxDevPct = std::numeric_limits<double>::infinity();
+        uniform = monotonic && std::isfinite(maxDevPct) && (maxDevPct <= 0.1);
     }
     const QString devStr = QString::number(maxDevPct, 'g', 3);
     auto indexNotice = [&](const QString &methodName) {
@@ -272,6 +328,11 @@ void SmoothFilter::calculateOutputData(std::vector<double>& x, std::vector<doubl
         indexNotice(tr("median smoothing"));
         smoothMedian(x, y);
         break;
+    default:
+        d_init_err = true;
+        x.clear();
+        y.clear();
+        return;
     }
 }
 
@@ -289,6 +350,14 @@ void SmoothFilter::smoothFFT(std::vector<double>& x, std::vector<double>&  y)
 
     gsl_fft_real_workspace *work = gsl_fft_real_workspace_alloc(n);
     gsl_fft_real_wavetable *real = gsl_fft_real_wavetable_alloc(n);
+    if (!work || !real) {
+        if (real)
+            gsl_fft_real_wavetable_free(real);
+        if (work)
+            gsl_fft_real_workspace_free(work);
+        d_init_err = true;
+        return;
+    }
     gsl_fft_real_transform(y.data(), 1, n, real, work); // FFT forward
     gsl_fft_real_wavetable_free(real);
 
@@ -308,6 +377,11 @@ void SmoothFilter::smoothFFT(std::vector<double>& x, std::vector<double>&  y)
     }
 
     gsl_fft_halfcomplex_wavetable *hc = gsl_fft_halfcomplex_wavetable_alloc(n);
+    if (!hc) {
+        gsl_fft_real_workspace_free(work);
+        d_init_err = true;
+        return;
+    }
     gsl_fft_halfcomplex_inverse(y.data(), 1, n, hc, work); // FFT inverse
     gsl_fft_halfcomplex_wavetable_free(hc);
     gsl_fft_real_workspace_free(work);
@@ -418,39 +492,63 @@ int SmoothFilter::savitzkyGolayCoefficients(int points, int polynom_order, gsl_m
 void SmoothFilter::smoothSavGol(std::vector<double>&, std::vector<double>&  y_inout)
 {
     // total number of points in smoothing window
-    int points = d_left_points + d_right_points + 1;
-
-    if (d_polynom_order < 0 || points < d_polynom_order + 1) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("The polynomial order must be lower than the number of left "
-                                     "points plus the number of right points!"));
+    const qint64 totalPoints = qint64(d_left_points) + qint64(d_right_points) + 1;
+    if (d_left_points < 0 || d_right_points < 0 || totalPoints <= 0) {
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("The number of points must be positive!"));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
 
-    if (y_inout.size() < unsigned(points)) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical(
+    if (d_polynom_order < 0 || totalPoints < qint64(d_polynom_order) + 1) {
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("The polynomial order must be lower than the number of left "
+                                   "points plus the number of right points!"));
+            if (!self)
+                return;
+        }
+        d_init_err = true;
+        return;
+    }
+
+    if (totalPoints > qint64(std::numeric_limits<int>::max())
+        || y_inout.size() < static_cast<size_t>(totalPoints)) {
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
                     tr("Tried to smooth over more points (left+right+1=%1) than given as input (%2).")
-                            .arg(points)
+                            .arg(totalPoints)
                             .arg(y_inout.size()));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
+    const int points = static_cast<int>(totalPoints);
 
     // Savitzky-Golay coefficient matrix, y' = H y
     gsl_matrix *h = gsl_matrix_alloc(points, points);
     if (int error = savitzkyGolayCoefficients(points, d_polynom_order, h)) {
+        QPointer<SmoothFilter> self(this);
         if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Internal error in Savitzky-Golay algorithm.\n")
-                                          + gsl_strerror(error));
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Internal error in Savitzky-Golay algorithm.\n")
+                                        + gsl_strerror(error));
         gsl_matrix_free(h);
-        d_init_err = true;
+        if (self)
+            d_init_err = true;
         return;
     }
 
@@ -502,28 +600,51 @@ void SmoothFilter::smoothSavGol(std::vector<double>&, std::vector<double>&  y_in
 void SmoothFilter::smoothModifiedSavGol(std::vector<double>& x_in, std::vector<double>&  y_inout)
 {
     // total number of points in smoothing window
-    int points = d_left_points + d_right_points + 1;
-
-    if (d_polynom_order < 0 || points < d_polynom_order + 1) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("The polynomial order must be lower than the number of left "
-                                     "points plus the number of right points!"));
+    const qint64 totalPoints = qint64(d_left_points) + qint64(d_right_points) + 1;
+    if (d_left_points < 0 || d_right_points < 0 || totalPoints <= 0) {
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("The number of points must be positive!"));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
 
-    if (x_in.size() < unsigned(points) || y_inout.size() < unsigned(points)) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical(
+    if (d_polynom_order < 0 || totalPoints < qint64(d_polynom_order) + 1) {
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("The polynomial order must be lower than the number of left "
+                                   "points plus the number of right points!"));
+            if (!self)
+                return;
+        }
+        d_init_err = true;
+        return;
+    }
+
+    if (totalPoints > qint64(std::numeric_limits<int>::max())
+        || x_in.size() < static_cast<size_t>(totalPoints)
+        || y_inout.size() < static_cast<size_t>(totalPoints)) {
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
                     tr("Tried to smooth over more points (left+right+1=%1) than given as input (%2).")
-                            .arg(points)
+                            .arg(totalPoints)
                             .arg(y_inout.size()));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
+    const int points = static_cast<int>(totalPoints);
 
     // allocate memory for the result
     std::vector<double> result(x_in.size());
@@ -537,7 +658,20 @@ void SmoothFilter::smoothModifiedSavGol(std::vector<double>& x_in, std::vector<d
     gsl_vector *poly = gsl_vector_alloc(d_polynom_order + 1);
     // residual of the (least-squares) approximation (by-product of GSL's algorithm)
     gsl_vector *residual = gsl_vector_alloc(points);
+    if (!vandermonde || !tau || !poly || !residual) {
+        if (residual)
+            gsl_vector_free(residual);
+        if (poly)
+            gsl_vector_free(poly);
+        if (tau)
+            gsl_vector_free(tau);
+        if (vandermonde)
+            gsl_matrix_free(vandermonde);
+        d_init_err = true;
+        return;
+    }
 
+    QPointer<SmoothFilter> self(this);
     for (unsigned target_index = 0; target_index < x_in.size(); target_index++) {
         int offset = target_index - d_left_points;
         // use a fixed number of points; near left/right borders, use offset to change
@@ -551,15 +685,50 @@ void SmoothFilter::smoothModifiedSavGol(std::vector<double>& x_in, std::vector<d
         // the fit stays well conditioned for large X offsets (e.g. time stamps, 2 theta)
         const double xt = x_in[target_index];
         double sc = 0.0;
-        for (int i = 0; i < points; ++i)
-            sc = std::max(sc, std::fabs(x_in[offset + i] - xt));
+        bool needHalfScale = !std::isfinite(xt);
+        for (int i = 0; i < points && !needHalfScale; ++i) {
+            const double diff = x_in[offset + i] - xt;
+            if (!std::isfinite(diff)) {
+                needHalfScale = true;
+                break;
+            }
+            if (std::fabs(diff) > sc)
+                sc = std::fabs(diff);
+        }
+        double coordScale = 1.0;
+        if (needHalfScale) {
+            coordScale = 0.5;
+            sc = 0.0;
+            const double xtScaled = xt * coordScale;
+            bool ok = std::isfinite(xtScaled);
+            for (int i = 0; i < points && ok; ++i) {
+                const double diff = x_in[offset + i] * coordScale - xtScaled;
+                if (!std::isfinite(diff)) {
+                    ok = false;
+                    break;
+                }
+                if (std::fabs(diff) > sc)
+                    sc = std::fabs(diff);
+            }
+            if (!ok || !std::isfinite(sc)) {
+                gsl_vector_free(residual);
+                gsl_vector_free(poly);
+                gsl_vector_free(tau);
+                gsl_matrix_free(vandermonde);
+                d_init_err = true;
+                return;
+            }
+        }
         if (!(sc > 0.0))
             sc = 1.0;
+        const double xtScaled = xt * coordScale;
         for (int i = 0; i < points; ++i) {
+            const double diff = (coordScale == 1.0) ? (x_in[offset + i] - xt)
+                                                    : (x_in[offset + i] * coordScale - xtScaled);
+            const double t = diff / sc;
             gsl_matrix_set(vandermonde, i, 0, 1.0);
             for (int j = 1; j <= d_polynom_order; ++j)
-                gsl_matrix_set(vandermonde, i, j,
-                               gsl_matrix_get(vandermonde, i, j - 1) * ((x_in[offset + i] - xt) / sc));
+                gsl_matrix_set(vandermonde, i, j, gsl_matrix_get(vandermonde, i, j - 1) * t);
         }
         result[target_index] = y_inout[target_index];
 
@@ -568,22 +737,38 @@ void SmoothFilter::smoothModifiedSavGol(std::vector<double>& x_in, std::vector<d
 
         // compute QR decomposition of Vandermonde matrix
         if (int error = gsl_linalg_QR_decomp(vandermonde, tau)) {
-            if (!isSilentOrNonInteractive())
-                QMessageBox::critical(
+            if (!isSilentOrNonInteractive()) {
+                SafeModal::critical(
                         (ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
                         tr("Internal error in Savitzky-Golay algorithm: QR decomposition failed.\n")
                                 + gsl_strerror(error));
+                if (!self) {
+                    gsl_vector_free(residual);
+                    gsl_vector_free(poly);
+                    gsl_vector_free(tau);
+                    gsl_matrix_free(vandermonde);
+                    return;
+                }
+            }
         }
         // least-squares-solve vandermonde*poly=y_slice using the QR decomposition now stored in
         // vandermonde and tau
         else if (int error =
                          gsl_linalg_QR_lssolve(vandermonde, tau, &y_slice.vector, poly, residual)) {
-            if (!isSilentOrNonInteractive())
-                QMessageBox::critical((ApplicationWindow *)parent(),
-                                      tr("ToriGraph") + " - " + tr("Error"),
-                                      tr("Internal error in Savitzky-Golay algorithm: least-squares "
-                                         "solution failed.\n")
-                                              + gsl_strerror(error));
+            if (!isSilentOrNonInteractive()) {
+                SafeModal::critical((ApplicationWindow *)parent(),
+                                    tr("ToriGraph") + " - " + tr("Error"),
+                                    tr("Internal error in Savitzky-Golay algorithm: least-squares "
+                                       "solution failed.\n")
+                                            + gsl_strerror(error));
+                if (!self) {
+                    gsl_vector_free(residual);
+                    gsl_vector_free(poly);
+                    gsl_vector_free(tau);
+                    gsl_matrix_free(vandermonde);
+                    return;
+                }
+            }
         }
         else
             result[target_index] = gsl_vector_get(poly, 0); // polynomial value at t = 0
@@ -854,13 +1039,20 @@ void SmoothFilter::smoothMedian(std::vector<double> &, std::vector<double> &y)
     if (halfLeft == 0 && halfRight == 0)
         return;
 
+    const qint64 totalPoints = qint64(halfLeft) + qint64(halfRight) + 1;
+    if (halfLeft < 0 || halfRight < 0 || totalPoints <= 0
+        || totalPoints > qint64(std::numeric_limits<int>::max())) {
+        d_init_err = true;
+        return;
+    }
+
     std::vector<double> result(n);
     std::vector<double> win;
-    win.reserve(static_cast<size_t>(halfLeft + halfRight + 1));
+    win.reserve(static_cast<size_t>(std::min<qint64>(totalPoints, static_cast<qint64>(n))));
 
     for (int i = 0; i < n; ++i) {
-        const int lo = std::max(0, i - halfLeft);
-        const int hi = std::min(n - 1, i + halfRight);
+        const int lo = static_cast<int>(std::max<qint64>(0, qint64(i) - qint64(halfLeft)));
+        const int hi = static_cast<int>(std::min<qint64>(n - 1, qint64(i) + qint64(halfRight)));
         win.assign(y.begin() + lo, y.begin() + hi + 1);
         const int m = static_cast<int>(win.size());
         const int mid = m / 2;
@@ -896,19 +1088,39 @@ void SmoothFilter::setWhittakerLambda(double lambda)
 
 void SmoothFilter::setSmoothPoints(int points, int left_points)
 {
+    const qint64 sumPoints = qint64(points) + qint64(left_points);
     if (points < 0 || left_points < 0) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("The number of points must be positive!"));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("The number of points must be positive!"));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
-    } else if (d_method == SavitzkyGolay && d_polynom_order > points + left_points) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("The polynomial order must be lower than the number of left "
-                                     "points plus the number of right points!"));
+    } else if (sumPoints >= qint64(std::numeric_limits<int>::max())) {
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("The number of smoothing points is too large!"));
+            if (!self)
+                return;
+        }
+        d_init_err = true;
+        return;
+    } else if (d_method == SavitzkyGolay && qint64(d_polynom_order) > sumPoints) {
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("The polynomial order must be lower than the number of left "
+                                   "points plus the number of right points!"));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
@@ -921,28 +1133,36 @@ void SmoothFilter::setPolynomOrder(int order)
 {
     if (d_method != SavitzkyGolay) {
         if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Setting polynomial order is only available for "
-                                     "Savitzky-Golay smooth filters! Ignored option!"));
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Setting polynomial order is only available for "
+                                   "Savitzky-Golay smooth filters! Ignored option!"));
         return;
     }
 
     if (order < 0) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("The polynomial order must be non-negative!"));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("The polynomial order must be non-negative!"));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
 
     if (order > d_right_points + d_left_points) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("The polynomial order must be lower than the number of left "
-                                     "points plus the number of right points!"));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<SmoothFilter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("The polynomial order must be lower than the number of left "
+                                   "points plus the number of right points!"));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }

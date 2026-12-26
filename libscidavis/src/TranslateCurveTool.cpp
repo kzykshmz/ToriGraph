@@ -35,6 +35,8 @@
 #include "ApplicationWindow.h"
 #include "DataPickerTool.h"
 #include "ScreenPickerTool.h"
+#include "SafeModalDialog.h"
+#include <QPointer>
 #include <QMessageBox>
 #include <QLocale>
 #include <QUndoStack>
@@ -107,8 +109,12 @@ void TranslateCurveTool::selectDestination(const QwtDoublePoint &point)
     // Phase 3: execute the translation
     const double d = (d_dir == Horizontal) ? point.x() - d_curve_point.x()
                                            : point.y() - d_curve_point.y();
+    QPointer<Graph> gGuard(d_graph);
+    QPointer<TranslateCurveTool> self(this);
     translateCurve(d_selected_curve, d);
-    d_graph->setActiveTool(NULL);
+    if (!self || !gGuard)
+        return;
+    gGuard->setActiveTool(NULL);
     // attention: I'm now deleted. Maybe there is a cleaner solution...*/
 }
 
@@ -121,8 +127,8 @@ bool TranslateCurveTool::translateCurve(QwtPlotCurve *curve, double delta)
     if (pc && pc->type() == Graph::Function) {
         if (d_dir == Horizontal) {
             if (!ApplicationWindow::isNonInteractiveContext(d_graph))
-                QMessageBox::warning(d_graph, tr("Warning"),
-                                     tr("This operation cannot be performed on function curves."));
+                SafeModal::warning(d_graph, tr("Warning"),
+                                   tr("This operation cannot be performed on function curves."));
             return false;
         }
         FunctionCurve *func = (FunctionCurve *)curve;
@@ -155,9 +161,9 @@ bool TranslateCurveTool::translateCurve(QwtPlotCurve *curve, double delta)
         return false;
     if (tab->columnType(col) != SciDAVis::ColumnMode::Numeric) {
         if (!ApplicationWindow::isNonInteractiveContext(d_graph))
-            QMessageBox::warning(d_graph, tr("Warning"),
-                                 tr("This operation cannot be performed on curves plotted from "
-                                    "columns having a non-numerical format."));
+            SafeModal::warning(d_graph, tr("Warning"),
+                               tr("This operation cannot be performed on curves plotted from "
+                                  "columns having a non-numerical format."));
         return false;
     }
 

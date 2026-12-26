@@ -351,7 +351,9 @@ def _build_cfb_pure_python(streams: Sequence[Tuple[str, bytes]], root_clsid: byt
     while (len(fat) + n_fat_sec) > n_fat_sec * entries_per_fat:
         n_fat_sec += 1
     if n_fat_sec > 109:
-        raise ValueError("OLE payload exceeds single-header DIFAT limit on non-Windows fallback.")
+        raise ValueError(
+            "OLE payload exceeds the non-Windows pure-Python single-header DIFAT limit (~6.8 MiB)."
+        )
 
     fat_start_sec = len(fat)
     for _ in range(n_fat_sec):
@@ -708,7 +710,10 @@ def _drop_unreferenced_rels(slide_part: Any, sp_tree: Any, candidate_rids: set[s
     """Garbage-collect slide relationships that are no longer referenced after replacing a shape."""
     if not candidate_rids:
         return
-    still_used = _collect_referenced_rids(sp_tree)
+    scan_root = getattr(slide_part, "_element", None)
+    if scan_root is None:
+        scan_root = sp_tree
+    still_used = _collect_referenced_rids(scan_root)
     rels_dict = getattr(slide_part.rels, "_rels", None)
     if isinstance(rels_dict, dict):
         for rid in candidate_rids - still_used:
@@ -1597,8 +1602,32 @@ def _scaled_rect_emu(
     center: bool,
 ) -> Tuple[int, int, int, int]:
     """Natural size x ``scale``, centred in ``anchor_rect`` (or at its top-left corner)."""
-    w_e = max(1, int(round(w_hm * EMU_PER_HM * scale)))
-    h_e = max(1, int(round(h_hm * EMU_PER_HM * scale)))
+    try:
+        w_f = float(w_hm)
+        h_f = float(h_hm)
+        s_f = float(scale)
+        raw_w = w_f * EMU_PER_HM * s_f
+        raw_h = h_f * EMU_PER_HM * s_f
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(
+            f"_scaled_rect_emu requires finite numeric inputs, got "
+            f"size=({w_hm!r}, {h_hm!r}), scale={scale!r}."
+        ) from exc
+    if not all(math.isfinite(v) for v in (w_f, h_f, s_f, raw_w, raw_h)):
+        raise ValueError(
+            f"_scaled_rect_emu requires finite size and scale, got "
+            f"size=({w_hm!r}, {h_hm!r}), scale={scale!r}."
+        )
+    if s_f <= 0.0:
+        raise ValueError(f"_scaled_rect_emu requires positive scale, got {scale!r}.")
+    max_emu = 10**12
+    if abs(raw_w) > max_emu or abs(raw_h) > max_emu:
+        raise ValueError(
+            f"_scaled_rect_emu produced out-of-range EMU dimensions ({raw_w!r}, {raw_h!r}) "
+            f"from size=({w_hm!r}, {h_hm!r}), scale={scale!r}."
+        )
+    w_e = max(1, int(round(raw_w)))
+    h_e = max(1, int(round(raw_h)))
     a_l, a_t, a_w, a_h = anchor_rect
     if center:
         l_e = a_l + max(0, (a_w - w_e) // 2)
@@ -1830,10 +1859,13 @@ def export_graphs_to_pptx(
     # chose a size (scale= or a box with a width).  Graphs that got the preset earlier
     # (g.lab_slide_style() / apply_style_preset) are detected per graph below.
     box_all_explicit_width = False
+    box_probe: Optional[List[Any]] = None
     if box is not None:
         box_probe = list(box)
         if box_probe and isinstance(box_probe[0], (list, tuple)):
-            box_all_explicit_width = all(len(b) >= 3 for b in box_probe)  # type: ignore[arg-type]
+            box_all_explicit_width = all(
+                isinstance(b, (list, tuple)) and len(b) >= 3 for b in box_probe
+            )
         else:
             box_all_explicit_width = len(box_probe) >= 3
     if new_placement_scale_f is None and _is_lab_slide_preset(preset) and not box_all_explicit_width:
@@ -1897,46 +1929,46 @@ def export_graphs_to_pptx(
     if not graph_names:
         raise ValueError("No graphs specified (and no open graph windows found in session).")
 
+    def _coerce_slide_int(val: Any, context: str) -> int:
+        if isinstance(val, bool):
+            raise ValueError(f"{context} must be an integer slide number, not bool ({val!r}).")
+        if isinstance(val, float) and (not math.isfinite(val) or not val.is_integer()):
+            raise ValueError(f"{context} must be an integer slide number, got {val!r}.")
+        return int(val)
+
+    if slide is not None:
+        slide = _coerce_slide_int(slide, "slide")
+
     if slide is not None and box is None and (replace is None or replace is False):
         # Fail before touching any graph when slide= cannot hold them all (checked again below).
         _overlay_grid_for_count(len(graph_names), per_slide_int)
 
-    if preset:
-        # Style presets exist for 2D graphs only; Graph3D windows are exported as they are.
-        # RpcErrors (unknown preset, misspelled graph name, ...) are not swallowed.
-        # Skip re-applying when the graph already carries the requested preset (normalized alias),
-        # so prior auto_layout() / zoom / CJK title adjustments are preserved; when the preset
-        # changes, run auto_layout() afterward to prevent label/title clipping on the new canvas.
-        req_preset_norm = _canonical_style_preset(preset)
-        for g_nm in graph_names:
-            if g_nm in graph3d_names:
-                msg = f"Style preset '{preset}' is not applied to 3D graph '{g_nm}' (2D graphs only)."
-                warn_list.append(msg)
-                continue
-            pre_info = _graph_info_safe(session, g_nm)
-            applied_raw = (
-                (pre_info.get("applied_style_preset") or pre_info.get("style_preset"))
-                if pre_info is not None
-                else None
-            )
-            if req_preset_norm and applied_raw and _canonical_style_preset(applied_raw) == req_preset_norm:
-                continue
-            session.call("graph.apply_style_preset", graph=g_nm, preset=str(preset))
-            _auto_layout_safe(session, g_nm)
-
-    # Normalize explicit per-graph boxes if provided
+    # Validate and normalize box, replace, and source/existing deck BEFORE mutating session graphs.
     per_graph_boxes: Optional[List[Sequence[float]]] = None
     single_box: Optional[Sequence[float]] = None
-    if box is not None:
-        box_seq = list(box)
-        if box_seq and isinstance(box_seq[0], (list, tuple)):
-            if len(box_seq) != len(graph_names):
+    if box_probe is not None:
+        if not box_probe:
+            raise ValueError(
+                f"box must be (left_cm, top_cm[, width_cm[, height_cm]]) or a per-graph sequence, got {box!r}."
+            )
+        if isinstance(box_probe[0], (list, tuple)):
+            if len(box_probe) != len(graph_names):
                 raise ValueError(
-                    f"Length of box sequence ({len(box_seq)}) must match graphs ({len(graph_names)})."
+                    f"Length of box sequence ({len(box_probe)}) must match graphs ({len(graph_names)})."
                 )
-            per_graph_boxes = [list(b) for b in box_seq]  # type: ignore[arg-type]
+            per_graph_boxes = []
+            for b in box_probe:
+                if not isinstance(b, (list, tuple)):
+                    raise ValueError(
+                        f"Invalid per-graph box entry {b!r}; expected sequence of 2..4 finite numbers."
+                    )
+                if any(isinstance(x, bool) for x in b):
+                    raise ValueError(f"box coordinates must be numbers, not bool: {b!r}.")
+                per_graph_boxes.append([float(x) for x in b])
         else:
-            single_box = [float(x) for x in box_seq]  # type: ignore[arg-type]
+            if any(isinstance(x, bool) for x in box_probe):
+                raise ValueError(f"box coordinates must be numbers, not bool: {box_probe!r}.")
+            single_box = [float(x) for x in box_probe]  # type: ignore[arg-type]
 
     # Normalize named-shape replace mapping if provided
     named_replace_targets: Optional[List[Tuple[Optional[int], str]]] = None
@@ -1959,9 +1991,15 @@ def export_graphs_to_pptx(
                 raise KeyError(f"Graph '{g_nm}' missing from replace mapping {list(replace.keys())}.")
             spec = replace[g_nm]
             if isinstance(spec, (list, tuple)) and len(spec) == 2:
-                named_replace_targets.append((int(spec[0]), str(spec[1])))
+                named_replace_targets.append(
+                    (_coerce_slide_int(spec[0], "replace slide number"), str(spec[1]))
+                )
+            elif isinstance(spec, str):
+                named_replace_targets.append((slide, spec))
             else:
-                named_replace_targets.append((slide, str(spec)))
+                raise ValueError(
+                    f"Invalid replace entry {spec!r} for graph '{g_nm}'; expected (slide_num, shape_name) tuple or shape_name."
+                )
     elif isinstance(replace, (list, tuple)):
         if len(replace) != len(graph_names):
             raise ValueError(
@@ -1970,7 +2008,9 @@ def export_graphs_to_pptx(
         named_replace_targets = []
         for item in replace:
             if isinstance(item, (list, tuple)) and len(item) == 2:
-                named_replace_targets.append((int(item[0]), str(item[1])))
+                named_replace_targets.append(
+                    (_coerce_slide_int(item[0], "replace slide number"), str(item[1]))
+                )
             elif isinstance(item, str):
                 named_replace_targets.append((slide, item))
             else:
@@ -1996,6 +2036,70 @@ def export_graphs_to_pptx(
         else:
             prs.slide_width = pptx.util.Emu(9144000)
             prs.slide_height = pptx.util.Emu(6858000)
+
+    # Validate boxes, slide=, and replace targets against the opened presentation BEFORE preset mutates any graph.
+    if per_graph_boxes is not None or single_box is not None:
+        probe_w_hm = max(1, int(round(float(prs.slide_width) / EMU_PER_HM)))
+        probe_h_hm = max(1, int(round(float(prs.slide_height) / EMU_PER_HM)))
+        boxes_to_check: Sequence[Sequence[float]] = (
+            per_graph_boxes if per_graph_boxes is not None else [single_box]  # type: ignore[list-item]
+        )
+        for cur_box in boxes_to_check:
+            box_scale = explicit_scale_f if len(cur_box) >= 3 else new_placement_scale_f
+            _explicit_box_emu(cur_box, probe_w_hm, probe_h_hm, box_scale)
+
+    if named_replace_targets is not None:
+        for target_snum, target_sname in named_replace_targets:
+            if target_snum is not None:
+                cand_slide, _ = _resolve_1based_slide(prs, target_snum)
+                if (
+                    _find_shape_element_on_slide(
+                        cand_slide.shapes._spTree, shape_name=target_sname
+                    )
+                    is None
+                ):
+                    raise KeyError(
+                        f"Target shape {target_sname!r} not found on slide {target_snum}."
+                    )
+            else:
+                if not any(
+                    _find_shape_element_on_slide(
+                        cand_slide.shapes._spTree, shape_name=target_sname
+                    )
+                    is not None
+                    for cand_slide in prs.slides
+                ):
+                    raise KeyError(
+                        f"Target shape {target_sname!r} not found on presentation."
+                    )
+    elif slide is not None:
+        if auto_replace_alt and len(prs.slides) > 0:
+            _resolve_1based_slide(prs, slide)
+        elif not (len(prs.slides) == 0 and slide in (0, 1)):
+            _resolve_1based_slide(prs, slide)
+
+    if preset:
+        # Style presets exist for 2D graphs only; Graph3D windows are exported as they are.
+        # RpcErrors (unknown preset, misspelled graph name, ...) are not swallowed.
+        # Skip re-applying when the graph already carries the requested preset (normalized alias),
+        # so prior auto_layout() / zoom / CJK title adjustments are preserved; when the preset
+        # changes, run auto_layout() afterward to prevent label/title clipping on the new canvas.
+        req_preset_norm = _canonical_style_preset(preset)
+        for g_nm in graph_names:
+            if g_nm in graph3d_names:
+                msg = f"Style preset '{preset}' is not applied to 3D graph '{g_nm}' (2D graphs only)."
+                warn_list.append(msg)
+                continue
+            pre_info = _graph_info_safe(session, g_nm)
+            applied_raw = (
+                (pre_info.get("applied_style_preset") or pre_info.get("style_preset"))
+                if pre_info is not None
+                else None
+            )
+            if req_preset_norm and applied_raw and _canonical_style_preset(applied_raw) == req_preset_norm:
+                continue
+            session.call("graph.apply_style_preset", graph=g_nm, preset=str(preset))
+            _auto_layout_safe(session, g_nm)
 
     slide_w = int(prs.slide_width)
     slide_h = int(prs.slide_height)
@@ -2178,10 +2282,18 @@ def export_graphs_to_pptx(
                         )
                     ole_bytes = ole_bin_path.read_bytes()
                 except ValueError as exc:
-                    msg = (
-                        f"OLE payload for '{g_nm}' exceeds PowerPoint container limits ({exc}); "
-                        "inserted a static EMF image instead (not editable via double-click)."
-                    )
+                    exc_text = str(exc)
+                    if "DIFAT" in exc_text:
+                        msg = (
+                            f"OLE payload for '{g_nm}' exceeds the non-Windows pure-Python "
+                            "single-header DIFAT limit (~6.8 MiB); "
+                            "inserted a static EMF image instead (not editable via double-click)."
+                        )
+                    else:
+                        msg = (
+                            f"OLE payload for '{g_nm}' exceeds PowerPoint container limits ({exc_text}); "
+                            "inserted a static EMF image instead (not editable via double-click)."
+                        )
                     warn_list.append(msg)
                     warnings.warn(msg, UserWarning, stacklevel=2)
             else:
@@ -2211,7 +2323,7 @@ def export_graphs_to_pptx(
                 }
             )
 
-        slide_scale_used: List[bool] = []
+        slide_scale_used: List[float] = []
         # True when new_placement_scale_f comes from preset= (not from scale=): the preset is
         # never applied to Graph3D windows, so they must not get its 140 % either.
         scale_from_preset_only = explicit_scale_f is None and new_placement_scale_f is not None
@@ -2227,8 +2339,9 @@ def export_graphs_to_pptx(
                 return new_placement_scale_f
             s = item.get("slide_scale")
             if s is not None and not box_all_explicit_width:
-                slide_scale_used.append(True)
-                return float(s)
+                sf = float(s)
+                slide_scale_used.append(sf)
+                return sf
             return None
 
         # Mode A: Named-shape replacement `replace=[(2, "Picture 3"), ...]`
@@ -2625,6 +2738,11 @@ def export_graphs_to_pptx(
 
     _atomic_save_presentation(prs, out_path)
 
+    unique_slide_scales = set(slide_scale_used)
+    inferred_slide_scale = (
+        next(iter(unique_slide_scales)) if len(unique_slide_scales) == 1 else None
+    )
+
     return {
         "ok": True,
         "path": os.fspath(out_path),
@@ -2638,7 +2756,7 @@ def export_graphs_to_pptx(
         "clsid": TORIGRAPH_OLE_CLSID_STR,
         "prog_id": TORIGRAPH_OLE_PROG_ID,
         "placements": placements,
-        "scale": explicit_scale_f if (replaced_count > 0 and replaced_count == embedded_count) else (new_placement_scale_f if new_placement_scale_f is not None else (LAB_SLIDE_PLACEMENT_SCALE if slide_scale_used else None)),
+        "scale": explicit_scale_f if (replaced_count > 0 and replaced_count == embedded_count) else (new_placement_scale_f if new_placement_scale_f is not None else inferred_slide_scale),
         "embed_scope": active_embed_scope,
         "effective_scales": [pl.get("effective_scale") for pl in placements],
         "warnings": warn_list,

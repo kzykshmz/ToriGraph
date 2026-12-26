@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "FFTFilter.h"
+#include "SafeModalDialog.h"
 
 #include <QApplication>
 #include <QMessageBox>
@@ -85,13 +86,19 @@ void FFTFilter::init(int m)
 void FFTFilter::setFilterType(int type)
 {
     if (type < 1 || type > 4) {
+        QPointer<FFTFilter> self(this);
         if (!isSilentOrNonInteractive()
             && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Unknown filter type. Valid values are: 1 - Low pass, 2 - High "
-                                     "Pass, 3 - Band Pass, 4 - Band block."));
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Unknown filter type. Valid values are: 1 - Low pass, 2 - High "
+                                   "Pass, 3 - Band Pass, 4 - Band block."));
         }
+        if (!self)
+            return;
+        // 0 is outside FilterType (1..4) yet inside its representable enum range [0, 7]
+        // (avoids UBSan -fsanitize=enum UB without changing FFTFilter.h).
+        d_filter_type = static_cast<FilterType>(0);
         d_init_err = true;
         return;
     }
@@ -100,6 +107,10 @@ void FFTFilter::setFilterType(int type)
 
 void FFTFilter::setCutoff(double f)
 {
+    if (!std::isfinite(f) || f < 0.0) {
+        d_init_err = true;
+        return;
+    }
     if (d_filter_type > 2 && d_low_freq == f)
         return;
 
@@ -108,15 +119,22 @@ void FFTFilter::setCutoff(double f)
 
 void FFTFilter::setBand(double lowFreq, double highFreq)
 {
+    if (!std::isfinite(lowFreq) || !std::isfinite(highFreq) || lowFreq < 0.0 || highFreq < 0.0) {
+        d_init_err = true;
+        return;
+    }
     if (d_filter_type < 3)
         return;
     else if (lowFreq == highFreq) {
+        QPointer<FFTFilter> self(this);
         if (!isSilentOrNonInteractive()
             && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Please enter different values for the band limits."));
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Please enter different values for the band limits."));
         }
+        if (!self)
+            return;
         d_init_err = true;
         return;
     }
@@ -132,8 +150,11 @@ void FFTFilter::setBand(double lowFreq, double highFreq)
 
 void FFTFilter::calculateOutputData(std::vector<double>& x, std::vector<double>& y)
 {
+    const int filterType = static_cast<int>(d_filter_type);
     const size_t n = std::min({ d_x.size(), d_y.size(), x.size(), y.size() });
-    if (n < 2 || !std::isfinite(d_x.front()) || !std::isfinite(d_x[n - 1])
+    if (filterType < LowPass || filterType > BandBlock || !std::isfinite(d_low_freq)
+        || (filterType >= BandPass && !std::isfinite(d_high_freq)) || n < 2
+        || !std::isfinite(d_x.front()) || !std::isfinite(d_x[n - 1])
         || !(d_x[n - 1] > d_x.front())) {
         d_init_err = true;
         const double xFill = (!d_x.empty() && std::isfinite(d_x.front())) ? d_x.front() : 0.0;
@@ -154,7 +175,16 @@ void FFTFilter::calculateOutputData(std::vector<double>& x, std::vector<double>&
     // interpolate y to even spacing across [d_x.front(), d_x[n - 1]]
     const double xFront = d_x.front();
     const double xBack = d_x[n - 1];
-    const double delta = (xBack - xFront) / static_cast<double>(n - 1);
+    const double span = xBack - xFront;
+    const double delta = span / static_cast<double>(n - 1);
+    const double df = 1.0 / (static_cast<double>(n) * delta);
+    if (!std::isfinite(span) || !std::isfinite(delta) || !(delta > 0.0) || !std::isfinite(df)
+        || !(df > 0.0)) {
+        d_init_err = true;
+        std::fill(x.begin(), x.end(), xFront);
+        std::fill(y.begin(), y.end(), 0.0);
+        return;
+    }
 
     size_t i = 1;
     for (size_t j = 0; j < n; ++j) {
@@ -171,14 +201,17 @@ void FFTFilter::calculateOutputData(std::vector<double>& x, std::vector<double>&
             while (i + 1 < n && d_x[i] < xi)
                 ++i;
             const double dx = d_x[i] - d_x[i - 1];
-            if (dx > 0.0)
-                y[j] = ((d_x[i] - xi) * d_y[i - 1] + (xi - d_x[i - 1]) * d_y[i]) / dx;
-            else
+            if (std::isfinite(dx) && dx > 0.0) {
+                const double num = xi - d_x[i - 1];
+                const double t = std::isfinite(num) ? std::clamp(num / dx, 0.0, 1.0)
+                                                    : ((xi >= d_x[i - 1]) ? 1.0 : 0.0);
+                const double yi = (1.0 - t) * d_y[i - 1] + t * d_y[i];
+                y[j] = std::isfinite(yi) ? yi : d_y[i];
+            } else {
                 y[j] = d_y[i];
+            }
         }
     }
-
-    const double df = 1.0 / (static_cast<double>(n) * delta);
 
     gsl_fft_real_workspace *work = gsl_fft_real_workspace_alloc(n);
     gsl_fft_real_wavetable *real = gsl_fft_real_wavetable_alloc(n);

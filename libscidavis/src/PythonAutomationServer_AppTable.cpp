@@ -476,6 +476,20 @@ QJsonObject checkUpdatesBlockingFallback(const QJsonObject &params)
                 loop.quit();
             }
         });
+        static constexpr qint64 kMaxUpdateFeedBytes = 16LL * 1024LL * 1024LL;
+        bool payloadTooLarge = false;
+        QObject::connect(reply, &QNetworkReply::readyRead, &loop, [&]() {
+            if (payloadTooLarge)
+                return;
+            const QByteArray chunk = reply->readAll();
+            if (qint64(rawPayload.size()) + qint64(chunk.size()) > kMaxUpdateFeedBytes) {
+                payloadTooLarge = true;
+                reply->abort();
+                loop.quit();
+                return;
+            }
+            rawPayload.append(chunk);
+        });
         QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
         QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
         timer.start(timeoutMs);
@@ -484,6 +498,11 @@ QJsonObject checkUpdatesBlockingFallback(const QJsonObject &params)
             loop.exec();
         }
 
+        if (payloadTooLarge) {
+            reply->deleteLater();
+            throwRpcRuntime(QStringLiteral("Update feed response from %1 exceeded 16 MiB limit.")
+                                    .arg(feedUrl));
+        }
         if (!reply->isFinished()) {
             reply->abort();
             reply->deleteLater();
@@ -494,7 +513,13 @@ QJsonObject checkUpdatesBlockingFallback(const QJsonObject &params)
             reply->deleteLater();
             throwRpcRuntime(QStringLiteral("Blocked untrusted update feed redirect: %1").arg(badUrl));
         }
-        rawPayload = reply->readAll();
+        const QByteArray tail = reply->readAll();
+        if (qint64(rawPayload.size()) + qint64(tail.size()) > kMaxUpdateFeedBytes) {
+            reply->deleteLater();
+            throwRpcRuntime(QStringLiteral("Update feed response from %1 exceeded 16 MiB limit.")
+                                    .arg(feedUrl));
+        }
+        rawPayload.append(tail);
         if (reply->error() != QNetworkReply::NoError) {
             const int httpStatus =
                     reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -584,7 +609,11 @@ QJsonObject checkUpdatesBlockingFallback(const QJsonObject &params)
                 break;
             }
         }
-        assetSize = static_cast<qint64>(chosenAsset.value(QStringLiteral("size")).toDouble(0));
+        const double rawAssetSize = chosenAsset.value(QStringLiteral("size")).toDouble(0.0);
+        assetSize = (std::isfinite(rawAssetSize) && rawAssetSize >= 0.0
+                     && rawAssetSize < double(std::numeric_limits<qint64>::max()))
+                ? static_cast<qint64>(rawAssetSize)
+                : 0;
         const QString digest = chosenAsset.value(QStringLiteral("digest")).toString().trimmed();
         if (digest.startsWith(QStringLiteral("sha256:"), Qt::CaseInsensitive)) {
             static const QRegularExpression kSha256HexRe(QStringLiteral("^[0-9a-fA-F]{64}$"));
@@ -1532,33 +1561,55 @@ void restoreProjectSnapshotOnError(ApplicationWindow *app, const QByteArray &sna
     if (!app)
         return;
 
-    if (reacquireProjectTracking && !savedProjName.isEmpty()
-        && savedProjName != QLatin1String("untitled") && QFileInfo::exists(savedProjName)
-        && (savedProjName.endsWith(QLatin1String(".sciprj"), Qt::CaseInsensitive)
-            || savedProjName.endsWith(QLatin1String(".sciprj.gz"), Qt::CaseInsensitive))
-        && QFileInfo(savedProjName).size() <= 32LL * 1024LL * 1024LL) {
-        (void)app->loadProject(savedProjName);
-    }
-
-    resetProjectInPlaceHeadless(app);
+    QString tmpPath;
+    bool stagedOk = false;
     if (!snap.isEmpty()) {
         QTemporaryFile tmpProj(
                 QDir::temp().filePath(QStringLiteral("torigraph_open_rb_XXXXXX.sciprj~")));
+        tmpProj.setAutoRemove(false);
         if (tmpProj.open()) {
-            const QString tmpPath = tmpProj.fileName();
-            tmpProj.write(snap);
-            tmpProj.flush();
+            tmpPath = tmpProj.fileName();
+            const bool writeOk = (tmpProj.write(snap) == snap.size()) && tmpProj.flush();
             tmpProj.close();
-            (void)app->loadProject(tmpPath);
-            QFile::remove(tmpPath);
-            for (QFileSystemWatcher *watcher : app->findChildren<QFileSystemWatcher *>()) {
-                if (!watcher)
-                    continue;
-                for (const QString &watched : watcher->files()) {
-                    if (watched == tmpPath || watched.contains(QLatin1String("torigraph_open_rb_")))
-                        watcher->removePath(watched);
-                }
+            if (writeOk) {
+                stagedOk = true;
+            } else {
+                qWarning("ToriGraph RPC: failed to write rollback snapshot to '%s'.",
+                         qPrintable(tmpPath));
+                QFile::remove(tmpPath);
+                tmpPath.clear();
             }
+        } else {
+            qWarning("ToriGraph RPC: failed to open temporary file for rollback snapshot.");
+        }
+    }
+
+    bool restoredOk = false;
+    if (snap.isEmpty()) {
+        resetProjectInPlaceHeadless(app);
+        restoredOk = true;
+    } else if (stagedOk) {
+        if (reacquireProjectTracking && !savedProjName.isEmpty()
+            && savedProjName != QLatin1String("untitled") && QFileInfo::exists(savedProjName)
+            && (savedProjName.endsWith(QLatin1String(".sciprj"), Qt::CaseInsensitive)
+                || savedProjName.endsWith(QLatin1String(".sciprj.gz"), Qt::CaseInsensitive))
+            && QFileInfo(savedProjName).size() <= 32LL * 1024LL * 1024LL) {
+            (void)app->loadProject(savedProjName);
+        }
+        resetProjectInPlaceHeadless(app);
+        restoredOk = app->loadProject(tmpPath);
+        QFile::remove(tmpPath);
+        for (QFileSystemWatcher *watcher : app->findChildren<QFileSystemWatcher *>()) {
+            if (!watcher)
+                continue;
+            for (const QString &watched : watcher->files()) {
+                if (watched == tmpPath || watched.contains(QLatin1String("torigraph_open_rb_")))
+                    watcher->removePath(watched);
+            }
+        }
+        if (!restoredOk) {
+            qWarning("ToriGraph RPC: failed to reload rollback snapshot from '%s'.",
+                     qPrintable(tmpPath));
         }
     }
 
@@ -1569,6 +1620,24 @@ void restoreProjectSnapshotOnError(ApplicationWindow *app, const QByteArray &sna
     }
     app->recentProjects = restoredRecent;
     app->updateRecentProjectsList();
+
+    if (!restoredOk) {
+        qWarning("ToriGraph RPC: rollback snapshot restore failed for '%s'; leaving project "
+                 "untitled and modified to prevent overwriting the file on disk.",
+                 qPrintable(savedProjName));
+        app->projectname = QStringLiteral("untitled");
+        app->setWindowTitle(ApplicationWindow::tr("ToriGraph - untitled"));
+        if (Folder *rf = app->projectFolder()) {
+            const QString targetRootName = ApplicationWindow::tr("UNTITLED");
+            rf->setName(targetRootName);
+            if (rf->folderListItem()) {
+                QSignalBlocker sbFolders(&app->folders);
+                rf->folderListItem()->setText(0, targetRootName);
+            }
+        }
+        app->modifiedProject();
+        return;
+    }
 
     app->projectname = savedProjName.isEmpty() ? QStringLiteral("untitled") : savedProjName;
     if (app->projectname == QLatin1String("untitled")) {
@@ -2760,17 +2829,144 @@ QString batchScalarToString(const QJsonValue &v)
     return QString();
 }
 
-QJsonValue resolveBatchValueTokens(const QJsonValue &val, const QVector<QJsonObject> &results,
-                                   int curStepIdx)
+qint64 estimateJsonStringChars(const QString &s, qint64 remaining)
 {
+    if (remaining < 2)
+        return remaining + 1;
+    qint64 total = 2; // quotes
+    for (const QChar ch : s) {
+        const ushort u = ch.unicode();
+        qint64 step = 1;
+        if (u == '"' || u == '\\' || u == '\b' || u == '\f' || u == '\n' || u == '\r'
+            || u == '\t') {
+            step = 2;
+        } else if (u < 0x20) {
+            step = 6; // \u00XX
+        }
+        if (step > remaining - total)
+            return remaining + 1;
+        total += step;
+    }
+    return total;
+}
+
+qint64 estimateBatchJsonChars(const QJsonValue &v, qint64 remaining)
+{
+    if (remaining < 0)
+        return 1;
+    if (v.isString())
+        return estimateJsonStringChars(v.toString(), remaining);
+    if (v.isArray()) {
+        qint64 total = 2; // "[]"
+        if (total > remaining)
+            return remaining + 1;
+        const QJsonArray arr = v.toArray();
+        bool first = true;
+        for (const QJsonValue &item : arr) {
+            if (!first) {
+                if (1 > remaining - total)
+                    return remaining + 1;
+                total += 1; // ","
+            }
+            first = false;
+            const qint64 c = estimateBatchJsonChars(item, remaining - total);
+            if (c > remaining - total)
+                return remaining + 1;
+            total += c;
+        }
+        return total;
+    }
+    if (v.isObject()) {
+        qint64 total = 2; // "{}"
+        if (total > remaining)
+            return remaining + 1;
+        const QJsonObject obj = v.toObject();
+        bool first = true;
+        for (auto it = obj.begin(); it != obj.end(); ++it) {
+            if (!first) {
+                if (1 > remaining - total)
+                    return remaining + 1;
+                total += 1; // ","
+            }
+            first = false;
+            const qint64 keyCost = estimateJsonStringChars(it.key(), remaining - total);
+            if (keyCost > remaining - total)
+                return remaining + 1;
+            total += keyCost;
+            if (1 > remaining - total)
+                return remaining + 1;
+            total += 1; // ":"
+            const qint64 c = estimateBatchJsonChars(it.value(), remaining - total);
+            if (c > remaining - total)
+                return remaining + 1;
+            total += c;
+        }
+        return total;
+    }
+    if (v.isDouble()) {
+        const double d = v.toDouble();
+        qint64 cost = 24; // worst-case IEEE 754 double JSON representation
+        if (std::isfinite(d) && std::trunc(d) == d && std::fabs(d) <= 1e15) {
+            cost = std::signbit(d) ? 1 : 0;
+            qint64 mag = static_cast<qint64>(std::fabs(d));
+            if (mag == 0) {
+                cost += 1;
+            } else {
+                while (mag > 0) {
+                    ++cost;
+                    mag /= 10;
+                }
+            }
+        }
+        return (cost > remaining) ? remaining + 1 : cost;
+    }
+    if (v.isBool()) {
+        const qint64 cost = v.toBool() ? 4 : 5; // "true" / "false"
+        return (cost > remaining) ? remaining + 1 : cost;
+    }
+    if (v.isNull() || v.isUndefined()) {
+        const qint64 cost = 4; // "null"
+        return (cost > remaining) ? remaining + 1 : cost;
+    }
+    return (1 > remaining) ? remaining + 1 : 1;
+}
+
+QJsonValue resolveBatchValueTokens(const QJsonValue &val, const QVector<QJsonObject> &results,
+                                   int curStepIdx, qint64 &cumulativeChars)
+{
+    static constexpr qint64 kMaxExpandedStringChars = 4LL * 1024LL * 1024LL; // <= 8 MiB UTF-16
+    static constexpr qint64 kMaxBatchTotalChars = 16LL * 1024LL * 1024LL; // <= 32 MiB UTF-16
+    auto chargeChars = [&](qint64 addChars) {
+        if (addChars < 0 || addChars > kMaxBatchTotalChars - cumulativeChars) {
+            throwInvalidParams(QStringLiteral(
+                    "app.batch resolved step parameters exceed maximum total size (32 MiB)."));
+        }
+        cumulativeChars += addChars;
+    };
     if (val.isString()) {
         const QString s = val.toString();
-        if (!s.contains(QLatin1Char('$')))
+        if (!s.contains(QLatin1Char('$'))) {
+            chargeChars(qint64(s.size()));
             return val;
+        }
         static const QRegularExpression rxFull(
                 QStringLiteral("^\\$(?:prev|steps\\[\\d+\\])(?:\\.[A-Za-z0-9_\\-]+|\\[[^\\]]+\\])*$"));
-        if (rxFull.match(s).hasMatch())
-            return resolveSingleBatchToken(s, results, curStepIdx);
+        if (rxFull.match(s).hasMatch()) {
+            const QJsonValue resolved = resolveSingleBatchToken(s, results, curStepIdx);
+            if (resolved.isString()) {
+                const qint64 sz = qint64(resolved.toString().size());
+                if (sz > kMaxExpandedStringChars) {
+                    throwInvalidParams(QStringLiteral(
+                            "app.batch token expansion exceeds maximum string size (8 MiB)."));
+                }
+                chargeChars(sz);
+            } else {
+                const qint64 est =
+                        estimateBatchJsonChars(resolved, kMaxBatchTotalChars - cumulativeChars);
+                chargeChars(est);
+            }
+            return resolved;
+        }
 
         static const QRegularExpression rxInline(
                 QStringLiteral("\\$(?:prev|steps\\[\\d+\\])(?:\\.[A-Za-z0-9_\\-]+|\\[[^\\]]+\\])*"));
@@ -2779,29 +2975,75 @@ QJsonValue resolveBatchValueTokens(const QJsonValue &val, const QVector<QJsonObj
         auto it = rxInline.globalMatch(s);
         while (it.hasNext()) {
             const QRegularExpressionMatch m = it.next();
-            out.append(s.mid(lastEnd, m.capturedStart(0) - lastEnd));
+            const QString prefix = s.mid(lastEnd, m.capturedStart(0) - lastEnd);
+            const qint64 prefixSz = qint64(prefix.size());
+            if (qint64(out.size()) + prefixSz > kMaxExpandedStringChars) {
+                throwInvalidParams(QStringLiteral(
+                        "app.batch token expansion exceeds maximum string size (8 MiB)."));
+            }
+            chargeChars(prefixSz);
+            out.append(prefix);
             const QJsonValue resolved =
                     resolveSingleBatchToken(m.captured(0), results, curStepIdx);
-            out.append(batchScalarToString(resolved));
+            if (resolved.isArray() || resolved.isObject()) {
+                const qint64 strRem = kMaxExpandedStringChars - qint64(out.size());
+                const qint64 totRem = kMaxBatchTotalChars - cumulativeChars;
+                const qint64 est = estimateBatchJsonChars(resolved, std::min(strRem, totRem));
+                if (est > strRem) {
+                    throwInvalidParams(QStringLiteral(
+                            "app.batch token expansion exceeds maximum string size (8 MiB)."));
+                }
+                if (est > totRem) {
+                    throwInvalidParams(QStringLiteral(
+                            "app.batch resolved step parameters exceed maximum total size (32 MiB)."));
+                }
+            } else if (resolved.isString()) {
+                const qint64 sz = qint64(resolved.toString().size());
+                if (qint64(out.size()) + sz > kMaxExpandedStringChars) {
+                    throwInvalidParams(QStringLiteral(
+                            "app.batch token expansion exceeds maximum string size (8 MiB)."));
+                }
+                chargeChars(sz);
+            }
+            const QString piece = batchScalarToString(resolved);
+            const qint64 pieceSz = qint64(piece.size());
+            if (qint64(out.size()) + pieceSz > kMaxExpandedStringChars) {
+                throwInvalidParams(QStringLiteral(
+                        "app.batch token expansion exceeds maximum string size (8 MiB)."));
+            }
+            if (!resolved.isString())
+                chargeChars(pieceSz);
+            out.append(piece);
             lastEnd = m.capturedEnd(0);
         }
-        out.append(s.mid(lastEnd));
+        const QString tail = s.mid(lastEnd);
+        const qint64 tailSz = qint64(tail.size());
+        if (qint64(out.size()) + tailSz > kMaxExpandedStringChars) {
+            throwInvalidParams(QStringLiteral(
+                    "app.batch token expansion exceeds maximum string size (8 MiB)."));
+        }
+        chargeChars(tailSz);
+        out.append(tail);
         return QJsonValue(out);
     }
     if (val.isArray()) {
         const QJsonArray inArr = val.toArray();
         QJsonArray outArr;
         for (const QJsonValue &item : inArr)
-            outArr.append(resolveBatchValueTokens(item, results, curStepIdx));
+            outArr.append(resolveBatchValueTokens(item, results, curStepIdx, cumulativeChars));
         return outArr;
     }
     if (val.isObject()) {
         const QJsonObject inObj = val.toObject();
         QJsonObject outObj;
-        for (auto it = inObj.begin(); it != inObj.end(); ++it)
-            outObj.insert(it.key(), resolveBatchValueTokens(it.value(), results, curStepIdx));
+        for (auto it = inObj.begin(); it != inObj.end(); ++it) {
+            chargeChars(qint64(it.key().size()));
+            outObj.insert(it.key(),
+                          resolveBatchValueTokens(it.value(), results, curStepIdx, cumulativeChars));
+        }
         return outObj;
     }
+    chargeChars(1);
     return val;
 }
 
@@ -3358,6 +3600,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         QVector<QJsonObject> stepResultsVec;
         stepResultsVec.reserve(totalSteps);
         QJsonArray resultsJsonArr;
+        static constexpr qint64 kMaxBatchTotalBytes = 32LL * 1024LL * 1024LL;
+        qint64 totalBatchResultBytes = 0;
         int completedCount = 0;
         int failedIndex = -1;
         QJsonObject firstErrorObj;
@@ -3368,8 +3612,16 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             const QJsonObject rawStepParams =
                     stepObj.value(QStringLiteral("params")).toObject();
             try {
+                qint64 stepResolvedChars = 0;
                 const QJsonObject resolvedParams =
-                        resolveBatchValueTokens(rawStepParams, stepResultsVec, i).toObject();
+                        resolveBatchValueTokens(rawStepParams, stepResultsVec, i, stepResolvedChars)
+                                .toObject();
+                const qint64 resolvedBytes =
+                        qint64(QJsonDocument(resolvedParams).toJson(QJsonDocument::Compact).size());
+                if (resolvedBytes > kMaxBatchTotalBytes) {
+                    throwInvalidParams(QStringLiteral(
+                            "app.batch resolved step parameters exceed 32 MiB limit."));
+                }
                 validateParamsAgainstCatalogSchema(stepMethod, resolvedParams);
                 QJsonObject stepRes;
                 if (!dispatchCoreAndGraphMethod(server, d_app, focusHudFallback,
@@ -3384,6 +3636,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                             -32601, QStringLiteral("Method not found: %1").arg(stepMethod),
                             errData);
                 }
+                const qint64 stepResBytes =
+                        qint64(QJsonDocument(stepRes).toJson(QJsonDocument::Compact).size());
+                if (totalBatchResultBytes + stepResBytes > kMaxBatchTotalBytes) {
+                    throwRpcRuntime(QStringLiteral(
+                            "app.batch cumulative step results exceed 32 MiB limit."));
+                }
+                totalBatchResultBytes += stepResBytes;
                 if (stepMethod == QStringLiteral("app.batch")
                     && !stepRes.value(QStringLiteral("ok")).toBool(true)) {
                     const QJsonObject innerErr = stepRes.value(QStringLiteral("error")).toObject();
@@ -3892,10 +4151,24 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             throwInvalidParams(QStringLiteral("CSV/ASCII file does not exist: %1").arg(path));
 
         const QString absPath = QFileInfo(path).absoluteFilePath();
+        static constexpr qint64 kMaxCsvImportBytes = 256LL * 1024LL * 1024LL;
+        const qint64 fileSizeBytes = QFileInfo(absPath).size();
+        if (fileSizeBytes > kMaxCsvImportBytes) {
+            throwInvalidParams(
+                    QStringLiteral("CSV/ASCII file '%1' (%2 bytes) exceeds the 256 MiB limit.")
+                            .arg(absPath)
+                            .arg(fileSizeBytes));
+        }
         QFile inFile(absPath);
         if (!inFile.open(QIODevice::ReadOnly)) {
             throwRpcRuntime(QStringLiteral("Failed to open CSV/ASCII file '%1': %2")
                                     .arg(absPath, inFile.errorString()));
+        }
+        if (inFile.size() > kMaxCsvImportBytes) {
+            throwInvalidParams(
+                    QStringLiteral("CSV/ASCII file '%1' (%2 bytes) exceeds the 256 MiB limit.")
+                            .arg(absPath)
+                            .arg(inFile.size()));
         }
         const QByteArray rawBytes = inFile.readAll();
         inFile.close();
@@ -3992,6 +4265,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                         QStringLiteral("Failed to parse Rigaku .ras data in '%1'.").arg(absPath));
             const int nRows = std::max(1, rasFt->rowCount());
             const int nCols = rasFt->columnCount();
+            if (nCols > 4096 || nRows > 5000000
+                || qint64(nCols) * qint64(nRows) > 25000000LL) {
+                throwInvalidParams(
+                        QStringLiteral("Imported Rigaku .ras table dimensions (%1x%2) exceed limits (max 4,096 cols, 5,000,000 rows, 25,000,000 cells).")
+                                .arg(nRows)
+                                .arg(nCols));
+            }
             Table *t = createUniqueTableHeadless(d_app, nRows, nCols, reqImportName);
             if (reqImportName.trimmed().isEmpty() || reqImportName.trimmed() == t->name())
                 t->setWindowLabel(absPath);
@@ -5115,7 +5395,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             && !d_app->isVisible())
             d_app->show();
 
-        ModernRibbonBar *rib = d_app->modernRibbonBar();
+        QPointer<ApplicationWindow> appGuard(d_app);
+        QPointer<ModernRibbonBar> rib(appGuard->modernRibbonBar());
         if (rib && params.contains(QStringLiteral("focus_hud"))
             && !params.value(QStringLiteral("focus_hud")).isNull()) {
             const bool fh = optionalJsonBool(params, QStringLiteral("focus_hud"), false);
@@ -5152,9 +5433,9 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const bool wantExpandInspector =
                 hasExpandInspector && optionalJsonBool(params, QStringLiteral("expand_inspector"), false);
 
-        GraphInspectorDock *insp = d_app->findChild<GraphInspectorDock *>();
+        QPointer<GraphInspectorDock> insp(appGuard->findChild<GraphInspectorDock *>());
         struct ScopedHeadlessInspectorGuard {
-            ApplicationWindow *app = nullptr;
+            QPointer<ApplicationWindow> app;
             bool wasHeadless = false;
             ScopedHeadlessInspectorGuard(ApplicationWindow *a, bool reveal)
                 : app(a), wasHeadless(a ? a->isHeadlessMode() : false)
@@ -5167,7 +5448,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 if (app && wasHeadless)
                     app->setHeadlessMode(true);
             }
-        } headlessInspectorGuard(d_app, wantExplorer || wantExpandInspector);
+        } headlessInspectorGuard(appGuard.data(), wantExplorer || wantExpandInspector);
 
         bool dockedLeftOrRight = false;
         if (params.contains(QStringLiteral("dock_explorer"))
@@ -5180,38 +5461,40 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                         QStringLiteral("Invalid dock_explorer '%1' (expected 'left'|'right'|'bottom').")
                                 .arg(area));
             }
-            d_app->explorerWindow.setFloating(false);
+            appGuard->explorerWindow.setFloating(false);
             if (area == QStringLiteral("right")) {
-                d_app->addDockWidget(Qt::RightDockWidgetArea, &d_app->explorerWindow);
+                appGuard->addDockWidget(Qt::RightDockWidgetArea, &appGuard->explorerWindow);
                 dockedLeftOrRight = true;
             } else if (area == QStringLiteral("bottom")) {
-                d_app->addDockWidget(Qt::BottomDockWidgetArea, &d_app->explorerWindow);
+                appGuard->addDockWidget(Qt::BottomDockWidgetArea, &appGuard->explorerWindow);
             } else {
-                d_app->addDockWidget(Qt::LeftDockWidgetArea, &d_app->explorerWindow);
+                appGuard->addDockWidget(Qt::LeftDockWidgetArea, &appGuard->explorerWindow);
                 dockedLeftOrRight = true;
             }
             if (!hasShowExplorer || wantExplorer) {
-                d_app->explorerWindow.show();
+                appGuard->explorerWindow.show();
             }
         }
         if (hasShowExplorer) {
-            d_app->explorerWindow.setVisible(wantExplorer);
+            appGuard->explorerWindow.setVisible(wantExplorer);
         }
 
         if (params.contains(QStringLiteral("focus_table_drawer"))
             && !params.value(QStringLiteral("focus_table_drawer")).isNull()) {
             const bool ftd = optionalJsonBool(params, QStringLiteral("focus_table_drawer"), false);
-            if (auto *hud = d_app->findChild<FocusCanvasHudOverlay *>())
+            if (auto *hud = appGuard->findChild<FocusCanvasHudOverlay *>())
                 hud->setTableDrawerVisible(ftd);
         }
 
         if (insp && hasExpandInspector) {
             if (wantExpandInspector) {
                 if (insp->isHidden() || insp->isCollapsedRail())
-                    d_app->toggleGraphInspectorDock();
-                insp->setUserPinned(true);
-                insp->show();
-                insp->setCollapsedRail(false);
+                    appGuard->toggleGraphInspectorDock();
+                if (insp) {
+                    insp->setUserPinned(true);
+                    insp->show();
+                    insp->setCollapsedRail(false);
+                }
             } else {
                 insp->setUserPinned(false);
                 insp->setCollapsedRail(true);
@@ -5224,17 +5507,19 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     static_cast<GraphInspectorDock::InspectorPageIndex>(itab));
         }
 
-        if (d_app->explorerWindow.isVisibleTo(d_app) && !d_app->explorerWindow.isFloating()) {
+        if (appGuard->explorerWindow.isVisibleTo(appGuard.data())
+            && !appGuard->explorerWindow.isFloating()) {
             if (params.contains(QStringLiteral("explorer_width"))
                 && !params.value(QStringLiteral("explorer_width")).isNull()) {
                 const int explicitW = parseBoundedInt(
                         params, QStringLiteral("explorer_width"), 240, 60, 4096);
-                d_app->resizeDocks({ &d_app->explorerWindow },
-                                   { std::clamp(explicitW, 140, std::max(180, d_app->width() - 200)) },
-                                   Qt::Horizontal);
+                appGuard->resizeDocks(
+                        { &appGuard->explorerWindow },
+                        { std::clamp(explicitW, 140, std::max(180, appGuard->width() - 200)) },
+                        Qt::Horizontal);
             } else if (dockedLeftOrRight) {
-                const int expW = qBound(220, int(d_app->width() * 0.22), 265);
-                d_app->resizeDocks({ &d_app->explorerWindow }, { expW }, Qt::Horizontal);
+                const int expW = qBound(220, int(appGuard->width() * 0.22), 265);
+                appGuard->resizeDocks({ &appGuard->explorerWindow }, { expW }, Qt::Horizontal);
             }
         }
 
@@ -5247,30 +5532,42 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         if (rib)
             rib->setCurrentTabIndex(targetTab);
 
-        auto pumpLayoutEvents = [d_app]() {
-            d_app->ensurePolished();
-            if (d_app->layout())
-                d_app->layout()->activate();
+        auto pumpLayoutEvents = [appGuard]() {
+            if (!appGuard)
+                return;
+            appGuard->ensurePolished();
+            if (appGuard->layout())
+                appGuard->layout()->activate();
             for (int pass = 0; pass < 4; ++pass) {
                 QCoreApplication::sendPostedEvents();
                 QApplication::processEvents();
+                if (!appGuard)
+                    return;
             }
         };
         pumpLayoutEvents();
+        if (!appGuard) {
+            throwRpcRuntime(
+                    QStringLiteral("Application window was closed during diagnostic capture."));
+        }
 
         int clippedCaptions = 0;
         QJsonArray clippedDetails;
-        if (rib && rib->isVisibleTo(d_app)) {
+        if (rib && rib->isVisibleTo(appGuard.data())) {
             const bool checkAllTabs =
                     optionalJsonBool(params, QStringLiteral("check_all_tabs"), true);
             const int tabStart = checkAllTabs ? 0 : targetTab;
             const int tabEnd = checkAllTabs ? (rib->tabCount() - 1) : targetTab;
             for (int ti = tabStart; ti <= tabEnd; ++ti) {
+                if (!appGuard || !rib)
+                    break;
                 rib->setCurrentTabIndex(ti);
                 pumpLayoutEvents();
+                if (!appGuard || !rib)
+                    break;
                 const QList<QLabel *> labels = rib->findChildren<QLabel *>();
                 for (QLabel *lbl : labels) {
-                    if (!lbl || !lbl->isVisibleTo(d_app)
+                    if (!lbl || !lbl->isVisibleTo(appGuard.data())
                         || lbl->property("class").toString()
                                 != QStringLiteral("RibbonGroupCaption"))
                         continue;
@@ -5311,29 +5608,39 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     }
                 }
             }
-            if (rib->currentTabIndex() != targetTab) {
+            if (appGuard && rib && rib->currentTabIndex() != targetTab) {
                 rib->setCurrentTabIndex(targetTab);
                 pumpLayoutEvents();
             }
         }
+        if (!appGuard) {
+            throwRpcRuntime(
+                    QStringLiteral("Application window was closed during diagnostic capture."));
+        }
         if (insp && hasExpandInspector && wantExpandInspector
             && (insp->isHidden() || insp->isCollapsedRail())) {
-            d_app->toggleGraphInspectorDock();
-            insp->setUserPinned(true);
-            insp->show();
-            insp->setCollapsedRail(false);
+            appGuard->toggleGraphInspectorDock();
+            if (insp) {
+                insp->setUserPinned(true);
+                insp->show();
+                insp->setCollapsedRail(false);
+            }
             pumpLayoutEvents();
+            if (!appGuard) {
+                throwRpcRuntime(QStringLiteral(
+                        "Application window was closed during diagnostic capture."));
+            }
         }
 
-        auto findInspectorPropScroll = [insp, d_app]() -> QScrollArea * {
-            if (!insp)
+        auto findInspectorPropScroll = [insp, appGuard]() -> QScrollArea * {
+            if (!insp || !appGuard)
                 return nullptr;
             for (QScrollArea *sa : insp->findChildren<QScrollArea *>()) {
-                if (sa && sa->isVisibleTo(d_app) && sa->widget() == insp->propertyStack())
+                if (sa && sa->isVisibleTo(appGuard.data()) && sa->widget() == insp->propertyStack())
                     return sa;
             }
             for (QScrollArea *sa : insp->findChildren<QScrollArea *>()) {
-                if (sa && sa->isVisibleTo(d_app))
+                if (sa && sa->isVisibleTo(appGuard.data()))
                     return sa;
             }
             return nullptr;
@@ -5349,12 +5656,20 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                         vsb->setValue(clampRoundParamToInt(sv.toDouble(), vsb->minimum(),
                                                            vsb->maximum(), vsb->value()));
                     pumpLayoutEvents();
+                    if (!appGuard) {
+                        throwRpcRuntime(QStringLiteral(
+                                "Application window was closed during diagnostic capture."));
+                    }
                 }
             }
         }
 
         // Force full layout & render pass first so headless geometries are finalized before telemetry.
         pumpLayoutEvents();
+        if (!appGuard) {
+            throwRpcRuntime(
+                    QStringLiteral("Application window was closed during diagnostic capture."));
+        }
         if (reqW >= 64 || reqH >= 64 || hasShowExplorer || hasExpandInspector
             || params.contains(QStringLiteral("dock_explorer"))
             || params.contains(QStringLiteral("workspace_mode"))) {
@@ -5363,10 +5678,18 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             QTimer::singleShot(45, &settleLoop, &QEventLoop::quit);
             settleLoop.exec(QEventLoop::ExcludeUserInputEvents);
             pumpLayoutEvents();
+            if (!appGuard) {
+                throwRpcRuntime(QStringLiteral(
+                        "Application window was closed during diagnostic capture."));
+            }
         }
         bool savedOk = true;
-        QPixmap pm = d_app->grab();
+        QPixmap pm = appGuard->grab();
         pumpLayoutEvents();
+        if (!appGuard) {
+            throwRpcRuntime(
+                    QStringLiteral("Application window was closed during diagnostic capture."));
+        }
         if (!path.isEmpty()) {
             QFileInfo fi(path);
             if (fi.dir().exists() || QDir().mkpath(fi.dir().absolutePath()))
@@ -5376,29 +5699,30 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         }
 
         int ribbonBottomY = 0;
-        if (rib && rib->isVisibleTo(d_app)) {
+        if (rib && rib->isVisibleTo(appGuard.data())) {
             if (auto *tb = qobject_cast<QToolBar *>(rib->parentWidget())) {
-                if (tb->isVisibleTo(d_app))
-                    ribbonBottomY = tb->mapTo(d_app, QPoint(0, tb->height())).y();
+                if (tb->isVisibleTo(appGuard.data()))
+                    ribbonBottomY = tb->mapTo(appGuard.data(), QPoint(0, tb->height())).y();
                 else
-                    ribbonBottomY = rib->mapTo(d_app, QPoint(0, rib->height())).y();
+                    ribbonBottomY = rib->mapTo(appGuard.data(), QPoint(0, rib->height())).y();
             } else {
-                ribbonBottomY = rib->mapTo(d_app, QPoint(0, rib->height())).y();
+                ribbonBottomY = rib->mapTo(appGuard.data(), QPoint(0, rib->height())).y();
             }
         }
-        const bool expVisible = d_app->explorerWindow.isVisibleTo(d_app);
-        const QPoint explorerPos =
-                expVisible ? d_app->explorerWindow.mapTo(d_app, QPoint(0, 0)) : QPoint(0, 99999);
+        const bool expVisible = appGuard->explorerWindow.isVisibleTo(appGuard.data());
+        const QPoint explorerPos = expVisible
+                ? appGuard->explorerWindow.mapTo(appGuard.data(), QPoint(0, 0))
+                : QPoint(0, 99999);
         const int explorerTopY = expVisible ? explorerPos.y() : 99999;
 
-        const bool inspVisible = (insp && insp->isVisibleTo(d_app));
+        const bool inspVisible = (insp && insp->isVisibleTo(appGuard.data()));
         const QPoint inspectorPos =
-                inspVisible ? insp->mapTo(d_app, QPoint(0, 0)) : QPoint(0, 99999);
+                inspVisible ? insp->mapTo(appGuard.data(), QPoint(0, 0)) : QPoint(0, 99999);
         const int inspectorTopY = inspVisible ? inspectorPos.y() : 99999;
 
         int explorerSearchW = 0;
-        for (QLineEdit *le : d_app->explorerWindow.findChildren<QLineEdit *>()) {
-            if (le && le->isVisibleTo(d_app))
+        for (QLineEdit *le : appGuard->explorerWindow.findChildren<QLineEdit *>()) {
+            if (le && le->isVisibleTo(appGuard.data()))
                 explorerSearchW = std::max(explorerSearchW, le->width());
         }
 
@@ -6423,6 +6747,17 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                                                   optionalJsonString(params, QStringLiteral("name")));
                 }
             }
+            // Check combined table size before growing an existing worksheet so
+            // max(existingRows, nRows) * max(existingCols, nCols) stays within 25M cells.
+            const int combinedRows = std::max(t->numRows(), nRows);
+            const int combinedCols = std::max(t->numCols(), nCols);
+            if (combinedRows > 5000000 || combinedCols > 4096
+                || qint64(combinedRows) * qint64(combinedCols) > 25000000LL) {
+                throwInvalidParams(
+                        QStringLiteral("Combined Rigaku .ras table dimensions (%1x%2) exceed worksheet cell limit (25,000,000).")
+                                .arg(combinedRows)
+                                .arg(combinedCols));
+            }
             // growing, relabelling and filling the columns are one Undo step
             ScopedRpcUndoMacro rasPasteMacro(t->d_future_table,
                                              QObject::tr("%1: paste").arg(t->name()));
@@ -7016,12 +7351,11 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                  && !params.value(QStringLiteral("col")).isNull())
             leadSpec = params.value(QStringLiteral("col"));
         const int leadIdx = resolveColumnIndex(t, leadSpec, true);
-        const bool ascending = params.contains(QStringLiteral("ascending"))
-                ? params.value(QStringLiteral("ascending")).toBool(true)
-                : true;
-        const bool onlyCol = params.contains(QStringLiteral("only_column"))
-                ? params.value(QStringLiteral("only_column")).toBool(false)
-                : params.value(QStringLiteral("separately")).toBool(false);
+        const bool ascending = optionalJsonBool(params, QStringLiteral("ascending"), true);
+        const bool onlyCol = (params.contains(QStringLiteral("only_column"))
+                              && !params.value(QStringLiteral("only_column")).isNull())
+                ? optionalJsonBool(params, QStringLiteral("only_column"), false)
+                : optionalJsonBool(params, QStringLiteral("separately"), false);
         QList<Column *> colsToSort;
         if (onlyCol) {
             colsToSort << t->column(leadIdx);
@@ -7040,9 +7374,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
 
     if (method == QStringLiteral("table.column_stats")) {
         Table *t = resolveTable(d_app, params);
-        const bool ignoreMasks = params.contains(QStringLiteral("ignore_masked"))
-                ? params.value(QStringLiteral("ignore_masked")).toBool(true)
-                : true;
+        const bool ignoreMasks = optionalJsonBool(params, QStringLiteral("ignore_masked"), true);
         if (params.contains(QStringLiteral("col")) && !params.value(QStringLiteral("col")).isNull()) {
             const int c = resolveColumnIndex(t, params.value(QStringLiteral("col")), true);
             Column *col = t->column(c);
@@ -7138,12 +7470,11 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     ? QStringLiteral("\t")
                     : QStringLiteral(",");
         }
-        const bool withLabels = params.contains(QStringLiteral("header"))
-                ? params.value(QStringLiteral("header")).toBool(true)
-                : (params.contains(QStringLiteral("with_labels"))
-                           ? params.value(QStringLiteral("with_labels")).toBool(true)
-                           : true);
-        const bool withComments = params.value(QStringLiteral("with_comments")).toBool(false);
+        const bool withLabels = (params.contains(QStringLiteral("header"))
+                                 && !params.value(QStringLiteral("header")).isNull())
+                ? optionalJsonBool(params, QStringLiteral("header"), true)
+                : optionalJsonBool(params, QStringLiteral("with_labels"), true);
+        const bool withComments = optionalJsonBool(params, QStringLiteral("with_comments"), false);
 
         // Same quoting rule as Table::exportASCII (also quotes "Al,Zn" with separator ", ").
         auto quoteField = [&sep](const QString &field) -> QString {
@@ -7462,12 +7793,11 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
 
     if (method == QStringLiteral("matrix.fft2d")) {
         Matrix *m = resolveMatrix(d_app, params);
-        const bool inv = params.value(QStringLiteral("inverse")).toBool(false);
-        const bool shift = params.contains(QStringLiteral("shift_center"))
-                ? params.value(QStringLiteral("shift_center")).toBool(true)
-                : (params.contains(QStringLiteral("shift"))
-                           ? params.value(QStringLiteral("shift")).toBool(true)
-                           : true);
+        const bool inv = optionalJsonBool(params, QStringLiteral("inverse"), false);
+        const bool shift = (params.contains(QStringLiteral("shift_center"))
+                            && !params.value(QStringLiteral("shift_center")).isNull())
+                ? optionalJsonBool(params, QStringLiteral("shift_center"), true)
+                : optionalJsonBool(params, QStringLiteral("shift"), true);
         Matrix *outM = AdvancedSignalProc::fft2D(d_app, m, inv, shift);
         if (!outM)
             throwRpcRuntime(QStringLiteral("2D FFT failed on matrix '%1'.").arg(m->name()));

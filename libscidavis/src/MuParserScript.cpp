@@ -370,6 +370,26 @@ double MuParserScript::tableColumn_Function(double columnIndex)
  * so this is not implemented for the discouraged version. However, see tableCellFunction() for how
  * to get a specific cell with the column specified by name.
  */
+static QString unescapeLegacyTableArg(const QString &s)
+{
+    QString out;
+    out.reserve(s.size());
+    for (int i = 0; i < s.size(); ++i) {
+        const QChar ch = s.at(i);
+        if (ch == QLatin1Char('\\') && i + 1 < s.size()) {
+            const QChar next = s.at(i + 1);
+            if (next == QLatin1Char('\\') || next == QLatin1Char('/')
+                || next == QLatin1Char('"')) {
+                out.append(next);
+                ++i;
+                continue;
+            }
+        }
+        out.append(ch);
+    }
+    return out;
+}
+
 double MuParserScript::tableColumn__Function(const mu::string_type::value_type *tableName,
                                              double columnIndex)
 {
@@ -378,9 +398,17 @@ double MuParserScript::tableColumn__Function(const mu::string_type::value_type *
         // improving the error message would break translations
         // TODO: change tablecol() to column() for next minor release
         throw MuException(tr("tablecol() works only on tables!"));
-    Table *targetTable = (thisTable->folder() && thisTable->folder()->rootFolder())
-            ? thisTable->folder()->rootFolder()->table(QStringFromString(tableName), true)
-            : nullptr;
+    Table *targetTable = nullptr;
+    if (thisTable->folder() && thisTable->folder()->rootFolder()) {
+        Folder *root = thisTable->folder()->rootFolder();
+        const QString rawTbl = QStringFromString(tableName);
+        targetTable = root->table(rawTbl, true);
+        if (!targetTable) {
+            const QString decoded = unescapeLegacyTableArg(rawTbl);
+            if (decoded != rawTbl)
+                targetTable = root->table(decoded, true);
+        }
+    }
     if (!targetTable)
         throw MuException(tr("Couldn't find a table named %1.").arg(tableName));
     int colIdx = -1;
@@ -600,9 +628,17 @@ double MuParserScript::tableColAggCrossFunction(const mu::string_type::value_typ
     Table *thisTable = qobject_cast<Table *>(s_currentInstance->Context);
     if (!thisTable)
         throw MuException(tr("tablecol() works only on tables!"));
-    Table *targetTable = (thisTable->folder() && thisTable->folder()->rootFolder())
-            ? thisTable->folder()->rootFolder()->table(QStringFromString(tableName), true)
-            : nullptr;
+    Table *targetTable = nullptr;
+    if (thisTable->folder() && thisTable->folder()->rootFolder()) {
+        Folder *root = thisTable->folder()->rootFolder();
+        const QString rawTbl = QStringFromString(tableName);
+        targetTable = root->table(rawTbl, true);
+        if (!targetTable) {
+            const QString decoded = unescapeLegacyTableArg(rawTbl);
+            if (decoded != rawTbl)
+                targetTable = root->table(decoded, true);
+        }
+    }
     if (!targetTable)
         throw MuException(tr("Couldn't find a table named %1.").arg(tableName));
     int colIdx = -1;
@@ -738,6 +774,26 @@ Column *MuParserScript::resolveColumnPath(const QString &path)
  */
 namespace {
 
+constexpr int kMaxFormulaRewriteDepth = 64;
+thread_local int g_formulaRewriteDepth = 0;
+
+struct FormulaRewriteDepthGuard
+{
+    bool ok = false;
+    FormulaRewriteDepthGuard()
+    {
+        if (g_formulaRewriteDepth < kMaxFormulaRewriteDepth) {
+            ++g_formulaRewriteDepth;
+            ok = true;
+        }
+    }
+    ~FormulaRewriteDepthGuard()
+    {
+        if (ok)
+            --g_formulaRewriteDepth;
+    }
+};
+
 int skipQuotedString(const QString &s, int quotePos)
 {
     int i = quotePos + 1;
@@ -845,6 +901,10 @@ QString stripCommentsAndSimplify(const QString &raw)
 
 bool rewriteIfCalls(QString &expr)
 {
+    FormulaRewriteDepthGuard depthGuard;
+    if (!depthGuard.ok)
+        throw mu::Parser::exception_type(toString<mu::string_type>(
+                MuParserScript::tr("Formula nesting depth limit exceeded.")));
     const int n = expr.size();
     Q_UNUSED(n);
     int i = 0;
@@ -890,6 +950,10 @@ bool rewriteIfCalls(QString &expr)
 
 bool rewriteOriginSubscriptsAndWcol(QString &expr, Table *table)
 {
+    FormulaRewriteDepthGuard depthGuard;
+    if (!depthGuard.ok)
+        throw mu::Parser::exception_type(toString<mu::string_type>(
+                MuParserScript::tr("Formula nesting depth limit exceeded.")));
     int i = 0;
     while (i < expr.size()) {
         const QChar c = expr.at(i);
@@ -972,8 +1036,88 @@ bool rewriteOriginSubscriptsAndWcol(QString &expr, Table *table)
     return true;
 }
 
+QString escapeColumnPathSegment(const QString &raw)
+{
+    QString esc = raw;
+    esc.replace(QLatin1Char('\\'), QLatin1String("\\\\"));
+    esc.replace(QLatin1Char('/'), QLatin1String("\\/"));
+    esc.replace(QLatin1Char('"'), QLatin1String("\\\""));
+    return esc;
+}
+
+QString unescapeQuotedInner(const QString &inner)
+{
+    QString out;
+    out.reserve(inner.size());
+    for (int k = 0; k < inner.size(); ++k) {
+        if (inner.at(k) == QLatin1Char('\\') && k + 1 < inner.size()) {
+            const QChar next = inner.at(k + 1);
+            if (next == QLatin1Char('"') || next == QLatin1Char('\\')
+                || next == QLatin1Char('/')) {
+                out.append(next);
+                ++k;
+                continue;
+            }
+        }
+        out.append(inner.at(k));
+    }
+    return out;
+}
+
+QString escapeQuotedInner(const QString &inner, bool escapeSlash)
+{
+    QString out;
+    out.reserve(inner.size() + 4);
+    for (int k = 0; k < inner.size(); ++k) {
+        const QChar ch = inner.at(k);
+        if (ch == QLatin1Char('\\')) {
+            if (k + 1 < inner.size()) {
+                const QChar next = inner.at(k + 1);
+                if (next == QLatin1Char('"') || next == QLatin1Char('\\')
+                    || next == QLatin1Char('/')) {
+                    out.append(QLatin1Char('\\'));
+                    out.append(next);
+                    ++k;
+                    continue;
+                }
+            }
+            out.append(QLatin1String("\\\\"));
+            continue;
+        }
+        if (ch == QLatin1Char('/') && escapeSlash) {
+            out.append(QLatin1String("\\/"));
+            continue;
+        }
+        if (ch == QLatin1Char('"')) {
+            out.append(QLatin1String("\\\""));
+            continue;
+        }
+        out.append(ch);
+    }
+    return out;
+}
+
+QString normalizeQuotedColumnArg(const QString &rawArg, Table *table)
+{
+    if (rawArg.size() < 2 || !rawArg.startsWith(QLatin1Char('"'))
+        || !rawArg.endsWith(QLatin1Char('"'))) {
+        return rawArg;
+    }
+    const QString inner = rawArg.mid(1, rawArg.size() - 2);
+    const QString unquoted = unescapeQuotedInner(inner);
+    const bool isCurrentCol = !unquoted.contains(QLatin1Char('/'))
+            || (table && table->d_future_table && table->d_future_table->column(unquoted, false));
+    if (!isCurrentCol)
+        return rawArg;
+    return QLatin1Char('"') + escapeQuotedInner(inner, true) + QLatin1Char('"');
+}
+
 bool rewriteOneArgAggregates(QString &expr, Table *table)
 {
+    FormulaRewriteDepthGuard depthGuard;
+    if (!depthGuard.ok)
+        throw mu::Parser::exception_type(toString<mu::string_type>(
+                MuParserScript::tr("Formula nesting depth limit exceeded.")));
     static const QHash<QString, QString> kAggMap = {
         { QStringLiteral("max"), QStringLiteral("_tg_col_max") },
         { QStringLiteral("min"), QStringLiteral("_tg_col_min") },
@@ -986,9 +1130,17 @@ bool rewriteOneArgAggregates(QString &expr, Table *table)
         { QStringLiteral("diff"), QStringLiteral("_tg_col_diff") }
     };
 
-    static const QRegularExpression kColPathCall(QStringLiteral("^column\\((.*)\\)$"));
-    static const QRegularExpression kColIdxCall(QStringLiteral("^column_\\((.*)\\)$"));
-    static const QRegularExpression kColCrossCall(QStringLiteral("^column__\\((.*)\\)$"));
+    auto unwrapCall = [](const QString &s, const QLatin1String &fn, QString &outInner) -> bool {
+        if (!s.startsWith(fn))
+            return false;
+        const int openPos = fn.size();
+        if (openPos >= s.size() || s.at(openPos) != QLatin1Char('('))
+            return false;
+        if (findMatchingBracket(s, openPos, QLatin1Char('('), QLatin1Char(')')) != s.size() - 1)
+            return false;
+        outInner = s.mid(openPos + 1, s.size() - openPos - 2);
+        return true;
+    };
 
     int i = 0;
     while (i < expr.size()) {
@@ -1029,19 +1181,17 @@ bool rewriteOneArgAggregates(QString &expr, Table *table)
             const QString singleArg = args.at(0);
             const QString prefix = aggIt.value();
             QString rep;
-            QRegularExpressionMatch m;
-            if ((m = kColPathCall.match(singleArg)).hasMatch()) {
-                rep = QStringLiteral("%1(%2)").arg(prefix, m.captured(1));
-            } else if ((m = kColIdxCall.match(singleArg)).hasMatch()) {
-                rep = QStringLiteral("%1_(%2)").arg(prefix, m.captured(1));
-            } else if ((m = kColCrossCall.match(singleArg)).hasMatch()) {
-                rep = QStringLiteral("%1__(%2)").arg(prefix, m.captured(1));
+            QString callInner;
+            if (unwrapCall(singleArg, QLatin1String("column"), callInner)) {
+                rep = QStringLiteral("%1(%2)").arg(prefix, callInner);
+            } else if (unwrapCall(singleArg, QLatin1String("column_"), callInner)) {
+                rep = QStringLiteral("%1_(%2)").arg(prefix, callInner);
+            } else if (unwrapCall(singleArg, QLatin1String("column__"), callInner)) {
+                rep = QStringLiteral("%1__(%2)").arg(prefix, callInner);
             } else if (table && table->d_future_table
                        && table->d_future_table->column(singleArg, false)) {
-                QString esc = singleArg;
-                esc.replace(QLatin1String("\\"), QLatin1String("\\\\"));
-                esc.replace(QLatin1String("\""), QLatin1String("\\\""));
-                rep = QStringLiteral("%1(\"%2\")").arg(prefix, esc);
+                rep = QStringLiteral("%1(\"%2\")")
+                              .arg(prefix, escapeColumnPathSegment(singleArg));
             }
             if (!rep.isEmpty()) {
                 expr.replace(start, close - start + 1, rep);
@@ -1112,10 +1262,8 @@ void rewriteBareColumnShorthand(QString &expr, Table *table, QSet<QString> &assi
             }
             Column *col = table->d_future_table->column(ident, false);
             if (col) {
-                QString esc = col->name();
-                esc.replace(QLatin1String("\\"), QLatin1String("\\\\"));
-                esc.replace(QLatin1String("\""), QLatin1String("\\\""));
-                const QString rep = QStringLiteral("column(\"%1\")").arg(esc);
+                const QString rep = QStringLiteral("column(\"%1\")")
+                                            .arg(escapeColumnPathSegment(col->name()));
                 expr.replace(start, ident.size(), rep);
                 i = start + rep.size();
             }
@@ -1228,6 +1376,12 @@ QString formatMuParserError(const mu::ParserError &e)
 
 bool MuParserScript::translateLegacyFunctions(QString &input)
 {
+    FormulaRewriteDepthGuard depthGuard;
+    if (!depthGuard.ok) {
+        emit_error(tr("Formula nesting depth limit exceeded."), 0);
+        compiled = Script::compileErr;
+        return false;
+    }
     QRegExp legacyFunction("(\\W|^)(col|tablecol|cell|Cell)\\s*\\(");
 
     int searchFrom = 0;
@@ -1236,9 +1390,11 @@ bool MuParserScript::translateLegacyFunctions(QString &input)
         if (functionStart == -1)
             break;
         const bool hasPrefix = !legacyFunction.cap(1).isEmpty();
-        // Skip matches inside string literals
+        const int identStart = legacyFunction.pos(2);
+        const int scanLimit = (identStart >= 0) ? identStart : functionStart;
+        // Skip matches inside string literals (scan to group 2 so a leading '"' counts as open).
         bool inStr = false;
-        for (int s = 0; s < functionStart; ++s) {
+        for (int s = 0; s < scanLimit; ++s) {
             if (input.at(s) == QLatin1Char('\\') && inStr) {
                 ++s;
                 continue;
@@ -1313,22 +1469,16 @@ bool MuParserScript::translateLegacyFunctions(QString &input)
         if (fnName == "col") {
             QString columnArgument;
             bool numericColumn = false;
-            if (arguments.at(0).startsWith("\"")) {
-                QString unquoted = arguments.at(0).mid(1, arguments.at(0).size() - 2);
-                unquoted.replace("\\\"", "\"");
-                unquoted.replace("\\\\", "\\");
-                columnArgument = arguments.at(0);
-                if (!unquoted.contains(QLatin1Char('/'))
-                    || (table && table->d_future_table->column(unquoted, false))) {
-                    columnArgument.replace("\\", "\\\\");
-                    columnArgument.replace("/", "\\/");
-                }
-            } else if (table && table->d_future_table->column(arguments.at(0), false)) {
-                columnArgument = "\"" + arguments.at(0) + "\"";
-                columnArgument.replace("\\", "\\\\");
-                columnArgument.replace("/", "\\/");
+            const QString colArg0 = arguments.at(0);
+            if (colArg0.size() >= 2 && colArg0.startsWith(QLatin1Char('"'))
+                && colArg0.endsWith(QLatin1Char('"'))) {
+                columnArgument = normalizeQuotedColumnArg(colArg0, table);
+            } else if (table && table->d_future_table
+                       && table->d_future_table->column(colArg0, false)) {
+                columnArgument = QLatin1Char('"') + escapeColumnPathSegment(colArg0)
+                        + QLatin1Char('"');
             } else {
-                columnArgument = arguments.at(0);
+                columnArgument = colArg0;
                 if (!translateLegacyFunctions(columnArgument))
                     return false;
                 numericColumn = true;
@@ -1350,22 +1500,21 @@ bool MuParserScript::translateLegacyFunctions(QString &input)
                 compiled = Script::compileErr;
                 return false;
             }
-            if (arguments.at(0).startsWith("\"") && arguments.at(0).endsWith("\"")
-                && arguments.at(1).startsWith("\"") && arguments.at(1).endsWith("\"")) {
-                QString tableArgument = arguments.at(0);
-                tableArgument.replace("\\", "\\\\");
-                tableArgument.replace("/", "\\/");
-                QString columnArgument = arguments.at(1);
-                columnArgument.replace("\\", "\\\\");
-                columnArgument.replace("/", "\\/");
-                tableArgument.remove(tableArgument.size() - 1, 1);
-                columnArgument.remove(0, 1);
-                replacement = QString("column(") + tableArgument + "/" + columnArgument + ")";
+            const QString tblArg = arguments.at(0);
+            const QString colArg = arguments.at(1);
+            if (tblArg.size() >= 2 && tblArg.startsWith(QLatin1Char('"'))
+                && tblArg.endsWith(QLatin1Char('"')) && colArg.size() >= 2
+                && colArg.startsWith(QLatin1Char('"')) && colArg.endsWith(QLatin1Char('"'))) {
+                const QString tableInner = tblArg.mid(1, tblArg.size() - 2);
+                const QString colInner = colArg.mid(1, colArg.size() - 2);
+                replacement = QStringLiteral("column(\"") + escapeQuotedInner(tableInner, true)
+                        + QLatin1Char('/') + escapeQuotedInner(colInner, true)
+                        + QStringLiteral("\")");
             } else {
-                QString rowArgument = arguments.at(1);
+                QString rowArgument = colArg;
                 if (!translateLegacyFunctions(rowArgument))
                     return false;
-                replacement = QString("column__(") + arguments.at(0) + "," + rowArgument + ")";
+                replacement = QString("column__(") + tblArg + "," + rowArgument + ")";
             }
         } else { // "cell" or "Cell"
             if (arguments.size() != 2) {
@@ -1376,28 +1525,29 @@ bool MuParserScript::translateLegacyFunctions(QString &input)
                 return false;
             }
             const bool isCapitalCell = (fnName == QLatin1String("Cell"));
-            if (!isCapitalCell && arguments.at(0).startsWith("\"")) {
+            const QString arg0 = arguments.at(0);
+            if (!isCapitalCell && arg0.size() >= 2 && arg0.startsWith(QLatin1Char('"'))
+                && arg0.endsWith(QLatin1Char('"'))) {
                 // cell("column", row)
                 QString rowArgument = arguments.at(1);
                 if (!translateLegacyFunctions(rowArgument))
                     return false;
-                replacement = QString("cell(") + arguments.at(0) + "," + rowArgument + ")";
+                replacement = QString("cell(") + normalizeQuotedColumnArg(arg0, table) + ","
+                        + rowArgument + ")";
             } else {
                 // Unified Origin-compatible Cell(row, col) / cell(row, col) across all modes (A-43)
-                QString rowArgument = arguments.at(0);
+                QString rowArgument = arg0;
                 if (!translateLegacyFunctions(rowArgument))
                     return false;
                 const QString colRaw = arguments.at(1);
-                if (colRaw.startsWith("\"")) {
-                    QString esc = colRaw;
-                    esc.replace("\\", "\\\\");
-                    esc.replace("/", "\\/");
-                    replacement = QString("cell(") + esc + "," + rowArgument + ")";
-                } else if (table && table->d_future_table->column(colRaw, false)) {
-                    QString esc = colRaw;
-                    esc.replace("\\", "\\\\");
-                    esc.replace("/", "\\/");
-                    replacement = QString("cell(\"") + esc + "\"," + rowArgument + ")";
+                if (colRaw.size() >= 2 && colRaw.startsWith(QLatin1Char('"'))
+                    && colRaw.endsWith(QLatin1Char('"'))) {
+                    replacement = QString("cell(") + normalizeQuotedColumnArg(colRaw, table) + ","
+                            + rowArgument + ")";
+                } else if (table && table->d_future_table
+                           && table->d_future_table->column(colRaw, false)) {
+                    replacement = QString("cell(\"") + escapeColumnPathSegment(colRaw) + "\","
+                            + rowArgument + ")";
                 } else {
                     QString colArgument = colRaw;
                     if (!translateLegacyFunctions(colArgument))
@@ -1422,28 +1572,34 @@ bool MuParserScript::compile(bool asFunction)
     m_columnStatsCache.clear();
 
     QString intermediate = stripCommentsAndSimplify(Code.trimmed());
-    if (!rewriteIfCalls(intermediate)) {
-        emit_error(tr("Missing parenthesis in formula."), 0);
-        compiled = Script::compileErr;
-        return false;
-    }
-
     Table *table = qobject_cast<Table *>(Context);
     QSet<QString> assignedVars;
-    if (table) {
-        if (!rewriteOriginSubscriptsAndWcol(intermediate, table)) {
+    try {
+        if (!rewriteIfCalls(intermediate)) {
             emit_error(tr("Missing parenthesis in formula."), 0);
             compiled = Script::compileErr;
             return false;
         }
-        if (!translateLegacyFunctions(intermediate))
-            return false;
-        if (!rewriteOneArgAggregates(intermediate, table)) {
-            emit_error(tr("Missing parenthesis in formula."), 0);
-            compiled = Script::compileErr;
-            return false;
+
+        if (table) {
+            if (!rewriteOriginSubscriptsAndWcol(intermediate, table)) {
+                emit_error(tr("Missing parenthesis in formula."), 0);
+                compiled = Script::compileErr;
+                return false;
+            }
+            if (!translateLegacyFunctions(intermediate))
+                return false;
+            if (!rewriteOneArgAggregates(intermediate, table)) {
+                emit_error(tr("Missing parenthesis in formula."), 0);
+                compiled = Script::compileErr;
+                return false;
+            }
+            rewriteBareColumnShorthand(intermediate, table, assignedVars);
         }
-        rewriteBareColumnShorthand(intermediate, table, assignedVars);
+    } catch (mu::ParserError &e) {
+        emit_error(formatMuParserError(e), 0);
+        compiled = Script::compileErr;
+        return false;
     }
 
     QString tokErr;

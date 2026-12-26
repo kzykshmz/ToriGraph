@@ -1090,16 +1090,23 @@ void OriginStyleUiManager::buildOriginToolbars()
     connect(d_std_switch_ui_btn, &QToolButton::clicked, this, [this]() {
         if (!d_app)
             return;
-        if (!ApplicationWindow::isNonInteractiveContext(d_app)) {
-            const QMessageBox::StandardButton ans = QMessageBox::question(
-                    d_app, tr("Switch UI"),
+        QPointer<OriginStyleUiManager> self(this);
+        QPointer<ApplicationWindow> appGuard(d_app);
+        if (!ApplicationWindow::isNonInteractiveContext(appGuard.data())) {
+            struct DialogGuard {
+                QPointer<QMessageBox> ptr;
+                ~DialogGuard() { delete ptr.data(); }
+            } msgGuard{ QPointer<QMessageBox>(new QMessageBox(
+                    QMessageBox::Question, tr("Switch UI"),
                     tr("Switch to ToriGraph Ribbon UI?\n\nYou can return to GUI 1.0.0 anytime from View -> UI Style."),
-                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-            if (ans != QMessageBox::Yes)
+                    QMessageBox::Yes | QMessageBox::No, appGuard.data())) };
+            msgGuard.ptr->setDefaultButton(QMessageBox::No);
+            const int ans = msgGuard.ptr->exec();
+            if (!self || !appGuard || !msgGuard.ptr || ans != QMessageBox::Yes)
                 return;
         }
-        if (d_app->actionUiStyleToriGraph)
-            d_app->actionUiStyleToriGraph->trigger();
+        if (self && appGuard && appGuard->actionUiStyleToriGraph)
+            appGuard->actionUiStyleToriGraph->trigger();
     });
     d_tb_torigraph->addWidget(d_std_switch_ui_btn);
 
@@ -1547,14 +1554,23 @@ void OriginStyleUiManager::populateColorMenu(QMenu *menu, bool isFillColor)
     connect(customAct, &QAction::triggered, this, [this, isFillColor]() {
         if (!d_app || ApplicationWindow::isNonInteractiveContext(d_app))
             return;
+        QPointer<OriginStyleUiManager> self(this);
+        QPointer<ApplicationWindow> appGuard(d_app);
         const QColor seed = isFillColor ? d_last_fill_color : d_last_line_color;
-        const QColor picked = QColorDialog::getColor(seed, d_app, tr("Select Color"));
+        struct DialogGuard {
+            QPointer<QColorDialog> ptr;
+            ~DialogGuard() { delete ptr.data(); }
+        } dlgGuard{ QPointer<QColorDialog>(new QColorDialog(seed, appGuard.data())) };
+        dlgGuard.ptr->setWindowTitle(tr("Select Color"));
+        if (dlgGuard.ptr->exec() != QDialog::Accepted || !self || !appGuard || !dlgGuard.ptr)
+            return;
+        const QColor picked = dlgGuard.ptr->selectedColor();
         if (!picked.isValid())
             return;
         if (isFillColor)
-            applyFormatFillColor(picked, false, false);
+            self->applyFormatFillColor(picked, false, false);
         else
-            applyFormatLineColor(picked);
+            self->applyFormatLineColor(picked);
     });
 }
 
@@ -2043,21 +2059,30 @@ void OriginStyleUiManager::showCustomizeToolbarsDialog()
     if (!d_app || ApplicationWindow::isNonInteractiveContext(d_app))
         return;
 
-    QDialog dlg(d_app);
-    dlg.setObjectName(QStringLiteral("OriginCustomizeToolbarsDialog"));
-    dlg.setWindowTitle(tr("Customize Toolbars"));
-    dlg.setMinimumWidth(340);
+    QPointer<OriginStyleUiManager> self(this);
+    QPointer<ApplicationWindow> appGuard(d_app);
+    struct DialogGuard {
+        QPointer<QDialog> ptr;
+        ~DialogGuard() { delete ptr.data(); }
+    } dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setObjectName(QStringLiteral("OriginCustomizeToolbarsDialog"));
+    dlg->setWindowTitle(tr("Customize Toolbars"));
+    dlg->setMinimumWidth(340);
 
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
-    QLabel *hdr = new QLabel(tr("Select toolbars to display in GUI 1.0.0:"), &dlg);
+    QVBoxLayout *vbox = new QVBoxLayout(dlg);
+    QLabel *hdr = new QLabel(tr("Select toolbars to display in GUI 1.0.0:"), dlg);
     vbox->addWidget(hdr);
 
-    QListWidget *list = new QListWidget(&dlg);
+    QPointer<QListWidget> list = new QListWidget(dlg);
     list->setObjectName(QStringLiteral("OriginCustomizeToolbars_List"));
-    QList<QToolBar *> tbs = originToolBars();
-    for (QToolBar *tb : tbs) {
+    QList<QPointer<QToolBar>> tbs;
+    const QList<QToolBar *> rawTbs = originToolBars();
+    tbs.reserve(rawTbs.size());
+    for (QToolBar *tb : rawTbs) {
         if (!tb)
             continue;
+        tbs.append(QPointer<QToolBar>(tb));
         QListWidgetItem *item = new QListWidgetItem(tb->windowTitle(), list);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(tb->isVisible() ? Qt::Checked : Qt::Unchecked);
@@ -2066,39 +2091,46 @@ void OriginStyleUiManager::showCustomizeToolbarsDialog()
     vbox->addWidget(list);
 
     QHBoxLayout *btnRow = new QHBoxLayout();
-    QPushButton *resetBtn = new QPushButton(tr("&Reset to Defaults"), &dlg);
+    QPushButton *resetBtn = new QPushButton(tr("&Reset to Defaults"), dlg);
     resetBtn->setObjectName(QStringLiteral("OriginCustomizeToolbars_ResetBtn"));
     btnRow->addWidget(resetBtn);
     btnRow->addStretch();
 
     QDialogButtonBox *bb =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
     btnRow->addWidget(bb);
     vbox->addLayout(btnRow);
 
-    connect(resetBtn, &QPushButton::clicked, &dlg, [this, list, tbs]() {
-        resetOriginToolbarsToDefaults();
+    connect(resetBtn, &QPushButton::clicked, dlg, [self, list, tbs]() {
+        if (!self)
+            return;
+        self->resetOriginToolbarsToDefaults();
+        if (!list)
+            return;
         for (int i = 0; i < list->count() && i < tbs.size(); ++i) {
-            if (tbs.at(i) && list->item(i))
-                list->item(i)->setCheckState(tbs.at(i)->isVisible() ? Qt::Checked : Qt::Unchecked);
+            if (QToolBar *tb = tbs.at(i).data()) {
+                if (QListWidgetItem *item = list->item(i))
+                    item->setCheckState(tb->isVisible() ? Qt::Checked : Qt::Unchecked);
+            }
         }
     });
-    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    connect(bb, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        d_programmatic_tb_vis = true;
+    if (dlg->exec() == QDialog::Accepted && self && appGuard && dlgGuard.ptr && list) {
+        self->d_programmatic_tb_vis = true;
         for (int i = 0; i < list->count() && i < tbs.size(); ++i) {
-            QToolBar *tb = tbs.at(i);
+            QToolBar *tb = tbs.at(i).data();
             QListWidgetItem *item = list->item(i);
             if (tb && item) {
                 const bool vis = (item->checkState() == Qt::Checked);
-                d_toolbar_user_visible.insert(tb, vis);
-                if (d_active)
+                self->d_toolbar_user_visible.insert(tb, vis);
+                if (self->d_active)
                     tb->setVisible(vis);
             }
         }
-        d_programmatic_tb_vis = false;
+        if (self)
+            self->d_programmatic_tb_vis = false;
     }
 }
 
@@ -3115,7 +3147,13 @@ void OriginStyleUiManager::applyFormatLineStyle(int penStyleInt)
                 sym.setBrush(QBrush(cv->pen().color()));
                 g->setCurveSymbol(ci, sym);
             }
-            CurveStyleOps::convertCurveTypeKeepingStyle(g, ci, Graph::Scatter, false);
+            const int resolvedCi =
+                    CurveStyleOps::convertCurveTypeKeepingStyle(g, ci, Graph::Scatter, false);
+            if (resolvedCi < 0 || resolvedCi >= g->curves())
+                return false;
+            cv = g->curve(resolvedCi);
+            if (!cv)
+                return false;
             QPen p = cv->pen();
             p.setStyle(Qt::NoPen);
             cv->setPen(p);

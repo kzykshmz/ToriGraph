@@ -33,6 +33,7 @@
 #include "ColorButton.h"
 #include "core/column/Column.h"
 
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QLocale>
 #include <gsl/gsl_fft_halfcomplex.h>
@@ -63,17 +64,25 @@ void Convolution::setDataFromTable(Table *t, const QString &signalColName,
     int response_col = d_table->colIndex(responseColName);
 
     if (signal_col < 0) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::warning((ApplicationWindow *)parent(),
-                                 tr("ToriGraph") + " - " + tr("Error"),
-                                 tr("The signal data set %1 does not exist!").arg(signalColName));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Convolution> self(this);
+            SafeModal::warning((ApplicationWindow *)parent(),
+                               tr("ToriGraph") + " - " + tr("Error"),
+                               tr("The signal data set %1 does not exist!").arg(signalColName));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     } else if (response_col < 0) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::warning(
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Convolution> self(this);
+            SafeModal::warning(
                     (ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
                     tr("The response data set %1 does not exist!").arg(responseColName));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
@@ -86,21 +95,29 @@ void Convolution::setDataFromTable(Table *t, const QString &signalColName,
     }
     const size_t d_n_response = responseVals.size();
     if (rows <= 0 || d_n_response == 0 || d_n_response >= static_cast<size_t>(rows / 2)) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::warning((ApplicationWindow *)parent(),
-                                 tr("ToriGraph") + " - " + tr("Error"),
-                                 tr("The response dataset '%1' must be less then half the size of "
-                                    "the signal dataset '%2'!")
-                                         .arg(responseColName)
-                                         .arg(signalColName));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Convolution> self(this);
+            SafeModal::warning((ApplicationWindow *)parent(),
+                               tr("ToriGraph") + " - " + tr("Error"),
+                               tr("The response dataset '%1' must be less then half the size of "
+                                  "the signal dataset '%2'!")
+                                       .arg(responseColName)
+                                       .arg(signalColName));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     } else if (d_n_response % 2 == 0) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::warning(
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Convolution> self(this);
+            SafeModal::warning(
                     (ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
                     tr("The response dataset '%1' must contain an odd number of points!")
                             .arg(responseColName));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
@@ -114,11 +131,15 @@ void Convolution::setDataFromTable(Table *t, const QString &signalColName,
         d_x.resize(d_n_signal);
         d_y.resize(d_n_response);
     } catch (const std::bad_alloc &e) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Could not allocate memory, operation aborted!\n")
-                                          + tr("Allocator returned: ") + e.what());
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Convolution> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Could not allocate memory, operation aborted!\n")
+                                        + tr("Allocator returned: ") + e.what());
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
@@ -206,46 +227,64 @@ void Convolution::convlv(double *sig, int n, double *dres, int m, int sign)
     // [1,4,6,4,1] have an exact zero at the Nyquist bin, and 0/0 there would spread inf/NaN
     // over every output point after the inverse FFT. Bins whose magnitude is zero or below
     // 1e-12 of the largest bin carry no recoverable information: their output is set to 0.
-    double zeroMag2 = 0.0; // squared magnitude threshold
+    double zeroMag = 0.0; // magnitude threshold
     if (sign != 1) {
-        double maxMag2 = 0.0;
+        double maxMag = 0.0;
         for (i = 0; i <= nh; i++) {
-            double mag2;
+            double mag;
             if (i == 0 || i == nh)
-                mag2 = res[i] * res[i];
+                mag = std::fabs(res[i]);
             else
-                mag2 = res[i] * res[i] + res[n - i] * res[n - i];
-            if (std::isfinite(mag2) && mag2 > maxMag2)
-                maxMag2 = mag2;
+                mag = std::hypot(res[i], res[n - i]);
+            if (std::isfinite(mag) && mag > maxMag)
+                maxMag = mag;
         }
         const double relTol = 1e-12;
-        zeroMag2 = maxMag2 * relTol * relTol;
+        zeroMag = maxMag * relTol;
     }
 
     for (i = 0; i <= nh; i++) { // multiply/divide both ffts
         if (i == 0 || i == nh) {
             if (sign == 1)
                 sig[i] = res[i] * sig[i];
-            else if (!(res[i] * res[i] > zeroMag2))
-                sig[i] = 0.0;
-            else
-                sig[i] = sig[i] / res[i];
+            else {
+                const double mag = std::fabs(res[i]);
+                if (!std::isfinite(mag) || !(mag > zeroMag))
+                    sig[i] = 0.0;
+                else {
+                    const double q = sig[i] / res[i];
+                    sig[i] = std::isfinite(q) ? q : 0.0;
+                }
+            }
         } else {
             int ni = n - i;
             if (sign == 1) {
                 re = res[i] * sig[i] - res[ni] * sig[ni];
                 im = res[i] * sig[ni] + res[ni] * sig[i];
             } else {
-                size = res[i] * res[i] + res[ni] * res[ni];
-                if (!(size > zeroMag2)) {
+                const double r = res[i];
+                const double ri = res[ni];
+                const double mag = std::hypot(r, ri);
+                if (!std::isfinite(mag) || !(mag > zeroMag)) {
                     sig[i] = 0.0;
                     sig[ni] = 0.0;
                     continue;
                 }
-                re = res[i] * sig[i] + res[ni] * sig[ni];
-                im = res[i] * sig[ni] - res[ni] * sig[i];
-                re /= size;
-                im /= size;
+                const double sr = r / mag;
+                const double si = ri / mag;
+                size = sr * sr + si * si;
+                if (!std::isfinite(size) || !(size > 0.0)) {
+                    sig[i] = 0.0;
+                    sig[ni] = 0.0;
+                    continue;
+                }
+                re = ((sr * sig[i] + si * sig[ni]) / size) / mag;
+                im = ((sr * sig[ni] - si * sig[i]) / size) / mag;
+                if (!std::isfinite(re) || !std::isfinite(im)) {
+                    sig[i] = 0.0;
+                    sig[ni] = 0.0;
+                    continue;
+                }
             }
 
             sig[i] = re;

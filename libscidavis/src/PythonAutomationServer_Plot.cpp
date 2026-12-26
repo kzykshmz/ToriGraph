@@ -184,6 +184,7 @@ void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <limits>
@@ -1160,6 +1161,21 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                     vis && !isErrCurve && legVis && plt && legLocalRect.isValid();
             const QwtScaleMap xMap = checkLegOverlap ? plt->canvasMap(xAx) : QwtScaleMap();
             const QwtScaleMap yMap = checkLegOverlap ? plt->canvasMap(yAx) : QwtScaleMap();
+            auto safeMapTransform = [](const QwtScaleMap &map, double val, int &outPx) -> bool {
+                if (!std::isfinite(val))
+                    return false;
+                const auto *tr = map.transformation();
+                if (tr && tr->type() == QwtScaleTransformation::Log10 && val <= 0.0)
+                    return false;
+                const double px = map.xTransform(val);
+                if (!std::isfinite(px)
+                    || px < double(std::numeric_limits<int>::min() / 4)
+                    || px > double(std::numeric_limits<int>::max() / 4)) {
+                    return false;
+                }
+                outPx = qRound(px);
+                return true;
+            };
             const bool hasLineSegs = (c->style() != QwtPlotCurve::NoCurve);
             int validPts = 0;
             int clippedPts = 0;
@@ -1198,8 +1214,11 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                 if (outOfBounds)
                     ++clippedPts;
 
-                if (checkLegOverlap && !outOfBounds) {
-                    const QPoint curPx(xMap.transform(xv), yMap.transform(yv));
+                int cx = 0;
+                int cy = 0;
+                if (checkLegOverlap && !outOfBounds && safeMapTransform(xMap, xv, cx)
+                    && safeMapTransform(yMap, yv, cy)) {
+                    const QPoint curPx(cx, cy);
                     if (legLocalRect.contains(curPx))
                         ++legendOverlapSamples;
                     if (hasPrevPx && hasLineSegs
@@ -1515,6 +1534,22 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             det);
                 }
                 if (plt) {
+                    auto safeMapTransform = [](const QwtScaleMap &map, double val,
+                                               int &outPx) -> bool {
+                        if (!std::isfinite(val))
+                            return false;
+                        const auto *tr = map.transformation();
+                        if (tr && tr->type() == QwtScaleTransformation::Log10 && val <= 0.0)
+                            return false;
+                        const double px = map.xTransform(val);
+                        if (!std::isfinite(px)
+                            || px < double(std::numeric_limits<int>::min() / 4)
+                            || px > double(std::numeric_limits<int>::max() / 4)) {
+                            return false;
+                        }
+                        outPx = qRound(px);
+                        return true;
+                    };
                     int calloutHits = 0;
                     for (int ci2 = 0; ci2 < g->curves(); ++ci2) {
                         QwtPlotCurve *c2 = g->curve(ci2);
@@ -1550,11 +1585,14 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             }
                             const double xv2 = c2->x(k2);
                             const double yv2 = c2->y(k2);
-                            if (!std::isfinite(xv2) || !std::isfinite(yv2)) {
+                            int cx2 = 0;
+                            int cy2 = 0;
+                            if (!safeMapTransform(xMap2, xv2, cx2)
+                                || !safeMapTransform(yMap2, yv2, cy2)) {
                                 hasPrev2 = false;
                                 continue;
                             }
-                            const QPoint cur2(xMap2.transform(xv2), yMap2.transform(yv2));
+                            const QPoint cur2(cx2, cy2);
                             if (padTm.contains(cur2))
                                 ++calloutHits;
                             if (hasErr2) {
@@ -1567,23 +1605,47 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                         continue;
                                     const int halfCap = std::max(3, ec2->capLength() / 2);
                                     if (ec2->xErrors()) {
-                                        const int pxLo = xMap2.transform(
-                                                ec2->minusSide() ? (xv2 - ev2) : xv2);
-                                        const int pxHi = xMap2.transform(
-                                                ec2->plusSide() ? (xv2 + ev2) : xv2);
+                                        int pxLo = 0;
+                                        int pxHi = 0;
+                                        if (!safeMapTransform(
+                                                    xMap2, ec2->minusSide() ? (xv2 - ev2) : xv2,
+                                                    pxLo)
+                                            || !safeMapTransform(
+                                                    xMap2, ec2->plusSide() ? (xv2 + ev2) : xv2,
+                                                    pxHi)) {
+                                            continue;
+                                        }
+                                        const qint64 spanW =
+                                                std::llabs(qint64(pxHi) - qint64(pxLo));
+                                        const int boxW = int(std::max<qint64>(
+                                                1,
+                                                std::min<qint64>(
+                                                        spanW,
+                                                        std::numeric_limits<int>::max() / 2)));
                                         const QRect ebBox(std::min(pxLo, pxHi), cur2.y() - halfCap,
-                                                          std::max(1, std::abs(pxHi - pxLo)),
-                                                          2 * halfCap + 1);
+                                                          boxW, 2 * halfCap + 1);
                                         if (padTm.intersects(ebBox))
                                             ++calloutHits;
                                     } else {
-                                        const int pyLo = yMap2.transform(
-                                                ec2->minusSide() ? (yv2 - ev2) : yv2);
-                                        const int pyHi = yMap2.transform(
-                                                ec2->plusSide() ? (yv2 + ev2) : yv2);
+                                        int pyLo = 0;
+                                        int pyHi = 0;
+                                        if (!safeMapTransform(
+                                                    yMap2, ec2->minusSide() ? (yv2 - ev2) : yv2,
+                                                    pyLo)
+                                            || !safeMapTransform(
+                                                    yMap2, ec2->plusSide() ? (yv2 + ev2) : yv2,
+                                                    pyHi)) {
+                                            continue;
+                                        }
+                                        const qint64 spanH =
+                                                std::llabs(qint64(pyHi) - qint64(pyLo));
+                                        const int boxH = int(std::max<qint64>(
+                                                1,
+                                                std::min<qint64>(
+                                                        spanH,
+                                                        std::numeric_limits<int>::max() / 2)));
                                         const QRect ebBox(cur2.x() - halfCap, std::min(pyLo, pyHi),
-                                                          2 * halfCap + 1,
-                                                          std::max(1, std::abs(pyHi - pyLo)));
+                                                          2 * halfCap + 1, boxH);
                                         if (padTm.intersects(ebBox))
                                             ++calloutHits;
                                     }
@@ -5394,11 +5456,6 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             if (zw != 0.0 && zh != 0.0)
                 roi = QRectF(zx, zy, zw, zh).normalized();
         }
-        const bool showConnectors = optionalJsonBool(params, QStringLiteral("show_connectors"), true);
-        ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Add Inset Layer"));
-        Graph *insetG = ml->addInsetLayer(srcG, roi, showConnectors);
-        if (insetG)
-            ml->setInsetShowConnectors(insetG, showConnectors);
         QJsonArray rectArr;
         if (params.value(QStringLiteral("rect")).isArray()) {
             rectArr = params.value(QStringLiteral("rect")).toArray();
@@ -5408,25 +5465,66 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                    || params.contains(QStringLiteral("rel_y"))
                    || params.contains(QStringLiteral("rel_w"))
                    || params.contains(QStringLiteral("rel_h"))) {
-            rectArr.append(params.value(QStringLiteral("rel_x")).toDouble(0.54));
-            rectArr.append(params.value(QStringLiteral("rel_y")).toDouble(0.08));
-            rectArr.append(params.value(QStringLiteral("rel_w")).toDouble(0.38));
-            rectArr.append(params.value(QStringLiteral("rel_h")).toDouble(0.38));
+            auto readRelParam = [&](const QString &key, double defaultVal) -> double {
+                if (!params.contains(key))
+                    return defaultVal;
+                const QJsonValue v = params.value(key);
+                if (!v.isDouble() || !std::isfinite(v.toDouble())) {
+                    throwInvalidParams(
+                            QStringLiteral("graph.add_inset_layer '%1' must be a finite number.")
+                                    .arg(key));
+                }
+                return v.toDouble();
+            };
+            rectArr.append(readRelParam(QStringLiteral("rel_x"), 0.54));
+            rectArr.append(readRelParam(QStringLiteral("rel_y"), 0.08));
+            rectArr.append(readRelParam(QStringLiteral("rel_w"), 0.38));
+            rectArr.append(readRelParam(QStringLiteral("rel_h"), 0.38));
         }
-        if (insetG && srcG && rectArr.size() >= 4) {
-            double rx = rectArr[0].toDouble();
-            double ry = rectArr[1].toDouble();
-            const double rw = rectArr[2].toDouble();
-            const double rh = rectArr[3].toDouble();
-            if (rw > 0.0 && rh > 0.0 && rw <= 1.5 && rh <= 1.5) {
+        bool hasValidatedRect = false;
+        bool rectIsNorm = false;
+        double rx = 0.0;
+        double ry = 0.0;
+        double rw = 0.0;
+        double rh = 0.0;
+        if (rectArr.size() >= 4) {
+            rx = rectArr[0].toDouble(std::numeric_limits<double>::quiet_NaN());
+            ry = rectArr[1].toDouble(std::numeric_limits<double>::quiet_NaN());
+            rw = rectArr[2].toDouble(std::numeric_limits<double>::quiet_NaN());
+            rh = rectArr[3].toDouble(std::numeric_limits<double>::quiet_NaN());
+            if (!rectArr[0].isDouble() || !rectArr[1].isDouble() || !rectArr[2].isDouble()
+                || !rectArr[3].isDouble() || !std::isfinite(rx) || !std::isfinite(ry)
+                || !std::isfinite(rw) || !std::isfinite(rh) || rw <= 0.0 || rh <= 0.0
+                || rw > double(QWIDGETSIZE_MAX) || rh > double(QWIDGETSIZE_MAX)) {
+                throwInvalidParams(QStringLiteral(
+                        "graph.add_inset_layer rect/rel dimensions must be finite positive numbers within widget bounds."));
+            }
+            const bool rwNorm = (rw <= 1.5);
+            const bool rhNorm = (rh <= 1.5);
+            if (rwNorm != rhNorm) {
+                throwInvalidParams(QStringLiteral(
+                        "graph.add_inset_layer width and height must both be normalized (<= 1.5) or both in pixels (> 1.5)."));
+            }
+            if (rwNorm && rhNorm) {
                 // A normalized origin outside [0, 1] ends at the canvas edge after the qBound
                 // below anyway; clamp it as a double first so qRound(rx * width) and
                 // cr.left() + ... cannot overflow int for rel_x = 1e10 (UB, INT_MIN). The
                 // clamped values are what the saved inset spec keeps as well.
-                rx = std::isfinite(rx) ? std::clamp(rx, -2.0, 3.0) : 0.0;
-                ry = std::isfinite(ry) ? std::clamp(ry, -2.0, 3.0) : 0.0;
+                rx = std::clamp(rx, -2.0, 3.0);
+                ry = std::clamp(ry, -2.0, 3.0);
                 rectArr[0] = rx;
                 rectArr[1] = ry;
+                rectIsNorm = true;
+            }
+            hasValidatedRect = true;
+        }
+        const bool showConnectors = optionalJsonBool(params, QStringLiteral("show_connectors"), true);
+        ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Add Inset Layer"));
+        Graph *insetG = ml->addInsetLayer(srcG, roi, showConnectors);
+        if (insetG)
+            ml->setInsetShowConnectors(insetG, showConnectors);
+        if (insetG && srcG && hasValidatedRect) {
+            if (rectIsNorm) {
                 QRect cr = srcG->geometry();
                 if (srcG->plotWidget()) {
                     srcG->plotWidget()->updateLayout();
@@ -5462,7 +5560,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     }
                     insetG->raise();
                 }
-            } else if (rw > 1.5 && rh > 1.5) {
+            } else {
                 // pixel geometry: clamp to the widget size limit before converting to int
                 constexpr int kMaxPx = QWIDGETSIZE_MAX;
                 int ix = clampRoundParamToInt(rx, -kMaxPx, kMaxPx, 0);
@@ -5496,7 +5594,10 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         const QList<Graph *> curLayers = ml->layersList();
         const int newIdx = insetG ? curLayers.indexOf(insetG) : std::max(0, ml->layers() - 1);
         const int srcIdx = srcG ? curLayers.indexOf(srcG) : 0;
-        if (insetG && (!showConnectors || (rectArr.size() >= 4 && rectArr[2].toDouble() <= 1.5))) {
+        if (insetG
+            && (!showConnectors
+                || (rectArr.size() >= 4 && rectArr[2].toDouble() <= 1.5
+                    && rectArr[3].toDouble() <= 1.5))) {
             // Sync MultiLayer's internal InsetSpec (showConnectors + normGeo) via restorePhase5Tag
             const QString savedMl = ml->saveToString(QString());
             for (const QString &rawLn : savedMl.split(QLatin1Char('\n'))) {
@@ -5506,7 +5607,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     if (parts.size() >= 8 && parts[1].trimmed().toInt() == newIdx) {
                         parts[2] = QString::number(std::max(0, srcIdx));
                         if (rectArr.size() >= 4 && rectArr[2].toDouble() > 0.0
-                            && rectArr[2].toDouble() <= 1.5) {
+                            && rectArr[3].toDouble() > 0.0 && rectArr[2].toDouble() <= 1.5
+                            && rectArr[3].toDouble() <= 1.5) {
                             parts[3] = QString::number(rectArr[0].toDouble(), 'g', 8);
                             parts[4] = QString::number(rectArr[1].toDouble(), 'g', 8);
                             parts[5] = QString::number(rectArr[2].toDouble(), 'g', 8);
@@ -6087,7 +6189,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
 
     if (method == QStringLiteral("graph.fit_page_to_layers")) {
         MultiLayer *ml = resolveMultiLayer(d_app, params);
-        const int margin = std::max(0, params.value(QStringLiteral("margin_px")).toInt(14));
+        const int margin =
+                std::clamp(params.value(QStringLiteral("margin_px")).toInt(14), 0, 500);
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Fit Page to Layers"));
         ml->fitPageToLayers(margin);
         LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);

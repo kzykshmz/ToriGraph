@@ -49,8 +49,11 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
+#include <QSet>
 #include <QTableWidget>
 #include <QVBoxLayout>
 
@@ -74,6 +77,31 @@ bool isNonInteractiveFit(const QObject *parentObj, bool silent = false)
         return true;
     const ApplicationWindow *app = dynamic_cast<const ApplicationWindow *>(parentObj);
     return app && app->isHeadlessMode();
+}
+
+struct DialogGuard
+{
+    QPointer<QDialog> ptr;
+    ~DialogGuard() { delete ptr.data(); }
+};
+
+QMessageBox::StandardButton execSafeMessageBox(QMessageBox::Icon icon,
+                                               ApplicationWindow *app,
+                                               const QString &title,
+                                               const QString &text,
+                                               QMessageBox::StandardButtons buttons = QMessageBox::Ok,
+                                               QMessageBox::StandardButton defaultButton = QMessageBox::NoButton)
+{
+    QPointer<ApplicationWindow> appGuard(app);
+    struct MsgBoxGuard
+    {
+        QPointer<QMessageBox> ptr;
+        ~MsgBoxGuard() { delete ptr.data(); }
+    } boxGuard{ QPointer<QMessageBox>(new QMessageBox(icon, title, text, buttons, appGuard.data())) };
+    if (defaultButton != QMessageBox::NoButton)
+        boxGuard.ptr->setDefaultButton(defaultButton);
+    const int ret = boxGuard.ptr->exec();
+    return boxGuard.ptr ? static_cast<QMessageBox::StandardButton>(ret) : QMessageBox::NoButton;
 }
 
 struct OriginModelSpec
@@ -388,11 +416,14 @@ void NonLinearFit::setFormula(const QString &s)
 void NonLinearFit::setParametersList(const QStringList &lst)
 {
     if ((int)lst.count() < 1) {
+        QPointer<NonLinearFit> self(this);
         if (!isNonInteractiveFit(parent(), d_silent)) {
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("Fit Error"),
-                                  tr("You must provide a list containing at least one parameter for "
-                                     "this type of fit. Operation aborted!"));
+            SafeModal::critical((ApplicationWindow *)parent(), tr("Fit Error"),
+                                tr("You must provide a list containing at least one parameter for "
+                                   "this type of fit. Operation aborted!"));
         }
+        if (!self)
+            return;
         d_init_err = true;
         return;
     }
@@ -400,17 +431,37 @@ void NonLinearFit::setParametersList(const QStringList &lst)
     d_init_err = false;
     d_param_names = lst;
 
-    if (d_p > 0) { // free previously allocated memory
+    if (d_param_init) { // free previously allocated memory
         gsl_vector_free(d_param_init);
+        d_param_init = nullptr;
+    }
+    if (covar) {
         gsl_matrix_free(covar);
+        covar = nullptr;
+    }
+    d_p = 0;
+
+    const size_t newP = static_cast<size_t>(lst.count());
+    gsl_vector *newInit = gsl_vector_alloc(newP);
+    gsl_matrix *newCovar = newInit ? gsl_matrix_alloc(newP, newP) : nullptr;
+    if (!newInit || !newCovar) {
+        if (newInit)
+            gsl_vector_free(newInit);
+        if (newCovar)
+            gsl_matrix_free(newCovar);
+        d_min_points = 0;
+        d_results.clear();
+        d_param_explain.clear();
+        d_init_err = true;
+        return;
     }
 
-    d_p = (int)lst.count();
+    d_p = static_cast<unsigned>(newP);
     d_min_points = d_p;
-    d_param_init = gsl_vector_alloc(d_p);
+    d_param_init = newInit;
     gsl_vector_set_all(d_param_init, 1.0);
 
-    covar = gsl_matrix_alloc(d_p, d_p);
+    covar = newCovar;
     d_results.resize(d_p);
 
     d_param_explain.clear();
@@ -1707,10 +1758,30 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
     if (summaryOut)
         *summaryOut = nullptr;
     ApplicationWindow *app = (ApplicationWindow *)parent();
-    if (!app || !d_graph || curveTitles.isEmpty() || d_p == 0 || d_formula.trimmed().isEmpty())
+    if (!app || !d_graph || curveTitles.isEmpty() || d_p == 0 || d_p > 512
+        || d_param_names.size() != int(d_p) || d_formula.trimmed().isEmpty())
         return false;
 
-    const int M = curveTitles.size();
+    QStringList uniqueCurveTitles;
+    QSet<QString> seenCurves;
+    for (const QString &ct : curveTitles) {
+        if (ct.isEmpty() || seenCurves.contains(ct))
+            continue;
+        seenCurves.insert(ct);
+        uniqueCurveTitles.append(ct);
+    }
+    if (uniqueCurveTitles.isEmpty() || uniqueCurveTitles.size() > 200)
+        return false;
+
+    QSet<QString> seenParams;
+    for (const QString &pn : d_param_names) {
+        const QString trimmed = pn.trimmed();
+        if (trimmed.isEmpty() || seenParams.contains(trimmed))
+            return false;
+        seenParams.insert(trimmed);
+    }
+
+    const int M = uniqueCurveTitles.size();
     const int P = int(d_p);
 
     GlobalFitContext ctx;
@@ -1742,7 +1813,8 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
         loader.setFormula(d_formula);
         if (!d_model_name.isEmpty())
             loader.d_model_name = d_model_name;
-        if (!loader.setDataFromCurve(curveTitles[m], d_graph) || loader.error() || loader.x().empty())
+        if (!loader.setDataFromCurve(uniqueCurveTitles[m], d_graph) || loader.error()
+            || loader.x().empty())
             return false;
 
         ctx.curvesX[size_t(m)] = loader.x();
@@ -1854,12 +1926,11 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
     MyParser parser;
     double var_x = 0.0;
     std::vector<double> var_p(size_t(P), 0.0);
-    parser.DefineVar(toString<mu::string_type>(QString("x")), &var_x);
-    for (int j = 0; j < P; ++j)
-        parser.DefineVar(toString<mu::string_type>(d_param_names[j]), &var_p[size_t(j)]);
-
     QString exprLine = d_formula.section('\n', -1).trimmed();
     try {
+        parser.DefineVar(toString<mu::string_type>(QString("x")), &var_x);
+        for (int j = 0; j < P; ++j)
+            parser.DefineVar(toString<mu::string_type>(d_param_names[j]), &var_p[size_t(j)]);
         parser.SetExpr(exprLine);
         (void)parser.Eval();
     } catch (...) {
@@ -1878,6 +1949,12 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
 
     if (n_free > 0) {
         gsl_vector *u_init = gsl_vector_alloc(n_free);
+        if (!u_init) {
+            d_convergence = NoProgress;
+            chi_2 = -1.0;
+            d_results.assign(d_p, nanVal);
+            return false;
+        }
         for (size_t k = 0; k < n_free; ++k)
             gsl_vector_set(u_init, k, u0[k]);
 
@@ -1898,10 +1975,18 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
 
         gsl_multifit_fdfsolver *s =
                 gsl_multifit_fdfsolver_alloc(gsl_multifit_fdfsolver_lmsder, n_total, n_free);
+        if (!s) {
+            d_convergence = NoProgress;
+            chi_2 = -1.0;
+            d_results.assign(d_p, nanVal);
+            gsl_vector_free(u_init);
+            return false;
+        }
         int status = gsl_multifit_fdfsolver_set(s, &fdf, u_init);
         if (status != GSL_SUCCESS) {
             d_convergence = NoProgress;
             chi_2 = -1.0;
+            d_results.assign(d_p, nanVal);
             gsl_multifit_fdfsolver_free(s);
             gsl_vector_free(u_init);
             return false;
@@ -1968,7 +2053,7 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
             } else {
                 fittedParams[size_t(sl.curveIdx)][size_t(sl.paramIdx)] = pv;
                 addBoundNote(QStringLiteral("%1 (%2)")
-                                     .arg(d_param_names[sl.paramIdx], curveTitles[sl.curveIdx]),
+                                     .arg(d_param_names[sl.paramIdx], uniqueCurveTitles[sl.curveIdx]),
                              pv);
             }
         }
@@ -1984,7 +2069,19 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
 
         // Compute UNSCALED covariance (J_p^T J_p)^-1 in physical slot space
         gsl_matrix *J_u = gsl_matrix_alloc(n_total, n_free);
-        gsl_matrix *cov_p = gsl_matrix_alloc(n_free, n_free);
+        gsl_matrix *cov_p = J_u ? gsl_matrix_alloc(n_free, n_free) : nullptr;
+        if (!J_u || !cov_p) {
+            if (J_u)
+                gsl_matrix_free(J_u);
+            if (cov_p)
+                gsl_matrix_free(cov_p);
+            gsl_multifit_fdfsolver_free(s);
+            gsl_vector_free(u_init);
+            d_convergence = NoProgress;
+            chi_2 = -1.0;
+            d_results.assign(d_p, nanVal);
+            return false;
+        }
 #if GSL_MAJOR_VERSION < 2
         gsl_matrix_memcpy(J_u, s->J);
 #else
@@ -2122,7 +2219,7 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
                 xg[size_t(i)] = x0 + i * step;
             if (ctx.evalCurveY(fittedParams[size_t(m)], xg, yg) && yg.size() == size_t(nGrid)) {
                 QString fitCurveName = d_graph->generateFunctionName(
-                        QString("GlobalFit_%1").arg(curveTitles[m]));
+                        QString("GlobalFit_%1").arg(uniqueCurveTitles[m]));
                 FunctionCurve *fc = new FunctionCurve(app, FunctionCurve::Normal, fitCurveName);
                 fc->setPen(QPen(ColorButton::color((m + 1) % 10), 2));
                 fc->setData(xg.data(), yg.data(), nGrid);
@@ -2142,7 +2239,7 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
                 curveFormula += exprLine;
                 fc->setFormula(curveFormula);
                 // 各データ曲線と同じ軸に付ける（右軸の曲線のフィットが左軸に付かないように）。
-                if (QwtPlotCurve *src = d_graph->curve(curveTitles[m]))
+                if (QwtPlotCurve *src = d_graph->curve(uniqueCurveTitles[m]))
                     attachToSourceAxes(fc, src);
                 d_graph->insertPlotItem(fc, Graph::Line);
                 d_graph->addFitCurve(fc);
@@ -2158,9 +2255,15 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
                        : (sumOfSquaresNegligible(unwt_rss_total, sumSqY_total) ? 1.0 : nanVal))
             : nanVal;
 
+    QPointer<NonLinearFit> self(this);
+    QPointer<ApplicationWindow> safeApp(app);
     // Store curve 0 state & global diagnostics (total active points, global free parameters,
     // global weighted chi^2, global unweighted RSS, and UNSCALED covariance) on this instance.
-    setDataFromCurve(curveTitles[0], d_graph);
+    if (d_graph) {
+        setDataFromCurve(uniqueCurveTitles[0], d_graph);
+        if (!self || !d_graph)
+            return false;
+    }
     d_y_error_source = allAssociatedErrors ? AssociatedErrors : UnknownErrors;
     d_results = fittedParams[0];
     d_result_errors.clear();
@@ -2183,11 +2286,11 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
     }
 
     // Create Global Fit Summary Table
-    if (summaryOut || !d_silent) {
-        QString tblName = app->generateUniqueName(tr("GlobalFitSummary"));
+    if ((summaryOut || !d_silent) && safeApp) {
+        QString tblName = safeApp->generateUniqueName(tr("GlobalFitSummary"));
         int totalRows = M * P;
-        Table *tbl = app->newTable(tblName, totalRows, 7);
-        if (tbl) {
+        Table *tbl = safeApp->newTable(tblName, totalRows, 7);
+        if (tbl && self) {
             tbl->setHeader(QStringList() << tr("Dataset") << tr("Parameter") << tr("Shared")
                                          << tr("Value") << tr("Error") << tr("Curve_R2")
                                          << tr("Global_R2"));
@@ -2201,7 +2304,7 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
             for (int m = 0; m < M; ++m) {
                 for (int j = 0; j < P; ++j) {
                     bool isShared = (j < sharedFlags.size()) ? sharedFlags[j] : false;
-                    tbl->column(0)->setTextAt(rowIdx, curveTitles[m]);
+                    tbl->column(0)->setTextAt(rowIdx, uniqueCurveTitles[m]);
                     tbl->column(1)->setTextAt(rowIdx, d_param_names[j]);
                     tbl->column(2)->setTextAt(rowIdx, isShared ? QString("Yes") : QString("No"));
                     tbl->column(3)->setValueAt(rowIdx, fittedParams[size_t(m)][size_t(j)]);
@@ -2227,8 +2330,8 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
         }
     }
 
-    if (app && app->writeFitResultsToLog && !d_silent && d_graph)
-        app->updateLog(logFitInfo(d_results, d_last_iterations, GSL_SUCCESS, d_graph->parentPlotName()));
+    if (self && safeApp && safeApp->writeFitResultsToLog && !d_silent && d_graph)
+        safeApp->updateLog(logFitInfo(d_results, d_last_iterations, GSL_SUCCESS, d_graph->parentPlotName()));
 
     return true;
 }
@@ -2237,8 +2340,17 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
                                   const QVector<double> &initVals)
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
-    if (d_init_err || d_x.empty() || d_y.size() != d_x.size() || paramNames.isEmpty())
+    if (d_init_err || d_x.empty() || d_y.size() != d_x.size() || paramNames.isEmpty()
+        || paramNames.size() > 512)
         return false;
+
+    QSet<QString> seenParams;
+    for (const QString &pn : paramNames) {
+        const QString trimmed = pn.trimmed();
+        if (trimmed.isEmpty() || seenParams.contains(trimmed))
+            return false;
+        seenParams.insert(trimmed);
+    }
 
     QString normExpr = normalizeImplicitExpr(implicitExprFxy);
     if (normExpr.isEmpty())
@@ -2251,6 +2363,8 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
     std::vector<double> savedMax = d_param_max;
 
     setParametersList(paramNames);
+    if (d_init_err || d_p == 0 || !d_param_init || !covar)
+        return false;
     setFormula(normExpr);
 
     d_param_fixed = savedFixed;
@@ -2357,12 +2471,11 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
     MyParser parser;
     double var_x = 0.0, var_y = 0.0;
     std::vector<double> var_p(size_t(P), 1.0);
-    parser.DefineVar(toString<mu::string_type>(QString("x")), &var_x);
-    parser.DefineVar(toString<mu::string_type>(QString("y")), &var_y);
-    for (int j = 0; j < P; ++j)
-        parser.DefineVar(toString<mu::string_type>(paramNames[j]), &var_p[size_t(j)]);
-
     try {
+        parser.DefineVar(toString<mu::string_type>(QString("x")), &var_x);
+        parser.DefineVar(toString<mu::string_type>(QString("y")), &var_y);
+        for (int j = 0; j < P; ++j)
+            parser.DefineVar(toString<mu::string_type>(paramNames[j]), &var_p[size_t(j)]);
         parser.SetExpr(normExpr);
         (void)parser.Eval();
     } catch (...) {
@@ -2395,6 +2508,12 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
 
     if (n_free > 0) {
         gsl_vector *u_init = gsl_vector_alloc(n_free);
+        if (!u_init) {
+            d_convergence = NoProgress;
+            chi_2 = -1.0;
+            d_results.assign(d_p, nanVal);
+            return false;
+        }
         for (size_t k = 0; k < n_free; ++k)
             gsl_vector_set(u_init, k, u0[k]);
 
@@ -2415,6 +2534,13 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
 
         gsl_multifit_fdfsolver *s =
                 gsl_multifit_fdfsolver_alloc(gsl_multifit_fdfsolver_lmsder, n, n_free);
+        if (!s) {
+            d_convergence = NoProgress;
+            chi_2 = -1.0;
+            d_results.assign(d_p, nanVal);
+            gsl_vector_free(u_init);
+            return false;
+        }
         int status = gsl_multifit_fdfsolver_set(s, &fdf, u_init);
         if (status != GSL_SUCCESS) {
             d_convergence = NoProgress;
@@ -2493,7 +2619,19 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
         // Store UNSCALED (J_p^T J_p)^-1 in covar so Fit::parameterStdError / Fit::errors /
         // Fit::covarianceMatrix apply effectiveCovarScale() = ssr / dof exactly once.
         gsl_matrix *J_u = gsl_matrix_alloc(n, n_free);
-        gsl_matrix *cov_free = gsl_matrix_alloc(n_free, n_free);
+        gsl_matrix *cov_free = J_u ? gsl_matrix_alloc(n_free, n_free) : nullptr;
+        if (!J_u || !cov_free) {
+            if (J_u)
+                gsl_matrix_free(J_u);
+            if (cov_free)
+                gsl_matrix_free(cov_free);
+            gsl_multifit_fdfsolver_free(s);
+            gsl_vector_free(u_init);
+            d_convergence = NoProgress;
+            chi_2 = -1.0;
+            d_results.assign(d_p, nanVal);
+            return false;
+        }
 #if GSL_MAJOR_VERSION < 2
         gsl_matrix_memcpy(J_u, s->J);
 #else
@@ -2791,15 +2929,18 @@ void NonLinearFit::showGlobalFitDialog(ApplicationWindow *app, Graph *g)
         return;
     QStringList curves = g->analysableCurvesList();
     if (curves.isEmpty()) {
-        QMessageBox::warning(app, tr("Global Curve Fit"),
-                             tr("The active graph contains no analysable data curves."));
+        execSafeMessageBox(QMessageBox::Warning, app, tr("Global Curve Fit"),
+                           tr("The active graph contains no analysable data curves."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(tr("Global Nonlinear Curve Fit (Shared Parameters)"));
-    dlg.resize(540, 480);
-    QVBoxLayout *mainLayout = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> safeApp(app);
+    QPointer<Graph> safeG(g);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(safeApp.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Global Nonlinear Curve Fit (Shared Parameters)"));
+    dlg->resize(540, 480);
+    QVBoxLayout *mainLayout = new QVBoxLayout(dlg);
 
     QGroupBox *gbCurves = new QGroupBox(tr("1. Datasets to Fit Simultaneously"));
     QVBoxLayout *cl = new QVBoxLayout(gbCurves);
@@ -2869,11 +3010,11 @@ void NonLinearFit::showGlobalFitDialog(ApplicationWindow *app, Graph *g)
 
     QDialogButtonBox *btns =
             new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     mainLayout->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !safeApp || !safeG || !dlgGuard.ptr)
         return;
 
     QStringList chosenCurves;
@@ -2884,18 +3025,18 @@ void NonLinearFit::showGlobalFitDialog(ApplicationWindow *app, Graph *g)
     if (chosenCurves.isEmpty())
         return;
 
-    NonLinearFit fitter(app, g);
-    if (modelBox->currentIndex() > 0) {
-        QString modelKey = modelBox->currentData().toString();
+    const int modelIdx = modelBox->currentIndex();
+    QString modelKey;
+    QStringList pNames;
+    QString formulaText;
+    if (modelIdx > 0) {
+        modelKey = modelBox->currentData().toString();
         if (modelKey.isEmpty())
             modelKey = modelBox->currentText();
-        fitter.setBuiltInModel(modelKey);
     } else {
-        QStringList pNames;
         for (int i = 0; i < paramTable->rowCount(); ++i)
             pNames << paramTable->item(i, 0)->text();
-        fitter.setParametersList(pNames);
-        fitter.setFormula(formulaEdit->text().trimmed());
+        formulaText = formulaEdit->text().trimmed();
     }
 
     QVector<bool> sharedFlags(paramTable->rowCount(), false);
@@ -2904,14 +3045,35 @@ void NonLinearFit::showGlobalFitDialog(ApplicationWindow *app, Graph *g)
         sharedFlags[i] = (cb && cb->isChecked());
     }
 
+    SafeWidgetGuard<NonLinearFit> fitterGuard{ QPointer<NonLinearFit>(
+            new NonLinearFit(safeApp.data(), safeG.data())) };
+    if (!fitterGuard.ptr || !safeApp || !safeG)
+        return;
+    if (modelIdx > 0) {
+        fitterGuard.ptr->setBuiltInModel(modelKey);
+        if (!fitterGuard.ptr || !safeApp || !safeG)
+            return;
+    } else {
+        fitterGuard.ptr->setParametersList(pNames);
+        if (!fitterGuard.ptr || !safeApp || !safeG)
+            return;
+        fitterGuard.ptr->setFormula(formulaText);
+        if (!fitterGuard.ptr || !safeApp || !safeG)
+            return;
+    }
+
     Table *summary = nullptr;
-    if (!fitter.fitGlobal(chosenCurves, sharedFlags, &summary)) {
-        if (!isNonInteractiveFit(app)) {
-            QMessageBox::warning(app, tr("Global Curve Fit"),
-                                 tr("Global nonlinear curve fit failed."));
+    const bool fitOk = fitterGuard.ptr->fitGlobal(chosenCurves, sharedFlags, &summary);
+    if (!fitterGuard.ptr || !safeApp)
+        return;
+    if (!fitOk) {
+        if (!isNonInteractiveFit(safeApp.data())) {
+            execSafeMessageBox(QMessageBox::Warning, safeApp.data(), tr("Global Curve Fit"),
+                               tr("Global nonlinear curve fit failed."));
         }
-    } else if (!fitter.converged() && !isNonInteractiveFit(app)) {
-        QMessageBox::warning(app, tr("Global Curve Fit"), fitter.convergenceMessage());
+    } else if (!fitterGuard.ptr->converged() && !isNonInteractiveFit(safeApp.data())) {
+        execSafeMessageBox(QMessageBox::Warning, safeApp.data(), tr("Global Curve Fit"),
+                           fitterGuard.ptr->convergenceMessage());
     }
 }
 
@@ -2921,15 +3083,18 @@ void NonLinearFit::showImplicitFitDialog(ApplicationWindow *app, Graph *g)
         return;
     QStringList curves = g->analysableCurvesList();
     if (curves.isEmpty()) {
-        QMessageBox::warning(app, tr("Implicit / ODR Fit"),
-                             tr("The active graph contains no analysable data curves."));
+        execSafeMessageBox(QMessageBox::Warning, app, tr("Implicit / ODR Fit"),
+                           tr("The active graph contains no analysable data curves."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(tr("Implicit / Orthogonal Distance Regression (ODR) Fit"));
-    dlg.resize(480, 260);
-    QFormLayout *fl = new QFormLayout(&dlg);
+    QPointer<ApplicationWindow> safeApp(app);
+    QPointer<Graph> safeG(g);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(safeApp.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Implicit / Orthogonal Distance Regression (ODR) Fit"));
+    dlg->resize(480, 260);
+    QFormLayout *fl = new QFormLayout(dlg);
 
     QComboBox *curveBox = new QComboBox();
     curveBox->addItems(curves);
@@ -2944,13 +3109,15 @@ void NonLinearFit::showImplicitFitDialog(ApplicationWindow *app, Graph *g)
 
     QDialogButtonBox *btns =
             new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     fl->addRow(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !safeApp || !safeG || !dlgGuard.ptr)
         return;
 
+    const QString curveName = curveBox->currentText();
+    const QString exprText = exprEdit->text();
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
     QStringList pNames = paramsEdit->text().split(QRegExp("[,;\\s]+"), Qt::SkipEmptyParts);
     QStringList initStrs = initEdit->text().split(QRegExp("[,;\\s]+"), Qt::SkipEmptyParts);
@@ -2964,14 +3131,23 @@ void NonLinearFit::showImplicitFitDialog(ApplicationWindow *app, Graph *g)
         initVals.push_back(v);
     }
 
-    NonLinearFit fitter(app, g, curveBox->currentText());
-    if (fitter.fitImplicitODR(exprEdit->text(), pNames, initVals)) {
-        fitter.parametersTable(app->generateUniqueName(tr("ImplicitODRParams")));
-        if (!fitter.converged() && !isNonInteractiveFit(app))
-            QMessageBox::warning(app, tr("Implicit / ODR Fit"), fitter.convergenceMessage());
-    } else if (!isNonInteractiveFit(app)) {
-        QMessageBox::warning(app, tr("Implicit / ODR Fit"),
-                             tr("Implicit ODR curve fit failed. Check formula and initial guesses."));
+    SafeWidgetGuard<NonLinearFit> fitterGuard{ QPointer<NonLinearFit>(
+            new NonLinearFit(safeApp.data(), safeG.data(), curveName)) };
+    if (!fitterGuard.ptr || !safeApp || !safeG)
+        return;
+    const bool fitOk = fitterGuard.ptr->fitImplicitODR(exprText, pNames, initVals);
+    if (!fitterGuard.ptr || !safeApp)
+        return;
+    if (fitOk) {
+        fitterGuard.ptr->parametersTable(safeApp->generateUniqueName(tr("ImplicitODRParams")));
+        if (!fitterGuard.ptr || !safeApp)
+            return;
+        if (!fitterGuard.ptr->converged() && !isNonInteractiveFit(safeApp.data()))
+            execSafeMessageBox(QMessageBox::Warning, safeApp.data(), tr("Implicit / ODR Fit"),
+                               fitterGuard.ptr->convergenceMessage());
+    } else if (!isNonInteractiveFit(safeApp.data())) {
+        execSafeMessageBox(QMessageBox::Warning, safeApp.data(), tr("Implicit / ODR Fit"),
+                           tr("Implicit ODR curve fit failed. Check formula and initial guesses."));
     }
 }
 
@@ -2981,15 +3157,18 @@ void NonLinearFit::showModelComparisonDialog(ApplicationWindow *app, Graph *g)
         return;
     QStringList curves = g->analysableCurvesList();
     if (curves.isEmpty()) {
-        QMessageBox::warning(app, tr("Model Comparison (AIC / BIC)"),
-                             tr("The active graph contains no analysable data curves."));
+        execSafeMessageBox(QMessageBox::Warning, app, tr("Model Comparison (AIC / BIC)"),
+                           tr("The active graph contains no analysable data curves."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(tr("Compare Candidate Models (AIC / AICc / BIC Ranking)"));
-    dlg.resize(460, 420);
-    QVBoxLayout *vl = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> safeApp(app);
+    QPointer<Graph> safeG(g);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(safeApp.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Compare Candidate Models (AIC / AICc / BIC Ranking)"));
+    dlg->resize(460, 420);
+    QVBoxLayout *vl = new QVBoxLayout(dlg);
 
     QHBoxLayout *hl = new QHBoxLayout();
     hl->addWidget(new QLabel(tr("Dataset:")));
@@ -3022,11 +3201,11 @@ void NonLinearFit::showModelComparisonDialog(ApplicationWindow *app, Graph *g)
 
     QDialogButtonBox *btns =
             new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     vl->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !safeApp || !safeG || !dlgGuard.ptr)
         return;
 
     QStringList chosen;
@@ -3037,5 +3216,5 @@ void NonLinearFit::showModelComparisonDialog(ApplicationWindow *app, Graph *g)
     if (chosen.isEmpty())
         return;
 
-    Fit::compareModels(app, g, curveBox->currentText(), chosen);
+    Fit::compareModels(safeApp.data(), safeG.data(), curveBox->currentText(), chosen);
 }

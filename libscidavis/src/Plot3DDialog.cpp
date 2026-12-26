@@ -32,6 +32,7 @@
 #include "Plot3DDialog.h"
 #include "TextDialog.h"
 #include "MyParser.h"
+#include "SafeModalDialog.h"
 #include "SymbolDialog.h"
 
 #include <QListWidget>
@@ -43,14 +44,11 @@
 #include <QLabel>
 #include <QStackedWidget>
 #include <QWidget>
-#include <QMessageBox>
 #include <QComboBox>
 #include <QWidgetList>
-#include <QFileDialog>
 #include <QGroupBox>
+#include <QPointer>
 #include <QSignalBlocker>
-#include <QFontDialog>
-#include <QColorDialog>
 
 #include <cmath>
 #include <limits>
@@ -580,8 +578,8 @@ void Plot3DDialog::pickDataColorMap()
         return;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QString fn = QFileDialog::getOpenFileName(msgParent.data(), QString(), d_plot->colorMap(),
-                                              tr("Colormap files") + " (*.map *.MAP)");
+    QString fn = SafeModal::getOpenFileName(msgParent.data(), QString(), d_plot->colorMap(),
+                                            tr("Colormap files") + " (*.map *.MAP)");
     if (!self)
         return;
     if (!fn.isEmpty())
@@ -593,7 +591,7 @@ QColor Plot3DDialog::pickFromColor()
     const QColor prev = fromColor;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(prev, msgParent.data());
+    QColor c = SafeModal::getColor(prev, msgParent.data());
     if (!self)
         return QColor();
     if (!c.isValid())
@@ -608,7 +606,7 @@ QColor Plot3DDialog::pickToColor()
     const QColor prev = toColor;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(prev, msgParent.data());
+    QColor c = SafeModal::getColor(prev, msgParent.data());
     if (!self)
         return QColor();
     if (!c.isValid())
@@ -623,7 +621,7 @@ QColor Plot3DDialog::pickGridColor()
     const QColor prev = gridColor;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(prev, msgParent.data());
+    QColor c = SafeModal::getColor(prev, msgParent.data());
     if (!self)
         return QColor();
     if (!c.isValid())
@@ -638,7 +636,7 @@ QColor Plot3DDialog::pickAxesColor()
     const QColor prev = axesColor;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(prev, msgParent.data());
+    QColor c = SafeModal::getColor(prev, msgParent.data());
     if (!self)
         return QColor();
     if (!c.isValid())
@@ -653,7 +651,7 @@ QColor Plot3DDialog::pickBgColor()
     const QColor prev = bgColor;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(prev, msgParent.data());
+    QColor c = SafeModal::getColor(prev, msgParent.data());
     if (!self)
         return QColor();
     if (!c.isValid())
@@ -668,7 +666,7 @@ QColor Plot3DDialog::pickNumberColor()
     const QColor prev = numColor;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(prev, msgParent.data());
+    QColor c = SafeModal::getColor(prev, msgParent.data());
     if (!self)
         return QColor();
     if (!c.isValid())
@@ -683,7 +681,7 @@ QColor Plot3DDialog::pickLabelColor()
     const QColor prev = labelColor;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(prev, msgParent.data());
+    QColor c = SafeModal::getColor(prev, msgParent.data());
     if (!self)
         return QColor();
     if (!c.isValid())
@@ -698,7 +696,7 @@ QColor Plot3DDialog::pickTitleColor()
     const QColor prev = titleColor;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(prev, msgParent.data());
+    QColor c = SafeModal::getColor(prev, msgParent.data());
     if (!self)
         return QColor();
     if (!c.isValid())
@@ -710,10 +708,10 @@ QColor Plot3DDialog::pickTitleColor()
 
 void Plot3DDialog::pickTitleFont()
 {
-    bool ok;
+    bool ok = false;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QFont font = QFontDialog::getFont(&ok, titleFont, msgParent.data());
+    QFont font = SafeModal::getFont(&ok, titleFont, msgParent.data());
     if (!self)
         return;
     if (ok) {
@@ -725,10 +723,10 @@ void Plot3DDialog::pickTitleFont()
 
 void Plot3DDialog::pickNumbersFont()
 {
-    bool ok;
+    bool ok = false;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QFont font = QFontDialog::getFont(&ok, numbersFont, msgParent.data());
+    QFont font = SafeModal::getFont(&ok, numbersFont, msgParent.data());
     if (!self)
         return;
     if (ok) {
@@ -793,7 +791,7 @@ QColor Plot3DDialog::pickMeshColor()
     const QColor prev = meshColor;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(prev, msgParent.data());
+    QColor c = SafeModal::getColor(prev, msgParent.data());
     if (!self)
         return QColor();
     if (!c.isValid())
@@ -908,12 +906,14 @@ bool Plot3DDialog::updatePlot()
         double start, end;
         bool error = false;
         QPointer<Plot3DDialog> self(this);
+        QPointer<QWidget> msgParent(parentWidget());
         try {
             MyParser parser;
             parser.SetExpr(from);
             start = parser.Eval();
         } catch (mu::ParserError &e) {
-            QMessageBox::critical(0, tr("Start limit error"), QStringFromString(e.GetMsg()));
+            SafeModal::critical(msgParent.data(), tr("Start limit error"),
+                                QStringFromString(e.GetMsg()));
             if (!self)
                 return false;
             boxFrom->setFocus();
@@ -925,7 +925,8 @@ bool Plot3DDialog::updatePlot()
             parser.SetExpr(to);
             end = parser.Eval();
         } catch (mu::ParserError &e) {
-            QMessageBox::critical(0, tr("End limit error"), QStringFromString(e.GetMsg()));
+            SafeModal::critical(msgParent.data(), tr("End limit error"),
+                                QStringFromString(e.GetMsg()));
             if (!self)
                 return false;
             boxTo->setFocus();
@@ -934,8 +935,8 @@ bool Plot3DDialog::updatePlot()
         }
 
         if (start >= end) {
-            QMessageBox::critical(0, tr("Input error"),
-                                  tr("Please enter scale limits that satisfy: from < to!"));
+            SafeModal::critical(msgParent.data(), tr("Input error"),
+                                tr("Please enter scale limits that satisfy: from < to!"));
             if (!self)
                 return false;
             boxTo->setFocus();
@@ -989,13 +990,13 @@ void Plot3DDialog::setAxesFonts(const QFont &xf, const QFont &yf, const QFont &z
 
 void Plot3DDialog::pickAxisLabelFont()
 {
-    bool ok;
+    bool ok = false;
     QFont font;
     QPointer<Plot3DDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
     switch (axesList2->currentRow()) {
     case 0:
-        font = QFontDialog::getFont(&ok, xAxisFont, msgParent.data());
+        font = SafeModal::getFont(&ok, xAxisFont, msgParent.data());
         if (!self)
             return;
         if (ok)
@@ -1005,7 +1006,7 @@ void Plot3DDialog::pickAxisLabelFont()
         break;
 
     case 1:
-        font = QFontDialog::getFont(&ok, yAxisFont, msgParent.data());
+        font = SafeModal::getFont(&ok, yAxisFont, msgParent.data());
         if (!self)
             return;
         if (ok)
@@ -1015,7 +1016,7 @@ void Plot3DDialog::pickAxisLabelFont()
         break;
 
     case 2:
-        font = QFontDialog::getFont(&ok, zAxisFont, msgParent.data());
+        font = SafeModal::getFont(&ok, zAxisFont, msgParent.data());
         if (!self)
             return;
         if (ok)

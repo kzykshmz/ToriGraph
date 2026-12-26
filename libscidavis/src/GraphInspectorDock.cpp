@@ -55,6 +55,7 @@
 #include "ImportASCIIDialog.h"
 #include "Workbook.h"
 #include "XlsxImport.h"
+#include "SafeModalDialog.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -1565,6 +1566,8 @@ void GraphInspectorDock::connectTableSignals(Table *table)
                 [refreshIfActiveTable](int, int) { refreshIfActiveTable(); });
         connect(table->d_future_table.data(), &future::Table::columnsRemoved, this,
                 [refreshIfActiveTable](int, int) { refreshIfActiveTable(); });
+        connect(table->d_future_table.data(), &future::Table::columnsReplaced, this,
+                [refreshIfActiveTable](int, int) { refreshIfActiveTable(); });
         connect(table->d_future_table.data(), &future::Table::headerDataChanged, this,
                 [refreshIfActiveTable](Qt::Orientation o, int, int) {
                     if (o == Qt::Horizontal)
@@ -2271,9 +2274,17 @@ QWidget *GraphInspectorDock::buildQuickStartEmptyState()
                 "Excel Workbooks (*.xlsx *.xlsm);;"
                 "CSV / Text Data (*.csv *.tsv *.txt *.dat);;"
                 "All Files (*)");
-        const QStringList files = QFileDialog::getOpenFileNames(
-                appGuard, tr("Import Excel (.xlsx) / CSV"), startDir, filter);
-        if (!self || !appGuard || files.isEmpty())
+        SafeWidgetGuard<QFileDialog> dlgGuard{ QPointer<QFileDialog>(new QFileDialog(
+                appGuard.data(), tr("Import Excel (.xlsx) / CSV"), startDir, filter)) };
+        if (!dlgGuard.ptr)
+            return;
+        dlgGuard.ptr->setFileMode(QFileDialog::ExistingFiles);
+        dlgGuard.ptr->setAcceptMode(QFileDialog::AcceptOpen);
+        const int res = dlgGuard.ptr->exec();
+        if (!self || !appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
+            return;
+        const QStringList files = dlgGuard.ptr->selectedFiles();
+        if (files.isEmpty())
             return;
         appGuard->asciiDirPath = QFileInfo(files.first()).absolutePath();
         QStringList summaries;
@@ -2575,9 +2586,16 @@ QColor GraphInspectorDock::pickColorInteractive(QWidget *parent, const QColor &i
             else
                 dialogParent = win;
         }
-        const QColor custom = QColorDialog::getColor(
-                initial.isValid() ? initial : QColor(Qt::black), dialogParent, title,
-                QColorDialog::ShowAlphaChannel);
+        SafeWidgetGuard<QColorDialog> colorGuard{ QPointer<QColorDialog>(new QColorDialog(
+                initial.isValid() ? initial : QColor(Qt::black), dialogParent)) };
+        if (!colorGuard.ptr)
+            return QColor();
+        colorGuard.ptr->setWindowTitle(title);
+        colorGuard.ptr->setOption(QColorDialog::ShowAlphaChannel, true);
+        const int cres = colorGuard.ptr->exec();
+        if (!parentGuard || !colorGuard.ptr || cres != QDialog::Accepted)
+            return QColor();
+        const QColor custom = colorGuard.ptr->selectedColor();
         if (custom.isValid())
             ColorHistory::add(custom);
         return custom;

@@ -140,6 +140,7 @@ bool QwtBarCurve::stackedValueRange(int idx, double &baseValOut, double &topValO
     double posBefore = 0.0;
     double negBefore = 0.0;
     double absTotal = 0.0;
+    double maxAbs = 0.0;
     bool seenSelf = false;
     const double tol = 1e-12 * qMax(1.0, std::fabs(catVal));
     const QList<QwtPlotItem *> items = const_cast<Plot *>(p)->curvesList();
@@ -189,7 +190,30 @@ bool QwtBarCurve::stackedValueRange(int idx, double &baseValOut, double &topValO
             }
         }
 
-        if (val > 0.0) {
+        if (d_stack_mode == StackPercent100) {
+            const double av = std::fabs(val);
+            if (av > 0.0) {
+                if (av > maxAbs) {
+                    if (maxAbs > 0.0) {
+                        const double ratio = maxAbs / av;
+                        absTotal *= ratio;
+                        posBefore *= ratio;
+                        negBefore *= ratio;
+                    }
+                    maxAbs = av;
+                }
+                const double sv = val / maxAbs;
+                if (sv > 0.0) {
+                    absTotal += sv;
+                    if (bc != this && !seenSelf)
+                        posBefore += sv;
+                } else if (sv < 0.0) {
+                    absTotal += -sv;
+                    if (bc != this && !seenSelf)
+                        negBefore += sv;
+                }
+            }
+        } else if (val > 0.0) {
             absTotal += val;
             if (bc != this && !seenSelf)
                 posBefore += val;
@@ -202,9 +226,24 @@ bool QwtBarCurve::stackedValueRange(int idx, double &baseValOut, double &topValO
             seenSelf = true;
     }
 
-    const double scale = (d_stack_mode == StackPercent100)
-            ? ((absTotal > 0.0) ? (100.0 / absTotal) : 0.0)
-            : 1.0;
+    if (d_stack_mode == StackPercent100) {
+        const double scale = (absTotal > 0.0 && maxAbs > 0.0) ? (100.0 / absTotal) : 0.0;
+        if (scaleOut) {
+            const double s = (maxAbs > 0.0) ? (scale / maxAbs) : 0.0;
+            *scaleOut = std::isfinite(s) ? s : 0.0;
+        }
+        const double scaledSelf = (maxAbs > 0.0) ? (selfVal / maxAbs) : 0.0;
+        if (selfVal >= 0.0) {
+            baseValOut = posBefore * scale;
+            topValOut = (posBefore + scaledSelf) * scale;
+        } else {
+            baseValOut = negBefore * scale;
+            topValOut = (negBefore + scaledSelf) * scale;
+        }
+        return true;
+    }
+
+    const double scale = 1.0;
     if (scaleOut)
         *scaleOut = scale;
     if (selfVal >= 0.0) {

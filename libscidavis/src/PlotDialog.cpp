@@ -47,6 +47,7 @@
 #include "QwtPieCurve.h"
 #include "ColorMapEditor.h"
 #include "QStringStdString.h"
+#include "SafeModalDialog.h"
 #include "core/column/Column.h"
 
 #include <QRegularExpression>
@@ -527,15 +528,18 @@ void PlotDialog::showPlotAssociations(QTreeWidgetItem *item, int)
         return;
 
     if (it->rtti() == QwtPlotItem::Rtti_PlotSpectrogram) {
-        Spectrogram *sp = (Spectrogram *)it;
-        if (sp->matrix())
+        Spectrogram *sp = dynamic_cast<Spectrogram *>(it);
+        if (sp && sp->matrix())
             sp->matrix()->showMaximized();
         return;
     }
 
+    const PlotCurve *pc = dynamic_cast<const PlotCurve *>(it);
+    if (!pc)
+        return;
     Graph *g = ci->graph();
     const int idx = ci->plotItemIndex();
-    if (((PlotCurve *)it)->type() == Graph::Function) {
+    if (pc->type() == Graph::Function) {
         close();
         app->showFunctionDialog(g, idx);
     } else {
@@ -565,8 +569,11 @@ void PlotDialog::editCurve()
     if (!pi || pi->rtti() != QwtPlotItem::Rtti_PlotCurve)
         return;
 
+    const PlotCurve *pc = dynamic_cast<const PlotCurve *>(pi);
+    if (!pc)
+        return;
     int index = item->plotItemIndex();
-    int curveType = static_cast<const PlotCurve *>(pi)->type();
+    int curveType = pc->type();
     QPointer<Graph> safeG(item->graph());
 
 #if QT_VERSION >= 0x050000
@@ -2708,10 +2715,12 @@ void PlotDialog::contextMenuEvent(QContextMenuEvent *e)
         contextMenu.addAction(tr("&Delete"), this, SLOT(removeSelectedCurve()));
 
         if (it->rtti() == QwtPlotItem::Rtti_PlotCurve) {
-            if (((PlotCurve *)it)->type() == Graph::Function)
-                contextMenu.addAction(tr("&Edit..."), this, SLOT(editCurve()));
-            else
-                contextMenu.addAction(tr("&Plot Associations..."), this, SLOT(editCurve()));
+            if (const PlotCurve *pc = dynamic_cast<const PlotCurve *>(it)) {
+                if (pc->type() == Graph::Function)
+                    contextMenu.addAction(tr("&Edit..."), this, SLOT(editCurve()));
+                else
+                    contextMenu.addAction(tr("&Plot Associations..."), this, SLOT(editCurve()));
+            }
         }
         contextMenu.exec(globalPos);
     }
@@ -2747,7 +2756,7 @@ void PlotDialog::removeSelectedCurve()
         QPointer<MultiLayer> safeMl(d_ml ? d_ml.data() : graph->multiLayerParent());
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
             const QString curveTitle = targetPi ? targetPi->title().text() : item->text(0);
-            if (QMessageBox::question(
+            if (SafeModal::question(
                         msgParent.data(), tr("Remove Curve"),
                         tr("Remove curve \"%1\" from the plot?").arg(curveTitle),
                         QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
@@ -3337,7 +3346,9 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
 
     int curveType = item->plotItemType();
     if (curveType == Graph::Pie) {
-        QwtPieCurve *pie = (QwtPieCurve *)i;
+        QwtPieCurve *pie = dynamic_cast<QwtPieCurve *>(const_cast<QwtPlotItem *>(i));
+        if (!pie)
+            return;
         boxRadius->setValue(pie->ray());
         boxPiePattern->setPattern(pie->pattern());
         boxPieLineWidth->setValue(pie->pen().width());
@@ -3353,7 +3364,9 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
 
     if (i->rtti() == QwtPlotItem::Rtti_PlotSpectrogram) {
         btnEditCurve->hide();
-        Spectrogram *sp = (Spectrogram *)i;
+        Spectrogram *sp = dynamic_cast<Spectrogram *>(const_cast<QwtPlotItem *>(i));
+        if (!sp)
+            return;
 
         imageGroupBox->setChecked(sp->testDisplayMode(QwtPlotSpectrogram::ImageMode));
 
@@ -3413,7 +3426,9 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
         return;
     }
 
-    PlotCurve *c = (PlotCurve *)i;
+    PlotCurve *c = dynamic_cast<PlotCurve *>(const_cast<QwtPlotItem *>(i));
+    if (!c)
+        return;
     if (c->type() == Graph::Function)
         btnEditCurve->setText(tr("&Edit..."));
     else
@@ -3560,7 +3575,7 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
 
     if (curveType == Graph::VerticalBars || curveType == Graph::HorizontalBars
         || curveType == Graph::Histogram) { // spacing page
-        QwtBarCurve *b = (QwtBarCurve *)i;
+        QwtBarCurve *b = dynamic_cast<QwtBarCurve *>(const_cast<QwtPlotItem *>(i));
         if (b) {
             gapBox->setValue(b->gap());
             offsetBox->setValue(b->offset());
@@ -3568,7 +3583,7 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
     }
 
     if (curveType == Graph::Histogram) { // Histogram page
-        QwtHistogram *h = (QwtHistogram *)i;
+        QwtHistogram *h = dynamic_cast<QwtHistogram *>(const_cast<QwtPlotItem *>(i));
         if (h) {
             automaticBox->setChecked(h->autoBinning());
             binSizeBox->setText(formatLocaleScalar(h->binSize()));
@@ -3579,7 +3594,7 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
     }
 
     if (curveType == Graph::VectXYXY || curveType == Graph::VectXYAM) { // Vector page
-        VectorCurve *v = (VectorCurve *)i;
+        VectorCurve *v = dynamic_cast<VectorCurve *>(const_cast<QwtPlotItem *>(i));
         if (v) {
             vectColorBox->setColor(v->color());
             vectWidthBox->setValue(v->width());
@@ -3592,7 +3607,7 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
     }
 
     if (curveType == Graph::ErrorBars) {
-        QwtErrorPlotCurve *err = (QwtErrorPlotCurve *)i;
+        QwtErrorPlotCurve *err = dynamic_cast<QwtErrorPlotCurve *>(const_cast<QwtPlotItem *>(i));
         if (err) {
             xBox->setChecked(err->xErrors());
             const double errW =
@@ -3608,7 +3623,7 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
     }
 
     if (curveType == Graph::Box) {
-        BoxCurve *b = (BoxCurve *)i;
+        BoxCurve *b = dynamic_cast<BoxCurve *>(const_cast<QwtPlotItem *>(i));
         if (b) {
             boxMaxStyle->setStyle(b->maxStyle());
             boxMinStyle->setStyle(b->minStyle());
@@ -4303,50 +4318,51 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
 
         if (tabsToCommit.contains(spectrogramPage)
             && plotItem->rtti() == QwtPlotItem::Rtti_PlotSpectrogram) {
-            Spectrogram *sp = static_cast<Spectrogram *>(plotItem);
-            // Data flags first: each setter rebuilds the raster data, and the custom Z range below
-            // is given in data units whatever the colour scale is.
-            if (boxLogColorScale)
-                sp->setLogColorScale(boxLogColorScale->isChecked());
-            if (boxCellBlocks)
-                sp->setCellBlocks(boxCellBlocks->isChecked());
-            sp->setCustomValueRange(boxCustomZRange->isChecked(), boxZMin->value(),
-                                    boxZMax->value());
-            sp->setLevelsNumber(levelsBox->value());
-            if (autoContourBox->isChecked())
-                sp->setDefaultContourPen(Qt::NoPen);
-            else
-                sp->setDefaultContourPen(QPen(levelsColorBox->color(), contourWidthBox->value(),
-                                              Graph::getPenStyle(boxContourStyle->currentIndex())));
+            if (Spectrogram *sp = dynamic_cast<Spectrogram *>(plotItem)) {
+                // Data flags first: each setter rebuilds the raster data, and the custom Z range
+                // below is given in data units whatever the colour scale is.
+                if (boxLogColorScale)
+                    sp->setLogColorScale(boxLogColorScale->isChecked());
+                if (boxCellBlocks)
+                    sp->setCellBlocks(boxCellBlocks->isChecked());
+                sp->setCustomValueRange(boxCustomZRange->isChecked(), boxZMin->value(),
+                                        boxZMax->value());
+                sp->setLevelsNumber(levelsBox->value());
+                if (autoContourBox->isChecked())
+                    sp->setDefaultContourPen(Qt::NoPen);
+                else
+                    sp->setDefaultContourPen(QPen(levelsColorBox->color(), contourWidthBox->value(),
+                                                  Graph::getPenStyle(boxContourStyle->currentIndex())));
 
-            sp->setDisplayMode(QwtPlotSpectrogram::ContourMode, levelsGroupBox->isChecked());
-            sp->setDisplayMode(QwtPlotSpectrogram::ImageMode, imageGroupBox->isChecked());
+                sp->setDisplayMode(QwtPlotSpectrogram::ContourMode, levelsGroupBox->isChecked());
+                sp->setDisplayMode(QwtPlotSpectrogram::ImageMode, imageGroupBox->isChecked());
 
-            const auto preset =
-                    static_cast<Spectrogram::ColorMapPreset>(boxColorMapPreset->currentIndex());
-            const bool rev = boxReversePalette->isChecked();
-            if (preset == Spectrogram::PresetCustom) {
-                sp->setReversePalette(rev);
-                sp->setCustomColorMap(colorMapEditor->colorMap());
-            } else {
-                sp->setColorMapPreset(preset, rev);
-                QScopedValueRollback<bool> guard(d_loadingUi, true);
-                colorMapEditor->setColorMap((const QwtLinearColorMap &)sp->colorMap());
+                const auto preset =
+                        static_cast<Spectrogram::ColorMapPreset>(boxColorMapPreset->currentIndex());
+                const bool rev = boxReversePalette->isChecked();
+                if (preset == Spectrogram::PresetCustom) {
+                    sp->setReversePalette(rev);
+                    sp->setCustomColorMap(colorMapEditor->colorMap());
+                } else {
+                    sp->setColorMapPreset(preset, rev);
+                    QScopedValueRollback<bool> guard(d_loadingUi, true);
+                    colorMapEditor->setColorMap((const QwtLinearColorMap &)sp->colorMap());
+                }
+
+                sp->setColorBarTitle(editColorBarTitle->text());
+                sp->showColorScale((QwtPlot::Axis)colorScaleBox->currentIndex(),
+                                   axisScaleBox->isChecked());
+                sp->setColorBarWidth(colorScaleWidthBox->value());
+                sp->enforceColorBarArialFont();
+
+                {
+                    QScopedValueRollback<bool> guard(d_loadingUi, true);
+                    boxXAxis->setCurrentIndex(sp->xAxis() - 2);
+                    boxYAxis->setCurrentIndex(sp->yAxis());
+                }
+                needReplot = true;
+                anyHandled = true;
             }
-
-            sp->setColorBarTitle(editColorBarTitle->text());
-            sp->showColorScale((QwtPlot::Axis)colorScaleBox->currentIndex(),
-                               axisScaleBox->isChecked());
-            sp->setColorBarWidth(colorScaleWidthBox->value());
-            sp->enforceColorBarArialFont();
-
-            {
-                QScopedValueRollback<bool> guard(d_loadingUi, true);
-                boxXAxis->setCurrentIndex(sp->xAxis() - 2);
-                boxYAxis->setCurrentIndex(sp->yAxis());
-            }
-            needReplot = true;
-            anyHandled = true;
         }
 
         if (tabsToCommit.contains(linePage) && plotItem->rtti() == QwtPlotItem::Rtti_PlotCurve) {
@@ -4497,7 +4513,7 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
         }
 
         if (tabsToCommit.contains(histogramPage) && curveItem->plotItemType() == Graph::Histogram) {
-            QwtHistogram *h = static_cast<QwtHistogram *>(plotItem);
+            QwtHistogram *h = dynamic_cast<QwtHistogram *>(plotItem);
             if (h && automaticBox->isChecked()) {
                 double optBegin = h->begin(), optEnd = h->end(), optBin = h->binSize();
                 evaluateHistogramInputs(&optBegin, &optEnd, &optBin, false);
@@ -4582,54 +4598,57 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
         }
 
         if (tabsToCommit.contains(errorsPage) && curveItem->plotItemType() == Graph::ErrorBars) {
-            auto *errCurve = static_cast<QwtErrorPlotCurve *>(plotItem);
-            // Fractional widths (0.5 px steps) go straight into the pen; Graph::updateErrorBars()
-            // only takes whole pixels, so the exact width is set on the pen right after it.
-            double errWidthF = widthBox->value();
-            if (!std::isfinite(errWidthF) || errWidthF <= 0.0)
-                errWidthF = errCurve->pen().widthF() > 0.0 ? errCurve->pen().widthF() : 1.0;
-            errWidthF = qBound(PlotStyleLimits::kErrorBarWidthMin, errWidthF,
-                               PlotStyleLimits::kErrorBarWidthMax);
+            if (auto *errCurve = dynamic_cast<QwtErrorPlotCurve *>(plotItem)) {
+                // Fractional widths (0.5 px steps) go straight into the pen;
+                // Graph::updateErrorBars() only takes whole pixels, so the exact width is set on
+                // the pen right after it.
+                double errWidthF = widthBox->value();
+                if (!std::isfinite(errWidthF) || errWidthF <= 0.0)
+                    errWidthF = errCurve->pen().widthF() > 0.0 ? errCurve->pen().widthF() : 1.0;
+                errWidthF = qBound(PlotStyleLimits::kErrorBarWidthMin, errWidthF,
+                                   PlotStyleLimits::kErrorBarWidthMax);
 
-            const QString capTxt = capBox->currentText().trimmed();
-            bool okCap = false;
-            int capLen = capTxt.toInt(&okCap);
-            if (!okCap) {
-                double capD = QLocale().toDouble(capTxt, &okCap);
-                if (!okCap)
-                    capD = capTxt.toDouble(&okCap);
-                capLen = okCap ? qMax(0, qRound(capD)) : errCurve->capLength();
+                const QString capTxt = capBox->currentText().trimmed();
+                bool okCap = false;
+                int capLen = capTxt.toInt(&okCap);
+                if (!okCap) {
+                    double capD = QLocale().toDouble(capTxt, &okCap);
+                    if (!okCap)
+                        capD = capTxt.toDouble(&okCap);
+                    capLen = okCap ? qMax(0, qRound(capD)) : errCurve->capLength();
+                }
+
+                const double prevWidthF = errCurve->pen().widthF();
+                graph->updateErrorBars(errCurve, xBox->isChecked(), qMax(1, qRound(errWidthF)),
+                                       capLen, colorBox->color(), plusBox->isChecked(),
+                                       minusBox->isChecked(), throughBox->isChecked());
+                QPen errPen = errCurve->pen();
+                errPen.setColor(colorBox->color());
+                errPen.setWidthF(errWidthF);
+                errPen.setCosmetic(false);
+                errCurve->setPen(errPen);
+                if (std::fabs(prevWidthF - errWidthF) > 1e-6)
+                    graph->notifyChanges();
+                needReplot = true;
+                anyHandled = true;
             }
-
-            const double prevWidthF = errCurve->pen().widthF();
-            graph->updateErrorBars(errCurve, xBox->isChecked(), qMax(1, qRound(errWidthF)), capLen,
-                                   colorBox->color(), plusBox->isChecked(), minusBox->isChecked(),
-                                   throughBox->isChecked());
-            QPen errPen = errCurve->pen();
-            errPen.setColor(colorBox->color());
-            errPen.setWidthF(errWidthF);
-            errPen.setCosmetic(false);
-            errCurve->setPen(errPen);
-            if (std::fabs(prevWidthF - errWidthF) > 1e-6)
-                graph->notifyChanges();
-            needReplot = true;
-            anyHandled = true;
         }
 
         if (tabsToCommit.contains(piePage) && curveItem->plotItemType() == Graph::Pie) {
-            QwtPieCurve *pie = static_cast<QwtPieCurve *>(plotItem);
-            pie->setPen(QPen(boxPieLineColor->color(), boxPieLineWidth->value(),
-                             Graph::getPenStyle(boxPieLineStyle->currentIndex())));
-            pie->setRay(boxRadius->value());
-            pie->setBrushStyle(boxPiePattern->getSelectedPattern());
-            if (boxFirstColor->color() != pie->color(0))
-                pie->setFirstColor(boxFirstColor->colorIndex(boxFirstColor->color()));
-            needReplot = true;
-            anyHandled = true;
+            if (QwtPieCurve *pie = dynamic_cast<QwtPieCurve *>(plotItem)) {
+                pie->setPen(QPen(boxPieLineColor->color(), boxPieLineWidth->value(),
+                                 Graph::getPenStyle(boxPieLineStyle->currentIndex())));
+                pie->setRay(boxRadius->value());
+                pie->setBrushStyle(boxPiePattern->getSelectedPattern());
+                if (boxFirstColor->color() != pie->color(0))
+                    pie->setFirstColor(boxFirstColor->colorIndex(boxFirstColor->color()));
+                needReplot = true;
+                anyHandled = true;
+            }
         }
 
         if (tabsToCommit.contains(percentilePage) && curveItem->plotItemType() == Graph::Box) {
-            BoxCurve *b = static_cast<BoxCurve *>(plotItem);
+            BoxCurve *b = dynamic_cast<BoxCurve *>(plotItem);
             if (b) {
                 b->setMaxStyle(boxMaxStyle->selectedSymbol());
                 b->setP99Style(box99Style->selectedSymbol());
@@ -4654,7 +4673,7 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
         }
 
         if (tabsToCommit.contains(boxPage) && curveItem->plotItemType() == Graph::Box) {
-            BoxCurve *b = static_cast<BoxCurve *>(plotItem);
+            BoxCurve *b = dynamic_cast<BoxCurve *>(plotItem);
             if (b) {
                 b->setBoxWidth(boxWidth->value());
                 b->setBoxStyle(boxType->currentIndex());
@@ -4792,8 +4811,8 @@ bool PlotDialog::evaluateHistogramInputs(double *beginVal, double *endVal, doubl
 
     if (histogramBeginBox->text().trimmed().isEmpty()) {
         if (showErrors) {
-            QMessageBox::critical(msgParent.data(), tr("Input error"),
-                                  tr("Please enter a valid start limit!"));
+            SafeModal::critical(msgParent.data(), tr("Input error"),
+                                tr("Please enter a valid start limit!"));
             if (self)
                 histogramBeginBox->setFocus();
         }
@@ -4802,8 +4821,8 @@ bool PlotDialog::evaluateHistogramInputs(double *beginVal, double *endVal, doubl
 
     if (histogramEndBox->text().trimmed().isEmpty()) {
         if (showErrors) {
-            QMessageBox::critical(msgParent.data(), tr("Input error"),
-                                  tr("Please enter a valid end limit!"));
+            SafeModal::critical(msgParent.data(), tr("Input error"),
+                                tr("Please enter a valid end limit!"));
             if (self)
                 histogramEndBox->setFocus();
         }
@@ -4812,8 +4831,8 @@ bool PlotDialog::evaluateHistogramInputs(double *beginVal, double *endVal, doubl
 
     if (binSizeBox->text().trimmed().isEmpty()) {
         if (showErrors) {
-            QMessageBox::critical(msgParent.data(), tr("Input error"),
-                                  tr("Please enter a valid bin size value!"));
+            SafeModal::critical(msgParent.data(), tr("Input error"),
+                                tr("Please enter a valid bin size value!"));
             if (self)
                 binSizeBox->setFocus();
         }
@@ -4824,9 +4843,9 @@ bool PlotDialog::evaluateHistogramInputs(double *beginVal, double *endVal, doubl
     QString errMsg;
     if (!evalExpr(histogramBeginBox->text(), &start, &errMsg)) {
         if (showErrors) {
-            QMessageBox::critical(msgParent.data(), tr("Start limit error"),
-                                  errMsg.isEmpty() ? tr("Please enter a valid start limit!")
-                                                   : errMsg);
+            SafeModal::critical(msgParent.data(), tr("Start limit error"),
+                                errMsg.isEmpty() ? tr("Please enter a valid start limit!")
+                                                 : errMsg);
             if (self)
                 histogramBeginBox->setFocus();
         }
@@ -4835,9 +4854,9 @@ bool PlotDialog::evaluateHistogramInputs(double *beginVal, double *endVal, doubl
 
     if (!evalExpr(histogramEndBox->text(), &end, &errMsg)) {
         if (showErrors) {
-            QMessageBox::critical(msgParent.data(), tr("End limit error"),
-                                  errMsg.isEmpty() ? tr("Please enter a valid end limit!")
-                                                   : errMsg);
+            SafeModal::critical(msgParent.data(), tr("End limit error"),
+                                errMsg.isEmpty() ? tr("Please enter a valid end limit!")
+                                                 : errMsg);
             if (self)
                 histogramEndBox->setFocus();
         }
@@ -4846,8 +4865,8 @@ bool PlotDialog::evaluateHistogramInputs(double *beginVal, double *endVal, doubl
 
     if (start >= end) {
         if (showErrors) {
-            QMessageBox::critical(msgParent.data(), tr("Input error"),
-                                  tr("Please enter limits that satisfy: begin < end!"));
+            SafeModal::critical(msgParent.data(), tr("Input error"),
+                                tr("Please enter limits that satisfy: begin < end!"));
             if (self)
                 histogramEndBox->setFocus();
         }
@@ -4856,9 +4875,9 @@ bool PlotDialog::evaluateHistogramInputs(double *beginVal, double *endVal, doubl
 
     if (!evalExpr(binSizeBox->text(), &stp, &errMsg)) {
         if (showErrors) {
-            QMessageBox::critical(msgParent.data(), tr("Bin size input error"),
-                                  errMsg.isEmpty() ? tr("Please enter a valid bin size value!")
-                                                   : errMsg);
+            SafeModal::critical(msgParent.data(), tr("Bin size input error"),
+                                errMsg.isEmpty() ? tr("Please enter a valid bin size value!")
+                                                 : errMsg);
             if (self)
                 binSizeBox->setFocus();
         }
@@ -4867,8 +4886,8 @@ bool PlotDialog::evaluateHistogramInputs(double *beginVal, double *endVal, doubl
 
     if (stp <= 0.0 || !std::isfinite((end - start) / stp)) {
         if (showErrors) {
-            QMessageBox::critical(msgParent.data(), tr("Bin size input error"),
-                                  tr("Please enter a positive bin size value!"));
+            SafeModal::critical(msgParent.data(), tr("Bin size input error"),
+                                tr("Please enter a positive bin size value!"));
             if (self)
                 binSizeBox->setFocus();
         }
@@ -5007,10 +5026,12 @@ void PlotDialog::onCustomZRangeToggled(bool checked)
                && listBox->currentItem()->type() == CurveTreeItem::PlotCurveTreeItem) {
         const QwtPlotItem *pi = ((CurveTreeItem *)listBox->currentItem())->plotItem();
         if (pi && pi->rtti() == QwtPlotItem::Rtti_PlotSpectrogram) {
-            const QwtDoubleInterval rawR = ((const Spectrogram *)pi)->rawDataRange();
-            boxZMin->setValue(rawR.minValue());
-            boxZMax->setValue(rawR.maxValue());
-            colorMapEditor->setRange(rawR.minValue(), rawR.maxValue());
+            if (const auto *sp = dynamic_cast<const Spectrogram *>(pi)) {
+                const QwtDoubleInterval rawR = sp->rawDataRange();
+                boxZMin->setValue(rawR.minValue());
+                boxZMax->setValue(rawR.maxValue());
+                colorMapEditor->setRange(rawR.minValue(), rawR.maxValue());
+            }
         }
     }
 }
@@ -5105,86 +5126,98 @@ void PlotDialog::changeMargin(int)
 
 void PlotDialog::setTitlesFont()
 {
-    bool ok;
     QPointer<PlotDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QFont font = QFontDialog::getFont(&ok, titleFont, msgParent.data());
-    if (!self)
+    SafeWidgetGuard<QFontDialog> dlgGuard{
+        QPointer<QFontDialog>(new QFontDialog(titleFont, msgParent.data()))
+    };
+    if (!dlgGuard.ptr)
         return;
-    if (ok) {
-        if (font.family().trimmed().isEmpty())
-            font.setFamily("Arial");
-        titleFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(titleFont, font);
-        d_fontRowsFaced |= FontRowTitle;
-        {
-            QScopedValueRollback<bool> guard(d_loadingUi, true);
-            syncFontSizeBoxes();
-        }
-        markTabDirty(fontsPage);
+    const int res = dlgGuard.ptr->exec();
+    if (!self || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    QFont font = dlgGuard.ptr->selectedFont();
+    if (font.family().trimmed().isEmpty())
+        font.setFamily("Arial");
+    titleFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(titleFont, font);
+    d_fontRowsFaced |= FontRowTitle;
+    {
+        QScopedValueRollback<bool> guard(d_loadingUi, true);
+        syncFontSizeBoxes();
     }
+    markTabDirty(fontsPage);
 }
 
 void PlotDialog::setAxesLabelsFont()
 {
-    bool ok;
     QPointer<PlotDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QFont font = QFontDialog::getFont(&ok, axesFont, msgParent.data());
-    if (!self)
+    SafeWidgetGuard<QFontDialog> dlgGuard{
+        QPointer<QFontDialog>(new QFontDialog(axesFont, msgParent.data()))
+    };
+    if (!dlgGuard.ptr)
         return;
-    if (ok) {
-        if (font.family().trimmed().isEmpty())
-            font.setFamily("Arial");
-        axesFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(axesFont, font);
-        d_fontRowsFaced |= FontRowAxisTitles;
-        {
-            QScopedValueRollback<bool> guard(d_loadingUi, true);
-            syncFontSizeBoxes();
-        }
-        markTabDirty(fontsPage);
+    const int res = dlgGuard.ptr->exec();
+    if (!self || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    QFont font = dlgGuard.ptr->selectedFont();
+    if (font.family().trimmed().isEmpty())
+        font.setFamily("Arial");
+    axesFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(axesFont, font);
+    d_fontRowsFaced |= FontRowAxisTitles;
+    {
+        QScopedValueRollback<bool> guard(d_loadingUi, true);
+        syncFontSizeBoxes();
     }
+    markTabDirty(fontsPage);
 }
 
 void PlotDialog::setAxesNumbersFont()
 {
-    bool ok;
     QPointer<PlotDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QFont font = QFontDialog::getFont(&ok, numbersFont, msgParent.data());
-    if (!self)
+    SafeWidgetGuard<QFontDialog> dlgGuard{
+        QPointer<QFontDialog>(new QFontDialog(numbersFont, msgParent.data()))
+    };
+    if (!dlgGuard.ptr)
         return;
-    if (ok) {
-        if (font.family().trimmed().isEmpty())
-            font.setFamily("Arial");
-        numbersFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(numbersFont, font);
-        d_fontRowsFaced |= FontRowNumbers;
-        {
-            QScopedValueRollback<bool> guard(d_loadingUi, true);
-            syncFontSizeBoxes();
-        }
-        markTabDirty(fontsPage);
+    const int res = dlgGuard.ptr->exec();
+    if (!self || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    QFont font = dlgGuard.ptr->selectedFont();
+    if (font.family().trimmed().isEmpty())
+        font.setFamily("Arial");
+    numbersFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(numbersFont, font);
+    d_fontRowsFaced |= FontRowNumbers;
+    {
+        QScopedValueRollback<bool> guard(d_loadingUi, true);
+        syncFontSizeBoxes();
     }
+    markTabDirty(fontsPage);
 }
 
 void PlotDialog::setLegendsFont()
 {
-    bool ok;
     QPointer<PlotDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QFont font = QFontDialog::getFont(&ok, legendFont, msgParent.data());
-    if (!self)
+    SafeWidgetGuard<QFontDialog> dlgGuard{
+        QPointer<QFontDialog>(new QFontDialog(legendFont, msgParent.data()))
+    };
+    if (!dlgGuard.ptr)
         return;
-    if (ok) {
-        if (font.family().trimmed().isEmpty())
-            font.setFamily("Arial");
-        legendFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(legendFont, font);
-        d_fontRowsFaced |= FontRowLegend;
-        {
-            QScopedValueRollback<bool> guard(d_loadingUi, true);
-            syncFontSizeBoxes();
-        }
-        markTabDirty(fontsPage);
+    const int res = dlgGuard.ptr->exec();
+    if (!self || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    QFont font = dlgGuard.ptr->selectedFont();
+    if (font.family().trimmed().isEmpty())
+        font.setFamily("Arial");
+    legendFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(legendFont, font);
+    d_fontRowsFaced |= FontRowLegend;
+    {
+        QScopedValueRollback<bool> guard(d_loadingUi, true);
+        syncFontSizeBoxes();
     }
+    markTabDirty(fontsPage);
 }
 
 void PlotDialog::initFonts(const QFont &titlefont, const QFont &axesfont, const QFont &numbersfont,
@@ -5586,23 +5619,28 @@ void LayerItem::insertCurvesList()
             continue;
 
         if (it->rtti() == QwtPlotItem::Rtti_PlotCurve) {
-            PlotCurve *c = (PlotCurve *)it;
-            if (c->type() != Graph::Function) {
-                QString s = ((DataCurve *)it)->plotAssociation();
-                Table *tbl = ((DataCurve *)it)->table();
-                QString table = tbl ? tbl->name() : QString();
-                if (table.isEmpty()) {
-                    plotAssociation = s;
+            const PlotCurve *c = dynamic_cast<const PlotCurve *>(it);
+            if (c && c->type() != Graph::Function) {
+                DataCurve *dc = dynamic_cast<DataCurve *>(const_cast<QwtPlotItem *>(it));
+                if (!dc) {
+                    plotAssociation = it->title().text();
                 } else {
-                    const QString prefix = table + "_";
-                    QStringList parts = s.split(",");
-                    for (int k = 0; k < parts.size(); ++k) {
-                        QString tok = parts[k].trimmed();
-                        if (tok.startsWith(prefix))
-                            tok = tok.mid(prefix.length());
-                        parts[k] = tok;
+                    QString s = dc->plotAssociation();
+                    Table *tbl = dc->table();
+                    QString table = tbl ? tbl->name() : QString();
+                    if (table.isEmpty()) {
+                        plotAssociation = s;
+                    } else {
+                        const QString prefix = table + "_";
+                        QStringList parts = s.split(",");
+                        for (int k = 0; k < parts.size(); ++k) {
+                            QString tok = parts[k].trimmed();
+                            if (tok.startsWith(prefix))
+                                tok = tok.mid(prefix.length());
+                            parts[k] = tok;
+                        }
+                        plotAssociation = table + ": " + parts.join(",");
                     }
-                    plotAssociation = table + ": " + parts.join(",");
                 }
             } else
                 plotAssociation = it->title().text();
@@ -5616,9 +5654,11 @@ void LayerItem::insertCurvesList()
         legendLabel = legendLabel.trimmed();
         // Vector curves keep the bare association: the vector page reads its end-point columns
         // back from the item text.
-        const bool isVector = it->rtti() == QwtPlotItem::Rtti_PlotCurve
-                && (((PlotCurve *)it)->type() == Graph::VectXYXY
-                    || ((PlotCurve *)it)->type() == Graph::VectXYAM);
+        const PlotCurve *pc = (it->rtti() == QwtPlotItem::Rtti_PlotCurve)
+                ? dynamic_cast<const PlotCurve *>(it)
+                : nullptr;
+        const bool isVector =
+                pc && (pc->type() == Graph::VectXYXY || pc->type() == Graph::VectXYAM);
         QString itemText = plotAssociation;
         if (!isVector && !legendLabel.isEmpty() && legendLabel != plotAssociation)
             itemText = plotAssociation.isEmpty()

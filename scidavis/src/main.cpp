@@ -30,6 +30,7 @@
 #include "CrashHandler.h"
 #include "ModernUiTheme.h"
 #include "PythonAutomationServer.h"
+#include "SafeModalDialog.h"
 #include "globals.h"
 #ifdef Q_OS_WIN
 #include "OleServer.h"
@@ -661,13 +662,14 @@ int main(int argc, char **argv)
                 if (!runPythonScript.isEmpty()) {
                     const QString absScript = QFileInfo(runPythonScript).absoluteFilePath();
                     auto capturedErr = std::make_shared<QByteArray>();
-                    auto reportGuiPyError = [activeMw](const QString &msg) {
+                    QPointer<ApplicationWindow> mwGuard(activeMw);
+                    auto reportGuiPyError = [mwGuard](const QString &msg) {
                         std::fprintf(stderr, "%s\n", msg.toUtf8().constData());
                         std::fflush(stderr);
-                        if (activeMw && !QCoreApplication::closingDown()) {
-                            QMessageBox::warning(activeMw,
-                                                 QObject::tr("ToriGraph - Python Script Error"),
-                                                 msg);
+                        if (mwGuard && !QCoreApplication::closingDown()) {
+                            SafeModal::warning(mwGuard,
+                                               QObject::tr("ToriGraph - Python Script Error"),
+                                               msg);
                         }
                     };
                     QProcess *pyProc = QFileInfo::exists(absScript)
@@ -733,7 +735,6 @@ int main(int argc, char **argv)
                                 QTimer::singleShot(0, &app, [&app, rc]() { app.exit(rc); });
                             }
                         } else {
-                            QPointer<ApplicationWindow> mwGuard(activeMw);
                             QObject::connect(
                                     pyProc, &QProcess::errorOccurred, &app,
                                     [mwGuard, absScript, flushErr](QProcess::ProcessError err) {
@@ -745,7 +746,7 @@ int main(int argc, char **argv)
                                             std::fprintf(stderr, "%s\n", msg.toUtf8().constData());
                                             std::fflush(stderr);
                                             if (mwGuard && !QCoreApplication::closingDown()) {
-                                                QMessageBox::warning(
+                                                SafeModal::warning(
                                                         mwGuard,
                                                         QObject::tr("ToriGraph - Python Script Error"),
                                                         msg);
@@ -768,7 +769,7 @@ int main(int argc, char **argv)
                                                                   .arg(absScript);
                                             if (!detail.isEmpty())
                                                 msg += QStringLiteral("\n\n") + detail;
-                                            QMessageBox::warning(
+                                            SafeModal::warning(
                                                     mwGuard,
                                                     QObject::tr("ToriGraph - Python Script Error"),
                                                     msg);

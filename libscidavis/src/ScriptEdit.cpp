@@ -32,6 +32,9 @@
 #include "ScriptEdit.h"
 #include "Note.h"
 #include "MenuDisposal.h"
+#include "SafeModalDialog.h"
+
+#include <QPointer>
 
 #include <QAction>
 #include <QEvent>
@@ -430,16 +433,19 @@ QString ScriptEdit::importASCII(const QString &filename)
     filter += tr("All Files") + " (*)";
 
     QString f;
-    if (filename.isEmpty())
-        f = QFileDialog::getOpenFileName(this, tr("Import Text From File"), QString(), filter, 0);
-    else
+    if (filename.isEmpty()) {
+        QPointer<ScriptEdit> self(this);
+        f = SafeModal::getOpenFileName(this, tr("Import Text From File"), QString(), filter, 0);
+        if (!self)
+            return QString();
+    } else
         f = filename;
     if (f.isEmpty())
         return QString();
     QFile file(f);
     if (!file.open(QIODevice::ReadOnly)) {
-        QMessageBox::critical(this, tr("Error Opening File"),
-                              tr("Could not open file \"%1\" for reading.").arg(f));
+        SafeModal::critical(this, tr("Error Opening File"),
+                            tr("Could not open file \"%1\" for reading.").arg(f));
         return QString();
     }
     QTextStream s(&file);
@@ -458,10 +464,13 @@ QString ScriptEdit::exportASCII(const QString &filename)
 
     QString selectedFilter;
     QString fn;
-    if (filename.isEmpty())
-        fn = QFileDialog::getSaveFileName(this, tr("Save Text to File"), QString(), filter,
-                                          &selectedFilter, QFileDialog::DontResolveSymlinks);
-    else
+    if (filename.isEmpty()) {
+        QPointer<ScriptEdit> self(this);
+        fn = SafeModal::getSaveFileName(this, tr("Save Text to File"), QString(), filter,
+                                        &selectedFilter, QFileDialog::DontResolveSymlinks);
+        if (!self)
+            return QString();
+    } else
         fn = filename;
 
     if (!fn.isEmpty()) {
@@ -476,10 +485,10 @@ QString ScriptEdit::exportASCII(const QString &filename)
 
         QFile f(fn);
         if (!f.open(QIODevice::WriteOnly)) {
-            QMessageBox::critical(0, tr("File Save Error"),
-                                  tr("Could not write to file: <br><h4> %1 </h4><p>Please verify "
-                                     "that you have the right to write to this location!")
-                                          .arg(fn));
+            SafeModal::critical(0, tr("File Save Error"),
+                                tr("Could not write to file: <br><h4> %1 </h4><p>Please verify "
+                                   "that you have the right to write to this location!")
+                                        .arg(fn));
             return QString();
         }
 

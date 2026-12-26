@@ -155,6 +155,7 @@
 #include <QSplitter>
 #include <QApplication>
 #include <QMessageBox>
+#include "SafeModalDialog.h"
 #include <QPrinter>
 #include <QActionGroup>
 #include <QAction>
@@ -264,7 +265,7 @@ namespace {
 
 struct ScopedLoadingLogBase
 {
-    ApplicationWindow *app;
+    QPointer<ApplicationWindow> app;
     QVariant prev;
     explicit ScopedLoadingLogBase(ApplicationWindow *a, int logBase) : app(a)
     {
@@ -367,24 +368,108 @@ static bool isModernFormulaLogBase10(const ApplicationWindow *app)
     return app && app->property("_tg_loading_formula_log_base").toInt() == 10;
 }
 
-static QString unescapeToriTagAttr(QString v)
+static QString unescapeToriTagAttr(const QString &enc)
 {
-    v.replace(QLatin1String("&#10;"), QLatin1String("\n"));
-    v.replace(QLatin1String("&quot;"), QLatin1String("\""));
-    v.replace(QLatin1String("&lt;"), QLatin1String("<"));
-    v.replace(QLatin1String("&gt;"), QLatin1String(">"));
-    v.replace(QLatin1String("&amp;"), QLatin1String("&"));
-    return v;
+    QString out;
+    out.reserve(enc.size());
+    int i = 0;
+    const int n = enc.size();
+    while (i < n) {
+        if (enc[i] == QLatin1Char('&')) {
+            const int semi = enc.indexOf(QLatin1Char(';'), i + 1);
+            if (semi > i + 1 && semi - i <= 10) {
+                const QString ent = enc.mid(i + 1, semi - i - 1);
+                if (ent == QLatin1String("amp")) {
+                    out += QLatin1Char('&');
+                    i = semi + 1;
+                    continue;
+                } else if (ent == QLatin1String("quot")) {
+                    out += QLatin1Char('"');
+                    i = semi + 1;
+                    continue;
+                } else if (ent == QLatin1String("apos")) {
+                    out += QLatin1Char('\'');
+                    i = semi + 1;
+                    continue;
+                } else if (ent == QLatin1String("lt")) {
+                    out += QLatin1Char('<');
+                    i = semi + 1;
+                    continue;
+                } else if (ent == QLatin1String("gt")) {
+                    out += QLatin1Char('>');
+                    i = semi + 1;
+                    continue;
+                } else if (ent.startsWith(QLatin1String("#x"))
+                           || ent.startsWith(QLatin1String("#X"))) {
+                    bool ok = false;
+                    const uint code = ent.mid(2).toUInt(&ok, 16);
+                    if (ok && code <= 0xFFFF) {
+                        out += QChar(ushort(code));
+                        i = semi + 1;
+                        continue;
+                    }
+                } else if (ent.startsWith(QLatin1Char('#'))) {
+                    bool ok = false;
+                    const uint code = ent.mid(1).toUInt(&ok, 10);
+                    if (ok && code <= 0xFFFF) {
+                        out += QChar(ushort(code));
+                        i = semi + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out += enc[i];
+        ++i;
+    }
+    return out;
 }
 
-static QString escapeToriTagAttr(QString v)
+static QString escapeToriTagAttr(const QString &raw)
 {
-    v.replace(QLatin1Char('&'), QLatin1String("&amp;"));
-    v.replace(QLatin1Char('"'), QLatin1String("&quot;"));
-    v.replace(QLatin1Char('<'), QLatin1String("&lt;"));
-    v.replace(QLatin1Char('>'), QLatin1String("&gt;"));
-    v.replace(QLatin1Char('\n'), QLatin1String("&#10;"));
-    return v;
+    QString out;
+    out.reserve(raw.size() + 8);
+    for (QChar ch : raw) {
+        const ushort u = ch.unicode();
+        if (ch == QLatin1Char('&'))
+            out += QLatin1String("&amp;");
+        else if (ch == QLatin1Char('"'))
+            out += QLatin1String("&quot;");
+        else if (ch == QLatin1Char('<'))
+            out += QLatin1String("&lt;");
+        else if (ch == QLatin1Char('>'))
+            out += QLatin1String("&gt;");
+        else if (ch == QLatin1Char('\n'))
+            out += QLatin1String("&#10;");
+        else if (ch == QLatin1Char('\r'))
+            out += QLatin1String("&#13;");
+        else if (ch == QLatin1Char('\t'))
+            out += QLatin1String("&#9;");
+        else if (u < 32)
+            out += QStringLiteral("&#%1;").arg(int(u));
+        else
+            out += ch;
+    }
+    static const char *const kLegacyTokens[] = {
+        "ggeometry",         "EnabledAxes",      "AxesBaseline",     "EnabledTicks",
+        "MajorTicks",        "MinorTicks",       "TicksLength",      "EnabledTickLabels",
+        "AxesColors",        "AxesNumberColors", "PieCurve",         "FunctionCurve",
+        "ErrorBars",         "PlotTitle",        "TitleFont",        "AxesTitles",
+        "AxesTitleColors",   "AxesTitleAlignment","ScaleFont",       "AxisFont",
+        "AxesFormulas",      "LabelsFormat",     "LabelsRotation",   "DrawAxesBackbone",
+        "AxesLineWidth",     "CanvasFrame",      "CanvasBackground", "Legend",
+        "textMarker",        "lineMarker",       "ImageMarker",      "AxisType",
+        "AxesTickLabelsCol"
+    };
+    for (const char *tok : kLegacyTokens) {
+        const QString qtok = QString::fromLatin1(tok);
+        if (out.contains(qtok)) {
+            const QString repl =
+                    QStringLiteral("&#%1;").arg(int(qtok.at(0).unicode())) + qtok.mid(1);
+            out.replace(qtok, repl);
+        }
+    }
+    return out;
 }
 
 static QString migrateLegacyRecalcLinksTag(const QString &trimmedLine)
@@ -907,7 +992,7 @@ static void applySecondPassFolderMarker(QTextStream &t, const QString &s,
         Folder *sub = (list.count() >= 2) ? currentFolder->findSubfolder(list[1]) : nullptr;
         if (sub)
             currentFolder = sub;
-    } else {
+    } else if (currentFolder != rootFolder) {
         Folder *parent = static_cast<Folder *>(currentFolder->parent());
         currentFolder = parent ? parent : rootFolder;
     }
@@ -919,14 +1004,20 @@ void ApplicationWindow::open()
         return;
     if (guardProjectActionOutsideOleEmbedded(tr("open another project")))
         return;
-    OpenProjectDialog *open_dialog = new OpenProjectDialog(this, d_extended_open_dialog);
-    open_dialog->setDirectory(workingDir);
-    auto &settings = getSettings();
-    open_dialog->setCodec(settings.value("/General/Dialogs/LastUsedOriginLocale", "").toString());
-    if (open_dialog->exec() != QDialog::Accepted || open_dialog->selectedFiles().isEmpty())
+    QPointer<ApplicationWindow> safeSelf(this);
+    SafeWidgetGuard<OpenProjectDialog> open_dialog{
+        QPointer<OpenProjectDialog>(new OpenProjectDialog(this, d_extended_open_dialog))
+    };
+    if (!open_dialog.ptr)
         return;
-    workingDir = open_dialog->directory().path();
-    settings.setValue("/General/Dialogs/LastUsedOriginLocale", open_dialog->codec());
+    open_dialog.ptr->setDirectory(workingDir);
+    auto &settings = getSettings();
+    open_dialog.ptr->setCodec(settings.value("/General/Dialogs/LastUsedOriginLocale", "").toString());
+    if (open_dialog.ptr->exec() != QDialog::Accepted || !safeSelf || !open_dialog.ptr
+        || open_dialog.ptr->selectedFiles().isEmpty())
+        return;
+    workingDir = open_dialog.ptr->directory().path();
+    settings.setValue("/General/Dialogs/LastUsedOriginLocale", open_dialog.ptr->codec());
 
     auto isSupportedDataPath = [](const QString &p) {
         return p.endsWith(".xlsx", Qt::CaseInsensitive)
@@ -938,15 +1029,15 @@ void ApplicationWindow::open()
                 || p.endsWith(".dat", Qt::CaseInsensitive);
     };
 
-    switch (open_dialog->openMode()) {
+    switch (open_dialog.ptr->openMode()) {
     case OpenProjectDialog::NewProject: {
-        QString fn = open_dialog->selectedFiles()[0];
+        QString fn = open_dialog.ptr->selectedFiles()[0];
         QFileInfo fi(fn);
 
         if (projectname != "untitled") {
             if (normalizedProjectFilePath(fn) == normalizedProjectFilePath(projectname)) {
-                QMessageBox::warning(this, tr("File opening error"),
-                                     tr("The file: <b>%1</b> is the current file!").arg(fn));
+                SafeModal::warning(this, tr("File opening error"),
+                                   tr("The file: <b>%1</b> is the current file!").arg(fn));
                 return;
             }
         }
@@ -967,8 +1058,8 @@ void ApplicationWindow::open()
 
         if (isProjectFile || isDataFile) {
             if (!fi.exists()) {
-                QMessageBox::critical(this, tr("File opening error"),
-                                      tr("The file: <b>%1</b> doesn't exist!").arg(fn));
+                SafeModal::critical(this, tr("File opening error"),
+                                    tr("The file: <b>%1</b> doesn't exist!").arg(fn));
                 return;
             }
 
@@ -1001,7 +1092,7 @@ void ApplicationWindow::open()
             }
         } else if (fn.endsWith(".xls", Qt::CaseInsensitive)
                    || fn.endsWith(".ods", Qt::CaseInsensitive)) {
-            QMessageBox::information(
+            SafeModal::information(
                     this, tr("File opening error"),
                     tr("Old Excel (.xls) and OpenDocument (.ods) files cannot be read directly.\n"
                        "Save them as an Excel Workbook (.xlsx) or as CSV and drop that file, or "
@@ -1009,7 +1100,7 @@ void ApplicationWindow::open()
                        "(Ctrl+V)."));
             return;
         } else {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("File opening error"),
                     tr("The file <b>%1</b> cannot be opened as a project or worksheet.<br>"
                        "Supported formats: ToriGraph projects (.sciprj, .sciprj.gz), Excel "
@@ -1020,7 +1111,7 @@ void ApplicationWindow::open()
         break;
     }
     case OpenProjectDialog::NewFolder: {
-        const QString selFn = open_dialog->selectedFiles()[0];
+        const QString selFn = open_dialog.ptr->selectedFiles()[0];
         if (isSupportedDataPath(selFn))
             open(selFn);
         else
@@ -1042,7 +1133,7 @@ ApplicationWindow *ApplicationWindow::open(const QString &fn, const QStringList 
 #else
     {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("File opening error"),
                     tr("ToriGraph currently does not support Origin import."));
         }
@@ -1087,8 +1178,8 @@ ApplicationWindow *ApplicationWindow::open(const QString &fn, const QStringList 
         QFile f(fn);
         if (!f.open(QIODevice::ReadOnly)) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(this, tr("File opening error"),
-                                      tr("The file: <b>%1</b> doesn't exist!").arg(fn));
+                SafeModal::critical(this, tr("File opening error"),
+                                    tr("The file: <b>%1</b> doesn't exist!").arg(fn));
             }
             return nullptr;
         }
@@ -1109,7 +1200,7 @@ ApplicationWindow *ApplicationWindow::open(const QString &fn, const QStringList 
                                                                   : (QStringLiteral("\n") + summary));
             setProperty("torigraph_last_import_error", errMsg);
             if (!isNonInteractiveContext(this))
-                QMessageBox::warning(this, tr("Data Import Failed"), errMsg);
+                SafeModal::warning(this, tr("Data Import Failed"), errMsg);
             return nullptr;
         }
 
@@ -1217,10 +1308,13 @@ void ApplicationWindow::openRecentProject()
     QFile f(fn);
     if (!f.exists()) {
         if (!d_headless_mode && !d_ole_embedded && !m_batch) {
-            QMessageBox::critical(this, tr("File Open Error"),
-                                  tr("The file: <b> %1 </b> <p>does not exist anymore!"
-                                     "<p>It will be removed from the list.")
-                                          .arg(fn));
+            QPointer<ApplicationWindow> safeSelf(this);
+            SafeModal::critical(this, tr("File Open Error"),
+                                tr("The file: <b> %1 </b> <p>does not exist anymore!"
+                                   "<p>It will be removed from the list.")
+                                        .arg(fn));
+            if (!safeSelf)
+                return;
         }
 
         recentProjects.removeAll(fn);
@@ -1231,9 +1325,9 @@ void ApplicationWindow::openRecentProject()
     if (projectname != "untitled") {
         if (normalizedProjectFilePath(fn) == normalizedProjectFilePath(projectname)) {
             if (!d_headless_mode && !d_ole_embedded && !m_batch) {
-                QMessageBox::warning(this, tr("File opening error"),
-                                     tr("The file: <p><b> %1 </b><p> is the current file!")
-                                             .arg(fn));
+                SafeModal::warning(this, tr("File opening error"),
+                                   tr("The file: <p><b> %1 </b><p> is the current file!")
+                                           .arg(fn));
             }
             return;
         }
@@ -1267,7 +1361,7 @@ QFile *ApplicationWindow::openCompressedFile(const QString &fn)
     QFile inFile(fn);
     if (!inFile.open(QIODevice::ReadOnly)) {
         if (!nonInteractive)
-            QMessageBox::critical(this, tr("File opening error"), tr("zlib can't open %1.").arg(fn));
+            SafeModal::critical(this, tr("File opening error"), tr("zlib can't open %1.").arg(fn));
         return 0;
     }
 
@@ -1276,7 +1370,7 @@ QFile *ApplicationWindow::openCompressedFile(const QString &fn)
         inFile.close();
         delete file;
         if (!nonInteractive) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("File opening error"),
                     tr("Can't create temporary file for writing uncompressed copy of %1.").arg(fn));
         }
@@ -1290,7 +1384,7 @@ QFile *ApplicationWindow::openCompressedFile(const QString &fn)
         file->close();
         delete file;
         if (!nonInteractive)
-            QMessageBox::critical(this, tr("File opening error"), tr("zlib can't open %1.").arg(fn));
+            SafeModal::critical(this, tr("File opening error"), tr("zlib can't open %1.").arg(fn));
         return 0;
     }
 
@@ -1306,7 +1400,7 @@ QFile *ApplicationWindow::openCompressedFile(const QString &fn)
         const qint64 nRead = inFile.read(reinterpret_cast<char *>(inBuf), sizeof(inBuf));
         if (nRead < 0) {
             if (!nonInteractive && !hasBackupSibling)
-                QMessageBox::critical(this, tr("File opening error"), inFile.errorString());
+                SafeModal::critical(this, tr("File opening error"), inFile.errorString());
             ok = false;
             break;
         }
@@ -1328,7 +1422,7 @@ QFile *ApplicationWindow::openCompressedFile(const QString &fn)
                     const QString zMsg = zs.msg ? QString::fromUtf8(zs.msg)
                                                 : tr("The file <b>%1</b> is not a valid project file.")
                                                           .arg(fn);
-                    QMessageBox::critical(this, tr("File opening error"), zMsg);
+                    SafeModal::critical(this, tr("File opening error"), zMsg);
                 }
                 ok = false;
                 break;
@@ -1336,7 +1430,7 @@ QFile *ApplicationWindow::openCompressedFile(const QString &fn)
             const qint64 have = static_cast<qint64>(sizeof(outBuf) - zs.avail_out);
             if (have > 0 && file->write(reinterpret_cast<const char *>(outBuf), have) != have) {
                 if (!nonInteractive) {
-                    QMessageBox::critical(
+                    SafeModal::critical(
                             this, tr("File opening error"),
                             tr("Error writing to temporary file: %1").arg(file->errorString()));
                 }
@@ -1382,8 +1476,8 @@ QFile *ApplicationWindow::openCompressedFile(const QString &fn)
 
     if (ok && (totalBytesRead <= 0 || !sawStreamEnd)) {
         if (!nonInteractive && !hasBackupSibling) {
-            QMessageBox::critical(this, tr("File opening error"),
-                                  tr("The file <b>%1</b> is not a valid project file.").arg(fn));
+            SafeModal::critical(this, tr("File opening error"),
+                                tr("The file <b>%1</b> is not a valid project file.").arg(fn));
         }
         ok = false;
     }
@@ -1466,17 +1560,24 @@ bool ApplicationWindow::acquireProjectFileLock(const QString &fn, bool interacti
     }
 
     delete newLock;
-    QMessageBox box(QMessageBox::Warning, tr("Project Already Open"),
-                    tr("The project <b>%1</b> appears to be open in another ToriGraph process"
-                       "%2.<br><br>Opening it writable in two places can overwrite changes.")
-                            .arg(QDir::toNativeSeparators(fn).toHtmlEscaped(),
-                                 holderPid > 0 ? tr(" (PID %1)").arg(holderPid) : QString()),
-                    QMessageBox::NoButton, this);
-    QPushButton *roBtn = box.addButton(tr("Open Read-Only"), QMessageBox::AcceptRole);
-    QPushButton *cancelBtn = box.addButton(tr("Cancel"), QMessageBox::RejectRole);
-    box.setDefaultButton(cancelBtn);
-    box.exec();
-    if (box.clickedButton() == roBtn) {
+    QPointer<ApplicationWindow> safeSelf(this);
+    SafeWidgetGuard<QMessageBox> boxGuard{ QPointer<QMessageBox>(new QMessageBox(
+            QMessageBox::Warning, tr("Project Already Open"),
+            tr("The project <b>%1</b> appears to be open in another ToriGraph process"
+               "%2.<br><br>Opening it writable in two places can overwrite changes.")
+                    .arg(QDir::toNativeSeparators(fn).toHtmlEscaped(),
+                         holderPid > 0 ? tr(" (PID %1)").arg(holderPid) : QString()),
+            QMessageBox::NoButton, this)) };
+    if (!boxGuard.ptr)
+        return false;
+    QMessageBox *box = boxGuard.ptr.data();
+    QPushButton *roBtn = box->addButton(tr("Open Read-Only"), QMessageBox::AcceptRole);
+    QPushButton *cancelBtn = box->addButton(tr("Cancel"), QMessageBox::RejectRole);
+    box->setDefaultButton(cancelBtn);
+    boxGuard.ptr->exec();
+    if (!safeSelf || !boxGuard.ptr)
+        return false;
+    if (boxGuard.ptr->clickedButton() == roBtn) {
         releaseProjectFileLock();
         d_project_read_only_lock = true;
         return true;
@@ -1573,18 +1674,32 @@ bool ApplicationWindow::checkExternalModificationBeforeSave(bool *outSavedAsNew)
         return true;
     }
 
-    QMessageBox box(QMessageBox::Warning, tr("File Changed on Disk"),
-                    tr("The project file <b>%1</b> has been modified on disk since you opened or "
-                       "last saved it (for example by another program or cloud sync).<br><br>"
-                       "What would you like to do?")
-                            .arg(QDir::toNativeSeparators(projectname).toHtmlEscaped()),
-                    QMessageBox::NoButton, this);
-    QPushButton *saveAsBtn = box.addButton(tr("Save As New File..."), QMessageBox::AcceptRole);
-    QPushButton *overwriteBtn = box.addButton(tr("Overwrite Disk File"), QMessageBox::DestructiveRole);
-    QPushButton *cancelBtn = box.addButton(tr("Cancel"), QMessageBox::RejectRole);
-    box.setDefaultButton(saveAsBtn);
-    box.exec();
-    QAbstractButton *clicked = box.clickedButton();
+    QPointer<ApplicationWindow> safeSelf(this);
+    SafeWidgetGuard<QMessageBox> boxGuard{ QPointer<QMessageBox>(new QMessageBox(
+            QMessageBox::Warning, tr("File Changed on Disk"),
+            tr("The project file <b>%1</b> has been modified on disk since you opened or "
+               "last saved it (for example by another program or cloud sync).<br><br>"
+               "What would you like to do?")
+                    .arg(QDir::toNativeSeparators(projectname).toHtmlEscaped()),
+            QMessageBox::NoButton, this)) };
+    if (!boxGuard.ptr) {
+        if (outSavedAsNew)
+            *outSavedAsNew = false;
+        return false;
+    }
+    QMessageBox *box = boxGuard.ptr.data();
+    QPushButton *saveAsBtn = box->addButton(tr("Save As New File..."), QMessageBox::AcceptRole);
+    QPushButton *overwriteBtn =
+            box->addButton(tr("Overwrite Disk File"), QMessageBox::DestructiveRole);
+    QPushButton *cancelBtn = box->addButton(tr("Cancel"), QMessageBox::RejectRole);
+    box->setDefaultButton(saveAsBtn);
+    boxGuard.ptr->exec();
+    if (!safeSelf || !boxGuard.ptr) {
+        if (outSavedAsNew)
+            *outSavedAsNew = false;
+        return false;
+    }
+    QAbstractButton *clicked = boxGuard.ptr->clickedButton();
     if (clicked == saveAsBtn) {
         const bool okAs = saveProjectAs();
         if (outSavedAsNew)
@@ -1607,21 +1722,26 @@ bool ApplicationWindow::offerBackupIfPresent(const QString &corruptFn, bool *out
         || !QFile::exists(corruptFn + QStringLiteral("~"))) {
         return false;
     }
-    const int choice = QMessageBox::question(
+    QPointer<ApplicationWindow> safeSelf(this);
+    const auto choice = SafeModal::question(
             this, tr("File opening error"),
             tr("The file <b>%1</b> is corrupted, but there exists a backup copy.<br>Do you "
                "want to open the backup instead?")
                     .arg(corruptFn),
-            QMessageBox::Yes | QMessageBox::Default, QMessageBox::No | QMessageBox::Escape);
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (!safeSelf)
+        return false;
     if (choice == QMessageBox::Yes) {
         if (outAccepted)
             *outAccepted = true;
-        QMessageBox::information(
+        SafeModal::information(
                 this, tr("Opening backup copy"),
                 tr("The original (corrupt) file is being left untouched, in case you want to "
                    "try rescuing data manually. If you want to continue working with the "
                    "automatically restored backup copy, you have to explicitly overwrite the "
                    "original file."));
+        if (!safeSelf)
+            return false;
         return true;
     }
     return false;
@@ -1639,7 +1759,7 @@ bool ApplicationWindow::guardProjectActionOutsideOleEmbedded(const QString &acti
                                 "to save a separate .sciprj file.")
                                      .arg(actionDesc);
         if (!filePathToOpen.isEmpty()) {
-            const auto btn = QMessageBox::question(
+            const auto btn = SafeModal::question(
                     this, tr("Embedded PowerPoint Object"),
                     body + QStringLiteral("\n\n")
                             + tr("Open \"%1\" in a separate ToriGraph window?")
@@ -1650,7 +1770,7 @@ bool ApplicationWindow::guardProjectActionOutsideOleEmbedded(const QString &acti
                                         QStringList() << filePathToOpen);
             }
         } else {
-            QMessageBox::information(this, tr("Embedded PowerPoint Object"), body);
+            SafeModal::information(this, tr("Embedded PowerPoint Object"), body);
         }
     }
     return true;
@@ -1677,6 +1797,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
 {
     if (outReplacement)
         *outReplacement = nullptr;
+    QPointer<ApplicationWindow> safeSelf(this);
     const bool nonInteractive = isNonInteractiveContext(this);
     const bool isBackupTilde = fn.endsWith(QLatin1String("~"));
     renamedTables.clear();
@@ -1691,13 +1812,18 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
         if (!file) {
             releaseProjectFileLock();
             bool backupAccepted = false;
-            if (offerBackupIfPresent(fn, &backupAccepted))
+            const bool openBackup = offerBackupIfPresent(fn, &backupAccepted);
+            if (!safeSelf)
+                return false;
+            if (openBackup)
                 return loadProjectImpl(fn + "~", outReplacement);
             if (!backupAccepted && !nonInteractive
                 && !fn.endsWith(QLatin1String("~")) && QFile::exists(fn + "~")) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         this, tr("File opening error"),
                         tr("The file <b>%1</b> is not a valid project file.").arg(fn));
+                if (!safeSelf)
+                    return false;
             }
             return false;
         }
@@ -1706,7 +1832,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
         if (!file->open(QIODevice::ReadOnly)) {
             releaseProjectFileLock();
             if (!nonInteractive)
-                QMessageBox::critical(this, tr("File opening error"), file->errorString());
+                SafeModal::critical(this, tr("File opening error"), file->errorString());
             return false;
         }
     }
@@ -1725,11 +1851,16 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
     if (list.count() < 2 || (list[0] != "SciDAVis" && list[0] != "ToriGraph" && list[0] != "QtiPlot")) {
         releaseProjectFileLock();
         bool backupAccepted = false;
-        if (offerBackupIfPresent(fn, &backupAccepted))
+        const bool openBackup = offerBackupIfPresent(fn, &backupAccepted);
+        if (!safeSelf)
+            return false;
+        if (openBackup)
             return loadProjectImpl(fn + "~", outReplacement);
         if (!backupAccepted && !nonInteractive) {
-            QMessageBox::critical(this, tr("File opening error"),
+            SafeModal::critical(this, tr("File opening error"),
                                   tr("The file <b>%1</b> is not a valid project file.").arg(fn));
+            if (!safeSelf)
+                return false;
         }
         return false;
     }
@@ -1748,9 +1879,9 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
         if (d_file_version > 90) {
             releaseProjectFileLock();
             if (!nonInteractive) {
-                QMessageBox::critical(this, tr("File opening error"),
-                                      tr("ToriGraph does not support QtiPlot project files from "
-                                         "versions later than 0.9.0."));
+                SafeModal::critical(this, tr("File opening error"),
+                                    tr("ToriGraph does not support QtiPlot project files from "
+                                       "versions later than 0.9.0."));
             }
             return false;
         }
@@ -1787,8 +1918,8 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
     list = s.split("\t", QString::SkipEmptyParts);
 #endif
     if (list.count() >= 2 && list[0] == "<scripting-lang>") {
-        if (!setScriptingLang(list[1], true) && !nonInteractive)
-            QMessageBox::warning(
+        if (!setScriptingLang(list[1], true) && !nonInteractive) {
+            SafeModal::warning(
                     this, tr("File opening error"),
                     tr("The file \"%1\" was created using \"%2\" as scripting language.\n\n"
                        "Initializing support for this language FAILED; I'm using \"%3\" instead.\n"
@@ -1796,6 +1927,9 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
                             .arg(fn)
                             .arg(list[1])
                             .arg(scriptEnv->objectName()));
+            if (!safeSelf)
+                return false;
+        }
 
         s = t.readLine();
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
@@ -1890,7 +2024,12 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             recordFolderMarker(&f);
         } else if (s == "<table>") {
             ++aux;
-            if (!openTable(this, t)) {
+            Table *tbl = openTable(this, t);
+            if (!safeSelf) {
+                batchGuard.d_app = nullptr;
+                return false;
+            }
+            if (!tbl) {
                 truncatedProject = true;
                 break;
             }
@@ -1930,7 +2069,12 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             }
             if (!lst.isEmpty())
                 lst.pop_back();
-            if (!openMatrix(this, lst)) {
+            Matrix *mat = openMatrix(this, lst);
+            if (!safeSelf) {
+                batchGuard.d_app = nullptr;
+                return false;
+            }
+            if (!mat) {
                 truncatedProject = true;
                 break;
             }
@@ -2011,7 +2155,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             plot->setCols(graph[1].toInt());
             plot->setRows(graph[2].toInt());
 
-            setListViewDate(caption, graph[3]);
+            setListViewDate(plot->name(), graph[3]);
             plot->setBirthDate(graph[3]);
 
             restoreWindowGeometry(this, plot, t.readLine());
@@ -2028,10 +2172,14 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
                     plot->setCaptionPolicy(MyWidget::captionPolicyFromInt(lst[2].toInt()));
                 } else {
                     if (!nonInteractive) {
-                        QMessageBox::warning(this, tr("File opening error"),
-                                             tr("Invalid WindowLabel line:\n'%1'\nin file %2.")
-                                                     .arg(lst.join(" "))
-                                                     .arg(fn));
+                        SafeModal::warning(this, tr("File opening error"),
+                                           tr("Invalid WindowLabel line:\n'%1'\nin file %2.")
+                                                   .arg(lst.join(" "))
+                                                   .arg(fn));
+                        if (!safeSelf) {
+                            batchGuard.d_app = nullptr;
+                            return false;
+                        }
                     }
                     plot->setCaptionPolicy(MyWidget::CaptionPolicy::Name);
                     // Partial fix for sf #403
@@ -2161,6 +2309,10 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
         truncatedProject = true;
     }
 
+    if (!safeSelf) {
+        batchGuard.d_app = nullptr;
+        return false;
+    }
     if (truncatedProject || property("_tg_load_truncated").toBool()) {
         progress.reset();
         folders.blockSignals(false);
@@ -2169,7 +2321,21 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
         untrackOpenedProjectFile();
         bool backupAccepted = false;
         if (offerBackupIfPresent(fn, &backupAccepted) && backupAccepted) {
+            if (!safeSelf) {
+                batchGuard.d_app = nullptr;
+                return false;
+            }
             ApplicationWindow *bak = openProject(fn + "~");
+            if (!safeSelf) {
+                batchGuard.d_app = nullptr;
+                if (bak != nullptr) {
+                    if (outReplacement)
+                        *outReplacement = bak;
+                    else
+                        delete bak;
+                }
+                return false;
+            }
             if (bak != nullptr) {
                 if (outReplacement) {
                     *outReplacement = bak;
@@ -2182,12 +2348,20 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
                 return false;
             }
         }
+        if (!safeSelf) {
+            batchGuard.d_app = nullptr;
+            return false;
+        }
         if (!nonInteractive) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("File opening error"),
                     tr("The project file <b>%1</b> is incomplete or corrupted (unexpected end of "
                        "file) and could not be loaded safely.")
                             .arg(fn));
+            if (!safeSelf) {
+                batchGuard.d_app = nullptr;
+                return false;
+            }
         }
         return false;
     }
@@ -2247,20 +2421,23 @@ void ApplicationWindow::openTemplate()
     filter += tr("ToriGraph Table Template") + " (*.qtt);;";
     filter += tr("ToriGraph Matrix Template") + " (*.qmt)";
 
-    QString fn = QFileDialog::getOpenFileName(this, tr("Open Template File"), templatesDir, filter);
+    QPointer<ApplicationWindow> safeSelf(this);
+    QString fn = SafeModal::getOpenFileName(this, tr("Open Template File"), templatesDir, filter);
+    if (!safeSelf)
+        return;
     if (!fn.isEmpty()) {
         QFileInfo fi(fn);
         templatesDir = fi.absolutePath();
         if (fn.contains(".qmt", Qt::CaseSensitive) || fn.contains(".qpt", Qt::CaseSensitive)
             || fn.contains(".qtt", Qt::CaseSensitive) || fn.contains(".qst", Qt::CaseSensitive)) {
             if (!fi.exists()) {
-                QMessageBox::critical(this, tr("File opening error"),
-                                      tr("The file: <b>%1</b> doesn't exist!").arg(fn));
+                SafeModal::critical(this, tr("File opening error"),
+                                    tr("The file: <b>%1</b> doesn't exist!").arg(fn));
                 return;
             }
             QFile f(fn);
             if (!f.open(QIODevice::ReadOnly)) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         this, tr("File opening error"),
                         tr("Could not open template file: <b>%1</b> (%2)").arg(fn, f.errorString()));
                 return;
@@ -2275,7 +2452,7 @@ void ApplicationWindow::openTemplate()
 #endif
             if (l.size() < 2) {
                 f.close();
-                QMessageBox::critical(
+                SafeModal::critical(
                         this, tr("File opening error"),
                         tr("The file: <b> %1 </b> was not created using ToriGraph!").arg(fn));
                 return;
@@ -2283,7 +2460,7 @@ void ApplicationWindow::openTemplate()
             QString fileType = l[0];
             if ((fileType != "SciDAVis") && (fileType != "ToriGraph") && (fileType != "QtiPlot")) {
                 f.close();
-                QMessageBox::critical(
+                SafeModal::critical(
                         this, tr("File opening error"),
                         tr("The file: <b> %1 </b> was not created using ToriGraph!").arg(fn));
                 return;
@@ -2299,9 +2476,9 @@ void ApplicationWindow::openTemplate()
                 d_file_version = parseSchemaFileVersion(headerLine, fileType, vl, true);
                 if (d_file_version > 90) {
                     f.close();
-                    QMessageBox::critical(this, tr("File opening error"),
-                                          tr("ToriGraph does not support QtiPlot template files "
-                                             "from versions later than 0.9.0."));
+                    SafeModal::critical(this, tr("File opening error"),
+                                        tr("ToriGraph does not support QtiPlot template files "
+                                           "from versions later than 0.9.0."));
                     return;
                 }
             } else
@@ -2380,7 +2557,10 @@ void ApplicationWindow::openTemplate()
                                 }
                                 openGraph(this, ml, lst);
                             } else if (s.trimmed().startsWith("<Tori")) {
-                                ml->restorePhase5Tag(s.trimmed());
+                                const QString tag = isModernFormulaLogBase10(this)
+                                        ? s.trimmed()
+                                        : migrateLegacyRecalcLinksTag(s.trimmed());
+                                ml->restorePhase5Tag(tag);
                             }
                         }
                         ml->finalizePhase5Restore();
@@ -2431,7 +2611,7 @@ void ApplicationWindow::openTemplate()
             }
             QApplication::restoreOverrideCursor();
         } else {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("File opening error"),
                     tr("The file: <b>%1</b> is not a ToriGraph template file!").arg(fn));
             return;
@@ -2556,7 +2736,7 @@ bool ApplicationWindow::saveProject()
             const QString err = property("_toriLastOleSaveError").toString();
             modifiedProject();
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::warning(
+                SafeModal::warning(
                         this, tr("Could not update embedded PowerPoint object"),
                         tr("Saving back into PowerPoint failed%1.\n\n"
                            "Use File -> Save Project As (.sciprj) to keep a standalone backup copy.")
@@ -2586,13 +2766,27 @@ bool ApplicationWindow::saveProject()
 
     if (d_project_read_only_lock) {
         if (!isNonInteractiveContext(this)) {
-            const int choice = QMessageBox::warning(
-                    this, tr("Read-Only Project Lock"),
-                    tr("This file was opened read-only because another ToriGraph process held a "
-                       "lock on <b>%1</b>.\n\nSave under a different name?")
-                            .arg(QDir::toNativeSeparators(projectname).toHtmlEscaped()),
-                    tr("Save Project As..."), tr("Cancel"), QString(), 0, 1);
-            if (choice == 0)
+            QPointer<ApplicationWindow> safeSelf(this);
+            SafeWidgetGuard<QMessageBox> boxGuard{
+                QPointer<QMessageBox>(new QMessageBox(
+                        QMessageBox::Warning, tr("Read-Only Project Lock"),
+                        tr("This file was opened read-only because another ToriGraph process held a "
+                           "lock on <b>%1</b>.\n\nSave under a different name?")
+                                .arg(QDir::toNativeSeparators(projectname).toHtmlEscaped()),
+                        QMessageBox::NoButton, this))
+            };
+            if (!boxGuard.ptr)
+                return false;
+            QPushButton *saveAsBtn =
+                    boxGuard.ptr->addButton(tr("Save Project As..."), QMessageBox::AcceptRole);
+            QPushButton *cancelBtn =
+                    boxGuard.ptr->addButton(tr("Cancel"), QMessageBox::RejectRole);
+            boxGuard.ptr->setDefaultButton(saveAsBtn);
+            boxGuard.ptr->setEscapeButton(cancelBtn);
+            boxGuard.ptr->exec();
+            if (!safeSelf || !boxGuard.ptr)
+                return false;
+            if (boxGuard.ptr->clickedButton() == saveAsBtn)
                 return saveProjectAs();
         }
         return false;
@@ -2640,8 +2834,11 @@ bool ApplicationWindow::saveProjectAs()
     filter += tr("Compressed ToriGraph project") + " (*.sciprj.gz)";
 
     QString selectedFilter;
-    QString fn = QFileDialog::getSaveFileName(this, tr("Save Project As"), workingDir, filter,
-                                              &selectedFilter);
+    QPointer<ApplicationWindow> safeSelf(this);
+    QString fn = SafeModal::getSaveFileName(this, tr("Save Project As"), workingDir, filter,
+                                            &selectedFilter);
+    if (!safeSelf)
+        return false;
     if (!fn.isEmpty()) {
         QFileInfo fi(fn);
         workingDir = fi.absolutePath();
@@ -2667,7 +2864,7 @@ bool ApplicationWindow::saveProjectAs()
         const QString normTarget = normalizedProjectFilePath(fn);
         const QString normCurrent = normalizedProjectFilePath(projectname);
         if (d_project_read_only_lock && !normTarget.isEmpty() && normTarget == normCurrent) {
-            QMessageBox::warning(
+            SafeModal::warning(
                     this, tr("Read-Only Project Lock"),
                     tr("This file was opened read-only because another ToriGraph process held a "
                        "lock on <b>%1</b>.\n\nChoose a different file name to save a copy.")
@@ -2677,7 +2874,7 @@ bool ApplicationWindow::saveProjectAs()
 
         qint64 lockHolderPid = 0;
         if (isProjectFileLockedByOther(fn, &lockHolderPid)) {
-            QMessageBox::warning(
+            SafeModal::warning(
                     this, tr("Read-Only Project Lock"),
                     tr("The project <b>%1</b> appears to be open in another ToriGraph process%2 "
                        "and cannot be overwritten.\n\nChoose a different file name.")
@@ -2734,9 +2931,14 @@ void ApplicationWindow::saveAsTemplate()
 
     QString selectedFilter;
     QDir().mkpath(templatesDir);
+    QPointer<ApplicationWindow> safeSelf(this);
+    QPointer<MyWidget> safeW(w);
     QString fn =
-            QFileDialog::getSaveFileName(this, tr("Save Window As Template"),
-                                         templatesDir + "/" + w->name(), filter, &selectedFilter);
+            SafeModal::getSaveFileName(this, tr("Save Window As Template"),
+                                       templatesDir + "/" + w->name(), filter, &selectedFilter);
+    if (!safeSelf || !safeW)
+        return;
+    w = safeW.data();
     if (!fn.isEmpty()) {
         QFileInfo fi(fn);
         templatesDir = fi.absolutePath();
@@ -2750,10 +2952,10 @@ void ApplicationWindow::saveAsTemplate()
         // successful commit(), so a failed write no longer truncates the user's old template.
         QSaveFile f(fn);
         if (!f.open(QIODevice::WriteOnly)) {
-            QMessageBox::critical(this, tr("Export Error"),
-                                  tr("Could not write to file: <br><h4> %1 </h4><p>Please verify "
-                                     "that you have the right to write to this location!")
-                                          .arg(fn));
+            SafeModal::critical(this, tr("Export Error"),
+                                tr("Could not write to file: <br><h4> %1 </h4><p>Please verify "
+                                   "that you have the right to write to this location!")
+                                        .arg(fn));
             return;
         }
         QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
@@ -2770,9 +2972,9 @@ void ApplicationWindow::saveAsTemplate()
             f.cancelWriting();
         QApplication::restoreOverrideCursor();
         if (!writeOk) {
-            QMessageBox::critical(this, tr("Export Error"),
-                                  tr("Could not write to file: <br><h4> %1 </h4><p>%2")
-                                          .arg(fn, f.errorString()));
+            SafeModal::critical(this, tr("Export Error"),
+                                tr("Could not write to file: <br><h4> %1 </h4><p>%2")
+                                        .arg(fn, f.errorString()));
         }
     }
 }
@@ -2958,21 +3160,25 @@ void ApplicationWindow::checkCrashRecovery()
         const QString what = hadFile ? QDir::toNativeSeparators(origProject)
                                      : tr("a project that had not been saved yet");
 
-        QMessageBox box(this);
-        box.setIcon(QMessageBox::Question);
-        box.setWindowTitle(tr("Restore unsaved work?"));
-        box.setText(tr("ToriGraph was not closed properly last time. An automatically saved "
-                       "copy of your work was found:<br><br><b>%1</b><br>Saved: %2")
-                            .arg(what.toHtmlEscaped(),
-                                 QLocale().toString(savedAt, QLocale::ShortFormat)));
-        box.setInformativeText(
+        QPointer<ApplicationWindow> safeSelf(this);
+        SafeWidgetGuard<QMessageBox> boxGuard{ QPointer<QMessageBox>(new QMessageBox(this)) };
+        if (!boxGuard.ptr)
+            return;
+        QMessageBox *box = boxGuard.ptr.data();
+        box->setIcon(QMessageBox::Question);
+        box->setWindowTitle(tr("Restore unsaved work?"));
+        box->setText(tr("ToriGraph was not closed properly last time. An automatically saved "
+                        "copy of your work was found:<br><br><b>%1</b><br>Saved: %2")
+                             .arg(what.toHtmlEscaped(),
+                                  QLocale().toString(savedAt, QLocale::ShortFormat)));
+        box->setInformativeText(
                 hadFile ? tr("Restoring opens the copy as a modified project. The project file "
                              "on disk is only changed when you save.")
                         : tr("Restoring opens the copy as a new, unsaved project."));
-        QPushButton *restoreBtn = box.addButton(tr("Restore"), QMessageBox::AcceptRole);
-        QPushButton *discardBtn = box.addButton(tr("Discard Copy"), QMessageBox::DestructiveRole);
-        QPushButton *laterBtn = box.addButton(tr("Decide Later"), QMessageBox::RejectRole);
-        box.setDefaultButton(restoreBtn);
+        QPushButton *restoreBtn = box->addButton(tr("Restore"), QMessageBox::AcceptRole);
+        QPushButton *discardBtn = box->addButton(tr("Discard Copy"), QMessageBox::DestructiveRole);
+        QPushButton *laterBtn = box->addButton(tr("Decide Later"), QMessageBox::RejectRole);
+        box->setDefaultButton(restoreBtn);
         QAbstractButton *answer = nullptr;
         if (s_recovery_prompt_override) {
             switch (s_recovery_prompt_override(metaPath)) {
@@ -2987,8 +3193,12 @@ void ApplicationWindow::checkCrashRecovery()
                 break;
             }
         } else {
-            box.exec();
-            answer = box.clickedButton();
+            boxGuard.ptr->exec();
+            if (!safeSelf)
+                return;
+            if (!boxGuard.ptr)
+                continue;
+            answer = boxGuard.ptr->clickedButton();
         }
 
         if (answer == discardBtn) {
@@ -3001,9 +3211,11 @@ void ApplicationWindow::checkCrashRecovery()
 
         ApplicationWindow *restored = openProject(dataPath);
         if (!restored) {
-            QMessageBox::warning(this, tr("Restore unsaved work?"),
-                                 tr("The recovery copy could not be opened. It is kept in:<br>%1")
-                                         .arg(QDir::toNativeSeparators(dataPath).toHtmlEscaped()));
+            SafeModal::warning(this, tr("Restore unsaved work?"),
+                               tr("The recovery copy could not be opened. It is kept in:<br>%1")
+                                       .arg(QDir::toNativeSeparators(dataPath).toHtmlEscaped()));
+            if (!safeSelf)
+                return;
             continue;
         }
 
@@ -3256,16 +3468,37 @@ static QString remapToriTagColumnRefs(ApplicationWindow *app, const QStringList 
         return line;
 
     if (line.startsWith(QLatin1String("<ToriCurveLabel"))
+        || line.startsWith(QLatin1String("<ToriGroupSpec"))
         || line.startsWith(QLatin1String("<ToriPointColorMap"))
         || line.startsWith(QLatin1String("<ToriErrorBand"))) {
+        const bool isLabelDetail = line.startsWith(QLatin1String("<ToriCurveLabelDetail"));
+        const bool isGroupSpec = line.startsWith(QLatin1String("<ToriGroupSpec"));
+        if (isLabelDetail || isGroupSpec) {
+            static const QRegularExpression labelDetailRe(QStringLiteral("\\scol=\"([^\"]*)\""));
+            static const QRegularExpression groupSpecRe(QStringLiteral("\\szc=\"([^\"]*)\""));
+            const QRegularExpression &attrRe = isLabelDetail ? labelDetailRe : groupSpecRe;
+            const QRegularExpressionMatch m = attrRe.match(line);
+            if (!m.hasMatch())
+                return line;
+            const QString rawEncoded = m.captured(1);
+            const QString decoded = unescapeToriTagAttr(rawEncoded);
+            const QString remapped = remapRenamedColPrefixRef(app, renamedTables, decoded);
+            if (remapped == decoded)
+                return line;
+            return line.left(m.capturedStart(1)) + escapeToriTagAttr(remapped)
+                    + line.mid(m.capturedEnd(1));
+        }
         static const QRegularExpression re(QStringLiteral("\\s(x|y|z|err|size)=\"([^\"]*)\""));
         QString out;
         int last = 0;
         QRegularExpressionMatchIterator it = re.globalMatch(line);
         while (it.hasNext()) {
             const QRegularExpressionMatch m = it.next();
+            const QString rawEncoded = m.captured(2);
+            const QString decoded = unescapeToriTagAttr(rawEncoded);
+            const QString remapped = remapRenamedTableRef(app, renamedTables, decoded);
             out += line.mid(last, m.capturedStart(2) - last);
-            out += remapRenamedTableRef(app, renamedTables, m.captured(2));
+            out += (remapped != decoded) ? escapeToriTagAttr(remapped) : rawEncoded;
             last = m.capturedEnd(2);
         }
         out += line.mid(last);
@@ -3499,10 +3732,16 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
         if (line != flist.end() && *line == "<data>")
             line++;
 
+        QPointer<Matrix> safeW(w);
+        QPointer<ApplicationWindow> safeApp(app);
+        QPointer<ApplicationWindow> safeSelf(this);
+        const int fileVersion = d_file_version;
         QElapsedTimer t;
         t.start();
         // read and set table values
         for (; line != flist.end() && *line != "</data>"; line++) {
+            if (!safeW || !safeApp || !safeSelf)
+                return nullptr;
             QStringList fields = (*line).split("\t");
             if (fields.isEmpty())
                 continue;
@@ -3515,20 +3754,22 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
                 if (cell.isEmpty())
                     continue;
 
-                if (d_file_version < 90)
-                    w->setCell(row, col, QLocale::c().toDouble(cell));
-                else if (d_file_version >= 0x000100)
-                    w->setCell(row, col, QLocale().toDouble(cell));
+                if (fileVersion < 90)
+                    safeW->setCell(row, col, QLocale::c().toDouble(cell));
+                else if (fileVersion >= 0x000100)
+                    safeW->setCell(row, col, QLocale().toDouble(cell));
                 else
-                    w->setText(row, col, cell);
+                    safeW->setText(row, col, cell);
             }
             if (t.elapsed() > 1000) {
                 QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+                if (!safeW || !safeApp || !safeSelf)
+                    return nullptr;
                 t.start();
             }
         }
 
-        return w;
+        return safeW.data();
     } else {
         int length = flist.at(0).toInt();
         int index = 1;
@@ -3553,15 +3794,22 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
                 w->d_future_matrix->setProperty("_tg_formula_log_base", QStringLiteral("10"));
             if (!w || !w->d_future_matrix || w->d_future_matrix->load(&reader) == false) {
                 QString msg_text = reader.errorString();
-                if (!isNonInteractiveContext(this))
-                    QMessageBox::critical(this, tr("Error reading matrix from project file"),
-                                          msg_text);
-                if (app)
-                    app->setProperty("_tg_load_truncated", true);
+                QPointer<ApplicationWindow> safeApp(app);
+                QPointer<ApplicationWindow> safeSelf(this);
+                QPointer<Matrix> safeW(w);
+                if (!isNonInteractiveContext(this)) {
+                    SafeModal::critical(this, tr("Error reading matrix from project file"),
+                                        msg_text);
+                    if (!safeApp || !safeSelf)
+                        return nullptr;
+                }
+                if (safeApp)
+                    safeApp->setProperty("_tg_load_truncated", true);
                 renameBlocker.reset();
-                if (w) {
-                    w->askOnCloseEvent(false);
-                    app->closeWindow(w);
+                if (safeW) {
+                    safeW->askOnCloseEvent(false);
+                    if (safeApp)
+                        safeApp->closeWindow(safeW);
                 }
                 return nullptr;
             }
@@ -3571,8 +3819,14 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
                 QStringList warnings = reader.warningStrings();
                 foreach (QString str, warnings)
                     msg_text += str + "\n";
-                if (!isNonInteractiveContext(this))
-                    QMessageBox::warning(this, tr("Project loading partly failed"), msg_text);
+                if (!isNonInteractiveContext(this)) {
+                    QPointer<ApplicationWindow> safeApp(app);
+                    QPointer<ApplicationWindow> safeSelf(this);
+                    QPointer<Matrix> safeW(w);
+                    SafeModal::warning(this, tr("Project loading partly failed"), msg_text);
+                    if (!safeApp || !safeSelf || !safeW)
+                        return nullptr;
+                }
             }
 
             sanitizeLoadedWindowName(app, w, xmlName, QStringLiteral("Matrix"));
@@ -3654,7 +3908,7 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
         Table *w = app->newTable(caption, rows, cols);
         // Renames while the table is read (unique name, header) are recorded in renamedTables
         // and applied by the loader, not propagated one by one.
-        Table::RenamePropagationBlocker renameBlocker(w);
+        std::optional<Table::RenamePropagationBlocker> renameBlocker(std::in_place, w);
         sanitizeLoadedWindowName(app, w, caption, QStringLiteral("Table"));
         if (!rawCaption.isEmpty() && w->name() != rawCaption)
             app->renamedTables << rawCaption << w->name();
@@ -3722,12 +3976,21 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
                 break;
         }
 
+        QPointer<Table> safeW(w);
+        QPointer<ApplicationWindow> safeApp(app);
+        QPointer<ApplicationWindow> safeSelf(this);
+        const int fileVersion = d_file_version;
         QElapsedTimer t;
         t.start();
         QApplication::setOverrideCursor(Qt::WaitCursor);
         if (line != flist.end()) {
             for (line++; line != flist.end() && *line != "</data>";
                  line++) { // read and set table values
+                if (!safeW || !safeApp || !safeSelf) {
+                    renameBlocker.reset();
+                    QApplication::restoreOverrideCursor();
+                    return nullptr;
+                }
                 QStringList fields = (*line).split("\t");
                 if (fields.isEmpty())
                     continue;
@@ -3736,7 +3999,7 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
                 if (!okRow || row < 0)
                     continue;
                 if (row >= kMaxProjectRows) { // see projectTableSizeOk()
-                    app->setProperty("_tg_load_truncated", true);
+                    safeApp->setProperty("_tg_load_truncated", true);
                     break;
                 }
                 for (int col = 0; col < cols; col++) {
@@ -3745,23 +4008,30 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
                         if (cell.isEmpty())
                             continue;
 
-                        if (d_file_version < 90 && w->columnType(col) == SciDAVis::ColumnMode::Numeric)
-                            w->setCell(row, col, QLocale::c().toDouble(cell.replace(",", ".")));
-                        else if (d_file_version >= 0x000100 && w->columnType(col) == SciDAVis::ColumnMode::Numeric)
-                            w->setCell(row, col, QLocale().toDouble(cell));
+                        if (fileVersion < 90 && safeW->columnType(col) == SciDAVis::ColumnMode::Numeric)
+                            safeW->setCell(row, col, QLocale::c().toDouble(cell.replace(",", ".")));
+                        else if (fileVersion >= 0x000100 && safeW->columnType(col) == SciDAVis::ColumnMode::Numeric)
+                            safeW->setCell(row, col, QLocale().toDouble(cell));
                         else
-                            w->setText(row, col, cell);
+                            safeW->setText(row, col, cell);
                     }
                 }
                 if (t.elapsed() > 1000) {
+                    renameBlocker.reset();
                     QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+                    if (!safeW || !safeApp || !safeSelf) {
+                        QApplication::restoreOverrideCursor();
+                        return nullptr;
+                    }
+                    renameBlocker.emplace(safeW.data());
                     t.start();
                 }
             }
         }
         QApplication::restoreOverrideCursor();
+        renameBlocker.reset();
 
-        return w;
+        return safeW.data();
     } else {
         QString s = stream.readLine();
         int length = s.toInt();
@@ -3839,14 +4109,21 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
             w->d_future_table->setProperty("_tg_formula_log_base", QStringLiteral("10"));
         if (!w || !w->d_future_table || w->d_future_table->load(&reader) == false) {
             QString msg_text = reader.errorString();
-            if (!isNonInteractiveContext(this))
-                QMessageBox::critical(this, tr("Error reading table from project file"), msg_text);
-            if (app)
-                app->setProperty("_tg_load_truncated", true);
+            QPointer<ApplicationWindow> safeApp(app);
+            QPointer<ApplicationWindow> safeSelf(this);
+            QPointer<Table> safeW(w);
             renameBlocker.reset();
-            if (w) {
-                w->askOnCloseEvent(false);
-                app->closeWindow(w);
+            if (!isNonInteractiveContext(this)) {
+                SafeModal::critical(this, tr("Error reading table from project file"), msg_text);
+                if (!safeApp || !safeSelf)
+                    return nullptr;
+            }
+            if (safeApp)
+                safeApp->setProperty("_tg_load_truncated", true);
+            if (safeW) {
+                safeW->askOnCloseEvent(false);
+                if (safeApp)
+                    safeApp->closeWindow(safeW);
             }
             return nullptr;
         }
@@ -3856,8 +4133,16 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
             QStringList warnings = reader.warningStrings();
             foreach (QString str, warnings)
                 msg_text += str + "\n";
-            if (!isNonInteractiveContext(this))
-                QMessageBox::warning(this, tr("Project loading partly failed"), msg_text);
+            if (!isNonInteractiveContext(this)) {
+                QPointer<ApplicationWindow> safeApp(app);
+                QPointer<ApplicationWindow> safeSelf(this);
+                QPointer<Table> safeW(w);
+                renameBlocker.reset();
+                SafeModal::warning(this, tr("Project loading partly failed"), msg_text);
+                if (!safeApp || !safeSelf || !safeW)
+                    return nullptr;
+                renameBlocker.emplace(safeW.data());
+            }
         }
 
         sanitizeLoadedWindowName(app, w, xmlName, QStringLiteral("Table"));
@@ -4216,30 +4501,43 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                             endRow = curve[curve.count() - 2].toInt();
                         }
 
+                        const int prevCurves = ag->curves();
                         ag->plotVectorCurve(w, colsList, plotType, startRow, endRow);
-                        curve_loaded = true;
+                        curve_loaded = (ag->curves() > prevCurves);
 
-                        if (d_file_version <= 77) {
-                            int temp_index = convertOldToNewColorIndex(curve[15].toInt());
-                            ag->updateVectorsLayout(curveID, ColorButton::color(temp_index),
-                                                    curve[16].toInt(), curve[17].toInt(),
-                                                    curve[18].toInt(), curve[19].toInt(), 0,
-                                                    curve[20], curve[21]);
-                        } else {
-                            if (plotType == Graph::VectXYXY)
-                                ag->updateVectorsLayout(
-                                        curveID, curve[15 + s_offset], curve[16 + s_offset].toInt(),
-                                        curve[17 + s_offset].toInt(), curve[18 + s_offset].toInt(),
-                                        curve[19 + s_offset].toInt(), 0);
-                            else if (curve.count() > 22 + s_offset)
-                                ag->updateVectorsLayout(
-                                        curveID, curve[15 + s_offset], curve[16 + s_offset].toInt(),
-                                        curve[17 + s_offset].toInt(), curve[18 + s_offset].toInt(),
-                                        curve[19 + s_offset].toInt(), curve[22 + s_offset].toInt());
+                        if (curve_loaded) {
+                            if (d_file_version <= 77) {
+                                if (curve.count() > 21) {
+                                    int temp_index = convertOldToNewColorIndex(curve[15].toInt());
+                                    ag->updateVectorsLayout(curveID, ColorButton::color(temp_index),
+                                                            curve[16].toInt(), curve[17].toInt(),
+                                                            curve[18].toInt(), curve[19].toInt(), 0,
+                                                            curve[20], curve[21]);
+                                }
+                            } else {
+                                if (plotType == Graph::VectXYXY && curve.count() > 19 + s_offset)
+                                    ag->updateVectorsLayout(
+                                            curveID, curve[15 + s_offset],
+                                            curve[16 + s_offset].toInt(),
+                                            curve[17 + s_offset].toInt(),
+                                            curve[18 + s_offset].toInt(),
+                                            curve[19 + s_offset].toInt(), 0);
+                                else if (curve.count() > 22 + s_offset)
+                                    ag->updateVectorsLayout(
+                                            curveID, curve[15 + s_offset],
+                                            curve[16 + s_offset].toInt(),
+                                            curve[17 + s_offset].toInt(),
+                                            curve[18 + s_offset].toInt(),
+                                            curve[19 + s_offset].toInt(),
+                                            curve[22 + s_offset].toInt());
+                            }
                         }
                     } else if (plotType == Graph::Box) {
-                        ag->openBoxDiagram(w, curve, d_file_version);
-                        curve_loaded = true;
+                        if (curve.count() > 26 + s_offset) {
+                            const int prevCurves = ag->curves();
+                            ag->openBoxDiagram(w, curve, d_file_version);
+                            curve_loaded = (ag->curves() > prevCurves);
+                        }
                     } else if (plotType == Graph::Histogram && curve.count() > 19) {
                         if (d_file_version < 90)
                             curve_loaded = ag->plotHistogram(w, QStringList() << curve[2]);
@@ -4248,16 +4546,18 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                                                              curve[curve.count() - 3].toInt(),
                                                              curve[curve.count() - 2].toInt());
                         if (curve_loaded) {
-                            QwtHistogram *h = (QwtHistogram *)ag->curve(curveID);
-                            if (d_file_version <= 76)
-                                h->setBinning(curve[16].toInt(), curve[17].toDouble(),
-                                              curve[18].toDouble(), curve[19].toDouble());
-                            else if (curve.count() > 20 + s_offset)
-                                h->setBinning(curve[17 + s_offset].toInt(),
-                                              curve[18 + s_offset].toDouble(),
-                                              curve[19 + s_offset].toDouble(),
-                                              curve[20 + s_offset].toDouble());
-                            h->loadData();
+                            QwtHistogram *h = dynamic_cast<QwtHistogram *>(ag->curve(curveID));
+                            if (h) {
+                                if (d_file_version <= 76)
+                                    h->setBinning(curve[16].toInt(), curve[17].toDouble(),
+                                                  curve[18].toDouble(), curve[19].toDouble());
+                                else if (curve.count() > 20 + s_offset)
+                                    h->setBinning(curve[17 + s_offset].toInt(),
+                                                  curve[18 + s_offset].toDouble(),
+                                                  curve[19 + s_offset].toDouble(),
+                                                  curve[20 + s_offset].toDouble());
+                                h->loadData();
+                            }
                         }
                     } else {
                         if (d_file_version < 72)
@@ -4285,7 +4585,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                     }
                     if (curve_loaded)
                         ag->updateCurveLayout(curveID, &cl);
-                    if (d_file_version >= 88) {
+                    if (curve_loaded && d_file_version >= 88) {
                         QwtPlotCurve *c = ag->curve(curveID);
                         if (c && c->rtti() == QwtPlotItem::Rtti_PlotCurve) {
                             if (d_file_version < 90)
@@ -4625,20 +4925,27 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
         } else if (s.startsWith(QLatin1String("AxesFormulas\t"))) {
             QStringList fList = s.split("\t");
             fList.removeAll(fList.first());
-            if (!isModernFormulaLogBase10(app)) {
-                for (QString &f : fList)
-                    f = future::Table::migrateLegacyLogToLn(f);
+            if (fList.size() == 4) {
+                if (!isModernFormulaLogBase10(app)) {
+                    for (QString &f : fList)
+                        f = future::Table::migrateLegacyLogToLn(f);
+                }
+                ag->setAxesFormulas(fList);
             }
-            ag->setAxesFormulas(fList);
         } else if (s.startsWith("<AxisFormula ")) {
-            int pos = s.mid(18, s.length() - 20).toInt();
+            bool okPos = false;
+            const int pos = (s.length() > 20)
+                    ? s.mid(18, s.length() - 20).toInt(&okPos)
+                    : -1;
             QString formula;
             for (j++; j < (int)list.count() && list[j] != "</AxisFormula>"; j++)
                 formula += list[j] + "\n";
-            formula.truncate(formula.length() - 1);
+            if (!formula.isEmpty())
+                formula.truncate(formula.length() - 1);
             if (!isModernFormulaLogBase10(app))
                 formula = future::Table::migrateLegacyLogToLn(formula);
-            ag->setAxisFormula(pos, formula);
+            if (okPos && pos >= 0 && pos < ag->getAxesFormulas().size())
+                ag->setAxisFormula(pos, formula);
         } else if (s.startsWith(QLatin1String("LabelsFormat\t"))) {
             QStringList fList = s.split("\t");
             fList.pop_front();
@@ -5011,10 +5318,9 @@ ApplicationWindow *ApplicationWindow::importOPJ(const QString &filename [[maybe_
         if (!nonInteractive)
             QApplication::restoreOverrideCursor();
         if (!ok) {
-            app->blockSignals(true);
             delete app;
             if (!nonInteractive) {
-                QMessageBox::warning(
+                SafeModal::warning(
                         this, tr("Origin OPJU Import Error"),
                         tr("Failed to import Origin Unicode project (.opju):\n%1")
                                 .arg(opjuErr.isEmpty() ? tr("Unsupported or corrupted .opju file.")
@@ -5047,7 +5353,6 @@ ApplicationWindow *ApplicationWindow::importOPJ(const QString &filename [[maybe_
         if (!nonInteractive)
             QApplication::restoreOverrideCursor();
         if (importer.error() != 0) {
-            app->blockSignals(true);
             delete app;
             return nullptr;
         }
@@ -5098,13 +5403,19 @@ void ApplicationWindow::appendProject()
     if (isNonInteractiveContext(this))
         return;
 
-    OpenProjectDialog *open_dialog = new OpenProjectDialog(this, false);
-    open_dialog->setDirectory(workingDir);
-    open_dialog->setExtensionWidget(0);
-    if (open_dialog->exec() != QDialog::Accepted || open_dialog->selectedFiles().isEmpty())
+    QPointer<ApplicationWindow> safeSelf(this);
+    SafeWidgetGuard<OpenProjectDialog> open_dialog{
+        QPointer<OpenProjectDialog>(new OpenProjectDialog(this, false))
+    };
+    if (!open_dialog.ptr)
         return;
-    workingDir = open_dialog->directory().path();
-    appendProject(open_dialog->selectedFiles()[0]);
+    open_dialog.ptr->setDirectory(workingDir);
+    open_dialog.ptr->setExtensionWidget(0);
+    if (open_dialog.ptr->exec() != QDialog::Accepted || !safeSelf || !open_dialog.ptr
+        || open_dialog.ptr->selectedFiles().isEmpty())
+        return;
+    workingDir = open_dialog.ptr->directory().path();
+    appendProject(open_dialog.ptr->selectedFiles()[0]);
 }
 
 static bool preflightScanLegacyProjectComplete(QFile *file, int fileVersion)
@@ -5314,12 +5625,17 @@ void ApplicationWindow::appendProject(const QString &fn)
     if (guardProjectActionOutsideOleEmbedded(tr("append another project"), fn))
         return;
 
+    QPointer<ApplicationWindow> safeSelf(this);
     struct ScopedRestoreFileVersion
     {
-        int &ref;
+        QPointer<ApplicationWindow> app;
         int savedVal;
-        ~ScopedRestoreFileVersion() { ref = savedVal; }
-    } restoreFileVersionGuard { d_file_version, d_file_version };
+        ~ScopedRestoreFileVersion()
+        {
+            if (app)
+                app->d_file_version = savedVal;
+        }
+    } restoreFileVersionGuard { safeSelf, d_file_version };
 
     renamedTables.clear();
     QFile *file;
@@ -5335,14 +5651,14 @@ void ApplicationWindow::appendProject(const QString &fn)
         QFileInfo f(fn);
         if (!f.exists()) {
             if (!nonInteractive) {
-                QMessageBox::critical(this, tr("File opening error"),
-                                      tr("The file: <b>%1</b> doesn't exist!").arg(fn));
+                SafeModal::critical(this, tr("File opening error"),
+                                    tr("The file: <b>%1</b> doesn't exist!").arg(fn));
             }
             return;
         }
     } else {
         if (!nonInteractive) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("File opening error"),
                     tr("The file: <b>%1</b> is not a ToriGraph or Origin project file!").arg(fn));
         }
@@ -5360,14 +5676,19 @@ void ApplicationWindow::appendProject(const QString &fn)
         file = openCompressedFile(fn);
         if (!file) {
             bool backupAccepted = false;
-            if (offerBackupIfPresent(fn, &backupAccepted) && backupAccepted) {
+            const bool openBackup = offerBackupIfPresent(fn, &backupAccepted);
+            if (!safeSelf)
+                return;
+            if (openBackup && backupAccepted) {
                 appendProject(fn + QStringLiteral("~"));
                 return;
             }
             if (!backupAccepted && !nonInteractive && !fn.endsWith(QLatin1String("~"))
                 && QFile::exists(fn + "~")) {
-                QMessageBox::critical(this, tr("File opening error"),
-                                      tr("The file <b>%1</b> is not a valid project file.").arg(fn));
+                SafeModal::critical(this, tr("File opening error"),
+                                    tr("The file <b>%1</b> is not a valid project file.").arg(fn));
+                if (!safeSelf)
+                    return;
             }
             return;
         }
@@ -5375,7 +5696,7 @@ void ApplicationWindow::appendProject(const QString &fn)
         file = new QFile(fn);
         if (!file->open(QIODevice::ReadOnly)) {
             if (!nonInteractive)
-                QMessageBox::critical(this, tr("File opening error"), file->errorString());
+                SafeModal::critical(this, tr("File opening error"), file->errorString());
             delete file;
             return;
         }
@@ -5396,13 +5717,18 @@ void ApplicationWindow::appendProject(const QString &fn)
             file->close();
             delete file;
             bool backupAccepted = false;
-            if (offerBackupIfPresent(fn, &backupAccepted) && backupAccepted) {
+            const bool openBackup = offerBackupIfPresent(fn, &backupAccepted);
+            if (!safeSelf)
+                return;
+            if (openBackup && backupAccepted) {
                 appendProject(fn + QStringLiteral("~"));
                 return;
             }
             if (!backupAccepted && !nonInteractive) {
-                QMessageBox::critical(this, tr("File opening error"),
-                                      tr("The file <b>%1</b> is not a valid project file.").arg(fn));
+                SafeModal::critical(this, tr("File opening error"),
+                                    tr("The file <b>%1</b> is not a valid project file.").arg(fn));
+                if (!safeSelf)
+                    return;
             }
             return;
         }
@@ -5423,16 +5749,21 @@ void ApplicationWindow::appendProject(const QString &fn)
             file->close();
             delete file;
             bool backupAccepted = false;
-            if (offerBackupIfPresent(fn, &backupAccepted) && backupAccepted) {
+            const bool openBackup = offerBackupIfPresent(fn, &backupAccepted);
+            if (!safeSelf)
+                return;
+            if (openBackup && backupAccepted) {
                 appendProject(fn + QStringLiteral("~"));
                 return;
             }
             if (!backupAccepted && !nonInteractive) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         this, tr("File opening error"),
                         tr("The project file <b>%1</b> is incomplete or corrupted (unexpected end "
                            "of file) and could not be appended safely.")
                                 .arg(fn));
+                if (!safeSelf)
+                    return;
             }
             return;
         }
@@ -5583,13 +5914,23 @@ void ApplicationWindow::appendProject(const QString &fn)
         delete file;
         QString opjuErr;
         if (!ImportOPJU::importFile(this, fn, &opjuErr)) {
+            if (!safeSelf) {
+                appendMacro.active = false;
+                batchGuard.d_app = nullptr;
+                return;
+            }
             abortAppendCleanup();
             if (!nonInteractive) {
-                QMessageBox::warning(
+                SafeModal::warning(
                         this, tr("Origin OPJU Import Error"),
                         tr("Failed to import Origin Unicode project (.opju):\n%1")
                                 .arg(opjuErr.isEmpty() ? tr("Unsupported or corrupted .opju file.")
                                                        : opjuErr));
+                if (!safeSelf) {
+                    appendMacro.active = false;
+                    batchGuard.d_app = nullptr;
+                    return;
+                }
             }
             return;
         }
@@ -5600,6 +5941,11 @@ void ApplicationWindow::appendProject(const QString &fn)
         ImportOPJ importer(this, fn, codec);
         file->close();
         delete file;
+        if (!safeSelf) {
+            appendMacro.active = false;
+            batchGuard.d_app = nullptr;
+            return;
+        }
         if (importer.error() != 0) {
             abortAppendCleanup();
             return;
@@ -5608,12 +5954,17 @@ void ApplicationWindow::appendProject(const QString &fn)
 #else
     {
         if (!nonInteractive) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("File opening error"),
                     tr("ToriGraph currently does not support Origin import."));
         }
         file->close();
         delete file;
+        if (!safeSelf) {
+            appendMacro.active = false;
+            batchGuard.d_app = nullptr;
+            return;
+        }
         abortAppendCleanup();
         return;
     }
@@ -5681,7 +6032,15 @@ void ApplicationWindow::appendProject(const QString &fn)
                 current_folder = &f;
                 recordFolderMarker(&f);
             } else if (s == "<table>") {
-                if (!openTable(this, t) || property("_tg_load_truncated").toBool()) {
+                Table *tbl = openTable(this, t);
+                if (!safeSelf) {
+                    file->close();
+                    delete file;
+                    appendMacro.active = false;
+                    batchGuard.d_app = nullptr;
+                    return;
+                }
+                if (!tbl || property("_tg_load_truncated").toBool()) {
                     truncatedProject = true;
                     break;
                 }
@@ -5718,7 +6077,15 @@ void ApplicationWindow::appendProject(const QString &fn)
                 }
                 if (!lst.isEmpty())
                     lst.pop_back();
-                if (!openMatrix(this, lst) || property("_tg_load_truncated").toBool()) {
+                Matrix *mat = openMatrix(this, lst);
+                if (!safeSelf) {
+                    file->close();
+                    delete file;
+                    appendMacro.active = false;
+                    batchGuard.d_app = nullptr;
+                    return;
+                }
+                if (!mat || property("_tg_load_truncated").toBool()) {
                     truncatedProject = true;
                     break;
                 }
@@ -5750,11 +6117,13 @@ void ApplicationWindow::appendProject(const QString &fn)
                 if (m)
                     m->restore(cont);
             } else if (s == "</folder>") {
-                Folder *parent = (Folder *)current_folder->parent();
-                if (!parent)
-                    current_folder = projectFolder();
-                else
-                    current_folder = parent;
+                if (current_folder != appendedRoot) {
+                    Folder *parent = (Folder *)current_folder->parent();
+                    if (!parent)
+                        current_folder = appendedRoot;
+                    else
+                        current_folder = parent;
+                }
                 recordFolderMarker(current_folder);
             } else if (isSecondPassProjectBlockStart(s)) {
                 skipSecondPassProjectBlock(t, s);
@@ -5764,6 +6133,7 @@ void ApplicationWindow::appendProject(const QString &fn)
         // process the rest
         if (!truncatedProject && !property("_tg_load_truncated").toBool()) {
             t.seek(0);
+            current_folder = appendedRoot;
 
             MultiLayer *plot = 0;
             while (!t.atEnd()) {
@@ -5772,7 +6142,7 @@ void ApplicationWindow::appendProject(const QString &fn)
                     break;
                 if (s.left(8) == "<folder>" || s == "</folder>") {
                     applySecondPassFolderMarker(t, s, folderAtMarker, markerKeysValid,
-                                                current_folder, projectFolder());
+                                                current_folder, appendedRoot);
                 } else if (s == "<multiLayer>") { // process multilayers information
                     s = t.readLine();
                     QStringList graph = s.split("\t");
@@ -5784,7 +6154,7 @@ void ApplicationWindow::appendProject(const QString &fn)
                     plot = multilayerPlot(caption);
                     plot->setCols(graph[1].toInt());
                     plot->setRows(graph[2].toInt());
-                    setListViewDate(caption, graph[3]);
+                    setListViewDate(plot->name(), graph[3]);
                     plot->setBirthDate(graph[3]);
                     plot->blockSignals(true);
 
@@ -5847,7 +6217,10 @@ void ApplicationWindow::appendProject(const QString &fn)
                             }
                             openGraph(this, plot, lst);
                         } else if (s.trimmed().startsWith("<Tori")) {
-                            plot->restorePhase5Tag(s.trimmed());
+                            const QString tag = isModernFormulaLogBase10(this)
+                                    ? s.trimmed()
+                                    : migrateLegacyRecalcLinksTag(s.trimmed());
+                            plot->restorePhase5Tag(tag);
                         }
                     }
                     plot->finalizePhase5Restore();
@@ -5882,20 +6255,44 @@ void ApplicationWindow::appendProject(const QString &fn)
         file->close();
         delete file;
 
+        if (!safeSelf) {
+            appendMacro.active = false;
+            batchGuard.d_app = nullptr;
+            return;
+        }
         if (truncatedProject || property("_tg_load_truncated").toBool()) {
             abortAppendCleanup();
             savedActiveGuard.clearNow();
             bool backupAccepted = false;
             if (offerBackupIfPresent(fn, &backupAccepted) && backupAccepted) {
+                if (!safeSelf) {
+                    appendMacro.active = false;
+                    batchGuard.d_app = nullptr;
+                    return;
+                }
                 appendProject(fn + QStringLiteral("~"));
+                if (!safeSelf) {
+                    appendMacro.active = false;
+                    batchGuard.d_app = nullptr;
+                }
+                return;
+            }
+            if (!safeSelf) {
+                appendMacro.active = false;
+                batchGuard.d_app = nullptr;
                 return;
             }
             if (!backupAccepted && !nonInteractive) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         this, tr("File opening error"),
                         tr("The project file <b>%1</b> is incomplete or corrupted (unexpected end "
                            "of file) and could not be appended safely.")
                                 .arg(fn));
+                if (!safeSelf) {
+                    appendMacro.active = false;
+                    batchGuard.d_app = nullptr;
+                    return;
+                }
             }
             return;
         }
@@ -6079,6 +6476,8 @@ void ApplicationWindow::rawSaveFolder(Folder *folder, QIODevice *device)
 
 bool ApplicationWindow::saveFolder(Folder *folder, const QString &fn)
 {
+    QPointer<ApplicationWindow> safeSelf(this);
+    QPointer<Folder> safeFolder(folder);
     const bool nonInteractive = isNonInteractiveContext(this);
     // file saving procedure follows
     // https://bugs.launchpad.net/ubuntu/+source/linux/+bug/317781/comments/54
@@ -6094,14 +6493,12 @@ bool ApplicationWindow::saveFolder(Folder *folder, const QString &fn)
         // The following message is slightly misleading, since it may be that fn.new can't be opened
         // _at_all_. However, changing this would break translations, in a bugfix release.
         // TODO: rephrase message for next minor release
-        switch (QMessageBox::critical(
+        const auto btn = SafeModal::critical(
                 this, tr("File save error"),
                 tr("The file: <br><b>%1</b> is opened in read-only mode").arg(fn + ".new"),
-                QMessageBox::Retry | QMessageBox::Default,
-                QMessageBox::Abort | QMessageBox::Escape)) {
-        case QMessageBox::Abort:
+                QMessageBox::Retry | QMessageBox::Abort, QMessageBox::Retry);
+        if (!safeSelf || !safeFolder || btn != QMessageBox::Retry)
             return false;
-        }
     }
 
     if (!nonInteractive)
@@ -6126,7 +6523,7 @@ bool ApplicationWindow::saveFolder(Folder *folder, const QString &fn)
         f.close();
         if (!nonInteractive) {
             QApplication::restoreOverrideCursor();
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Error writing data to disk"),
                     tr("<html>The project could not be written to disk:<br>%1<br><br>The "
                        "incomplete file is <em>%2</em>. If there already was a version of this "
@@ -6142,7 +6539,7 @@ bool ApplicationWindow::saveFolder(Folder *folder, const QString &fn)
     if (!replaceFileWithBackup(fn + ".new", fn, &replaceErr)) {
         if (!nonInteractive) {
             QApplication::restoreOverrideCursor();
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Project not saved"),
                     tr("<html>The project file could not be replaced:<br>%1<br><br>The file "
                        "<em>%2</em> has not been changed. It may be in use by another program "
@@ -6182,7 +6579,7 @@ bool ApplicationWindow::writeProjectFile(Folder *folder, const QString &projectP
     if (!compressFileGzipUnicode(rawTmp, projectPath, &gzErr)) {
         QFile::remove(rawTmp);
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Project not saved"),
                     tr("<html>The compressed project file <em>%1</em> could not be "
                        "written:<br>%2<br><br>If there already was a version of this project on "
@@ -6209,8 +6606,12 @@ void ApplicationWindow::saveFolderAsProject(Folder *f)
     filter += tr("Compressed ToriGraph project") + " (*.sciprj.gz)";
 
     QString selectedFilter;
-    QString fn = QFileDialog::getSaveFileName(this, tr("Save project as"), workingDir, filter,
-                                              &selectedFilter);
+    QPointer<ApplicationWindow> safeSelf(this);
+    QPointer<Folder> safeFolder(f);
+    QString fn = SafeModal::getSaveFileName(this, tr("Save project as"), workingDir, filter,
+                                            &selectedFilter);
+    if (!safeSelf || !safeFolder)
+        return;
     if (!fn.isEmpty()) {
         QFileInfo fi(fn);
         workingDir = fi.absolutePath();
@@ -6221,7 +6622,7 @@ void ApplicationWindow::saveFolderAsProject(Folder *f)
         if (selectedFilter.contains(".gz") && !fn.endsWith(".gz"))
             fn.append(".gz");
 
-        writeProjectFile(f, fn);
+        writeProjectFile(safeFolder.data(), fn);
     }
 }
 
@@ -6364,8 +6765,8 @@ void ApplicationWindow::applyTemplateToActiveTable()
     }
     if (t->noXColumn()) {
         if (!isNonInteractiveContext(this))
-            QMessageBox::warning(this, tr("Plot Error"),
-                                 tr("You need at least one X column to plot this worksheet."));
+            SafeModal::warning(this, tr("Plot Error"),
+                               tr("You need at least one X column to plot this worksheet."));
         return;
     }
 
@@ -6385,20 +6786,21 @@ void ApplicationWindow::applyTemplateToActiveTable()
 
     if (isNonInteractiveContext(this))
         return;
+    QPointer<ApplicationWindow> safeSelf(this);
     QPointer<Table> safeT(t);
-    const QString fn = QFileDialog::getOpenFileName(
+    const QString fn = SafeModal::getOpenFileName(
             this, tr("Open 2D Graph Template (.qpt)"), templatesDir,
             tr("ToriGraph 2D Graph Template (*.qpt)"));
-    if (fn.isEmpty() || !safeT)
+    if (fn.isEmpty() || !safeSelf || !safeT)
         return;
     templatesDir = QFileInfo(fn).absolutePath();
 
     QString errMsg;
     MultiLayer *ml = openMultiLayerFromTemplateFile(fn, &errMsg);
     if (!ml) {
-        QMessageBox::critical(this, tr("Template Error"),
-                              errMsg.isEmpty() ? tr("Failed to open template '%1'.").arg(fn)
-                                               : errMsg);
+        SafeModal::critical(this, tr("Template Error"),
+                            errMsg.isEmpty() ? tr("Failed to open template '%1'.").arg(fn)
+                                             : errMsg);
         return;
     }
     if (!safeT)

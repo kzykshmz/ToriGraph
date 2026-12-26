@@ -30,6 +30,7 @@
 #include "ApplicationWindow.h"
 #include "Table.h"
 #include "Graph3D.h"
+#include "SafeModalDialog.h"
 
 #include <QApplication>
 #include <QHBoxLayout>
@@ -142,9 +143,9 @@ void PlotWizard::accept()
     for (int i = 0; i < plotAssociations->count(); i++) {
         QString text = plotAssociations->item(i)->text();
         if (text.endsWith("(X)")) {
-            QMessageBox::critical(this, tr("Error"),
-                                  tr("Please define a Y column for the following curve") + ":\n\n"
-                                          + text);
+            SafeModal::critical(this, tr("Error"),
+                                tr("Please define a Y column for the following curve") + ":\n\n"
+                                        + text);
             return;
         }
 
@@ -203,7 +204,7 @@ void PlotWizard::addXCol()
 
     QString text = plotAssociations->currentItem()->text();
     if (text.contains("(X)"))
-        QMessageBox::warning(this, tr("Error"), tr("You have already defined a X column!"));
+        SafeModal::warning(this, tr("Error"), tr("You have already defined a X column!"));
     else {
         plotAssociations->currentItem()->setText(text + columnsList->currentItem()->text() + "(X)");
     }
@@ -216,9 +217,9 @@ void PlotWizard::addYCol()
 
     QString text = plotAssociations->currentItem()->text();
     if (!text.contains("(X)"))
-        QMessageBox::warning(this, tr("Error"), tr("You must define a X column first!"));
+        SafeModal::warning(this, tr("Error"), tr("You must define a X column first!"));
     else if (text.contains("(Y)"))
-        QMessageBox::warning(this, tr("Error"), tr("You have already defined a Y column!"));
+        SafeModal::warning(this, tr("Error"), tr("You have already defined a Y column!"));
     else {
         plotAssociations->currentItem()->setText(text + ", " + columnsList->currentItem()->text()
                                                  + "(Y)");
@@ -232,12 +233,12 @@ void PlotWizard::addZCol()
 
     QString text = plotAssociations->currentItem()->text();
     if (text.contains("(xErr)") || text.contains("(yErr)"))
-        QMessageBox::warning(this, tr("Error"),
-                             tr("This kind of curve is not handled by ToriGraph!"));
+        SafeModal::warning(this, tr("Error"),
+                           tr("This kind of curve is not handled by ToriGraph!"));
     else if (!text.contains("(X)"))
-        QMessageBox::warning(this, tr("Error"), tr("You must define a X column first!"));
+        SafeModal::warning(this, tr("Error"), tr("You must define a X column first!"));
     else if (text.contains("(Z)"))
-        QMessageBox::warning(this, tr("Error"), tr("You have already defined a Z column!"));
+        SafeModal::warning(this, tr("Error"), tr("You have already defined a Z column!"));
     else {
         plotAssociations->currentItem()->setText(text + ", " + columnsList->currentItem()->text()
                                                  + "(Z)");
@@ -251,15 +252,15 @@ void PlotWizard::addXErrCol()
 
     QString text = plotAssociations->currentItem()->text();
     if (text.contains("(Z)"))
-        QMessageBox::warning(this, tr("Error"),
-                             tr("This kind of curve is not handled by ToriGraph!"));
+        SafeModal::warning(this, tr("Error"),
+                           tr("This kind of curve is not handled by ToriGraph!"));
     else if (!text.contains("(X)"))
-        QMessageBox::warning(this, tr("Error"), tr("You must define a X column first!"));
+        SafeModal::warning(this, tr("Error"), tr("You must define a X column first!"));
     else if (!text.contains("(Y)"))
-        QMessageBox::warning(this, tr("Error"), tr("You must define a Y column first!"));
+        SafeModal::warning(this, tr("Error"), tr("You must define a Y column first!"));
     else if (text.contains("(xErr)") || text.contains("(yErr)"))
-        QMessageBox::warning(this, tr("Error"),
-                             tr("You have already defined an error-bars column!"));
+        SafeModal::warning(this, tr("Error"),
+                           tr("You have already defined an error-bars column!"));
     else {
         plotAssociations->currentItem()->setText(text + ", " + columnsList->currentItem()->text()
                                                  + "(xErr)");
@@ -273,15 +274,15 @@ void PlotWizard::addYErrCol()
 
     QString text = plotAssociations->currentItem()->text();
     if (text.contains("(Z)"))
-        QMessageBox::warning(this, tr("Error"),
-                             tr("This kind of curve is not handled by ToriGraph!"));
+        SafeModal::warning(this, tr("Error"),
+                           tr("This kind of curve is not handled by ToriGraph!"));
     else if (!text.contains("(X)"))
-        QMessageBox::warning(this, tr("Error"), tr("You must define a X column first!"));
+        SafeModal::warning(this, tr("Error"), tr("You must define a X column first!"));
     else if (!text.contains("(Y)"))
-        QMessageBox::warning(this, tr("Error"), tr("You must define a Y column first!"));
+        SafeModal::warning(this, tr("Error"), tr("You must define a Y column first!"));
     else if (text.contains("(xErr)") || text.contains("(yErr)"))
-        QMessageBox::warning(this, tr("Error"),
-                             tr("You have already defined an error-bars column!"));
+        SafeModal::warning(this, tr("Error"),
+                           tr("You have already defined an error-bars column!"));
     else {
         plotAssociations->currentItem()->setText(text + ", " + columnsList->currentItem()->text()
                                                  + "(yErr)");
@@ -319,7 +320,7 @@ void PlotWizard::setColumnsList(const QStringList &cols)
 bool PlotWizard::noCurves()
 {
     if (plotAssociations->count() == 0) {
-        QMessageBox::warning(0, tr("Error"), tr("You must add a new curve first!"));
+        SafeModal::warning(0, tr("Error"), tr("You must add a new curve first!"));
         return true;
     } else
         return false;

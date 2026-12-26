@@ -21,6 +21,7 @@
 #include "MyWidget.h"
 #include "Note.h"
 #include "SettingsTransfer.h"
+#include "SafeModalDialog.h"
 #include "Table.h"
 #include "UserAssist.h"
 #include "Workbook.h"
@@ -35,6 +36,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QToolBar>
 #include <QVector>
 
@@ -125,7 +127,7 @@ Matrix *gridXYZTableColumnsToMatrix(ApplicationWindow *app, Table *tbl, const QS
 
     if (xCol < 0 || yCol < 0 || zCol < 0 || xCol == yCol || yCol == zCol || xCol == zCol) {
         if (!ApplicationWindow::isNonInteractiveContext(app)) {
-            QMessageBox::information(
+            SafeModal::information(
                     app, purpose,
                     OriginStyleUiManager::tr(
                             "Please provide at least three columns (X, Y, and Z) in worksheet %1.")
@@ -168,7 +170,7 @@ Matrix *gridXYZTableColumnsToMatrix(ApplicationWindow *app, Table *tbl, const QS
 
     if (pts.size() < 3) {
         if (!ApplicationWindow::isNonInteractiveContext(app)) {
-            QMessageBox::information(
+            SafeModal::information(
                     app, purpose,
                     OriginStyleUiManager::tr(
                             "Need at least 3 valid numeric (X, Y, Z) rows in worksheet %1.")
@@ -291,12 +293,23 @@ void OriginStyleUiManager::buildOriginMenus()
     connect(d_act_import_opj, &QAction::triggered, this, [this]() {
         if (!d_app || ApplicationWindow::isNonInteractiveContext(d_app))
             return;
-        const QString fn = QFileDialog::getOpenFileName(
-                d_app, tr("Import Origin OPJ / OPJU Project"), d_app->workingDir,
-                tr("Origin Projects (*.opj *.OPJ *.opju *.OPJU);;All Files (*)"));
+        QPointer<OriginStyleUiManager> self(this);
+        QPointer<ApplicationWindow> appGuard(d_app);
+        SafeWidgetGuard<QFileDialog> dlgGuard{ QPointer<QFileDialog>(new QFileDialog(
+                appGuard.data(), tr("Import Origin OPJ / OPJU Project"), appGuard->workingDir,
+                tr("Origin Projects (*.opj *.OPJ *.opju *.OPJU);;All Files (*)"))) };
+        if (!dlgGuard.ptr)
+            return;
+        dlgGuard.ptr->setFileMode(QFileDialog::ExistingFile);
+        dlgGuard.ptr->setAcceptMode(QFileDialog::AcceptOpen);
+        const int res = dlgGuard.ptr->exec();
+        if (!self || !appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
+            return;
+        const QStringList selected = dlgGuard.ptr->selectedFiles();
+        const QString fn = selected.isEmpty() ? QString() : selected.first();
         if (!fn.isEmpty()) {
-            d_app->workingDir = QFileInfo(fn).absolutePath();
-            d_app->importOPJ(fn);
+            appGuard->workingDir = QFileInfo(fn).absolutePath();
+            appGuard->importOPJ(fn);
         }
     });
 
@@ -1054,6 +1067,14 @@ void OriginStyleUiManager::populatePlotMenu(WindowKind kind)
         tplLib->addAction(d_app->actionSaveTemplate);
 }
 
+static QObject *findTableLangFilter(Table *tbl)
+{
+    if (!tbl || !tbl->d_future_table)
+        return nullptr;
+    return tbl->d_future_table->findChild<QObject *>(QStringLiteral("_tg_table_lang_flt"),
+                                                     Qt::FindDirectChildrenOnly);
+}
+
 void OriginStyleUiManager::populateColumnMenu(Table *tbl)
 {
     if (!d_app || !d_menu_column)
@@ -1062,12 +1083,18 @@ void OriginStyleUiManager::populateColumnMenu(Table *tbl)
         disconnect(d_menu_column, nullptr, d_last_col_menu_table.data(), nullptr);
         if (d_last_col_menu_table->d_future_table)
             disconnect(d_menu_column, nullptr, d_last_col_menu_table->d_future_table, nullptr);
+        if (QObject *oldFlt = findTableLangFilter(d_last_col_menu_table.data()))
+            d_menu_column->removeEventFilter(oldFlt);
     }
     MenuDisposal::clearWithSubmenusDeferred(d_menu_column);
     d_last_col_menu_table = tbl;
 
     if (tbl && tbl->d_future_table) {
         tbl->d_future_table->createColumnMenu(d_menu_column);
+        if (QObject *flt = findTableLangFilter(tbl)) {
+            d_menu_column->removeEventFilter(flt);
+            d_menu_column->installEventFilter(flt);
+        }
         if (QAction *dupAct = tbl->d_future_table->editColumnLabelsFormulaAction())
             d_menu_column->removeAction(dupAct);
         d_menu_column->addSeparator();
@@ -1084,12 +1111,18 @@ void OriginStyleUiManager::populateWorksheetMenu(Table *tbl)
         disconnect(d_menu_worksheet, nullptr, d_last_ws_menu_table.data(), nullptr);
         if (d_last_ws_menu_table->d_future_table)
             disconnect(d_menu_worksheet, nullptr, d_last_ws_menu_table->d_future_table, nullptr);
+        if (QObject *oldFlt = findTableLangFilter(d_last_ws_menu_table.data()))
+            d_menu_worksheet->removeEventFilter(oldFlt);
     }
     MenuDisposal::clearWithSubmenusDeferred(d_menu_worksheet);
     d_last_ws_menu_table = tbl;
 
     if (tbl && tbl->d_future_table) {
         tbl->d_future_table->fillProjectMenu(d_menu_worksheet);
+        if (QObject *flt = findTableLangFilter(tbl)) {
+            d_menu_worksheet->removeEventFilter(flt);
+            d_menu_worksheet->installEventFilter(flt);
+        }
         if (QAction *reimpAct = tbl->d_future_table->reimportSourceAction())
             reimpAct->setEnabled(tbl->hasImportSource());
         for (QAction *wa : d_menu_worksheet->actions()) {
@@ -2162,7 +2195,9 @@ static QString cleanOriginActionTextForTip(const QAction *act)
     if (!act)
         return QString();
     QString out;
-    const QString raw = act->text();
+    QString raw = act->text();
+    static const QRegularExpression jaMnemRe(QStringLiteral("\\(&[A-Za-z0-9]\\)"));
+    raw.remove(jaMnemRe);
     out.reserve(raw.size());
     for (int i = 0; i < raw.size(); ++i) {
         const QChar ch = raw.at(i);

@@ -19,6 +19,7 @@
 #include "MyWidget.h"
 #include "Note.h"
 #include "RecalcEngine.h"
+#include "SafeModalDialog.h"
 #include "Table.h"
 #include "Workbook.h"
 #include "core/column/Column.h"
@@ -206,18 +207,23 @@ void OriginStyleUiManager::buildStatusBarWidgets()
             [this](const QPoint &pos) {
                 if (!d_app || !d_status_recalc_btn)
                     return;
-                QMenu menu(d_status_recalc_btn);
+                QPointer<OriginStyleUiManager> self(this);
+                SafeWidgetGuard<QMenu> menu{ QPointer<QMenu>(new QMenu(d_status_recalc_btn)) };
+                if (!menu.ptr)
+                    return;
                 if (d_app->actionRecalcAuto)
-                    menu.addAction(d_app->actionRecalcAuto);
+                    menu.ptr->addAction(d_app->actionRecalcAuto);
                 if (d_app->actionRecalcManual)
-                    menu.addAction(d_app->actionRecalcManual);
+                    menu.ptr->addAction(d_app->actionRecalcManual);
                 if (d_app->actionRecalcDisabled)
-                    menu.addAction(d_app->actionRecalcDisabled);
-                menu.addSeparator();
+                    menu.ptr->addAction(d_app->actionRecalcDisabled);
+                menu.ptr->addSeparator();
                 if (d_app->actionRecalculateNow)
-                    menu.addAction(d_app->actionRecalculateNow);
+                    menu.ptr->addAction(d_app->actionRecalculateNow);
                 d_app->syncRecalcMenuState();
-                menu.exec(d_status_recalc_btn->mapToGlobal(pos));
+                menu.ptr->exec(d_status_recalc_btn->mapToGlobal(pos));
+                if (!self)
+                    return;
                 updateAutoRecalcIndicator();
             });
 
@@ -433,22 +439,26 @@ void OriginStyleUiManager::connectActiveWindowSignals(MyWidget *w)
                 updateStatusBarTargetText(d_bound_window.data());
             }
         });
-        d_active_conns << connect(ml, &MultiLayer::modifiedPlot, this, [this, ml]() {
+        QPointer<MultiLayer> mlGuard(ml);
+        d_active_conns << connect(ml, &MultiLayer::modifiedPlot, this, [this, mlGuard]() {
             if (!d_active)
                 return;
-            if (ml && d_bound_window.data() == ml) {
-                for (Graph *g : ml->layersList()) {
-                    if (g) {
-                        connect(g, &Graph::cursorInfo, this,
-                                &OriginStyleUiManager::onGraphCursorInfo, Qt::UniqueConnection);
+            if (mlGuard && d_bound_window.data() == mlGuard) {
+                for (Graph *g : mlGuard->layersList()) {
+                    if (!g)
+                        continue;
+                    if (QMetaObject::Connection c = connect(
+                                g, &Graph::cursorInfo, this,
+                                &OriginStyleUiManager::onGraphCursorInfo, Qt::UniqueConnection)) {
+                        d_active_conns << c;
                     }
                 }
             }
             syncFormatToolbarFromSelection();
             updateStatusBarTargetText(d_bound_window.data());
         });
-        d_active_conns << connect(ml, &MultiLayer::pageZoomChanged, this, [this, ml](double z) {
-            if (d_active && d_status_coord && d_bound_window.data() == ml)
+        d_active_conns << connect(ml, &MultiLayer::pageZoomChanged, this, [this, mlGuard](double z) {
+            if (d_active && d_status_coord && mlGuard && d_bound_window.data() == mlGuard)
                 d_status_coord->setText(tr("Zoom: %1%").arg(qRound(z * 100.0)));
         });
         for (Graph *g : ml->layersList()) {

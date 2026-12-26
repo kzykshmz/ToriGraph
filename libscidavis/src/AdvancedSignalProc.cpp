@@ -21,6 +21,7 @@
 #include "Plot.h"
 #include "PlotCurve.h"
 #include "RecalcEngine.h"
+#include "SafeModalDialog.h"
 #include "Spectrogram.h"
 #include "Table.h"
 #include "core/column/Column.h"
@@ -2110,7 +2111,7 @@ Matrix *AdvancedSignalProc::fft2D(ApplicationWindow *app, Matrix *srcMatrix,
         app->updateLog(QStringLiteral("[%1] %2\n")
                                .arg(QLocale().toString(QDateTime::currentDateTime()), errMsg));
         if (!ApplicationWindow::isNonInteractiveContext(app))
-            QMessageBox::warning(app, inverse ? trSig("2D IFFT") : trSig("2D FFT"), errMsg);
+            SafeModal::warning(app, inverse ? trSig("2D IFFT") : trSig("2D FFT"), errMsg);
         return nullptr;
     }
 
@@ -2163,38 +2164,56 @@ Matrix *AdvancedSignalProc::fft2D(ApplicationWindow *app, Matrix *srcMatrix,
     if (C > 1) {
         gsl_fft_complex_wavetable *wtC = gsl_fft_complex_wavetable_alloc(C);
         gsl_fft_complex_workspace *wsC = gsl_fft_complex_workspace_alloc(C);
-        if (wtC && wsC) {
-            for (size_t r = 0; r < R; ++r) {
-                double *rowPtr = grid.data() + 2 * r * C;
-                if (inverse)
-                    gsl_fft_complex_inverse(rowPtr, 1, C, wtC, wsC);
-                else
-                    gsl_fft_complex_forward(rowPtr, 1, C, wtC, wsC);
-            }
+        if (!wtC || !wsC) {
+            if (wtC)
+                gsl_fft_complex_wavetable_free(wtC);
+            if (wsC)
+                gsl_fft_complex_workspace_free(wsC);
+            const QString errMsg =
+                    QObject::tr("2D %1 failed: out of memory allocating FFT workspace.")
+                            .arg(inverse ? QObject::tr("IFFT") : QObject::tr("FFT"));
+            if (errorOut)
+                *errorOut = errMsg;
+            app->setProperty("torigraph_last_fft2d_error", errMsg);
+            return nullptr;
         }
-        if (wtC)
-            gsl_fft_complex_wavetable_free(wtC);
-        if (wsC)
-            gsl_fft_complex_workspace_free(wsC);
+        for (size_t r = 0; r < R; ++r) {
+            double *rowPtr = grid.data() + 2 * r * C;
+            if (inverse)
+                gsl_fft_complex_inverse(rowPtr, 1, C, wtC, wsC);
+            else
+                gsl_fft_complex_forward(rowPtr, 1, C, wtC, wsC);
+        }
+        gsl_fft_complex_wavetable_free(wtC);
+        gsl_fft_complex_workspace_free(wsC);
     }
 
     // 1D complex FFT along each column (stride = C complex elements)
     if (R > 1) {
         gsl_fft_complex_wavetable *wtR = gsl_fft_complex_wavetable_alloc(R);
         gsl_fft_complex_workspace *wsR = gsl_fft_complex_workspace_alloc(R);
-        if (wtR && wsR) {
-            for (size_t c = 0; c < C; ++c) {
-                double *colPtr = grid.data() + 2 * c;
-                if (inverse)
-                    gsl_fft_complex_inverse(colPtr, C, R, wtR, wsR);
-                else
-                    gsl_fft_complex_forward(colPtr, C, R, wtR, wsR);
-            }
+        if (!wtR || !wsR) {
+            if (wtR)
+                gsl_fft_complex_wavetable_free(wtR);
+            if (wsR)
+                gsl_fft_complex_workspace_free(wsR);
+            const QString errMsg =
+                    QObject::tr("2D %1 failed: out of memory allocating FFT workspace.")
+                            .arg(inverse ? QObject::tr("IFFT") : QObject::tr("FFT"));
+            if (errorOut)
+                *errorOut = errMsg;
+            app->setProperty("torigraph_last_fft2d_error", errMsg);
+            return nullptr;
         }
-        if (wtR)
-            gsl_fft_complex_wavetable_free(wtR);
-        if (wsR)
-            gsl_fft_complex_workspace_free(wsR);
+        for (size_t c = 0; c < C; ++c) {
+            double *colPtr = grid.data() + 2 * c;
+            if (inverse)
+                gsl_fft_complex_inverse(colPtr, C, R, wtR, wsR);
+            else
+                gsl_fft_complex_forward(colPtr, C, R, wtR, wsR);
+        }
+        gsl_fft_complex_wavetable_free(wtR);
+        gsl_fft_complex_workspace_free(wsR);
     }
 
     // Quadrant fftshift on forward FFT when requested
@@ -2592,31 +2611,35 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trSig("IIR Digital Filter"));
+    QPointer<ApplicationWindow> appSafe(app);
+    QPointer<Graph> gSafe(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appSafe.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trSig("IIR Digital Filter"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItems(curves);
 
-    QComboBox *cbDesign = new QComboBox(&dlg);
+    QComboBox *cbDesign = new QComboBox(dlgGuard.ptr.data());
     cbDesign->addItem(trSig("Butterworth"), static_cast<int>(Butterworth));
     cbDesign->addItem(trSig("Chebyshev Type I"), static_cast<int>(ChebyshevI));
     cbDesign->addItem(trSig("Bessel"), static_cast<int>(Bessel));
 
-    QComboBox *cbPass = new QComboBox(&dlg);
+    QComboBox *cbPass = new QComboBox(dlgGuard.ptr.data());
     cbPass->addItem(trSig("Low Pass"), static_cast<int>(LowPass));
     cbPass->addItem(trSig("High Pass"), static_cast<int>(HighPass));
     cbPass->addItem(trSig("Band Pass"), static_cast<int>(BandPass));
     cbPass->addItem(trSig("Band Stop (Notch)"), static_cast<int>(BandStop));
 
-    QSpinBox *sbOrder = new QSpinBox(&dlg);
+    QSpinBox *sbOrder = new QSpinBox(dlgGuard.ptr.data());
     sbOrder->setRange(1, 12);
     sbOrder->setValue(4);
 
     std::vector<double> t, y;
     double currentFs = 100.0;
-    extractUniformSignal(g, curves.first(), t, y, currentFs);
+    extractUniformSignal(gSafe, curves.first(), t, y, currentFs);
     if (currentFs <= 0.0 || !std::isfinite(currentFs))
         currentFs = 100.0;
 
@@ -2624,33 +2647,32 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
             QObject::tr("%1 Hz (Nyquist: %2 Hz)")
                     .arg(currentFs, 0, 'g', 5)
                     .arg(0.5 * currentFs, 0, 'g', 5),
-            &dlg);
+            dlgGuard.ptr.data());
 
-    QDoubleSpinBox *sbLow = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbLow = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbLow->setRange(1e-6, 1e12);
     sbLow->setDecimals(4);
     sbLow->setValue(std::max(1e-5, 0.10 * currentFs));
 
-    QDoubleSpinBox *sbHigh = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbHigh = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbHigh->setRange(1e-6, 1e12);
     sbHigh->setDecimals(4);
     sbHigh->setValue(std::max(2e-5, 0.25 * currentFs));
     sbHigh->setEnabled(false);
 
-    QDoubleSpinBox *sbRipple = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbRipple = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbRipple->setRange(0.01, 20.0);
     sbRipple->setDecimals(2);
     sbRipple->setValue(1.0);
     sbRipple->setEnabled(false);
 
-    QCheckBox *chkZeroPhase = new QCheckBox(trSig("Zero-Phase Forward-Backward (filtfilt)"), &dlg);
+    QCheckBox *chkZeroPhase =
+            new QCheckBox(trSig("Zero-Phase Forward-Backward (filtfilt)"), dlgGuard.ptr.data());
     chkZeroPhase->setChecked(true);
 
-    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), &dlg);
+    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), dlgGuard.ptr.data());
     chkPreview->setChecked(true);
 
-    QPointer<ApplicationWindow> appSafe(app);
-    QPointer<Graph> gSafe(g);
     SignalPreviewGuard previewGuard(gSafe);
     auto refreshPreview = [&]() {
         if (!gSafe || !chkPreview->isChecked()) {
@@ -2672,7 +2694,7 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
         }
     };
 
-    QObject::connect(cbCurve, &QComboBox::currentTextChanged, &dlg,
+    QObject::connect(cbCurve, &QComboBox::currentTextChanged, dlgGuard.ptr.data(),
                      [&](const QString &curveName) {
                          if (!gSafe) {
                              previewGuard.clear();
@@ -2702,27 +2724,29 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
                          }
                          refreshPreview();
                      });
-    QObject::connect(cbPass, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int idx) {
+    QObject::connect(cbPass, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int idx) {
                          const int p = cbPass->itemData(idx).toInt();
                          sbHigh->setEnabled(p == BandPass || p == BandStop);
                          refreshPreview();
                      });
-    QObject::connect(cbDesign, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int idx) {
+    QObject::connect(cbDesign, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int idx) {
                          sbRipple->setEnabled(cbDesign->itemData(idx).toInt() == ChebyshevI);
                          refreshPreview();
                      });
-    QObject::connect(sbOrder, QOverload<int>::of(&QSpinBox::valueChanged), &dlg,
+    QObject::connect(sbOrder, QOverload<int>::of(&QSpinBox::valueChanged), dlgGuard.ptr.data(),
                      [&](int) { refreshPreview(); });
-    QObject::connect(sbLow, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
-                     [&](double) { refreshPreview(); });
-    QObject::connect(sbHigh, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
-                     [&](double) { refreshPreview(); });
-    QObject::connect(sbRipple, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
-                     [&](double) { refreshPreview(); });
-    QObject::connect(chkZeroPhase, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
-    QObject::connect(chkPreview, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
+    QObject::connect(sbLow, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                     dlgGuard.ptr.data(), [&](double) { refreshPreview(); });
+    QObject::connect(sbHigh, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                     dlgGuard.ptr.data(), [&](double) { refreshPreview(); });
+    QObject::connect(sbRipple, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                     dlgGuard.ptr.data(), [&](double) { refreshPreview(); });
+    QObject::connect(chkZeroPhase, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
+    QObject::connect(chkPreview, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
 
     form->addRow(trSig("Curve:"), cbCurve);
     form->addRow(QObject::tr("Detected Sampling Rate:"), lblFs);
@@ -2735,20 +2759,23 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
     form->addRow(QString(), chkZeroPhase);
     form->addRow(QString(), chkPreview);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
     refreshPreview();
 
-    if (dlg.exec() == QDialog::Accepted) {
+    const int res = dlgGuard.ptr->exec();
+    if (!appSafe || !dlgGuard.ptr)
+        return;
+    if (res == QDialog::Accepted) {
         previewGuard.clear();
-        if (appSafe && gSafe) {
-            iirFilter(appSafe, gSafe, cbCurve->currentText(),
+        if (gSafe) {
+            iirFilter(appSafe.data(), gSafe.data(), cbCurve->currentText(),
                       static_cast<IirDesign>(cbDesign->currentData().toInt()),
                       static_cast<PassType>(cbPass->currentData().toInt()), sbOrder->value(),
                       sbLow->value(), sbHigh->value(), chkZeroPhase->isChecked(), sbRipple->value());
@@ -2764,21 +2791,25 @@ void AdvancedSignalProc::showStftDialog(ApplicationWindow *app, Graph *g)
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trSig("Short-Time Fourier Transform (STFT)"));
+    QPointer<ApplicationWindow> appSafe(app);
+    QPointer<Graph> gSafe(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appSafe.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trSig("Short-Time Fourier Transform (STFT)"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItems(curves);
-    QSpinBox *sbWin = new QSpinBox(&dlg);
+    QSpinBox *sbWin = new QSpinBox(dlgGuard.ptr.data());
     sbWin->setRange(8, 16384);
     sbWin->setSingleStep(16);
     sbWin->setValue(64);
-    QSpinBox *sbHop = new QSpinBox(&dlg);
+    QSpinBox *sbHop = new QSpinBox(dlgGuard.ptr.data());
     sbHop->setRange(1, 8192);
     sbHop->setSingleStep(8);
     sbHop->setValue(16);
-    QCheckBox *chkPlot = new QCheckBox(trSig("Plot Time-Frequency Spectrogram"), &dlg);
+    QCheckBox *chkPlot = new QCheckBox(trSig("Plot Time-Frequency Spectrogram"), dlgGuard.ptr.data());
     chkPlot->setChecked(true);
 
     form->addRow(trSig("Curve:"), cbCurve);
@@ -2786,17 +2817,20 @@ void AdvancedSignalProc::showStftDialog(ApplicationWindow *app, Graph *g)
     form->addRow(trSig("Hop Size (Samples):"), sbHop);
     form->addRow(QString(), chkPlot);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted)
-        computeSTFT(app, g, cbCurve->currentText(), sbWin->value(), sbHop->value(),
-                    chkPlot->isChecked());
+    const int res = dlgGuard.ptr->exec();
+    if (!appSafe || !dlgGuard.ptr || !gSafe)
+        return;
+    if (res == QDialog::Accepted)
+        computeSTFT(appSafe.data(), gSafe.data(), cbCurve->currentText(), sbWin->value(),
+                    sbHop->value(), chkPlot->isChecked());
 }
 
 void AdvancedSignalProc::showHilbertDialog(ApplicationWindow *app, Graph *g)
@@ -2808,19 +2842,22 @@ void AdvancedSignalProc::showHilbertDialog(ApplicationWindow *app, Graph *g)
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trSig("Hilbert Transform & Envelope"));
-    QFormLayout *form = new QFormLayout();
-
-    QComboBox *cbCurve = new QComboBox(&dlg);
-    cbCurve->addItems(curves);
-    QCheckBox *chkLower = new QCheckBox(trSig("Also Plot Lower Envelope (-|z(t)|)"), &dlg);
-    chkLower->setChecked(true);
-    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), &dlg);
-    chkPreview->setChecked(true);
-
     QPointer<ApplicationWindow> appSafe(app);
     QPointer<Graph> gSafe(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appSafe.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trSig("Hilbert Transform & Envelope"));
+    QFormLayout *form = new QFormLayout();
+
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
+    cbCurve->addItems(curves);
+    QCheckBox *chkLower =
+            new QCheckBox(trSig("Also Plot Lower Envelope (-|z(t)|)"), dlgGuard.ptr.data());
+    chkLower->setChecked(true);
+    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), dlgGuard.ptr.data());
+    chkPreview->setChecked(true);
+
     SignalPreviewGuard previewGuard(gSafe);
     auto refreshPreview = [&]() {
         if (!gSafe || !chkPreview->isChecked()) {
@@ -2840,29 +2877,35 @@ void AdvancedSignalProc::showHilbertDialog(ApplicationWindow *app, Graph *g)
                              resolveSignalCurve(gSafe, curveName));
     };
 
-    QObject::connect(cbCurve, &QComboBox::currentTextChanged, &dlg,
+    QObject::connect(cbCurve, &QComboBox::currentTextChanged, dlgGuard.ptr.data(),
                      [&](const QString &) { refreshPreview(); });
-    QObject::connect(chkLower, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
-    QObject::connect(chkPreview, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
+    QObject::connect(chkLower, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
+    QObject::connect(chkPreview, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
 
     form->addRow(trSig("Curve:"), cbCurve);
     form->addRow(QString(), chkLower);
     form->addRow(QString(), chkPreview);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
     refreshPreview();
 
-    if (dlg.exec() == QDialog::Accepted) {
+    const int res = dlgGuard.ptr->exec();
+    if (!appSafe || !dlgGuard.ptr)
+        return;
+    if (res == QDialog::Accepted) {
         previewGuard.clear();
-        if (appSafe && gSafe)
-            hilbertEnvelope(appSafe, gSafe, cbCurve->currentText(), chkLower->isChecked(), nullptr);
+        if (gSafe)
+            hilbertEnvelope(appSafe.data(), gSafe.data(), cbCurve->currentText(),
+                            chkLower->isChecked(), nullptr);
     }
 }
 
@@ -2875,13 +2918,17 @@ void AdvancedSignalProc::showWaveletDialog(ApplicationWindow *app, Graph *g)
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trSig("Wavelet Analysis (CWT & DWT Denoising)"));
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
-    QTabWidget *tabs = new QTabWidget(&dlg);
+    QPointer<ApplicationWindow> appSafe(app);
+    QPointer<Graph> gSafe(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appSafe.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trSig("Wavelet Analysis (CWT & DWT Denoising)"));
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
+    QTabWidget *tabs = new QTabWidget(dlgGuard.ptr.data());
 
     // Tab 1: Continuous Wavelet Transform
-    QWidget *tabCwt = new QWidget(&dlg);
+    QWidget *tabCwt = new QWidget(dlgGuard.ptr.data());
     QFormLayout *fCwt = new QFormLayout(tabCwt);
     QComboBox *cbCwtCurve = new QComboBox(tabCwt);
     cbCwtCurve->addItems(curves);
@@ -2901,7 +2948,7 @@ void AdvancedSignalProc::showWaveletDialog(ApplicationWindow *app, Graph *g)
     tabs->addTab(tabCwt, trSig("Continuous Wavelet (CWT)"));
 
     // Tab 2: DWT VisuShrink Denoise
-    QWidget *tabDwt = new QWidget(&dlg);
+    QWidget *tabDwt = new QWidget(dlgGuard.ptr.data());
     QFormLayout *fDwt = new QFormLayout(tabDwt);
     QComboBox *cbDwtCurve = new QComboBox(tabDwt);
     cbDwtCurve->addItems(curves);
@@ -2921,8 +2968,6 @@ void AdvancedSignalProc::showWaveletDialog(ApplicationWindow *app, Graph *g)
     QCheckBox *chkDwtPreview = new QCheckBox(QObject::tr("Live Preview"), tabDwt);
     chkDwtPreview->setChecked(true);
 
-    QPointer<ApplicationWindow> appSafe(app);
-    QPointer<Graph> gSafe(g);
     SignalPreviewGuard previewGuard(gSafe);
     auto refreshPreview = [&]() {
         if (!gSafe || tabs->currentIndex() != 1 || !chkDwtPreview->isChecked()) {
@@ -2942,17 +2987,20 @@ void AdvancedSignalProc::showWaveletDialog(ApplicationWindow *app, Graph *g)
         }
     };
 
-    QObject::connect(tabs, &QTabWidget::currentChanged, &dlg, [&](int) { refreshPreview(); });
-    QObject::connect(cbDwtCurve, &QComboBox::currentTextChanged, &dlg,
+    QObject::connect(tabs, &QTabWidget::currentChanged, dlgGuard.ptr.data(),
+                     [&](int) { refreshPreview(); });
+    QObject::connect(cbDwtCurve, &QComboBox::currentTextChanged, dlgGuard.ptr.data(),
                      [&](const QString &) { refreshPreview(); });
-    QObject::connect(cbDwtType, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbDwtType, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { refreshPreview(); });
+    QObject::connect(sbLevels, QOverload<int>::of(&QSpinBox::valueChanged), dlgGuard.ptr.data(),
                      [&](int) { refreshPreview(); });
-    QObject::connect(sbLevels, QOverload<int>::of(&QSpinBox::valueChanged), &dlg,
-                     [&](int) { refreshPreview(); });
-    QObject::connect(sbThreshScale, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
-                     [&](double) { refreshPreview(); });
-    QObject::connect(chkSoft, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
-    QObject::connect(chkDwtPreview, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
+    QObject::connect(sbThreshScale, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                     dlgGuard.ptr.data(), [&](double) { refreshPreview(); });
+    QObject::connect(chkSoft, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
+    QObject::connect(chkDwtPreview, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
 
     fDwt->addRow(trSig("Curve:"), cbDwtCurve);
     fDwt->addRow(trSig("Wavelet Family:"), cbDwtType);
@@ -2963,23 +3011,27 @@ void AdvancedSignalProc::showWaveletDialog(ApplicationWindow *app, Graph *g)
     tabs->addTab(tabDwt, trSig("DWT Denoise"));
 
     vbox->addWidget(tabs);
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
     refreshPreview();
 
-    if (dlg.exec() == QDialog::Accepted) {
+    const int res = dlgGuard.ptr->exec();
+    if (!appSafe || !dlgGuard.ptr)
+        return;
+    if (res == QDialog::Accepted) {
         previewGuard.clear();
-        if (appSafe && gSafe) {
+        if (gSafe) {
             if (tabs->currentIndex() == 0) {
-                waveletCWT(appSafe, gSafe, cbCwtCurve->currentText(), sbScales->value(),
+                waveletCWT(appSafe.data(), gSafe.data(), cbCwtCurve->currentText(),
+                           sbScales->value(),
                            static_cast<WaveletType>(cbCwtType->currentData().toInt()),
                            chkScalogram->isChecked());
             } else {
-                waveletDenoiseDWT(appSafe, gSafe, cbDwtCurve->currentText(),
+                waveletDenoiseDWT(appSafe.data(), gSafe.data(), cbDwtCurve->currentText(),
                                   static_cast<WaveletType>(cbDwtType->currentData().toInt()),
                                   sbLevels->value(), chkSoft->isChecked(), sbThreshScale->value());
             }
@@ -2995,12 +3047,16 @@ void AdvancedSignalProc::showPsdCoherenceDialog(ApplicationWindow *app, Graph *g
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trSig("Welch PSD & Cross-Coherence"));
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
-    QTabWidget *tabs = new QTabWidget(&dlg);
+    QPointer<ApplicationWindow> appSafe(app);
+    QPointer<Graph> gSafe(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appSafe.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trSig("Welch PSD & Cross-Coherence"));
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
+    QTabWidget *tabs = new QTabWidget(dlgGuard.ptr.data());
 
-    QWidget *tabPsd = new QWidget(&dlg);
+    QWidget *tabPsd = new QWidget(dlgGuard.ptr.data());
     QFormLayout *fPsd = new QFormLayout(tabPsd);
     QComboBox *cbPsdCurve = new QComboBox(tabPsd);
     cbPsdCurve->addItems(curves);
@@ -3015,7 +3071,7 @@ void AdvancedSignalProc::showPsdCoherenceDialog(ApplicationWindow *app, Graph *g
     fPsd->addRow(QString(), chkPsdPlot);
     tabs->addTab(tabPsd, trSig("Welch PSD"));
 
-    QWidget *tabCoh = new QWidget(&dlg);
+    QWidget *tabCoh = new QWidget(dlgGuard.ptr.data());
     QFormLayout *fCoh = new QFormLayout(tabCoh);
     QComboBox *cbCohA = new QComboBox(tabCoh);
     cbCohA->addItems(curves);
@@ -3036,18 +3092,22 @@ void AdvancedSignalProc::showPsdCoherenceDialog(ApplicationWindow *app, Graph *g
     tabs->addTab(tabCoh, trSig("Cross-Coherence"));
 
     vbox->addWidget(tabs);
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
+    const int res = dlgGuard.ptr->exec();
+    if (!appSafe || !dlgGuard.ptr || !gSafe)
+        return;
+    if (res == QDialog::Accepted) {
         if (tabs->currentIndex() == 0) {
-            welchPSD(app, g, cbPsdCurve->currentText(), sbPsdSeg->value(), chkPsdPlot->isChecked());
+            welchPSD(appSafe.data(), gSafe.data(), cbPsdCurve->currentText(), sbPsdSeg->value(),
+                     chkPsdPlot->isChecked());
         } else {
-            crossCoherence(app, g, cbCohA->currentText(), cbCohB->currentText(), sbCohSeg->value(),
-                           chkCohPlot->isChecked());
+            crossCoherence(appSafe.data(), gSafe.data(), cbCohA->currentText(),
+                           cbCohB->currentText(), sbCohSeg->value(), chkCohPlot->isChecked());
         }
     }
 }
@@ -3238,33 +3298,35 @@ void AdvancedSignalProc::showSavGolDerivativeDialog(ApplicationWindow *app, Grap
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Savitzky-Golay Derivative"));
+    QPointer<ApplicationWindow> appSafe(app);
+    QPointer<Graph> gSafe(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appSafe.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("Savitzky-Golay Derivative"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItems(curves);
 
-    QComboBox *cbOrder = new QComboBox(&dlg);
+    QComboBox *cbOrder = new QComboBox(dlgGuard.ptr.data());
     cbOrder->addItem(QObject::tr("1st Derivative (dy/dx)"), 1);
     cbOrder->addItem(QObject::tr("2nd Derivative (d2y/dx2)"), 2);
     cbOrder->addItem(QObject::tr("3rd Derivative (d3y/dx3)"), 3);
     cbOrder->addItem(QObject::tr("4th Derivative (d4y/dx4)"), 4);
 
-    QSpinBox *sbPoly = new QSpinBox(&dlg);
+    QSpinBox *sbPoly = new QSpinBox(dlgGuard.ptr.data());
     sbPoly->setRange(1, 8);
     sbPoly->setValue(3);
 
-    QSpinBox *sbWin = new QSpinBox(&dlg);
+    QSpinBox *sbWin = new QSpinBox(dlgGuard.ptr.data());
     sbWin->setRange(3, 501);
     sbWin->setSingleStep(2);
     sbWin->setValue(9);
 
-    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), &dlg);
+    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), dlgGuard.ptr.data());
     chkPreview->setChecked(true);
 
-    QPointer<ApplicationWindow> appSafe(app);
-    QPointer<Graph> gSafe(g);
     SignalPreviewGuard previewGuard(gSafe);
     auto refreshPreview = [&]() {
         if (!gSafe || !chkPreview->isChecked()) {
@@ -3282,8 +3344,8 @@ void AdvancedSignalProc::showSavGolDerivativeDialog(ApplicationWindow *app, Grap
         }
     };
 
-    QObject::connect(cbOrder, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int idx) {
+    QObject::connect(cbOrder, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int idx) {
                          const int ord = cbOrder->itemData(idx).toInt();
                          if (sbPoly->value() < ord)
                              sbPoly->setValue(ord);
@@ -3295,13 +3357,14 @@ void AdvancedSignalProc::showSavGolDerivativeDialog(ApplicationWindow *app, Grap
                          }
                          refreshPreview();
                      });
-    QObject::connect(cbCurve, &QComboBox::currentTextChanged, &dlg,
+    QObject::connect(cbCurve, &QComboBox::currentTextChanged, dlgGuard.ptr.data(),
                      [&](const QString &) { refreshPreview(); });
-    QObject::connect(sbPoly, QOverload<int>::of(&QSpinBox::valueChanged), &dlg,
+    QObject::connect(sbPoly, QOverload<int>::of(&QSpinBox::valueChanged), dlgGuard.ptr.data(),
                      [&](int) { refreshPreview(); });
-    QObject::connect(sbWin, QOverload<int>::of(&QSpinBox::valueChanged), &dlg,
+    QObject::connect(sbWin, QOverload<int>::of(&QSpinBox::valueChanged), dlgGuard.ptr.data(),
                      [&](int) { refreshPreview(); });
-    QObject::connect(chkPreview, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
+    QObject::connect(chkPreview, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
 
     form->addRow(QObject::tr("Curve:"), cbCurve);
     form->addRow(QObject::tr("Derivative Order:"), cbOrder);
@@ -3309,20 +3372,23 @@ void AdvancedSignalProc::showSavGolDerivativeDialog(ApplicationWindow *app, Grap
     form->addRow(QObject::tr("Window Points (Odd):"), sbWin);
     form->addRow(QString(), chkPreview);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
     refreshPreview();
 
-    if (dlg.exec() == QDialog::Accepted) {
+    const int res = dlgGuard.ptr->exec();
+    if (!appSafe || !dlgGuard.ptr)
+        return;
+    if (res == QDialog::Accepted) {
         previewGuard.clear();
-        if (appSafe && gSafe) {
-            savitzkyGolayDerivative(appSafe, gSafe, cbCurve->currentText(),
+        if (gSafe) {
+            savitzkyGolayDerivative(appSafe.data(), gSafe.data(), cbCurve->currentText(),
                                     cbOrder->currentData().toInt(), sbWin->value(), sbPoly->value());
         }
     }
@@ -3337,27 +3403,29 @@ void AdvancedSignalProc::showPeakEnvelopeDialog(ApplicationWindow *app, Graph *g
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Smooth Peak Envelope"));
+    QPointer<ApplicationWindow> appSafe(app);
+    QPointer<Graph> gSafe(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appSafe.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("Smooth Peak Envelope"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItems(curves);
 
-    QComboBox *cbType = new QComboBox(&dlg);
+    QComboBox *cbType = new QComboBox(dlgGuard.ptr.data());
     cbType->addItem(QObject::tr("Both Envelopes (Upper & Lower)"), static_cast<int>(EnvelopeBoth));
     cbType->addItem(QObject::tr("Upper Envelope Only"), static_cast<int>(EnvelopeUpper));
     cbType->addItem(QObject::tr("Lower Envelope Only"), static_cast<int>(EnvelopeLower));
 
-    QSpinBox *sbMinDist = new QSpinBox(&dlg);
+    QSpinBox *sbMinDist = new QSpinBox(dlgGuard.ptr.data());
     sbMinDist->setRange(1, 5000);
     sbMinDist->setValue(3);
 
-    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), &dlg);
+    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), dlgGuard.ptr.data());
     chkPreview->setChecked(true);
 
-    QPointer<ApplicationWindow> appSafe(app);
-    QPointer<Graph> gSafe(g);
     SignalPreviewGuard previewGuard(gSafe);
     auto refreshPreview = [&]() {
         if (!gSafe || !chkPreview->isChecked()) {
@@ -3394,33 +3462,37 @@ void AdvancedSignalProc::showPeakEnvelopeDialog(ApplicationWindow *app, Graph *g
                              resolveSignalCurve(gSafe, curveName));
     };
 
-    QObject::connect(cbCurve, &QComboBox::currentTextChanged, &dlg,
+    QObject::connect(cbCurve, &QComboBox::currentTextChanged, dlgGuard.ptr.data(),
                      [&](const QString &) { refreshPreview(); });
-    QObject::connect(cbType, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbType, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { refreshPreview(); });
+    QObject::connect(sbMinDist, QOverload<int>::of(&QSpinBox::valueChanged), dlgGuard.ptr.data(),
                      [&](int) { refreshPreview(); });
-    QObject::connect(sbMinDist, QOverload<int>::of(&QSpinBox::valueChanged), &dlg,
-                     [&](int) { refreshPreview(); });
-    QObject::connect(chkPreview, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
+    QObject::connect(chkPreview, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
 
     form->addRow(QObject::tr("Curve:"), cbCurve);
     form->addRow(QObject::tr("Envelope Type:"), cbType);
     form->addRow(QObject::tr("Min Peak Separation (Points):"), sbMinDist);
     form->addRow(QString(), chkPreview);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
     refreshPreview();
 
-    if (dlg.exec() == QDialog::Accepted) {
+    const int res = dlgGuard.ptr->exec();
+    if (!appSafe || !dlgGuard.ptr)
+        return;
+    if (res == QDialog::Accepted) {
         previewGuard.clear();
-        if (appSafe && gSafe) {
-            computePeakEnvelope(appSafe, gSafe, cbCurve->currentText(),
+        if (gSafe) {
+            computePeakEnvelope(appSafe.data(), gSafe.data(), cbCurve->currentText(),
                                 static_cast<EnvelopeType>(cbType->currentData().toInt()),
                                 sbMinDist->value(), nullptr);
         }
@@ -3436,26 +3508,28 @@ void AdvancedSignalProc::showDecimateDialog(ApplicationWindow *app, Graph *g)
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Signal Decimation / Resampling"));
+    QPointer<ApplicationWindow> appSafe(app);
+    QPointer<Graph> gSafe(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appSafe.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("Signal Decimation / Resampling"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItems(curves);
 
-    QSpinBox *sbFactor = new QSpinBox(&dlg);
+    QSpinBox *sbFactor = new QSpinBox(dlgGuard.ptr.data());
     sbFactor->setRange(2, 1000);
     sbFactor->setValue(4);
 
-    QCheckBox *chkFir =
-            new QCheckBox(QObject::tr("Apply Kaiser-Sinc FIR Anti-Aliasing Filter"), &dlg);
+    QCheckBox *chkFir = new QCheckBox(
+            QObject::tr("Apply Kaiser-Sinc FIR Anti-Aliasing Filter"), dlgGuard.ptr.data());
     chkFir->setChecked(true);
 
-    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), &dlg);
+    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), dlgGuard.ptr.data());
     chkPreview->setChecked(true);
 
-    QPointer<ApplicationWindow> appSafe(app);
-    QPointer<Graph> gSafe(g);
     SignalPreviewGuard previewGuard(gSafe);
     auto refreshPreview = [&]() {
         if (!gSafe || !chkPreview->isChecked()) {
@@ -3473,32 +3547,37 @@ void AdvancedSignalProc::showDecimateDialog(ApplicationWindow *app, Graph *g)
         }
     };
 
-    QObject::connect(cbCurve, &QComboBox::currentTextChanged, &dlg,
+    QObject::connect(cbCurve, &QComboBox::currentTextChanged, dlgGuard.ptr.data(),
                      [&](const QString &) { refreshPreview(); });
-    QObject::connect(sbFactor, QOverload<int>::of(&QSpinBox::valueChanged), &dlg,
+    QObject::connect(sbFactor, QOverload<int>::of(&QSpinBox::valueChanged), dlgGuard.ptr.data(),
                      [&](int) { refreshPreview(); });
-    QObject::connect(chkFir, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
-    QObject::connect(chkPreview, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
+    QObject::connect(chkFir, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
+    QObject::connect(chkPreview, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
 
     form->addRow(QObject::tr("Curve:"), cbCurve);
     form->addRow(QObject::tr("Decimation Factor:"), sbFactor);
     form->addRow(QString(), chkFir);
     form->addRow(QString(), chkPreview);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
     refreshPreview();
 
-    if (dlg.exec() == QDialog::Accepted) {
+    const int res = dlgGuard.ptr->exec();
+    if (!appSafe || !dlgGuard.ptr)
+        return;
+    if (res == QDialog::Accepted) {
         previewGuard.clear();
-        if (appSafe && gSafe) {
-            decimateCurve(appSafe, gSafe, cbCurve->currentText(), sbFactor->value(),
+        if (gSafe) {
+            decimateCurve(appSafe.data(), gSafe.data(), cbCurve->currentText(), sbFactor->value(),
                           chkFir->isChecked());
         }
     }
@@ -4030,29 +4109,38 @@ void AdvancedSignalProc::showMatrixFilter2DDialog(ApplicationWindow *app)
 {
     if (!app)
         return;
+    QPointer<ApplicationWindow> appSafe(app);
     registerSignalProcTranslationsOnce();
-    const QList<Matrix *> matrices = collectProjectMatrices(app);
-    if (matrices.isEmpty()) {
-        QMessageBox::information(app, QObject::tr("2D Spatial Filter & Plane Leveling"),
-                                 QObject::tr("Please open a Matrix window first."));
+    const QList<Matrix *> rawMatrices = collectProjectMatrices(appSafe.data());
+    if (rawMatrices.isEmpty()) {
+        SafeModal::information(appSafe.data(), QObject::tr("2D Spatial Filter & Plane Leveling"),
+                               QObject::tr("Please open a Matrix window first."));
         return;
     }
+    QList<QPointer<Matrix>> matrices;
+    matrices.reserve(rawMatrices.size());
+    for (Matrix *rm : rawMatrices)
+        matrices.append(QPointer<Matrix>(rm));
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("2D Spatial Filter & Plane Leveling"));
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appSafe.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("2D Spatial Filter & Plane Leveling"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbMatrix = new QComboBox(&dlg);
-    Matrix *activeMat = findActiveOrFirstMatrix(app);
+    QComboBox *cbMatrix = new QComboBox(dlgGuard.ptr.data());
+    Matrix *activeMat = findActiveOrFirstMatrix(appSafe.data());
     int initIdx = 0;
     for (int i = 0; i < matrices.size(); ++i) {
-        cbMatrix->addItem(matrices[i]->name());
-        if (matrices[i] == activeMat)
-            initIdx = i;
+        if (!matrices[i])
+            continue;
+        cbMatrix->addItem(matrices[i]->name(), i);
+        if (matrices[i].data() == activeMat)
+            initIdx = cbMatrix->count() - 1;
     }
     cbMatrix->setCurrentIndex(initIdx);
 
-    QComboBox *cbMethod = new QComboBox(&dlg);
+    QComboBox *cbMethod = new QComboBox(dlgGuard.ptr.data());
     cbMethod->addItem(QObject::tr("Gaussian Smoothing (2D)"),
                       static_cast<int>(FilterGaussian2D));
     cbMethod->addItem(QObject::tr("Median Despike Filter (Cosmic-Ray Removal)"),
@@ -4064,21 +4152,22 @@ void AdvancedSignalProc::showMatrixFilter2DDialog(ApplicationWindow *app)
     cbMethod->addItem(QObject::tr("Subtract Least-Squares Planar Tilt (AFM/STM Leveling)"),
                       static_cast<int>(FilterSubtractPlanarTilt2D));
 
-    QLabel *lblParam = new QLabel(QObject::tr("Gaussian Sigma (pixels):"), &dlg);
-    QDoubleSpinBox *sbParam = new QDoubleSpinBox(&dlg);
+    QLabel *lblParam = new QLabel(QObject::tr("Gaussian Sigma (pixels):"), dlgGuard.ptr.data());
+    QDoubleSpinBox *sbParam = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbParam->setRange(0.05, 100.0);
     sbParam->setDecimals(3);
     sbParam->setSingleStep(0.25);
     sbParam->setValue(1.5);
 
-    QSpinBox *sbRadius = new QSpinBox(&dlg);
+    QSpinBox *sbRadius = new QSpinBox(dlgGuard.ptr.data());
     sbRadius->setRange(1, 32);
     sbRadius->setValue(2);
 
-    QCheckBox *chkInPlace =
-            new QCheckBox(QObject::tr("Modify Source Matrix In-Place (Undoable)"), &dlg);
+    QCheckBox *chkInPlace = new QCheckBox(
+            QObject::tr("Modify Source Matrix In-Place (Undoable)"), dlgGuard.ptr.data());
     chkInPlace->setChecked(false);
-    QCheckBox *chkPlot = new QCheckBox(QObject::tr("Plot Filtered 2D Heatmap"), &dlg);
+    QCheckBox *chkPlot =
+            new QCheckBox(QObject::tr("Plot Filtered 2D Heatmap"), dlgGuard.ptr.data());
     chkPlot->setChecked(true);
 
     auto syncUi = [&](int idx) {
@@ -4102,7 +4191,8 @@ void AdvancedSignalProc::showMatrixFilter2DDialog(ApplicationWindow *app)
         }
     };
     syncUi(0);
-    QObject::connect(cbMethod, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg, syncUi);
+    QObject::connect(cbMethod, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), syncUi);
 
     form->addRow(QObject::tr("Source Matrix:"), cbMatrix);
     form->addRow(QObject::tr("2D Filter Method:"), cbMethod);
@@ -4111,18 +4201,21 @@ void AdvancedSignalProc::showMatrixFilter2DDialog(ApplicationWindow *app)
     form->addRow(QString(), chkInPlace);
     form->addRow(QString(), chkPlot);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        const int matIdx = cbMatrix->currentIndex();
-        if (matIdx >= 0 && matIdx < matrices.size()) {
-            filterMatrix2D(app, matrices[matIdx],
+    const int res = dlgGuard.ptr->exec();
+    if (!appSafe || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    const int matIdx = cbMatrix->currentData().toInt();
+    if (matIdx >= 0 && matIdx < matrices.size()) {
+        if (Matrix *m = matrices[matIdx].data()) {
+            filterMatrix2D(appSafe.data(), m,
                            static_cast<MatrixFilter2DMethod>(cbMethod->currentData().toInt()),
                            sbParam->value(), sbRadius->value(),
                            chkInPlace->isChecked(), chkPlot->isChecked());
@@ -4134,53 +4227,56 @@ void AdvancedSignalProc::showFourierSelfDeconvolveDialog(ApplicationWindow *app,
 {
     if (!app)
         return;
+    QPointer<ApplicationWindow> appSafe(app);
     registerSignalProcTranslationsOnce();
-    Graph *targetGraph = findActiveOrFirstSignalGraph(app, g);
-    if (!targetGraph || targetGraph->analysableCurvesList().isEmpty()) {
-        QMessageBox::information(
-                app, QObject::tr("Fourier Self-Deconvolution (Peak Sharpening)"),
+    QPointer<Graph> gSafe(findActiveOrFirstSignalGraph(appSafe.data(), g));
+    if (!gSafe || gSafe->analysableCurvesList().isEmpty()) {
+        SafeModal::information(
+                appSafe.data(), QObject::tr("Fourier Self-Deconvolution (Peak Sharpening)"),
                 QObject::tr("Please open a graph with at least one curve first."));
         return;
     }
 
-    const QStringList curves = targetGraph->analysableCurvesList();
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Fourier Self-Deconvolution (Peak Sharpening)"));
+    const QStringList curves = gSafe->analysableCurvesList();
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appSafe.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("Fourier Self-Deconvolution (Peak Sharpening)"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItems(curves);
 
     auto estimateDefaultGamma = [&](const QString &cname) {
+        if (!gSafe)
+            return 10.0;
         std::vector<double> xs, ys;
         double fs = 1.0;
-        if (!extractUniformSignal(targetGraph, cname, xs, ys, fs) || xs.size() < 4)
+        if (!extractUniformSignal(gSafe.data(), cname, xs, ys, fs) || xs.size() < 4)
             return 10.0;
         const double span = std::fabs(xs.back() - xs.front());
         const double dx = span / static_cast<double>(xs.size() - 1);
         return std::max(4.0 * dx, 0.04 * span);
     };
 
-    QDoubleSpinBox *sbGamma = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbGamma = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbGamma->setRange(1e-9, 1e12);
     sbGamma->setDecimals(6);
     sbGamma->setValue(estimateDefaultGamma(curves.first()));
 
-    QDoubleSpinBox *sbK = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbK = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbK->setRange(1.05, 3.50);
     sbK->setDecimals(2);
     sbK->setSingleStep(0.10);
     sbK->setValue(1.80);
 
-    QComboBox *cbApod = new QComboBox(&dlg);
+    QComboBox *cbApod = new QComboBox(dlgGuard.ptr.data());
     cbApod->addItem(QObject::tr("Bessel / Kauppinen (1 - |t|/t_max)^2"), 0);
     cbApod->addItem(QObject::tr("Gaussian Apodization"), 1);
 
-    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), &dlg);
+    QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), dlgGuard.ptr.data());
     chkPreview->setChecked(true);
 
-    QPointer<ApplicationWindow> appSafe(app);
-    QPointer<Graph> gSafe(targetGraph);
     SignalPreviewGuard previewGuard(gSafe);
     auto refreshPreview = [&]() {
         if (!gSafe || !chkPreview->isChecked()) {
@@ -4200,17 +4296,19 @@ void AdvancedSignalProc::showFourierSelfDeconvolveDialog(ApplicationWindow *app,
                                resolveSignalCurve(gSafe, curveName));
     };
 
-    QObject::connect(cbCurve, &QComboBox::currentTextChanged, &dlg, [&](const QString &cn) {
-        sbGamma->setValue(estimateDefaultGamma(cn));
-        refreshPreview();
-    });
-    QObject::connect(sbGamma, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
+    QObject::connect(cbCurve, &QComboBox::currentTextChanged, dlgGuard.ptr.data(),
+                     [&](const QString &cn) {
+                         sbGamma->setValue(estimateDefaultGamma(cn));
+                         refreshPreview();
+                     });
+    QObject::connect(sbGamma, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                     dlgGuard.ptr.data(), [&](double) { refreshPreview(); });
+    QObject::connect(sbK, QOverload<double>::of(&QDoubleSpinBox::valueChanged), dlgGuard.ptr.data(),
                      [&](double) { refreshPreview(); });
-    QObject::connect(sbK, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
-                     [&](double) { refreshPreview(); });
-    QObject::connect(cbApod, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { refreshPreview(); });
-    QObject::connect(chkPreview, &QCheckBox::toggled, &dlg, [&](bool) { refreshPreview(); });
+    QObject::connect(cbApod, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { refreshPreview(); });
+    QObject::connect(chkPreview, &QCheckBox::toggled, dlgGuard.ptr.data(),
+                     [&](bool) { refreshPreview(); });
 
     form->addRow(QObject::tr("Curve:"), cbCurve);
     form->addRow(QObject::tr("Lorentzian FWHM γ (X units):"), sbGamma);
@@ -4218,20 +4316,23 @@ void AdvancedSignalProc::showFourierSelfDeconvolveDialog(ApplicationWindow *app,
     form->addRow(QObject::tr("Apodization Function:"), cbApod);
     form->addRow(QString(), chkPreview);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
     refreshPreview();
 
-    if (dlg.exec() == QDialog::Accepted) {
+    const int res = dlgGuard.ptr->exec();
+    if (!appSafe || !dlgGuard.ptr)
+        return;
+    if (res == QDialog::Accepted) {
         previewGuard.clear();
-        if (appSafe && gSafe) {
-            fourierSelfDeconvolve(appSafe, gSafe, cbCurve->currentText(),
+        if (gSafe) {
+            fourierSelfDeconvolve(appSafe.data(), gSafe.data(), cbCurve->currentText(),
                                   sbGamma->value(), sbK->value(), cbApod->currentData().toInt());
         }
     }

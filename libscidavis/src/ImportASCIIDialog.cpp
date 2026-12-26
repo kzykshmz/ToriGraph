@@ -31,6 +31,7 @@
 
 #include "ImportASCIIDialog.h"
 #include "ApplicationWindow.h"
+#include "SafeModalDialog.h"
 
 #include <QGridLayout>
 #include <QVBoxLayout>
@@ -711,7 +712,7 @@ void ImportASCIIDialog::displayHelp()
             + tr("To avoid this problem you should precisely define the column separator using TAB "
                  "and SPACE characters.");
 
-    QMessageBox::about(this, tr("Help"), s);
+    SafeModal::about(this, tr("Help"), s);
 }
 
 void ImportASCIIDialog::updateImportMode(int mode)

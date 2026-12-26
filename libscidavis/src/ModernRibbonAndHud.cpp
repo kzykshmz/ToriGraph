@@ -31,6 +31,7 @@
 #include "UxNavigation.h"
 #include "Workbook.h"
 #include "XlsxImport.h"
+#include "SafeModalDialog.h"
 
 #include <QToolTip>
 #include <QAction>
@@ -2252,36 +2253,46 @@ void ModernRibbonBar::importDataUnified()
     if (d_shutting_down || !d_app)
         return;
     QPointer<ModernRibbonBar> self(this);
+    QPointer<ApplicationWindow> appGuard(d_app);
     const QString filter = tr(
             "Data & Origin Files (*.csv *.tsv *.txt *.dat *.asc *.xlsx *.xlsm *.opju *.opj);;"
             "CSV / ASCII Data (*.csv *.tsv *.tab *.txt *.dat *.asc);;"
             "Excel Workbooks (*.xlsx *.xlsm);;"
             "Origin Projects (*.opju *.opj);;"
             "All Files (*)");
-    const QString fn = QFileDialog::getOpenFileName(
-            d_app, tr("Import Data or Origin Project"), d_app->workingDir, filter);
-    if (!self || d_shutting_down || !d_app || fn.isEmpty())
+    SafeWidgetGuard<QFileDialog> dlgGuard{ QPointer<QFileDialog>(new QFileDialog(
+            appGuard.data(), tr("Import Data or Origin Project"), appGuard->workingDir, filter)) };
+    if (!dlgGuard.ptr)
         return;
-    d_app->workingDir = QFileInfo(fn).absolutePath();
+    dlgGuard.ptr->setFileMode(QFileDialog::ExistingFile);
+    dlgGuard.ptr->setAcceptMode(QFileDialog::AcceptOpen);
+    const int res = dlgGuard.ptr->exec();
+    if (!self || !appGuard || self->d_shutting_down || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    const QStringList selected = dlgGuard.ptr->selectedFiles();
+    const QString fn = selected.isEmpty() ? QString() : selected.first();
+    if (fn.isEmpty())
+        return;
+    appGuard->workingDir = QFileInfo(fn).absolutePath();
     const QString ext = QFileInfo(fn).suffix().toLower();
     if (ext == QLatin1String("opj") || ext == QLatin1String("opju")) {
-        d_app->importOPJ(fn);
+        appGuard->importOPJ(fn);
     } else if (ext == QLatin1String("xlsx") || ext == QLatin1String("xlsm")) {
         QString summary;
-        if (XlsxImport::importDroppedFile(d_app, fn, &summary) && d_app->statusBar()
-            && !summary.isEmpty()) {
-            d_app->statusBar()->showMessage(tr("Imported %1").arg(summary), 15000);
+        if (XlsxImport::importDroppedFile(appGuard.data(), fn, &summary) && appGuard
+            && appGuard->statusBar() && !summary.isEmpty()) {
+            appGuard->statusBar()->showMessage(tr("Imported %1").arg(summary), 15000);
         }
     } else if (ext == QLatin1String("csv") || ext == QLatin1String("tsv")
                || ext == QLatin1String("tab") || ext == QLatin1String("txt")
                || ext == QLatin1String("dat")) {
-        d_app->open(fn);
+        appGuard->open(fn);
     } else {
-        d_app->importASCII(QStringList{ fn }, ImportASCIIDialog::NewTables,
-                           d_app->columnSeparator, d_app->ignoredLines,
-                           d_app->renameColumns, d_app->strip_spaces,
-                           d_app->simplify_spaces, true,
-                           d_app->d_ASCII_import_locale);
+        appGuard->importASCII(QStringList{ fn }, ImportASCIIDialog::NewTables,
+                              appGuard->columnSeparator, appGuard->ignoredLines,
+                              appGuard->renameColumns, appGuard->strip_spaces,
+                              appGuard->simplify_spaces, true,
+                              appGuard->d_ASCII_import_locale);
     }
 }
 
@@ -2289,11 +2300,22 @@ void ModernRibbonBar::importOpjInteractive()
 {
     if (d_shutting_down || !d_app)
         return;
-    const QString fn = QFileDialog::getOpenFileName(
-            d_app, tr("Import Origin OPJ / OPJU Project"), d_app->workingDir,
-            tr("Origin Projects (*.opj *.OPJ *.opju *.OPJU);;All Files (*)"));
+    QPointer<ModernRibbonBar> self(this);
+    QPointer<ApplicationWindow> appGuard(d_app);
+    SafeWidgetGuard<QFileDialog> dlgGuard{ QPointer<QFileDialog>(new QFileDialog(
+            appGuard.data(), tr("Import Origin OPJ / OPJU Project"), appGuard->workingDir,
+            tr("Origin Projects (*.opj *.OPJ *.opju *.OPJU);;All Files (*)"))) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setFileMode(QFileDialog::ExistingFile);
+    dlgGuard.ptr->setAcceptMode(QFileDialog::AcceptOpen);
+    const int res = dlgGuard.ptr->exec();
+    if (!self || !appGuard || self->d_shutting_down || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    const QStringList selected = dlgGuard.ptr->selectedFiles();
+    const QString fn = selected.isEmpty() ? QString() : selected.first();
     if (!fn.isEmpty())
-        d_app->importOPJ(fn);
+        appGuard->importOPJ(fn);
 }
 
 bool ModernRibbonBar::isAxisLog10(const Graph *g, int axisId)
@@ -2755,22 +2777,28 @@ void ModernRibbonBar::triggerMatrixOrXyzPlot(int kind)
     const QString kindTitle = (kind == 0) ? tr("Heatmap")
             : (kind == 1)                 ? tr("Contour")
                                           : tr("3D Surface");
-    QDialog dlg(d_app);
-    dlg.setWindowTitle(tr("Plot from Worksheet"));
-    QVBoxLayout *vlay = new QVBoxLayout(&dlg);
+    QPointer<ModernRibbonBar> safeThis(this);
+    QPointer<ApplicationWindow> safeApp(d_app);
+    QPointer<Table> safeTbl(tbl);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(d_app)) };
+    if (!dlgGuard.ptr)
+        return;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Plot from Worksheet"));
+    QVBoxLayout *vlay = new QVBoxLayout(dlg);
     QLabel *prompt = new QLabel(tr("How should this worksheet be converted for %1?").arg(kindTitle),
-                                &dlg);
+                                dlg);
     prompt->setWordWrap(true);
     vlay->addWidget(prompt);
 
     QRadioButton *rbXyz = new QRadioButton(
-            tr("Grid XYZ columns into a 2D Matrix (recommended for X, Y, Z tables)"), &dlg);
+            tr("Grid XYZ columns into a 2D Matrix (recommended for X, Y, Z tables)"), dlg);
     QRadioButton *rbDirect = new QRadioButton(
-            tr("Treat worksheet cells directly as a 2D Z-value grid (Convert to Matrix)"), &dlg);
+            tr("Treat worksheet cells directly as a 2D Z-value grid (Convert to Matrix)"), dlg);
     QRadioButton *rbDensity = nullptr;
     if (kind != 2) {
         rbDensity = new QRadioButton(
-                tr("2D Density Heatmap (count X-Y points on a grid)"), &dlg);
+                tr("2D Density Heatmap (count X-Y points on a grid)"), dlg);
     }
 
     const bool hasXyzCols = (tbl->numCols() >= 3);
@@ -2781,7 +2809,7 @@ void ModernRibbonBar::triggerMatrixOrXyzPlot(int kind)
         rbDirect->setChecked(true);
 
     vlay->addWidget(rbXyz);
-    QWidget *xyzPanel = new QWidget(&dlg);
+    QWidget *xyzPanel = new QWidget(dlg);
     QFormLayout *flay = new QFormLayout(xyzPanel);
     flay->setContentsMargins(20, 2, 4, 4);
     QComboBox *cbX = new QComboBox(xyzPanel);
@@ -2815,16 +2843,18 @@ void ModernRibbonBar::triggerMatrixOrXyzPlot(int kind)
         vlay->addWidget(rbDensity);
 
     QDialogButtonBox *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
-                                                &dlg);
-    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+                                                dlg);
+    connect(bb, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     vlay->addWidget(bb);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlgGuard.ptr->exec() != QDialog::Accepted || !safeThis || !safeApp || !safeTbl
+        || !dlgGuard.ptr || d_shutting_down) {
         return;
+    }
 
     if (rbDensity && rbDensity->isChecked()) {
-        ExtraPlotTypes::showDensity2DDialog(d_app);
+        ExtraPlotTypes::showDensity2DDialog(safeApp);
     } else if (rbXyz->isChecked()) {
         if (Matrix *m = gridXyzColumnsToMatrix(cbX->currentData().toInt(),
                                                cbY->currentData().toInt(),
@@ -2832,8 +2862,8 @@ void ModernRibbonBar::triggerMatrixOrXyzPlot(int kind)
             plotFromMatrix(m);
         }
     } else {
-        d_app->activateSubWindow(tbl);
-        if (Matrix *m = d_app->convertTableToMatrix())
+        safeApp->activateSubWindow(safeTbl);
+        if (Matrix *m = safeApp->convertTableToMatrix())
             plotFromMatrix(m);
     }
 }

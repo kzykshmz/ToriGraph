@@ -60,8 +60,10 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
@@ -80,6 +82,71 @@
 #include <vector>
 
 namespace {
+
+struct DialogGuard
+{
+    QPointer<QDialog> ptr;
+    ~DialogGuard() { delete ptr.data(); }
+};
+
+QMessageBox::StandardButton execSafeMessageBox(QMessageBox::Icon icon,
+                                               ApplicationWindow *app,
+                                               const QString &title,
+                                               const QString &text,
+                                               QMessageBox::StandardButtons buttons = QMessageBox::Ok,
+                                               QMessageBox::StandardButton defaultButton = QMessageBox::NoButton)
+{
+    QPointer<ApplicationWindow> appGuard(app);
+    struct MsgBoxGuard
+    {
+        QPointer<QMessageBox> ptr;
+        ~MsgBoxGuard() { delete ptr.data(); }
+    } boxGuard{ QPointer<QMessageBox>(new QMessageBox(icon, title, text, buttons, appGuard.data())) };
+    if (defaultButton != QMessageBox::NoButton)
+        boxGuard.ptr->setDefaultButton(defaultButton);
+    const int ret = boxGuard.ptr->exec();
+    return boxGuard.ptr ? static_cast<QMessageBox::StandardButton>(ret) : QMessageBox::NoButton;
+}
+
+QString execSafeInputText(QWidget *parent, const QString &title, const QString &label,
+                          QLineEdit::EchoMode echo, const QString &text, bool *ok)
+{
+    struct InputGuard
+    {
+        QPointer<QInputDialog> ptr;
+        ~InputGuard() { delete ptr.data(); }
+    } guard{ QPointer<QInputDialog>(new QInputDialog(parent)) };
+    guard.ptr->setWindowTitle(title);
+    guard.ptr->setLabelText(label);
+    guard.ptr->setTextEchoMode(echo);
+    guard.ptr->setTextValue(text);
+    const int rc = guard.ptr->exec();
+    const bool accepted = (rc == QDialog::Accepted) && !guard.ptr.isNull();
+    if (ok)
+        *ok = accepted;
+    return accepted ? guard.ptr->textValue() : QString();
+}
+
+QString execSafeInputItem(QWidget *parent, const QString &title, const QString &label,
+                          const QStringList &items, int current, bool editable, bool *ok)
+{
+    struct InputGuard
+    {
+        QPointer<QInputDialog> ptr;
+        ~InputGuard() { delete ptr.data(); }
+    } guard{ QPointer<QInputDialog>(new QInputDialog(parent)) };
+    guard.ptr->setWindowTitle(title);
+    guard.ptr->setLabelText(label);
+    guard.ptr->setComboBoxItems(items);
+    guard.ptr->setComboBoxEditable(editable);
+    if (current >= 0 && current < items.size())
+        guard.ptr->setTextValue(items.at(current));
+    const int rc = guard.ptr->exec();
+    const bool accepted = (rc == QDialog::Accepted) && !guard.ptr.isNull();
+    if (ok)
+        *ok = accepted;
+    return accepted ? guard.ptr->textValue() : QString();
+}
 
 constexpr double kPi = 3.14159265358979323846264338327950288;
 constexpr double kFwhmFactor = 2.3548200450309493820231386529194; // 2 * sqrt(2 * ln(2))
@@ -1060,6 +1127,19 @@ bool solveLinearLeastSquares(const std::vector<std::vector<double>> &basisRows,
     gsl_vector *c = gsl_vector_alloc(p);
     gsl_matrix *cov = gsl_matrix_alloc(p, p);
     gsl_multifit_linear_workspace *work = gsl_multifit_linear_alloc(n, p);
+    if (!X || !y || !c || !cov || !work) {
+        if (work)
+            gsl_multifit_linear_free(work);
+        if (cov)
+            gsl_matrix_free(cov);
+        if (c)
+            gsl_vector_free(c);
+        if (y)
+            gsl_vector_free(y);
+        if (X)
+            gsl_matrix_free(X);
+        return false;
+    }
 
     for (size_t i = 0; i < n; ++i) {
         gsl_vector_set(y, i, z[i]);
@@ -1342,11 +1422,17 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
     fdf.params = &ctx;
 
     gsl_vector *xInit = gsl_vector_alloc(p);
+    if (!xInit)
+        return out;
     for (size_t j = 0; j < p; ++j)
         gsl_vector_set(xInit, j, initParams[j]);
 
     gsl_multifit_fdfsolver *solver =
             gsl_multifit_fdfsolver_alloc(gsl_multifit_fdfsolver_lmsder, n, p);
+    if (!solver) {
+        gsl_vector_free(xInit);
+        return out;
+    }
     int status = gsl_multifit_fdfsolver_set(solver, &fdf, xInit);
     int iter = 0;
     bool hitMaxIterations = false;
@@ -1385,8 +1471,10 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
 
     double jacMaxAbs = 0.0;
     gsl_matrix *covar = gsl_matrix_alloc(p, p);
-    gsl_matrix_set_zero(covar);
-    const bool covarComputed = (status != GSL_EDOM && status != GSL_EINVAL && !ctx.evalFailed);
+    if (covar)
+        gsl_matrix_set_zero(covar);
+    bool covarComputed = (covar != nullptr)
+            && (status != GSL_EDOM && status != GSL_EINVAL && !ctx.evalFailed);
     if (covarComputed) {
 #if GSL_MAJOR_VERSION < 2
         for (size_t r = 0; r < n; ++r) {
@@ -1399,16 +1487,20 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
         gsl_multifit_covar(solver->J, 1e-8, covar);
 #else
         gsl_matrix *J = gsl_matrix_alloc(n, p);
-        gsl_multifit_fdfsolver_jac(solver, J);
-        for (size_t r = 0; r < n; ++r) {
-            for (size_t c = 0; c < p; ++c) {
-                double jv = std::abs(gsl_matrix_get(J, r, c));
-                if (std::isfinite(jv))
-                    jacMaxAbs = std::max(jacMaxAbs, jv);
+        if (!J) {
+            covarComputed = false;
+        } else {
+            gsl_multifit_fdfsolver_jac(solver, J);
+            for (size_t r = 0; r < n; ++r) {
+                for (size_t c = 0; c < p; ++c) {
+                    double jv = std::abs(gsl_matrix_get(J, r, c));
+                    if (std::isfinite(jv))
+                        jacMaxAbs = std::max(jacMaxAbs, jv);
+                }
             }
+            gsl_multifit_covar(J, 1e-8, covar);
+            gsl_matrix_free(J);
         }
-        gsl_multifit_covar(J, 1e-8, covar);
-        gsl_matrix_free(J);
 #endif
     }
 
@@ -2281,48 +2373,52 @@ Table *GraphStatsAndSurfaceFit::analyze2DPeaks(ApplicationWindow *app, Matrix *s
             fdf.params = &patch;
 
             gsl_vector *pInit = gsl_vector_alloc(7);
-            gsl_vector_set(pInit, 0, 0.0);
-            gsl_vector_set(pInit, 1, ampGuess);
-            gsl_vector_set(pInit, 2, xcGuess);
-            gsl_vector_set(pInit, 3, ycGuess);
-            gsl_vector_set(pInit, 4, sxGuess);
-            gsl_vector_set(pInit, 5, syGuess);
-            gsl_vector_set(pInit, 6, 0.0);
-
             gsl_multifit_fdfsolver *s =
                     gsl_multifit_fdfsolver_alloc(gsl_multifit_fdfsolver_lmsder, patch.z.size(), 7);
-            if (gsl_multifit_fdfsolver_set(s, &fdf, pInit) == GSL_SUCCESS) {
-                for (int it = 0; it < 120; ++it) {
-                    int st = gsl_multifit_fdfsolver_iterate(s);
-                    if ((st != GSL_SUCCESS && st != GSL_CONTINUE)
-                        || Fit::lmStepConverged(s, s->dx, s->x, 1e-6))
-                        break;
-                }
-                double fitA = gsl_vector_get(s->x, 1);
-                double fitXc = gsl_vector_get(s->x, 2);
-                double fitYc = gsl_vector_get(s->x, 3);
-                double fitSx = std::abs(gsl_vector_get(s->x, 4));
-                double fitSy = std::abs(gsl_vector_get(s->x, 5));
-                double fitTh = std::fmod(gsl_vector_get(s->x, 6), kPi);
-                if (fitTh > 0.5 * kPi)
-                    fitTh -= kPi;
-                else if (fitTh <= -0.5 * kPi)
-                    fitTh += kPi;
-                if (std::abs(fitTh) > 0.25 * kPi)
-                    std::swap(fitSx, fitSy);
+            if (pInit && s) {
+                gsl_vector_set(pInit, 0, 0.0);
+                gsl_vector_set(pInit, 1, ampGuess);
+                gsl_vector_set(pInit, 2, xcGuess);
+                gsl_vector_set(pInit, 3, ycGuess);
+                gsl_vector_set(pInit, 4, sxGuess);
+                gsl_vector_set(pInit, 5, syGuess);
+                gsl_vector_set(pInit, 6, 0.0);
 
-                if (std::isfinite(fitA) && fitA > 0.0 && fitXc >= loX && fitXc <= hiX
-                    && fitYc >= loY && fitYc <= hiY && std::isfinite(fitSx) && fitSx > 0.0
-                    && std::isfinite(fitSy) && fitSy > 0.0) {
-                    ampGuess = fitA;
-                    xcGuess = fitXc;
-                    ycGuess = fitYc;
-                    sxGuess = fitSx;
-                    syGuess = fitSy;
+                if (gsl_multifit_fdfsolver_set(s, &fdf, pInit) == GSL_SUCCESS) {
+                    for (int it = 0; it < 120; ++it) {
+                        int st = gsl_multifit_fdfsolver_iterate(s);
+                        if ((st != GSL_SUCCESS && st != GSL_CONTINUE)
+                            || Fit::lmStepConverged(s, s->dx, s->x, 1e-6))
+                            break;
+                    }
+                    double fitA = gsl_vector_get(s->x, 1);
+                    double fitXc = gsl_vector_get(s->x, 2);
+                    double fitYc = gsl_vector_get(s->x, 3);
+                    double fitSx = std::abs(gsl_vector_get(s->x, 4));
+                    double fitSy = std::abs(gsl_vector_get(s->x, 5));
+                    double fitTh = std::fmod(gsl_vector_get(s->x, 6), kPi);
+                    if (fitTh > 0.5 * kPi)
+                        fitTh -= kPi;
+                    else if (fitTh <= -0.5 * kPi)
+                        fitTh += kPi;
+                    if (std::abs(fitTh) > 0.25 * kPi)
+                        std::swap(fitSx, fitSy);
+
+                    if (std::isfinite(fitA) && fitA > 0.0 && fitXc >= loX && fitXc <= hiX
+                        && fitYc >= loY && fitYc <= hiY && std::isfinite(fitSx) && fitSx > 0.0
+                        && std::isfinite(fitSy) && fitSy > 0.0) {
+                        ampGuess = fitA;
+                        xcGuess = fitXc;
+                        ycGuess = fitYc;
+                        sxGuess = fitSx;
+                        syGuess = fitSy;
+                    }
                 }
             }
-            gsl_multifit_fdfsolver_free(s);
-            gsl_vector_free(pInit);
+            if (s)
+                gsl_multifit_fdfsolver_free(s);
+            if (pInit)
+                gsl_vector_free(pInit);
         }
 
         double bgAtPeak = evalBgPlane(xcGuess, ycGuess);
@@ -2579,9 +2675,13 @@ double normalRangeSurvival(double w, int kGroups)
 template <typename CondSurv>
 double chiScaleMixture(double df, CondSurv &&condSurv)
 {
+    if (!std::isfinite(df) || df < 1e-6)
+        return std::clamp(condSurv(0.0), 0.0, 1.0);
     const auto logDens = [df](double u) { return df * (u - 0.5 * std::expm1(2.0 * u)); };
     constexpr double kTail = 46.0;
     double a = -kTail / df - 1.0, b = 0.0; // logDens(a) < -kTail <= logDens(0) = 0
+    if (!std::isfinite(a))
+        return std::clamp(condSurv(0.0), 0.0, 1.0);
     for (int it = 0; it < 200 && b - a > 1e-12; ++it) {
         const double m = 0.5 * (a + b);
         (logDens(m) < -kTail ? a : b) = m;
@@ -2589,13 +2689,20 @@ double chiScaleMixture(double df, CondSurv &&condSurv)
     const double uLo = a;
     a = 0.0;
     b = std::sqrt(kTail / df) + 1e-9; // logDens(u) <= -df u^2 for u > 0
+    if (!std::isfinite(b))
+        return std::clamp(condSurv(0.0), 0.0, 1.0);
     for (int it = 0; it < 200 && b - a > 1e-12; ++it) {
         const double m = 0.5 * (a + b);
         (logDens(m) < -kTail ? b : a) = m;
     }
     const double uHi = b;
+    if (!std::isfinite(uLo) || !std::isfinite(uHi) || !(uHi > uLo))
+        return std::clamp(condSurv(0.0), 0.0, 1.0);
 
-    int nSteps = static_cast<int>(std::ceil((uHi - uLo) / 0.1));
+    const double rawSteps = std::ceil((uHi - uLo) / 0.1);
+    if (!std::isfinite(rawSteps) || rawSteps <= 0.0 || rawSteps > 1e7)
+        return std::clamp(condSurv(0.0), 0.0, 1.0);
+    int nSteps = static_cast<int>(rawSteps);
     nSteps = std::clamp(nSteps + (nSteps & 1), 256, 4096);
     const double h = (uHi - uLo) / static_cast<double>(nSteps);
     double numAcc = 0.0;
@@ -2604,18 +2711,30 @@ double chiScaleMixture(double df, CondSurv &&condSurv)
         const double wSimp = (i == 0 || i == nSteps) ? 1.0 : ((i & 1) ? 4.0 : 2.0);
         const double u = uLo + static_cast<double>(i) * h;
         const double g = std::exp(logDens(u));
-        numAcc += wSimp * g * condSurv(std::exp(u));
+        if (!std::isfinite(g))
+            continue;
+        const double sVal = std::exp(u);
+        const double cVal = std::isfinite(sVal) ? condSurv(sVal) : 0.0;
+        if (!std::isfinite(cVal))
+            continue;
+        numAcc += wSimp * g * cVal;
         denAcc += wSimp * g;
     }
-    return (denAcc > 0.0) ? std::clamp(numAcc / denAcc, 0.0, 1.0) : condSurv(1.0);
+    return (std::isfinite(numAcc) && std::isfinite(denAcc) && denAcc > 0.0)
+            ? std::clamp(numAcc / denAcc, 0.0, 1.0)
+            : std::clamp(condSurv(1.0), 0.0, 1.0);
 }
 
 double studentizedRangeUpperP(double q, int kGroups, double df)
 {
     if (!std::isfinite(q) || q <= 0.0 || kGroups < 2 || !std::isfinite(df) || df <= 0.0)
         return 1.0;
-    if (kGroups == 2)
-        return std::clamp(2.0 * gsl_cdf_tdist_Q(q / std::sqrt(2.0), df), 0.0, 1.0);
+    if (kGroups == 2) {
+        const double p = 2.0 * gsl_cdf_tdist_Q(q / std::sqrt(2.0), df);
+        return std::isfinite(p) ? std::clamp(p, 0.0, 1.0) : 1.0;
+    }
+    if (df < 1e-6)
+        return 1.0;
     if (df > 10000.0)
         return normalRangeSurvival(q, kGroups);
     return chiScaleMixture(df, [&](double s) { return normalRangeSurvival(q * s, kGroups); });
@@ -2662,10 +2781,15 @@ double dunnettConditionalSurvival(double cs, const std::vector<double> &aVec,
 double dunnettTwoSidedUpperP(double absT, double df, const std::vector<double> &treatSizes,
                              double nCtrl)
 {
-    if (!std::isfinite(absT) || absT <= 0.0 || !std::isfinite(df) || df <= 0.0 || nCtrl <= 0.0)
+    if (!std::isfinite(absT) || absT <= 0.0 || !std::isfinite(df) || df <= 0.0 || !std::isfinite(nCtrl)
+        || nCtrl <= 0.0)
         return 1.0;
-    if (treatSizes.size() <= 1)
-        return std::clamp(2.0 * gsl_cdf_tdist_Q(absT, df), 0.0, 1.0);
+    if (treatSizes.size() <= 1) {
+        const double p = 2.0 * gsl_cdf_tdist_Q(absT, df);
+        return std::isfinite(p) ? std::clamp(p, 0.0, 1.0) : 1.0;
+    }
+    if (df < 1e-6)
+        return 1.0;
 
     std::vector<double> aVec(treatSizes.size());
     std::vector<double> bVec(treatSizes.size());
@@ -3255,7 +3379,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotROCCurve(ApplicationWindow *app, Table 
             if (app->writeFitResultsToLog)
                 app->updateLog(QStringLiteral("[ROC Error] ") + errMsg + QLatin1Char('\n'));
             if (!isNonInteractiveApp(app))
-                QMessageBox::warning(app, QObject::tr("ROC Curve Analysis"), errMsg);
+                SafeModal::warning(app, QObject::tr("ROC Curve Analysis"), errMsg);
             return nullptr;
         }
         const double negVal = std::min(distinctStates[0], distinctStates[1]);
@@ -3607,86 +3731,91 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
         std::sort(eventTimes.begin(), eventTimes.end());
         eventTimes.erase(std::unique(eventTimes.begin(), eventTimes.end()), eventTimes.end());
 
-        const int dim = G - 1;
-        std::vector<double> U(static_cast<size_t>(dim), 0.0);
-        std::vector<double> V(static_cast<size_t>(dim * dim), 0.0);
+        const size_t dimSz = static_cast<size_t>(G - 1);
+        constexpr size_t kMaxLogRankDim = 1024;
+        if (dimSz <= kMaxLogRankDim) {
+            std::vector<double> U(dimSz, 0.0);
+            std::vector<double> V(dimSz * dimSz, 0.0);
 
-        for (double tau : eventTimes) {
-            std::vector<double> n_g(static_cast<size_t>(G), 0.0);
-            std::vector<double> d_g(static_cast<size_t>(G), 0.0);
-            double nTot = 0.0, dTot = 0.0;
-            for (const SurvObs &o : obs) {
-                int gi = groupNames.indexOf(o.grp);
-                if (gi < 0)
+            for (double tau : eventTimes) {
+                std::vector<double> n_g(static_cast<size_t>(G), 0.0);
+                std::vector<double> d_g(static_cast<size_t>(G), 0.0);
+                double nTot = 0.0, dTot = 0.0;
+                for (const SurvObs &o : obs) {
+                    int gi = groupNames.indexOf(o.grp);
+                    if (gi < 0)
+                        continue;
+                    if (o.t >= tau) {
+                        n_g[static_cast<size_t>(gi)] += 1.0;
+                        nTot += 1.0;
+                    }
+                    if (o.t == tau && o.ev == 1) {
+                        d_g[static_cast<size_t>(gi)] += 1.0;
+                        dTot += 1.0;
+                    }
+                }
+                if (nTot <= 1.0 || dTot <= 0.0)
                     continue;
-                if (o.t >= tau) {
-                    n_g[static_cast<size_t>(gi)] += 1.0;
-                    nTot += 1.0;
-                }
-                if (o.t == tau && o.ev == 1) {
-                    d_g[static_cast<size_t>(gi)] += 1.0;
-                    dTot += 1.0;
-                }
-            }
-            if (nTot <= 1.0 || dTot <= 0.0)
-                continue;
 
-            const double alpha = (dTot * (nTot - dTot)) / (nTot * nTot * (nTot - 1.0));
-            for (int g = 0; g < dim; ++g) {
-                double expected = dTot * (n_g[static_cast<size_t>(g)] / nTot);
-                U[static_cast<size_t>(g)] += (d_g[static_cast<size_t>(g)] - expected);
-                for (int h = 0; h < dim; ++h) {
-                    if (g == h) {
-                        V[static_cast<size_t>(g * dim + h)] += alpha * n_g[static_cast<size_t>(g)]
-                                * (nTot - n_g[static_cast<size_t>(g)]);
-                    } else {
-                        V[static_cast<size_t>(g * dim + h)] -= alpha * n_g[static_cast<size_t>(g)]
-                                * n_g[static_cast<size_t>(h)];
+                const double alpha = (dTot * (nTot - dTot)) / (nTot * nTot * (nTot - 1.0));
+                for (size_t g = 0; g < dimSz; ++g) {
+                    double expected = dTot * (n_g[g] / nTot);
+                    U[g] += (d_g[g] - expected);
+                    for (size_t h = 0; h < dimSz; ++h) {
+                        if (g == h) {
+                            V[g * dimSz + h] += alpha * n_g[g] * (nTot - n_g[g]);
+                        } else {
+                            V[g * dimSz + h] -= alpha * n_g[g] * n_g[h];
+                        }
                     }
                 }
             }
-        }
 
-        if (dim == 1) {
-            if (V[0] > 1e-15)
-                logRankChi2 = (U[0] * U[0]) / V[0];
-            logRankDf = 1;
-        } else {
-            gsl_matrix *matV = gsl_matrix_alloc(static_cast<size_t>(dim), static_cast<size_t>(dim));
-            for (int r = 0; r < dim; ++r)
-                for (int c = 0; c < dim; ++c)
-                    gsl_matrix_set(matV, static_cast<size_t>(r), static_cast<size_t>(c),
-                                   V[static_cast<size_t>(r * dim + c)]);
-            gsl_vector *eval = gsl_vector_alloc(static_cast<size_t>(dim));
-            gsl_matrix *evec = gsl_matrix_alloc(static_cast<size_t>(dim), static_cast<size_t>(dim));
-            gsl_eigen_symmv_workspace *ws = gsl_eigen_symmv_alloc(static_cast<size_t>(dim));
-            gsl_eigen_symmv(matV, eval, evec, ws);
-            gsl_eigen_symmv_sort(eval, evec, GSL_EIGEN_SORT_VAL_DESC);
+            if (dimSz == 1) {
+                if (V[0] > 1e-15)
+                    logRankChi2 = (U[0] * U[0]) / V[0];
+                logRankDf = 1;
+            } else {
+                gsl_matrix *matV = gsl_matrix_alloc(dimSz, dimSz);
+                gsl_vector *eval = gsl_vector_alloc(dimSz);
+                gsl_matrix *evec = gsl_matrix_alloc(dimSz, dimSz);
+                gsl_eigen_symmv_workspace *ws = gsl_eigen_symmv_alloc(dimSz);
+                if (matV && eval && evec && ws) {
+                    for (size_t r = 0; r < dimSz; ++r)
+                        for (size_t c = 0; c < dimSz; ++c)
+                            gsl_matrix_set(matV, r, c, V[r * dimSz + c]);
+                    gsl_eigen_symmv(matV, eval, evec, ws);
+                    gsl_eigen_symmv_sort(eval, evec, GSL_EIGEN_SORT_VAL_DESC);
 
-            double maxEv = std::max(0.0, gsl_vector_get(eval, 0));
-            int rank = 0;
-            logRankChi2 = 0.0;
-            for (int k = 0; k < dim; ++k) {
-                double lam = gsl_vector_get(eval, static_cast<size_t>(k));
-                if (lam > 1e-11 * std::max(1.0, maxEv)) {
-                    double proj = 0.0;
-                    for (int i = 0; i < dim; ++i)
-                        proj += U[static_cast<size_t>(i)]
-                                * gsl_matrix_get(evec, static_cast<size_t>(i),
-                                                 static_cast<size_t>(k));
-                    logRankChi2 += (proj * proj) / lam;
-                    ++rank;
+                    double maxEv = std::max(0.0, gsl_vector_get(eval, 0));
+                    int rank = 0;
+                    logRankChi2 = 0.0;
+                    for (size_t k = 0; k < dimSz; ++k) {
+                        double lam = gsl_vector_get(eval, k);
+                        if (lam > 1e-11 * std::max(1.0, maxEv)) {
+                            double proj = 0.0;
+                            for (size_t i = 0; i < dimSz; ++i)
+                                proj += U[i] * gsl_matrix_get(evec, i, k);
+                            logRankChi2 += (proj * proj) / lam;
+                            ++rank;
+                        }
+                    }
+                    logRankDf = std::max(1, rank);
                 }
+                if (ws)
+                    gsl_eigen_symmv_free(ws);
+                if (evec)
+                    gsl_matrix_free(evec);
+                if (eval)
+                    gsl_vector_free(eval);
+                if (matV)
+                    gsl_matrix_free(matV);
             }
-            logRankDf = std::max(1, rank);
-            gsl_eigen_symmv_free(ws);
-            gsl_matrix_free(evec);
-            gsl_vector_free(eval);
-            gsl_matrix_free(matV);
+            logRankP = (logRankChi2 > 0.0)
+                    ? std::clamp(gsl_cdf_chisq_Q(logRankChi2, static_cast<double>(logRankDf)), 0.0,
+                                 1.0)
+                    : 1.0;
         }
-        logRankP = (logRankChi2 > 0.0)
-                ? std::clamp(gsl_cdf_chisq_Q(logRankChi2, static_cast<double>(logRankDf)), 0.0, 1.0)
-                : 1.0;
     }
 
     if (logRankPOut)
@@ -3790,20 +3919,25 @@ MultiLayer *GraphStatsAndSurfaceFit::runPCAAndBiplot(ApplicationWindow *app, Tab
     if (!app || !srcTable || colNames.size() < 2)
         return nullptr;
 
+    constexpr int kMaxPcaCols = 512;
     std::vector<Column *> cols;
+    QSet<Column *> seenCols;
     QStringList varLabels;
     int maxRowCount = std::numeric_limits<int>::max();
     for (const QString &cn : colNames) {
         Column *c = resolveTableColumn(srcTable, cn);
-        if (c && c->rowCount() >= 3) {
+        if (c && c->rowCount() >= 3 && !seenCols.contains(c)) {
+            seenCols.insert(c);
             cols.push_back(c);
             varLabels.append(c->name());
             maxRowCount = std::min(maxRowCount, c->rowCount());
+            if (static_cast<int>(cols.size()) > kMaxPcaCols)
+                break;
         }
     }
 
     const int P = static_cast<int>(cols.size());
-    if (P < 2 || maxRowCount < 3)
+    if (P < 2 || P > kMaxPcaCols || maxRowCount < 3)
         return nullptr;
 
     std::vector<std::vector<double>> rawX;
@@ -3862,7 +3996,10 @@ MultiLayer *GraphStatsAndSurfaceFit::runPCAAndBiplot(ApplicationWindow *app, Tab
     }
 
     // Correlation (standardize=true) or sample covariance (standardize=false) matrix R = Z^T Z / (N - 1)
-    gsl_matrix *R = gsl_matrix_alloc(static_cast<size_t>(P), static_cast<size_t>(P));
+    const size_t pSz = static_cast<size_t>(P);
+    gsl_matrix *R = gsl_matrix_alloc(pSz, pSz);
+    if (!R)
+        return nullptr;
     for (int j1 = 0; j1 < P; ++j1) {
         for (int j2 = j1; j2 < P; ++j2) {
             double dot = 0.0;
@@ -3875,9 +4012,19 @@ MultiLayer *GraphStatsAndSurfaceFit::runPCAAndBiplot(ApplicationWindow *app, Tab
         }
     }
 
-    gsl_vector *eval = gsl_vector_alloc(static_cast<size_t>(P));
-    gsl_matrix *evec = gsl_matrix_alloc(static_cast<size_t>(P), static_cast<size_t>(P));
-    gsl_eigen_symmv_workspace *ws = gsl_eigen_symmv_alloc(static_cast<size_t>(P));
+    gsl_vector *eval = gsl_vector_alloc(pSz);
+    gsl_matrix *evec = gsl_matrix_alloc(pSz, pSz);
+    gsl_eigen_symmv_workspace *ws = gsl_eigen_symmv_alloc(pSz);
+    if (!eval || !evec || !ws) {
+        if (ws)
+            gsl_eigen_symmv_free(ws);
+        if (evec)
+            gsl_matrix_free(evec);
+        if (eval)
+            gsl_vector_free(eval);
+        gsl_matrix_free(R);
+        return nullptr;
+    }
     gsl_eigen_symmv(R, eval, evec, ws);
     gsl_eigen_symmv_sort(eval, evec, GSL_EIGEN_SORT_VAL_DESC);
 
@@ -4062,48 +4209,54 @@ void GraphStatsAndSurfaceFit::showSurfaceFitDialog(ApplicationWindow *app)
     if (!app || isNonInteractiveApp(app))
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("3D Surface Fit (XYZ / Matrix)"));
-    dlg.setMinimumWidth(460);
-    QVBoxLayout *mainLay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("3D Surface Fit (XYZ / Matrix)"));
+    dlg->setMinimumWidth(460);
+    QVBoxLayout *mainLay = new QVBoxLayout(dlg);
 
     QFormLayout *form = new QFormLayout();
-    QComboBox *modeCombo = new QComboBox(&dlg);
+    QComboBox *modeCombo = new QComboBox(dlg);
     modeCombo->addItem(QObject::tr("XYZ Worksheet Columns"));
     modeCombo->addItem(QObject::tr("Matrix Grid"));
     form->addRow(QObject::tr("Data Source:"), modeCombo);
 
-    QComboBox *tableCombo = new QComboBox(&dlg);
-    QList<Table *> tables = allProjectTables(app);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *tableCombo = new QComboBox(dlg);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(appGuard.data()))
+        tables.append(QPointer<Table>(t));
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         tableCombo->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             tableCombo->setCurrentIndex(tableCombo->count() - 1);
     }
     form->addRow(QObject::tr("Table:"), tableCombo);
 
-    QComboBox *xCombo = new QComboBox(&dlg);
-    QComboBox *yCombo = new QComboBox(&dlg);
-    QComboBox *zCombo = new QComboBox(&dlg);
+    QComboBox *xCombo = new QComboBox(dlg);
+    QComboBox *yCombo = new QComboBox(dlg);
+    QComboBox *zCombo = new QComboBox(dlg);
     form->addRow(QObject::tr("X Column:"), xCombo);
     form->addRow(QObject::tr("Y Column:"), yCombo);
     form->addRow(QObject::tr("Z Column:"), zCombo);
 
-    QComboBox *matrixCombo = new QComboBox(&dlg);
-    QList<Matrix *> matrices = allProjectMatrices(app);
-    Matrix *actMat = resolveActiveMatrix(app);
-    for (Matrix *m : matrices) {
+    QComboBox *matrixCombo = new QComboBox(dlg);
+    QList<QPointer<Matrix>> matrices;
+    for (Matrix *m : allProjectMatrices(appGuard.data()))
+        matrices.append(QPointer<Matrix>(m));
+    Matrix *actMat = resolveActiveMatrix(appGuard.data());
+    for (const QPointer<Matrix> &m : matrices) {
         matrixCombo->addItem(m->name());
-        if (m == actMat)
+        if (m.data() == actMat)
             matrixCombo->setCurrentIndex(matrixCombo->count() - 1);
     }
     form->addRow(QObject::tr("Matrix:"), matrixCombo);
 
-    if (actMat && (!actTbl || app->d_workspace.activeSubWindow() == actMat))
+    if (actMat && (!actTbl || appGuard->d_workspace.activeSubWindow() == actMat))
         modeCombo->setCurrentIndex(1);
 
-    QComboBox *modelCombo = new QComboBox(&dlg);
+    QComboBox *modelCombo = new QComboBox(dlg);
     modelCombo->addItems({ QObject::tr("Plane 2D (z0 + a*x + b*y)"),
                            QObject::tr("Quadratic Polynomial 2D"),
                            QObject::tr("2D Gaussian (Rotated Elliptical)"),
@@ -4116,11 +4269,11 @@ void GraphStatsAndSurfaceFit::showSurfaceFitDialog(ApplicationWindow *app)
     form->addRow(QObject::tr("Surface Model:"), modelCombo);
 
     QLineEdit *customEdit = new QLineEdit(QStringLiteral("z0 + A*exp(-((x-xc)^2 + (y-yc)^2)/w^2)"),
-                                          &dlg);
+                                          dlg);
     customEdit->setEnabled(false);
     form->addRow(QObject::tr("Custom Expression:"), customEdit);
 
-    QSpinBox *gridSpin = new QSpinBox(&dlg);
+    QSpinBox *gridSpin = new QSpinBox(dlg);
     gridSpin->setRange(8, 256);
     gridSpin->setValue(40);
     form->addRow(QObject::tr("Output Grid Size:"), gridSpin);
@@ -4134,7 +4287,9 @@ void GraphStatsAndSurfaceFit::showSurfaceFitDialog(ApplicationWindow *app)
         int ti = tableCombo->currentIndex();
         if (ti < 0 || ti >= tables.size())
             return;
-        Table *t = tables[ti];
+        Table *t = tables[ti].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             QString cn = t->column(c)->name();
             xCombo->addItem(cn);
@@ -4159,27 +4314,29 @@ void GraphStatsAndSurfaceFit::showSurfaceFitDialog(ApplicationWindow *app)
     };
     updateSourceMode(modeCombo->currentIndex());
 
-    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshCols(); });
-    QObject::connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+    QObject::connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      updateSourceMode);
-    QObject::connect(modelCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+    QObject::connect(modelCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int idx) { customEdit->setEnabled(idx == static_cast<int>(Custom2D)); });
 
     // Dialog Theme bar
     QHBoxLayout *themeLay = new QHBoxLayout();
-    QPushButton *saveThemeBtn = new QPushButton(QObject::tr("Save Theme..."), &dlg);
-    QPushButton *loadThemeBtn = new QPushButton(QObject::tr("Load Theme..."), &dlg);
+    QPushButton *saveThemeBtn = new QPushButton(QObject::tr("Save Theme..."), dlg);
+    QPushButton *loadThemeBtn = new QPushButton(QObject::tr("Load Theme..."), dlg);
     themeLay->addWidget(saveThemeBtn);
     themeLay->addWidget(loadThemeBtn);
     themeLay->addStretch();
     mainLay->addLayout(themeLay);
 
-    QObject::connect(saveThemeBtn, &QPushButton::clicked, [&]() {
+    QObject::connect(saveThemeBtn, &QPushButton::clicked, dlg, [&]() {
         bool ok = false;
-        QString name = QInputDialog::getText(&dlg, QObject::tr("Save Dialog Theme"),
-                                             QObject::tr("Theme name:"), QLineEdit::Normal,
-                                             QStringLiteral("Default2DFit"), &ok);
+        QString name = execSafeInputText(dlgGuard.ptr.data(), QObject::tr("Save Dialog Theme"),
+                                         QObject::tr("Theme name:"), QLineEdit::Normal,
+                                         QStringLiteral("Default2DFit"), &ok);
+        if (!appGuard || !dlgGuard.ptr)
+            return;
         if (ok && !name.trimmed().isEmpty()) {
             QVariantMap m;
             m[QStringLiteral("model")] = modelCombo->currentIndex();
@@ -4188,13 +4345,15 @@ void GraphStatsAndSurfaceFit::showSurfaceFitDialog(ApplicationWindow *app)
             DialogThemeManager::saveTheme(QStringLiteral("SurfaceFit"), name.trimmed(), m);
         }
     });
-    QObject::connect(loadThemeBtn, &QPushButton::clicked, [&]() {
+    QObject::connect(loadThemeBtn, &QPushButton::clicked, dlg, [&]() {
         QStringList names = DialogThemeManager::themeNames(QStringLiteral("SurfaceFit"));
         if (names.isEmpty())
             return;
         bool ok = false;
-        QString chosen = QInputDialog::getItem(&dlg, QObject::tr("Load Dialog Theme"),
-                                               QObject::tr("Theme:"), names, 0, false, &ok);
+        QString chosen = execSafeInputItem(dlgGuard.ptr.data(), QObject::tr("Load Dialog Theme"),
+                                           QObject::tr("Theme:"), names, 0, false, &ok);
+        if (!appGuard || !dlgGuard.ptr)
+            return;
         if (ok && !chosen.isEmpty()) {
             QVariantMap m = DialogThemeManager::loadTheme(QStringLiteral("SurfaceFit"), chosen);
             if (m.contains(QStringLiteral("model")))
@@ -4207,92 +4366,102 @@ void GraphStatsAndSurfaceFit::showSurfaceFitDialog(ApplicationWindow *app)
     });
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     mainLay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
     SurfaceModel sm = static_cast<SurfaceModel>(modelCombo->currentIndex());
     SurfaceFitResult res;
     if (modeCombo->currentIndex() == 0) {
         int ti = tableCombo->currentIndex();
-        if (ti < 0 || ti >= tables.size())
+        if (ti < 0 || ti >= tables.size() || !tables[ti])
             return;
-        res = fitSurfaceXYZ(app, tables[ti], xCombo->currentText(), yCombo->currentText(),
-                            zCombo->currentText(), sm, customEdit->text(), gridSpin->value());
+        res = fitSurfaceXYZ(appGuard.data(), tables[ti].data(), xCombo->currentText(),
+                            yCombo->currentText(), zCombo->currentText(), sm, customEdit->text(),
+                            gridSpin->value());
     } else {
         int mi = matrixCombo->currentIndex();
-        if (mi < 0 || mi >= matrices.size())
+        if (mi < 0 || mi >= matrices.size() || !matrices[mi])
             return;
-        res = fitSurfaceMatrix(app, matrices[mi], sm, customEdit->text());
+        res = fitSurfaceMatrix(appGuard.data(), matrices[mi].data(), sm, customEdit->text());
     }
 
-    if (res.fittedMatrix)
-        app->plotColorMap(res.fittedMatrix);
+    if (appGuard && res.fittedMatrix)
+        appGuard->plotColorMap(res.fittedMatrix);
 }
 
 void GraphStatsAndSurfaceFit::show2DPeakDialog(ApplicationWindow *app)
 {
     if (!app || isNonInteractiveApp(app))
         return;
-    QList<Matrix *> matrices = allProjectMatrices(app);
+    QList<QPointer<Matrix>> matrices;
+    for (Matrix *m : allProjectMatrices(app))
+        matrices.append(QPointer<Matrix>(m));
     if (matrices.isEmpty()) {
-        QMessageBox::information(app, QObject::tr("2D Peak Analysis"),
-                                 QObject::tr("Please create or activate a Matrix first."));
+        execSafeMessageBox(QMessageBox::Information, app, QObject::tr("2D Peak Analysis"),
+                           QObject::tr("Please create or activate a Matrix first."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("2D Peak Analysis (Matrix / Image)"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("2D Peak Analysis (Matrix / Image)"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *matCombo = new QComboBox(&dlg);
-    Matrix *actMat = resolveActiveMatrix(app);
-    for (Matrix *m : matrices) {
+    QComboBox *matCombo = new QComboBox(dlg);
+    Matrix *actMat = resolveActiveMatrix(appGuard.data());
+    for (const QPointer<Matrix> &m : matrices) {
         matCombo->addItem(m->name());
-        if (m == actMat)
+        if (m.data() == actMat)
             matCombo->setCurrentIndex(matCombo->count() - 1);
     }
     form->addRow(QObject::tr("Source Matrix:"), matCombo);
 
-    QSpinBox *maxSpin = new QSpinBox(&dlg);
+    QSpinBox *maxSpin = new QSpinBox(dlg);
     maxSpin->setRange(1, 200);
     maxSpin->setValue(10);
     form->addRow(QObject::tr("Maximum Peaks:"), maxSpin);
 
-    QDoubleSpinBox *promSpin = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *promSpin = new QDoubleSpinBox(dlg);
     promSpin->setRange(0.001, 0.95);
     promSpin->setDecimals(3);
     promSpin->setSingleStep(0.02);
     promSpin->setValue(0.10);
     form->addRow(QObject::tr("Prominence Fraction:"), promSpin);
 
-    QCheckBox *plotCheck = new QCheckBox(QObject::tr("Plot Color Map with Peak Overlay"), &dlg);
+    QCheckBox *plotCheck = new QCheckBox(QObject::tr("Plot Color Map with Peak Overlay"), dlg);
     plotCheck->setChecked(true);
     form->addRow(QString(), plotCheck);
     lay->addLayout(form);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
-    Matrix *chosen = matrices[matCombo->currentIndex()];
+    const int mi = matCombo->currentIndex();
+    if (mi < 0 || mi >= matrices.size() || !matrices[mi])
+        return;
+    Matrix *chosen = matrices[mi].data();
     Graph *overlay = nullptr;
     if (plotCheck->isChecked()) {
-        MultiLayer *ml = app->plotColorMap(chosen);
+        MultiLayer *ml = appGuard->plotColorMap(chosen);
         if (ml)
             overlay = ml->activeGraph();
     }
-    analyze2DPeaks(app, chosen, maxSpin->value(), promSpin->value(), overlay);
+    if (appGuard && matrices[mi])
+        analyze2DPeaks(appGuard.data(), matrices[mi].data(), maxSpin->value(), promSpin->value(),
+                       overlay);
 }
 
 void GraphStatsAndSurfaceFit::showConfidenceEllipseDialog(ApplicationWindow *app, Graph *g)
@@ -4301,23 +4470,26 @@ void GraphStatsAndSurfaceFit::showConfidenceEllipseDialog(ApplicationWindow *app
         return;
     Graph *targetG = resolveActiveGraph(app, g);
     if (!targetG || targetG->curves() <= 0) {
-        QMessageBox::information(app, QObject::tr("2D Confidence Ellipse"),
-                                 QObject::tr("Please activate a Graph with a scatter/data curve."));
+        execSafeMessageBox(QMessageBox::Information, app, QObject::tr("2D Confidence Ellipse"),
+                           QObject::tr("Please activate a Graph with a scatter/data curve."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("2D Confidence / Prediction Ellipse"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> safeG(targetG);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("2D Confidence / Prediction Ellipse"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *curveCombo = new QComboBox(&dlg);
+    QComboBox *curveCombo = new QComboBox(dlg);
     curveCombo->addItems(targetG->analysableCurvesList());
     if (curveCombo->count() == 0)
         curveCombo->addItems(targetG->curvesList());
     form->addRow(QObject::tr("Target Curve:"), curveCombo);
 
-    QDoubleSpinBox *confSpin = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *confSpin = new QDoubleSpinBox(dlg);
     confSpin->setRange(50.0, 99.9);
     confSpin->setDecimals(1);
     confSpin->setSuffix(QStringLiteral(" %"));
@@ -4325,55 +4497,59 @@ void GraphStatsAndSurfaceFit::showConfidenceEllipseDialog(ApplicationWindow *app
     form->addRow(QObject::tr("Confidence Level:"), confSpin);
 
     QCheckBox *predCheck =
-            new QCheckBox(QObject::tr("Prediction Ellipse (for new observation)"), &dlg);
+            new QCheckBox(QObject::tr("Prediction Ellipse (for new observation)"), dlg);
     predCheck->setChecked(false);
     form->addRow(QString(), predCheck);
     lay->addLayout(form);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr || !safeG)
         return;
 
-    addConfidenceEllipse(app, targetG, curveCombo->currentText(), confSpin->value() / 100.0,
-                         predCheck->isChecked());
+    addConfidenceEllipse(appGuard.data(), safeG.data(), curveCombo->currentText(),
+                         confSpin->value() / 100.0, predCheck->isChecked());
 }
 
 void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, Graph *g)
 {
     if (!app || isNonInteractiveApp(app))
         return;
-    QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    Graph *targetG = resolveActiveGraph(app, g);
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> safeG(resolveActiveGraph(app, g));
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Group Comparison (ANOVA / Post-Hoc / Nonparametric)"));
-    dlg.setMinimumWidth(460);
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Group Comparison (ANOVA / Post-Hoc / Nonparametric)"));
+    dlg->setMinimumWidth(460);
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *tableCombo = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *tableCombo = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         tableCombo->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             tableCombo->setCurrentIndex(tableCombo->count() - 1);
     }
     form->addRow(QObject::tr("Source Table:"), tableCombo);
 
-    QListWidget *colList = new QListWidget(&dlg);
+    QListWidget *colList = new QListWidget(dlg);
     colList->setSelectionMode(QAbstractItemView::MultiSelection);
     form->addRow(QObject::tr("Group Columns (2+):"), colList);
 
     // Unified parametric / auto smart-switch / nonparametric selector (B2-10)
-    QComboBox *modeCombo = new QComboBox(&dlg);
+    QComboBox *modeCombo = new QComboBox(dlg);
     modeCombo->addItem(QObject::tr("Parametric (One-Way ANOVA / t-Test)"), 0);
     modeCombo->addItem(QObject::tr("Auto Smart-Switch (Shapiro-Wilk -> Parametric / Nonparametric)"), 1);
     modeCombo->addItem(QObject::tr("Nonparametric (Kruskal-Wallis + Dunn / Mann-Whitney U)"), 2);
@@ -4381,7 +4557,7 @@ void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, 
     form->addRow(QObject::tr("Comparison Mode:"), modeCombo);
 
     // Post-hoc method selector matching stats.anova_oneway defaults (Tukey HSD default, B2-3)
-    QComboBox *posthocCombo = new QComboBox(&dlg);
+    QComboBox *posthocCombo = new QComboBox(dlg);
     posthocCombo->addItem(QObject::tr("Tukey HSD (Tukey-Kramer)"), QStringLiteral("tukey"));
     posthocCombo->addItem(QObject::tr("Holm-Welch (Welch t + Holm)"), QStringLiteral("holm_welch"));
     posthocCombo->addItem(QObject::tr("Games-Howell (Unequal Variances)"),
@@ -4390,16 +4566,16 @@ void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, 
                           QStringLiteral("dunnett"));
     form->addRow(QObject::tr("Post-Hoc Test:"), posthocCombo);
 
-    QComboBox *controlCombo = new QComboBox(&dlg);
+    QComboBox *controlCombo = new QComboBox(dlg);
     form->addRow(QObject::tr("Control Group (Dunnett):"), controlCombo);
 
     QCheckBox *annotCheck =
-            new QCheckBox(QObject::tr("Add Significance Brackets (*/**/***) to Graph"), &dlg);
-    annotCheck->setChecked(targetG != nullptr);
-    annotCheck->setEnabled(targetG != nullptr);
+            new QCheckBox(QObject::tr("Add Significance Brackets (*/**/***) to Graph"), dlg);
+    annotCheck->setChecked(safeG != nullptr);
+    annotCheck->setEnabled(safeG != nullptr);
     form->addRow(QString(), annotCheck);
 
-    QComboBox *bracketFmtCombo = new QComboBox(&dlg);
+    QComboBox *bracketFmtCombo = new QComboBox(dlg);
     bracketFmtCombo->addItem(QObject::tr("Asterisks (*, **, ***)"), QStringLiteral("stars"));
     bracketFmtCombo->addItem(QObject::tr("Asterisks + p-value (* (p = ...))"),
                              QStringLiteral("stars_p"));
@@ -4407,14 +4583,14 @@ void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, 
     form->addRow(QObject::tr("Bracket Label:"), bracketFmtCombo);
 
     QCheckBox *showNsCheck =
-            new QCheckBox(QObject::tr("Show 'ns' Brackets for Non-Significant Pairs"), &dlg);
+            new QCheckBox(QObject::tr("Show 'ns' Brackets for Non-Significant Pairs"), dlg);
     showNsCheck->setChecked(false);
     form->addRow(QString(), showNsCheck);
     lay->addLayout(form);
 
     QLabel *wilcoxonNoteLbl = new QLabel(
             QObject::tr("Note: Wilcoxon Signed-Rank compares only the first 2 selected columns; extra columns will be ignored."),
-            &dlg);
+            dlg);
     wilcoxonNoteLbl->setWordWrap(true);
     wilcoxonNoteLbl->setStyleSheet(QStringLiteral("color: #B45309;"));
     wilcoxonNoteLbl->setVisible(false);
@@ -4441,7 +4617,7 @@ void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, 
                 isParametric && (posthocCombo->currentData().toString() == QStringLiteral("dunnett"));
         posthocCombo->setEnabled(isParametric);
         controlCombo->setEnabled(isDunnett);
-        const bool brkOn = (targetG != nullptr) && annotCheck->isChecked();
+        const bool brkOn = (safeG != nullptr) && annotCheck->isChecked();
         bracketFmtCombo->setEnabled(brkOn);
         showNsCheck->setEnabled(brkOn);
         wilcoxonNoteLbl->setVisible(mode == 3 && colList->selectedItems().size() > 2);
@@ -4452,7 +4628,9 @@ void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, 
         int idx = tableCombo->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         bool hasAnyY = false;
         for (int c = 0; c < t->numCols(); ++c) {
             if (t->colPlotDesignation(c) == SciDAVis::Y) {
@@ -4472,28 +4650,28 @@ void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, 
     populateCols();
     syncControlStates();
 
-    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) {
                          populateCols();
                          syncControlStates();
                      });
-    QObject::connect(colList, &QListWidget::itemSelectionChanged, &dlg, [&]() {
+    QObject::connect(colList, &QListWidget::itemSelectionChanged, dlg, [&]() {
         refreshControlGroups();
         syncControlStates();
     });
-    QObject::connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { syncControlStates(); });
-    QObject::connect(posthocCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(posthocCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { syncControlStates(); });
-    QObject::connect(annotCheck, &QCheckBox::toggled, &dlg, [&](bool) { syncControlStates(); });
+    QObject::connect(annotCheck, &QCheckBox::toggled, dlg, [&](bool) { syncControlStates(); });
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
     QStringList selected;
@@ -4502,11 +4680,14 @@ void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, 
     if (selected.size() < 2)
         return;
 
-    Table *chosenTbl = tables[tableCombo->currentIndex()];
-    Graph *annTarget = annotCheck->isChecked() ? targetG : nullptr;
+    const int ti = tableCombo->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
+    Table *chosenTbl = tables[ti].data();
+    Graph *annTarget = annotCheck->isChecked() ? safeG.data() : nullptr;
 
     struct ScopedDialogAnovaProps {
-        Table *tbl = nullptr;
+        QPointer<Table> tbl;
         QVariant oldPosthoc, oldControl, oldShowNs, oldFmt;
         ScopedDialogAnovaProps(Table *t, const QString &ph, const QString &ctrl, bool showNs,
                                const QString &fmt)
@@ -4537,15 +4718,17 @@ void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, 
 
     const int mode = modeCombo->currentData().toInt();
     if (mode == 0) {
-        runGroupComparisonAndAnnotate(app, chosenTbl, selected, annTarget);
+        runGroupComparisonAndAnnotate(appGuard.data(), chosenTbl, selected, annTarget);
     } else if (mode == 1) {
-        runNonparametricComparison(app, chosenTbl, selected, TestAutoSmartSwitch, annTarget);
+        runNonparametricComparison(appGuard.data(), chosenTbl, selected, TestAutoSmartSwitch,
+                                   annTarget);
     } else if (mode == 2) {
         const NonparamMethod nm =
                 (selected.size() == 2) ? TestMannWhitneyU : TestKruskalWallisDunn;
-        runNonparametricComparison(app, chosenTbl, selected, nm, annTarget);
+        runNonparametricComparison(appGuard.data(), chosenTbl, selected, nm, annTarget);
     } else {
-        runNonparametricComparison(app, chosenTbl, selected, TestWilcoxonSignedRank, annTarget);
+        runNonparametricComparison(appGuard.data(), chosenTbl, selected, TestWilcoxonSignedRank,
+                                   annTarget);
     }
 }
 
@@ -4553,26 +4736,30 @@ void GraphStatsAndSurfaceFit::showROCDialog(ApplicationWindow *app)
 {
     if (!app || isNonInteractiveApp(app))
         return;
-    QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("ROC Curve Analysis (AUC & Youden Cutoff)"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("ROC Curve Analysis (AUC & Youden Cutoff)"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *tableCombo = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *tableCombo = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         tableCombo->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             tableCombo->setCurrentIndex(tableCombo->count() - 1);
     }
     form->addRow(QObject::tr("Source Table:"), tableCombo);
 
-    QComboBox *stateCombo = new QComboBox(&dlg);
-    QComboBox *scoreCombo = new QComboBox(&dlg);
+    QComboBox *stateCombo = new QComboBox(dlg);
+    QComboBox *scoreCombo = new QComboBox(dlg);
     form->addRow(QObject::tr("Binary State Column (0/1):"), stateCombo);
     form->addRow(QObject::tr("Test Score Column:"), scoreCombo);
     lay->addLayout(form);
@@ -4583,7 +4770,9 @@ void GraphStatsAndSurfaceFit::showROCDialog(ApplicationWindow *app)
         int idx = tableCombo->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             QString cn = t->column(c)->name();
             stateCombo->addItem(cn);
@@ -4593,19 +4782,22 @@ void GraphStatsAndSurfaceFit::showROCDialog(ApplicationWindow *app)
             scoreCombo->setCurrentIndex(1);
     };
     refreshCols();
-    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshCols(); });
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
-    plotROCCurve(app, tables[tableCombo->currentIndex()], stateCombo->currentText(),
+    const int ti = tableCombo->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
+    plotROCCurve(appGuard.data(), tables[ti].data(), stateCombo->currentText(),
                  scoreCombo->currentText());
 }
 
@@ -4613,27 +4805,31 @@ void GraphStatsAndSurfaceFit::showKaplanMeierDialog(ApplicationWindow *app)
 {
     if (!app || isNonInteractiveApp(app))
         return;
-    QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Kaplan-Meier Survival Analysis & Log-Rank Test"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Kaplan-Meier Survival Analysis & Log-Rank Test"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *tableCombo = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *tableCombo = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         tableCombo->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             tableCombo->setCurrentIndex(tableCombo->count() - 1);
     }
     form->addRow(QObject::tr("Source Table:"), tableCombo);
 
-    QComboBox *timeCombo = new QComboBox(&dlg);
-    QComboBox *eventCombo = new QComboBox(&dlg);
-    QComboBox *groupCombo = new QComboBox(&dlg);
+    QComboBox *timeCombo = new QComboBox(dlg);
+    QComboBox *eventCombo = new QComboBox(dlg);
+    QComboBox *groupCombo = new QComboBox(dlg);
     form->addRow(QObject::tr("Time Column:"), timeCombo);
     form->addRow(QObject::tr("Event/Censor Column (1=Event, 0=Censored):"), eventCombo);
     form->addRow(QObject::tr("Group Column (Optional):"), groupCombo);
@@ -4647,7 +4843,9 @@ void GraphStatsAndSurfaceFit::showKaplanMeierDialog(ApplicationWindow *app)
         int idx = tableCombo->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             QString cn = t->column(c)->name();
             timeCombo->addItem(cn);
@@ -4660,20 +4858,23 @@ void GraphStatsAndSurfaceFit::showKaplanMeierDialog(ApplicationWindow *app)
             groupCombo->setCurrentIndex(3);
     };
     refreshCols();
-    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshCols(); });
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
+    const int ti = tableCombo->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
     QString grpCol = (groupCombo->currentIndex() > 0) ? groupCombo->currentText() : QString();
-    plotKaplanMeier(app, tables[tableCombo->currentIndex()], timeCombo->currentText(),
+    plotKaplanMeier(appGuard.data(), tables[ti].data(), timeCombo->currentText(),
                     eventCombo->currentText(), grpCol);
 }
 
@@ -4681,39 +4882,43 @@ void GraphStatsAndSurfaceFit::showPCADialog(ApplicationWindow *app)
 {
     if (!app || isNonInteractiveApp(app))
         return;
-    QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Principal Component Analysis (PCA Biplot)"));
-    dlg.setMinimumWidth(420);
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Principal Component Analysis (PCA Biplot)"));
+    dlg->setMinimumWidth(420);
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *tableCombo = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *tableCombo = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         tableCombo->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             tableCombo->setCurrentIndex(tableCombo->count() - 1);
     }
     form->addRow(QObject::tr("Source Table:"), tableCombo);
 
-    QListWidget *colList = new QListWidget(&dlg);
+    QListWidget *colList = new QListWidget(dlg);
     colList->setSelectionMode(QAbstractItemView::MultiSelection);
     form->addRow(QObject::tr("Variables (2+ Numeric Columns):"), colList);
     lay->addLayout(form);
 
     QLabel *hintLbl = new QLabel(
             QObject::tr("Select at least 2 numeric columns (X columns are excluded by default)."),
-            &dlg);
+            dlg);
     hintLbl->setWordWrap(true);
     hintLbl->setStyleSheet(QStringLiteral("QLabel { color: #b45309; font-size: 11px; }"));
     lay->addWidget(hintLbl);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
     QPushButton *okBtn = btns->button(QDialogButtonBox::Ok);
     auto updateSelectionState = [&]() {
         const bool ok = (colList->selectedItems().size() >= 2);
@@ -4730,7 +4935,11 @@ void GraphStatsAndSurfaceFit::showPCADialog(ApplicationWindow *app)
             updateSelectionState();
             return;
         }
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t) {
+            updateSelectionState();
+            return;
+        }
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
             if (columnHasNumericValues(col)) {
@@ -4742,15 +4951,15 @@ void GraphStatsAndSurfaceFit::showPCADialog(ApplicationWindow *app)
         updateSelectionState();
     };
     populateCols();
-    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { populateCols(); });
-    QObject::connect(colList, &QListWidget::itemSelectionChanged, &dlg, updateSelectionState);
+    QObject::connect(colList, &QListWidget::itemSelectionChanged, dlg, updateSelectionState);
 
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
     QStringList selected;
@@ -4759,7 +4968,10 @@ void GraphStatsAndSurfaceFit::showPCADialog(ApplicationWindow *app)
     if (selected.size() < 2)
         return;
 
-    runPCAAndBiplot(app, tables[tableCombo->currentIndex()], selected);
+    const int ti = tableCombo->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
+    runPCAAndBiplot(appGuard.data(), tables[ti].data(), selected);
 }
 
 // ============================================================================
@@ -5497,33 +5709,37 @@ void GraphStatsAndSurfaceFit::showNormalityDialog(ApplicationWindow *app, Graph 
 {
     if (!app || isNonInteractiveApp(app))
         return;
-    QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    Graph *targetG = resolveActiveGraph(app, g);
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> safeG(resolveActiveGraph(app, g));
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Normality Test (Shapiro-Wilk / KS / Anderson-Darling)"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Normality Test (Shapiro-Wilk / KS / Anderson-Darling)"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *tableCombo = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *tableCombo = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         tableCombo->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             tableCombo->setCurrentIndex(tableCombo->count() - 1);
     }
     form->addRow(QObject::tr("Source Table:"), tableCombo);
 
-    QComboBox *colCombo = new QComboBox(&dlg);
+    QComboBox *colCombo = new QComboBox(dlg);
     form->addRow(QObject::tr("Data Column:"), colCombo);
 
     QCheckBox *overlayCheck =
-            new QCheckBox(QObject::tr("Overlay Fitted Normal PDF Curve on Active Graph"), &dlg);
-    overlayCheck->setChecked(targetG != nullptr);
-    overlayCheck->setEnabled(targetG != nullptr);
+            new QCheckBox(QObject::tr("Overlay Fitted Normal PDF Curve on Active Graph"), dlg);
+    overlayCheck->setChecked(safeG != nullptr);
+    overlayCheck->setEnabled(safeG != nullptr);
     form->addRow(QString(), overlayCheck);
     lay->addLayout(form);
 
@@ -5532,7 +5748,9 @@ void GraphStatsAndSurfaceFit::showNormalityDialog(ApplicationWindow *app, Graph 
         int idx = tableCombo->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             if (columnHasNumericValues(t->column(c)))
                 colCombo->addItem(t->column(c)->name());
@@ -5543,46 +5761,53 @@ void GraphStatsAndSurfaceFit::showNormalityDialog(ApplicationWindow *app, Graph 
         }
     };
     refreshCols();
-    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshCols(); });
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
-    runNormalityTest(app, tables[tableCombo->currentIndex()], colCombo->currentText(),
-                     overlayCheck->isChecked() ? targetG : nullptr);
+    const int ti = tableCombo->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
+    runNormalityTest(appGuard.data(), tables[ti].data(), colCombo->currentText(),
+                     overlayCheck->isChecked() ? safeG.data() : nullptr);
 }
 
 void GraphStatsAndSurfaceFit::showBlandAltmanDialog(ApplicationWindow *app)
 {
     if (!app || isNonInteractiveApp(app))
         return;
-    QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Bland-Altman Method Agreement Plot"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Bland-Altman Method Agreement Plot"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *tableCombo = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *tableCombo = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         tableCombo->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             tableCombo->setCurrentIndex(tableCombo->count() - 1);
     }
     form->addRow(QObject::tr("Source Table:"), tableCombo);
 
-    QComboBox *colACombo = new QComboBox(&dlg);
-    QComboBox *colBCombo = new QComboBox(&dlg);
+    QComboBox *colACombo = new QComboBox(dlg);
+    QComboBox *colBCombo = new QComboBox(dlg);
     form->addRow(QObject::tr("Method A Column:"), colACombo);
     form->addRow(QObject::tr("Method B Column:"), colBCombo);
     lay->addLayout(form);
@@ -5593,7 +5818,9 @@ void GraphStatsAndSurfaceFit::showBlandAltmanDialog(ApplicationWindow *app)
         int idx = tableCombo->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             if (!columnHasNumericValues(t->column(c)))
                 continue;
@@ -5612,19 +5839,22 @@ void GraphStatsAndSurfaceFit::showBlandAltmanDialog(ApplicationWindow *app)
             colBCombo->setCurrentIndex(1);
     };
     refreshCols();
-    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshCols(); });
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
-    plotBlandAltman(app, tables[tableCombo->currentIndex()], colACombo->currentText(),
+    const int ti = tableCombo->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
+    plotBlandAltman(appGuard.data(), tables[ti].data(), colACombo->currentText(),
                     colBCombo->currentText());
 }
 
@@ -5632,33 +5862,37 @@ void GraphStatsAndSurfaceFit::showTwoWayANOVADialog(ApplicationWindow *app)
 {
     if (!app || isNonInteractiveApp(app))
         return;
-    QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Two-Way ANOVA & Interaction Plot"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Two-Way ANOVA & Interaction Plot"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *tableCombo = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *tableCombo = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         tableCombo->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             tableCombo->setCurrentIndex(tableCombo->count() - 1);
     }
     form->addRow(QObject::tr("Source Table:"), tableCombo);
 
-    QComboBox *factorACombo = new QComboBox(&dlg);
-    QComboBox *factorBCombo = new QComboBox(&dlg);
-    QComboBox *respCombo = new QComboBox(&dlg);
+    QComboBox *factorACombo = new QComboBox(dlg);
+    QComboBox *factorBCombo = new QComboBox(dlg);
+    QComboBox *respCombo = new QComboBox(dlg);
     form->addRow(QObject::tr("Factor A Column:"), factorACombo);
     form->addRow(QObject::tr("Factor B Column:"), factorBCombo);
     form->addRow(QObject::tr("Response Column:"), respCombo);
 
     QCheckBox *plotCheck =
-            new QCheckBox(QObject::tr("Create Mean ± SE Interaction Plot"), &dlg);
+            new QCheckBox(QObject::tr("Create Mean ± SE Interaction Plot"), dlg);
     plotCheck->setChecked(true);
     form->addRow(QString(), plotCheck);
     lay->addLayout(form);
@@ -5670,7 +5904,9 @@ void GraphStatsAndSurfaceFit::showTwoWayANOVADialog(ApplicationWindow *app)
         int idx = tableCombo->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             const QString cn = t->column(c)->name();
             factorACombo->addItem(cn);
@@ -5688,19 +5924,22 @@ void GraphStatsAndSurfaceFit::showTwoWayANOVADialog(ApplicationWindow *app)
             respCombo->setCurrentIndex(respCombo->count() - 1);
     };
     refreshCols();
-    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshCols(); });
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
-    runTwoWayANOVA(app, tables[tableCombo->currentIndex()], factorACombo->currentText(),
+    const int ti = tableCombo->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
+    runTwoWayANOVA(appGuard.data(), tables[ti].data(), factorACombo->currentText(),
                    factorBCombo->currentText(), respCombo->currentText(), plotCheck->isChecked());
 }
 
@@ -7312,22 +7551,28 @@ GraphStatsAndSurfaceFit::OutlierTestResult GraphStatsAndSurfaceFit::runOutlierTe
             mean += o.val;
         mean /= static_cast<double>(n);
 
-        double ss = 0.0;
         int bestIdx = 0;
-        double maxDev = -1.0;
+        double maxDev = 0.0;
         for (int i = 0; i < n; ++i) {
             const double dev = std::fabs(obs[static_cast<size_t>(i)].val - mean);
-            ss += dev * dev;
             if (dev > maxDev) {
                 maxDev = dev;
                 bestIdx = i;
             }
         }
-        const double sd = std::sqrt(ss / static_cast<double>(n - 1));
-        if (sd <= 1e-30)
+        if (!(maxDev > 0.0) || !std::isfinite(maxDev))
             return res;
 
-        const double gStat = maxDev / sd;
+        double sumScaled = 0.0;
+        for (int i = 0; i < n; ++i) {
+            const double r = std::fabs(obs[static_cast<size_t>(i)].val - mean) / maxDev;
+            sumScaled += r * r;
+        }
+        const double sdScaled = std::sqrt(sumScaled / static_cast<double>(n - 1));
+        if (!(sdScaled > 0.0) || !std::isfinite(sdScaled))
+            return res;
+        const double sd = maxDev * sdScaled;
+        const double gStat = (sd > 0.0 && std::isfinite(sd)) ? (maxDev / sd) : (1.0 / sdScaled);
         double gCrit = 0.0, pVal = 1.0;
         grubbsCritAndP(n, gStat, sigAlpha, gCrit, pVal);
         res.valid = true;
@@ -7360,22 +7605,28 @@ GraphStatsAndSurfaceFit::OutlierTestResult GraphStatsAndSurfaceFit::runOutlierTe
             for (const Obs &o : pool)
                 mean += o.val;
             mean /= static_cast<double>(m);
-            double ss = 0.0;
             int maxIdx = 0;
-            double maxDev = -1.0;
+            double maxDev = 0.0;
             for (int i = 0; i < m; ++i) {
                 const double dev = std::fabs(pool[static_cast<size_t>(i)].val - mean);
-                ss += dev * dev;
                 if (dev > maxDev) {
                     maxDev = dev;
                     maxIdx = i;
                 }
             }
-            const double sd = std::sqrt(ss / static_cast<double>(m - 1));
-            if (sd <= 1e-30)
+            if (!(maxDev > 0.0) || !std::isfinite(maxDev))
                 break;
 
-            const double rStat = maxDev / sd;
+            double sumScaled = 0.0;
+            for (int i = 0; i < m; ++i) {
+                const double r = std::fabs(pool[static_cast<size_t>(i)].val - mean) / maxDev;
+                sumScaled += r * r;
+            }
+            const double sdScaled = std::sqrt(sumScaled / static_cast<double>(m - 1));
+            if (!(sdScaled > 0.0) || !std::isfinite(sdScaled))
+                break;
+            const double sd = maxDev * sdScaled;
+            const double rStat = (sd > 0.0 && std::isfinite(sd)) ? (maxDev / sd) : (1.0 / sdScaled);
             double lam = 0.0, pStep = 1.0;
             grubbsCritAndP(m, rStat, sigAlpha, lam, pStep);
             steps.push_back({ pool[static_cast<size_t>(maxIdx)], rStat, lam, pStep });
@@ -8228,7 +8479,9 @@ MultiLayer *GraphStatsAndSurfaceFit::plotCorrelationMatrixHeatmap(
     if (!app || !srcTable)
         return nullptr;
 
+    constexpr int kMaxStatCols = 512;
     std::vector<Column *> cols;
+    QSet<Column *> seenCols;
     QStringList namesToUse = colNames;
     if (namesToUse.isEmpty()) {
         for (int c = 0; c < srcTable->numCols(); ++c) {
@@ -8237,18 +8490,26 @@ MultiLayer *GraphStatsAndSurfaceFit::plotCorrelationMatrixHeatmap(
         }
     }
     for (const QString &cn : namesToUse) {
-        if (Column *c = resolveTableColumn(srcTable, cn))
-            cols.push_back(c);
+        if (Column *c = resolveTableColumn(srcTable, cn)) {
+            if (!seenCols.contains(c)) {
+                seenCols.insert(c);
+                cols.push_back(c);
+                if (static_cast<int>(cols.size()) > kMaxStatCols)
+                    break;
+            }
+        }
     }
     const int P = static_cast<int>(cols.size());
-    if (P < 2)
+    if (P < 2 || P > kMaxStatCols)
         return nullptr;
 
-    std::vector<double> rMat(static_cast<size_t>(P * P), 0.0);
-    std::vector<double> pMat(static_cast<size_t>(P * P), 1.0);
+    const size_t pSz = static_cast<size_t>(P);
+    std::vector<double> rMat(pSz * pSz, 0.0);
+    std::vector<double> pMat(pSz * pSz, 1.0);
     for (int d = 0; d < P; ++d) {
-        rMat[static_cast<size_t>(d * P + d)] = 1.0;
-        pMat[static_cast<size_t>(d * P + d)] = 0.0;
+        const size_t diag = static_cast<size_t>(d) * pSz + static_cast<size_t>(d);
+        rMat[diag] = 1.0;
+        pMat[diag] = 0.0;
     }
 
     for (int i = 0; i < P; ++i) {
@@ -8302,10 +8563,12 @@ MultiLayer *GraphStatsAndSurfaceFit::plotCorrelationMatrixHeatmap(
                     }
                 }
             }
-            rMat[static_cast<size_t>(i * P + j)] = rVal;
-            rMat[static_cast<size_t>(j * P + i)] = rVal;
-            pMat[static_cast<size_t>(i * P + j)] = pVal;
-            pMat[static_cast<size_t>(j * P + i)] = pVal;
+            const size_t ij = static_cast<size_t>(i) * pSz + static_cast<size_t>(j);
+            const size_t ji = static_cast<size_t>(j) * pSz + static_cast<size_t>(i);
+            rMat[ij] = rVal;
+            rMat[ji] = rVal;
+            pMat[ij] = pVal;
+            pMat[ji] = pVal;
         }
     }
 
@@ -8323,7 +8586,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotCorrelationMatrixHeatmap(
     corrMat->setCoordinates(1.0, static_cast<double>(P), 1.0, static_cast<double>(P));
     for (int i = 0; i < P; ++i) {
         for (int j = 0; j < P; ++j)
-            corrMat->setCell(i, j, rMat[static_cast<size_t>(i * P + j)]);
+            corrMat->setCell(i, j, rMat[static_cast<size_t>(i) * pSz + static_cast<size_t>(j)]);
     }
     if (corrMatrixOut)
         *corrMatrixOut = corrMat;
@@ -8392,8 +8655,9 @@ MultiLayer *GraphStatsAndSurfaceFit::plotCorrelationMatrixHeatmap(
 
         for (int i = 0; i < P; ++i) {
             for (int j = 0; j < P; ++j) {
-                const double rv = rMat[static_cast<size_t>(i * P + j)];
-                const double pv = pMat[static_cast<size_t>(i * P + j)];
+                const size_t ij = static_cast<size_t>(i) * pSz + static_cast<size_t>(j);
+                const double rv = rMat[ij];
+                const double pv = pMat[ij];
                 QString cellTxt = QString::number(rv, 'f', 2);
                 if (i != j && pv < 0.05)
                     cellTxt += QStringLiteral("\n") + starRatingForP(pv);
@@ -8740,55 +9004,56 @@ GraphStatsAndSurfaceFit::KMeansResult GraphStatsAndSurfaceFit::runKMeansClusteri
             }
         } else {
             gsl_matrix *covM = gsl_matrix_calloc(static_cast<size_t>(D), static_cast<size_t>(D));
-            for (int a = 0; a < D; ++a) {
-                for (int b = a; b < D; ++b) {
-                    double s = 0.0;
-                    for (int i = 0; i < N; ++i)
-                        s += Z[static_cast<size_t>(i)][static_cast<size_t>(a)]
-                                * Z[static_cast<size_t>(i)][static_cast<size_t>(b)];
-                    const double cv = s / static_cast<double>(N - 1);
-                    gsl_matrix_set(covM, static_cast<size_t>(a), static_cast<size_t>(b), cv);
-                    gsl_matrix_set(covM, static_cast<size_t>(b), static_cast<size_t>(a), cv);
-                }
-            }
-            gsl_vector *eval = gsl_vector_alloc(static_cast<size_t>(D));
-            gsl_matrix *evec = gsl_matrix_alloc(static_cast<size_t>(D), static_cast<size_t>(D));
-            gsl_eigen_symmv_workspace *ws = gsl_eigen_symmv_alloc(static_cast<size_t>(D));
-            if (covM && eval && evec && ws && gsl_eigen_symmv(covM, eval, evec, ws) == 0) {
-                gsl_eigen_symmv_sort(eval, evec, GSL_EIGEN_SORT_VAL_DESC);
-                for (int i = 0; i < N; ++i) {
-                    double u1 = 0.0, u2 = 0.0;
-                    for (int d = 0; d < D; ++d) {
-                        u1 += Z[static_cast<size_t>(i)][static_cast<size_t>(d)]
-                                * gsl_matrix_get(evec, static_cast<size_t>(d), 0);
-                        u2 += Z[static_cast<size_t>(i)][static_cast<size_t>(d)]
-                                * gsl_matrix_get(evec, static_cast<size_t>(d), 1);
+            if (covM) {
+                for (int a = 0; a < D; ++a) {
+                    for (int b = a; b < D; ++b) {
+                        double s = 0.0;
+                        for (int i = 0; i < N; ++i)
+                            s += Z[static_cast<size_t>(i)][static_cast<size_t>(a)]
+                                    * Z[static_cast<size_t>(i)][static_cast<size_t>(b)];
+                        const double cv = s / static_cast<double>(N - 1);
+                        gsl_matrix_set(covM, static_cast<size_t>(a), static_cast<size_t>(b), cv);
+                        gsl_matrix_set(covM, static_cast<size_t>(b), static_cast<size_t>(a), cv);
                     }
-                    pX[static_cast<size_t>(i)] = u1;
-                    pY[static_cast<size_t>(i)] = u2;
                 }
-                for (int c = 0; c < K; ++c) {
-                    double u1 = 0.0, u2 = 0.0;
-                    for (int d = 0; d < D; ++d) {
-                        u1 += orderedCenters[static_cast<size_t>(c)][static_cast<size_t>(d)]
-                                * gsl_matrix_get(evec, static_cast<size_t>(d), 0);
-                        u2 += orderedCenters[static_cast<size_t>(c)][static_cast<size_t>(d)]
-                                * gsl_matrix_get(evec, static_cast<size_t>(d), 1);
+                gsl_vector *eval = gsl_vector_alloc(static_cast<size_t>(D));
+                gsl_matrix *evec = gsl_matrix_alloc(static_cast<size_t>(D), static_cast<size_t>(D));
+                gsl_eigen_symmv_workspace *ws = gsl_eigen_symmv_alloc(static_cast<size_t>(D));
+                if (eval && evec && ws && gsl_eigen_symmv(covM, eval, evec, ws) == 0) {
+                    gsl_eigen_symmv_sort(eval, evec, GSL_EIGEN_SORT_VAL_DESC);
+                    for (int i = 0; i < N; ++i) {
+                        double u1 = 0.0, u2 = 0.0;
+                        for (int d = 0; d < D; ++d) {
+                            u1 += Z[static_cast<size_t>(i)][static_cast<size_t>(d)]
+                                    * gsl_matrix_get(evec, static_cast<size_t>(d), 0);
+                            u2 += Z[static_cast<size_t>(i)][static_cast<size_t>(d)]
+                                    * gsl_matrix_get(evec, static_cast<size_t>(d), 1);
+                        }
+                        pX[static_cast<size_t>(i)] = u1;
+                        pY[static_cast<size_t>(i)] = u2;
                     }
-                    cX[static_cast<size_t>(c)] = u1;
-                    cY[static_cast<size_t>(c)] = u2;
+                    for (int c = 0; c < K; ++c) {
+                        double u1 = 0.0, u2 = 0.0;
+                        for (int d = 0; d < D; ++d) {
+                            u1 += orderedCenters[static_cast<size_t>(c)][static_cast<size_t>(d)]
+                                    * gsl_matrix_get(evec, static_cast<size_t>(d), 0);
+                            u2 += orderedCenters[static_cast<size_t>(c)][static_cast<size_t>(d)]
+                                    * gsl_matrix_get(evec, static_cast<size_t>(d), 1);
+                        }
+                        cX[static_cast<size_t>(c)] = u1;
+                        cY[static_cast<size_t>(c)] = u2;
+                    }
+                    xAxisLbl = QStringLiteral("PC1");
+                    yAxisLbl = QStringLiteral("PC2");
                 }
-                xAxisLbl = QStringLiteral("PC1");
-                yAxisLbl = QStringLiteral("PC2");
-            }
-            if (ws)
-                gsl_eigen_symmv_free(ws);
-            if (evec)
-                gsl_matrix_free(evec);
-            if (eval)
-                gsl_vector_free(eval);
-            if (covM)
+                if (ws)
+                    gsl_eigen_symmv_free(ws);
+                if (evec)
+                    gsl_matrix_free(evec);
+                if (eval)
+                    gsl_vector_free(eval);
                 gsl_matrix_free(covM);
+            }
         }
 
         // Hidden plot table with 2*K cluster columns + 2 centroid columns
@@ -8938,7 +9203,8 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
         double s = 0.0;
         for (int i = 0; i < N; ++i)
             s += rawX[static_cast<size_t>(i)][static_cast<size_t>(d)];
-        meanF[static_cast<size_t>(d)] = s / static_cast<double>(N);
+        const double meanVal = s / static_cast<double>(N);
+        meanF[static_cast<size_t>(d)] = std::isfinite(meanVal) ? meanVal : 0.0;
         double ss = 0.0;
         for (int i = 0; i < N; ++i) {
             const double dev =
@@ -8950,11 +9216,13 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
         for (int i = 0; i < N; ++i)
             featMaxAbs = std::max(featMaxAbs,
                                   std::fabs(rawX[static_cast<size_t>(i)][static_cast<size_t>(d)]));
-        sdF[static_cast<size_t>(d)] = (sd > 0.0 && sd > relTol(featMaxAbs)) ? sd : 1.0;
+        sdF[static_cast<size_t>(d)] =
+                (std::isfinite(sd) && sd > 0.0 && sd > relTol(featMaxAbs)) ? sd : 1.0;
     }
 
     const int effLinkage = std::clamp(linkage, 0, 2);
     const int totalNodes = 2 * N - 1;
+    const size_t tSz = static_cast<size_t>(totalNodes);
     struct DendNode {
         int left = -1;
         int right = -1;
@@ -8963,12 +9231,12 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
         double xPos = 0.0;
         bool active = false;
     };
-    std::vector<DendNode> nodes(static_cast<size_t>(totalNodes));
+    std::vector<DendNode> nodes(tSz);
     for (int i = 0; i < N; ++i)
         nodes[static_cast<size_t>(i)].active = true;
 
     // Dissimilarity matrix across all 2*N-1 nodes (squared Euclidean for Ward, Euclidean otherwise)
-    std::vector<double> distMat(static_cast<size_t>(totalNodes * totalNodes), 0.0);
+    std::vector<double> distMat(tSz * tSz, 0.0);
     for (int i = 0; i < N; ++i) {
         for (int j = i + 1; j < N; ++j) {
             double d2 = 0.0;
@@ -8978,9 +9246,11 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
                         / sdF[static_cast<size_t>(d)];
                 d2 += diff * diff;
             }
-            const double val = (effLinkage == 0) ? d2 : std::sqrt(d2);
-            distMat[static_cast<size_t>(i * totalNodes + j)] = val;
-            distMat[static_cast<size_t>(j * totalNodes + i)] = val;
+            double val = (effLinkage == 0) ? d2 : std::sqrt(d2);
+            if (!std::isfinite(val))
+                val = std::numeric_limits<double>::infinity();
+            distMat[static_cast<size_t>(i) * tSz + static_cast<size_t>(j)] = val;
+            distMat[static_cast<size_t>(j) * tSz + static_cast<size_t>(i)] = val;
         }
     }
 
@@ -8994,8 +9264,8 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
             for (int b = a + 1; b < curMax; ++b) {
                 if (!nodes[static_cast<size_t>(b)].active)
                     continue;
-                const double dab = distMat[static_cast<size_t>(a * totalNodes + b)];
-                if (dab < minD) {
+                const double dab = distMat[static_cast<size_t>(a) * tSz + static_cast<size_t>(b)];
+                if (std::isfinite(dab) && dab < minD) {
                     minD = dab;
                     bestA = a;
                     bestB = b;
@@ -9016,7 +9286,8 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
         nodes[static_cast<size_t>(newNode)].left = bestA;
         nodes[static_cast<size_t>(newNode)].right = bestB;
         nodes[static_cast<size_t>(newNode)].count = nA + nB;
-        nodes[static_cast<size_t>(newNode)].height = std::max(rawHeight, childMaxH);
+        const double hVal = std::max(rawHeight, childMaxH);
+        nodes[static_cast<size_t>(newNode)].height = std::isfinite(hVal) ? hVal : childMaxH;
         nodes[static_cast<size_t>(newNode)].active = true;
         nodes[static_cast<size_t>(bestA)].active = false;
         nodes[static_cast<size_t>(bestB)].active = false;
@@ -9024,26 +9295,30 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
         for (int c = 0; c < newNode; ++c) {
             if (!nodes[static_cast<size_t>(c)].active)
                 continue;
-            const double dAC = distMat[static_cast<size_t>(bestA * totalNodes + c)];
-            const double dBC = distMat[static_cast<size_t>(bestB * totalNodes + c)];
+            const double dAC = distMat[static_cast<size_t>(bestA) * tSz + static_cast<size_t>(c)];
+            const double dBC = distMat[static_cast<size_t>(bestB) * tSz + static_cast<size_t>(c)];
             const int nC = nodes[static_cast<size_t>(c)].count;
-            double dNew = 0.0;
-            if (effLinkage == 0) {
-                // Lance-Williams exact Ward update on squared distances
-                const double denom = static_cast<double>(nA + nB + nC);
-                dNew = ((static_cast<double>(nA + nC) * dAC)
-                        + (static_cast<double>(nB + nC) * dBC)
-                        - (static_cast<double>(nC) * minD))
-                        / denom;
-                dNew = std::max(0.0, dNew);
-            } else if (effLinkage == 1) {
-                dNew = std::max(dAC, dBC);
-            } else {
-                dNew = (static_cast<double>(nA) * dAC + static_cast<double>(nB) * dBC)
-                        / static_cast<double>(nA + nB);
+            double dNew = std::numeric_limits<double>::infinity();
+            if (std::isfinite(dAC) && std::isfinite(dBC)) {
+                if (effLinkage == 0) {
+                    // Lance-Williams exact Ward update on squared distances
+                    const double denom = static_cast<double>(nA + nB + nC);
+                    dNew = ((static_cast<double>(nA + nC) * dAC)
+                            + (static_cast<double>(nB + nC) * dBC)
+                            - (static_cast<double>(nC) * minD))
+                            / denom;
+                    dNew = std::max(0.0, dNew);
+                } else if (effLinkage == 1) {
+                    dNew = std::max(dAC, dBC);
+                } else {
+                    dNew = (static_cast<double>(nA) * dAC + static_cast<double>(nB) * dBC)
+                            / static_cast<double>(nA + nB);
+                }
+                if (!std::isfinite(dNew))
+                    dNew = std::numeric_limits<double>::infinity();
             }
-            distMat[static_cast<size_t>(newNode * totalNodes + c)] = dNew;
-            distMat[static_cast<size_t>(c * totalNodes + newNode)] = dNew;
+            distMat[static_cast<size_t>(newNode) * tSz + static_cast<size_t>(c)] = dNew;
+            distMat[static_cast<size_t>(c) * tSz + static_cast<size_t>(newNode)] = dNew;
         }
     }
 
@@ -9051,20 +9326,31 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
     std::vector<int> leafOrder;
     leafOrder.reserve(static_cast<size_t>(N));
     auto assignCoords = [&](auto &self, int u) -> void {
-        if (u < 0)
+        if (u < 0 || u >= totalNodes)
             return;
         DendNode &nd = nodes[static_cast<size_t>(u)];
         if (nd.left < 0 && nd.right < 0) {
-            leafOrder.push_back(u);
-            nd.xPos = static_cast<double>(leafOrder.size());
+            if (u < N) {
+                leafOrder.push_back(u);
+                nd.xPos = static_cast<double>(leafOrder.size());
+            }
             return;
         }
+        if (nd.left < 0 || nd.left >= totalNodes || nd.right < 0 || nd.right >= totalNodes)
+            return;
         self(self, nd.left);
         self(self, nd.right);
         nd.xPos = 0.5 * (nodes[static_cast<size_t>(nd.left)].xPos
                          + nodes[static_cast<size_t>(nd.right)].xPos);
     };
-    assignCoords(assignCoords, totalNodes - 1);
+    for (int u = 0; u < totalNodes; ++u) {
+        const DendNode &nd = nodes[static_cast<size_t>(u)];
+        if (!nd.active)
+            continue;
+        if (u >= N && nd.left < 0 && nd.right < 0)
+            continue;
+        assignCoords(assignCoords, u);
+    }
 
     Column *colSegX = new Column(QStringLiteral("DendX"), SciDAVis::ColumnMode::Numeric);
     Column *colSegY = new Column(QStringLiteral("Dendrogram"), SciDAVis::ColumnMode::Numeric);
@@ -9074,11 +9360,14 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
 
     double maxHeight = 0.0;
     const double nanVal = std::numeric_limits<double>::quiet_NaN();
+    int plottedSteps = 0;
     for (int step = 0; step < N - 1; ++step) {
         const DendNode &nd = nodes[static_cast<size_t>(N + step)];
+        if (nd.left < 0 || nd.left >= totalNodes || nd.right < 0 || nd.right >= totalNodes)
+            continue;
         const DendNode &lc = nodes[static_cast<size_t>(nd.left)];
         const DendNode &rc = nodes[static_cast<size_t>(nd.right)];
-        const int base = 5 * step;
+        const int base = 5 * plottedSteps;
         colSegX->setValueAt(base + 0, lc.xPos);
         colSegY->setValueAt(base + 0, lc.height);
         colSegX->setValueAt(base + 1, lc.xPos);
@@ -9092,11 +9381,16 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
         colSegY->setValueAt(sepRow, nanVal);
         colSegX->setInvalid(sepRow, true);
         colSegY->setInvalid(sepRow, true);
-        maxHeight = std::max(maxHeight, nd.height);
+        if (std::isfinite(nd.height))
+            maxHeight = std::max(maxHeight, nd.height);
+        ++plottedSteps;
     }
 
     for (size_t k = 0; k < leafOrder.size(); ++k) {
-        const int origRow = validRows[static_cast<size_t>(leafOrder[k])];
+        const int leafIdx = leafOrder[k];
+        if (leafIdx < 0 || leafIdx >= N || static_cast<size_t>(leafIdx) >= validRows.size())
+            continue;
+        const int origRow = validRows[static_cast<size_t>(leafIdx)];
         colLeafLbl->setTextAt(static_cast<int>(k), QStringLiteral("#%1").arg(origRow + 1));
     }
 
@@ -9113,7 +9407,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
 
     if (Graph *g = ml->activeGraph()) {
         const QPen bracketPen(QColor(25, 65, 130), 1.8, Qt::SolidLine);
-        for (int step = 0; step < N - 1; ++step) {
+        for (int step = 0; step < plottedSteps; ++step) {
             const int base = 5 * step;
             if (g->insertCurve(backing, backing->colName(0), backing->colName(1), Graph::Line, base,
                                base + 3)) {
@@ -9229,6 +9523,8 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
             const double dx = pts[static_cast<size_t>(j)].first - pts[static_cast<size_t>(i)].first;
             const double dy =
                     pts[static_cast<size_t>(j)].second - pts[static_cast<size_t>(i)].second;
+            if (!std::isfinite(dx) || !std::isfinite(dy))
+                continue;
             if (std::fabs(dx) <= pbTolX && std::fabs(dy) <= pbTolY)
                 continue; // identical pair omitted per Passing & Bablok (1983)
             double s = 0.0;
@@ -9236,8 +9532,8 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
                 s = infVal; // vertical pairs are +inf per Passing & Bablok (1983/1988)
             } else {
                 s = dy / dx;
-                if (std::fabs(s + 1.0) <= 1e-15)
-                    continue; // S_ij == -1 omitted per Passing & Bablok (1983)
+                if (!std::isfinite(s) || std::fabs(s + 1.0) <= 1e-15)
+                    continue; // non-finite or S_ij == -1 omitted per Passing & Bablok (1983)
             }
             if (s < -1.0)
                 ++kLessMinusOne;
@@ -9750,45 +10046,49 @@ void GraphStatsAndSurfaceFit::showWeibullDialog(ApplicationWindow *app)
     if (!app || isNonInteractiveApp(app))
         return;
     registerPhase5StatsTranslationsOnce();
-    const QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Weibull Probability Plot"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Weibull Probability Plot"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *cbTable = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         cbTable->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
-    QComboBox *cbData = new QComboBox(&dlg);
-    QComboBox *cbCensor = new QComboBox(&dlg);
-    QComboBox *cbCensorCoding = new QComboBox(&dlg);
+    QComboBox *cbData = new QComboBox(dlg);
+    QComboBox *cbCensor = new QComboBox(dlg);
+    QComboBox *cbCensorCoding = new QComboBox(dlg);
     cbCensorCoding->addItem(
             QObject::tr("1 = Failure/Event, 0 = Censored [Kaplan-Meier Standard]"), 0);
     cbCensorCoding->addItem(QObject::tr("0 = Failure, 1 = Censored (Suspension)"), 1);
     cbCensorCoding->setEnabled(false);
 
-    QComboBox *cbEstimator = new QComboBox(&dlg);
+    QComboBox *cbEstimator = new QComboBox(dlg);
     cbEstimator->addItem(QObject::tr("Median Rank Regression (MRR — Benard)"), false);
     cbEstimator->addItem(QObject::tr("Maximum Likelihood (MLE — JIS R 1625 / ISO 20501)"), true);
 
     QCheckBox *chkThreeParam =
-            new QCheckBox(QObject::tr("3-Parameter Weibull (Estimate Threshold γ)"), &dlg);
+            new QCheckBox(QObject::tr("3-Parameter Weibull (Estimate Threshold γ)"), dlg);
     QCheckBox *chkJisUnbias = new QCheckBox(
-            QObject::tr("Unbias m by JIS R 1625 (MLE, complete data, 2-parameter)"), &dlg);
+            QObject::tr("Unbias m by JIS R 1625 (MLE, complete data, 2-parameter)"), dlg);
     auto syncJis = [&]() {
         const bool ok = cbEstimator->currentData().toBool() && !chkThreeParam->isChecked();
         chkJisUnbias->setEnabled(ok);
     };
-    QObject::connect(cbEstimator, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbEstimator, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { syncJis(); });
-    QObject::connect(chkThreeParam, &QCheckBox::toggled, &dlg, [&](bool) { syncJis(); });
+    QObject::connect(chkThreeParam, &QCheckBox::toggled, dlg, [&](bool) { syncJis(); });
     syncJis();
 
     auto refreshCols = [&]() {
@@ -9798,7 +10098,9 @@ void GraphStatsAndSurfaceFit::showWeibullDialog(ApplicationWindow *app)
         const int idx = cbTable->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
             if (!col)
@@ -9816,9 +10118,9 @@ void GraphStatsAndSurfaceFit::showWeibullDialog(ApplicationWindow *app)
         }
     };
     refreshCols();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshCols(); });
-    QObject::connect(cbCensor, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbCensor, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int idx) {
                          cbCensorCoding->setEnabled(!cbCensor->itemData(idx).toString().isEmpty());
                      });
@@ -9833,28 +10135,33 @@ void GraphStatsAndSurfaceFit::showWeibullDialog(ApplicationWindow *app)
     lay->addLayout(form);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() == QDialog::Accepted) {
+    if (dlg->exec() == QDialog::Accepted && appGuard && dlgGuard.ptr) {
+        const int ti = cbTable->currentIndex();
+        if (ti < 0 || ti >= tables.size() || !tables[ti])
+            return;
         const bool mleRequested = cbEstimator->currentData().toBool();
         const WeibullPlotResult wr = plotWeibullProbability(
-                app, tables[cbTable->currentIndex()], cbData->currentText(),
+                appGuard.data(), tables[ti].data(), cbData->currentText(),
                 cbCensor->currentData().toString(), cbCensorCoding->currentData().toInt(),
                 chkThreeParam->isChecked(), mleRequested, true,
                 chkJisUnbias->isEnabled() && chkJisUnbias->isChecked());
-        if (!wr.valid) {
+        if (!wr.valid && appGuard) {
             QString msg = wr.error;
             if (!wr.notes.isEmpty())
                 msg += QStringLiteral("\n\n") + wr.notes.join(QLatin1Char('\n'));
-            QMessageBox::warning(app, QObject::tr("Weibull Probability Plot"), msg);
-        } else if (mleRequested && !wr.usedMle) {
+            execSafeMessageBox(QMessageBox::Warning, appGuard.data(),
+                               QObject::tr("Weibull Probability Plot"), msg);
+        } else if (mleRequested && !wr.usedMle && appGuard) {
             QString msg = !wr.notes.isEmpty()
                     ? wr.notes.join(QLatin1Char('\n'))
                     : QObject::tr("MLE did not converge; median rank regression values are reported instead.");
-            QMessageBox::warning(app, QObject::tr("Weibull Probability Plot"), msg);
+            execSafeMessageBox(QMessageBox::Warning, appGuard.data(),
+                               QObject::tr("Weibull Probability Plot"), msg);
         }
     }
 }
@@ -9864,32 +10171,38 @@ void GraphStatsAndSurfaceFit::showPassingBablokDemingDialog(ApplicationWindow *a
     if (!app || isNonInteractiveApp(app))
         return;
     registerPhase5StatsTranslationsOnce();
-    const QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Passing-Bablok & Deming Regression"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Passing-Bablok & Deming Regression"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *cbTable = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         cbTable->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
 
-    QComboBox *cbColX = new QComboBox(&dlg);
-    QComboBox *cbColY = new QComboBox(&dlg);
+    QComboBox *cbColX = new QComboBox(dlg);
+    QComboBox *cbColY = new QComboBox(dlg);
     auto refreshCols = [&]() {
         cbColX->clear();
         cbColY->clear();
         const int idx = cbTable->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             if (columnHasNumericValues(t->column(c))) {
                 const QString cn = t->column(c)->name();
@@ -9910,17 +10223,17 @@ void GraphStatsAndSurfaceFit::showPassingBablokDemingDialog(ApplicationWindow *a
             cbColY->setCurrentIndex(1);
     };
     refreshCols();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshCols(); });
 
-    QDoubleSpinBox *sbLambda = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbLambda = new QDoubleSpinBox(dlg);
     sbLambda->setRange(0.0001, 10000.0);
     sbLambda->setDecimals(4);
     sbLambda->setSingleStep(0.1);
     sbLambda->setValue(1.0);
 
     QCheckBox *chkPlot =
-            new QCheckBox(QObject::tr("Create Method-Comparison Regression Plot"), &dlg);
+            new QCheckBox(QObject::tr("Create Method-Comparison Regression Plot"), dlg);
     chkPlot->setChecked(true);
 
     form->addRow(QObject::tr("Source Table:"), cbTable);
@@ -9931,13 +10244,16 @@ void GraphStatsAndSurfaceFit::showPassingBablokDemingDialog(ApplicationWindow *a
     lay->addLayout(form);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        runPassingBablokDeming(app, tables[cbTable->currentIndex()], cbColX->currentText(),
+    if (dlg->exec() == QDialog::Accepted && appGuard && dlgGuard.ptr) {
+        const int ti = cbTable->currentIndex();
+        if (ti < 0 || ti >= tables.size() || !tables[ti])
+            return;
+        runPassingBablokDeming(appGuard.data(), tables[ti].data(), cbColX->currentText(),
                                cbColY->currentText(), sbLambda->value(), chkPlot->isChecked());
     }
 }
@@ -9947,29 +10263,35 @@ void GraphStatsAndSurfaceFit::showOutlierTestDialog(ApplicationWindow *app)
     if (!app || isNonInteractiveApp(app))
         return;
     registerPhase5StatsTranslationsOnce();
-    const QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Outlier Test (Grubbs / ESD / Dixon)"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Outlier Test (Grubbs / ESD / Dixon)"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *cbTable = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         cbTable->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
-    QComboBox *cbCol = new QComboBox(&dlg);
+    QComboBox *cbCol = new QComboBox(dlg);
     auto refreshCols = [&]() {
         cbCol->clear();
         const int idx = cbTable->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             if (columnHasNumericValues(t->column(c)))
                 cbCol->addItem(t->column(c)->name());
@@ -9982,29 +10304,29 @@ void GraphStatsAndSurfaceFit::showOutlierTestDialog(ApplicationWindow *app)
         }
     };
     refreshCols();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshCols(); });
 
-    QComboBox *cbMethod = new QComboBox(&dlg);
+    QComboBox *cbMethod = new QComboBox(dlg);
     cbMethod->addItem(QObject::tr("Two-Sided Grubbs' Test (Single Outlier)"), 0);
     cbMethod->addItem(QObject::tr("Generalized ESD / Rosner Test (Up to k Outliers)"), 1);
     cbMethod->addItem(QObject::tr("Dixon's Q Test (Small Sample Extreme)"), 2);
 
-    QDoubleSpinBox *sbAlpha = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbAlpha = new QDoubleSpinBox(dlg);
     sbAlpha->setRange(0.001, 0.25);
     sbAlpha->setDecimals(3);
     sbAlpha->setSingleStep(0.01);
     sbAlpha->setValue(0.05);
 
-    QSpinBox *sbMaxK = new QSpinBox(&dlg);
+    QSpinBox *sbMaxK = new QSpinBox(dlg);
     sbMaxK->setRange(1, 50);
     sbMaxK->setValue(5);
     sbMaxK->setEnabled(false);
-    QObject::connect(cbMethod, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbMethod, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int idx) { sbMaxK->setEnabled(cbMethod->itemData(idx).toInt() == 1); });
 
     QCheckBox *chkMask =
-            new QCheckBox(QObject::tr("Mask Detected Outliers in Source Worksheet"), &dlg);
+            new QCheckBox(QObject::tr("Mask Detected Outliers in Source Worksheet"), dlg);
 
     form->addRow(QObject::tr("Source Table:"), cbTable);
     form->addRow(QObject::tr("Data Column:"), cbCol);
@@ -10015,13 +10337,16 @@ void GraphStatsAndSurfaceFit::showOutlierTestDialog(ApplicationWindow *app)
     lay->addLayout(form);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        runOutlierTest(app, tables[cbTable->currentIndex()], cbCol->currentText(),
+    if (dlg->exec() == QDialog::Accepted && appGuard && dlgGuard.ptr) {
+        const int ti = cbTable->currentIndex();
+        if (ti < 0 || ti >= tables.size() || !tables[ti])
+            return;
+        runOutlierTest(appGuard.data(), tables[ti].data(), cbCol->currentText(),
                        cbMethod->currentData().toInt(), sbAlpha->value(), sbMaxK->value(),
                        chkMask->isChecked());
     }
@@ -10032,33 +10357,39 @@ void GraphStatsAndSurfaceFit::showNonparametricDialog(ApplicationWindow *app, Gr
     if (!app || isNonInteractiveApp(app))
         return;
     registerPhase5StatsTranslationsOnce();
-    const QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    Graph *targetG = resolveActiveGraph(app, g);
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> safeG(resolveActiveGraph(app, g));
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Nonparametric & Smart-Switch Group Comparison"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Nonparametric & Smart-Switch Group Comparison"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *cbTable = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         cbTable->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
 
-    QListWidget *colList = new QListWidget(&dlg);
+    QListWidget *colList = new QListWidget(dlg);
     colList->setSelectionMode(QAbstractItemView::MultiSelection);
     auto populateCols = [&]() {
         colList->clear();
         const int idx = cbTable->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             if (columnHasNumericValues(t->column(c))) {
                 QListWidgetItem *it = new QListWidgetItem(t->column(c)->name(), colList);
@@ -10067,10 +10398,10 @@ void GraphStatsAndSurfaceFit::showNonparametricDialog(ApplicationWindow *app, Gr
         }
     };
     populateCols();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { populateCols(); });
 
-    QComboBox *cbMethod = new QComboBox(&dlg);
+    QComboBox *cbMethod = new QComboBox(dlg);
     cbMethod->addItem(
             QObject::tr("Auto Smart-Switch (Shapiro-Wilk -> Parametric / Nonparametric)"),
             static_cast<int>(TestAutoSmartSwitch));
@@ -10082,27 +10413,27 @@ void GraphStatsAndSurfaceFit::showNonparametricDialog(ApplicationWindow *app, Gr
                       static_cast<int>(TestKruskalWallisDunn));
 
     QCheckBox *chkAnnotate =
-            new QCheckBox(QObject::tr("Draw Significance Brackets on Active Graph"), &dlg);
-    chkAnnotate->setChecked(targetG != nullptr);
-    chkAnnotate->setEnabled(targetG != nullptr);
+            new QCheckBox(QObject::tr("Draw Significance Brackets on Active Graph"), dlg);
+    chkAnnotate->setChecked(safeG != nullptr);
+    chkAnnotate->setEnabled(safeG != nullptr);
 
-    QComboBox *cbBracketFmt = new QComboBox(&dlg);
+    QComboBox *cbBracketFmt = new QComboBox(dlg);
     cbBracketFmt->addItem(QObject::tr("Asterisks (*, **, ***)"), QStringLiteral("stars"));
     cbBracketFmt->addItem(QObject::tr("Asterisks + p-value (* (p = ...))"),
                           QStringLiteral("stars_p"));
     cbBracketFmt->addItem(QObject::tr("p-value only (p = ...)"), QStringLiteral("p"));
 
     QCheckBox *chkShowNs =
-            new QCheckBox(QObject::tr("Show 'ns' Brackets for Non-Significant Pairs"), &dlg);
+            new QCheckBox(QObject::tr("Show 'ns' Brackets for Non-Significant Pairs"), dlg);
     chkShowNs->setChecked(false);
 
     auto syncBrkOpts = [&]() {
-        const bool on = (targetG != nullptr) && chkAnnotate->isChecked();
+        const bool on = (safeG != nullptr) && chkAnnotate->isChecked();
         cbBracketFmt->setEnabled(on);
         chkShowNs->setEnabled(on);
     };
     syncBrkOpts();
-    QObject::connect(chkAnnotate, &QCheckBox::toggled, &dlg, [&](bool) { syncBrkOpts(); });
+    QObject::connect(chkAnnotate, &QCheckBox::toggled, dlg, [&](bool) { syncBrkOpts(); });
 
     form->addRow(QObject::tr("Source Table:"), cbTable);
     form->addRow(QObject::tr("Variables (2+ Numeric Columns):"), colList);
@@ -10114,7 +10445,7 @@ void GraphStatsAndSurfaceFit::showNonparametricDialog(ApplicationWindow *app, Gr
 
     QLabel *wilcoxonNoteLbl = new QLabel(
             QObject::tr("Note: Wilcoxon Signed-Rank compares only the first 2 selected columns; extra columns will be ignored."),
-            &dlg);
+            dlg);
     wilcoxonNoteLbl->setWordWrap(true);
     wilcoxonNoteLbl->setStyleSheet(QStringLiteral("color: #B45309;"));
     auto syncWilcoxonNote = [&]() {
@@ -10123,21 +10454,21 @@ void GraphStatsAndSurfaceFit::showNonparametricDialog(ApplicationWindow *app, Gr
         wilcoxonNoteLbl->setVisible(isWilcoxon && colList->selectedItems().size() > 2);
     };
     syncWilcoxonNote();
-    QObject::connect(cbMethod, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbMethod, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { syncWilcoxonNote(); });
-    QObject::connect(colList, &QListWidget::itemSelectionChanged, &dlg,
+    QObject::connect(colList, &QListWidget::itemSelectionChanged, dlg,
                      [&]() { syncWilcoxonNote(); });
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { syncWilcoxonNote(); });
     lay->addWidget(wilcoxonNoteLbl);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
     QStringList selected;
@@ -10146,16 +10477,21 @@ void GraphStatsAndSurfaceFit::showNonparametricDialog(ApplicationWindow *app, Gr
     if (selected.size() < 2)
         return;
 
-    Table *chosenTbl = tables[cbTable->currentIndex()];
+    const int ti = cbTable->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
+    QPointer<Table> chosenTbl(tables[ti].data());
     const QVariant prevShowNs = chosenTbl->property("torigraph_anova_show_ns");
     const QVariant prevFmt = chosenTbl->property("torigraph_anova_bracket_format");
     chosenTbl->setProperty("torigraph_anova_show_ns", chkShowNs->isChecked());
     chosenTbl->setProperty("torigraph_anova_bracket_format", cbBracketFmt->currentData().toString());
-    runNonparametricComparison(app, chosenTbl, selected,
+    runNonparametricComparison(appGuard.data(), chosenTbl.data(), selected,
                                static_cast<NonparamMethod>(cbMethod->currentData().toInt()),
-                               chkAnnotate->isChecked() ? targetG : nullptr);
-    chosenTbl->setProperty("torigraph_anova_show_ns", prevShowNs);
-    chosenTbl->setProperty("torigraph_anova_bracket_format", prevFmt);
+                               chkAnnotate->isChecked() ? safeG.data() : nullptr);
+    if (chosenTbl) {
+        chosenTbl->setProperty("torigraph_anova_show_ns", prevShowNs);
+        chosenTbl->setProperty("torigraph_anova_bracket_format", prevFmt);
+    }
 }
 
 void GraphStatsAndSurfaceFit::showPairedComparisonDialog(ApplicationWindow *app)
@@ -10163,32 +10499,38 @@ void GraphStatsAndSurfaceFit::showPairedComparisonDialog(ApplicationWindow *app)
     if (!app || isNonInteractiveApp(app))
         return;
     registerPhase5StatsTranslationsOnce();
-    const QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Paired Comparison Plot (Before-After)"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Paired Comparison Plot (Before-After)"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *cbTable = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         cbTable->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
 
-    QComboBox *cbBefore = new QComboBox(&dlg);
-    QComboBox *cbAfter = new QComboBox(&dlg);
+    QComboBox *cbBefore = new QComboBox(dlg);
+    QComboBox *cbAfter = new QComboBox(dlg);
     auto refreshCols = [&]() {
         cbBefore->clear();
         cbAfter->clear();
         const int idx = cbTable->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             if (columnHasNumericValues(t->column(c))) {
                 const QString cn = t->column(c)->name();
@@ -10209,11 +10551,11 @@ void GraphStatsAndSurfaceFit::showPairedComparisonDialog(ApplicationWindow *app)
             cbAfter->setCurrentIndex(1);
     };
     refreshCols();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshCols(); });
 
     QCheckBox *chkWilcoxon = new QCheckBox(
-            QObject::tr("Use Nonparametric Wilcoxon Signed-Rank (instead of Paired t)"), &dlg);
+            QObject::tr("Use Nonparametric Wilcoxon Signed-Rank (instead of Paired t)"), dlg);
 
     form->addRow(QObject::tr("Source Table:"), cbTable);
     form->addRow(QObject::tr("Before Column:"), cbBefore);
@@ -10222,13 +10564,16 @@ void GraphStatsAndSurfaceFit::showPairedComparisonDialog(ApplicationWindow *app)
     lay->addLayout(form);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        plotPairedComparison(app, tables[cbTable->currentIndex()], cbBefore->currentText(),
+    if (dlg->exec() == QDialog::Accepted && appGuard && dlgGuard.ptr) {
+        const int ti = cbTable->currentIndex();
+        if (ti < 0 || ti >= tables.size() || !tables[ti])
+            return;
+        plotPairedComparison(appGuard.data(), tables[ti].data(), cbBefore->currentText(),
                              cbAfter->currentText(), chkWilcoxon->isChecked());
     }
 }
@@ -10238,31 +10583,37 @@ void GraphStatsAndSurfaceFit::showCorrelationMatrixDialog(ApplicationWindow *app
     if (!app || isNonInteractiveApp(app))
         return;
     registerPhase5StatsTranslationsOnce();
-    const QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Correlation Matrix Heatmap"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Correlation Matrix Heatmap"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *cbTable = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         cbTable->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
 
-    QListWidget *colList = new QListWidget(&dlg);
+    QListWidget *colList = new QListWidget(dlg);
     colList->setSelectionMode(QAbstractItemView::MultiSelection);
     auto populateCols = [&]() {
         colList->clear();
         const int idx = cbTable->currentIndex();
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             if (columnHasNumericValues(t->column(c))) {
                 QListWidgetItem *it = new QListWidgetItem(t->column(c)->name(), colList);
@@ -10271,10 +10622,10 @@ void GraphStatsAndSurfaceFit::showCorrelationMatrixDialog(ApplicationWindow *app
         }
     };
     populateCols();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { populateCols(); });
 
-    QComboBox *cbType = new QComboBox(&dlg);
+    QComboBox *cbType = new QComboBox(dlg);
     cbType->addItem(QObject::tr("Pearson Linear Correlation (r)"), false);
     cbType->addItem(QObject::tr("Spearman Rank Correlation (ρ)"), true);
 
@@ -10284,12 +10635,12 @@ void GraphStatsAndSurfaceFit::showCorrelationMatrixDialog(ApplicationWindow *app
     lay->addLayout(form);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
     QStringList selected;
@@ -10298,7 +10649,10 @@ void GraphStatsAndSurfaceFit::showCorrelationMatrixDialog(ApplicationWindow *app
     if (selected.size() < 2)
         return;
 
-    plotCorrelationMatrixHeatmap(app, tables[cbTable->currentIndex()], selected,
+    const int ti = cbTable->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
+    plotCorrelationMatrixHeatmap(appGuard.data(), tables[ti].data(), selected,
                                  cbType->currentData().toBool());
 }
 
@@ -10307,24 +10661,28 @@ void GraphStatsAndSurfaceFit::showClusteringDialog(ApplicationWindow *app)
     if (!app || isNonInteractiveApp(app))
         return;
     registerPhase5StatsTranslationsOnce();
-    const QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Cluster Analysis (K-Means & Hierarchical Dendrogram)"));
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Cluster Analysis (K-Means & Hierarchical Dendrogram)"));
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *topForm = new QFormLayout();
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *actTbl = resolveActiveTable(app);
-    for (Table *t : tables) {
+    QComboBox *cbTable = new QComboBox(dlg);
+    Table *actTbl = resolveActiveTable(appGuard.data());
+    for (const QPointer<Table> &t : tables) {
         cbTable->addItem(t->name());
-        if (t == actTbl)
+        if (t.data() == actTbl)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
 
-    QListWidget *colList = new QListWidget(&dlg);
+    QListWidget *colList = new QListWidget(dlg);
     colList->setSelectionMode(QAbstractItemView::MultiSelection);
     topForm->addRow(QObject::tr("Source Table:"), cbTable);
     topForm->addRow(QObject::tr("Variables (2+ Numeric Columns):"), colList);
@@ -10332,15 +10690,15 @@ void GraphStatsAndSurfaceFit::showClusteringDialog(ApplicationWindow *app)
 
     QLabel *hintLbl = new QLabel(
             QObject::tr("Select at least 2 numeric columns (X columns are excluded by default)."),
-            &dlg);
+            dlg);
     hintLbl->setWordWrap(true);
     hintLbl->setStyleSheet(QStringLiteral("QLabel { color: #b45309; font-size: 11px; }"));
     lay->addWidget(hintLbl);
 
-    QTabWidget *tabs = new QTabWidget(&dlg);
+    QTabWidget *tabs = new QTabWidget(dlg);
 
     // Tab 0: K-Means
-    QWidget *tabKM = new QWidget(&dlg);
+    QWidget *tabKM = new QWidget(dlg);
     QFormLayout *fKM = new QFormLayout(tabKM);
     QSpinBox *sbK = new QSpinBox(tabKM);
     sbK->setRange(2, 50);
@@ -10352,7 +10710,7 @@ void GraphStatsAndSurfaceFit::showClusteringDialog(ApplicationWindow *app)
     tabs->addTab(tabKM, QObject::tr("K-Means Clustering"));
 
     // Tab 1: Hierarchical Dendrogram
-    QWidget *tabHC = new QWidget(&dlg);
+    QWidget *tabHC = new QWidget(dlg);
     QFormLayout *fHC = new QFormLayout(tabHC);
     QComboBox *cbLinkage = new QComboBox(tabHC);
     cbLinkage->addItem(QObject::tr("Ward's Minimum Variance"), 0);
@@ -10364,7 +10722,7 @@ void GraphStatsAndSurfaceFit::showClusteringDialog(ApplicationWindow *app)
     lay->addWidget(tabs);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
     QPushButton *okBtn = btns->button(QDialogButtonBox::Ok);
     auto updateSelectionState = [&]() {
         const bool ok = (colList->selectedItems().size() >= 2);
@@ -10380,7 +10738,11 @@ void GraphStatsAndSurfaceFit::showClusteringDialog(ApplicationWindow *app)
             updateSelectionState();
             return;
         }
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t) {
+            updateSelectionState();
+            return;
+        }
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
             if (columnHasNumericValues(col)) {
@@ -10392,15 +10754,15 @@ void GraphStatsAndSurfaceFit::showClusteringDialog(ApplicationWindow *app)
         updateSelectionState();
     };
     populateCols();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { populateCols(); });
-    QObject::connect(colList, &QListWidget::itemSelectionChanged, &dlg, updateSelectionState);
+    QObject::connect(colList, &QListWidget::itemSelectionChanged, dlg, updateSelectionState);
 
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     lay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
     QStringList selected;
@@ -10409,11 +10771,14 @@ void GraphStatsAndSurfaceFit::showClusteringDialog(ApplicationWindow *app)
     if (selected.size() < 2)
         return;
 
+    const int ti = cbTable->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
     if (tabs->currentIndex() == 0) {
-        runKMeansClustering(app, tables[cbTable->currentIndex()], selected, sbK->value(),
+        runKMeansClustering(appGuard.data(), tables[ti].data(), selected, sbK->value(),
                             chkPlotKM->isChecked());
     } else {
-        plotHierarchicalDendrogram(app, tables[cbTable->currentIndex()], selected,
+        plotHierarchicalDendrogram(appGuard.data(), tables[ti].data(), selected,
                                    cbLinkage->currentData().toInt());
     }
 }
@@ -10497,9 +10862,13 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
         res.meanDiff = diffMean - testMean;
         res.dfStudent = double(diffs.size() - 1);
         const double se = diffSD / std::sqrt(double(diffs.size()));
-        res.tStudent = (se > 1e-30) ? (res.meanDiff / se)
-                                    : ((std::abs(res.meanDiff) < 1e-30) ? 0.0
-                                                                        : (res.meanDiff > 0 ? 1e6 : -1e6));
+        const double tCand = (se > 0.0) ? (res.meanDiff / se) : 0.0;
+        const double zeroTol =
+                1e-15 * std::max({ std::abs(res.mean1), std::abs(res.mean2), std::abs(testMean) });
+        res.tStudent = (se > 0.0 && std::isfinite(tCand))
+                ? tCand
+                : ((std::abs(res.meanDiff) <= zeroTol) ? 0.0
+                                                       : (res.meanDiff > 0.0 ? 1e6 : -1e6));
         res.pStudent = computeTTestTailP(res.tStudent, res.dfStudent, tail);
         res.tWelch = res.tStudent;
         res.dfWelch = res.dfStudent;
@@ -10520,9 +10889,12 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
         res.meanDiff = res.mean1 - testMean;
         res.dfStudent = double(v1.size() - 1);
         const double se = res.sd1 / std::sqrt(double(v1.size()));
-        res.tStudent = (se > 1e-30) ? (res.meanDiff / se)
-                                    : ((std::abs(res.meanDiff) < 1e-30) ? 0.0
-                                                                        : (res.meanDiff > 0 ? 1e6 : -1e6));
+        const double tCand = (se > 0.0) ? (res.meanDiff / se) : 0.0;
+        const double zeroTol = 1e-15 * std::max(std::abs(res.mean1), std::abs(testMean));
+        res.tStudent = (se > 0.0 && std::isfinite(tCand))
+                ? tCand
+                : ((std::abs(res.meanDiff) <= zeroTol) ? 0.0
+                                                       : (res.meanDiff > 0.0 ? 1e6 : -1e6));
         res.pStudent = computeTTestTailP(res.tStudent, res.dfStudent, tail);
         res.tWelch = res.tStudent;
         res.dfWelch = res.dfStudent;
@@ -10550,30 +10922,56 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
         res.meanDiff = res.mean1 - res.mean2;
 
         const double n1 = double(res.n1), n2 = double(res.n2);
-        const double var1 = res.sd1 * res.sd1;
-        const double var2 = res.sd2 * res.sd2;
         res.dfStudent = n1 + n2 - 2.0;
-        const double s2Pool = ((n1 - 1.0) * var1 + (n2 - 1.0) * var2) / res.dfStudent;
-        const double sePool = std::sqrt(std::max(0.0, s2Pool * (1.0 / n1 + 1.0 / n2)));
-        res.tStudent = (sePool > 1e-30) ? ((res.meanDiff - testMean) / sePool)
-                                        : ((std::abs(res.meanDiff - testMean) < 1e-30)
-                                                   ? 0.0
-                                                   : (res.meanDiff > testMean ? 1e6 : -1e6));
+        const double sdMax = std::max(res.sd1, res.sd2);
+        double sePool = 0.0;
+        double seWelch = 0.0;
+        res.dfWelch = res.dfStudent;
+        if (sdMax > 0.0 && std::isfinite(sdMax)) {
+            const double r1 = res.sd1 / sdMax;
+            const double r2 = res.sd2 / sdMax;
+            const double var1R = r1 * r1;
+            const double var2R = r2 * r2;
+            const double s2PoolR = ((n1 - 1.0) * var1R + (n2 - 1.0) * var2R) / res.dfStudent;
+            sePool = sdMax * std::sqrt(std::max(0.0, s2PoolR * (1.0 / n1 + 1.0 / n2)));
+
+            const double se1R = var1R / n1;
+            const double se2R = var2R / n2;
+            seWelch = sdMax * std::sqrt(std::max(0.0, se1R + se2R));
+            const double wDenR = (se1R * se1R) / (n1 - 1.0) + (se2R * se2R) / (n2 - 1.0);
+            const double wNumR = (se1R + se2R) * (se1R + se2R);
+            const double dfWelchCand = (wDenR > 0.0) ? (wNumR / wDenR) : 0.0;
+            if (wDenR > 0.0 && std::isfinite(dfWelchCand) && dfWelchCand > 0.0)
+                res.dfWelch = dfWelchCand;
+        }
+        const double diffAdj = res.meanDiff - testMean;
+        const double zeroTol =
+                1e-15 * std::max({ std::abs(res.mean1), std::abs(res.mean2), std::abs(testMean) });
+        const double tPoolCand = (sePool > 0.0) ? (diffAdj / sePool) : 0.0;
+        res.tStudent = (sePool > 0.0 && std::isfinite(tPoolCand))
+                ? tPoolCand
+                : ((std::abs(diffAdj) <= zeroTol) ? 0.0 : (diffAdj > 0.0 ? 1e6 : -1e6));
         res.pStudent = computeTTestTailP(res.tStudent, res.dfStudent, tail);
 
-        const double se1 = var1 / n1;
-        const double se2 = var2 / n2;
-        const double seWelch = std::sqrt(std::max(0.0, se1 + se2));
-        const double wDen = (se1 * se1) / (n1 - 1.0) + (se2 * se2) / (n2 - 1.0);
-        res.dfWelch = (wDen > 1e-30) ? ((se1 + se2) * (se1 + se2) / wDen) : res.dfStudent;
-        res.tWelch = (seWelch > 1e-30) ? ((res.meanDiff - testMean) / seWelch) : res.tStudent;
+        const double tWelchCand = (seWelch > 0.0) ? (diffAdj / seWelch) : 0.0;
+        res.tWelch = (seWelch > 0.0 && std::isfinite(tWelchCand)) ? tWelchCand : res.tStudent;
         res.pWelch = computeTTestTailP(res.tWelch, res.dfWelch, tail);
 
-        if (var2 > 1e-30 && var1 >= 0.0) {
-            res.fVariance = var1 / var2;
-            const double pLo = gsl_cdf_fdist_P(res.fVariance, n1 - 1.0, n2 - 1.0);
-            const double pHi = gsl_cdf_fdist_Q(res.fVariance, n1 - 1.0, n2 - 1.0);
-            res.pVariance = std::clamp(2.0 * std::min(pLo, pHi), 0.0, 1.0);
+        if (res.sd2 > 0.0 && res.sd1 >= 0.0 && std::isfinite(res.sd1) && std::isfinite(res.sd2)) {
+            const double sRatio = res.sd1 / res.sd2;
+            const double fCand = sRatio * sRatio;
+            if (std::isfinite(fCand)) {
+                res.fVariance = fCand;
+                const double pLo = gsl_cdf_fdist_P(res.fVariance, n1 - 1.0, n2 - 1.0);
+                const double pHi = gsl_cdf_fdist_Q(res.fVariance, n1 - 1.0, n2 - 1.0);
+                res.pVariance = std::clamp(2.0 * std::min(pLo, pHi), 0.0, 1.0);
+            } else {
+                res.fVariance = std::numeric_limits<double>::infinity();
+                res.pVariance = 0.0;
+            }
+        } else if (res.sd1 > 0.0 && res.sd2 == 0.0) {
+            res.fVariance = std::numeric_limits<double>::infinity();
+            res.pVariance = 0.0;
         }
         const double tCrit = gsl_cdf_tdist_Pinv(1.0 - res.alpha * 0.5, res.dfStudent);
         res.ciLow = res.meanDiff - tCrit * sePool;
@@ -10701,23 +11099,28 @@ void GraphStatsAndSurfaceFit::showTTestDialog(ApplicationWindow *app, TTestMode 
 {
     if (!app)
         return;
-    QList<Table *> tables = allProjectTables(app);
+    QList<QPointer<Table>> tables;
+    for (Table *t : allProjectTables(app))
+        tables.append(QPointer<Table>(t));
     if (tables.isEmpty()) {
         if (!isNonInteractiveApp(app))
-            QMessageBox::information(app, QObject::tr("Hypothesis Testing (t-Test)"),
-                                     QObject::tr("Create or open a table with numeric columns first."));
+            execSafeMessageBox(QMessageBox::Information, app,
+                               QObject::tr("Hypothesis Testing (t-Test)"),
+                               QObject::tr("Create or open a table with numeric columns first."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Hypothesis Testing (t-Test)"));
-    dlg.setObjectName(QStringLiteral("TTestDialog"));
-    dlg.setAccessibleName(QObject::tr("Hypothesis Testing (t-Test)"));
-    dlg.setMinimumWidth(440);
-    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> appGuard(app);
+    DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Hypothesis Testing (t-Test)"));
+    dlg->setObjectName(QStringLiteral("TTestDialog"));
+    dlg->setAccessibleName(QObject::tr("Hypothesis Testing (t-Test)"));
+    dlg->setMinimumWidth(440);
+    QVBoxLayout *lay = new QVBoxLayout(dlg);
     QFormLayout *fl = new QFormLayout();
 
-    QComboBox *modeCombo = new QComboBox(&dlg);
+    QComboBox *modeCombo = new QComboBox(dlg);
     modeCombo->setObjectName(QStringLiteral("TTestModeCombo"));
     modeCombo->addItem(QObject::tr("One-Sample t-Test"), int(TTestOneSample));
     modeCombo->addItem(QObject::tr("Two-Sample t-Test"), int(TTestTwoSample));
@@ -10725,41 +11128,41 @@ void GraphStatsAndSurfaceFit::showTTestDialog(ApplicationWindow *app, TTestMode 
     modeCombo->setCurrentIndex(std::clamp(int(initialMode), 0, 2));
     fl->addRow(QObject::tr("Test Type:"), modeCombo);
 
-    QComboBox *tableCombo = new QComboBox(&dlg);
+    QComboBox *tableCombo = new QComboBox(dlg);
     tableCombo->setObjectName(QStringLiteral("TTestTableCombo"));
-    Table *activeTbl = qobject_cast<Table *>(app->d_workspace.activeSubWindow());
+    Table *activeTbl = qobject_cast<Table *>(appGuard->d_workspace.activeSubWindow());
     int activeIdx = 0;
     for (int i = 0; i < tables.size(); ++i) {
         tableCombo->addItem(tables[i]->objectName());
-        if (tables[i] == activeTbl)
+        if (tables[i].data() == activeTbl)
             activeIdx = i;
     }
     tableCombo->setCurrentIndex(activeIdx);
     fl->addRow(QObject::tr("Table:"), tableCombo);
 
-    QComboBox *col1Combo = new QComboBox(&dlg);
+    QComboBox *col1Combo = new QComboBox(dlg);
     col1Combo->setObjectName(QStringLiteral("TTestCol1Combo"));
     fl->addRow(QObject::tr("Data Column 1:"), col1Combo);
 
-    QComboBox *col2Combo = new QComboBox(&dlg);
+    QComboBox *col2Combo = new QComboBox(dlg);
     col2Combo->setObjectName(QStringLiteral("TTestCol2Combo"));
     fl->addRow(QObject::tr("Data Column 2:"), col2Combo);
 
-    QDoubleSpinBox *mean0Spin = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *mean0Spin = new QDoubleSpinBox(dlg);
     mean0Spin->setObjectName(QStringLiteral("TTestMean0Spin"));
     mean0Spin->setRange(-1e12, 1e12);
     mean0Spin->setDecimals(6);
     mean0Spin->setValue(0.0);
     fl->addRow(QObject::tr("Hypothesized Mean (H0):"), mean0Spin);
 
-    QComboBox *tailCombo = new QComboBox(&dlg);
+    QComboBox *tailCombo = new QComboBox(dlg);
     tailCombo->setObjectName(QStringLiteral("TTestTailCombo"));
     tailCombo->addItem(QObject::tr("Two-tailed (!=)"), int(TailTwoSided));
     tailCombo->addItem(QObject::tr("Upper-tailed (>)"), int(TailUpper));
     tailCombo->addItem(QObject::tr("Lower-tailed (<)"), int(TailLower));
     fl->addRow(QObject::tr("Alternative Hypothesis:"), tailCombo);
 
-    QDoubleSpinBox *alphaSpin = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *alphaSpin = new QDoubleSpinBox(dlg);
     alphaSpin->setObjectName(QStringLiteral("TTestAlphaSpin"));
     alphaSpin->setRange(0.0001, 0.49);
     alphaSpin->setDecimals(4);
@@ -10767,14 +11170,14 @@ void GraphStatsAndSurfaceFit::showTTestDialog(ApplicationWindow *app, TTestMode 
     alphaSpin->setValue(0.05);
     fl->addRow(QObject::tr("Significance Level (alpha):"), alphaSpin);
 
-    QCheckBox *sheetCheck = new QCheckBox(QObject::tr("Output Result Sheet in Workbook"), &dlg);
+    QCheckBox *sheetCheck = new QCheckBox(QObject::tr("Output Result Sheet in Workbook"), dlg);
     sheetCheck->setObjectName(QStringLiteral("TTestOutputSheetCheck"));
     sheetCheck->setChecked(true);
     fl->addRow(QString(), sheetCheck);
     lay->addLayout(fl);
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
     QPushButton *okBtn = btns->button(QDialogButtonBox::Ok);
     lay->addWidget(btns);
 
@@ -10784,7 +11187,9 @@ void GraphStatsAndSurfaceFit::showTTestDialog(ApplicationWindow *app, TTestMode 
         const int tidx = tableCombo->currentIndex();
         if (tidx < 0 || tidx >= tables.size())
             return;
-        Table *t = tables[tidx];
+        Table *t = tables[tidx].data();
+        if (!t)
+            return;
         QList<int> yCols;
         QList<int> nonXCols;
         for (int c = 0; c < t->numCols(); ++c) {
@@ -10820,22 +11225,25 @@ void GraphStatsAndSurfaceFit::showTTestDialog(ApplicationWindow *app, TTestMode 
     populateColumns();
     syncModeUi();
 
-    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) {
                          populateColumns();
                          syncModeUi();
                      });
-    QObject::connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { syncModeUi(); });
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
 
-    if (dlg.exec() != QDialog::Accepted)
+    if (dlg->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
 
-    Table *chosenTbl = tables[tableCombo->currentIndex()];
+    const int ti = tableCombo->currentIndex();
+    if (ti < 0 || ti >= tables.size() || !tables[ti])
+        return;
+    Table *chosenTbl = tables[ti].data();
     const auto mode = static_cast<TTestMode>(modeCombo->currentData().toInt());
     const auto tail = static_cast<TTestTail>(tailCombo->currentData().toInt());
-    runTTest(app, chosenTbl, col1Combo->currentText(), col2Combo->currentText(), mode,
+    runTTest(appGuard.data(), chosenTbl, col1Combo->currentText(), col2Combo->currentText(), mode,
              mean0Spin->value(), tail, alphaSpin->value(), sheetCheck->isChecked());
 }

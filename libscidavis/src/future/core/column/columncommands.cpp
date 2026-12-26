@@ -261,14 +261,15 @@ void ColumnRemoveRowsCmd::redo()
     if (d_first < 0 || d_count <= 0)
         return;
     if (d_backup == 0) {
-        if (d_first >= d_col->rowCount())
+        const int rc = d_col->rowCount();
+        if (d_first >= rc)
             d_data_row_count = 0;
-        else if (d_first + d_count > d_col->rowCount())
-            d_data_row_count = d_col->rowCount() - d_first;
+        else if (static_cast<qint64>(d_first) + static_cast<qint64>(d_count) > rc)
+            d_data_row_count = rc - d_first;
         else
             d_data_row_count = d_count;
 
-        d_old_size = d_col->rowCount();
+        d_old_size = rc;
         d_backup_owner = new Column("temp", d_col->columnMode());
         d_backup = new Column::Private(d_backup_owner, d_col->columnMode());
         d_backup->copy(d_col, d_first, 0, d_data_row_count);

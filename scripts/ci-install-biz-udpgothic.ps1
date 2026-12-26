@@ -1,4 +1,4 @@
-# Installs BIZ UDPGothic (SIL Open Font License 1.1) on a GitHub Actions Windows runner.
+﻿# Installs BIZ UDPGothic (SIL Open Font License 1.1) on a GitHub Actions Windows runner.
 #
 # ToriGraph's Japanese UI draws kana / kanji in BIZ UDPGothic when the font is installed
 # (ModernUiTheme::japaneseUiFamily). Japanese Windows 10/11 ship it, but the windows-2022

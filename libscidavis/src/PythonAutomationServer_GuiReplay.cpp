@@ -645,6 +645,16 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
         if (inline_.isObject()) {
             rec = inline_.toObject();
         } else if (!path.isEmpty()) {
+            static constexpr qint64 kMaxReplayFileBytes = 32LL * 1024LL * 1024LL;
+            const QFileInfo fi(path);
+            if (!fi.exists() || !fi.isFile())
+                throwInvalidParams(QStringLiteral("Recording file does not exist: %1").arg(path));
+            if (fi.size() > kMaxReplayFileBytes) {
+                throwInvalidParams(
+                        QStringLiteral("Recording file '%1' (%2 bytes) exceeds the 32 MiB limit.")
+                                .arg(path)
+                                .arg(fi.size()));
+            }
             QString err;
             rec = GuiEventRecorder::loadFromFile(path, &err);
             if (rec.isEmpty())
@@ -1090,7 +1100,7 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
     }
 
     if (method == QLatin1String("gui.ui_lint")) {
-        const QString winParam = params.value(QStringLiteral("window")).toString();
+        const QString winParam = optionalJsonString(params, QStringLiteral("window"));
         const bool checkMnemonics = optionalJsonBool(params, QStringLiteral("check_mnemonics"), true);
         const bool checkContextMenus =
                 optionalJsonBool(params, QStringLiteral("check_context_menus"), true);

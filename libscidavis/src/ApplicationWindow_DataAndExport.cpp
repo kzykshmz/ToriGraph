@@ -70,6 +70,7 @@
 #include "XlsxImport.h"
 #include "PptxExport.h"
 #include "Workbook.h"
+#include "SafeModalDialog.h"
 #include "ImageExportDialog.h"
 #include "SmoothCurveDialog.h"
 #include "FilterDialog.h"
@@ -534,8 +535,10 @@ Matrix *ApplicationWindow::importImage()
     }
     filter += ");;" + aux2;
 
-    QString fn =
-            QFileDialog::getOpenFileName(this, tr("Import image from file"), imagesDirPath, filter);
+    QPointer<ApplicationWindow> self(this);
+    QString fn = SafeModal::getOpenFileName(this, tr("Import image from file"), imagesDirPath, filter);
+    if (!self)
+        return 0;
     if (!fn.isEmpty()) {
         QFileInfo fi(fn);
         imagesDirPath = fi.absolutePath();
@@ -557,10 +560,14 @@ void ApplicationWindow::loadImage()
     }
     filter += ");;" + aux2;
 
-    QString fn =
-            QFileDialog::getOpenFileName(this, tr("Load image from file"), imagesDirPath, filter);
+    QPointer<ApplicationWindow> self(this);
+    QString fn = SafeModal::getOpenFileName(this, tr("Load image from file"), imagesDirPath, filter);
+    if (!self)
+        return;
     if (!fn.isEmpty()) {
         loadImage(fn);
+        if (!self)
+            return;
         QFileInfo fi(fn);
         imagesDirPath = fi.absolutePath();
     }
@@ -693,10 +700,12 @@ Table *ApplicationWindow::newTable(const QString &caption, int r, int c)
         renamedTables << caption << w->name();
 
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Renamed Window"),
-                                 tr("The table '%1' already exists. It has been renamed '%2'.")
-                                         .arg(caption)
-                                         .arg(w->name()));
+            QPointer<Table> safeW(w);
+            SafeModal::warning(this, tr("Renamed Window"),
+                               tr("The table '%1' already exists. It has been renamed '%2'.")
+                                       .arg(caption)
+                                       .arg(w->name()));
+            return safeW.data();
         }
     }
     return w;
@@ -1117,37 +1126,52 @@ void ApplicationWindow::importASCII()
 {
     if (isNonInteractiveContext(this))
         return;
-    QScopedPointer<ImportASCIIDialog> import_dialog(new ImportASCIIDialog(
-            d_workspace.currentSubWindow() && d_workspace.currentSubWindow()->inherits("Table"),
-            this, d_extended_import_ASCII_dialog));
-    import_dialog->setDirectory(asciiDirPath);
-    import_dialog->selectNameFilter(d_ASCII_file_filter);
-    if (import_dialog->exec() != QDialog::Accepted)
+    QPointer<ApplicationWindow> self(this);
+    SafeWidgetGuard<ImportASCIIDialog> import_dialog{ QPointer<ImportASCIIDialog>(
+            new ImportASCIIDialog(d_workspace.currentSubWindow()
+                                          && d_workspace.currentSubWindow()->inherits("Table"),
+                                  this, d_extended_import_ASCII_dialog)) };
+    if (!import_dialog.ptr)
+        return;
+    import_dialog.ptr->setDirectory(asciiDirPath);
+    import_dialog.ptr->selectNameFilter(d_ASCII_file_filter);
+    if (import_dialog.ptr->exec() != QDialog::Accepted || !self || !import_dialog.ptr)
         return;
 
-    asciiDirPath = import_dialog->directory().path();
-    d_ASCII_file_filter = import_dialog->selectedNameFilter();
-    if (import_dialog->rememberOptions()) {
-        columnSeparator = import_dialog->columnSeparator();
-        ignoredLines = import_dialog->ignoredLines();
-        renameColumns = import_dialog->renameColumns();
-        strip_spaces = import_dialog->stripSpaces();
-        simplify_spaces = import_dialog->simplifySpaces();
-        d_ASCII_import_locale = import_dialog->decimalSeparators();
-        d_convert_to_numeric = import_dialog->convertToNumeric();
+    const QString selectedDir = import_dialog.ptr->directory().path();
+    const QString selectedFilter = import_dialog.ptr->selectedNameFilter();
+    const bool remember = import_dialog.ptr->rememberOptions();
+    const QString selSep = import_dialog.ptr->columnSeparator();
+    const int selIgnored = import_dialog.ptr->ignoredLines();
+    const bool selRename = import_dialog.ptr->renameColumns();
+    const bool selStrip = import_dialog.ptr->stripSpaces();
+    const bool selSimplify = import_dialog.ptr->simplifySpaces();
+    const QLocale selLocale = import_dialog.ptr->decimalSeparators();
+    const bool selConvert = import_dialog.ptr->convertToNumeric();
+    const QStringList selFiles = import_dialog.ptr->selectedFiles();
+    const int selMode = import_dialog.ptr->importMode();
+    const bool singleWorkbook = queryImportIntoSingleWorkbook(import_dialog.ptr.data(), 0);
+
+    asciiDirPath = selectedDir;
+    d_ASCII_file_filter = selectedFilter;
+    if (remember) {
+        columnSeparator = selSep;
+        ignoredLines = selIgnored;
+        renameColumns = selRename;
+        strip_spaces = selStrip;
+        simplify_spaces = selSimplify;
+        d_ASCII_import_locale = selLocale;
+        d_convert_to_numeric = selConvert;
         saveSettings();
     }
 
     QLocale save_locale = QLocale();
-    QLocale::setDefault(import_dialog->decimalSeparators());
-    const bool singleWorkbook = queryImportIntoSingleWorkbook(import_dialog.data(), 0);
+    QLocale::setDefault(selLocale);
     setProperty("_tg_import_single_workbook", singleWorkbook);
-    importASCII(import_dialog->selectedFiles(), import_dialog->importMode(),
-                import_dialog->columnSeparator(), import_dialog->ignoredLines(),
-                import_dialog->renameColumns(), import_dialog->stripSpaces(),
-                import_dialog->simplifySpaces(), import_dialog->convertToNumeric(),
-                import_dialog->decimalSeparators());
-    setProperty("_tg_import_single_workbook", QVariant());
+    importASCII(selFiles, selMode, selSep, selIgnored, selRename, selStrip, selSimplify,
+                selConvert, selLocale);
+    if (self)
+        self->setProperty("_tg_import_single_workbook", QVariant());
     QLocale::setDefault(save_locale);
 }
 
@@ -1252,7 +1276,7 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                         : storedErr;
                 setProperty("torigraph_last_import_error", msg);
                 if (!isNonInteractiveContext(this))
-                    QMessageBox::warning(this, tr("ASCII Import Failed"), msg);
+                    SafeModal::warning(this, tr("ASCII Import Failed"), msg);
                 if (!self)
                     return;
                 continue;
@@ -1318,6 +1342,8 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                                                : d_workspace.currentSubWindow());
     if (!table)
         return;
+    QPointer<ApplicationWindow> self(this);
+    QPointer<Table> safeTable(table);
 
     // Files already copied into the worksheet. If a later file is refused (type mismatch),
     // the import stops there, but what was imported so far must still mark the project as
@@ -1331,7 +1357,7 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                                                             : tr("Import ASCII");
     struct DeferredTableMacroGuard
     {
-        future::Table *tbl = nullptr;
+        QPointer<future::Table> tbl;
         bool active = false;
         void ensureBegin(future::Table *t, const QString &text)
         {
@@ -1351,16 +1377,16 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
         ~DeferredTableMacroGuard() { finish(); }
     } importMacro;
 
-    auto stopAfterPartialImport = [this, table, &importedFiles, &importMacro]() {
-        if (importedFiles.isEmpty()) {
+    auto stopAfterPartialImport = [self, safeTable, &importedFiles, &importMacro]() {
+        if (importedFiles.isEmpty() || !self || !safeTable) {
             importMacro.finish();
             return;
         }
-        table->setWindowLabel(importedFiles.join("; "));
+        safeTable->setWindowLabel(importedFiles.join("; "));
         importMacro.finish();
-        table->notifyChanges();
-        modifiedProject(table);
-        modifiedProject();
+        safeTable->notifyChanges();
+        self->modifiedProject(safeTable.data());
+        self->modifiedProject();
     };
 
     foreach (QString file, files) {
@@ -1398,8 +1424,13 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                     ? QStringLiteral("%1: %2").arg(QFileInfo(file).fileName(), refusal)
                     : tr("Could not parse any columns from \"%1\".").arg(QFileInfo(file).fileName());
             setProperty("torigraph_last_import_error", msg);
-            if (!isNonInteractiveContext(this))
-                QMessageBox::warning(this, tr("ASCII Import Failed"), msg);
+            if (!isNonInteractiveContext(this)) {
+                SafeModal::warning(this, tr("ASCII Import Failed"), msg);
+                if (!self || !safeTable) {
+                    importMacro.finish();
+                    return;
+                }
+            }
             continue;
         }
 
@@ -1476,8 +1507,13 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                                                  ? tr("numeric")
                                                  : tr("text/date"));
                     setProperty("torigraph_last_import_error", msg);
-                    if (!isNonInteractiveContext(this))
-                        QMessageBox::critical(this, tr("ASCII Import Failed"), msg);
+                    if (!isNonInteractiveContext(this)) {
+                        SafeModal::critical(this, tr("ASCII Import Failed"), msg);
+                        if (!self || !safeTable) {
+                            importMacro.finish();
+                            return;
+                        }
+                    }
                     stopAfterPartialImport();
                     return;
                 }
@@ -1659,8 +1695,13 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                                         .arg(QFileInfo(file).fileName(),
                                              failedColumns.join(QStringLiteral(", ")));
             setProperty("torigraph_last_import_error", msg);
-            if (!isNonInteractiveContext(this))
-                QMessageBox::warning(this, tr("ASCII Import"), msg);
+            if (!isNonInteractiveContext(this)) {
+                SafeModal::warning(this, tr("ASCII Import"), msg);
+                if (!self || !safeTable) {
+                    importMacro.finish();
+                    return;
+                }
+            }
         }
         importedFiles << file;
     }
@@ -1683,7 +1724,7 @@ void ApplicationWindow::reimportActiveTable()
     Table *tbl = qobject_cast<Table *>(d_workspace.activeSubWindow());
     if (!tbl || !tbl->hasImportSource()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::information(
+            SafeModal::information(
                     this, tr("Re-import Data"),
                     tr("The active worksheet does not have a recorded import source file."));
         }
@@ -1701,7 +1742,7 @@ void ApplicationWindow::reimportActiveTable()
         modifiedProject(tbl);
         modifiedProject();
     } else if (!isNonInteractiveContext(this)) {
-        QMessageBox::warning(
+        SafeModal::warning(
                 this, tr("Re-import Failed"),
                 tr("Could not re-import data for worksheet \"%1\". Verify that the original file "
                    "still exists and matches the column structure.")
@@ -1994,7 +2035,7 @@ void ApplicationWindow::exportGraph()
     Graph3D *plot3D = qobject_cast<Graph3D *>(w);
     if (plot2D) {
         if (plot2D->isEmpty()) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Export Error"),
                     tr("<h4>There are no plot layers available in this window!</h4>"));
             return;
@@ -2003,30 +2044,43 @@ void ApplicationWindow::exportGraph()
         return;
     }
 
+    QPointer<ApplicationWindow> self(this);
     QPointer<MultiLayer> safePlot2D(plot2D);
     QPointer<Graph3D> safePlot3D(plot3D);
-    QScopedPointer<ImageExportDialog> ied(
-            new ImageExportDialog(this, safePlot2D != nullptr, d_extended_export_dialog));
-    ied->setDirectory(workingDir);
-    ied->selectFile(sanitizeExportStem(safePlot2D ? QString(safePlot2D->name())
-                                                  : QString(safePlot3D->name())));
-    ied->selectFilter(d_image_export_filter);
-    if (ied->exec() != QDialog::Accepted)
+    SafeWidgetGuard<ImageExportDialog> ied{ QPointer<ImageExportDialog>(
+            new ImageExportDialog(this, safePlot2D != nullptr, d_extended_export_dialog)) };
+    if (!ied.ptr)
+        return;
+    ied.ptr->setDirectory(workingDir);
+    ied.ptr->selectFile(sanitizeExportStem(safePlot2D ? QString(safePlot2D->name())
+                                                      : QString(safePlot3D->name())));
+    ied.ptr->selectFilter(d_image_export_filter);
+    if (ied.ptr->exec() != QDialog::Accepted || !self || !ied.ptr)
         return;
     if (!safePlot2D && !safePlot3D)
         return;
-    workingDir = ied->directory().path();
-    d_image_export_filter = ied->selectedNameFilter();
-    if (ied->selectedFiles().isEmpty())
+    const QString selectedDir = ied.ptr->directory().path();
+    const QString selected_filter = ied.ptr->selectedNameFilter();
+    const QStringList selectedFiles = ied.ptr->selectedFiles();
+    const int expRes = ied.ptr->resolution();
+    const bool expColor = ied.ptr->color();
+    const bool expKeepAspect = ied.ptr->keepAspect();
+    const QPageSize expPageSize = ied.ptr->pageSize();
+    const QPageLayout::Orientation expPageOrientation = ied.ptr->pageOrientation();
+    const int expQuality = ied.ptr->quality();
+    const bool expTransparency = ied.ptr->transparency();
+
+    workingDir = selectedDir;
+    d_image_export_filter = selected_filter;
+    if (selectedFiles.isEmpty())
         return;
 
-    const QString selected_filter = ied->selectedNameFilter();
     bool suffixAppended = false;
     QString file_name =
-            ensureExportSuffix(ied->selectedFiles()[0], selected_filter, &suffixAppended);
+            ensureExportSuffix(selectedFiles[0], selected_filter, &suffixAppended);
     QString ext = QFileInfo(file_name).suffix().toLower();
     if (!isRecognizedExportSuffix(ext)) {
-        QMessageBox::critical(
+        SafeModal::critical(
                 this, tr("Export Error"),
                 tr("Unsupported image or vector format: <b>%1</b>").arg(file_name));
         return;
@@ -2034,9 +2088,11 @@ void ApplicationWindow::exportGraph()
 
 #if QT_VERSION >= 0x050000
     if (safePlot2D && (ext == QLatin1String("eps") || ext == QLatin1String("ps"))) {
-        QMessageBox::warning(
+        SafeModal::warning(
                 this, tr("Warning"),
                 tr("Output in postscript format is not available for Qt5, using PDF"));
+        if (!self || (!safePlot2D && !safePlot3D))
+            return;
         const QFileInfo fi(file_name);
         file_name = fi.dir().filePath(fi.completeBaseName() + QStringLiteral(".pdf"));
         ext = QStringLiteral("pdf");
@@ -2045,22 +2101,22 @@ void ApplicationWindow::exportGraph()
 #endif
 
     if (suffixAppended && QFile::exists(file_name)) {
-        const auto ans = QMessageBox::question(
+        const auto ans = SafeModal::question(
                 this, tr("Overwrite file?"),
                 tr("A file called: <p><b>%1</b><p>already exists. Do you want to overwrite it?")
                         .arg(file_name),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (ans != QMessageBox::Yes)
+        if (ans != QMessageBox::Yes || !self)
             return;
     }
-    if (!safePlot2D && !safePlot3D)
+    if (!self || (!safePlot2D && !safePlot3D))
         return;
 
     if (!probeWritableNoTruncate(file_name)) {
-        QMessageBox::critical(this, tr("Export Error"),
-                              tr("Could not write to file: <br><h4> %1 </h4><p>Please verify that "
-                                 "you have the right to write to this location!")
-                                      .arg(file_name));
+        SafeModal::critical(this, tr("Export Error"),
+                            tr("Could not write to file: <br><h4> %1 </h4><p>Please verify that "
+                               "you have the right to write to this location!")
+                                    .arg(file_name));
         return;
     }
 
@@ -2076,9 +2132,9 @@ void ApplicationWindow::exportGraph()
             if (safePlot3D)
                 return safePlot3D->exportVectorChecked(writePath, ext, &errMsg);
             if (safePlot2D)
-                return safePlot2D->exportVectorChecked(writePath, ied->resolution(), ied->color(),
-                                                       ied->keepAspect(), ied->pageSize(),
-                                                       ied->pageOrientation(), &errMsg);
+                return safePlot2D->exportVectorChecked(writePath, expRes, expColor,
+                                                       expKeepAspect, expPageSize,
+                                                       expPageOrientation, &errMsg);
         } else if (ext == QLatin1String("svg")) {
             if (safePlot2D)
                 return safePlot2D->exportSVGChecked(writePath, &errMsg);
@@ -2086,25 +2142,26 @@ void ApplicationWindow::exportGraph()
                 return safePlot3D->exportVectorChecked(writePath, QStringLiteral("svg"), &errMsg);
         } else if (isRecognizedImageWriterFormat(ext)) {
             if (safePlot2D)
-                return safePlot2D->exportImageChecked(writePath, ied->quality(),
-                                                      ied->transparency(), ied->resolution(),
-                                                      &errMsg);
+                return safePlot2D->exportImageChecked(writePath, expQuality, expTransparency,
+                                                      expRes, &errMsg);
             if (safePlot3D)
-                return exportGraph3DImageWithDpi(safePlot3D, writePath, ied->quality(),
-                                                 ied->transparency(), ied->resolution(), &errMsg);
+                return exportGraph3DImageWithDpi(safePlot3D, writePath, expQuality,
+                                                 expTransparency, expRes, &errMsg);
         }
         return false;
     });
 
+    if (!self)
+        return;
     if (!writeOk) {
-        QMessageBox::critical(this, tr("Export Error"),
-                              errMsg.isEmpty()
-                                      ? tr("Could not write to file: <br><h4> %1 </h4><p>Please "
-                                           "verify that you have the right to write to this "
-                                           "location!")
-                                                .arg(file_name)
-                                      : tr("Could not write to file: <br><h4> %1 </h4><p>%2")
-                                                .arg(file_name, errMsg.toHtmlEscaped()));
+        SafeModal::critical(this, tr("Export Error"),
+                            errMsg.isEmpty()
+                                    ? tr("Could not write to file: <br><h4> %1 </h4><p>Please "
+                                         "verify that you have the right to write to this "
+                                         "location!")
+                                              .arg(file_name)
+                                    : tr("Could not write to file: <br><h4> %1 </h4><p>%2")
+                                              .arg(file_name, errMsg.toHtmlEscaped()));
     } else if (statusBar()) {
         statusBar()->showMessage(
                 tr("Exported %1").arg(QDir::toNativeSeparators(file_name)), 4000);
@@ -2126,28 +2183,41 @@ void ApplicationWindow::exportLayer()
     if (!g)
         return;
 
-    QScopedPointer<ImageExportDialog> ied(
-            new ImageExportDialog(this, g != nullptr, d_extended_export_dialog));
-    ied->setDirectory(workingDir);
-    ied->selectFile(sanitizeExportStem(
+    QPointer<ApplicationWindow> self(this);
+    SafeWidgetGuard<ImageExportDialog> ied{ QPointer<ImageExportDialog>(
+            new ImageExportDialog(this, g != nullptr, d_extended_export_dialog)) };
+    if (!ied.ptr)
+        return;
+    ied.ptr->setDirectory(workingDir);
+    ied.ptr->selectFile(sanitizeExportStem(
             QString("%1_L%2").arg(ml->name()).arg(ml->layersList().indexOf(g) + 1)));
-    ied->selectFilter(d_image_export_filter);
-    if (ied->exec() != QDialog::Accepted)
+    ied.ptr->selectFilter(d_image_export_filter);
+    if (ied.ptr->exec() != QDialog::Accepted || !self || !ied.ptr)
         return;
     if (!g)
         return;
-    workingDir = ied->directory().path();
-    d_image_export_filter = ied->selectedNameFilter();
-    if (ied->selectedFiles().isEmpty())
+    const QString selectedDir = ied.ptr->directory().path();
+    const QString selected_filter = ied.ptr->selectedNameFilter();
+    const QStringList selectedFiles = ied.ptr->selectedFiles();
+    const int expRes = ied.ptr->resolution();
+    const bool expColor = ied.ptr->color();
+    const bool expKeepAspect = ied.ptr->keepAspect();
+    const QPageSize expPageSize = ied.ptr->pageSize();
+    const QPageLayout::Orientation expPageOrientation = ied.ptr->pageOrientation();
+    const int expQuality = ied.ptr->quality();
+    const bool expTransparency = ied.ptr->transparency();
+
+    workingDir = selectedDir;
+    d_image_export_filter = selected_filter;
+    if (selectedFiles.isEmpty())
         return;
 
-    const QString selected_filter = ied->selectedNameFilter();
     bool suffixAppended = false;
     QString file_name =
-            ensureExportSuffix(ied->selectedFiles()[0], selected_filter, &suffixAppended);
+            ensureExportSuffix(selectedFiles[0], selected_filter, &suffixAppended);
     QString ext = QFileInfo(file_name).suffix().toLower();
     if (!isRecognizedExportSuffix(ext)) {
-        QMessageBox::critical(
+        SafeModal::critical(
                 this, tr("Export Error"),
                 tr("Unsupported image or vector format: <b>%1</b>").arg(file_name));
         return;
@@ -2155,9 +2225,11 @@ void ApplicationWindow::exportLayer()
 
 #if QT_VERSION >= 0x050000
     if (ext == QLatin1String("eps") || ext == QLatin1String("ps")) {
-        QMessageBox::warning(
+        SafeModal::warning(
                 this, tr("Warning"),
                 tr("Output in postscript format is not available for Qt5, using PDF"));
+        if (!self || !g)
+            return;
         const QFileInfo fi(file_name);
         file_name = fi.dir().filePath(fi.completeBaseName() + QStringLiteral(".pdf"));
         ext = QStringLiteral("pdf");
@@ -2166,22 +2238,22 @@ void ApplicationWindow::exportLayer()
 #endif
 
     if (suffixAppended && QFile::exists(file_name)) {
-        const auto ans = QMessageBox::question(
+        const auto ans = SafeModal::question(
                 this, tr("Overwrite file?"),
                 tr("A file called: <p><b>%1</b><p>already exists. Do you want to overwrite it?")
                         .arg(file_name),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (ans != QMessageBox::Yes)
+        if (ans != QMessageBox::Yes || !self)
             return;
     }
-    if (!g)
+    if (!self || !g)
         return;
 
     if (!probeWritableNoTruncate(file_name)) {
-        QMessageBox::critical(this, tr("Export Error"),
-                              tr("Could not write to file: <br><h4> %1 </h4><p>Please verify that "
-                                 "you have the right to write to this location!")
-                                      .arg(file_name));
+        SafeModal::critical(this, tr("Export Error"),
+                            tr("Could not write to file: <br><h4> %1 </h4><p>Please verify that "
+                               "you have the right to write to this location!")
+                                    .arg(file_name));
         return;
     }
 
@@ -2193,28 +2265,28 @@ void ApplicationWindow::exportLayer()
             return g->exportToFileChecked(writePath, &errMsg);
         if (ext == QLatin1String("eps") || ext == QLatin1String("pdf")
             || ext == QLatin1String("ps")) {
-            return g->exportVectorChecked(writePath, ied->resolution(), ied->color(),
-                                          ied->keepAspect(), ied->pageSize(),
-                                          ied->pageOrientation(), &errMsg);
+            return g->exportVectorChecked(writePath, expRes, expColor, expKeepAspect, expPageSize,
+                                          expPageOrientation, &errMsg);
         }
         if (ext == QLatin1String("svg"))
             return g->exportSVGChecked(writePath, &errMsg);
         if (isRecognizedImageWriterFormat(ext)) {
-            return g->exportImageChecked(writePath, ied->quality(), ied->transparency(),
-                                         ied->resolution(), &errMsg);
+            return g->exportImageChecked(writePath, expQuality, expTransparency, expRes, &errMsg);
         }
         return false;
     });
 
+    if (!self)
+        return;
     if (!writeOk) {
-        QMessageBox::critical(this, tr("Export Error"),
-                              errMsg.isEmpty()
-                                      ? tr("Could not write to file: <br><h4> %1 </h4><p>Please "
-                                           "verify that you have the right to write to this "
-                                           "location!")
-                                                .arg(file_name)
-                                      : tr("Could not write to file: <br><h4> %1 </h4><p>%2")
-                                                .arg(file_name, errMsg.toHtmlEscaped()));
+        SafeModal::critical(this, tr("Export Error"),
+                            errMsg.isEmpty()
+                                    ? tr("Could not write to file: <br><h4> %1 </h4><p>Please "
+                                         "verify that you have the right to write to this "
+                                         "location!")
+                                              .arg(file_name)
+                                    : tr("Could not write to file: <br><h4> %1 </h4><p>%2")
+                                              .arg(file_name, errMsg.toHtmlEscaped()));
     } else if (statusBar()) {
         statusBar()->showMessage(
                 tr("Exported %1").arg(QDir::toNativeSeparators(file_name)), 4000);
@@ -2238,38 +2310,52 @@ void ApplicationWindow::exportAllGraphs()
         }
     }
     if (exportTargets.isEmpty()) {
-        QMessageBox::information(this, tr("Export All Graphs"),
-                                 tr("There are no graphs available to export in this project."));
+        SafeModal::information(this, tr("Export All Graphs"),
+                               tr("There are no graphs available to export in this project."));
         return;
     }
 
-    QScopedPointer<ImageExportDialog> ied(
-            new ImageExportDialog(this, true, d_extended_export_dialog));
-    ied->setWindowTitle(tr("Choose a directory to export the graphs to"));
-    QStringList tmp = ied->nameFilters();
-    ied->setFileMode(QFileDialog::Directory);
-    ied->setNameFilters(tmp);
-    ied->setLabelText(QFileDialog::FileType, tr("Output format:"));
-    ied->setLabelText(QFileDialog::FileName, tr("Directory:"));
-
-    ied->setDirectory(workingDir);
-    ied->selectFilter(d_image_export_filter);
-
-    if (ied->exec() != QDialog::Accepted)
+    QPointer<ApplicationWindow> self(this);
+    SafeWidgetGuard<ImageExportDialog> ied{ QPointer<ImageExportDialog>(
+            new ImageExportDialog(this, true, d_extended_export_dialog)) };
+    if (!ied.ptr)
         return;
-    workingDir = ied->directory().path();
-    d_image_export_filter = ied->selectedNameFilter();
-    if (ied->selectedFiles().isEmpty())
+    ied.ptr->setWindowTitle(tr("Choose a directory to export the graphs to"));
+    QStringList tmp = ied.ptr->nameFilters();
+    ied.ptr->setFileMode(QFileDialog::Directory);
+    ied.ptr->setNameFilters(tmp);
+    ied.ptr->setLabelText(QFileDialog::FileType, tr("Output format:"));
+    ied.ptr->setLabelText(QFileDialog::FileName, tr("Directory:"));
+
+    ied.ptr->setDirectory(workingDir);
+    ied.ptr->selectFilter(d_image_export_filter);
+
+    if (ied.ptr->exec() != QDialog::Accepted || !self || !ied.ptr)
+        return;
+    const QString selectedDir = ied.ptr->directory().path();
+    const QString selectedFilter = ied.ptr->selectedNameFilter();
+    const QStringList selectedFiles = ied.ptr->selectedFiles();
+    const int expRes = ied.ptr->resolution();
+    const bool expColor = ied.ptr->color();
+    const bool expKeepAspect = ied.ptr->keepAspect();
+    const QPageSize expPageSize = ied.ptr->pageSize();
+    const QPageLayout::Orientation expPageOrientation = ied.ptr->pageOrientation();
+    const int expQuality = ied.ptr->quality();
+    const bool expTransparency = ied.ptr->transparency();
+
+    workingDir = selectedDir;
+    d_image_export_filter = selectedFilter;
+    if (selectedFiles.isEmpty())
         return;
 
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
-    const QString output_dir = ied->selectedFiles()[0];
-    const QString file_suffix = exportSuffixFromFilter(ied->selectedNameFilter());
+    const QString output_dir = selectedFiles[0];
+    const QString file_suffix = exportSuffixFromFilter(selectedFilter);
     const QString ext = QString(file_suffix).remove('.').trimmed().toLower();
     if (!isRecognizedExportSuffix(ext)) {
         QApplication::restoreOverrideCursor();
-        QMessageBox::critical(
+        SafeModal::critical(
                 this, tr("Export Error"),
                 tr("Unsupported image or vector format: <b>%1</b>").arg(file_suffix));
         return;
@@ -2280,6 +2366,10 @@ void ApplicationWindow::exportAllGraphs()
     QStringList failedMessages;
 
     for (const QPointer<MyWidget> &wGuard : exportTargets) {
+        if (!self) {
+            QApplication::restoreOverrideCursor();
+            return;
+        }
         if (!wGuard)
             continue;
         QPointer<MultiLayer> plot2D(qobject_cast<MultiLayer *>(wGuard.data()));
@@ -2297,11 +2387,33 @@ void ApplicationWindow::exportAllGraphs()
                 QDir(output_dir).filePath(sanitizeExportStem(wGuard->objectName()) + effSuffix);
         if (QFile::exists(file_name) && confirm_overwrite) {
             QApplication::restoreOverrideCursor();
-            const int choice = QMessageBox::question(
-                    this, tr("Overwrite file?"),
-                    tr("A file called: <p><b>%1</b><p>already exists. Do you want to overwrite it?")
-                            .arg(file_name),
-                    tr("&Yes"), tr("&All"), tr("&Cancel"), 0, 1);
+            int choice = 2;
+            {
+                SafeWidgetGuard<QMessageBox> box{ QPointer<QMessageBox>(new QMessageBox(
+                        QMessageBox::Question, tr("Overwrite file?"),
+                        tr("A file called: <p><b>%1</b><p>already exists. Do you want to "
+                           "overwrite it?")
+                                .arg(file_name),
+                        QMessageBox::NoButton, this)) };
+                if (box.ptr) {
+                    QPushButton *yesBtn = box.ptr->addButton(tr("&Yes"), QMessageBox::AcceptRole);
+                    QPushButton *allBtn = box.ptr->addButton(tr("&All"), QMessageBox::YesRole);
+                    QPushButton *cancelBtn =
+                            box.ptr->addButton(tr("&Cancel"), QMessageBox::RejectRole);
+                    box.ptr->setDefaultButton(yesBtn);
+                    box.ptr->setEscapeButton(cancelBtn);
+                    box.ptr->exec();
+                    if (box.ptr) {
+                        QAbstractButton *clicked = box.ptr->clickedButton();
+                        if (clicked == yesBtn)
+                            choice = 0;
+                        else if (clicked == allBtn)
+                            choice = 1;
+                    }
+                }
+            }
+            if (!self)
+                return;
             if (choice == 1)
                 confirm_overwrite = false;
             else if (choice == 2)
@@ -2330,8 +2442,8 @@ void ApplicationWindow::exportAllGraphs()
                             return plot3D->exportVectorChecked(writePath, eff_ext, &errMsg);
                         if (plot2D)
                             return plot2D->exportVectorChecked(
-                                    writePath, ied->resolution(), ied->color(), ied->keepAspect(),
-                                    ied->pageSize(), ied->pageOrientation(), &errMsg);
+                                    writePath, expRes, expColor, expKeepAspect, expPageSize,
+                                    expPageOrientation, &errMsg);
                     } else if (eff_ext == QLatin1String("svg")) {
                         if (plot2D)
                             return plot2D->exportSVGChecked(writePath, &errMsg);
@@ -2340,13 +2452,11 @@ void ApplicationWindow::exportAllGraphs()
                                                                &errMsg);
                     } else if (isRecognizedImageWriterFormat(eff_ext)) {
                         if (plot2D)
-                            return plot2D->exportImageChecked(writePath, ied->quality(),
-                                                              ied->transparency(),
-                                                              ied->resolution(), &errMsg);
+                            return plot2D->exportImageChecked(writePath, expQuality,
+                                                              expTransparency, expRes, &errMsg);
                         if (plot3D)
-                            return exportGraph3DImageWithDpi(plot3D, writePath, ied->quality(),
-                                                             ied->transparency(), ied->resolution(),
-                                                             &errMsg);
+                            return exportGraph3DImageWithDpi(plot3D, writePath, expQuality,
+                                                             expTransparency, expRes, &errMsg);
                     }
                     return false;
                 });
@@ -2359,8 +2469,10 @@ void ApplicationWindow::exportAllGraphs()
     }
 
     QApplication::restoreOverrideCursor();
+    if (!self)
+        return;
     if (!failedMessages.isEmpty()) {
-        QMessageBox::warning(
+        SafeModal::warning(
                 this, tr("Export Warnings"),
                 tr("Exported %1 graph(s), %2 failed:\n%3")
                         .arg(exportedCount)
@@ -2462,17 +2574,24 @@ void ApplicationWindow::exportAllTables(const QString &sep, bool colNames, bool 
     const bool useExplicitOpts = !edGuard.isNull();
     const bool explicitBom = edGuard ? edGuard->exportUtf8Bom() : true;
     const bool explicitLongNameUnits = edGuard ? edGuard->exportLongNameUnits() : true;
-    QString dir = QFileDialog::getExistingDirectory(
+    QPointer<ApplicationWindow> self(this);
+    QString dir = SafeModal::getExistingDirectory(
             this, tr("Choose a directory to export the tables to"), workingDir,
             QFileDialog::ShowDirsOnly);
+    if (!self)
+        return;
     if (!dir.isEmpty()) {
         workingDir = dir;
         QString failedName, error;
-        if (exportTablesToDirectory(dir, sep, colNames, expSelection, &failedName, &error,
-                                    useExplicitOpts, explicitBom, explicitLongNameUnits)) {
+        const bool ok = exportTablesToDirectory(dir, sep, colNames, expSelection, &failedName,
+                                                &error, useExplicitOpts, explicitBom,
+                                                explicitLongNameUnits);
+        if (!self)
+            return;
+        if (ok) {
             if (edGuard)
                 invokeExportSaveSettings(edGuard.data(), 0);
-        } else if (!failedName.isEmpty() && !isNonInteractiveContext(this))
+        } else if (!failedName.isEmpty() && !isNonInteractiveContext(this) && statusBar())
             statusBar()->showMessage(tr("Export stopped at table %1: %2").arg(failedName, error),
                                      15000);
     }
@@ -2504,6 +2623,7 @@ bool ApplicationWindow::exportTablesToDirectory(const QString &dir, const QStrin
             ? QStringLiteral(".csv")
             : QStringLiteral(".txt");
 
+    QPointer<ApplicationWindow> self(this);
     bool confirmOverwrite = true;
     QList<QPointer<Table>> tables;
     for (MyWidget *w : windowsList()) {
@@ -2511,6 +2631,10 @@ bool ApplicationWindow::exportTablesToDirectory(const QString &dir, const QStrin
             tables.append(t);
     }
     for (const QPointer<Table> &t : tables) {
+        if (!self) {
+            QApplication::restoreOverrideCursor();
+            return false;
+        }
         if (!t)
             continue;
         // "Selection only" is remembered in the settings, so with "All tables" it is usually
@@ -2528,11 +2652,34 @@ bool ApplicationWindow::exportTablesToDirectory(const QString &dir, const QStrin
         bool success = true;
         if (QFile::exists(fileName) && confirmOverwrite && !isNonInteractiveContext(this)) {
             QApplication::restoreOverrideCursor();
-            switch (QMessageBox::question(this, tr("Overwrite file?"),
-                                          tr("A file called: <p><b>%1</b><p>already exists. "
-                                             "Do you want to overwrite it?")
-                                                  .arg(fileName),
-                                          tr("&Yes"), tr("&All"), tr("&Cancel"), 0, 1)) {
+            int choice = 2;
+            {
+                SafeWidgetGuard<QMessageBox> box{ QPointer<QMessageBox>(new QMessageBox(
+                        QMessageBox::Question, tr("Overwrite file?"),
+                        tr("A file called: <p><b>%1</b><p>already exists. "
+                           "Do you want to overwrite it?")
+                                .arg(fileName),
+                        QMessageBox::NoButton, this)) };
+                if (box.ptr) {
+                    QPushButton *yesBtn = box.ptr->addButton(tr("&Yes"), QMessageBox::AcceptRole);
+                    QPushButton *allBtn = box.ptr->addButton(tr("&All"), QMessageBox::YesRole);
+                    QPushButton *cancelBtn =
+                            box.ptr->addButton(tr("&Cancel"), QMessageBox::RejectRole);
+                    box.ptr->setDefaultButton(yesBtn);
+                    box.ptr->setEscapeButton(cancelBtn);
+                    box.ptr->exec();
+                    if (box.ptr) {
+                        QAbstractButton *clicked = box.ptr->clickedButton();
+                        if (clicked == yesBtn)
+                            choice = 0;
+                        else if (clicked == allBtn)
+                            choice = 1;
+                    }
+                }
+            }
+            if (!self)
+                return false;
+            switch (choice) {
             case 0:
                 if (!t) {
                     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
@@ -2587,7 +2734,7 @@ void ApplicationWindow::exportASCII(const QString &tableName, const QString &sep
         return;
 
     if (expSelection && t->selectedColumns().isEmpty()) {
-        QMessageBox::warning(
+        SafeModal::warning(
                 this, tr("Export Error"),
                 tr("No cells or columns are selected to export. Select columns or cells in \"%1\" "
                    "or uncheck \"Export selection\".")
@@ -2605,9 +2752,12 @@ void ApplicationWindow::exportASCII(const QString &tableName, const QString &sep
     safeDefaultName.replace(QRegExp(QStringLiteral("[\\\\/:*?\"<>|]")), QStringLiteral("_"));
     const QString suggestedPath = asciiDirPath + QLatin1Char('/') + safeDefaultName + defaultExt;
 
+    QPointer<ApplicationWindow> self(this);
     QString selectedFilter;
-    QString fname = QFileDialog::getSaveFileName(this, tr("Choose a filename to save under"),
-                                                 suggestedPath, filter, &selectedFilter);
+    QString fname = SafeModal::getSaveFileName(this, tr("Choose a filename to save under"),
+                                               suggestedPath, filter, &selectedFilter);
+    if (!self)
+        return;
     if (!fname.isEmpty() && t) {
         QString filterExt = selectedFilter.trimmed();
         filterExt.remove(QLatin1Char('*'));
@@ -2634,14 +2784,18 @@ void ApplicationWindow::exportASCII(const QString &tableName, const QString &sep
         QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
         const bool ok = t->exportASCII(fname, sep, colNames, expSelection, opts);
         QApplication::restoreOverrideCursor();
+        if (!self)
+            return;
         if (ok) {
             if (edGuard)
                 invokeExportSaveSettings(edGuard.data(), 0);
-            statusBar()->showMessage(tr("Exported %1").arg(QDir::toNativeSeparators(fname)), 8000);
-        } else {
-            QMessageBox::warning(this, tr("Export Error"),
-                                 tr("Failed to export \"%1\": %2")
-                                         .arg(t->name(), t->lastExportError()));
+            if (statusBar())
+                statusBar()->showMessage(tr("Exported %1").arg(QDir::toNativeSeparators(fname)),
+                                         8000);
+        } else if (t) {
+            SafeModal::warning(this, tr("Export Error"),
+                               tr("Failed to export \"%1\": %2")
+                                       .arg(t->name(), t->lastExportError()));
         }
     }
 }
@@ -2655,11 +2809,12 @@ void ApplicationWindow::exportPDF()
         return;
 
     if (w->inherits("MultiLayer") && ((MultiLayer *)w.data())->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("<h4>There are no plot layers available in this window.</h4>"));
+        SafeModal::warning(this, tr("Warning"),
+                           tr("<h4>There are no plot layers available in this window.</h4>"));
         return;
     }
 
+    QPointer<ApplicationWindow> self(this);
     // B9: graphs go through the image export dialog (size/dpi summary, PDF preselected).
     if (w->inherits("MultiLayer")) {
         // PDF is only preselected for this one export: File > Export Graph keeps offering the
@@ -2667,7 +2822,7 @@ void ApplicationWindow::exportPDF()
         const QString prevFilter = d_image_export_filter;
         d_image_export_filter = QStringLiteral("*.pdf");
         exportGraph();
-        if (d_image_export_filter == QLatin1String("*.pdf"))
+        if (self && d_image_export_filter == QLatin1String("*.pdf"))
             d_image_export_filter = prevFilter;
         return;
     }
@@ -2676,8 +2831,10 @@ void ApplicationWindow::exportPDF()
     const QString suggestedPath = QDir(workingDir).filePath(
             sanitizeExportStem(mw ? QString(mw->name()) : QStringLiteral("export"))
             + QStringLiteral(".pdf"));
-    QString rawFname = QFileDialog::getSaveFileName(this, tr("Choose a filename to save under"),
-                                                    suggestedPath, "*.pdf");
+    QString rawFname = SafeModal::getSaveFileName(this, tr("Choose a filename to save under"),
+                                                  suggestedPath, "*.pdf");
+    if (!self)
+        return;
     if (!rawFname.isEmpty() && w) {
         bool suffixAppended = false;
         QString fname = ensureExportSuffix(rawFname, QStringLiteral(".pdf"), &suffixAppended);
@@ -2690,21 +2847,21 @@ void ApplicationWindow::exportPDF()
         workingDir = fi.absolutePath();
 
         if (suffixAppended && QFile::exists(fname)) {
-            const auto ans = QMessageBox::question(
+            const auto ans = SafeModal::question(
                     this, tr("Overwrite file?"),
                     tr("A file called: <p><b>%1</b><p>already exists. Do you want to overwrite it?")
                             .arg(fname),
                     QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-            if (ans != QMessageBox::Yes || !w)
+            if (ans != QMessageBox::Yes || !self || !w)
                 return;
         }
 
         if (!probeWritableNoTruncate(fname)) {
-            QMessageBox::critical(this, tr("Export Error"),
-                                  tr("Could not write to file: <h4>%1</h4><p>Please verify that "
-                                     "you have the right to write to this location or that the "
-                                     "file is not being used by another application!")
-                                          .arg(fname));
+            SafeModal::critical(this, tr("Export Error"),
+                                tr("Could not write to file: <h4>%1</h4><p>Please verify that "
+                                   "you have the right to write to this location or that the "
+                                   "file is not being used by another application!")
+                                        .arg(fname));
             return;
         }
 
@@ -2723,17 +2880,19 @@ void ApplicationWindow::exportPDF()
                     return false;
                 });
         QApplication::restoreOverrideCursor();
+        if (!self)
+            return;
 
         if (!writeOk) {
-            QMessageBox::critical(this, tr("Export Error"),
-                                  errMsg.isEmpty()
-                                          ? tr("Could not write to file: <h4>%1</h4><p>Please "
-                                               "verify that you have the right to write to this "
-                                               "location or that the file is not being used by "
-                                               "another application!")
-                                                    .arg(fname)
-                                          : tr("Could not write to file: <h4>%1</h4><p>%2")
-                                                    .arg(fname, errMsg.toHtmlEscaped()));
+            SafeModal::critical(this, tr("Export Error"),
+                                errMsg.isEmpty()
+                                        ? tr("Could not write to file: <h4>%1</h4><p>Please "
+                                             "verify that you have the right to write to this "
+                                             "location or that the file is not being used by "
+                                             "another application!")
+                                                  .arg(fname)
+                                        : tr("Could not write to file: <h4>%1</h4><p>%2")
+                                                  .arg(fname, errMsg.toHtmlEscaped()));
         } else if (statusBar()) {
             statusBar()->showMessage(tr("Exported %1").arg(QDir::toNativeSeparators(fname)), 4000);
         }
@@ -2745,8 +2904,8 @@ void ApplicationWindow::print(MyWidget *w)
     if (isNonInteractiveContext(this) || !w)
         return;
     if (w->inherits("MultiLayer") && ((MultiLayer *)w)->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("<h4>There are no plot layers available in this window.</h4>"));
+        SafeModal::warning(this, tr("Warning"),
+                           tr("<h4>There are no plot layers available in this window.</h4>"));
         return;
     }
 
@@ -2795,9 +2954,16 @@ void ApplicationWindow::printAllPlots()
 
     const int plots = plotWindows.size();
 
-    QPrintDialog dialog(&printer, this);
-    dialog.setMinMax(0, plots);
-    if (dialog.exec()) {
+    QPointer<ApplicationWindow> safeSelf(this);
+    SafeWidgetGuard<QPrintDialog> dlgGuard{
+        QPointer<QPrintDialog>(new QPrintDialog(&printer, this))
+    };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setMinMax(0, plots);
+    if (dlgGuard.ptr->exec()) {
+        if (!safeSelf || !dlgGuard.ptr)
+            return;
         QPainter paint(&printer);
 
         printer.setFromTo(0, plots);
@@ -3234,8 +3400,8 @@ Matrix *ApplicationWindow::importImage(const QString &fileName)
     Matrix *m = Matrix::fromImage(image, scriptEnv);
     if (!m) {
         if (!isNonInteractiveContext(this))
-            QMessageBox::information(0, tr("Error importing image"),
-                                     tr("Import of image '%1' failed").arg(fileName));
+            SafeModal::information(nullptr, tr("Error importing image"),
+                                   tr("Import of image '%1' failed").arg(fileName));
         return NULL;
     }
     QString caption = generateUniqueName(defaultMatrixBaseName());
@@ -3388,7 +3554,7 @@ void ApplicationWindow::copyGraphAsOleObject()
         if (qApp)
             qApp->setProperty("torigraph_last_ole_copy_message", msg);
         if (!isNonInteractiveContext(this))
-            QMessageBox::information(this, ToriGraphOleUi::copyForPowerPointLabel(), msg);
+            SafeModal::information(this, ToriGraphOleUi::copyForPowerPointLabel(), msg);
         return;
     }
 
@@ -3435,13 +3601,17 @@ void ApplicationWindow::clearTable()
         return;
     }
 
-    if (QMessageBox::question(this, tr("Warning"),
-                              tr("This will clear the contents of all the data associated with the "
-                                 "table. Are you sure?"),
-                              tr("&Yes"), tr("&No"), QString(), 0, 1))
+    QPointer<ApplicationWindow> self(this);
+    QPointer<Table> safeT(t);
+    if (SafeModal::question(this, tr("Warning"),
+                            tr("This will clear the contents of all the data associated with the "
+                               "table. Are you sure?"),
+                            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes)
+        != QMessageBox::Yes)
         return;
-    else
-        t->clear();
+    if (!self || !safeT)
+        return;
+    safeT->clear();
 }
 
 void ApplicationWindow::copyPageAsHighDpiImage()
@@ -3481,7 +3651,7 @@ void ApplicationWindow::exportActiveGraphToPython()
         targetWin = qobject_cast<MyWidget *>(d_workspace.activeSubWindow());
     if (!targetWin) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::information(
+            SafeModal::information(
                     this, tr("Export Python Script"),
                     tr("Please open or select a Graph, Worksheet, or Matrix window first."));
         }
@@ -3492,8 +3662,8 @@ void ApplicationWindow::exportActiveGraphToPython()
             this, targetWin, true, QStringLiteral("inline"));
     if (scriptCode.trimmed().isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Export Python Script"),
-                                 tr("Could not generate a Python script for the active window."));
+            SafeModal::warning(this, tr("Export Python Script"),
+                               tr("Could not generate a Python script for the active window."));
         }
         return;
     }
@@ -3511,22 +3681,27 @@ void ApplicationWindow::exportActiveGraphToPython()
     if (isNonInteractiveContext(this))
         return;
 
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Export Reproducible Python Script — %1").arg(targetWin->name()));
-    dlg.resize(740, 540);
+    QPointer<ApplicationWindow> safeSelf(this);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(this)) };
+    if (!dlgGuard.ptr)
+        return;
+    QPointer<QDialog> dlgPtr = dlgGuard.ptr;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Export Reproducible Python Script — %1").arg(targetWin->name()));
+    dlg->resize(740, 540);
 
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QVBoxLayout *vbox = new QVBoxLayout(dlg);
     vbox->setContentsMargins(14, 14, 14, 12);
     vbox->setSpacing(10);
 
     QLabel *infoLbl = new QLabel(
             tr("Standalone reproducible ToriGraph SDK Python script for '%1' (copied to clipboard):")
                     .arg(targetWin->name()),
-            &dlg);
+            dlg);
     infoLbl->setWordWrap(true);
     vbox->addWidget(infoLbl);
 
-    QPlainTextEdit *editor = new QPlainTextEdit(&dlg);
+    QPlainTextEdit *editor = new QPlainTextEdit(dlg);
     editor->setReadOnly(true);
     editor->setPlainText(scriptCode);
     QFont codeFont(QStringLiteral("Consolas"), 9);
@@ -3537,9 +3712,9 @@ void ApplicationWindow::exportActiveGraphToPython()
     QHBoxLayout *btnRow = new QHBoxLayout();
     btnRow->setSpacing(8);
 
-    QPushButton *btnCopy = new QPushButton(tr("Copy to Clipboard"), &dlg);
-    QPushButton *btnSave = new QPushButton(tr("Save .py File..."), &dlg);
-    QPushButton *btnClose = new QPushButton(tr("Close"), &dlg);
+    QPushButton *btnCopy = new QPushButton(tr("Copy to Clipboard"), dlg);
+    QPushButton *btnSave = new QPushButton(tr("Save .py File..."), dlg);
+    QPushButton *btnClose = new QPushButton(tr("Close"), dlg);
     btnSave->setDefault(true);
 
     btnRow->addWidget(btnCopy);
@@ -3548,34 +3723,41 @@ void ApplicationWindow::exportActiveGraphToPython()
     btnRow->addWidget(btnClose);
     vbox->addLayout(btnRow);
 
-    connect(btnCopy, &QPushButton::clicked, &dlg, [scriptCode, this]() {
+    connect(btnCopy, &QPushButton::clicked, dlg, [scriptCode, safeSelf]() {
+        if (!safeSelf)
+            return;
         if (QClipboard *cb = QApplication::clipboard())
             cb->setText(scriptCode);
-        if (statusBar())
-            statusBar()->showMessage(tr("Copied Python script to clipboard."), 3000);
+        if (safeSelf->statusBar())
+            safeSelf->statusBar()->showMessage(tr("Copied Python script to clipboard."), 3000);
     });
 
     const QString targetName = targetWin->name();
-    connect(btnSave, &QPushButton::clicked, &dlg, [&dlg, scriptCode, targetName, this]() {
+    connect(btnSave, &QPushButton::clicked, dlg, [dlgPtr, scriptCode, targetName, safeSelf]() {
+        if (!safeSelf || !dlgPtr)
+            return;
         const QString defaultPath =
-                workingDir + QLatin1Char('/') + targetName + QStringLiteral("_reproduce.py");
-        const QString savePath = QFileDialog::getSaveFileName(
-                &dlg, tr("Save Reproducible Python Script"), defaultPath,
+                safeSelf->workingDir + QLatin1Char('/') + targetName + QStringLiteral("_reproduce.py");
+        const QString savePath = SafeModal::getSaveFileName(
+                dlgPtr.data(), tr("Save Reproducible Python Script"), defaultPath,
                 tr("Python Scripts (*.py);;All Files (*)"));
-        if (savePath.isEmpty())
+        if (!safeSelf || !dlgPtr || savePath.isEmpty())
             return;
         QFile outFile(savePath);
         if (outFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
             outFile.write(scriptCode.toUtf8());
             outFile.close();
-            if (statusBar())
-                statusBar()->showMessage(tr("Saved Python script to %1").arg(savePath), 4000);
+            if (safeSelf->statusBar())
+                safeSelf->statusBar()->showMessage(tr("Saved Python script to %1").arg(savePath),
+                                                   4000);
         } else {
-            QMessageBox::warning(&dlg, tr("Export Python Script"),
-                                 tr("Failed to write file:\n%1").arg(savePath));
+            SafeModal::warning(dlgPtr.data(), tr("Export Python Script"),
+                               tr("Failed to write file:\n%1").arg(savePath));
         }
     });
 
-    connect(btnClose, &QPushButton::clicked, &dlg, &QDialog::accept);
-    dlg.exec();
+    connect(btnClose, &QPushButton::clicked, dlg, &QDialog::accept);
+    dlgGuard.ptr->exec();
+    if (!safeSelf || !dlgGuard.ptr)
+        return;
 }

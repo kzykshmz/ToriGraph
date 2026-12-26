@@ -183,6 +183,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <limits>
@@ -1412,6 +1413,23 @@ void relayoutAfterTopTitleSpacing(MultiLayer *ml)
     ml->syncChildOverlayAndInsetGeometries();
 }
 
+bool safeScaleMapTransform(const QwtScaleMap &map, double val, int &outPx)
+{
+    if (!std::isfinite(val))
+        return false;
+    const auto *tr = map.transformation();
+    if (tr && tr->type() == QwtScaleTransformation::Log10 && val <= 0.0)
+        return false;
+    const double px = map.xTransform(val);
+    if (!std::isfinite(px)
+        || px < double(std::numeric_limits<int>::min() / 4)
+        || px > double(std::numeric_limits<int>::max() / 4)) {
+        return false;
+    }
+    outPx = qRound(px);
+    return true;
+}
+
 } // namespace
 
 namespace rpc_internal {
@@ -1485,11 +1503,13 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 }
                 const double xv = c->x(k);
                 const double yv = c->y(k);
-                if (!std::isfinite(xv) || !std::isfinite(yv)) {
+                int cx = 0;
+                int cy = 0;
+                if (!safeScaleMapTransform(xMap, xv, cx) || !safeScaleMapTransform(yMap, yv, cy)) {
                     hasPrev = false;
                     continue;
                 }
-                const QPoint curPt(xMap.transform(xv), yMap.transform(yv));
+                const QPoint curPt(cx, cy);
                 if (padRect.contains(curPt))
                     ++hits;
                 if (hasErr) {
@@ -1502,17 +1522,33 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             continue;
                         const int halfCap = std::max(3, ec->capLength() / 2);
                         if (ec->xErrors()) {
-                            const int pxLo = xMap.transform(ec->minusSide() ? (xv - ev) : xv);
-                            const int pxHi = xMap.transform(ec->plusSide() ? (xv + ev) : xv);
-                            const QRect ebBox(std::min(pxLo, pxHi), curPt.y() - halfCap,
-                                              std::max(1, std::abs(pxHi - pxLo)), 2 * halfCap + 1);
+                            int pxLo = 0;
+                            int pxHi = 0;
+                            if (!safeScaleMapTransform(xMap, ec->minusSide() ? (xv - ev) : xv, pxLo)
+                                || !safeScaleMapTransform(xMap, ec->plusSide() ? (xv + ev) : xv,
+                                                          pxHi)) {
+                                continue;
+                            }
+                            const qint64 spanW = std::llabs(qint64(pxHi) - qint64(pxLo));
+                            const int boxW = int(std::max<qint64>(
+                                    1, std::min<qint64>(spanW, std::numeric_limits<int>::max() / 2)));
+                            const QRect ebBox(std::min(pxLo, pxHi), curPt.y() - halfCap, boxW,
+                                              2 * halfCap + 1);
                             if (padRect.intersects(ebBox))
                                 ++hits;
                         } else {
-                            const int pyLo = yMap.transform(ec->minusSide() ? (yv - ev) : yv);
-                            const int pyHi = yMap.transform(ec->plusSide() ? (yv + ev) : yv);
+                            int pyLo = 0;
+                            int pyHi = 0;
+                            if (!safeScaleMapTransform(yMap, ec->minusSide() ? (yv - ev) : yv, pyLo)
+                                || !safeScaleMapTransform(yMap, ec->plusSide() ? (yv + ev) : yv,
+                                                          pyHi)) {
+                                continue;
+                            }
+                            const qint64 spanH = std::llabs(qint64(pyHi) - qint64(pyLo));
+                            const int boxH = int(std::max<qint64>(
+                                    1, std::min<qint64>(spanH, std::numeric_limits<int>::max() / 2)));
                             const QRect ebBox(curPt.x() - halfCap, std::min(pyLo, pyHi),
-                                              2 * halfCap + 1, std::max(1, std::abs(pyHi - pyLo)));
+                                              2 * halfCap + 1, boxH);
                             if (padRect.intersects(ebBox))
                                 ++hits;
                         }
@@ -1544,13 +1580,17 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
             if (!rl.statMode.isEmpty() || !std::isfinite(rl.value))
                 continue;
             if (rl.orientation == 1) {
-                const int rx = refXMap.transform(rl.value);
-                if (rx >= padRect.left() && rx <= padRect.right())
+                int rx = 0;
+                if (safeScaleMapTransform(refXMap, rl.value, rx) && rx >= padRect.left()
+                    && rx <= padRect.right()) {
                     hits += 3;
+                }
             } else {
-                const int ry = refYMap.transform(rl.value);
-                if (ry >= padRect.top() && ry <= padRect.bottom())
+                int ry = 0;
+                if (safeScaleMapTransform(refYMap, rl.value, ry) && ry >= padRect.top()
+                    && ry <= padRect.bottom()) {
                     hits += 3;
+                }
             }
         }
         return hits;
@@ -6619,9 +6659,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         const int marginPx =
                 (params.contains(QStringLiteral("margin_px"))
                  && !params.value(QStringLiteral("margin_px")).isNull())
-                ? std::max(0,
-                           parseStrictJsonInt(params.value(QStringLiteral("margin_px")),
-                                              QStringLiteral("margin_px")))
+                ? std::clamp(parseStrictJsonInt(params.value(QStringLiteral("margin_px")),
+                                                QStringLiteral("margin_px")),
+                             0, 256)
                 : 12;
 
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Auto-Place Legend"));
@@ -6676,13 +6716,13 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                  && !params.value(QStringLiteral("pattern")).isNull())
                 ? params.value(QStringLiteral("pattern")).toString()
                 : QStringLiteral("(%a)");
-        const int fontPt =
-                (params.contains(QStringLiteral("font_pt"))
-                 && !params.value(QStringLiteral("font_pt")).isNull())
-                ? std::max(0,
-                           parseStrictJsonInt(params.value(QStringLiteral("font_pt")),
-                                              QStringLiteral("font_pt")))
-                : 0;
+        int fontPt = 0;
+        if (params.contains(QStringLiteral("font_pt"))
+            && !params.value(QStringLiteral("font_pt")).isNull()) {
+            const int rawPt = parseStrictJsonInt(params.value(QStringLiteral("font_pt")),
+                                                 QStringLiteral("font_pt"));
+            fontPt = (rawPt <= 0) ? 0 : std::clamp(rawPt, 4, 144);
+        }
 
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Panel Labels"));
         ml->setPanelLabels(enabled, placement, pattern, fontPt);
@@ -8218,9 +8258,10 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             QFont tFont = g3d->titleFont();
             tFont.setFamily(QStringLiteral("Arial"));
             if (hasTitleFontSize) {
-                tFont.setPointSize(std::max(
-                        4, parseStrictJsonInt(params.value(QStringLiteral("title_font_size")),
-                                              QStringLiteral("title_font_size"))));
+                tFont.setPointSize(std::clamp(
+                        parseStrictJsonInt(params.value(QStringLiteral("title_font_size")),
+                                           QStringLiteral("title_font_size")),
+                        4, 144));
             }
             g3d->setTitle(tStr, tCol, tFont);
         }

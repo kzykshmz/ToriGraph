@@ -145,10 +145,56 @@ def _cleanup_spawned_session(
             pass
     for fpath in cleanup_files:
         try:
-            if fpath and os.path.exists(fpath):
+            if not fpath:
+                continue
+            if os.path.isdir(fpath) and not os.path.islink(fpath):
+                shutil.rmtree(fpath, ignore_errors=True)
+            elif os.path.exists(fpath):
                 os.remove(fpath)
         except OSError:
             pass
+
+
+_MAX_RPC_FRAME_BYTES = 64 * 1024 * 1024
+
+
+def _is_ascii_digits(value: str) -> bool:
+    return bool(value) and value.isascii() and value.isdigit()
+
+
+_MAX_INT_DIGITS = 10
+
+
+_MAX_TIMEOUT_SECONDS = 86400.0 * 7  # 7 days; safely below poll()/Win32 DWORD ms and _PyTime limits
+
+
+def _validate_timeout(value: float, label: str = "timeout") -> float:
+    if isinstance(value, bool):
+        raise TransportError(
+            f"Invalid {label} {value!r}: expected a positive finite number <= {_MAX_TIMEOUT_SECONDS:g}s."
+        )
+    try:
+        timeout = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise TransportError(
+            f"Invalid {label} {value!r}: expected a positive finite number <= {_MAX_TIMEOUT_SECONDS:g}s."
+        ) from exc
+    if not (math.isfinite(timeout) and 0 < timeout <= _MAX_TIMEOUT_SECONDS):
+        raise TransportError(
+            f"Invalid {label} {value!r}: expected a positive finite number <= {_MAX_TIMEOUT_SECONDS:g}s."
+        )
+    return timeout
+
+
+def _parse_tcp_port(port_s: str, endpoint: str) -> int:
+    if not _is_ascii_digits(port_s) or len(port_s) > _MAX_INT_DIGITS:
+        raise TransportError(f"Invalid TCP endpoint '{endpoint}'.")
+    port = int(port_s)
+    if not (1 <= port <= 65535):
+        raise TransportError(
+            f"Invalid TCP port {port} in endpoint '{endpoint}' (expected 1..65535)."
+        )
+    return port
 
 
 def _is_missing_scalar(value: Any) -> bool:
@@ -710,7 +756,11 @@ class BatchContext:
         if token_name.startswith("$steps[") and "]." in token_name:
             body = token_name[len("$steps[") :]
             idx_s, field = body.split("].", 1)
-            if idx_s.isdigit():
+            if _is_ascii_digits(idx_s):
+                if len(idx_s) > _MAX_INT_DIGITS:
+                    raise ValueError(
+                        f"Batch step index is too large in token '{token_name[:64]}'."
+                    )
                 self._pending_proxies.append((int(idx_s), field, weakref.ref(proxy)))
 
     def add(
@@ -1019,13 +1069,13 @@ def _resolve_tcp_auth_token(
         return str(explicit_token).strip()
     if query_token is not None and str(query_token).strip():
         return str(query_token).strip()
-    # Resolution order: explicit argument > endpoint query > TORIGRAPH_RPC_TOKEN > token file.
+    # Resolution order: explicit argument > endpoint query > TORIGRAPH_RPC_TOKEN (loopback only) > token file (loopback only).
     # A stale `tcp_<port>.token` left behind by an earlier run must never override
     # a token the caller supplied on purpose.
-    env_tok = os.environ.get("TORIGRAPH_RPC_TOKEN", "").strip()
-    if env_tok:
-        return env_tok
     if _is_loopback_host(host):
+        env_tok = os.environ.get("TORIGRAPH_RPC_TOKEN", "").strip()
+        if env_tok:
+            return env_tok
         file_tok = _read_local_tcp_token_file(port)
         if file_tok:
             return file_tok
@@ -1046,14 +1096,35 @@ class _TcpTransport:
     ) -> None:
         self.host = host
         self.port = int(port)
-        self.timeout = float(timeout)
+        self.timeout = _validate_timeout(timeout)
+        sock: Optional[socket.socket] = None
+        reader: Any = None
+        connect_host = self.host.strip()
+        if connect_host.startswith("[") and connect_host.endswith("]"):
+            connect_host = connect_host[1:-1]
         try:
-            self._sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
-            self._sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            self._sock.settimeout(self.timeout)
-            self._reader = self._sock.makefile("rb")
-        except OSError as exc:
-            raise TransportError(f"Failed to connect to tcp://{self.host}:{self.port}: {exc}") from exc
+            sock = socket.create_connection((connect_host, self.port), timeout=self.timeout)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.settimeout(self.timeout)
+            reader = sock.makefile("rb")
+        except BaseException as exc:
+            if reader is not None:
+                try:
+                    reader.close()
+                except Exception:
+                    pass
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+            if isinstance(exc, OSError):
+                raise TransportError(
+                    f"Failed to connect to tcp://{self.host}:{self.port}: {exc}"
+                ) from exc
+            raise
+        self._sock = sock
+        self._reader = reader
 
         auth_token = _resolve_tcp_auth_token(
             self.host, self.port, explicit_token=token, query_token=_query_token
@@ -1070,35 +1141,53 @@ class _TcpTransport:
         try:
             raw_auth_resp = self.request_line(auth_req, timeout=self.timeout)
             auth_resp = json.loads(raw_auth_resp.decode("utf-8"))
-        except Exception:
+            if not isinstance(auth_resp, Mapping):
+                raise TransportError(
+                    f"Invalid rpc.auth response from {self.endpoint}: expected JSON object."
+                )
+            if auth_resp.get("error") is not None:
+                err = auth_resp["error"]
+                if isinstance(err, Mapping):
+                    raw_code = err.get("code", -32001)
+                    err_code = (
+                        raw_code
+                        if (isinstance(raw_code, int) and not isinstance(raw_code, bool))
+                        else -32001
+                    )
+                else:
+                    err_code = -32001
+                # Legacy servers predating rpc.auth reply -32601 Method not found and stay open.
+                if err_code != -32601:
+                    raw_msg = (
+                        str(err.get("message", "Unauthorized: rpc.auth required"))
+                        if isinstance(err, Mapping)
+                        else str(err)
+                    )
+                    if err_code == -32001:
+                        raw_msg = (
+                            f"{raw_msg}. Recovery: pass token=..., set TORIGRAPH_RPC_TOKEN, "
+                            f"verify the local tcp_{int(self.port)}.token file is readable, "
+                            "or connect via a tokenless local pipe:// endpoint shown in Tools -> Python Console."
+                        )
+                    err_data = err.get("data") if isinstance(err, Mapping) else None
+                    raise RpcError(err_code, raw_msg, err_data)
+            else:
+                auth_result = auth_resp.get("result")
+                if isinstance(auth_result, Mapping) and auth_result.get("authenticated") is False:
+                    raise RpcError(
+                        -32001,
+                        f"Authentication rejected by {self.endpoint} (authenticated=false).",
+                    )
+        except BaseException:
             self.close()
             raise
-        if isinstance(auth_resp, Mapping) and auth_resp.get("error") is not None:
-            err = auth_resp["error"]
-            err_code = int(err.get("code", -32001)) if isinstance(err, Mapping) else -32001
-            # Legacy servers predating rpc.auth reply -32601 Method not found and stay open.
-            if err_code != -32601:
-                self.close()
-                raw_msg = (
-                    str(err.get("message", "Unauthorized: rpc.auth required"))
-                    if isinstance(err, Mapping)
-                    else str(err)
-                )
-                if err_code == -32001:
-                    raw_msg = (
-                        f"{raw_msg}. Recovery: pass token=..., set TORIGRAPH_RPC_TOKEN, "
-                        f"verify the local tcp_{int(self.port)}.token file is readable, "
-                        "or connect via a tokenless local pipe:// endpoint shown in Tools -> Python Console."
-                    )
-                err_data = err.get("data") if isinstance(err, Mapping) else None
-                raise RpcError(err_code, raw_msg, err_data)
 
     @property
     def endpoint(self) -> str:
         return f"tcp://{self.host}:{self.port}"
 
     def _effective_timeout(self, timeout: Optional[float]) -> float:
-        return max(0.05, float(self.timeout if timeout is None else timeout))
+        return max(0.05, _validate_timeout(self.timeout if timeout is None else timeout))
 
     def send_line(self, payload: bytes, timeout: Optional[float] = None) -> None:
         t = self._effective_timeout(timeout)
@@ -1120,12 +1209,26 @@ class _TcpTransport:
         late response as the answer to the next request.
         """
         t = self._effective_timeout(timeout)
+        deadline = time.monotonic() + t
         try:
-            self._sock.settimeout(t)
             while True:
-                line = self._reader.readline()
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    self.close()
+                    raise TransportError(
+                        f"Timed out after {t:.1f}s waiting for a response from {self.endpoint}."
+                    )
+                self._sock.settimeout(max(0.01, rem))
+                line = self._reader.readline(_MAX_RPC_FRAME_BYTES + 2)
                 if not line:
                     raise TransportError(f"Connection closed by ToriGraph ({self.endpoint}).")
+                if len(line) > _MAX_RPC_FRAME_BYTES and (
+                    not line.endswith(b"\n") or len(line.rstrip(b"\r\n")) > _MAX_RPC_FRAME_BYTES
+                ):
+                    self.close()
+                    raise TransportError(
+                        f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self.endpoint}."
+                    )
                 stripped = line.strip()
                 if stripped:
                     return stripped
@@ -1174,7 +1277,7 @@ class _LocalPipeTransport:
 
     def __init__(self, pipe_name: str, timeout: float = 30.0) -> None:
         self.pipe_name = pipe_name
-        self.timeout = max(0.05, float(timeout))
+        self.timeout = max(0.05, _validate_timeout(timeout))
         self._buf = bytearray()
         self._win_handle: Any = None
         self._win_osfhandle: Optional[int] = None
@@ -1208,12 +1311,19 @@ class _LocalPipeTransport:
                 if rem_open <= 0:
                     break
                 try:
-                    self._win_handle = self._run_win_op(
+                    fh = self._run_win_op(
                         lambda: open(full_path, "r+b", buffering=0),
                         "connect",
                         rem_open,
+                        on_late_result=self._quiet_close,
                     )
-                    self._win_osfhandle = int(msvcrt.get_osfhandle(self._win_handle.fileno()))
+                    try:
+                        osfh = int(msvcrt.get_osfhandle(fh.fileno()))
+                    except Exception:
+                        self._quiet_close(fh)
+                        raise
+                    self._win_handle = fh
+                    self._win_osfhandle = osfh
                     break
                 except TransportError as exc:
                     last_err = exc
@@ -1268,11 +1378,15 @@ class _LocalPipeTransport:
             except Exception:
                 pass
         if fh is not None:
-            threading.Thread(
-                target=lambda: self._quiet_close(fh),
-                name="torigraph-pipe-close",
-                daemon=True,
-            ).start()
+            try:
+                threading.Thread(
+                    target=self._quiet_close,
+                    args=(fh,),
+                    name="torigraph-pipe-close",
+                    daemon=True,
+                ).start()
+            except RuntimeError:
+                pass
 
     @staticmethod
     def _quiet_close(fh: Any) -> None:
@@ -1282,31 +1396,64 @@ class _LocalPipeTransport:
             pass
 
     def _run_win_op(
-        self, fn: Callable[[], Any], op_name: str, timeout_sec: float
+        self,
+        fn: Callable[[], Any],
+        op_name: str,
+        timeout_sec: float,
+        *,
+        on_late_result: Optional[Callable[[Any], None]] = None,
     ) -> Any:
         result_q: "queue.Queue[Tuple[bool, Any]]" = queue.Queue(maxsize=1)
+        state_lock = threading.Lock()
+        state = {"timed_out": False}
 
         def _worker() -> None:
             try:
-                result_q.put((True, fn()))
+                res = fn()
             except BaseException as exc:  # noqa: BLE001
-                result_q.put((False, exc))
+                with state_lock:
+                    if not state["timed_out"]:
+                        result_q.put_nowait((False, exc))
+                return
+            is_late = False
+            with state_lock:
+                if state["timed_out"]:
+                    is_late = True
+                else:
+                    result_q.put_nowait((True, res))
+            if is_late and on_late_result is not None:
+                on_late_result(res)
 
         th = threading.Thread(target=_worker, name="torigraph-pipe-io", daemon=True)
         th.start()
         try:
             ok, payload = result_q.get(timeout=max(0.01, timeout_sec))
-        except queue.Empty as exc:
+        except BaseException as exc:
+            late_res: Any = None
+            has_late = False
+            with state_lock:
+                state["timed_out"] = True
+                try:
+                    late_ok, late_payload = result_q.get_nowait()
+                    if late_ok:
+                        late_res = late_payload
+                        has_late = True
+                except queue.Empty:
+                    pass
+            if has_late and on_late_result is not None:
+                on_late_result(late_res)
             self._abort_win_handle_nonblocking()
-            raise TransportError(
-                f"Named pipe {op_name} timed out after {timeout_sec:.2f}s ({self._endpoint})."
-            ) from exc
+            if isinstance(exc, queue.Empty):
+                raise TransportError(
+                    f"Named pipe {op_name} timed out after {timeout_sec:.2f}s ({self._endpoint})."
+                ) from exc
+            raise
         if ok:
             return payload
         raise payload
 
     def _effective_timeout(self, timeout: Optional[float]) -> float:
-        return max(0.05, float(self.timeout if timeout is None else timeout))
+        return max(0.05, _validate_timeout(self.timeout if timeout is None else timeout))
 
     def send_line(self, payload: bytes, timeout: Optional[float] = None) -> None:
         t = self._effective_timeout(timeout)
@@ -1347,11 +1494,23 @@ class _LocalPipeTransport:
                 while True:
                     nl = self._buf.find(b"\n")
                     if nl >= 0:
+                        if nl > _MAX_RPC_FRAME_BYTES:
+                            self._abort_win_handle_nonblocking()
+                            self._buf.clear()
+                            raise TransportError(
+                                f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                            )
                         raw = bytes(self._buf[:nl]).strip()
                         del self._buf[: nl + 1]
                         if raw:
                             return raw
                         continue
+                    if len(self._buf) > _MAX_RPC_FRAME_BYTES:
+                        self._abort_win_handle_nonblocking()
+                        self._buf.clear()
+                        raise TransportError(
+                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                        )
                     rem = deadline - time.monotonic()
                     if rem <= 0:
                         self._abort_win_handle_nonblocking()
@@ -1384,15 +1543,36 @@ class _LocalPipeTransport:
                     if not chunk:
                         raise TransportError(f"Named pipe closed ({self._endpoint}).")
                     self._buf.extend(chunk)
+                    first_nl = self._buf.find(b"\n")
+                    if first_nl > _MAX_RPC_FRAME_BYTES or (
+                        first_nl < 0 and len(self._buf) > _MAX_RPC_FRAME_BYTES
+                    ):
+                        self._abort_win_handle_nonblocking()
+                        self._buf.clear()
+                        raise TransportError(
+                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                        )
             elif self._unix_sock is not None:
                 while True:
                     nl = self._buf.find(b"\n")
                     if nl >= 0:
+                        if nl > _MAX_RPC_FRAME_BYTES:
+                            self.close()
+                            self._buf.clear()
+                            raise TransportError(
+                                f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                            )
                         raw = bytes(self._buf[:nl]).strip()
                         del self._buf[: nl + 1]
                         if raw:
                             return raw
                         continue
+                    if len(self._buf) > _MAX_RPC_FRAME_BYTES:
+                        self.close()
+                        self._buf.clear()
+                        raise TransportError(
+                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                        )
                     rem = deadline - time.monotonic()
                     if rem <= 0:
                         self.close()
@@ -1404,6 +1584,15 @@ class _LocalPipeTransport:
                     if not chunk:
                         raise TransportError(f"Unix socket closed ({self._endpoint}).")
                     self._buf.extend(chunk)
+                    first_nl = self._buf.find(b"\n")
+                    if first_nl > _MAX_RPC_FRAME_BYTES or (
+                        first_nl < 0 and len(self._buf) > _MAX_RPC_FRAME_BYTES
+                    ):
+                        self.close()
+                        self._buf.clear()
+                        raise TransportError(
+                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                        )
             raise TransportError("Transport is closed.")
         except TransportError:
             raise
@@ -1447,11 +1636,12 @@ def _parse_and_connect_transport(
     if ep.startswith("tcp://"):
         host_port = ep[len("tcp://") :]
         host, sep, port_s = host_port.rpartition(":")
-        if not sep or not port_s.isdigit():
+        if not sep:
             raise TransportError(f"Invalid TCP endpoint '{endpoint}'.")
+        port = _parse_tcp_port(port_s, endpoint)
         return _TcpTransport(
             host or "127.0.0.1",
-            int(port_s),
+            port,
             timeout=timeout,
             token=token,
             _query_token=query_token,
@@ -1460,16 +1650,18 @@ def _parse_and_connect_transport(
         return _LocalPipeTransport(ep[len("pipe://") :], timeout=timeout)
     if ep.startswith("\\\\.\\pipe\\"):
         return _LocalPipeTransport(ep, timeout=timeout)
-    if ep.isdigit():
+    if _is_ascii_digits(ep):
+        port = _parse_tcp_port(ep, endpoint)
         return _TcpTransport(
-            "127.0.0.1", int(ep), timeout=timeout, token=token, _query_token=query_token
+            "127.0.0.1", port, timeout=timeout, token=token, _query_token=query_token
         )
     if ":" in ep:
         host, _, port_s = ep.rpartition(":")
-        if port_s.isdigit():
+        if _is_ascii_digits(port_s):
+            port = _parse_tcp_port(port_s, endpoint)
             return _TcpTransport(
                 host or "127.0.0.1",
-                int(port_s),
+                port,
                 timeout=timeout,
                 token=token,
                 _query_token=query_token,
@@ -3606,7 +3798,10 @@ class Session:
         self._next_id = 1
         self._closed = False
         #: Seconds to wait for each RPC answer (``None`` -> DEFAULT_RPC_TIMEOUT).
-        self.rpc_timeout: float = float(DEFAULT_RPC_TIMEOUT if rpc_timeout is None else rpc_timeout)
+        self._rpc_timeout: float = _validate_timeout(
+            DEFAULT_RPC_TIMEOUT if rpc_timeout is None else rpc_timeout,
+            label="rpc_timeout",
+        )
         #: Number of stale responses (answers to earlier, timed-out requests) discarded.
         self.discarded_responses = 0
         self._broken_reason: Optional[str] = None
@@ -3632,6 +3827,15 @@ class Session:
         self.matrix_ops = self.matrix
         self.graph_ops = self.graph
         self.workbook = _WorkbookDomain(self)
+
+    @property
+    def rpc_timeout(self) -> float:
+        """Seconds to wait for each RPC answer."""
+        return self._rpc_timeout
+
+    @rpc_timeout.setter
+    def rpc_timeout(self, value: float) -> None:
+        self._rpc_timeout = _validate_timeout(value, label="rpc_timeout")
 
     def _make_finalizer(self) -> Optional[weakref.finalize]:
         if self._process is None and not self._cleanup_files:
@@ -3700,7 +3904,8 @@ class Session:
             )
         endpoint, connect_timeout, token = self._reconnect_info
         if timeout is not None:
-            connect_timeout = float(timeout)
+            connect_timeout = _validate_timeout(timeout)
+        self._broken_reason = f"Reconnect to {endpoint} in progress or interrupted."
         try:
             self._transport.close()
         except Exception:
@@ -3708,9 +3913,13 @@ class Session:
         try:
             transport = _parse_and_connect_transport(endpoint, timeout=connect_timeout, token=token)
         except TransportError as exc:
+            self._broken_reason = f"Reconnect to {endpoint} failed: {exc}"
             if isinstance(exc, ToriGraphDisconnectedError):
                 raise
-            raise ToriGraphDisconnectedError(f"Reconnect to {endpoint} failed: {exc}") from exc
+            raise ToriGraphDisconnectedError(self._broken_reason) from exc
+        except BaseException as exc:
+            self._broken_reason = f"Reconnect to {endpoint} failed: {exc}"
+            raise
         if self._finalizer is not None:
             self._finalizer.detach()
         self._transport = transport
@@ -3833,9 +4042,10 @@ class Session:
         self, raw_req: bytes, req_id: int, method: str, rpc_timeout: Optional[float]
     ) -> Dict[str, Any]:
         """Send one request and return the response object whose ``id`` equals ``req_id``."""
-        timeout = float(self.rpc_timeout if rpc_timeout is None else rpc_timeout)
-        if not timeout > 0:
-            raise ValueError("rpc_timeout must be a positive number of seconds.")
+        timeout = _validate_timeout(
+            self.rpc_timeout if rpc_timeout is None else rpc_timeout,
+            label="rpc_timeout",
+        )
         deadline = time.monotonic() + timeout
         try:
             self._transport.send_line(raw_req, timeout)
@@ -7259,8 +7469,10 @@ def _sdk_version() -> str:
 def _version_tuple(text: str) -> Tuple[int, ...]:
     parts: List[int] = []
     for tok in str(text).strip().lstrip("vV").split("-")[0].split("."):
-        if not tok.isdigit():
+        if not _is_ascii_digits(tok):
             break
+        if len(tok) > _MAX_INT_DIGITS:
+            raise ValueError(f"Version component exceeds {_MAX_INT_DIGITS} digits.")
         parts.append(int(tok))
     return tuple(parts)
 
@@ -7279,7 +7491,11 @@ def check_app_version(session: "Session", *, warn: bool = True) -> Dict[str, Any
         app_ver = str(info.get("version", ""))
     except RpcError:
         app_ver = ""
-    match = bool(app_ver) and _version_tuple(app_ver) == _version_tuple(sdk_ver)
+    try:
+        app_vt = _version_tuple(app_ver)
+    except ValueError:
+        app_vt = ()
+    match = bool(app_ver) and bool(app_vt) and app_vt == _version_tuple(sdk_ver)
     if warn and not match:
         import warnings
 
@@ -7320,18 +7536,28 @@ def connect(
             "Pass the pipe://... / tcp://... endpoint shown in ToriGraph's Python console, "
             "or use tg.connect_or_launch() to start a headless ToriGraph."
         )
+    timeout = _validate_timeout(timeout)
+    if rpc_timeout is not None:
+        rpc_timeout = _validate_timeout(rpc_timeout, label="rpc_timeout")
     transport = _parse_and_connect_transport(resolved, timeout=timeout, token=token)
-    session = Session(transport, rpc_timeout=rpc_timeout)
-    session._reconnect_info = (resolved, float(timeout), token)
+    session: Optional[Session] = None
     try:
-        session.call("ping", rpc_timeout=max(1.0, float(timeout)))
+        session = Session(transport, rpc_timeout=rpc_timeout)
+        session._reconnect_info = (resolved, timeout, token)
+        session.call("ping", rpc_timeout=max(1.0, timeout))
         if check_version:
             check_app_version(session)
-    except Exception:
-        try:
-            session.close()
-        except Exception:
-            pass
+    except BaseException:
+        if session is not None:
+            try:
+                session.close()
+            except Exception:
+                pass
+        else:
+            try:
+                transport.close()
+            except Exception:
+                pass
         raise
     return session
 
@@ -7396,100 +7622,138 @@ def launch(
     change the language of the next GUI start; with ``headless=False`` ToriGraph
     stores it like a language chosen in the GUI.
     """
+    timeout = _validate_timeout(timeout)
+    if rpc_timeout is not None:
+        rpc_timeout = _validate_timeout(rpc_timeout, label="rpc_timeout")
     exe = _discover_torigraph_executable(exe_path)
 
-    port_fd, port_file = tempfile.mkstemp(prefix="torigraph_rpc_port_", suffix=".txt")
-    os.close(port_fd)
+    port_dir = tempfile.mkdtemp(prefix="torigraph_rpc_port_")
+    err_fd: Optional[int] = None
+    err_file = ""
+    err_stream: Optional[Any] = None
     try:
-        os.remove(port_file)
-    except OSError:
-        pass
-
-    err_fd, err_file = tempfile.mkstemp(prefix="torigraph_rpc_stderr_", suffix=".log")
-    err_stream = os.fdopen(err_fd, "wb")
-
-    cmd: List[str] = [os.fspath(exe)]
-    if headless:
-        cmd.append("--headless")
-    cmd.extend(["--rpc-port", "0", "--rpc-port-file", port_file])
-    if extra_args:
-        cmd.extend(str(a) for a in extra_args)
-
-    env = os.environ.copy()
-    path_entries: List[str] = [os.fspath(exe.parent)]
-    for anc in exe.parents:
-        cand_deps = anc / ".deps" / "Library" / "bin"
-        if cand_deps.is_dir():
-            path_entries.append(os.fspath(cand_deps))
-            break
-    existing_path = env.get("PATH", "")
-    if existing_path:
-        path_entries.append(existing_path)
-    env["PATH"] = os.pathsep.join(path_entries)
-
-    try:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=err_stream,
-            cwd=os.fspath(exe.parent),
-            env=env,
-        )
-    except OSError as exc:
-        err_stream.close()
-        for f in (port_file, err_file):
-            try:
-                os.remove(f)
-            except OSError:
-                pass
-        raise ToriGraphError(f"Failed to spawn '{exe}': {exc}") from exc
-    finally:
         try:
-            err_stream.close()
-        except Exception:
+            os.chmod(port_dir, 0o700)
+        except OSError:
             pass
+        port_file = os.path.join(port_dir, "endpoint.txt")
 
-    deadline = time.monotonic() + max(1.0, float(timeout))
+        err_fd, err_file = tempfile.mkstemp(prefix="torigraph_rpc_stderr_", suffix=".log")
+        err_stream = os.fdopen(err_fd, "wb")
+        err_fd = None
+
+        cmd: List[str] = [os.fspath(exe)]
+        if headless:
+            cmd.append("--headless")
+        cmd.extend(["--rpc-port", "0", "--rpc-port-file", port_file])
+        if extra_args:
+            cmd.extend(str(a) for a in extra_args)
+
+        env = os.environ.copy()
+        path_entries: List[str] = [os.fspath(exe.parent)]
+        for anc in exe.parents:
+            cand_deps = anc / ".deps" / "Library" / "bin"
+            if cand_deps.is_dir():
+                path_entries.append(os.fspath(cand_deps))
+                break
+        existing_path = env.get("PATH", "")
+        if existing_path:
+            path_entries.append(existing_path)
+        env["PATH"] = os.pathsep.join(path_entries)
+
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=err_stream,
+                cwd=os.fspath(exe.parent),
+                env=env,
+            )
+        except OSError as exc:
+            raise ToriGraphError(f"Failed to spawn '{exe}': {exc}") from exc
+    except BaseException:
+        if err_stream is not None:
+            try:
+                err_stream.close()
+            except Exception:
+                pass
+            err_stream = None
+        if err_fd is not None:
+            try:
+                os.close(err_fd)
+            except OSError:
+                pass
+        shutil.rmtree(port_dir, ignore_errors=True)
+        if err_file:
+            try:
+                os.remove(err_file)
+            except OSError:
+                pass
+        raise
+    finally:
+        if err_stream is not None:
+            try:
+                err_stream.close()
+            except Exception:
+                pass
+
     discovered_endpoint = ""
-    while time.monotonic() <= deadline:
-        if os.path.isfile(port_file):
-            try:
-                with open(port_file, "r", encoding="utf-8") as fh:
-                    txt = fh.read().strip()
-                if txt:
-                    discovered_endpoint = txt.splitlines()[0].strip()
-                    break
-            except OSError:
-                pass
-        if proc.poll() is not None:
-            stderr_tail = ""
-            try:
-                with open(err_file, "r", encoding="utf-8", errors="replace") as ef:
-                    stderr_tail = ef.read().strip()
-            except OSError:
-                pass
-            for f in (port_file, err_file):
+    try:
+        deadline = time.monotonic() + max(1.0, float(timeout))
+        while time.monotonic() <= deadline:
+            if os.path.isfile(port_file):
                 try:
-                    os.remove(f)
+                    with open(port_file, "r", encoding="utf-8") as fh:
+                        txt = fh.read().strip()
+                    if txt:
+                        discovered_endpoint = txt.splitlines()[0].strip()
+                        break
                 except OSError:
                     pass
-            raise ToriGraphError(
-                f"ToriGraph exited prematurely (code {proc.returncode}) before writing RPC port file."
-                + (f"\nstderr:\n{stderr_tail}" if stderr_tail else "")
-            )
-        time.sleep(0.025)
+            if proc.poll() is not None:
+                stderr_tail = ""
+                try:
+                    with open(err_file, "r", encoding="utf-8", errors="replace") as ef:
+                        stderr_tail = ef.read().strip()
+                except OSError:
+                    pass
+                raise ToriGraphError(
+                    f"ToriGraph exited prematurely (code {proc.returncode}) before writing RPC port file."
+                    + (f"\nstderr:\n{stderr_tail}" if stderr_tail else "")
+                )
+            time.sleep(0.025)
+    except BaseException:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
+        shutil.rmtree(port_dir, ignore_errors=True)
+        try:
+            os.remove(err_file)
+        except OSError:
+            pass
+        raise
 
     if not discovered_endpoint:
         try:
             proc.kill()
         except Exception:
             pass
-        for f in (port_file, err_file):
-            try:
-                os.remove(f)
-            except OSError:
-                pass
+        try:
+            proc.wait(timeout=2.0)
+        except Exception:
+            pass
+        shutil.rmtree(port_dir, ignore_errors=True)
+        try:
+            os.remove(err_file)
+        except OSError:
+            pass
         raise ToriGraphError(
             f"Timed out after {timeout:.1f}s waiting for ToriGraph RPC endpoint from '{exe}'."
         )
@@ -7501,9 +7765,9 @@ def launch(
         spawned_token: Optional[str] = None
         ep_clean = discovered_endpoint.split("?", 1)[0].strip()
         if ep_clean.startswith("tcp://") and ":" in ep_clean[6:]:
-            port_part = ep_clean.rsplit(":", 1)[-1]
-            if port_part.isdigit():
-                port_num = int(port_part)
+            host_part, _, port_part = ep_clean[6:].rpartition(":")
+            if _is_loopback_host(host_part or "127.0.0.1") and _is_ascii_digits(port_part):
+                port_num = _parse_tcp_port(port_part, discovered_endpoint)
                 spawned_token = _read_local_tcp_token_file(port_num)
                 spawned_token_files = [
                     os.fspath(p) for p in _find_local_tcp_token_files(port_num)
@@ -7514,7 +7778,7 @@ def launch(
         session = Session(
             transport,
             process=proc,
-            cleanup_files=[port_file, err_file, *spawned_token_files],
+            cleanup_files=[port_file, port_dir, err_file, *spawned_token_files],
             rpc_timeout=rpc_timeout,
         )
         session._reconnect_info = (discovered_endpoint, float(timeout), spawned_token)
@@ -7524,7 +7788,7 @@ def launch(
         if language:
             session.set_language(language)
         return session
-    except Exception:
+    except BaseException:
         if session is not None:
             try:
                 session.close()
@@ -7540,10 +7804,11 @@ def launch(
         except Exception:
             pass
         try:
-            proc.wait(timeout=1.0)
+            proc.wait(timeout=2.0)
         except Exception:
             pass
-        for f in (port_file, err_file, *spawned_token_files):
+        shutil.rmtree(port_dir, ignore_errors=True)
+        for f in (err_file, *spawned_token_files):
             try:
                 os.remove(f)
             except OSError:

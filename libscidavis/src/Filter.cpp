@@ -37,6 +37,7 @@
 #include "future/core/column/Column.h"
 
 #include <QApplication>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QLocale>
 #include <QRegularExpression>
@@ -96,9 +97,9 @@ void Filter::setInterval(double from, double to)
     if (!d_curve || (d_graph && d_graph->curveIndex(d_curve) < 0)) {
         d_curve = nullptr;
         if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Please assign a curve first!"));
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Please assign a curve first!"));
         return;
     }
     setDataFromCurve(d_curve->title().text(), from, to);
@@ -124,15 +125,24 @@ void Filter::setDataCurve(int curve, double start, double end)
         if (Graph::AxisType::Numeric != type) {
             if (isSilentOrNonInteractive())
                 break;
-            auto ret = QMessageBox::warning((ApplicationWindow *)parent(),
-                                            tr("ToriGraph") + " - " + tr("Warning"),
-                                            tr("At least one of the axis is not numerical!"),
-                                            QMessageBox::Abort | QMessageBox::Ignore);
+            QPointer<Filter> self(this);
+            auto ret = SafeModal::warning((ApplicationWindow *)parent(),
+                                          tr("ToriGraph") + " - " + tr("Warning"),
+                                          tr("At least one of the axis is not numerical!"),
+                                          QMessageBox::Abort | QMessageBox::Ignore);
+            if (!self)
+                return;
             if (QMessageBox::Abort == ret) {
                 d_init_err = true;
                 return;
-            } else
+            } else {
+                if (!d_graph || !d_curve || d_graph->curveIndex(d_curve) < 0) {
+                    d_curve = nullptr;
+                    d_init_err = true;
+                    return;
+                }
                 break;
+            }
         }
 
     std::vector<double> temp(d_curve->dataSize());
@@ -188,11 +198,15 @@ void Filter::setDataCurve(int curve, double start, double end)
         d_y.resize(d_indices.size());
     }
     catch (const std::bad_alloc &e) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Could not allocate memory, operation aborted!\n")
-                                          + tr("Allocator returned: ") + e.what());
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Filter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Could not allocate memory, operation aborted!\n")
+                                        + tr("Allocator returned: ") + e.what());
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
@@ -203,9 +217,15 @@ void Filter::setDataCurve(int curve, double start, double end)
         d_y[ii] = d_curve->y(static_cast<int>(d_indices[ii]));
     }
 
-    if (!isDataAcceptable()) {
-        d_init_err = true;
-        return;
+    {
+        QPointer<Filter> self(this);
+        if (!isDataAcceptable()) {
+            if (self)
+                d_init_err = true;
+            return;
+        }
+        if (!self)
+            return;
     }
 
     // ensure range is within data range
@@ -225,11 +245,15 @@ bool Filter::isDataAcceptable() const
 {
 
     if (d_x.size() < unsigned(d_min_points)) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("You need at least %1 points in order to perform this operation!")
-                                          .arg(d_min_points));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<const Filter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("You need at least %1 points in order to perform this operation!")
+                                        .arg(d_min_points));
+            if (!self)
+                return false;
+        }
         return false;
     }
     return true;
@@ -238,9 +262,13 @@ bool Filter::isDataAcceptable() const
 int Filter::curveIndex(const QString &curveTitle, Graph *const g)
 {
     if (curveTitle.isEmpty()) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("Filter Error"),
-                                  tr("Please enter a valid curve name!"));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Filter> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(), tr("Filter Error"),
+                                tr("Please enter a valid curve name!"));
+            if (!self)
+                return -1;
+        }
         d_init_err = true;
         return -1;
     }
@@ -290,11 +318,15 @@ void Filter::setColor(const QString &colorName)
     else if (colorName == "darkYellow")
         c = QColor(Qt::darkYellow);
     if (!ColorButton::isValidColor(c)) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical(
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Filter> self(this);
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("Color Name Error"),
                     tr("The color name '%1' is not valid, a default color (red) will be used instead!")
                             .arg(colorName));
+            if (!self)
+                return;
+        }
         d_curveColor = ColorButton::color(1);
         return;
     }
@@ -321,12 +353,20 @@ bool Filter::run()
     if (!nonInteractive)
         QApplication::setOverrideCursor(Qt::WaitCursor);
 
+    QPointer<Filter> self(this);
     output(); // data analysis and output
+    if (!self) {
+        if (!nonInteractive)
+            QApplication::restoreOverrideCursor();
+        return false;
+    }
     if (ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent()))
         app->updateLog(logInfo());
 
     if (!nonInteractive)
         QApplication::restoreOverrideCursor();
+    if (!self)
+        return false;
     return !d_init_err;
 }
 
@@ -337,6 +377,8 @@ void Filter::output()
 
     // do the data analysis
     calculateOutputData(X, Y);
+    if (d_init_err)
+        return;
 
     addResultCurve(X, Y);
 }

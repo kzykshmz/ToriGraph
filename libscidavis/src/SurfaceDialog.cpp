@@ -29,6 +29,7 @@
 #include "SurfaceDialog.h"
 #include "MyParser.h"
 #include "ApplicationWindow.h"
+#include "SafeModalDialog.h"
 
 #include <QMessageBox>
 #include <QLayout>
@@ -149,6 +150,7 @@ void SurfaceDialog::setLimits(double xs, double xe, double ys, double ye, double
 
 void SurfaceDialog::accept()
 {
+    QPointer<SurfaceDialog> self(this);
     QString Xfrom = boxXFrom->text().toLower();
     QString Xto = boxXTo->text().toLower();
     QString Yfrom = boxYFrom->text().toLower();
@@ -162,8 +164,9 @@ void SurfaceDialog::accept()
         parser.SetExpr(Xfrom);
         fromX = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("X Start limit error"), QStringFromString(e.GetMsg()));
-        boxXFrom->setFocus();
+        SafeModal::critical(this, tr("X Start limit error"), QStringFromString(e.GetMsg()));
+        if (self)
+            boxXFrom->setFocus();
         return;
     }
     try {
@@ -171,8 +174,9 @@ void SurfaceDialog::accept()
         parser.SetExpr(Xto);
         toX = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("X End limit error"), QStringFromString(e.GetMsg()));
-        boxXTo->setFocus();
+        SafeModal::critical(this, tr("X End limit error"), QStringFromString(e.GetMsg()));
+        if (self)
+            boxXTo->setFocus();
         return;
     }
 
@@ -181,8 +185,9 @@ void SurfaceDialog::accept()
         parser.SetExpr(Yfrom);
         fromY = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("Y Start limit error"), QStringFromString(e.GetMsg()));
-        boxYFrom->setFocus();
+        SafeModal::critical(this, tr("Y Start limit error"), QStringFromString(e.GetMsg()));
+        if (self)
+            boxYFrom->setFocus();
         return;
     }
     try {
@@ -190,8 +195,9 @@ void SurfaceDialog::accept()
         parser.SetExpr(Yto);
         toY = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("Y End limit error"), QStringFromString(e.GetMsg()));
-        boxYTo->setFocus();
+        SafeModal::critical(this, tr("Y End limit error"), QStringFromString(e.GetMsg()));
+        if (self)
+            boxYTo->setFocus();
         return;
     }
     try {
@@ -199,8 +205,9 @@ void SurfaceDialog::accept()
         parser.SetExpr(Zfrom);
         fromZ = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("Z Start limit error"), QStringFromString(e.GetMsg()));
-        boxZFrom->setFocus();
+        SafeModal::critical(this, tr("Z Start limit error"), QStringFromString(e.GetMsg()));
+        if (self)
+            boxZFrom->setFocus();
         return;
     }
     try {
@@ -208,15 +215,17 @@ void SurfaceDialog::accept()
         parser.SetExpr(Zto);
         toZ = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("Z End limit error"), QStringFromString(e.GetMsg()));
-        boxZTo->setFocus();
+        SafeModal::critical(this, tr("Z End limit error"), QStringFromString(e.GetMsg()));
+        if (self)
+            boxZTo->setFocus();
         return;
     }
 
     if (fromX >= toX || fromY >= toY || fromZ >= toZ) {
-        QMessageBox::critical(0, tr("Input error"),
-                              tr("Please enter limits that satisfy: from < end!"));
-        boxXTo->setFocus();
+        SafeModal::critical(this, tr("Input error"),
+                            tr("Please enter limits that satisfy: from < end!"));
+        if (self)
+            boxXTo->setFocus();
         return;
     }
 
@@ -236,12 +245,14 @@ void SurfaceDialog::accept()
         y = toY;
         parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(0, tr("Input function error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("Input function error"), QStringFromString(e.GetMsg()));
+        if (!self)
+            return;
         boxFunction->setFocus();
         error = true;
     }
 
-    if (!error) {
+    if (!error && self) {
         emit options(boxFunction->currentText(), fromX, toX, fromY, toY, fromZ, toZ);
         emit custom3DToolBar();
 

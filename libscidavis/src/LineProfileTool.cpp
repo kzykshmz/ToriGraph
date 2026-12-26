@@ -35,6 +35,9 @@
 #include "ArrowMarker.h"
 #include "Graph.h"
 #include "Plot.h"
+#include "SafeModalDialog.h"
+
+#include <QPointer>
 
 #include <QPoint>
 #include <QImage>
@@ -65,8 +68,12 @@ LineProfileTool::LineProfileTool(Graph *graph, int average_pixels)
     }
     if (!d_target) {
         if (d_graph && !ApplicationWindow::isNonInteractiveContext(d_graph)) {
-            QMessageBox::critical(d_graph->window(), tr("Pixel selection warning"),
-                                  tr("Please select an image marker first."));
+            QPointer<Graph> gGuard(d_graph);
+            QPointer<LineProfileTool> self(this);
+            SafeModal::critical(d_graph->window(), tr("Pixel selection warning"),
+                                tr("Please select an image marker first."));
+            if (!self || !gGuard)
+                return;
         }
         hide();
         return;
@@ -99,7 +106,7 @@ bool LineProfileTool::calculateLineProfile(const QPoint &start, const QPoint &en
     QRect rect = target->rect();
     if (!rect.contains(start) || !rect.contains(end)) {
         if (d_graph && !ApplicationWindow::isNonInteractiveContext(d_graph)) {
-            QMessageBox::warning(
+            SafeModal::warning(
                     d_graph, tr("Pixel selection warning"),
                     tr("Please select the end line point inside the image rectangle!"));
         }
@@ -300,9 +307,13 @@ void LineProfileTool::mouseReleaseEvent(QMouseEvent *e)
         return;
     d_dragging = false;
     const QPoint endPos = e->pos();
-    if (resolveTarget() && calculateLineProfile(d_op_start, endPos))
+    QPointer<Graph> gGuard(d_graph);
+    QPointer<LineProfileTool> self(this);
+    const bool ok = resolveTarget() && calculateLineProfile(d_op_start, endPos);
+    if (!self || !gGuard)
+        return;
+    if (ok)
         addLineMarker(d_op_start, endPos);
-    if (d_graph)
-        d_graph->setActiveTool(NULL);
+    gGuard->setActiveTool(NULL);
     // attention: I'm now deleted
 }

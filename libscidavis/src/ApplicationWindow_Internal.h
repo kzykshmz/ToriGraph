@@ -276,14 +276,20 @@ inline Graph *activeGraphForAnalysis(ApplicationWindow *app, QMdiArea &workspace
     }
 
     MultiLayer *plot = static_cast<MultiLayer *>(w);
+    QPointer<QAction> ptrGuard(btnPointer);
     if (plot->isEmpty()) {
         if (!ApplicationWindow::isNonInteractiveContext(app)) {
-            QMessageBox::warning(
-                    app, ApplicationWindow::tr("Warning"),
-                    ApplicationWindow::tr("There are no plot layers available in this window!"));
+            QPointer<QMessageBox> box(new QMessageBox(
+                    QMessageBox::Warning, ApplicationWindow::tr("Warning"),
+                    ApplicationWindow::tr("There are no plot layers available in this window!"),
+                    QMessageBox::Ok, app));
+            if (box) {
+                box->exec();
+                delete box.data();
+            }
         }
-        if (btnPointer)
-            btnPointer->setChecked(true);
+        if (ptrGuard)
+            ptrGuard->setChecked(true);
         return nullptr;
     }
 
@@ -293,12 +299,17 @@ inline Graph *activeGraphForAnalysis(ApplicationWindow *app, QMdiArea &workspace
 
     if (g->isPiePlot()) {
         if (!ApplicationWindow::isNonInteractiveContext(app)) {
-            QMessageBox::warning(
-                    app, ApplicationWindow::tr("Warning"),
-                    ApplicationWindow::tr("This functionality is not available for pie plots!"));
+            QPointer<QMessageBox> box(new QMessageBox(
+                    QMessageBox::Warning, ApplicationWindow::tr("Warning"),
+                    ApplicationWindow::tr("This functionality is not available for pie plots!"),
+                    QMessageBox::Ok, app));
+            if (box) {
+                box->exec();
+                delete box.data();
+            }
         }
-        if (btnPointer)
-            btnPointer->setChecked(true);
+        if (ptrGuard)
+            ptrGuard->setChecked(true);
         return nullptr;
     }
 

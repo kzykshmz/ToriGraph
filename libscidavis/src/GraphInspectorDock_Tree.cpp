@@ -54,6 +54,7 @@
 #include "ImportASCIIDialog.h"
 #include "Workbook.h"
 #include "XlsxImport.h"
+#include "SafeModalDialog.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -353,45 +354,49 @@ void GraphInspectorDock::addReferenceLineInteractive(Graph *g, int defaultOrient
         return;
     }
 
-    QDialog dlg(g->window());
-    dlg.setWindowTitle(tr("Add Reference Line"));
-    dlg.setModal(true);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(g->window())) };
+    if (!dlgGuard.ptr)
+        return;
+    QPointer<QDialog> dlgPtr = dlgGuard.ptr;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Add Reference Line"));
+    dlg->setModal(true);
 
-    QVBoxLayout *mainLay = new QVBoxLayout(&dlg);
+    QVBoxLayout *mainLay = new QVBoxLayout(dlg);
     QGridLayout *grid = new QGridLayout();
     grid->setHorizontalSpacing(10);
     grid->setVerticalSpacing(8);
 
-    QComboBox *orientBox = new QComboBox(&dlg);
+    QComboBox *orientBox = new QComboBox(dlg);
     orientBox->addItem(QCoreApplication::translate("Graph", "Horizontal (Y = const)"), 0);
     orientBox->addItem(QCoreApplication::translate("Graph", "Vertical (X = const)"), 1);
     orientBox->setCurrentIndex(defOrient);
 
-    QComboBox *modeBox = new QComboBox(&dlg);
+    QComboBox *modeBox = new QComboBox(dlg);
     modeBox->addItem(tr("Constant Value"), QString());
     modeBox->addItem(tr("Mean"), QStringLiteral("Mean"));
     modeBox->addItem(tr("Median"), QStringLiteral("Median"));
     modeBox->addItem(tr("Mean + SD"), QStringLiteral("Mean+SD"));
     modeBox->addItem(tr("Mean - SD"), QStringLiteral("Mean-SD"));
 
-    QLineEdit *valEdit = new QLineEdit(QStringLiteral("0"), &dlg);
-    connect(modeBox, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QLineEdit *valEdit = new QLineEdit(QStringLiteral("0"), dlg);
+    connect(modeBox, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
             [modeBox, valEdit](int idx) {
                 valEdit->setEnabled(modeBox->itemData(idx).toString().isEmpty());
             });
 
-    QLineEdit *labelEdit = new QLineEdit(&dlg);
+    QLineEdit *labelEdit = new QLineEdit(dlg);
     labelEdit->setPlaceholderText(
             QCoreApplication::translate("Graph", "Optional label (e.g. Y = 0)"));
 
-    QComboBox *styleBox = new QComboBox(&dlg);
+    QComboBox *styleBox = new QComboBox(dlg);
     styleBox->addItem(QCoreApplication::translate("Graph", "Solid"), int(Qt::SolidLine));
     styleBox->addItem(QCoreApplication::translate("Graph", "Dash"), int(Qt::DashLine));
     styleBox->addItem(QCoreApplication::translate("Graph", "Dot"), int(Qt::DotLine));
     styleBox->addItem(QCoreApplication::translate("Graph", "Dash-Dot"), int(Qt::DashDotLine));
     styleBox->setCurrentIndex(1);
 
-    QDoubleSpinBox *widthSpin = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *widthSpin = new QDoubleSpinBox(dlg);
     widthSpin->setRange(0.5, 12.0);
     widthSpin->setSingleStep(0.5);
     widthSpin->setDecimals(1);
@@ -400,7 +405,7 @@ void GraphInspectorDock::addReferenceLineInteractive(Graph *g, int defaultOrient
 
     QColor chosenColor(0x33, 0x41, 0x55);
     QPushButton *colorBtn =
-            new QPushButton(QCoreApplication::translate("Graph", "Choose Color..."), &dlg);
+            new QPushButton(QCoreApplication::translate("Graph", "Choose Color..."), dlg);
     auto updateColorBtnStyle = [colorBtn](const QColor &c) {
         colorBtn->setStyleSheet(
                 QStringLiteral("QPushButton { background-color: %1; color: %2; padding: 4px 10px; "
@@ -410,42 +415,48 @@ void GraphInspectorDock::addReferenceLineInteractive(Graph *g, int defaultOrient
                                                  : QStringLiteral("#111111")));
     };
     updateColorBtnStyle(chosenColor);
-    connect(colorBtn, &QPushButton::clicked, &dlg, [&dlg, &chosenColor, updateColorBtnStyle]() {
-        const QColor c = pickColorInteractive(
-                &dlg, chosenColor, QCoreApplication::translate("Graph", "Reference Line Color"));
-        if (c.isValid()) {
-            chosenColor = c;
-            updateColorBtnStyle(chosenColor);
-        }
-    });
+    connect(colorBtn, &QPushButton::clicked, dlg,
+            [dlgPtr, &chosenColor, updateColorBtnStyle]() {
+                if (!dlgPtr)
+                    return;
+                const QColor c = pickColorInteractive(
+                        dlgPtr.data(), chosenColor,
+                        QCoreApplication::translate("Graph", "Reference Line Color"));
+                if (!dlgPtr)
+                    return;
+                if (c.isValid()) {
+                    chosenColor = c;
+                    updateColorBtnStyle(chosenColor);
+                }
+            });
 
     QCheckBox *fillCheck = new QCheckBox(
-            QCoreApplication::translate("Graph", "Shade to zero / axis baseline"), &dlg);
+            QCoreApplication::translate("Graph", "Shade to zero / axis baseline"), dlg);
 
-    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Orientation:"), &dlg), 0, 0);
+    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Orientation:"), dlg), 0, 0);
     grid->addWidget(orientBox, 0, 1);
-    grid->addWidget(new QLabel(tr("Position Mode:"), &dlg), 1, 0);
+    grid->addWidget(new QLabel(tr("Position Mode:"), dlg), 1, 0);
     grid->addWidget(modeBox, 1, 1);
-    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Value:"), &dlg), 2, 0);
+    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Value:"), dlg), 2, 0);
     grid->addWidget(valEdit, 2, 1);
-    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Label:"), &dlg), 3, 0);
+    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Label:"), dlg), 3, 0);
     grid->addWidget(labelEdit, 3, 1);
-    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Line Style:"), &dlg), 4, 0);
+    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Line Style:"), dlg), 4, 0);
     grid->addWidget(styleBox, 4, 1);
-    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Line Width:"), &dlg), 5, 0);
+    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Line Width:"), dlg), 5, 0);
     grid->addWidget(widthSpin, 5, 1);
-    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Color:"), &dlg), 6, 0);
+    grid->addWidget(new QLabel(QCoreApplication::translate("Graph", "Color:"), dlg), 6, 0);
     grid->addWidget(colorBtn, 6, 1);
     grid->addWidget(fillCheck, 7, 0, 1, 2);
     mainLay->addLayout(grid);
 
     QDialogButtonBox *bbox =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    connect(bbox, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(bbox, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    connect(bbox, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    connect(bbox, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     mainLay->addWidget(bbox);
 
-    if (dlg.exec() != QDialog::Accepted || !safeG)
+    if (dlgGuard.ptr->exec() != QDialog::Accepted || !safeG || !dlgGuard.ptr)
         return;
 
     const QString statMode = modeBox->currentData().toString();
@@ -1187,10 +1198,12 @@ void GraphInspectorDock::onTreeItemDoubleClicked(QTreeWidgetItem *item, int colu
     case Graph::GraphSelection::Curve:
     case Graph::GraphSelection::ErrorBars:
     case Graph::GraphSelection::Spectrogram:
-        if (!isGroupHeader)
-            d_app->showPlotDialog(g ? int(g->curveKey(primaryId)) : primaryId);
-        else
+        if (!isGroupHeader) {
+            if (g && primaryId >= 0 && primaryId < g->curves())
+                d_app->showPlotDialog(int(g->curveKey(primaryId)));
+        } else {
             d_app->showCurvesDialog();
+        }
         break;
     case Graph::GraphSelection::LegendBox:
         if (!isGroupHeader && g && g->legend() && g->plotWidget()) {
@@ -1331,41 +1344,52 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
         return;
 
     if (item->data(0, RoleNodeDomain).toInt() == 1) {
+        QPointer<GraphInspectorDock> self(this);
+        QPointer<ApplicationWindow> appGuard(d_app);
         QPointer<Table> safeSheet(
                 qobject_cast<Table *>(item->data(0, RoleTablePtr).value<QObject *>()));
         const int nodeType = item->data(0, RoleTableNodeType).toInt();
         const int colIdx = item->data(0, RolePrimaryId).toInt();
         if ((nodeType == 0 || nodeType == 1) && safeSheet) {
-            if (WorkbookManager *wm = WorkbookManager::instance(d_app)) {
-                QMenu bookMenu(d_object_tree);
-                wm->buildSheetMenu(&bookMenu, safeSheet.data(), false);
-                ModernUiTheme::upgradeMenuIcons(&bookMenu);
-                bookMenu.exec(d_object_tree->viewport()->mapToGlobal(pos));
+            if (WorkbookManager *wm = WorkbookManager::instance(appGuard.data())) {
+                SafeWidgetGuard<QMenu> bookMenuGuard{
+                    QPointer<QMenu>(new QMenu(d_object_tree))
+                };
+                if (!bookMenuGuard.ptr)
+                    return;
+                wm->buildSheetMenu(bookMenuGuard.ptr.data(), safeSheet.data(), false);
+                ModernUiTheme::upgradeMenuIcons(bookMenuGuard.ptr.data());
+                bookMenuGuard.ptr->exec(d_object_tree->viewport()->mapToGlobal(pos));
             }
         } else if (nodeType == 2 && safeSheet && colIdx >= 0 && colIdx < safeSheet->numCols()) {
-            QMenu tblMenu(d_object_tree);
-            QAction *actProps = tblMenu.addAction(tr("Column Properties && F(x)=..."));
-            QAction *actTypeFmt = tblMenu.addAction(tr("Column Type && Format..."));
-            QMenu *setAsMenu = tblMenu.addMenu(tr("Set As"));
+            SafeWidgetGuard<QMenu> tblMenuGuard{ QPointer<QMenu>(new QMenu(d_object_tree)) };
+            if (!tblMenuGuard.ptr)
+                return;
+            QMenu *tblMenu = tblMenuGuard.ptr.data();
+            QAction *actProps = tblMenu->addAction(tr("Column Properties && F(x)=..."));
+            QAction *actTypeFmt = tblMenu->addAction(tr("Column Type && Format..."));
+            QMenu *setAsMenu = tblMenu->addMenu(tr("Set As"));
             QAction *actX = setAsMenu->addAction(tr("Set as X"));
             QAction *actY = setAsMenu->addAction(tr("Set as Y"));
             QAction *actZ = setAsMenu->addAction(tr("Set as Z"));
             QAction *actYErr = setAsMenu->addAction(tr("Set as Y Error"));
             QAction *actXErr = setAsMenu->addAction(tr("Set as X Error"));
             QAction *actNone = setAsMenu->addAction(tr("Disregard (None)"));
-            QMenu *plotMenu = tblMenu.addMenu(tr("&Plot"));
+            QMenu *plotMenu = tblMenu->addMenu(tr("&Plot"));
             QAction *actPlotLP = plotMenu->addAction(tr("Line + S&ymbol"));
             QAction *actPlotL = plotMenu->addAction(tr("&Line"));
             QAction *actPlotP = plotMenu->addAction(tr("&Scatter"));
-            tblMenu.addSeparator();
-            QAction *actDel = tblMenu.addAction(
+            tblMenu->addSeparator();
+            QAction *actDel = tblMenu->addAction(
                     IconLoader::duotoneIcon(QStringLiteral("delete"), 14),
                     tr("Delete Column"));
-            ModernUiTheme::upgradeMenuIcons(&tblMenu);
-            QAction *picked = tblMenu.exec(d_object_tree->viewport()->mapToGlobal(pos));
-            if (!picked || !safeSheet || colIdx >= safeSheet->numCols())
+            ModernUiTheme::upgradeMenuIcons(tblMenu);
+            QAction *picked = tblMenu->exec(d_object_tree->viewport()->mapToGlobal(pos));
+            if (!self || !tblMenuGuard.ptr || !picked || !safeSheet || colIdx >= safeSheet->numCols())
                 return;
             auto selectSingleCol = [&]() {
+                if (!safeSheet)
+                    return;
                 safeSheet->goToCell(0, colIdx);
                 if (safeSheet->d_future_table)
                     safeSheet->d_future_table->setCurrentColumn(colIdx);
@@ -1378,40 +1402,52 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
             };
             if (picked == actProps) {
                 safeSheet->goToCell(0, colIdx);
-                safeSheet->showColumnPropertiesDialog(colIdx);
+                if (safeSheet)
+                    safeSheet->showColumnPropertiesDialog(colIdx);
             } else if (picked == actTypeFmt) {
                 selectSingleCol();
-                if (safeSheet->d_future_table)
+                if (safeSheet && safeSheet->d_future_table)
                     safeSheet->d_future_table->editTypeAndFormatOfSelectedColumns();
             } else if (picked == actX) {
                 safeSheet->setColPlotDesignation(colIdx, SciDAVis::X);
-                refreshObjectTree();
+                if (self)
+                    self->refreshObjectTree();
             } else if (picked == actY) {
                 safeSheet->setColPlotDesignation(colIdx, SciDAVis::Y);
-                refreshObjectTree();
+                if (self)
+                    self->refreshObjectTree();
             } else if (picked == actZ) {
                 safeSheet->setColPlotDesignation(colIdx, SciDAVis::Z);
-                refreshObjectTree();
+                if (self)
+                    self->refreshObjectTree();
             } else if (picked == actYErr) {
                 safeSheet->setColPlotDesignation(colIdx, SciDAVis::yErr);
-                refreshObjectTree();
+                if (self)
+                    self->refreshObjectTree();
             } else if (picked == actXErr) {
                 safeSheet->setColPlotDesignation(colIdx, SciDAVis::xErr);
-                refreshObjectTree();
+                if (self)
+                    self->refreshObjectTree();
             } else if (picked == actNone) {
                 safeSheet->setColPlotDesignation(colIdx, SciDAVis::noDesignation);
-                refreshObjectTree();
+                if (self)
+                    self->refreshObjectTree();
             } else if (picked == actPlotLP || picked == actPlotL || picked == actPlotP) {
                 selectSingleCol();
-                d_app->activateSubWindow(safeSheet.data());
+                if (!appGuard || !safeSheet)
+                    return;
+                appGuard->activateSubWindow(safeSheet.data());
+                if (!appGuard)
+                    return;
                 const int style = (picked == actPlotLP) ? Graph::LineSymbols
                                 : (picked == actPlotL)  ? Graph::Line
                                                         : Graph::Scatter;
-                d_app->selectPlotType(style);
+                appGuard->selectPlotType(style);
             } else if (picked == actDel) {
                 if (safeSheet->d_future_table)
                     safeSheet->d_future_table->removeColumns(colIdx, 1);
-                refreshObjectTree();
+                if (self)
+                    self->refreshObjectTree();
             }
         }
         return;

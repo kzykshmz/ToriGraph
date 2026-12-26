@@ -31,6 +31,7 @@
 #include "Graph.h"
 #include "I18nJapanese.h"
 #include "PxMmSpinBox.h"
+#include "SafeModalDialog.h"
 
 #include <QLayout>
 #include <QSpinBox>
@@ -733,10 +734,10 @@ void LayerDialog::update()
 
     if (graphs > 0 && cellLayers > 0 && !fitBox->isChecked()) {
         if (cols > cellLayers) {
-            QMessageBox::warning(this, tr("Columns input error"),
-                                 tr("The number of columns you've entered is greater than the "
-                                    "number of graphs (%1)!")
-                                         .arg(cellLayers));
+            SafeModal::warning(this, tr("Columns input error"),
+                               tr("The number of columns you've entered is greater than the "
+                                  "number of graphs (%1)!")
+                                       .arg(cellLayers));
             if (!self)
                 return;
             boxX->setFocus();
@@ -745,10 +746,10 @@ void LayerDialog::update()
         }
 
         if (rows > cellLayers) {
-            QMessageBox::warning(this, tr("Rows input error"),
-                                 tr("The number of rows you've entered is greater than the number "
-                                    "of graphs (%1)!")
-                                         .arg(cellLayers));
+            SafeModal::warning(this, tr("Rows input error"),
+                               tr("The number of rows you've entered is greater than the number "
+                                  "of graphs (%1)!")
+                                       .arg(cellLayers));
             if (!self)
                 return;
             boxY->setFocus();
@@ -757,13 +758,13 @@ void LayerDialog::update()
         }
 
         if (rows * cols < cellLayers) {
-            QMessageBox::warning(this, tr("Grid input error"),
-                                 tr("The grid (%1 x %2 = %3 cells) is too small for the %4 "
-                                    "layer(s) that occupy a grid cell!")
-                                         .arg(cols)
-                                         .arg(rows)
-                                         .arg(rows * cols)
-                                         .arg(cellLayers));
+            SafeModal::warning(this, tr("Grid input error"),
+                               tr("The grid (%1 x %2 = %3 cells) is too small for the %4 "
+                                  "layer(s) that occupy a grid cell!")
+                                       .arg(cols)
+                                       .arg(rows)
+                                       .arg(rows * cols)
+                                       .arg(cellLayers));
             if (!self)
                 return;
             boxX->setFocus();
@@ -787,7 +788,7 @@ void LayerDialog::update()
             }
         }
         if (nonEmptyLayers > 0 && !ApplicationWindow::isNonInteractiveContext(this)) {
-            const QMessageBox::StandardButton ans = QMessageBox::question(
+            const QMessageBox::StandardButton ans = SafeModal::question(
                     this, tr("Delete Non-Empty Layers?"),
                     tr("%1 of the %2 layer(s) to be removed contain %3 plotted item(s).\n"
                        "Are you sure you want to delete these layers and their curves?")

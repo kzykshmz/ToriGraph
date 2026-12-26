@@ -59,7 +59,7 @@ private:
     void calculateOutputData(std::vector<double>& x, std::vector<double>& y) override;
 
     //! The filter type.
-    FilterType d_filter_type;
+    FilterType d_filter_type = LowPass;
 
     //! Cutoff frequency for Low Pass and High Pass filters. Lower edge of the band for Band Pass and Band block filters.
     double d_low_freq;

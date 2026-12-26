@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "PluginFit.h"
+#include "SafeModalDialog.h"
 
 #include <QLibrary>
 #include <QMessageBox>
@@ -60,12 +61,16 @@ void PluginFit::init()
 
 bool PluginFit::load(const QString &pluginName)
 {
+    QPointer<PluginFit> self(this);
     if (!QFile::exists(pluginName)) {
         d_init_err = true;
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical(
+        if (!isSilentOrNonInteractive()) {
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("File not found"),
                     tr("Plugin file: <p><b> %1 </b> <p>not found. Operation aborted!").arg(pluginName));
+            if (!self)
+                return false;
+        }
         return false;
     }
 
@@ -74,44 +79,56 @@ bool PluginFit::load(const QString &pluginName)
     auto new_fsimplex = (fit_function_simplex)lib.resolve("function_d");
     if (!new_fsimplex) {
         d_init_err = true;
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical(
+        if (!isSilentOrNonInteractive()) {
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("Plugin Error"),
                     tr("The plugin does not implement a %1 method necessary for simplex fitting.")
                             .arg("function_d"));
+            if (!self)
+                return false;
+        }
         return false;
     }
 
     auto new_f = (fit_function)lib.resolve("function_f");
     if (!new_f) {
         d_init_err = true;
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("Plugin Error"),
-                                  tr("The plugin does not implement a %1 method necessary for "
-                                     "Levenberg-Marquardt fitting.")
-                                          .arg("function_f"));
+        if (!isSilentOrNonInteractive()) {
+            SafeModal::critical((ApplicationWindow *)parent(), tr("Plugin Error"),
+                                tr("The plugin does not implement a %1 method necessary for "
+                                   "Levenberg-Marquardt fitting.")
+                                        .arg("function_f"));
+            if (!self)
+                return false;
+        }
         return false;
     }
 
     auto new_df = (fit_function_df)lib.resolve("function_df");
     if (!new_df) {
         d_init_err = true;
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("Plugin Error"),
-                                  tr("The plugin does not implement a %1 method necessary for "
-                                     "Levenberg-Marquardt fitting.")
-                                          .arg("function_df"));
+        if (!isSilentOrNonInteractive()) {
+            SafeModal::critical((ApplicationWindow *)parent(), tr("Plugin Error"),
+                                tr("The plugin does not implement a %1 method necessary for "
+                                   "Levenberg-Marquardt fitting.")
+                                        .arg("function_df"));
+            if (!self)
+                return false;
+        }
         return false;
     }
 
     auto new_fdf = (fit_function_fdf)lib.resolve("function_fdf");
     if (!new_fdf) {
         d_init_err = true;
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("Plugin Error"),
-                                  tr("The plugin does not implement a %1 method necessary for "
-                                     "Levenberg-Marquardt fitting.")
-                                          .arg("function_fdf"));
+        if (!isSilentOrNonInteractive()) {
+            SafeModal::critical((ApplicationWindow *)parent(), tr("Plugin Error"),
+                                tr("The plugin does not implement a %1 method necessary for "
+                                   "Levenberg-Marquardt fitting.")
+                                        .arg("function_fdf"));
+            if (!self)
+                return false;
+        }
         return false;
     }
 

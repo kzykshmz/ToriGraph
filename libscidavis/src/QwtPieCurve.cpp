@@ -179,13 +179,22 @@ void QwtPieCurve::drawPie(QPainter *painter, const QwtScaleMap &xMap, const QwtS
     }
     const QRectF pieRect(pieCx - radius, pieCy - radius, 2.0 * radius, 2.0 * radius);
 
-    double sum = 0.0;
+    double maxAbs = 0.0;
+    for (int i = from; i <= to; i++) {
+        const double yi = y(i);
+        if (std::isfinite(yi) && yi > maxAbs)
+            maxAbs = yi;
+    }
+    if (maxAbs <= 0.0)
+        return;
+
+    double scaledSum = 0.0;
     for (int i = from; i <= to; i++) {
         const double yi = y(i);
         if (std::isfinite(yi) && yi > 0.0)
-            sum += yi;
+            scaledSum += yi / maxAbs;
     }
-    if (sum <= 0.0)
+    if (scaledSum <= 0.0 || !std::isfinite(scaledSum))
         return;
 
     const double sc = Plot::printDeviceScale() * pieScreenZoomScale(plot());
@@ -205,7 +214,7 @@ void QwtPieCurve::drawPie(QPainter *painter, const QwtScaleMap &xMap, const QwtS
         if (!std::isfinite(yi) || yi <= 0.0)
             continue;
         const int value = (i == to) ? qMax(0, int(5760 * 0.75) + 5760 - angle)
-                                    : qRound(yi / sum * 5760.0);
+                                    : qRound((yi / maxAbs) / scaledSum * 5760.0);
         painter->setBrush(QBrush(color(i), QwtPlotCurve::brush().style()));
         painter->drawPie(pieRect, -angle, -value);
         angle += value;
@@ -263,15 +272,21 @@ bool QwtPieCurve::loadData()
             ? d_table->columnType(ycol)
             : y_col_ptr->columnMode();
 
+    QLocale locNoGroup;
+    locNoGroup.setNumberOptions((locNoGroup.numberOptions() & ~QLocale::OmitGroupSeparator)
+                                | QLocale::RejectGroupSeparator);
+    QLocale cLocNoGroup = QLocale::c();
+    cLocNoGroup.setNumberOptions(QLocale::RejectGroupSeparator);
+
     for (int row = startR; row <= endR; row++) {
         if (!y_col_ptr->isInvalid(row) && !y_col_ptr->isMasked(row)) {
             double val = 0.0;
             if (yColType == SciDAVis::ColumnMode::Text) {
                 const QString yval = y_col_ptr->textAt(row);
                 bool valid_data = false;
-                val = QLocale().toDouble(yval, &valid_data);
+                val = locNoGroup.toDouble(yval, &valid_data);
                 if (!valid_data)
-                    val = QLocale::c().toDouble(yval, &valid_data);
+                    val = cLocNoGroup.toDouble(yval, &valid_data);
                 if (!valid_data)
                     continue;
             } else {

@@ -32,6 +32,7 @@
 #include "Graph.h"
 #include "PolynomialFit.h"
 #include "RecalcEngine.h"
+#include "SafeModalDialog.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -41,12 +42,10 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
-#include <QScopedValueRollback>
 #include <QSpinBox>
 #include <QVBoxLayout>
-#include <memory>
 
 PolynomFitDialog::PolynomFitDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
 {
@@ -141,8 +140,9 @@ void PolynomFitDialog::accept()
 
 void PolynomFitDialog::fit()
 {
-    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
-    if (!app) {
+    QPointer<PolynomFitDialog> self(this);
+    QPointer<ApplicationWindow> appGuard(qobject_cast<ApplicationWindow *>(parent()));
+    if (!appGuard) {
         QDialog::accept();
         return;
     }
@@ -151,8 +151,8 @@ void PolynomFitDialog::fit()
     const double start = d_frame->effectiveFrom(&okFrom);
     const double end = d_frame->effectiveTo(&okTo);
     if (!okFrom || !okTo || !(start < end)) {
-        QMessageBox::warning(this, tr("Input error"),
-                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
+        SafeModal::warning(this, tr("Input error"),
+                           tr("Please enter valid X limits that satisfy Xmin < Xmax."));
         return;
     }
 
@@ -163,12 +163,35 @@ void PolynomFitDialog::fit()
     RecalcManager::recordLastAnalysisTool(QStringLiteral("PolyFit"), settings);
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
 
-    Graph *g = d_frame->graph();
-    Table *srcTbl = d_frame->selectedTable();
+    QPointer<Graph> g(d_frame->graph());
+    const bool hasGraph = (g != nullptr);
+    QPointer<Table> srcTbl(d_frame->selectedTable());
     const bool plotCurve = d_frame->plotResultToGraph();
-    QScopedValueRollback<bool> logGuard(app->writeFitResultsToLog, d_frame->writeToLog());
+    const QString selectedXCol = d_frame->selectedXColumnName();
+    const QString selectedYCol = d_frame->selectedYColumnName();
+    const int startRow = d_frame->selectedStartRow();
+    const int endRow = d_frame->selectedEndRow();
+    const auto outDest = d_frame->outputDestination();
 
-    std::unique_ptr<PolynomialFit> fitter;
+    struct LogFlagGuard
+    {
+        QPointer<ApplicationWindow> app;
+        bool saved = false;
+        LogFlagGuard(ApplicationWindow *a, bool val) : app(a)
+        {
+            if (app) {
+                saved = app->writeFitResultsToLog;
+                app->writeFitResultsToLog = val;
+            }
+        }
+        ~LogFlagGuard()
+        {
+            if (app)
+                app->writeFitResultsToLog = saved;
+        }
+    } logGuard(appGuard.data(), d_frame->writeToLog());
+
+    SafeWidgetGuard<PolynomialFit> fitter;
     QString curveTitle;
     QStringList curvesBefore;
     if (g) {
@@ -176,34 +199,39 @@ void PolynomFitDialog::fit()
         if (curveTitle.isEmpty() && !g->analysableCurvesList().isEmpty())
             curveTitle = g->analysableCurvesList().first();
         curvesBefore = g->curvesList();
-        fitter.reset(new PolynomialFit(app, g, curveTitle, start, end, order, showLegend));
+        fitter.ptr = new PolynomialFit(appGuard.data(), g.data(), curveTitle, start, end, order,
+                                       showLegend);
     } else if (srcTbl) {
-        fitter.reset(new PolynomialFit(app, static_cast<Graph *>(nullptr), order, showLegend));
-        fitter->setDataFromTable(srcTbl, d_frame->selectedXColumnName(),
-                                 d_frame->selectedYColumnName(), d_frame->selectedStartRow(),
-                                 d_frame->selectedEndRow(), start, end);
+        fitter.ptr = new PolynomialFit(appGuard.data(), static_cast<Graph *>(nullptr), order,
+                                       showLegend);
+        if (fitter.ptr) {
+            fitter.ptr->setDataFromTable(srcTbl.data(), selectedXCol, selectedYCol, startRow,
+                                         endRow, start, end);
+        }
     }
-    if (!fitter || fitter->error())
+    if (!self || !appGuard || !fitter.ptr || fitter.ptr->error())
         return;
 
-    fitter->setColor(color);
-    fitter->suppressCurveOutput(!(plotCurve && g != nullptr));
-    fitter->fit();
+    fitter.ptr->setColor(color);
+    fitter.ptr->suppressCurveOutput(!(plotCurve && hasGraph));
+    fitter.ptr->fit();
 
-    if (fitter->error() || fitter->results().empty())
+    if (!self || !appGuard || !fitter.ptr || fitter.ptr->error() || fitter.ptr->results().empty())
         return;
 
-    Table *outSheet = nullptr;
-    const auto outDest = d_frame->outputDestination();
+    QPointer<Table> outSheet;
     if (outDest != XFunctionDialogFrame::OutputNone) {
         Table *targetBookTbl = (outDest == XFunctionDialogFrame::OutputSourceWorkbookSheet)
-                ? srcTbl
+                ? srcTbl.data()
                 : nullptr;
         outSheet = RecalcManager::writeFitResultSheet(
-                app, targetBookTbl, QStringLiteral("FitPoly"),
-                tr("Polynomial Fit (Order %1)").arg(order), fitter->parameterNames(),
-                fitter->results(), fitter->errors(), fitter->rSquare(), fitter->reducedChiSquare(),
-                fitter->degreesOfFreedom(), fitter->rss(), g == nullptr);
+                appGuard.data(), targetBookTbl, QStringLiteral("FitPoly"),
+                tr("Polynomial Fit (Order %1)").arg(order), fitter.ptr->parameterNames(),
+                fitter.ptr->results(), fitter.ptr->errors(), fitter.ptr->rSquare(),
+                fitter.ptr->reducedChiSquare(), fitter.ptr->degreesOfFreedom(), fitter.ptr->rss(),
+                !hasGraph);
+        if (!self || !appGuard)
+            return;
     }
 
     bool linkRegistered = false;
@@ -212,9 +240,10 @@ void PolynomFitDialog::fit()
         linkParams.insert(QStringLiteral("order"), order);
         linkParams.insert(QStringLiteral("showFormula"), showLegend);
         // An X range left at its default is stored as automatic (N1-05).
-        d_frame->writeRangeParams(linkParams, start, end, g == nullptr);
+        if (d_frame)
+            d_frame->writeRangeParams(linkParams, start, end, !hasGraph);
         linkParams.insert(QStringLiteral("color"), color.name());
-        if (g && !curveTitle.isEmpty()) {
+        if (hasGraph && g && !curveTitle.isEmpty()) {
             const QStringList curvesAfter = g->curvesList();
             QString outCurveTitle;
             for (int i = curvesAfter.size() - 1; i >= 0; --i) {
@@ -224,27 +253,31 @@ void PolynomFitDialog::fit()
                 }
             }
             if (!outCurveTitle.isEmpty()) {
-                const int linkId = RecalcManager::instance(app)->registerLink(
-                        app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpPolyFit,
-                        linkParams, outSheet, rMode);
+                const int linkId = RecalcManager::instance(appGuard.data())
+                                           ->registerLink(appGuard.data(), g.data(), srcTbl.data(),
+                                                          curveTitle, outCurveTitle,
+                                                          RecalcManager::OpPolyFit, linkParams,
+                                                          outSheet.data(), rMode);
                 linkRegistered = (linkId > 0);
             }
-        } else if (!g && outSheet) {
-            const QString wsLabel = QStringLiteral("%1:%2")
-                                            .arg(d_frame->selectedXColumnName(),
-                                                 d_frame->selectedYColumnName());
-            const int linkId = RecalcManager::instance(app)->registerLink(
-                    app, nullptr, srcTbl, wsLabel, QString(), RecalcManager::OpPolyFit, linkParams,
-                    outSheet, rMode);
+        } else if (!hasGraph && outSheet) {
+            const QString wsLabel = QStringLiteral("%1:%2").arg(selectedXCol, selectedYCol);
+            const int linkId = RecalcManager::instance(appGuard.data())
+                                       ->registerLink(appGuard.data(), nullptr, srcTbl.data(),
+                                                      wsLabel, QString(), RecalcManager::OpPolyFit,
+                                                      linkParams, outSheet.data(), rMode);
             linkRegistered = (linkId > 0);
         }
+        if (!self || !appGuard)
+            return;
     }
     if (!linkRegistered && srcTbl && outSheet) {
-        RecalcManager::instance(app)->markStaticResultTable(srcTbl, outSheet,
-                                                            tr("Polynomial Fit"));
+        RecalcManager::instance(appGuard.data())
+                ->markStaticResultTable(srcTbl.data(), outSheet.data(), tr("Polynomial Fit"));
     }
 
-    QDialog::accept();
+    if (self)
+        QDialog::accept();
 }
 
 void PolynomFitDialog::setGraph(Graph *g)

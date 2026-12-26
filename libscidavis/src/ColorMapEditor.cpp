@@ -27,6 +27,9 @@
  ***************************************************************************/
 #include "ColorMapEditor.h"
 #include "ColorButton.h"
+#include "SafeModalDialog.h"
+
+#include <QPointer>
 
 #include <QPushButton>
 #include <QTableWidget>
@@ -201,13 +204,17 @@ void ColorMapEditor::showColorDialog(int row, int col)
         return;
 
     QColor c = QColor(COLORVALUE(table->item(row, 1)->text()));
-    QColor color = QColorDialog::getColor(c, this);
-    if (!color.isValid() || color == c)
+    QPointer<ColorMapEditor> self(this);
+    QPointer<QTableWidget> tbl(table);
+    QColor color = SafeModal::getColor(c, this);
+    if (!self || !tbl || !color.isValid() || color == c)
         return;
 
-    table->item(row, 1)->setText(color.name());
-    table->item(row, 1)->setForeground(QBrush(color));
-    table->item(row, 1)->setBackground(QBrush(color));
+    if (row >= tbl->rowCount() || !tbl->item(row, 1))
+        return;
+    tbl->item(row, 1)->setText(color.name());
+    tbl->item(row, 1)->setForeground(QBrush(color));
+    tbl->item(row, 1)->setBackground(QBrush(color));
 
     updateColorMap();
 }
@@ -243,13 +250,17 @@ void ColorMapEditor::validateLevel(int row, int col)
         return;
 
     if (row == 0 || row == table->rowCount() - 1) {
-        QMessageBox::critical(this, tr("Input Error"), tr("Sorry, you cannot edit this value!"));
-        table->blockSignals(true);
+        QPointer<ColorMapEditor> self(this);
+        QPointer<QTableWidget> tbl(table);
+        SafeModal::critical(this, tr("Input Error"), tr("Sorry, you cannot edit this value!"));
+        if (!self || !tbl || row >= tbl->rowCount() || !tbl->item(row, 0))
+            return;
+        tbl->blockSignals(true);
         if (!row)
-            table->item(0, 0)->setText(QString::number(min_val));
+            tbl->item(0, 0)->setText(QString::number(min_val));
         else
-            table->item(row, 0)->setText(QString::number(max_val));
-        table->blockSignals(false);
+            tbl->item(row, 0)->setText(QString::number(max_val));
+        tbl->blockSignals(false);
         return;
     }
 
@@ -260,8 +271,12 @@ void ColorMapEditor::validateLevel(int row, int col)
         val = QLocale::c().toDouble(QString(raw).replace(QLatin1Char(','), QLatin1Char('.')), &ok);
     const bool user_input_error = (!ok || !std::isfinite(val));
     if (user_input_error) {
-        QMessageBox::critical(this, tr("Input Error"),
-                              tr("Please enter a valid color level value!"));
+        QPointer<ColorMapEditor> self(this);
+        QPointer<QTableWidget> tbl(table);
+        SafeModal::critical(this, tr("Input Error"),
+                            tr("Please enter a valid color level value!"));
+        if (!self || !tbl || row >= tbl->rowCount() || !tbl->item(row, 0))
+            return;
     }
 
     const QwtDoubleInterval range(min_val, max_val);

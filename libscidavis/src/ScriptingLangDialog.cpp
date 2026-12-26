@@ -29,6 +29,7 @@
  ***************************************************************************/
 #include "ScriptingLangDialog.h"
 #include "ApplicationWindow.h"
+#include "SafeModalDialog.h"
 
 #include <QListWidget>
 #include <QPushButton>
@@ -78,7 +79,7 @@ void ScriptingLangDialog::accept()
     if (app->setScriptingLang(langList->currentItem()->text()))
         close();
     else
-        QMessageBox::critical(this, tr("Scripting Error"),
-                              tr("Scripting language \"%1\" failed to initialize.")
-                                      .arg(langList->currentItem()->text()));
+        SafeModal::critical(this, tr("Scripting Error"),
+                            tr("Scripting language \"%1\" failed to initialize.")
+                                    .arg(langList->currentItem()->text()));
 }

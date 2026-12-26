@@ -103,6 +103,7 @@
 #include "BoxCurve.h"
 #include "QwtBarCurve.h"
 #include "OpenProjectDialog.h"
+#include "SafeModalDialog.h"
 #include "IconLoader.h"
 #include "core/Project.h"
 #include "core/column/Column.h"
@@ -2536,8 +2537,12 @@ void addCurveQuickStyleMenus(QMenu *menu, ApplicationWindow *app, Graph *g, int 
     QObject::connect(moreColors, &QAction::triggered, menu, [applyColor, appGuard, curColor]() {
         if (!appGuard || ApplicationWindow::isNonInteractiveContext(appGuard))
             return;
-        applyColor(QColorDialog::getColor(curColor.isValid() ? curColor : QColor(Qt::black),
-                                          appGuard, ApplicationWindow::tr("Select Curve Color")));
+        const QColor picked = SafeModal::getColor(
+                curColor.isValid() ? curColor : QColor(Qt::black), appGuard,
+                ApplicationWindow::tr("Select Curve Color"));
+        if (!appGuard)
+            return;
+        applyColor(picked);
     });
 
     // 線幅は pt で示し、インスペクタと同じく QPen の幅にそのまま入れる（1 pt = 幅 1）。
@@ -3358,8 +3363,8 @@ void ApplicationWindow::showMoreWindows()
 {
     if (explorerWindow.isVisible()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::information(this, "ToriGraph",
-                                     tr("Please use the project explorer to select a window!"));
+            SafeModal::information(this, "ToriGraph",
+                                   tr("Please use the project explorer to select a window!"));
         }
     } else
         explorerWindow.show();
@@ -3468,9 +3473,11 @@ void ApplicationWindow::showWindowPopupMenu(const QPoint &p)
 {
     if (isNonInteractiveContext(this))
         return;
-    if (auto m = showWindowPopupMenuImpl(lv.itemAt(p))) {
+    QPointer<QMenu> m(showWindowPopupMenuImpl(lv.itemAt(p)));
+    if (m) {
         m->exec(lv.mapToGlobal(p) + QPoint(0, lv.header()->height()));
-        m->deleteLater();
+        if (m)
+            m->deleteLater();
     }
 }
 
@@ -3506,24 +3513,26 @@ QMenu *ApplicationWindow::showWindowPopupMenuImpl(QTreeWidgetItem *it)
 
 void ApplicationWindow::showCurveContextMenu(int curveKey)
 {
-    auto m = showCurveContextMenuImpl(curveKey);
+    QPointer<QMenu> m(showCurveContextMenuImpl(curveKey));
     if (!m)
         return;
     MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
     Graph *g = ml ? ml->activeGraph() : nullptr;
-    m->exec(ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml));
-    m->deleteLater();
+    m->exec(ToriUx::menuPosOutsideGraph(m.data(), QCursor::pos(), g, ml));
+    if (m)
+        m->deleteLater();
 }
 
 void ApplicationWindow::showMarkerPopupMenu()
 {
-    auto m = showMarkerPopupMenuImpl();
+    QPointer<QMenu> m(showMarkerPopupMenuImpl());
     if (!m)
         return;
     MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
     Graph *g = ml ? ml->activeGraph() : nullptr;
-    m->exec(ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml));
-    m->deleteLater();
+    m->exec(ToriUx::menuPosOutsideGraph(m.data(), QCursor::pos(), g, ml));
+    if (m)
+        m->deleteLater();
 }
 
 void ApplicationWindow::showGraphContextMenu()
@@ -3533,10 +3542,12 @@ void ApplicationWindow::showGraphContextMenu()
     MultiLayer *plot = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
     if (!plot)
         return;
-    QMenu cm(this);
-    buildGraphContextMenu(cm, plot, false);
-    ModernUiTheme::upgradeMenuIcons(&cm);
-    cm.exec(ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot));
+    SafeWidgetGuard<QMenu> cm{ QPointer<QMenu>(new QMenu(this)) };
+    if (!cm.ptr)
+        return;
+    buildGraphContextMenu(*cm.ptr, plot, false);
+    ModernUiTheme::upgradeMenuIcons(cm.ptr);
+    cm.ptr->exec(ToriUx::menuPosOutsideGraph(cm.ptr, QCursor::pos(), plot->activeGraph(), plot));
 }
 
 void ApplicationWindow::showLayerButtonContextMenu()
@@ -3546,10 +3557,12 @@ void ApplicationWindow::showLayerButtonContextMenu()
     MultiLayer *plot = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
     if (!plot || !plot->activeGraph())
         return;
-    QMenu cm(this);
-    buildGraphContextMenu(cm, plot, true);
-    ModernUiTheme::upgradeMenuIcons(&cm);
-    cm.exec(ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot));
+    SafeWidgetGuard<QMenu> cm{ QPointer<QMenu>(new QMenu(this)) };
+    if (!cm.ptr)
+        return;
+    buildGraphContextMenu(*cm.ptr, plot, true);
+    ModernUiTheme::upgradeMenuIcons(cm.ptr);
+    cm.ptr->exec(ToriUx::menuPosOutsideGraph(cm.ptr, QCursor::pos(), plot->activeGraph(), plot));
 }
 
 void ApplicationWindow::showWindowContextMenu()
@@ -3560,62 +3573,64 @@ void ApplicationWindow::showWindowContextMenu()
     if (!w)
         return;
 
-    QMenu cm(this);
+    SafeWidgetGuard<QMenu> cm{ QPointer<QMenu>(new QMenu(this)) };
+    if (!cm.ptr)
+        return;
     QPoint execPos = QCursor::pos();
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(w)) {
-        buildGraphContextMenu(cm, ml, false);
-        ModernUiTheme::upgradeMenuIcons(&cm);
-        execPos = ToriUx::menuPosOutsideGraph(&cm, execPos, ml->activeGraph(), ml);
+        buildGraphContextMenu(*cm.ptr, ml, false);
+        ModernUiTheme::upgradeMenuIcons(cm.ptr);
+        execPos = ToriUx::menuPosOutsideGraph(cm.ptr, execPos, ml->activeGraph(), ml);
     } else if (w->inherits("Graph3D")) {
         Graph3D *g = (Graph3D *)w;
         if (!g->hasData()) {
-            QMenu *plot3D = cm.addMenu(tr("3D &Plot"));
+            QMenu *plot3D = cm.ptr->addMenu(tr("3D &Plot"));
             plot3D->addAction(actionAdd3DData);
             plot3D->addAction(tr("&Matrix..."), this, SLOT(add3DMatrixPlot()));
             plot3D->addAction(actionEditSurfacePlot);
         } else {
             if (g->getTable())
-                cm.addAction(tr("Choose &Data Set..."), this, SLOT(change3DData()));
+                cm.ptr->addAction(tr("Choose &Data Set..."), this, SLOT(change3DData()));
             else if (g->matrix())
-                cm.addAction(tr("Choose &Matrix..."), this, SLOT(change3DMatrix()));
+                cm.ptr->addAction(tr("Choose &Matrix..."), this, SLOT(change3DMatrix()));
             else if (g->userFunction())
-                cm.addAction(actionEditSurfacePlot);
-            cm.addAction(IconLoader::load("clear"), tr("C&lear"), g, SLOT(clearData()));
+                cm.ptr->addAction(actionEditSurfacePlot);
+            cm.ptr->addAction(IconLoader::load("clear"), tr("C&lear"), g, SLOT(clearData()));
         }
 
-        cm.addSeparator();
-        cm.addAction(actionRename);
-        cm.addAction(actionCopyWindow);
-        cm.addSeparator();
-        cm.addAction(tr("&Copy Graph"), g, SLOT(copyImage()));
+        cm.ptr->addSeparator();
+        cm.ptr->addAction(actionRename);
+        cm.ptr->addAction(actionCopyWindow);
+        cm.ptr->addSeparator();
+        cm.ptr->addAction(tr("&Copy Graph"), g, SLOT(copyImage()));
         if (QAction *aPptx = findChild<QAction *>(QStringLiteral("actionSendToPowerPoint")))
-            cm.addAction(aPptx); // E8
-        cm.addAction(tr("&Export"), this, SLOT(exportGraph()));
-        cm.addAction(actionPrint);
-        cm.addSeparator();
-        cm.addAction(actionCloseWindow);
-        cm.ensurePolished();
+            cm.ptr->addAction(aPptx); // E8
+        cm.ptr->addAction(tr("&Export"), this, SLOT(exportGraph()));
+        cm.ptr->addAction(actionPrint);
+        cm.ptr->addSeparator();
+        cm.ptr->addAction(actionCloseWindow);
+        cm.ptr->ensurePolished();
         const QRect g3dRect(g->mapToGlobal(QPoint(0, 0)), g->size());
         const QRect bounds = ToriUx::workspacePopupBounds(g, execPos, false);
-        execPos = ToriUx::placeRectOutsideAvoid(cm.sizeHint(), execPos, g3dRect, g3dRect, bounds);
+        execPos = ToriUx::placeRectOutsideAvoid(cm.ptr->sizeHint(), execPos, g3dRect, g3dRect, bounds);
     } else if (w->inherits("Matrix")) {
         Matrix *t = (Matrix *)w;
-        cm.addAction(IconLoader::load("cut"), tr("Cu&t"), t, SLOT(cutSelection()));
-        cm.addAction(IconLoader::load("copy"), tr("&Copy"), t, SLOT(copySelection()));
-        cm.addAction(IconLoader::load("paste"), tr("&Paste"), t, SLOT(pasteSelection()));
-        cm.addSeparator();
-        cm.addAction(tr("&Insert Row"), t, SLOT(insertRow()));
-        cm.addAction(tr("&Insert Column"), t, SLOT(insertColumn()));
+        cm.ptr->addAction(IconLoader::load("cut"), tr("Cu&t"), t, SLOT(cutSelection()));
+        cm.ptr->addAction(IconLoader::load("copy"), tr("&Copy"), t, SLOT(copySelection()));
+        cm.ptr->addAction(IconLoader::load("paste"), tr("&Paste"), t, SLOT(pasteSelection()));
+        cm.ptr->addSeparator();
+        cm.ptr->addAction(tr("&Insert Row"), t, SLOT(insertRow()));
+        cm.ptr->addAction(tr("&Insert Column"), t, SLOT(insertColumn()));
         if (t->rowsSelected()) {
-            cm.addAction(IconLoader::load("close"), tr("&Delete Rows"), t,
-                         SLOT(deleteSelectedRows()));
+            cm.ptr->addAction(IconLoader::load("close"), tr("&Delete Rows"), t,
+                              SLOT(deleteSelectedRows()));
         } else if (t->columnsSelected()) {
-            cm.addAction(IconLoader::load("close"), tr("&Delete Columns"), t,
-                         SLOT(deleteSelectedColumns()));
+            cm.ptr->addAction(IconLoader::load("close"), tr("&Delete Columns"), t,
+                              SLOT(deleteSelectedColumns()));
         }
-        cm.addAction(IconLoader::load("clear"), tr("Clea&r"), t, SLOT(clearSelection()));
+        cm.ptr->addAction(IconLoader::load("clear"), tr("Clea&r"), t, SLOT(clearSelection()));
     }
-    cm.exec(execPos);
+    cm.ptr->exec(execPos);
 }
 
 void ApplicationWindow::showWindowTitleBarMenu()

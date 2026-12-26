@@ -39,14 +39,17 @@
 #include "Cone3D.h"
 #include "MyParser.h"
 #include "ColorButton.h"
+#include "Plot.h"
 #include "Spectrogram.h"
 #include "core/column/Column.h"
+#include "SafeModalDialog.h"
 
 #include <QApplication>
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QMessageBox>
 #include <QFile>
 #include <QFileDialog>
@@ -76,6 +79,7 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 using namespace std;
 
@@ -229,6 +233,24 @@ bool parsePlotAssociationColumns(Table *table, const QString &assoc, int &xCol, 
     return false;
 }
 
+struct UserFunctionErrorState
+{
+    QString lastReportedKey;
+    QString pendingError;
+};
+
+std::mutex &userFunctionErrorMutex()
+{
+    static std::mutex s_mutex;
+    return s_mutex;
+}
+
+QHash<const UserFunction *, UserFunctionErrorState> &userFunctionErrorStates()
+{
+    static QHash<const UserFunction *, UserFunctionErrorState> s_states;
+    return s_states;
+}
+
 } // namespace
 
 UserFunction::UserFunction(const QString &s, SurfacePlot &pw) : Function(pw)
@@ -250,15 +272,23 @@ double UserFunction::operator()(double x, double y)
         parser.SetExpr(formula);
         result = parser.Eval();
     } catch (mu::ParserError &e) {
-        if (!isGraph3DNonInteractive(nullptr)) {
-            QMessageBox::critical(0, QObject::tr("Input function error"),
-                                  QStringFromString(e.GetMsg()));
+        const QString msg = QStringFromString(e.GetMsg());
+        const QString key = formula + QLatin1Char('\0') + msg;
+        std::lock_guard<std::mutex> lock(userFunctionErrorMutex());
+        UserFunctionErrorState &st = userFunctionErrorStates()[this];
+        if (st.lastReportedKey != key) {
+            st.lastReportedKey = key;
+            st.pendingError = msg;
         }
     }
     return result;
 }
 
-UserFunction::~UserFunction() { }
+UserFunction::~UserFunction()
+{
+    std::lock_guard<std::mutex> lock(userFunctionErrorMutex());
+    userFunctionErrorStates().remove(this);
+}
 
 Graph3D::Graph3D(const QString &label, QWidget *parent, const char *name, Qt::WindowFlags f)
     : MyWidget(label, parent, name, f)
@@ -432,6 +462,25 @@ void Graph3D::addFunction(const QString &s, double xl, double xr, double yl, dou
     func->setMaxZ(zr);
     func->create();
 
+    QString pendingErr;
+    {
+        std::lock_guard<std::mutex> lock(userFunctionErrorMutex());
+        auto it = userFunctionErrorStates().find(func);
+        if (it != userFunctionErrorStates().end() && !it->pendingError.isEmpty()) {
+            pendingErr = it->pendingError;
+            it->pendingError.clear();
+        }
+    }
+    if (!pendingErr.isEmpty() && !isGraph3DNonInteractive(this)) {
+        QPointer<Graph3D> self(this);
+        SafeModal::critical(this, QObject::tr("Input function error"), pendingErr);
+        if (!self)
+            return;
+    }
+
+    if (!sp || !func)
+        return;
+
     sp->legend()->setLimits(zl, zr);
 
     if (sp->plotStyle() == NOPLOT) {
@@ -446,8 +495,11 @@ void Graph3D::addFunction(const QString &s, double xl, double xr, double yl, dou
 void Graph3D::insertFunction(const QString &s, double xl, double xr, double yl, double yr,
                              double zl, double zr)
 {
+    QPointer<Graph3D> self(this);
     addFunction(s, xl, xr, yl, yr, zl, zr);
-    update();
+    if (!self)
+        return;
+    self->update();
 }
 
 void Graph3D::addData(Table *table, int xcol, int ycol)
@@ -484,6 +536,15 @@ void Graph3D::addData(Table *table, int xcol, int ycol)
     double **data = Matrix::allocateMatrixData(xmesh, ymesh);
     gsl_vector *x = gsl_vector_calloc(xmesh);
     gsl_vector *y = gsl_vector_calloc(xmesh);
+    if (!data || !x || !y) {
+        if (x)
+            gsl_vector_free(x);
+        if (y)
+            gsl_vector_free(y);
+        if (data)
+            Matrix::freeMatrixData(data, xmesh);
+        return;
+    }
 
     for (int j = 0; j < ymesh; j++) {
         int k = 0;
@@ -502,13 +563,48 @@ void Graph3D::addData(Table *table, int xcol, int ycol)
         }
     }
 
-    const double minx = gsl_vector_min(x);
-    const double maxx = qMax(minx + 1e-6, gsl_vector_max(x));
-    const double miny = gsl_vector_min(y);
-    const double maxy = gsl_vector_max(y);
-    const double maxz = qMax(1e-6, 0.6 * std::fabs(maxy - miny));
+    double minx = gsl_vector_min(x);
+    double maxx = gsl_vector_max(x);
+    double miny = gsl_vector_min(y);
+    double maxy = gsl_vector_max(y);
+    const double quarterMax = 0.25 * std::numeric_limits<double>::max();
+    if (!std::isfinite(minx) || !std::isfinite(maxx)) {
+        minx = 0.0;
+        maxx = 1.0;
+    } else if (maxx <= minx) {
+        if (std::isfinite(minx + 1e-6) && minx + 1e-6 > minx) {
+            maxx = minx + 1e-6;
+        } else {
+            const double pad = std::max(0.5, 0.5 * std::fabs(minx));
+            if (std::isfinite(minx - pad) && std::isfinite(maxx + pad)) {
+                minx -= pad;
+                maxx += pad;
+            } else if (minx > 0.0) {
+                minx *= 0.5;
+            } else if (minx < 0.0) {
+                maxx *= 0.5;
+            } else {
+                minx = -0.5;
+                maxx = 0.5;
+            }
+        }
+    } else if (!std::isfinite(maxx - minx)) {
+        minx = std::max(minx, -quarterMax);
+        maxx = std::min(maxx, quarterMax);
+    }
+    if (!std::isfinite(miny) || !std::isfinite(maxy)) {
+        miny = 0.0;
+        maxy = 1.0;
+    }
+    const double ySpan = std::fabs(maxy - miny);
+    const double scaledSpan =
+            std::isfinite(ySpan) ? (0.6 * ySpan) : std::fabs(0.6 * maxy - 0.6 * miny);
+    const double maxz = std::isfinite(scaledSpan) ? qMax(1e-6, scaledSpan) : quarterMax;
+    const double legMin = std::isfinite(ySpan) ? miny : std::max(miny, -quarterMax);
+    const double legMax =
+            std::isfinite(ySpan) ? qMax(miny + 1e-9, maxy) : std::min(maxy, quarterMax);
     sp->makeCurrent();
-    sp->legend()->setLimits(miny, qMax(miny + 1e-9, maxy));
+    sp->legend()->setLimits(legMin, legMax);
     sp->loadFromData(data, xmesh, ymesh, minx, maxx, 0.0, maxz);
     resetNonEmptyStyle(); // a NOPLOT left by an earlier degenerate table draws again
 
@@ -972,6 +1068,15 @@ void Graph3D::updateDataXY(Table *table, int xCol, int yCol)
     double **data = Matrix::allocateMatrixData(xmesh, ymesh);
     gsl_vector *x = gsl_vector_alloc(xmesh);
     gsl_vector *y = gsl_vector_alloc(xmesh);
+    if (!data || !x || !y) {
+        if (x)
+            gsl_vector_free(x);
+        if (y)
+            gsl_vector_free(y);
+        if (data)
+            Matrix::freeMatrixData(data, xmesh);
+        return;
+    }
 
     for (j = 0; j < ymesh; j++) {
         int k = 0;
@@ -996,11 +1101,46 @@ void Graph3D::updateDataXY(Table *table, int xCol, int yCol)
     double maxx = gsl_vector_max(x);
     double minz = gsl_vector_min(y);
     double maxz = gsl_vector_max(y);
-    double miny, maxy;
+    const double quarterMax = 0.25 * std::numeric_limits<double>::max();
+    if (!std::isfinite(minx) || !std::isfinite(maxx)) {
+        minx = 0.0;
+        maxx = 1.0;
+    } else if (minx == maxx) {
+        const double pad = std::max(0.5, 0.5 * std::fabs(minx));
+        if (std::isfinite(minx - pad) && std::isfinite(maxx + pad)) {
+            minx -= pad;
+            maxx += pad;
+        } else if (minx > 0.0) {
+            minx *= 0.5;
+        } else if (minx < 0.0) {
+            maxx *= 0.5;
+        } else {
+            minx = -0.5;
+            maxx = 0.5;
+        }
+    } else if (!std::isfinite(maxx - minx)) {
+        minx = std::max(minx, -quarterMax);
+        maxx = std::min(maxx, quarterMax);
+    }
+    if (!std::isfinite(minz) || !std::isfinite(maxz)) {
+        minz = 0.0;
+        maxz = 1.0;
+    } else if (!std::isfinite(maxz - minz)) {
+        minz = std::max(minz, -quarterMax);
+        maxz = std::min(maxz, quarterMax);
+    }
+    double miny = 0.0, maxy = 1.0;
 
     sp->makeCurrent();
     resetNonEmptyStyle();
     sp->coordinates()->axes[Y1].limits(miny, maxy); // actual Y scale limits
+    if (!std::isfinite(miny) || !std::isfinite(maxy)) {
+        miny = 0.0;
+        maxy = 1.0;
+    } else if (!std::isfinite(maxy - miny)) {
+        miny = std::max(miny, -quarterMax);
+        maxy = std::min(maxy, quarterMax);
+    }
     sp->loadFromData(data, xmesh, ymesh, minx, maxx, miny, maxy);
     sp->legend()->setLimits(minz, maxz);
     sp->legend()->setMajors(legendMajorTicks);
@@ -1042,6 +1182,13 @@ void Graph3D::updateDataXYZ(Table *table, int xCol, int yCol, int zCol)
 
     Qwt3D::Triple **data = allocateData(columns, 2);
     gsl_vector *z = gsl_vector_alloc(columns);
+    if (!data || !z) {
+        if (z)
+            gsl_vector_free(z);
+        if (data)
+            deleteData(data, columns);
+        return;
+    }
 
     for (j = 0; j < 2; j++) {
         int k = 0;
@@ -2215,25 +2362,31 @@ void Graph3D::updateColors(const QColor &meshColor, const QColor &axesColor, con
 
 void Graph3D::scaleFonts(double factor)
 {
-    QFont font = sp->coordinates()->axes[X1].numberFont();
-    font.setPointSizeF(font.pointSizeF() * factor);
+    if (!std::isfinite(factor) || factor <= 0.0)
+        return;
+    const double clampedFactor = std::clamp(factor, 0.25, 16.0);
+    auto scaleFont = [clampedFactor](QFont f) {
+        if (f.pointSizeF() > 0.0) {
+            f.setPointSizeF(std::clamp(f.pointSizeF() * clampedFactor, 1.0, 256.0));
+        } else if (f.pixelSize() > 0) {
+            f.setPixelSize(std::clamp(qRound(f.pixelSize() * clampedFactor), 1, 512));
+        }
+        return f;
+    };
+
+    QFont font = scaleFont(sp->coordinates()->axes[X1].numberFont());
     sp->coordinates()->setNumberFont(font);
     sp->legend()->setNumberFont(font);
 
-    titleFnt.setPointSizeF(factor * titleFnt.pointSizeF());
-    sp->setTitleFont(titleFnt.family(), titleFnt.pointSize(), titleFnt.weight(), titleFnt.italic());
+    titleFnt = scaleFont(titleFnt);
+    const int titlePt = (titleFnt.pointSize() > 0)
+            ? titleFnt.pointSize()
+            : std::max(1, qRound(titleFnt.pixelSize() * 0.75));
+    sp->setTitleFont(titleFnt.family(), titlePt, titleFnt.weight(), titleFnt.italic());
 
-    font = xAxisLabelFont();
-    font.setPointSizeF(factor * font.pointSizeF());
-    setXAxisLabelFont(font);
-
-    font = yAxisLabelFont();
-    font.setPointSizeF(factor * font.pointSizeF());
-    setYAxisLabelFont(font);
-
-    font = zAxisLabelFont();
-    font.setPointSizeF(factor * font.pointSizeF());
-    setZAxisLabelFont(font);
+    setXAxisLabelFont(scaleFont(xAxisLabelFont()));
+    setYAxisLabelFont(scaleFont(yAxisLabelFont()));
+    setZAxisLabelFont(scaleFont(zAxisLabelFont()));
 }
 
 void Graph3D::resizeEvent(QResizeEvent *e)
@@ -2253,7 +2406,7 @@ void Graph3D::resizeEvent(QResizeEvent *e)
     if (!ignoreFonts && this->isVisible() && e->oldSize().height() > 0 && e->size().height() > 0) {
         double ratio = (double)e->size().height() / (double)e->oldSize().height();
         if (std::isfinite(ratio) && ratio > 0.0)
-            scaleFonts(ratio);
+            scaleFonts(std::clamp(ratio, 0.25, 4.0));
     }
 
     if (sp)
@@ -2553,7 +2706,7 @@ void Graph3D::setBackGrid(bool b)
 
 void Graph3D::print()
 {
-    if (isGraph3DNonInteractive(this))
+    if (isGraph3DNonInteractive(this) || !sp)
         return;
 
     QPrinter printer;
@@ -2561,21 +2714,23 @@ void Graph3D::print()
     printer.setColorMode(QPrinter::Color);
     printer.setFullPage(false);
 
-    QPrintDialog dialog(&printer, this);
-    if (dialog.exec()) {
-        if (IO::save(sp, "scidavis.png", "PNG")) {
-            QPixmap p;
-            p.load("scidavis.png", "PNG", Qt::ColorOnly);
-
+    QPointer<Graph3D> self(this);
+    SafeWidgetGuard<QPrintDialog> dlgGuard{ QPointer<QPrintDialog>(new QPrintDialog(&printer, this)) };
+    if (!dlgGuard.ptr)
+        return;
+    if (dlgGuard.ptr->exec()) {
+        if (!self || !dlgGuard.ptr)
+            return;
+        const QImage img = renderExportImage(nullptr, 96);
+        if (!self)
+            return;
+        if (!img.isNull()) {
             QPainter paint(&printer);
-            paint.drawPixmap(QPoint(0, 0), p);
+            paint.drawImage(QPoint(0, 0), img);
             paint.end();
-
-            QFile f("scidavis.png");
-            f.remove();
         } else if (!isGraph3DNonInteractive(this))
-            QMessageBox::about(0, tr("IO Error"),
-                               tr("Could not print: <h4>") + QString(name()) + "</h4>.");
+            SafeModal::critical(this, tr("IO Error"),
+                                tr("Could not print: <h4>") + QString(name()) + "</h4>.");
     }
 }
 
@@ -3830,6 +3985,8 @@ bool Graph3D::exportVectorImpl(const QString &fileName, const QString &fileType,
                                           .arg(QDir::toNativeSeparators(fileName)));
             return false;
         }
+        if (!Plot::postProcessPdfCjkFonts(fileName, errOut))
+            return false;
         return true;
     }
 
@@ -4983,9 +5140,16 @@ QString Graph3D::saveAsTemplate(const QString &geometryInfo)
 #else
     QStringList lst = s.split("\n", QString::SkipEmptyParts);
 #endif
-    QStringList l = lst[3].split("\t");
-    l[1] = QString();
-    lst[3] = l.join("\t");
+    for (QString &line : lst) {
+        if (line.startsWith(QLatin1String("SurfaceFunction\t"))) {
+            QStringList l = line.split("\t");
+            if (l.size() > 1) {
+                l[1] = QString();
+                line = l.join("\t");
+            }
+            break;
+        }
+    }
     return lst.join("\n");
 }
 

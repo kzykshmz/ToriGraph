@@ -8,6 +8,7 @@
 #include "ApplicationWindow.h"
 #include "FirstRunGuide.h"
 #include "MultiLayer.h"
+#include "SafeModalDialog.h"
 #include "ShortcutManager.h"
 #include "UsageLog.h"
 
@@ -19,6 +20,7 @@
 #include <QLabel>
 #include <QMdiArea>
 #include <QMenu>
+#include <QPointer>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -107,8 +109,12 @@ void showUsageSummary(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
-    UsageSummaryDialog dlg(app);
-    dlg.exec();
+    QPointer<ApplicationWindow> appGuard(app);
+    SafeWidgetGuard<UsageSummaryDialog> dlgGuard{
+        QPointer<UsageSummaryDialog>(new UsageSummaryDialog(appGuard.data()))
+    };
+    if (dlgGuard.ptr)
+        dlgGuard.ptr->exec();
 }
 
 void showFirstRunGuide(ApplicationWindow *app)

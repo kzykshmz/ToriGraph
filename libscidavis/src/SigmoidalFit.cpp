@@ -32,6 +32,7 @@
 #include <QMessageBox>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 using namespace std;
 
@@ -81,25 +82,39 @@ void SigmoidalFit::init()
 bool SigmoidalFit::calculateFitCurveData(const vector<double> &par, std::vector<double> &X,
                                          std::vector<double> &Y)
 {
+    if (par.size() < 4)
+        return false;
     generateX(X);
     const double dx = par[3];
+    const double nanVal = std::numeric_limits<double>::quiet_NaN();
     for (int i = 0; i < d_points; i++) {
+        if (!std::isfinite(X[i]) || !std::isfinite(par[0]) || !std::isfinite(par[1])
+            || !std::isfinite(par[2]) || !std::isfinite(dx)) {
+            Y[i] = nanVal;
+            continue;
+        }
         const double diff = X[i] - par[2];
         double r = 0.5;
         if (std::fabs(dx) < 1e-300) {
             r = (diff == 0.0) ? 0.5 : ((diff > 0.0) ? 0.0 : 1.0);
         } else {
             const double u = diff / dx;
-            if (!std::isfinite(u))
-                r = (u > 0.0) ? 0.0 : 1.0;
-            else if (u >= 0.0) {
+            if (std::isnan(u)) {
+                Y[i] = nanVal;
+                continue;
+            }
+            if (!std::isfinite(u)) {
+                Y[i] = (u > 0.0) ? par[1] : par[0];
+                continue;
+            }
+            if (u >= 0.0) {
                 const double em = std::exp(-u);
                 r = em / (1.0 + em);
             } else {
                 r = 1.0 / (1.0 + std::exp(u));
             }
         }
-        Y[i] = (par[0] - par[1]) * r + par[1];
+        Y[i] = (r == 0.0) ? par[1] : ((r == 1.0) ? par[0] : (par[0] - par[1]) * r + par[1]);
     }
     return true;
 }

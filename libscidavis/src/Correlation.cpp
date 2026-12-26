@@ -31,6 +31,7 @@
 #include "Plot.h"
 #include "PlotCurve.h"
 #include "ColorButton.h"
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QLocale>
 #include "core/column/Column.h"
@@ -59,22 +60,34 @@ void Correlation::setDataFromTable(Table *t, const QString &colName1, const QStr
     int col2 = d_table->colIndex(colName2);
 
     if (col1 < 0) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::warning((ApplicationWindow *)parent(),
-                                 tr("ToriGraph") + " - " + tr("Error"),
-                                 tr("The data set %1 does not exist!").arg(colName1));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Correlation> self(this);
+            SafeModal::warning((ApplicationWindow *)parent(),
+                               tr("ToriGraph") + " - " + tr("Error"),
+                               tr("The data set %1 does not exist!").arg(colName1));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     } else if (col2 < 0) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::warning((ApplicationWindow *)parent(),
-                                 tr("ToriGraph") + " - " + tr("Error"),
-                                 tr("The data set %1 does not exist!").arg(colName2));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Correlation> self(this);
+            SafeModal::warning((ApplicationWindow *)parent(),
+                               tr("ToriGraph") + " - " + tr("Error"),
+                               tr("The data set %1 does not exist!").arg(colName2));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
 
     unsigned rows = d_table->numRows();
+    if (rows == 0) {
+        d_init_err = true;
+        return;
+    }
     // Zero-pad to at least 2*rows so the circular correlation computed via FFT equals the
     // linear one for every lag written by addResultCurve (|lag| <= rows/2 < rows).
     size_t td_n = 16; // tmp number of points
@@ -85,11 +98,15 @@ void Correlation::setDataFromTable(Table *t, const QString &colName1, const QStr
         d_x.resize(td_n);
         d_y.resize(td_n);
     } catch (const std::bad_alloc &e) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Could not allocate memory, operation aborted!\n")
-                                          + tr("Allocator returned: ") + e.what());
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Correlation> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Could not allocate memory, operation aborted!\n")
+                                        + tr("Allocator returned: ") + e.what());
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
@@ -104,6 +121,8 @@ void Correlation::setDataFromTable(Table *t, const QString &colName1, const QStr
 
 void Correlation::output()
 {
+    if (d_init_err || d_x.empty() || d_y.size() != d_x.size())
+        return;
     // calculate the FFTs of the two functions
     if (gsl_fft_real_radix2_transform(d_x.data(), 1, d_x.size()) == 0
         && gsl_fft_real_radix2_transform(d_y.data(), 1, d_x.size()) == 0) {
@@ -124,9 +143,9 @@ void Correlation::output()
         }
     } else {
         if (!isSilentOrNonInteractive())
-            QMessageBox::warning((ApplicationWindow *)parent(),
-                                 tr("ToriGraph") + " - " + tr("Error"),
-                                 tr("Error in GSL forward FFT operation!"));
+            SafeModal::warning((ApplicationWindow *)parent(),
+                               tr("ToriGraph") + " - " + tr("Error"),
+                               tr("Error in GSL forward FFT operation!"));
         return;
     }
 
@@ -142,6 +161,8 @@ void Correlation::addResultCurve()
         return;
 
     int rows = d_table->numRows();
+    if (rows <= 0 || d_x.size() < static_cast<size_t>(rows))
+        return;
     int cols = d_table->numCols();
     int cols2 = cols + 1;
     d_table->addCol();

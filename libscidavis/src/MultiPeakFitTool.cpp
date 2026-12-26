@@ -210,35 +210,65 @@ void MultiPeakFitTool::selectPeak(QwtPlotCurve *curve, int point_index)
 
 void MultiPeakFitTool::finalize()
 {
-    delete d_picker_tool;
-    d_picker_tool = NULL;
-    if (d_graph && d_graph->plotWidget() && d_graph->plotWidget()->canvas())
-        d_graph->plotWidget()->canvas()->releaseMouse();
+    QPointer<MultiPeakFitTool> self(this);
+    QPointer<Graph> graphGuard(d_graph);
+    QPointer<MultiPeakFit> fitGuard(d_fit);
 
-    if (d_curve && (!d_graph || d_graph->curveIndex(d_curve) < 0))
+    if (d_picker_tool) {
+        delete d_picker_tool;
+        d_picker_tool = NULL;
+    }
+    if (!self)
+        return;
+    if (graphGuard && graphGuard->plotWidget() && graphGuard->plotWidget()->canvas())
+        graphGuard->plotWidget()->canvas()->releaseMouse();
+
+    if (d_curve && (!graphGuard || graphGuard->curveIndex(d_curve) < 0))
         d_curve = nullptr;
-    if (!d_curve && d_graph) {
-        QString selectedTitle = d_graph->selectedCurveTitle();
+    if (!d_curve && graphGuard) {
+        QString selectedTitle = graphGuard->selectedCurveTitle();
         if (!selectedTitle.isEmpty())
-            d_curve = d_graph->curve(selectedTitle);
-        if (!d_curve && d_graph->curves() > 0)
-            d_curve = d_graph->curve(0);
+            d_curve = graphGuard->curve(selectedTitle);
+        if (!d_curve && graphGuard->curves() > 0)
+            d_curve = graphGuard->curve(0);
     }
 
-    if (d_graph && d_curve && d_graph->curveIndex(d_curve) >= 0 && d_fit
-        && d_fit->setDataFromCurve(d_curve->title().text())) {
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        d_fit->seedPeaksFromCenters(d_picked_centers);
-        d_fit->fit();
-        delete d_fit;
-        d_fit = NULL;
-        QApplication::restoreOverrideCursor();
+    if (graphGuard && d_curve && graphGuard->curveIndex(d_curve) >= 0 && fitGuard) {
+        const QString curveTitle = d_curve->title().text();
+        const bool dataOk = fitGuard->setDataFromCurve(curveTitle);
+        if (!self)
+            return;
+        if (!fitGuard) {
+            d_fit = NULL;
+        } else if (dataOk && graphGuard) {
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            fitGuard->seedPeaksFromCenters(d_picked_centers);
+            if (!self) {
+                QApplication::restoreOverrideCursor();
+                return;
+            }
+            if (fitGuard)
+                fitGuard->fit();
+            QApplication::restoreOverrideCursor();
+            if (!self)
+                return;
+            if (fitGuard) {
+                MultiPeakFit *fitToDelete = fitGuard.data();
+                d_fit = NULL;
+                delete fitToDelete;
+            } else {
+                d_fit = NULL;
+            }
+            if (!self)
+                return;
+        }
     }
 
+    if (!self || !graphGuard)
+        return;
     removePeakMarkers();
-    if (d_graph && d_graph->plotWidget())
-        d_graph->plotWidget()->replot();
+    if (graphGuard->plotWidget())
+        graphGuard->plotWidget()->replot();
 
-    if (d_graph)
-        d_graph->setActiveTool(NULL);
+    graphGuard->setActiveTool(NULL);
 }

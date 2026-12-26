@@ -60,6 +60,7 @@
 #include "QwtHistogram.h"
 #include "Grid.h"
 #include "ImportOPJU.h"
+#include "SafeModalDialog.h"
 
 #define OBJECTXOFFSET 200
 
@@ -176,8 +177,8 @@ ImportOPJ::ImportOPJ(ApplicationWindow *app, const QString &filename, const QStr
                 mw->setStatusBarText(QString());
             QApplication::restoreOverrideCursor();
             if (!ApplicationWindow::isNonInteractiveContext(mw)) {
-                QMessageBox::critical(mw, QObject::tr("Origin Project Import Error"),
-                                      QObject::tr("Failed to parse Origin project file."));
+                SafeModal::critical(mw, QObject::tr("Origin Project Import Error"),
+                                    QObject::tr("Failed to parse Origin project file."));
             }
             return;
         }
@@ -199,8 +200,8 @@ ImportOPJ::ImportOPJ(ApplicationWindow *app, const QString &filename, const QStr
             mw->setStatusBarText(QString());
         QApplication::restoreOverrideCursor();
         if (!ApplicationWindow::isNonInteractiveContext(mw)) {
-            QMessageBox::critical(mw, QObject::tr("Origin Project Import Error"),
-                                  QObject::tr(er.what()));
+            SafeModal::critical(mw, QObject::tr("Origin Project Import Error"),
+                                QObject::tr(er.what()));
         }
     } catch (const std::exception &er) {
         parse_error = -2;
@@ -208,8 +209,8 @@ ImportOPJ::ImportOPJ(ApplicationWindow *app, const QString &filename, const QStr
             mw->setStatusBarText(QString());
         QApplication::restoreOverrideCursor();
         if (!ApplicationWindow::isNonInteractiveContext(mw)) {
-            QMessageBox::critical(mw, QObject::tr("Origin Project Import Error"),
-                                  QString::fromUtf8(er.what()));
+            SafeModal::critical(mw, QObject::tr("Origin Project Import Error"),
+                                QString::fromUtf8(er.what()));
         }
     } catch (...) {
         parse_error = -2;
@@ -402,8 +403,8 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
 
         QString name(decodeMbcs(column.name.c_str()));
         scidavis_column->setName(name.replace(QRegExp(".*_"), ""));
-        if (column.command.size() > 0) {
-            scidavis_column->setFormula(Interval<int>(0, maxrows),
+        if (column.command.size() > 0 && maxrows > 0) {
+            scidavis_column->setFormula(Interval<int>(0, maxrows - 1),
                                         QString(decodeMbcs(column.command.c_str())));
             autoRecalcPause.keepOff = true;
             // also when the import ran in Manual mode: a later switch to Auto leaves this
@@ -842,10 +843,10 @@ bool ImportOPJ::importNotes(const OriginFile &opj)
     for (unsigned int n = 0; n < opj.noteCount(); ++n) {
         Origin::Note _note = opj.note(n);
         QString name = decodeMbcs(_note.name.c_str());
-        QRegExp rx("^@(\\S+)$");
-        if (rx.indexIn(name) == 0) {
-            name = name.mid(2, name.length() - 3);
-        }
+        static const QRegularExpression rx(QStringLiteral("^@\\((\\S+)\\)$"));
+        const QRegularExpressionMatch m = rx.match(name);
+        if (m.hasMatch())
+            name = m.captured(1);
         Note *note = mw->newNote(name);
         if (!note)
             return false;
@@ -1030,7 +1031,7 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
             if (!graph)
                 return false;
             int auto_color = 0;
-            int style = 0;
+            int layerStyle = 0;
             QVector<int> originToScidavisCurveIdx(static_cast<int>(layer.curves.size()), -1);
             for (unsigned int c = 0; c < layer.curves.size(); ++c) {
                 Origin::GraphCurve &_curve = layer.curves[c];
@@ -1038,6 +1039,7 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
                 if (data.size() < 2)
                     continue;
                 int color = 0;
+                int style = 0;
                 switch (_curve.type) {
                 case Origin::GraphCurve::Line:
                 case Origin::GraphCurve::LineSeries:
@@ -1148,7 +1150,10 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
                         formulas << decodeMbcs(function.formula.c_str());
                         ranges << function.begin << function.end;
                     }
-                    graph->addFunctionCurve(mw, type, formulas, "x", ranges, function.totalPoints,
+                    if (function.totalPoints <= 0 || function.totalPoints > 1000000)
+                        continue;
+                    const int safePoints = qMax(2, function.totalPoints);
+                    graph->addFunctionCurve(mw, type, formulas, "x", ranges, safePoints,
                                             decodeMbcs(function.name.c_str()));
 
                     mw->updateFunctionLists(type, formulas);
@@ -1160,6 +1165,7 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
 
                 if (graph->curves() <= prevCurves)
                     continue;
+                layerStyle = style;
                 const int curveIdx = graph->curves() - 1;
                 originToScidavisCurveIdx[static_cast<int>(c)] = curveIdx;
                 if (style == Graph::ErrorBars)
@@ -1400,7 +1406,7 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
                     layer.xAxis, layerAxisKind(layer, true, originSheets, importedColumn));
             const auto yr = axisPlotRange(
                     layer.yAxis, layerAxisKind(layer, false, originSheets, importedColumn));
-            if (style == Graph::HorizontalBars) {
+            if (layerStyle == Graph::HorizontalBars) {
                 graph->setScale(0, xr.first, xr.second, layer.xAxis.step, layer.xAxis.majorTicks,
                                 layer.xAxis.minorTicks, layer.xAxis.scale);
                 graph->setScale(2, yr.first, yr.second, layer.yAxis.step, layer.yAxis.majorTicks,

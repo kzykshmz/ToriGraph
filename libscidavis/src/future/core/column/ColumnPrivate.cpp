@@ -789,7 +789,8 @@ void Column::Private::resizeTo(int new_size)
 
 void Column::Private::insertRows(int before, int count)
 {
-    if (before < 0 || count <= 0)
+    if (before < 0 || count <= 0 || !rowsFitInColumn(before, count)
+        || !rowsFitInColumn(rowCount(), count))
         return;
 
     emit d_owner->rowsAboutToBeInserted(d_owner, before, count);
@@ -819,7 +820,7 @@ void Column::Private::insertRows(int before, int count)
 
 void Column::Private::removeRows(int first, int count)
 {
-    if (first < 0 || count <= 0)
+    if (count <= 0 || !rowsFitInColumn(first, count))
         return;
 
     emit d_owner->rowsAboutToBeRemoved(d_owner, first, count);
@@ -830,7 +831,7 @@ void Column::Private::removeRows(int first, int count)
 
     if (first < rowCount()) {
         int corrected_count = count;
-        if (first + count > rowCount())
+        if (static_cast<qint64>(first) + static_cast<qint64>(count) > rowCount())
             corrected_count = rowCount() - first;
 
         switch (d_data_type) {

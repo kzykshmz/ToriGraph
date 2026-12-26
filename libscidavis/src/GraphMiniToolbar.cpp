@@ -29,6 +29,7 @@
 #include "ScalePicker.h"
 #include "Table.h"
 #include "UxNavigation.h"
+#include "SafeModalDialog.h"
 #include "future/core/column/Column.h"
 
 #include <QApplication>
@@ -1305,14 +1306,27 @@ QString GraphMiniToolbar::pickFontFamilyMenu(QWidget *anchorWidget, const QStrin
     if (!self)
         return QString();
     if (picked == otherAct && safeG) {
-        bool ok = false;
         const QFont initial(curNorm.isEmpty() ? QStringLiteral("Arial") : curNorm);
         QWidget *dlgParent = safeG->window();
         if (dlgParent == safeG.data())
             dlgParent = nullptr;
-        const QFont chosen = QFontDialog::getFont(&ok, initial, dlgParent, tr("Select Font Family"));
+        SafeWidgetGuard<QFontDialog> dlgGuard{
+            QPointer<QFontDialog>(new QFontDialog(initial, dlgParent))
+        };
+        if (!dlgGuard.ptr) {
+            d_in_modal_dialog = false;
+            return QString();
+        }
+        dlgGuard.ptr->setWindowTitle(tr("Select Font Family"));
+        const int res = dlgGuard.ptr->exec();
         if (!self)
             return QString();
+        if (!dlgGuard.ptr) {
+            d_in_modal_dialog = false;
+            return QString();
+        }
+        const bool ok = (res == QDialog::Accepted);
+        const QFont chosen = ok ? dlgGuard.ptr->selectedFont() : QFont();
         d_in_modal_dialog = false;
         return (ok && safeG) ? chosen.family() : QString();
     }
@@ -2876,6 +2890,20 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         d_legend_inline_edit->setMinimumWidth(105);
         d_legend_inline_edit->setMaximumWidth(220);
         d_legend_inline_edit->setText(displayText);
+        if (isMainLegend && d_graph) {
+            static const QRegularExpression reCurveIdx(
+                    QStringLiteral("\\\\(?:l\\((\\d+)\\)|[cp]\\{(\\d+)\\})"));
+            const QRegularExpressionMatch cm = reCurveIdx.match(d_legend_inline_prefix);
+            if (cm.hasMatch()) {
+                const int oneBased = !cm.captured(1).isEmpty() ? cm.captured(1).toInt()
+                                                               : cm.captured(2).toInt();
+                if (oneBased >= 1 && oneBased <= d_graph->curves()) {
+                    d_legend_inline_edit->setProperty(
+                            "_origCurveKey",
+                            QVariant::fromValue<qlonglong>(d_graph->curveKey(oneBased - 1)));
+                }
+            }
+        }
         enableInlineLineEditFocus(d_legend_inline_edit);
         connect(d_legend_inline_edit, &QLineEdit::returnPressed, this,
                 &GraphMiniToolbar::onLegendInlineTextCommit);
@@ -3613,9 +3641,23 @@ QColor GraphMiniToolbar::pickColorWithPalettePopup(QWidget *anchorWidget, const 
         QWidget *dlgParent = safeG->window();
         if (dlgParent == safeG.data())
             dlgParent = nullptr;
-        chosen = QColorDialog::getColor(initial, dlgParent, dialogTitle);
+        SafeWidgetGuard<QColorDialog> colorGuard{
+            QPointer<QColorDialog>(new QColorDialog(initial, dlgParent))
+        };
+        if (!colorGuard.ptr) {
+            d_in_modal_dialog = false;
+            return QColor();
+        }
+        colorGuard.ptr->setWindowTitle(dialogTitle);
+        const int cres = colorGuard.ptr->exec();
         if (!self)
             return QColor();
+        if (!colorGuard.ptr) {
+            d_in_modal_dialog = false;
+            return QColor();
+        }
+        if (cres == QDialog::Accepted)
+            chosen = colorGuard.ptr->selectedColor();
     }
     d_in_modal_dialog = false;
     if (safeG && chosen.isValid())
@@ -3631,14 +3673,21 @@ void GraphMiniToolbar::onCurvePickColor()
     if (!c)
         return;
 
+    const int origIdx = d_curve_index;
+    const long origKey = d_graph->curveKey(origIdx);
     const QColor initial = (c->style() != QwtPlotCurve::NoCurve) ? c->pen().color()
                                                                  : c->symbol().pen().color();
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> safeG(d_graph);
     const QColor chosen = pickColorWithPalettePopup(
             qobject_cast<QWidget *>(sender()), initial, tr("Select Curve Color"));
-    if (!chosen.isValid() || !d_graph)
+    if (!self || !chosen.isValid() || !safeG || d_graph != safeG || d_target != TargetCurve
+        || d_curve_index != origIdx || origIdx < 0 || origIdx >= safeG->curves()
+        || safeG->curveKey(origIdx) != origKey) {
         return;
+    }
 
-    c = d_graph->curve(d_curve_index);
+    c = safeG->curve(origIdx);
     if (!c)
         return;
 
@@ -3680,8 +3729,8 @@ void GraphMiniToolbar::onCurvePickColor()
         }
     }
 
-    d_graph->replot();
-    d_graph->notifyChanges();
+    safeG->replot();
+    safeG->notifyChanges();
     commitGraphUndo(tr("Change Curve Color"), beforeSnap);
     rebuildCurrentButtons();
     adjustSize();
@@ -3757,16 +3806,21 @@ void GraphMiniToolbar::onCurvePickSymbolShape()
     if (currentAct)
         menu.setActiveAction(currentAct);
 
+    const int origIdx = d_curve_index;
+    const long origKey = d_graph->curveKey(origIdx);
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> safeG(d_graph);
     QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
     if (!self)
         return;
     d_in_modal_dialog = false;
-    if (!picked || !safeG || d_curve_index < 0 || d_curve_index >= safeG->curves())
+    if (!picked || !safeG || d_graph != safeG || d_target != TargetCurve
+        || d_curve_index != origIdx || origIdx < 0 || origIdx >= safeG->curves()
+        || safeG->curveKey(origIdx) != origKey) {
         return;
+    }
 
-    c = safeG->curve(d_curve_index);
+    c = safeG->curve(origIdx);
     if (!c)
         return;
 
@@ -3775,7 +3829,6 @@ void GraphMiniToolbar::onCurvePickSymbolShape()
         return;
 
     const QString beforeSnap = beginGraphUndo();
-    const long origKey = d_graph->curveKey(d_curve_index);
     SavedSymbolState st = d_saved_symbol_states.value(origKey);
 
     QwtSymbol sym = c->symbol();
@@ -3799,10 +3852,10 @@ void GraphMiniToolbar::onCurvePickSymbolShape()
                 lp.setWidthF(2.0);
             c->setPen(lp);
         }
-        convertMiniToolbarCurveType(d_graph, d_curve_index, Graph::Line, false);
-        if (QwtPlotCurve *after = d_graph->curve(d_curve_index))
+        convertMiniToolbarCurveType(safeG, d_curve_index, Graph::Line, false);
+        if (QwtPlotCurve *after = safeG->curve(d_curve_index))
             after->setSymbol(sym);
-        d_saved_symbol_states.insert(d_graph->curveKey(d_curve_index), st);
+        d_saved_symbol_states.insert(safeG->curveKey(d_curve_index), st);
     } else {
         const bool wasNoSym = (sym.style() == QwtSymbol::NoSymbol);
         const QColor col = curCol.isValid() ? curCol : QColor(Qt::black);
@@ -3825,9 +3878,9 @@ void GraphMiniToolbar::onCurvePickSymbolShape()
         }
         const bool hasLineNow = (c->style() != QwtPlotCurve::NoCurve);
         c->setSymbol(sym);
-        convertMiniToolbarCurveType(d_graph, d_curve_index,
+        convertMiniToolbarCurveType(safeG, d_curve_index,
                                     hasLineNow ? Graph::LineSymbols : Graph::Scatter, false);
-        c = d_graph->curve(d_curve_index);
+        c = safeG->curve(d_curve_index);
         if (c)
             c->setSymbol(sym);
 
@@ -3836,11 +3889,11 @@ void GraphMiniToolbar::onCurvePickSymbolShape()
         st.penWidth = qMax(0.5, effectivePenWidthF(sym.pen(), 1.0));
         st.hollowWhite = Graph::isSymbolWhiteHollow(sym);
         st.noFill = (!st.hollowWhite && sym.brush().style() == Qt::NoBrush);
-        d_saved_symbol_states.insert(d_graph->curveKey(d_curve_index), st);
+        d_saved_symbol_states.insert(safeG->curveKey(d_curve_index), st);
     }
 
-    d_graph->replot();
-    d_graph->notifyChanges();
+    safeG->replot();
+    safeG->notifyChanges();
     commitGraphUndo(tr("Change Symbol Shape"), beforeSnap);
     rebuildCurrentButtons();
     adjustSize();
@@ -3920,16 +3973,21 @@ void GraphMiniToolbar::onCurvePickLineWidth()
             act->setChecked(true);
     }
 
+    const int origIdx = d_curve_index;
+    const long origKey = d_graph->curveKey(origIdx);
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> safeG(d_graph);
     QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
     if (!self)
         return;
     d_in_modal_dialog = false;
-    if (!picked || !safeG || d_curve_index < 0 || d_curve_index >= safeG->curves())
+    if (!picked || !safeG || d_graph != safeG || d_target != TargetCurve
+        || d_curve_index != origIdx || origIdx < 0 || origIdx >= safeG->curves()
+        || safeG->curveKey(origIdx) != origKey) {
         return;
+    }
 
-    c = safeG->curve(d_curve_index);
+    c = safeG->curve(origIdx);
     if (!c)
         return;
 
@@ -4058,16 +4116,21 @@ void GraphMiniToolbar::onCurvePickSymbolSize()
             act->setChecked(true);
     }
 
+    const int origIdx = d_curve_index;
+    const long origKey = d_graph->curveKey(origIdx);
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> safeG(d_graph);
     QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
     if (!self)
         return;
     d_in_modal_dialog = false;
-    if (!picked || !safeG || d_curve_index < 0 || d_curve_index >= safeG->curves())
+    if (!picked || !safeG || d_graph != safeG || d_target != TargetCurve
+        || d_curve_index != origIdx || origIdx < 0 || origIdx >= safeG->curves()
+        || safeG->curveKey(origIdx) != origKey) {
         return;
+    }
 
-    c = safeG->curve(d_curve_index);
+    c = safeG->curve(origIdx);
     if (!c)
         return;
 
@@ -4082,8 +4145,7 @@ void GraphMiniToolbar::onCurvePickSymbolSize()
     QwtSymbol sym = c->symbol();
     const bool wasNoSym = (sym.style() == QwtSymbol::NoSymbol);
     if (wasNoSym) {
-        const long key = safeG->curveKey(d_curve_index);
-        const SavedSymbolState st = d_saved_symbol_states.value(key);
+        const SavedSymbolState st = d_saved_symbol_states.value(origKey);
         const QColor col = c->pen().color().isValid() ? c->pen().color() : QColor(Qt::black);
         sym.setStyle(st.style != (int)QwtSymbol::NoSymbol
                              ? static_cast<QwtSymbol::Style>(st.style)
@@ -6388,8 +6450,13 @@ void GraphMiniToolbar::onLegendInlineTextCommit()
         if (cm.hasMatch()) {
             const int oneBased = !cm.captured(1).isEmpty() ? cm.captured(1).toInt()
                                                            : cm.captured(2).toInt();
-            if (oneBased >= 1 && oneBased <= gGuard->curves())
+            const QVariant origKeyVar = d_legend_inline_edit
+                    ? d_legend_inline_edit->property("_origCurveKey")
+                    : QVariant();
+            if (oneBased >= 1 && oneBased <= gGuard->curves() && origKeyVar.isValid()
+                && gGuard->curveKey(oneBased - 1) == static_cast<long>(origKeyVar.toLongLong())) {
                 gGuard->setCurveCustomLabel(oneBased - 1, normalizedLabel);
+            }
         }
     } else {
         QString toNormalize = rawEdited;
@@ -6549,16 +6616,16 @@ void GraphMiniToolbar::onLegendReconstruct()
         return;
     if (!d_graph)
         return;
+    QPointer<Graph> safeG(d_graph);
     const bool hasCustomEdits = isLegendValid()
-            && d_legend->text().trimmed() != d_graph->legendText().trimmed();
-    if (hasCustomEdits && !ApplicationWindow::isNonInteractiveContext(d_graph)) {
+            && d_legend->text().trimmed() != safeG->legendText().trimmed();
+    if (hasCustomEdits && !ApplicationWindow::isNonInteractiveContext(safeG)) {
         QPointer<GraphMiniToolbar> self(this);
-        QPointer<Graph> safeG(d_graph);
         QWidget *dlgParent = safeG ? safeG->window() : nullptr;
         if (dlgParent == safeG.data())
             dlgParent = nullptr;
         d_in_modal_dialog = true;
-        const QMessageBox::StandardButton ans = QMessageBox::question(
+        const QMessageBox::StandardButton ans = SafeModal::question(
                 dlgParent, tr("Reconstruct Legend"),
                 tr("Reset the legend to the default curve names? Manual edits to legend labels "
                    "will be overwritten."),
@@ -6566,12 +6633,12 @@ void GraphMiniToolbar::onLegendReconstruct()
         if (!self)
             return;
         d_in_modal_dialog = false;
-        if (ans != QMessageBox::Yes || !safeG)
+        if (ans != QMessageBox::Yes || !safeG || d_graph != safeG)
             return;
     }
     const QString beforeSnap = beginGraphUndo();
-    d_graph->reconstructLegend();
-    d_legend = d_graph->legend();
+    safeG->reconstructLegend();
+    d_legend = safeG->legend();
     commitGraphUndo(tr("Reconstruct Legend"), beforeSnap);
     rebuildCurrentButtons();
     adjustSize();
@@ -6820,17 +6887,22 @@ void GraphMiniToolbar::onArrowPickColor()
     ArrowMarker *arr = d_graph->arrow(d_arrow_key);
     if (!arr)
         return;
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> safeG(d_graph);
+    const long key = d_arrow_key;
     const QColor picked = pickColorWithPalettePopup(
             qobject_cast<QWidget *>(sender()), arr->color(), tr("Select Color"));
-    if (!picked.isValid())
+    if (!self || !picked.isValid() || !safeG || d_graph != safeG || d_target != TargetArrow
+        || d_arrow_key != key) {
         return;
-    arr = d_graph ? d_graph->arrow(d_arrow_key) : nullptr;
+    }
+    arr = safeG->arrow(key);
     if (!arr || picked == arr->color())
         return;
     const QString beforeSnap = beginGraphUndo();
     arr->setColor(picked);
-    d_graph->replot();
-    d_graph->notifyChanges();
+    safeG->replot();
+    safeG->notifyChanges();
     commitGraphUndo(tr("Change Arrow Color"), beforeSnap);
     rebuildCurrentButtons();
     adjustSize();
@@ -6859,7 +6931,7 @@ void GraphMiniToolbar::onArrowPickWidth()
     if (!self)
         return;
     d_in_modal_dialog = false;
-    if (!picked || !graph || d_graph != graph)
+    if (!picked || !graph || d_graph != graph || d_target != TargetArrow || d_arrow_key != key)
         return;
     arr = graph->arrow(key);
     if (!arr)
@@ -6898,7 +6970,7 @@ void GraphMiniToolbar::onArrowPickLineStyle()
     if (!self)
         return;
     d_in_modal_dialog = false;
-    if (!picked || !graph || d_graph != graph)
+    if (!picked || !graph || d_graph != graph || d_target != TargetArrow || d_arrow_key != key)
         return;
     arr = graph->arrow(key);
     if (!arr)
@@ -6997,6 +7069,8 @@ void GraphMiniToolbar::onRefLineEditValue()
 {
     if (!d_graph || d_ref_line_index < 0 || d_ref_line_index >= d_graph->referenceLines().size())
         return;
+    if (ApplicationWindow::isNonInteractiveContext(d_graph))
+        return;
     const Graph::ReferenceLineSpec cur = d_graph->referenceLines().at(d_ref_line_index);
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> graph(d_graph);
@@ -7004,12 +7078,13 @@ void GraphMiniToolbar::onRefLineEditValue()
     bool ok = false;
     d_in_modal_dialog = true;
     const double nextVal = QInputDialog::getDouble(
-            this, tr("Edit Reference Line"),
+            nullptr, tr("Edit Reference Line"),
             cur.orientation == 0 ? tr("Y value:") : tr("X value:"), cur.value, -1e12, 1e12, 6, &ok);
     if (!self)
         return;
     d_in_modal_dialog = false;
-    if (!ok || !graph || d_graph != graph || idx < 0 || idx >= graph->referenceLines().size())
+    if (!ok || !graph || d_graph != graph || d_target != TargetReferenceLine
+        || d_ref_line_index != idx || idx < 0 || idx >= graph->referenceLines().size())
         return;
     Graph::ReferenceLineSpec spec = graph->referenceLines().at(idx);
     spec.statMode.clear();
@@ -7033,21 +7108,26 @@ void GraphMiniToolbar::onRefLinePickColor()
     if (!d_graph || d_ref_line_index < 0 || d_ref_line_index >= d_graph->referenceLines().size())
         return;
     Graph::ReferenceLineSpec spec = d_graph->referenceLines().at(d_ref_line_index);
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> safeG(d_graph);
+    const int idx = d_ref_line_index;
     const QColor picked = pickColorWithPalettePopup(
             qobject_cast<QWidget *>(sender()), spec.color, tr("Select Color"));
-    if (!picked.isValid() || !d_graph || d_ref_line_index < 0
-        || d_ref_line_index >= d_graph->referenceLines().size())
+    if (!self || !picked.isValid() || !safeG || d_graph != safeG
+        || d_target != TargetReferenceLine || d_ref_line_index != idx || idx < 0
+        || idx >= safeG->referenceLines().size()) {
         return;
-    spec = d_graph->referenceLines().at(d_ref_line_index);
+    }
+    spec = safeG->referenceLines().at(idx);
     if (picked == spec.color)
         return;
     const QString beforeSnap = beginGraphUndo();
     spec.color = picked;
-    d_graph->updateReferenceLine(d_ref_line_index, spec);
-    d_graph->replot();
-    d_graph->notifyChanges();
+    safeG->updateReferenceLine(idx, spec);
+    safeG->replot();
+    safeG->notifyChanges();
     commitGraphUndo(tr("Edit Reference Line"), beforeSnap);
-    if (ApplicationWindow *app = findAppWindow(d_graph)) {
+    if (ApplicationWindow *app = findAppWindow(safeG)) {
         if (GraphInspectorDock *dock = app->graphInspectorDock())
             dock->syncInspectorFromSelection();
     }
@@ -7077,7 +7157,8 @@ void GraphMiniToolbar::onRefLinePickLineStyle()
     if (!self)
         return;
     d_in_modal_dialog = false;
-    if (!picked || !graph || d_graph != graph || idx < 0 || idx >= graph->referenceLines().size())
+    if (!picked || !graph || d_graph != graph || d_target != TargetReferenceLine
+        || d_ref_line_index != idx || idx < 0 || idx >= graph->referenceLines().size())
         return;
     Graph::ReferenceLineSpec spec = graph->referenceLines().at(idx);
     spec.style = static_cast<Qt::PenStyle>(picked->data().toInt());

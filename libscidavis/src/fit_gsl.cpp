@@ -521,7 +521,14 @@ int gauss_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
             double diff = X[i] - xc[j];
             res += a[j] * exp(-2 * diff * diff / w2[j]);
         }
-        gsl_vector_set(f, i, (res + offset - Y[i]) / s);
+        double res_i = (res + offset - Y[i]) / s;
+        if (!std::isfinite(res_i)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w2;
+            return GSL_EDOM;
+        }
+        gsl_vector_set(f, i, res_i);
     }
     delete[] a;
     delete[] xc;
@@ -602,12 +609,28 @@ int gauss_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
             double diff = X[i] - xc[j];
             double w2 = w[j] * w[j];
             double e = sqrt(M_2_PI) / s * exp(-2 * diff * diff / w2);
-
-            gsl_matrix_set(J, i, 3 * j, e / w[j]);
-            gsl_matrix_set(J, i, 3 * j + 1, 4 * diff * a[j] * e / (w2 * w[j]));
-            gsl_matrix_set(J, i, 3 * j + 2, a[j] / w2 * e * (4 * diff * diff / w2 - 1));
+            double j0 = e / w[j];
+            double j1 = 4 * diff * a[j] * e / (w2 * w[j]);
+            double j2 = a[j] / w2 * e * (4 * diff * diff / w2 - 1);
+            if (!std::isfinite(e) || !std::isfinite(j0) || !std::isfinite(j1)
+                || !std::isfinite(j2)) {
+                delete[] a;
+                delete[] xc;
+                delete[] w;
+                return GSL_EDOM;
+            }
+            gsl_matrix_set(J, i, 3 * j, j0);
+            gsl_matrix_set(J, i, 3 * j + 1, j1);
+            gsl_matrix_set(J, i, 3 * j + 2, j2);
         }
-        gsl_matrix_set(J, i, p - 1, 1.0 / s);
+        double joff = 1.0 / s;
+        if (!std::isfinite(joff)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w;
+            return GSL_EDOM;
+        }
+        gsl_matrix_set(J, i, p - 1, joff);
     }
     delete[] a;
     delete[] xc;
@@ -617,9 +640,10 @@ int gauss_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
 
 int gauss_multi_peak_fdf(const gsl_vector *x, void *params, gsl_vector *f, gsl_matrix *J)
 {
-    gauss_multi_peak_f(x, params, f);
-    gauss_multi_peak_df(x, params, J);
-    return GSL_SUCCESS;
+    int st = gauss_multi_peak_f(x, params, f);
+    if (st != GSL_SUCCESS)
+        return st;
+    return gauss_multi_peak_df(x, params, J);
 }
 
 int lorentz_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
@@ -655,7 +679,14 @@ int lorentz_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
             double diff = X[i] - xc[j];
             res += a[j] * w[j] / (4 * diff * diff + w[j] * w[j]);
         }
-        gsl_vector_set(f, i, (res + offset - Y[i]) / s);
+        double res_i = (res + offset - Y[i]) / s;
+        if (!std::isfinite(res_i)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w;
+            return GSL_EDOM;
+        }
+        gsl_vector_set(f, i, res_i);
     }
     delete[] a;
     delete[] xc;
@@ -733,14 +764,37 @@ int lorentz_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
         for (j = 0; j < peaks; j++) {
             double diff = X[i] - xc[j];
             double w2 = w[j] * w[j];
-            double num = 1.0 / (4 * diff * diff + w2);
+            double denom = 4 * diff * diff + w2;
+            if (!(denom > 0.0) || !std::isfinite(denom)) {
+                delete[] a;
+                delete[] xc;
+                delete[] w;
+                return GSL_EDOM;
+            }
+            double num = 1.0 / denom;
             double den = 4 * diff * diff - w2;
-
-            gsl_matrix_set(J, i, 3 * j, w[j] * num / s);
-            gsl_matrix_set(J, i, 3 * j + 1, 8 * diff * a[j] * w[j] * num * num / s);
-            gsl_matrix_set(J, i, 3 * j + 2, den * a[j] * num * num / s);
+            double j0 = w[j] * num / s;
+            double j1 = 8 * diff * a[j] * w[j] * num * num / s;
+            double j2 = den * a[j] * num * num / s;
+            if (!std::isfinite(num) || !std::isfinite(j0) || !std::isfinite(j1)
+                || !std::isfinite(j2)) {
+                delete[] a;
+                delete[] xc;
+                delete[] w;
+                return GSL_EDOM;
+            }
+            gsl_matrix_set(J, i, 3 * j, j0);
+            gsl_matrix_set(J, i, 3 * j + 1, j1);
+            gsl_matrix_set(J, i, 3 * j + 2, j2);
         }
-        gsl_matrix_set(J, i, p - 1, 1.0 / s);
+        double joff = 1.0 / s;
+        if (!std::isfinite(joff)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w;
+            return GSL_EDOM;
+        }
+        gsl_matrix_set(J, i, p - 1, joff);
     }
     delete[] a;
     delete[] xc;
@@ -750,9 +804,10 @@ int lorentz_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
 
 int lorentz_multi_peak_fdf(const gsl_vector *x, void *params, gsl_vector *f, gsl_matrix *J)
 {
-    lorentz_multi_peak_f(x, params, f);
-    lorentz_multi_peak_df(x, params, J);
-    return GSL_SUCCESS;
+    int st = lorentz_multi_peak_f(x, params, f);
+    if (st != GSL_SUCCESS)
+        return st;
+    return lorentz_multi_peak_df(x, params, J);
 }
 
 int gauss_amp_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
@@ -788,7 +843,14 @@ int gauss_amp_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
             double diff = X[i] - xc[j];
             res += a[j] * exp(-0.5 * diff * diff / w2[j]);
         }
-        gsl_vector_set(f, i, (res + offset - Y[i]) / s);
+        double res_i = (res + offset - Y[i]) / s;
+        if (!std::isfinite(res_i)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w2;
+            return GSL_EDOM;
+        }
+        gsl_vector_set(f, i, res_i);
     }
     delete[] a;
     delete[] xc;
@@ -866,12 +928,26 @@ int gauss_amp_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
             double diff = X[i] - xc[j];
             double w2 = w[j] * w[j];
             double e = exp(-0.5 * diff * diff / w2) / s;
-
+            double j1 = diff * a[j] * e / w2;
+            double j2 = diff * diff * a[j] * e / (w2 * w[j]);
+            if (!std::isfinite(e) || !std::isfinite(j1) || !std::isfinite(j2)) {
+                delete[] a;
+                delete[] xc;
+                delete[] w;
+                return GSL_EDOM;
+            }
             gsl_matrix_set(J, i, 3 * j, e);
-            gsl_matrix_set(J, i, 3 * j + 1, diff * a[j] * e / w2);
-            gsl_matrix_set(J, i, 3 * j + 2, diff * diff * a[j] * e / (w2 * w[j]));
+            gsl_matrix_set(J, i, 3 * j + 1, j1);
+            gsl_matrix_set(J, i, 3 * j + 2, j2);
         }
-        gsl_matrix_set(J, i, p - 1, 1.0 / s);
+        double joff = 1.0 / s;
+        if (!std::isfinite(joff)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w;
+            return GSL_EDOM;
+        }
+        gsl_matrix_set(J, i, p - 1, joff);
     }
     delete[] a;
     delete[] xc;
@@ -881,9 +957,10 @@ int gauss_amp_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
 
 int gauss_amp_multi_peak_fdf(const gsl_vector *x, void *params, gsl_vector *f, gsl_matrix *J)
 {
-    gauss_amp_multi_peak_f(x, params, f);
-    gauss_amp_multi_peak_df(x, params, J);
-    return GSL_SUCCESS;
+    int st = gauss_amp_multi_peak_f(x, params, f);
+    if (st != GSL_SUCCESS)
+        return st;
+    return gauss_amp_multi_peak_df(x, params, J);
 }
 
 int pseudovoigt_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
@@ -929,7 +1006,14 @@ int pseudovoigt_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
             double G = (cG / wj) * exp(-kG * diff * diff / w2);
             res += a[j] * (mu * L + (1.0 - mu) * G);
         }
-        gsl_vector_set(f, i, (res + offset - Y[i]) / s);
+        double res_i = (res + offset - Y[i]) / s;
+        if (!std::isfinite(res_i)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w;
+            return GSL_EDOM;
+        }
+        gsl_vector_set(f, i, res_i);
     }
     delete[] a;
     delete[] xc;
@@ -1025,6 +1109,12 @@ int pseudovoigt_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
             double wj = w[j];
             double w2 = wj * wj;
             double D = 4.0 * diff * diff + w2;
+            if (!(D > 0.0) || !std::isfinite(D)) {
+                delete[] a;
+                delete[] xc;
+                delete[] w;
+                return GSL_EDOM;
+            }
             double invD = 1.0 / D;
             double L = cL * wj * invD;
             double G = (cG / wj) * exp(-kG * diff * diff / w2);
@@ -1035,11 +1125,28 @@ int pseudovoigt_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
             double dG_dxc = G * (2.0 * kG * diff / w2);
             double dG_dw = (G / wj) * (2.0 * kG * diff * diff / w2 - 1.0);
 
-            gsl_matrix_set(J, i, 3 * j, (mu * L + (1.0 - mu) * G) / s);
-            gsl_matrix_set(J, i, 3 * j + 1, a[j] * (mu * dL_dxc + (1.0 - mu) * dG_dxc) / s);
-            gsl_matrix_set(J, i, 3 * j + 2, a[j] * (mu * dL_dw + (1.0 - mu) * dG_dw) / s);
+            double j0 = (mu * L + (1.0 - mu) * G) / s;
+            double j1 = a[j] * (mu * dL_dxc + (1.0 - mu) * dG_dxc) / s;
+            double j2 = a[j] * (mu * dL_dw + (1.0 - mu) * dG_dw) / s;
+            if (!std::isfinite(invD) || !std::isfinite(G) || !std::isfinite(j0)
+                || !std::isfinite(j1) || !std::isfinite(j2)) {
+                delete[] a;
+                delete[] xc;
+                delete[] w;
+                return GSL_EDOM;
+            }
+            gsl_matrix_set(J, i, 3 * j, j0);
+            gsl_matrix_set(J, i, 3 * j + 1, j1);
+            gsl_matrix_set(J, i, 3 * j + 2, j2);
         }
-        gsl_matrix_set(J, i, p - 1, 1.0 / s);
+        double joff = 1.0 / s;
+        if (!std::isfinite(joff)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w;
+            return GSL_EDOM;
+        }
+        gsl_matrix_set(J, i, p - 1, joff);
     }
     delete[] a;
     delete[] xc;
@@ -1049,9 +1156,10 @@ int pseudovoigt_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
 
 int pseudovoigt_multi_peak_fdf(const gsl_vector *x, void *params, gsl_vector *f, gsl_matrix *J)
 {
-    pseudovoigt_multi_peak_f(x, params, f);
-    pseudovoigt_multi_peak_df(x, params, J);
-    return GSL_SUCCESS;
+    int st = pseudovoigt_multi_peak_f(x, params, f);
+    if (st != GSL_SUCCESS)
+        return st;
+    return pseudovoigt_multi_peak_df(x, params, J);
 }
 
 int pearson7_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
@@ -1094,7 +1202,14 @@ int pearson7_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
             double B = 1.0 + cm * u * u;
             res += a[j] * pow(B, -m);
         }
-        gsl_vector_set(f, i, (res + offset - Y[i]) / s);
+        double res_i = (res + offset - Y[i]) / s;
+        if (!std::isfinite(res_i)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w;
+            return GSL_EDOM;
+        }
+        gsl_vector_set(f, i, res_i);
     }
     delete[] a;
     delete[] xc;
@@ -1129,6 +1244,13 @@ double pearson7_multi_peak_d(const gsl_vector *x, void *params)
             w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
     }
 
+    if (!std::isfinite(offset) || !std::isfinite(cm)) {
+        delete[] a;
+        delete[] xc;
+        delete[] w;
+        return GSL_NAN;
+    }
+
     double val = 0.0;
     for (size_t i = 0; i < n; i++) {
         if (fit_gsl_invalid_sigma(sigma, i))
@@ -1139,10 +1261,29 @@ double pearson7_multi_peak_d(const gsl_vector *x, void *params)
             double diff = X[i] - xc[j];
             double u = 2.0 * diff / w[j];
             double B = 1.0 + cm * u * u;
-            res += a[j] * pow(B, -m);
+            double term = a[j] * pow(B, -m);
+            if (!std::isfinite(term)) {
+                delete[] a;
+                delete[] xc;
+                delete[] w;
+                return GSL_NAN;
+            }
+            res += term;
         }
         double t = (res + offset - Y[i]) / s;
+        if (!std::isfinite(t)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w;
+            return GSL_NAN;
+        }
         val += t * t;
+        if (!std::isfinite(val)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w;
+            return GSL_NAN;
+        }
     }
     delete[] a;
     delete[] xc;
@@ -1187,14 +1328,37 @@ int pearson7_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
             double w2 = wj * wj;
             double u = 2.0 * diff / wj;
             double B = 1.0 + cm * u * u;
+            if (!(B > 0.0) || !std::isfinite(B)) {
+                delete[] a;
+                delete[] xc;
+                delete[] w;
+                return GSL_EDOM;
+            }
             double Bm = pow(B, -m);
             double Bm1 = Bm / B;
 
-            gsl_matrix_set(J, i, 3 * j, Bm / s);
-            gsl_matrix_set(J, i, 3 * j + 1, (8.0 * m * cm * a[j] * diff / w2) * Bm1 / s);
-            gsl_matrix_set(J, i, 3 * j + 2, (8.0 * m * cm * a[j] * diff * diff / (w2 * wj)) * Bm1 / s);
+            double j0 = Bm / s;
+            double j1 = (8.0 * m * cm * a[j] * diff / w2) * Bm1 / s;
+            double j2 = (8.0 * m * cm * a[j] * diff * diff / (w2 * wj)) * Bm1 / s;
+            if (!std::isfinite(Bm) || !std::isfinite(Bm1) || !std::isfinite(j0)
+                || !std::isfinite(j1) || !std::isfinite(j2)) {
+                delete[] a;
+                delete[] xc;
+                delete[] w;
+                return GSL_EDOM;
+            }
+            gsl_matrix_set(J, i, 3 * j, j0);
+            gsl_matrix_set(J, i, 3 * j + 1, j1);
+            gsl_matrix_set(J, i, 3 * j + 2, j2);
         }
-        gsl_matrix_set(J, i, p - 1, 1.0 / s);
+        double joff = 1.0 / s;
+        if (!std::isfinite(joff)) {
+            delete[] a;
+            delete[] xc;
+            delete[] w;
+            return GSL_EDOM;
+        }
+        gsl_matrix_set(J, i, p - 1, joff);
     }
     delete[] a;
     delete[] xc;
@@ -1204,9 +1368,10 @@ int pearson7_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
 
 int pearson7_multi_peak_fdf(const gsl_vector *x, void *params, gsl_vector *f, gsl_matrix *J)
 {
-    pearson7_multi_peak_f(x, params, f);
-    pearson7_multi_peak_df(x, params, J);
-    return GSL_SUCCESS;
+    int st = pearson7_multi_peak_f(x, params, f);
+    if (st != GSL_SUCCESS)
+        return st;
+    return pearson7_multi_peak_df(x, params, J);
 }
 
 double eval_origin_peak_profile(int profile, double A, double xc, double w, double x,
@@ -1252,9 +1417,12 @@ double eval_origin_peak_profile(int profile, double A, double xc, double w, doub
             erfcxPart = (1.0 / (sqrt(M_PI) * z)) * (1.0 - 0.5 * invZ2 + 0.75 * invZ2 * invZ2);
         } else if (z < -25.0) {
             double arg = 0.5 * (sigma * sigma) / (tau * tau) - diff / tau;
+            if (!std::isfinite(arg))
+                return std::numeric_limits<double>::quiet_NaN();
             if (arg > 700.0)
                 arg = 700.0;
-            return (A / (2.0 * tau)) * exp(arg) * erfc(z);
+            double out = (A / (2.0 * tau)) * exp(arg) * erfc(z);
+            return std::isfinite(out) ? out : std::numeric_limits<double>::quiet_NaN();
         } else {
             erfcxPart = exp(z * z) * erfc(z);
         }
@@ -1338,7 +1506,10 @@ static int generic_origin_multi_peak_f(int profile, const gsl_vector *x, void *p
             double wj = gsl_vector_get(x, 3 * j + 2);
             res += eval_origin_peak_profile(profile, aj, xcj, wj, X[i], mu, m, alpha, tau);
         }
-        gsl_vector_set(f, i, (res + offset - Y[i]) / s);
+        double res_i = (res + offset - Y[i]) / s;
+        if (!std::isfinite(res_i))
+            return GSL_EDOM;
+        gsl_vector_set(f, i, res_i);
     }
     return GSL_SUCCESS;
 }
@@ -1358,6 +1529,8 @@ static double generic_origin_multi_peak_d(int profile, const gsl_vector *x, void
 
     size_t peaks = (p - 1) / 3;
     double offset = gsl_vector_get(x, p - 1);
+    if (!std::isfinite(offset))
+        return GSL_NAN;
     double val = 0.0;
 
     for (size_t i = 0; i < n; i++) {
@@ -1369,10 +1542,17 @@ static double generic_origin_multi_peak_d(int profile, const gsl_vector *x, void
             double aj = gsl_vector_get(x, 3 * j);
             double xcj = gsl_vector_get(x, 3 * j + 1);
             double wj = gsl_vector_get(x, 3 * j + 2);
-            res += eval_origin_peak_profile(profile, aj, xcj, wj, X[i], mu, m, alpha, tau);
+            double term = eval_origin_peak_profile(profile, aj, xcj, wj, X[i], mu, m, alpha, tau);
+            if (!std::isfinite(term))
+                return GSL_NAN;
+            res += term;
         }
         double t = (res + offset - Y[i]) / s;
+        if (!std::isfinite(t))
+            return GSL_NAN;
         val += t * t;
+        if (!std::isfinite(val))
+            return GSL_NAN;
     }
     return val;
 }
@@ -1421,11 +1601,19 @@ static int generic_origin_multi_peak_df(int profile, const gsl_vector *x, void *
             double dw_step = (w_abs + hw) - ((w_abs > 2.0 * hw) ? (w_abs - hw) : (0.5 * w_abs));
             double dY_dw = aj * ((wj < 0.0) ? -1.0 : 1.0) * (phi_wp - phi_wm) / dw_step;
 
-            gsl_matrix_set(J, i, 3 * j, phi / s);
-            gsl_matrix_set(J, i, 3 * j + 1, dY_dxc / s);
-            gsl_matrix_set(J, i, 3 * j + 2, dY_dw / s);
+            double j0 = phi / s;
+            double j1 = dY_dxc / s;
+            double j2 = dY_dw / s;
+            if (!std::isfinite(j0) || !std::isfinite(j1) || !std::isfinite(j2))
+                return GSL_EDOM;
+            gsl_matrix_set(J, i, 3 * j, j0);
+            gsl_matrix_set(J, i, 3 * j + 1, j1);
+            gsl_matrix_set(J, i, 3 * j + 2, j2);
         }
-        gsl_matrix_set(J, i, p - 1, 1.0 / s);
+        double joff = 1.0 / s;
+        if (!std::isfinite(joff))
+            return GSL_EDOM;
+        gsl_matrix_set(J, i, p - 1, joff);
     }
     return GSL_SUCCESS;
 }
@@ -1445,9 +1633,10 @@ static int generic_origin_multi_peak_df(int profile, const gsl_vector *x, void *
     }                                                                                              \
     int prefix##_multi_peak_fdf(const gsl_vector *x, void *params, gsl_vector *f, gsl_matrix *J)   \
     {                                                                                              \
-        generic_origin_multi_peak_f(prof_id, x, params, f);                                        \
-        generic_origin_multi_peak_df(prof_id, x, params, J);                                       \
-        return GSL_SUCCESS;                                                                        \
+        int st = generic_origin_multi_peak_f(prof_id, x, params, f);                               \
+        if (st != GSL_SUCCESS)                                                                     \
+            return st;                                                                             \
+        return generic_origin_multi_peak_df(prof_id, x, params, J);                                \
     }
 
 DEFINE_ORIGIN_MULTI_PEAK_FUNCS(voigt, 5)
@@ -1483,14 +1672,19 @@ int user_fdf(const gsl_vector *x, void *params, gsl_vector *f, gsl_matrix *J)
 static inline double boltzmann_eval_r(double diff, double dx, double *prodOut, double *uOut)
 {
     double u = 0.0;
-    if (std::fabs(dx) < 1e-300) {
+    if (std::isnan(diff) || std::isnan(dx)) {
+        u = std::numeric_limits<double>::quiet_NaN();
+    } else if (std::fabs(dx) < 1e-300) {
         u = (diff == 0.0) ? 0.0 : ((diff > 0.0) ? 1000.0 : -1000.0);
     } else {
         u = diff / dx;
     }
     double r = 0.5;
     double prod = 0.25;
-    if (!std::isfinite(u)) {
+    if (std::isnan(u)) {
+        r = std::numeric_limits<double>::quiet_NaN();
+        prod = std::numeric_limits<double>::quiet_NaN();
+    } else if (!std::isfinite(u)) {
         r = (u > 0.0) ? 0.0 : 1.0;
         prod = 0.0;
     } else if (u >= 0.0) {
@@ -1522,6 +1716,8 @@ int boltzmann_f(const gsl_vector *x, void *params, gsl_vector *f)
     double A2 = gsl_vector_get(x, 1);
     double x0 = gsl_vector_get(x, 2);
     double dx = gsl_vector_get(x, 3);
+    if (!std::isfinite(A1) || !std::isfinite(A2) || !std::isfinite(x0) || !std::isfinite(dx))
+        return GSL_EBADFUNC;
     size_t i;
     for (i = 0; i < n; i++) {
         if (fit_gsl_invalid_sigma(sigma, i)) {
@@ -1530,8 +1726,11 @@ int boltzmann_f(const gsl_vector *x, void *params, gsl_vector *f)
         }
         double s = sigma ? sigma[i] : 1.0;
         double r = boltzmann_eval_r(X[i] - x0, dx, nullptr, nullptr);
-        double Yi = (A1 - A2) * r + A2;
-        gsl_vector_set(f, i, (Yi - Y[i]) / s);
+        double Yi = (r == 0.0) ? A2 : ((r == 1.0) ? A1 : (A1 - A2) * r + A2);
+        double res = (Yi - Y[i]) / s;
+        if (!std::isfinite(res))
+            return GSL_EBADFUNC;
+        gsl_vector_set(f, i, res);
     }
 
     return GSL_SUCCESS;
@@ -1548,6 +1747,8 @@ double boltzmann_d(const gsl_vector *x, void *params)
     double A2 = gsl_vector_get(x, 1);
     double x0 = gsl_vector_get(x, 2);
     double dx = gsl_vector_get(x, 3);
+    if (!std::isfinite(A1) || !std::isfinite(A2) || !std::isfinite(x0) || !std::isfinite(dx))
+        return GSL_NAN;
     size_t i;
     double val = 0;
     for (i = 0; i < n; i++) {
@@ -1555,8 +1756,13 @@ double boltzmann_d(const gsl_vector *x, void *params)
             continue;
         double s = sigma ? sigma[i] : 1.0;
         double r = boltzmann_eval_r(X[i] - x0, dx, nullptr, nullptr);
-        double dYi = ((A1 - A2) * r + A2 - Y[i]) / s;
+        double Yi = (r == 0.0) ? A2 : ((r == 1.0) ? A1 : (A1 - A2) * r + A2);
+        double dYi = (Yi - Y[i]) / s;
+        if (!std::isfinite(dYi))
+            return GSL_NAN;
         val += dYi * dYi;
+        if (!std::isfinite(val))
+            return GSL_NAN;
     }
     return val;
 }
@@ -1587,19 +1793,34 @@ int boltzmann_df(const gsl_vector *x, void *params, gsl_matrix *J)
         double prod = 0.0;
         double u = 0.0;
         double r = boltzmann_eval_r(diff, dx, &prod, &u);
-        double aux = (prod == 0.0) ? 0.0 : ((A1 - A2) * prod / (safeDx * s));
-        double dDx = (prod == 0.0 || !std::isfinite(u)) ? 0.0 : (aux * u);
-        gsl_matrix_set(J, i, 0, r / s);
-        gsl_matrix_set(J, i, 1, (1.0 - r) / s);
-        gsl_matrix_set(J, i, 2, std::isfinite(aux) ? aux : 0.0);
-        gsl_matrix_set(J, i, 3, std::isfinite(dDx) ? dDx : 0.0);
+        if (!std::isfinite(r))
+            return GSL_EDOM;
+        double j0 = r / s;
+        double j1 = (1.0 - r) / s;
+        if (!std::isfinite(j0) || !std::isfinite(j1))
+            return GSL_EDOM;
+        double aux = 0.0;
+        double dDx = 0.0;
+        if (prod != 0.0) {
+            aux = (A1 - A2) * prod / (safeDx * s);
+            if (!std::isfinite(aux) || !std::isfinite(u))
+                return GSL_EDOM;
+            dDx = aux * u;
+            if (!std::isfinite(dDx))
+                return GSL_EDOM;
+        }
+        gsl_matrix_set(J, i, 0, j0);
+        gsl_matrix_set(J, i, 1, j1);
+        gsl_matrix_set(J, i, 2, aux);
+        gsl_matrix_set(J, i, 3, dDx);
     }
     return GSL_SUCCESS;
 }
 
 int boltzmann_fdf(const gsl_vector *x, void *params, gsl_vector *f, gsl_matrix *J)
 {
-    boltzmann_f(x, params, f);
-    boltzmann_df(x, params, J);
-    return GSL_SUCCESS;
+    int st = boltzmann_f(x, params, f);
+    if (st != GSL_SUCCESS)
+        return st;
+    return boltzmann_df(x, params, J);
 }

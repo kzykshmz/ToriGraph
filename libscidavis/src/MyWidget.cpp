@@ -31,8 +31,10 @@
 #include "MyWidget.h"
 #include "ApplicationWindow.h"
 #include "Folder.h"
+#include "SafeModalDialog.h"
 
 #include <QMessageBox>
+#include <QPushButton>
 #include <QEvent>
 #include <QCloseEvent>
 #include <QMdiArea>
@@ -141,24 +143,38 @@ void MyWidget::closeEvent(QCloseEvent *e)
             undoNote = "<p>" + tr("A deleted 3D graph cannot be restored with Undo.");
         else if (inherits("MultiLayer") || inherits("Note"))
             undoNote = "<p>" + tr("A deleted window can be restored with Undo (Ctrl+Z).");
-        switch (QMessageBox::information(this, tr("ToriGraph"),
-                                         tr("Do you want to hide or delete") + "<p><b>'"
-                                                 + objectName() + "'</b> ?" + undoNote,
-                                         tr("Delete"), tr("Hide"), tr("Cancel"), 1, 2)) {
-        case 0:
-            setProperty(kUserDeleteProperty, true);
-            emit closedWindow(this);
+        QPointer<MyWidget> self(this);
+        SafeWidgetGuard<QMessageBox> boxGuard{ QPointer<QMessageBox>(new QMessageBox(
+                QMessageBox::Information, tr("ToriGraph"),
+                tr("Do you want to hide or delete") + "<p><b>'" + objectName() + "'</b> ?"
+                        + undoNote,
+                QMessageBox::NoButton, this)) };
+        if (!boxGuard.ptr) {
+            e->ignore();
+            return;
+        }
+        QPushButton *deleteBtn = boxGuard.ptr->addButton(tr("Delete"), QMessageBox::ActionRole);
+        QPushButton *hideBtn = boxGuard.ptr->addButton(tr("Hide"), QMessageBox::ActionRole);
+        QPushButton *cancelBtn = boxGuard.ptr->addButton(tr("Cancel"), QMessageBox::ActionRole);
+        boxGuard.ptr->setDefaultButton(hideBtn);
+        boxGuard.ptr->setEscapeButton(cancelBtn);
+        boxGuard.ptr->exec();
+        if (!self)
+            return;
+        if (!boxGuard.ptr) {
+            e->ignore();
+            return;
+        }
+        QAbstractButton *clicked = boxGuard.ptr->clickedButton();
+        if (clicked == deleteBtn) {
+            self->setProperty(kUserDeleteProperty, true);
+            emit self->closedWindow(self.data());
             e->accept();
-            break;
-
-        case 1:
+        } else if (clicked == hideBtn) {
             e->ignore();
-            emit hiddenWindow(this);
-            break;
-
-        case 2:
+            emit self->hiddenWindow(self.data());
+        } else {
             e->ignore();
-            break;
         }
     } else {
         // no question asked: still the user's deletion when they closed the window themselves

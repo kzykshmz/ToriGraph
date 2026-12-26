@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Unified developer & AI-agent workflow driver for ToriGraph on Windows.
 .DESCRIPTION
@@ -138,6 +138,69 @@ function Invoke-Checked([string]$Label, [scriptblock]$Block) {
     }
 }
 
+function Format-ProcessArg([string]$Arg) {
+    # PowerShell Start-Process joins -ArgumentList with spaces without quoting spaces/quotes.
+    if ($null -eq $Arg -or $Arg -eq "") {
+        return '""'
+    }
+    if ($Arg -notmatch '[\s"]') {
+        return $Arg
+    }
+    $escaped = $Arg -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
+function Stop-ProcessTree([System.Diagnostics.Process]$Proc) {
+    if (-not $Proc) { return }
+    try {
+        if (-not $Proc.HasExited) {
+            # Under $ErrorActionPreference Stop, taskkill's stderr (a child that has just
+            # ended) would throw here and replace the original error: send it to nul.
+            cmd.exe /c "taskkill /T /F /PID $($Proc.Id) >nul 2>&1"
+            $null = $Proc.WaitForExit(10000)
+        }
+    } catch {
+        # Best-effort cleanup inside finally
+    }
+}
+
+function Remove-TrailingPathSeparators([string]$Path) {
+    if ([string]::IsNullOrEmpty($Path)) { return $Path }
+    $trimmed = $Path.TrimEnd('\', '/')
+    if ($trimmed -eq "" -and ($Path.StartsWith('\') -or $Path.StartsWith('/'))) {
+        return $Path.Substring(0, 1)
+    }
+    if ($trimmed -match '^[A-Za-z]:$') {
+        return $trimmed + '\'
+    }
+    return $trimmed
+}
+
+function Format-CmdEnvPath([string]$Value) {
+    if ($null -eq $Value) { return "" }
+    if ($Value -match '["\r\n]') {
+        throw "Path cannot contain double quotes or newlines: $Value"
+    }
+    # Double trailing backslashes so CRT CommandLineToArgvW inside "%VAR%" does not escape the closing quote.
+    return ($Value -replace '(\\+)$', '$1$1')
+}
+
+function Invoke-WithCmdEnv([hashtable]$Vars, [scriptblock]$Block) {
+    $saved = @{}
+    foreach ($name in $Vars.Keys) {
+        $saved[$name] = [System.Environment]::GetEnvironmentVariable($name, "Process")
+        [System.Environment]::SetEnvironmentVariable($name, $Vars[$name], "Process")
+    }
+    try {
+        & $Block
+    } finally {
+        foreach ($name in $saved.Keys) {
+            [System.Environment]::SetEnvironmentVariable($name, $saved[$name], "Process")
+        }
+    }
+}
+
 $resolvedBuildDir = if ($BuildDir) {
     $BuildDir
 } elseif ($Preset -eq "asan" -or $Action -eq "asan") {
@@ -145,6 +208,7 @@ $resolvedBuildDir = if ($BuildDir) {
 } else {
     Join-Path $repoRoot "build"
 }
+$resolvedBuildDir = Remove-TrailingPathSeparators $resolvedBuildDir
 
 switch ($Action) {
     { $_ -in @("cache-stats", "sccache-stats") } {
@@ -166,9 +230,9 @@ switch ($Action) {
         Invoke-Checked "CMake Configure ($bType, ASan=$asanFlag -> $resolvedBuildDir)" {
             # Run CMake inside CP932 cmd.exe so Japanese cl.exe /showIncludes is decoded cleanly
             # even when the parent shell (e.g. Antigravity / UTF-8 PowerShell) uses code page 65001.
-            $cmakeCmd = "chcp 932 >nul && cmake -B `"$resolvedBuildDir`" -G Ninja " +
+            $cmakeCmd = 'chcp 932 >nul && cmake -B "%TG_CMD_BUILD_DIR%" -G Ninja ' +
                 "-DCMAKE_BUILD_TYPE=$bType " +
-                "-DCMAKE_PREFIX_PATH=`"$prefix`" " +
+                '-DCMAKE_PREFIX_PATH="%TG_CMD_PREFIX_DIR%" ' +
                 "-DORIGIN_IMPORT=ON " +
                 "-DBUILD_QWT=ON " +
                 "-DBUILD_QWTPLOT3D=ON " +
@@ -176,7 +240,12 @@ switch ($Action) {
                 "-DTORIGRAPH_USE_CCACHE=ON " +
                 "-DTORIGRAPH_ENABLE_PCH=ON " +
                 "-DTORIGRAPH_SANITIZE_ADDRESS=$asanFlag"
-            cmd.exe /c $cmakeCmd
+            Invoke-WithCmdEnv @{
+                TG_CMD_BUILD_DIR  = Format-CmdEnvPath $resolvedBuildDir
+                TG_CMD_PREFIX_DIR = Format-CmdEnvPath $prefix
+            } {
+                cmd.exe /c $cmakeCmd
+            }
         }
     }
     "build" {
@@ -186,11 +255,15 @@ switch ($Action) {
         }
         if ($TestOnly) {
             Invoke-Checked "CMake Build Test Target Only ($resolvedBuildDir)" {
-                cmd.exe /c "chcp 932 >nul && cmake --build `"$resolvedBuildDir`" --target scidavis_ole_test --parallel"
+                Invoke-WithCmdEnv @{ TG_CMD_BUILD_DIR = Format-CmdEnvPath $resolvedBuildDir } {
+                    cmd.exe /c 'chcp 932 >nul && cmake --build "%TG_CMD_BUILD_DIR%" --target scidavis_ole_test --parallel'
+                }
             }
         } else {
             Invoke-Checked "CMake Build ($resolvedBuildDir)" {
-                cmd.exe /c "chcp 932 >nul && cmake --build `"$resolvedBuildDir`" --target scidavis scidavis_ole_test explin exp_saturation fitRational0 fitRational1 planck_wavelength --parallel"
+                Invoke-WithCmdEnv @{ TG_CMD_BUILD_DIR = Format-CmdEnvPath $resolvedBuildDir } {
+                    cmd.exe /c 'chcp 932 >nul && cmake --build "%TG_CMD_BUILD_DIR%" --target scidavis scidavis_ole_test explin exp_saturation fitRational0 fitRational1 planck_wavelength --parallel'
+                }
             }
         }
     }
@@ -247,14 +320,16 @@ switch ($Action) {
                 $b0Err = Join-Path $logDir "bucket0.err.log"
                 # Both halves always run (a failure in 1..35 must not hide the clipboard suites);
                 # the bucket fails when either half failed.
-                $b0Cmd = "& `"$testExe`" --legacy-only; `$rcLegacy = `$LASTEXITCODE; `$rcClip = 0"
+                $b0ExeSingle = $testExe.Replace("'", "''")
+                $b0Cmd = "& '$b0ExeSingle' --legacy-only; `$rcLegacy = `$LASTEXITCODE; `$rcClip = 0"
                 if ($bucket0Suites.Count -gt 0) {
                     $b0Csv = ($bucket0Suites -join ",")
-                    $b0Cmd += "; & `"$testExe`" --suite=$b0Csv; `$rcClip = `$LASTEXITCODE"
+                    $b0Cmd += "; & '$b0ExeSingle' --suite=$b0Csv; `$rcClip = `$LASTEXITCODE"
                 }
                 $b0Cmd += "; if (`$rcLegacy -ne 0) { Write-Host '[SUMMARY] Failed suites: legacy(1..35)' }"
                 $b0Cmd += "; if (`$rcLegacy -ne 0) { exit `$rcLegacy } else { exit `$rcClip }"
-                $b0Proc = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $b0Cmd) -NoNewWindow -PassThru -RedirectStandardOutput $b0Out -RedirectStandardError $b0Err
+                $b0Args = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $b0Cmd) | ForEach-Object { Format-ProcessArg $_ }
+                $b0Proc = Start-Process -FilePath "powershell.exe" -ArgumentList $b0Args -NoNewWindow -PassThru -RedirectStandardOutput $b0Out -RedirectStandardError $b0Err
                 $null = $b0Proc.Handle
                 $jobsMeta += [PSCustomObject]@{
                     Name = "bucket-0 (legacy+clipboard: $($bucket0Suites -join ','))"
@@ -320,6 +395,9 @@ switch ($Action) {
                     throw ("{0} C++ suite(s) failed: {1}" -f $failedSuiteIds.Count, ($failedSuiteIds -join ", "))
                 }
             } finally {
+                foreach ($jm in $jobsMeta) {
+                    Stop-ProcessTree $jm.Proc
+                }
                 Remove-Item -Path $logDir -Recurse -Force -ErrorAction SilentlyContinue
             }
         } else {
@@ -335,13 +413,16 @@ switch ($Action) {
             $env:QT_FONT_DPI = "96"
         }
         $asanDir = if ($BuildDir) { $BuildDir } else { Join-Path $repoRoot "build-asan" }
+        $asanDir = Remove-TrailingPathSeparators $asanDir
         if (-not (Test-Path (Join-Path $asanDir "build.ninja"))) {
             & $PSCommandPath configure -Preset asan -BuildDir $asanDir
         }
         $asanTestExe = Join-Path $asanDir "scidavis\scidavis_ole_test.exe"
         if (-not $NoBuild -or -not (Test-Path $asanTestExe)) {
             Invoke-Checked "Build ASan targets ($asanDir)" {
-                cmd.exe /c "chcp 932 >nul && cmake --build `"$asanDir`" --target scidavis scidavis_ole_test --parallel"
+                Invoke-WithCmdEnv @{ TG_CMD_ASAN_DIR = Format-CmdEnvPath $asanDir } {
+                    cmd.exe /c 'chcp 932 >nul && cmake --build "%TG_CMD_ASAN_DIR%" --target scidavis scidavis_ole_test --parallel'
+                }
             }
         }
         $env:ASAN_OPTIONS = "detect_leaks=0:halt_on_error=1:allocator_may_return_null=1"
@@ -457,7 +538,7 @@ switch ($Action) {
         & $PSCommandPath lint
 
         Initialize-VsBuildEnv
-        $asanDir = Join-Path $repoRoot "build-asan"
+        $asanDir = Remove-TrailingPathSeparators (Join-Path $repoRoot "build-asan")
         if (-not (Test-Path (Join-Path $resolvedBuildDir "build.ninja"))) {
             & $PSCommandPath configure -Preset release -BuildDir $resolvedBuildDir
         }
@@ -468,6 +549,8 @@ switch ($Action) {
         $runId = [System.Diagnostics.Process]::GetCurrentProcess().Id
         $logDir = Join-Path $env:TEMP ("torigraph_gate_par_" + $runId)
         New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+        $pRel = $null
+        $pAsan = $null
         $pCpp = $null
         $pPy = $null
         $pAsanRun = $null
@@ -478,12 +561,21 @@ switch ($Action) {
             $relErr = Join-Path $logDir "build_rel.err.log"
             $asanOut = Join-Path $logDir "build_asan.out.log"
             $asanErr = Join-Path $logDir "build_asan.err.log"
-            $pRel = Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "chcp 932 >nul && cmake --build `"$resolvedBuildDir`" --target scidavis scidavis_ole_test explin exp_saturation fitRational0 fitRational1 planck_wavelength --parallel") -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
-            $null = $pRel.Handle
-            $pAsan = Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "chcp 932 >nul && cmake --build `"$asanDir`" --target scidavis scidavis_ole_test --parallel") -NoNewWindow -PassThru -RedirectStandardOutput $asanOut -RedirectStandardError $asanErr
-            $null = $pAsan.Handle
-            $pRel.WaitForExit()
-            $pAsan.WaitForExit()
+            $savedBuildDir = [System.Environment]::GetEnvironmentVariable("TG_CMD_BUILD_DIR", "Process")
+            $savedAsanDir = [System.Environment]::GetEnvironmentVariable("TG_CMD_ASAN_DIR", "Process")
+            try {
+                [System.Environment]::SetEnvironmentVariable("TG_CMD_BUILD_DIR", (Format-CmdEnvPath $resolvedBuildDir), "Process")
+                [System.Environment]::SetEnvironmentVariable("TG_CMD_ASAN_DIR", (Format-CmdEnvPath $asanDir), "Process")
+                $pRel = Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", 'chcp 932 >nul && cmake --build "%TG_CMD_BUILD_DIR%" --target scidavis scidavis_ole_test explin exp_saturation fitRational0 fitRational1 planck_wavelength --parallel') -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
+                $null = $pRel.Handle
+                $pAsan = Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", 'chcp 932 >nul && cmake --build "%TG_CMD_ASAN_DIR%" --target scidavis scidavis_ole_test --parallel') -NoNewWindow -PassThru -RedirectStandardOutput $asanOut -RedirectStandardError $asanErr
+                $null = $pAsan.Handle
+                $pRel.WaitForExit()
+                $pAsan.WaitForExit()
+            } finally {
+                [System.Environment]::SetEnvironmentVariable("TG_CMD_BUILD_DIR", $savedBuildDir, "Process")
+                [System.Environment]::SetEnvironmentVariable("TG_CMD_ASAN_DIR", $savedAsanDir, "Process")
+            }
             $swBuild.Stop()
             if ($pRel.ExitCode -ne 0) {
                 Get-Content -Path $relOut -Encoding UTF8 | Write-Host
@@ -520,9 +612,11 @@ switch ($Action) {
             $cppErr = Join-Path $logDir "cpp_par.err.log"
             $pyOut = Join-Path $logDir "py_test.out.log"
             $pyErr = Join-Path $logDir "py_test.err.log"
-            $pCpp = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "test", "-Parallel", "-NoBuild", "-Jobs", "$Jobs", "-BuildDir", $resolvedBuildDir) -NoNewWindow -PassThru -RedirectStandardOutput $cppOut -RedirectStandardError $cppErr
+            $cppArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "test", "-Parallel", "-NoBuild", "-Jobs", "$Jobs", "-BuildDir", $resolvedBuildDir) | ForEach-Object { Format-ProcessArg $_ }
+            $pCpp = Start-Process -FilePath "powershell.exe" -ArgumentList $cppArgs -NoNewWindow -PassThru -RedirectStandardOutput $cppOut -RedirectStandardError $cppErr
             $null = $pCpp.Handle
-            $pPy = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "py-test", "-BuildDir", $resolvedBuildDir) -NoNewWindow -PassThru -RedirectStandardOutput $pyOut -RedirectStandardError $pyErr
+            $pyArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "py-test", "-BuildDir", $resolvedBuildDir) | ForEach-Object { Format-ProcessArg $_ }
+            $pPy = Start-Process -FilePath "powershell.exe" -ArgumentList $pyArgs -NoNewWindow -PassThru -RedirectStandardOutput $pyOut -RedirectStandardError $pyErr
             $null = $pPy.Handle
 
             # Wait for C++ test wave first so clipboard is completely free before ASan Suite 59 runs
@@ -537,7 +631,8 @@ switch ($Action) {
             # Now run ASan suites while py-test continues in parallel
             $asanRunOut = Join-Path $logDir "asan_run.out.log"
             $asanRunErr = Join-Path $logDir "asan_run.err.log"
-            $pAsanRun = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "asan", "-NoBuild", "-BuildDir", $asanDir, "-Suite", $asanSuites) -NoNewWindow -PassThru -RedirectStandardOutput $asanRunOut -RedirectStandardError $asanRunErr
+            $asanRunArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "asan", "-NoBuild", "-BuildDir", $asanDir, "-Suite", $asanSuites) | ForEach-Object { Format-ProcessArg $_ }
+            $pAsanRun = Start-Process -FilePath "powershell.exe" -ArgumentList $asanRunArgs -NoNewWindow -PassThru -RedirectStandardOutput $asanRunOut -RedirectStandardError $asanRunErr
             $null = $pAsanRun.Handle
 
             $pAsanRun.WaitForExit()
@@ -556,14 +651,9 @@ switch ($Action) {
             Write-Host ("[PASS] Parallel Test+ASan+Pytest finished in {0:F1}s" -f $swTests.Elapsed.TotalSeconds) -ForegroundColor Green
         } finally {
             # A failed wave throws while the others may still run: stop them with their child
-            # processes (pytest-xdist workers, ToriGraph.exe) before removing their logs.
-            foreach ($child in @($pCpp, $pPy, $pAsanRun)) {
-                if ($child -and -not $child.HasExited) {
-                    # Under $ErrorActionPreference Stop, taskkill's stderr (a child that has just
-                    # ended) would throw here and replace the original error: send it to nul.
-                    cmd.exe /c "taskkill /T /F /PID $($child.Id) >nul 2>&1"
-                    $null = $child.WaitForExit(10000)
-                }
+            # processes (cmake/ninja, pytest-xdist workers, ToriGraph.exe) before removing their logs.
+            foreach ($child in @($pRel, $pAsan, $pCpp, $pPy, $pAsanRun)) {
+                Stop-ProcessTree $child
             }
             Remove-Item -Path $logDir -Recurse -Force -ErrorAction SilentlyContinue
         }

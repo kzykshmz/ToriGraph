@@ -5,6 +5,7 @@
 #include "UsageLog.h"
 
 #include "ApplicationWindow.h"
+#include "SafeModalDialog.h"
 #include "ShortcutManager.h"
 
 #include <QAction>
@@ -24,6 +25,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -535,13 +537,16 @@ void UsageSummaryDialog::refresh()
 
 void UsageSummaryDialog::clearRecords(bool ask)
 {
+    QPointer<UsageSummaryDialog> selfGuard(this);
     if (ask && !ApplicationWindow::isNonInteractiveContext(this)) {
-        if (QMessageBox::question(this, tr("Clear Records"),
-                                  tr("Delete all usage records on this PC? This cannot be undone."),
-                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+        if (SafeModal::question(this, tr("Clear Records"),
+                                tr("Delete all usage records on this PC? This cannot be undone."),
+                                QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
             != QMessageBox::Yes) {
             return;
         }
+        if (!selfGuard)
+            return;
     }
     UsageLog::instance()->clear();
     refresh();

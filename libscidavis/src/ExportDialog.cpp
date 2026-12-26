@@ -38,6 +38,7 @@
 
 #include "ApplicationWindow.h"
 #include "I18nJapanese.h"
+#include "SafeModalDialog.h"
 
 #include <mutex>
 
@@ -177,7 +178,7 @@ void ExportDialog::help()
     QString s = tr("The column separator can be customized. The following special codes can be "
                    "used:\n\\t for a TAB character \n\\s for a SPACE");
     s += "\n" + tr("The separator must not contain the following characters: 0-9eE.+-");
-    QMessageBox::about(0, tr("Help"), s);
+    SafeModal::about(0, tr("Help"), s);
 }
 
 void ExportDialog::setTableNames(const QStringList &names)
@@ -243,7 +244,7 @@ void ExportDialog::accept()
 {
     const QString sep = columnSeparator();
     if (sep.contains(QRegExp("[0-9.eE+-]"))) {
-        QMessageBox::warning(
+        SafeModal::warning(
                 0, tr("Import options error"),
                 tr("The separator must not contain the following characters: 0-9eE.+-"));
         return;

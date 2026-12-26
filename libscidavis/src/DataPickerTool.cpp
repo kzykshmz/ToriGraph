@@ -40,6 +40,9 @@
 #include "UxNavigation.h"
 #include "core/Project.h"
 #include "core/column/Column.h"
+#include "SafeModalDialog.h"
+
+#include <QPointer>
 
 #include <qwt_symbol.h>
 #include <qwt_plot_picker.h>
@@ -503,8 +506,8 @@ void DataPickerTool::removePoint()
     const PlotCurve *pc = dynamic_cast<const PlotCurve *>(d_selected_curve);
     if (pc && pc->type() == Graph::Function) {
         if (!ApplicationWindow::isNonInteractiveContext(d_graph)) {
-            QMessageBox::critical(const_cast<Graph *>(d_graph), tr("Remove point error"),
-                                  tr("Sorry, but removing points of a function is not possible."));
+            SafeModal::critical(const_cast<Graph *>(d_graph), tr("Remove point error"),
+                                tr("Sorry, but removing points of a function is not possible."));
         }
         return;
     }
@@ -531,9 +534,13 @@ void DataPickerTool::removePoint()
         if (undoStack)
             undoStack->endMacro();
     } else if (!ApplicationWindow::isNonInteractiveContext(d_graph)) {
-        QMessageBox::warning(const_cast<Graph *>(d_graph), tr("Warning"),
-                             tr("This operation cannot be performed on curves plotted from columns "
-                                "having a non-numerical format."));
+        QPointer<Graph> gGuard(d_graph);
+        QPointer<DataPickerTool> self(this);
+        SafeModal::warning(const_cast<Graph *>(d_graph), tr("Warning"),
+                           tr("This operation cannot be performed on curves plotted from columns "
+                              "having a non-numerical format."));
+        if (!self || !gGuard)
+            return;
     }
 
     d_selection_marker.detach();
@@ -630,7 +637,11 @@ bool DataPickerTool::end(bool ok)
             const double new_y_val = ySame
                     ? origY
                     : pw->invTransform(d_selected_curve->yAxis(), d_move_target_pos.y());
+            QPointer<Graph> gGuard(d_graph);
+            QPointer<DataPickerTool> self(this);
             movePointTo(new_x_val, new_y_val);
+            if (!self || !gGuard)
+                return false;
         }
     }
     return QwtPlotPicker::end(ok);
@@ -648,8 +659,8 @@ bool DataPickerTool::movePointTo(double new_x_val, double new_y_val)
     const PlotCurve *pc = dynamic_cast<const PlotCurve *>(d_selected_curve);
     if (pc && pc->type() == Graph::Function) {
         if (!ApplicationWindow::isNonInteractiveContext(d_graph)) {
-            QMessageBox::critical(d_graph, tr("Move point error"),
-                                  tr("Sorry, but moving points of a function is not possible."));
+            SafeModal::critical(d_graph, tr("Move point error"),
+                                tr("Sorry, but moving points of a function is not possible."));
         }
         return false;
     }
@@ -696,9 +707,9 @@ bool DataPickerTool::movePointTo(double new_x_val, double new_y_val)
         return true;
     }
     if (!ApplicationWindow::isNonInteractiveContext(d_graph)) {
-        QMessageBox::warning(d_graph, tr("Warning"),
-                             tr("This operation cannot be performed on curves plotted from "
-                                "columns having a non-numerical format."));
+        SafeModal::warning(d_graph, tr("Warning"),
+                           tr("This operation cannot be performed on curves plotted from "
+                              "columns having a non-numerical format."));
     }
     return false;
 }

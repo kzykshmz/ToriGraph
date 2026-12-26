@@ -34,10 +34,34 @@
 #include <cmath>
 #include <qwt_scale_map.h>
 
+#include <gsl/gsl_errno.h>
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_histogram.h>
 
 namespace {
+
+bool setSafeUniformRanges(gsl_histogram *h, int n, double begin, double end, double binSize,
+                          double maxVal)
+{
+    if (!h || n < 1 || !std::isfinite(begin) || !std::isfinite(end) || !std::isfinite(binSize)
+        || binSize <= 0.0 || !(end > begin))
+        return false;
+    const double paddedEnd = end + 1e-9 * binSize;
+    const double gslUpper =
+            (maxVal >= end - 1e-12 * binSize && std::isfinite(paddedEnd)) ? paddedEnd : end;
+    if (std::isfinite(gslUpper - begin))
+        return gsl_histogram_set_ranges_uniform(h, begin, gslUpper) == GSL_SUCCESS;
+
+    std::vector<double> range(static_cast<size_t>(n) + 1);
+    for (int i = 0; i <= n; ++i) {
+        const double t = double(i) / double(n);
+        const double v = begin * (1.0 - t) + gslUpper * t;
+        if (!std::isfinite(v))
+            return false;
+        range[static_cast<size_t>(i)] = v;
+    }
+    return gsl_histogram_set_ranges(h, range.data(), static_cast<size_t>(n) + 1) == GSL_SUCCESS;
+}
 
 void computeNiceHistogramBins(double minVal, double maxVal, int sampleCount, double &outBegin,
                               double &outEnd, double &outBinSize, int &outNumBins)
@@ -54,11 +78,49 @@ void computeNiceHistogramBins(double minVal, double maxVal, int sampleCount, dou
 
     const double span = maxVal - minVal;
     if (span <= 0.0 || !std::isfinite(span)) {
-        const double pad = qMax(1e-6, 0.05 * std::fabs(minVal));
-        outBegin = minVal - pad;
-        outEnd = maxVal + pad;
         outNumBins = 5;
-        outBinSize = (outEnd - outBegin) / double(outNumBins);
+        if (!std::isfinite(span)) {
+            const double halfDiff = 0.5 * maxVal - 0.5 * minVal;
+            if (std::isfinite(halfDiff) && halfDiff > 0.0) {
+                outBegin = minVal;
+                outEnd = maxVal;
+                outBinSize = (halfDiff / double(outNumBins)) * 2.0;
+                if (!std::isfinite(outBinSize) || outBinSize <= 0.0)
+                    outBinSize = halfDiff / double(outNumBins);
+                return;
+            }
+            outBegin = 0.0;
+            outEnd = 1.0;
+            outBinSize = 0.2;
+            return;
+        }
+        const double pad = qMax(1e-6, 0.05 * std::fabs(minVal));
+        const double candBegin = minVal - pad;
+        const double candEnd = maxVal + pad;
+        if (std::isfinite(candBegin) && std::isfinite(candEnd)
+            && std::isfinite(candEnd - candBegin) && candEnd > candBegin) {
+            outBegin = candBegin;
+            outEnd = candEnd;
+            outBinSize = (outEnd - outBegin) / double(outNumBins);
+            return;
+        }
+        if (minVal >= 0.0) {
+            outBegin = std::isfinite(candBegin) ? candBegin : (minVal - qMax(1e-6, 0.05 * minVal));
+            outEnd = maxVal;
+        } else {
+            outBegin = minVal;
+            outEnd = std::isfinite(candEnd) ? candEnd
+                                            : (maxVal + qMax(1e-6, 0.05 * std::fabs(maxVal)));
+        }
+        const double safeSpan = outEnd - outBegin;
+        if (std::isfinite(outBegin) && std::isfinite(outEnd) && std::isfinite(safeSpan)
+            && safeSpan > 0.0) {
+            outBinSize = safeSpan / double(outNumBins);
+            return;
+        }
+        outBegin = 0.0;
+        outEnd = 1.0;
+        outBinSize = 0.2;
         return;
     }
 
@@ -90,11 +152,34 @@ void computeNiceHistogramBins(double minVal, double maxVal, int sampleCount, dou
     if (end <= begin)
         end = begin + step;
 
+    if (!std::isfinite(begin) || !std::isfinite(end) || !std::isfinite(end - begin)
+        || !(end > begin) || !std::isfinite(step) || step <= 0.0) {
+        outBegin = minVal;
+        outEnd = maxVal;
+        outNumBins = 5;
+        outBinSize = (0.5 * maxVal - 0.5 * minVal) * (2.0 / double(outNumBins));
+        if (!std::isfinite(outBinSize) || outBinSize <= 0.0) {
+            outBegin = 0.0;
+            outEnd = 1.0;
+            outBinSize = 0.2;
+        }
+        return;
+    }
+
     int nBins = qBound(1, qRound((end - begin) / step), 200);
     end = begin + double(nBins) * step;
-    if (maxVal >= end) {
+    if (maxVal >= end && std::isfinite(end + step)) {
         end += step;
         ++nBins;
+    }
+
+    if (!std::isfinite(begin) || !std::isfinite(end) || !std::isfinite(step) || step <= 0.0
+        || !(end > begin)) {
+        outBegin = 0.0;
+        outEnd = 1.0;
+        outBinSize = 0.1;
+        outNumBins = 10;
+        return;
     }
 
     outBegin = begin;
@@ -330,6 +415,11 @@ bool QwtHistogram::loadData()
     const auto yColType = (ycol >= 0 && ycol < d_table->numCols())
             ? d_table->columnType(ycol)
             : y_col_ptr->columnMode();
+    QLocale locNoGroup;
+    locNoGroup.setNumberOptions((locNoGroup.numberOptions() & ~QLocale::OmitGroupSeparator)
+                                | QLocale::RejectGroupSeparator);
+    QLocale cLocNoGroup = QLocale::c();
+    cLocNoGroup.setNumberOptions(QLocale::RejectGroupSeparator);
     int size = 0;
     double minVal = 0.0, maxVal = 0.0;
     for (int row = startR; row <= endR; row++) {
@@ -339,9 +429,9 @@ bool QwtHistogram::loadData()
         if (yColType == SciDAVis::ColumnMode::Text) {
             const QString yval = y_col_ptr->textAt(row);
             bool valid_data = false;
-            val = QLocale().toDouble(yval, &valid_data);
+            val = locNoGroup.toDouble(yval, &valid_data);
             if (!valid_data)
-                val = QLocale::c().toDouble(yval, &valid_data);
+                val = cLocNoGroup.toDouble(yval, &valid_data);
             if (!valid_data)
                 continue;
         } else {
@@ -372,13 +462,16 @@ bool QwtHistogram::loadData()
     if (d_autoBin || !std::isfinite(d_bin_size) || d_bin_size <= 0.0 || !std::isfinite(d_begin)
         || !std::isfinite(d_end) || d_end <= d_begin) {
         computeNiceHistogramBins(minVal, maxVal, size, d_begin, d_end, d_bin_size, n);
+        if (!std::isfinite(d_begin) || !std::isfinite(d_end) || !std::isfinite(d_bin_size)
+            || d_bin_size <= 0.0 || !(d_end > d_begin) || n < 1)
+            return false;
         h = gsl_histogram_alloc(n);
         if (!h)
             return false;
-        const double gslUpper = (maxVal >= d_end - 1e-12 * d_bin_size)
-                ? (d_end + 1e-9 * d_bin_size)
-                : d_end;
-        gsl_histogram_set_ranges_uniform(h, d_begin, gslUpper);
+        if (!setSafeUniformRanges(h, n, d_begin, d_end, d_bin_size, maxVal)) {
+            gsl_histogram_free(h);
+            return false;
+        }
     } else {
         const double rawBins = std::ceil((d_end - d_begin) / d_bin_size - 1e-9);
         n = (!std::isfinite(rawBins) || rawBins >= 10000.0)
@@ -422,11 +515,13 @@ bool QwtHistogram::loadData()
         double hi = 0.0;
         if (gsl_histogram_get_range(h, static_cast<size_t>(i), &lo, &hi) == 0
             && std::isfinite(lo) && std::isfinite(hi)) {
-            X[i] = 0.5 * (lo + hi);
-            if (i == 0 && hi > lo)
-                d_bin_size = hi - lo;
+            const double binSpan = hi - lo;
+            X[i] = std::isfinite(binSpan) ? (lo + 0.5 * binSpan) : (0.5 * lo + 0.5 * hi);
+            if (i == 0 && hi > lo && std::isfinite(binSpan))
+                d_bin_size = binSpan;
         } else {
-            X[i] = d_begin + (double(i) + 0.5) * d_bin_size; // fallback bin centre
+            const double t = (double(i) + 0.5) / double(n);
+            X[i] = d_begin * (1.0 - t) + d_end * t; // fallback bin centre
         }
     }
     setData(X.data(), Y.data(), n);
@@ -470,14 +565,17 @@ void QwtHistogram::initData(const QVector<double> &Y, int size)
 
     int n = 10;
     computeNiceHistogramBins(minVal, maxVal, finiteY.size(), d_begin, d_end, d_bin_size, n);
+    if (!std::isfinite(d_begin) || !std::isfinite(d_end) || !std::isfinite(d_bin_size)
+        || d_bin_size <= 0.0 || !(d_end > d_begin) || n < 1)
+        return;
     gsl_histogram *h = gsl_histogram_alloc(n);
     if (!h)
         return;
 
-    const double gslUpper = (maxVal >= d_end - 1e-12 * d_bin_size)
-            ? (d_end + 1e-9 * d_bin_size)
-            : d_end;
-    gsl_histogram_set_ranges_uniform(h, d_begin, gslUpper);
+    if (!setSafeUniformRanges(h, n, d_begin, d_end, d_bin_size, maxVal)) {
+        gsl_histogram_free(h);
+        return;
+    }
 
     for (double v : finiteY)
         gsl_histogram_increment(h, v);
@@ -485,7 +583,8 @@ void QwtHistogram::initData(const QVector<double> &Y, int size)
     std::vector<double> x(n), y(n);
     for (int i = 0; i < n; i++) {
         y[i] = gsl_histogram_get(h, i);
-        x[i] = d_begin + (double(i) + 0.5) * d_bin_size; // bin centre
+        const double t = (double(i) + 0.5) / double(n);
+        x[i] = d_begin * (1.0 - t) + d_end * t; // bin centre
     }
 
     setData(x.data(), y.data(), n);

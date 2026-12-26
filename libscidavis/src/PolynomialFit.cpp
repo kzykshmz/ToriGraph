@@ -39,6 +39,7 @@
 #include <qwt_scale_map.h>
 
 #include <QApplication>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QLocale>
 
@@ -254,6 +255,17 @@ static bool solveCenteredWeightedPolynomial(const std::vector<double> &x,
     gsl_vector *cU = gsl_vector_alloc(p);
     gsl_matrix *covU = gsl_matrix_alloc(p, p);
     gsl_multifit_linear_workspace *work = gsl_multifit_linear_alloc(n, p);
+    if (!U || !cU || !covU || !work) {
+        if (work)
+            gsl_multifit_linear_free(work);
+        if (covU)
+            gsl_matrix_free(covU);
+        if (cU)
+            gsl_vector_free(cU);
+        if (U)
+            gsl_matrix_free(U);
+        return false;
+    }
 
     const bool hasWeights = (weights.size() >= n);
     std::vector<double> yClean(n, 0.0);
@@ -325,41 +337,90 @@ static bool solveCenteredWeightedPolynomial(const std::vector<double> &x,
     T[0][0] = 1.0L;
     const long double invS = 1.0L / xScale;
     const long double negMuOverS = -xMean / xScale;
-    for (unsigned k = 1; k < p; ++k) {
+    bool transformFinite = std::isfinite(invS) && std::isfinite(negMuOverS);
+    for (unsigned k = 1; k < p && transformFinite; ++k) {
         T[0][k] = negMuOverS * T[0][k - 1];
-        for (unsigned j = 1; j < k; ++j)
+        if (!std::isfinite(T[0][k])) {
+            transformFinite = false;
+            break;
+        }
+        for (unsigned j = 1; j < k; ++j) {
             T[j][k] = invS * T[j - 1][k - 1] + negMuOverS * T[j][k - 1];
+            if (!std::isfinite(T[j][k])) {
+                transformFinite = false;
+                break;
+            }
+        }
+        if (!transformFinite)
+            break;
         T[k][k] = invS * T[k - 1][k - 1];
+        if (!std::isfinite(T[k][k]))
+            transformFinite = false;
     }
 
-    coeffsOut.resize(p, 0.0);
-    for (unsigned j = 0; j < p; ++j) {
+    std::vector<double> coeffsTmp(p, 0.0);
+    for (unsigned j = 0; j < p && transformFinite; ++j) {
         long double acc = 0.0L;
         for (unsigned k = j; k < p; ++k)
             acc += T[j][k] * static_cast<long double>(cUVec[k]);
-        coeffsOut[j] = static_cast<double>(acc);
+        const double cj = static_cast<double>(acc);
+        if (!std::isfinite(cj)) {
+            transformFinite = false;
+            break;
+        }
+        coeffsTmp[j] = cj;
     }
 
-    if (covarOut && covarOut->size1 >= p && covarOut->size2 >= p) {
+    const bool writeCovar = (covarOut && covarOut->size1 >= p && covarOut->size2 >= p);
+    std::vector<std::vector<double>> covTmp;
+    if (transformFinite && writeCovar) {
         std::vector<std::vector<long double>> tmp(p, std::vector<long double>(p, 0.0L));
-        for (unsigned a = 0; a < p; ++a) {
+        for (unsigned a = 0; a < p && transformFinite; ++a) {
             for (unsigned m = 0; m < p; ++m) {
                 long double s = 0.0L;
                 for (unsigned k = a; k < p; ++k)
                     s += T[a][k] * static_cast<long double>(gsl_matrix_get(covU, k, m));
+                if (!std::isfinite(s)) {
+                    transformFinite = false;
+                    break;
+                }
                 tmp[a][m] = s;
             }
         }
-        for (unsigned a = 0; a < p; ++a) {
-            for (unsigned b = a; b < p; ++b) {
-                long double s = 0.0L;
-                for (unsigned m = b; m < p; ++m)
-                    s += tmp[a][m] * T[b][m];
-                const double val = static_cast<double>(s);
-                gsl_matrix_set(covarOut, a, b, val);
-                gsl_matrix_set(covarOut, b, a, val);
+        if (transformFinite) {
+            covTmp.assign(p, std::vector<double>(p, 0.0));
+            for (unsigned a = 0; a < p && transformFinite; ++a) {
+                for (unsigned b = a; b < p; ++b) {
+                    long double s = 0.0L;
+                    for (unsigned m = b; m < p; ++m)
+                        s += tmp[a][m] * T[b][m];
+                    const double val = static_cast<double>(s);
+                    if (!std::isfinite(val)) {
+                        transformFinite = false;
+                        break;
+                    }
+                    covTmp[a][b] = val;
+                    covTmp[b][a] = val;
+                }
             }
         }
+    }
+
+    if (!transformFinite) {
+        gsl_multifit_linear_free(work);
+        gsl_matrix_free(covU);
+        gsl_vector_free(cU);
+        gsl_matrix_free(U);
+        return false;
+    }
+
+    coeffsOut = coeffsTmp;
+    if (writeCovar) {
+        for (unsigned a = 0; a < p; ++a)
+            for (unsigned b = a; b < p; ++b) {
+                gsl_matrix_set(covarOut, a, b, covTmp[a][b]);
+                gsl_matrix_set(covarOut, b, a, covTmp[b][a]);
+            }
     }
 
     if (cacheOut) {
@@ -390,7 +451,7 @@ static void reportApparentFitShortage(Fit *fit, ApplicationWindow *app, bool sil
                        + QStringLiteral("\n"));
     if (!silent && app && !app->isHeadlessMode()
         && !(qApp && qApp->property("torigraph_noninteractive").toBool()))
-        QMessageBox::warning(app, QObject::tr("Fit Error"), msg);
+        SafeModal::warning(app, QObject::tr("Fit Error"), msg);
 }
 
 static bool isGraphAxisLog10(Graph *g, int axis)
@@ -625,7 +686,8 @@ PolynomialFit::PolynomialFit(ApplicationWindow *parent, Graph *g, QString &curve
     : Fit(parent, g), d_order(order), show_legend(legend)
 {
     init();
-    setDataFromCurve(curveTitle);
+    if (!d_init_err)
+        setDataFromCurve(curveTitle);
 }
 
 PolynomialFit::PolynomialFit(ApplicationWindow *parent, Graph *g, QString &curveTitle, double start,
@@ -633,7 +695,8 @@ PolynomialFit::PolynomialFit(ApplicationWindow *parent, Graph *g, QString &curve
     : Fit(parent, g), d_order(order), show_legend(legend)
 {
     init();
-    setDataFromCurve(curveTitle, start, end);
+    if (!d_init_err)
+        setDataFromCurve(curveTitle, start, end);
 }
 
 PolynomialFit::~PolynomialFit()
@@ -654,14 +717,37 @@ void PolynomialFit::init()
     d_fdf = poly_model_fdf;
     d_fsimplex = poly_model_d;
     d_explanation = tr("Polynomial");
-    if (d_order < 0)
+    if (d_order < 0 || d_order > 99) {
         d_order = 0;
+        d_p = 0;
+        d_min_points = 0;
+        d_param_init = nullptr;
+        covar = nullptr;
+        d_results.clear();
+        d_init_err = true;
+        return;
+    }
     d_p = d_order + 1;
     d_min_points = d_p;
 
     d_param_init = gsl_vector_alloc(d_p);
-    gsl_vector_set_all(d_param_init, 1.0);
     covar = gsl_matrix_alloc(d_p, d_p);
+    if (!d_param_init || !covar) {
+        if (d_param_init) {
+            gsl_vector_free(d_param_init);
+            d_param_init = nullptr;
+        }
+        if (covar) {
+            gsl_matrix_free(covar);
+            covar = nullptr;
+        }
+        d_p = 0;
+        d_min_points = 0;
+        d_results.clear();
+        d_init_err = true;
+        return;
+    }
+    gsl_vector_set_all(d_param_init, 1.0);
     d_results.resize(d_p);
 
     d_formula = generateFormula(d_order);
@@ -724,8 +810,13 @@ bool PolynomialFit::calculateFitCurveData(const vector<double> &par, std::vector
 
 void PolynomialFit::fit()
 {
-    if (d_init_err)
+    if (d_init_err || d_p == 0 || d_order < 0 || d_order > 99 || !d_param_init || !covar) {
+        d_init_err = true;
+        chi_2 = -1.0;
+        d_y_fit.clear();
+        d_results.clear();
         return;
+    }
 
     eraseCenteredPolyCache(this);
     d_result_errors.clear();
@@ -746,7 +837,7 @@ void PolynomialFit::fit()
         d_y_fit.clear();
         d_results.assign(d_p, std::numeric_limits<double>::quiet_NaN());
         if (!isNonInteractivePolyFit(parent(), d_silent))
-            QMessageBox::critical(
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("Fit Error"),
                     tr("You need at least %1 valid data points (with positive weight) for this fit operation. "
                        "Operation aborted!")
@@ -870,8 +961,13 @@ void PolynomialFit::fit()
 
             std::vector<double> yfit_t;
             CenteredPolyCache cache;
-            solveCenteredWeightedPolynomial(logData.xt, logData.yt, logData.wt, d_p, d_results,
-                                            covar, chi_2, &yfit_t, &cache);
+            if (!solveCenteredWeightedPolynomial(logData.xt, logData.yt, logData.wt, d_p, d_results,
+                                                 covar, chi_2, &yfit_t, &cache)) {
+                chi_2 = -1.0;
+                d_y_fit.clear();
+                d_results.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+                return;
+            }
             cache.apparent = true;
             storeCenteredPolyCache(this, cache);
 
@@ -912,8 +1008,13 @@ void PolynomialFit::fit()
         }
 
         CenteredPolyCache cache;
-        solveCenteredWeightedPolynomial(d_x, d_y, weightsVec, d_p, d_results, covar, chi_2,
-                                        &d_y_fit, &cache);
+        if (!solveCenteredWeightedPolynomial(d_x, d_y, weightsVec, d_p, d_results, covar, chi_2,
+                                             &d_y_fit, &cache)) {
+            chi_2 = -1.0;
+            d_y_fit.clear();
+            d_results.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+            return;
+        }
         cache.apparent = false;
         storeCenteredPolyCache(this, cache);
     }
@@ -936,6 +1037,9 @@ void PolynomialFit::fit()
 
 QString PolynomialFit::legendInfo()
 {
+    if (d_init_err || d_p == 0 || d_order < 0 || d_order > 99 || d_results.empty()
+        || d_results.size() < d_p)
+        return QString();
     ApplicationWindow *app = (ApplicationWindow *)parent();
     QString legend = "";
     const int dispPrec = qBound(3, d_prec, 5);
@@ -1056,7 +1160,7 @@ void LinearFit::fit()
         d_y_fit.clear();
         d_results.assign(d_p, std::numeric_limits<double>::quiet_NaN());
         if (!isNonInteractivePolyFit(parent(), d_silent))
-            QMessageBox::critical(
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("Fit Error"),
                     tr("You need at least %1 valid data points (with positive weight) for this fit operation. "
                        "Operation aborted!")

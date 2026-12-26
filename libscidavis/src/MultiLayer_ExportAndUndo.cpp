@@ -35,6 +35,7 @@
 #include <QDateTime>
 #include <QApplication>
 #include <QMessageBox>
+#include "SafeModalDialog.h"
 #include <QBitmap>
 #include <QImageWriter>
 #include <QPainter>
@@ -50,6 +51,7 @@
 #include <QBuffer>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileDialog>
 #include <QFontComboBox>
 #include <QFormLayout>
@@ -547,9 +549,9 @@ void MultiLayer::exportToFile(const QString &fileName)
     QString err;
     if (!exportToFileChecked(fileName, &err)) {
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::critical(this, tr("Error"),
-                                  err.isEmpty() ? tr("File format not handled, operation aborted!")
-                                                : err);
+            SafeModal::critical(this, tr("Error"),
+                                err.isEmpty() ? tr("File format not handled, operation aborted!")
+                                              : err);
         }
     }
 }
@@ -687,11 +689,12 @@ QImage MultiLayer::copyPageAsImage(int dpi)
     QImage image = renderPageToImage(effectiveDpi, false, &err);
     if (image.isNull()) {
         if (!ApplicationWindow::isNonInteractiveContext(this) && !err.isEmpty())
-            QMessageBox::warning(this, tr("Warning"), err);
+            SafeModal::warning(this, tr("Warning"), err);
         return image;
     }
 
     if (QClipboard *cb = QApplication::clipboard()) {
+        QPointer<MultiLayer> self(this);
         bool clipboardOk = false;
         for (int attempt = 0; attempt < 10; ++attempt) {
             cb->setImage(image);
@@ -700,11 +703,15 @@ QImage MultiLayer::copyPageAsImage(int dpi)
                 break;
             }
             QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 15);
+            if (!self)
+                return image;
             QThread::msleep(20);
         }
-        if (!clipboardOk && !ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("Could not copy image to clipboard."));
+        if (!self)
+            return image;
+        if (!clipboardOk && !ApplicationWindow::isNonInteractiveContext(self.data())) {
+            SafeModal::warning(self.data(), tr("Warning"),
+                               tr("Could not copy image to clipboard."));
         }
     }
 
@@ -815,8 +822,14 @@ bool MultiLayer::exportVectorImpl(const QString &fileName, int res, bool color, 
             return false;
         }
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("Output in postscript format is not available for Qt5, using PDF"));
+            QPointer<MultiLayer> self(this);
+            SafeModal::warning(this, tr("Warning"),
+                               tr("Output in postscript format is not available for Qt5, using PDF"));
+            if (!self) {
+                if (errOut)
+                    *errOut = tr("Graph window was closed during export.");
+                return false;
+            }
         }
         printer.setOutputFormat(QPrinter::PdfFormat);
         outPath = fileName + ".pdf";
@@ -894,7 +907,7 @@ void MultiLayer::exportVector(const QString &fileName, int res, bool color, bool
     QString err;
     if (!exportVectorImpl(fileName, res, color, keepAspect, pageSize, orientation, true, &err)) {
         if (!ApplicationWindow::isNonInteractiveContext(this) && fileName.isEmpty() && !err.isEmpty())
-            QMessageBox::critical(this, tr("Error"), err);
+            SafeModal::critical(this, tr("Error"), err);
     }
 }
 
@@ -912,16 +925,6 @@ bool MultiLayer::exportSVGChecked(const QString &fname, QString *errOut)
     if (m.hasPhysicalPage && d_base_page_px.isValid() && !m.expandedBeyondBase)
         svgPxSize = d_base_page_px;
 
-    QFile outFile(fname);
-    if (!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        if (errOut) {
-            *errOut = outFile.errorString().isEmpty()
-                    ? tr("Could not open SVG file for writing: %1").arg(fname)
-                    : outFile.errorString();
-        }
-        return false;
-    }
-
     QByteArray svgBytes;
     bool endOk = false;
     {
@@ -937,7 +940,6 @@ bool MultiLayer::exportSVGChecked(const QString &fname, QString *errOut)
 #endif
         QPainter p;
         if (!p.begin(&generator)) {
-            outFile.close();
             if (errOut)
                 *errOut = tr("Failed to initialize SVG painter.");
             return false;
@@ -946,30 +948,52 @@ bool MultiLayer::exportSVGChecked(const QString &fname, QString *errOut)
         endOk = p.end();
     }
 
-    if (endOk && !svgBytes.isEmpty()) {
-        Plot::injectSvgClipPaths(svgBytes);
-        // E6: QSvgGenerator writes integer px / 96 dpi, so rewrite the root <svg> physical size in mm.
-        if (m.hasPhysicalPage && m.physWMm > 1.0 && m.physHMm > 1.0) {
-            const int rootPos = svgBytes.indexOf("<svg");
-            const int rootEnd = (rootPos >= 0) ? svgBytes.indexOf('>', rootPos) : -1;
-            if (rootPos >= 0 && rootEnd > rootPos) {
-                QString root = QString::fromUtf8(svgBytes.mid(rootPos, rootEnd - rootPos));
-                static const QRegularExpression kWRx(QStringLiteral("\\swidth=\"[^\"]*\""));
-                static const QRegularExpression kHRx(QStringLiteral("\\sheight=\"[^\"]*\""));
-                root.replace(kWRx, QStringLiteral(" width=\"%1mm\"").arg(m.physWMm, 0, 'f', 3));
-                root.replace(kHRx, QStringLiteral(" height=\"%1mm\"").arg(m.physHMm, 0, 'f', 3));
-                svgBytes.replace(rootPos, rootEnd - rootPos, root.toUtf8());
-            }
+    if (!endOk || svgBytes.isEmpty()) {
+        if (errOut)
+            *errOut = tr("Failed to write SVG file: %1").arg(fname);
+        return false;
+    }
+
+    Plot::injectSvgClipPaths(svgBytes);
+    // E6: QSvgGenerator writes integer px / 96 dpi, so rewrite the root <svg> physical size in mm.
+    if (m.hasPhysicalPage && m.physWMm > 1.0 && m.physHMm > 1.0) {
+        const int rootPos = svgBytes.indexOf("<svg");
+        const int rootEnd = (rootPos >= 0) ? svgBytes.indexOf('>', rootPos) : -1;
+        if (rootPos >= 0 && rootEnd > rootPos) {
+            QString root = QString::fromUtf8(svgBytes.mid(rootPos, rootEnd - rootPos));
+            static const QRegularExpression kWRx(QStringLiteral("\\swidth=\"[^\"]*\""));
+            static const QRegularExpression kHRx(QStringLiteral("\\sheight=\"[^\"]*\""));
+            root.replace(kWRx, QStringLiteral(" width=\"%1mm\"").arg(m.physWMm, 0, 'f', 3));
+            root.replace(kHRx, QStringLiteral(" height=\"%1mm\"").arg(m.physHMm, 0, 'f', 3));
+            svgBytes.replace(rootPos, rootEnd - rootPos, root.toUtf8());
         }
     }
 
-    const qint64 writtenBytes = (endOk && !svgBytes.isEmpty()) ? outFile.write(svgBytes) : -1;
-    const bool flushOk = outFile.flush();
-    const QFile::FileError ferr = outFile.error();
-    const QString ferrStr = outFile.errorString();
-    outFile.close();
-    if (!endOk || !flushOk || ferr != QFile::NoError || writtenBytes != svgBytes.size()
-        || writtenBytes <= 0) {
+    if (svgBytes.isEmpty()) {
+        if (errOut)
+            *errOut = tr("Failed to write SVG file: %1").arg(fname);
+        return false;
+    }
+
+    QSaveFile outFile(fname);
+    if (!outFile.open(QIODevice::WriteOnly)) {
+        if (errOut) {
+            *errOut = outFile.errorString().isEmpty()
+                    ? tr("Could not open SVG file for writing: %1").arg(fname)
+                    : outFile.errorString();
+        }
+        return false;
+    }
+    const qint64 writtenBytes = outFile.write(svgBytes);
+    if (writtenBytes != svgBytes.size() || outFile.error() != QFile::NoError) {
+        const QString ferrStr = outFile.errorString();
+        outFile.cancelWriting();
+        if (errOut)
+            *errOut = ferrStr.isEmpty() ? tr("Failed to write SVG file: %1").arg(fname) : ferrStr;
+        return false;
+    }
+    if (!outFile.commit()) {
+        const QString ferrStr = outFile.errorString();
         if (errOut)
             *errOut = ferrStr.isEmpty() ? tr("Failed to write SVG file: %1").arg(fname) : ferrStr;
         return false;
@@ -1074,11 +1098,18 @@ void MultiLayer::print()
     printer.setColorMode(QPrinter::Color);
     printer.setFullPage(true);
 
-    QPrintDialog printDialog(&printer, this);
-    if (printDialog.exec() == QDialog::Accepted) {
-        ScopedUnzoomForExport unzoomGuard(this);
+    QPointer<MultiLayer> self(this);
+    SafeWidgetGuard<QPrintDialog> dlgGuard{
+        QPointer<QPrintDialog>(new QPrintDialog(&printer, this))
+    };
+    if (!dlgGuard.ptr)
+        return;
+    if (dlgGuard.ptr->exec() == QDialog::Accepted) {
+        if (!self)
+            return;
+        ScopedUnzoomForExport unzoomGuard(self.data());
         QPainter paint(&printer);
-        printAllLayers(&paint);
+        self->printAllLayers(&paint);
         paint.end();
     }
 }
@@ -2230,6 +2261,7 @@ QString remapSnapshotText(const QString &snapshot, SnapshotRenameKind kind, cons
                 line = parts.join(QLatin1Char('\t'));
         } else if (trimmed.startsWith(QLatin1String("<ToriErrorBand"))
                    || trimmed.startsWith(QLatin1String("<ToriCurveLabel"))
+                   || trimmed.startsWith(QLatin1String("<ToriGroupSpec"))
                    || trimmed.startsWith(QLatin1String("<ToriPointColorMap"))
                    || trimmed.startsWith(QLatin1String("<ToriDensity2D"))
                    || trimmed.startsWith(QLatin1String("<ToriPoleFigure"))
@@ -2250,13 +2282,24 @@ QString remapSnapshotText(const QString &snapshot, SnapshotRenameKind kind, cons
                     newVals[si] = spans[si].value;
 
                 if (trimmed.startsWith(QLatin1String("<ToriErrorBand"))
-                    || trimmed.startsWith(QLatin1String("<ToriCurveLabel"))) {
+                    || trimmed.startsWith(QLatin1String("<ToriCurveLabel"))
+                    || trimmed.startsWith(QLatin1String("<ToriGroupSpec"))) {
+                    const bool isLabelDetail =
+                            trimmed.startsWith(QLatin1String("<ToriCurveLabelDetail"));
+                    const bool isGroupSpec =
+                            trimmed.startsWith(QLatin1String("<ToriGroupSpec"));
                     // 曲線ラベルの x/y は、番号がずれたときと表が差し替わったかの照合に使う。
                     if (kind != SnapshotRenameKind::MatrixRename) {
                         for (int si = 0; si < spans.size(); ++si) {
                             const QString &an = spans[si].name;
-                            if (an == QLatin1String("x") || an == QLatin1String("y")
-                                || an == QLatin1String("err")) {
+                            const bool matchAttr = isGroupSpec
+                                    ? (an == QLatin1String("zc"))
+                                    : (isLabelDetail
+                                               ? (an == QLatin1String("col"))
+                                               : (an == QLatin1String("x")
+                                                  || an == QLatin1String("y")
+                                                  || an == QLatin1String("err")));
+                            if (matchAttr) {
                                 newVals[si] = remapFullColRef(spans[si].value, kind, oldName,
                                                               newName, tableCols);
                             }
@@ -2402,7 +2445,8 @@ QString remapSnapshotText(const QString &snapshot, SnapshotRenameKind kind, cons
                                     if (tag == QLatin1String("Link")) {
                                         if (kind == SnapshotRenameKind::TableRename
                                             && (an == QLatin1String("srcTable")
-                                                || an == QLatin1String("resultTable"))) {
+                                                || an == QLatin1String("resultTable")
+                                                || an == QLatin1String("plotTable"))) {
                                             if (av == oldName) {
                                                 av = newName;
                                                 innerChanged = true;

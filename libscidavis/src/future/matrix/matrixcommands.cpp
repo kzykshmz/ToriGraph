@@ -28,6 +28,7 @@
  ***************************************************************************/
 
 #include "matrixcommands.h"
+#include <limits>
 
 ///////////////////////////////////////////////////////////////////////////
 // class MatrixInsertColumnsCmd
@@ -94,7 +95,9 @@ MatrixRemoveColumnsCmd::~MatrixRemoveColumnsCmd() { }
 void MatrixRemoveColumnsCmd::redo()
 {
     const int last_row = d_private_obj->rowCount() - 1;
-    if (d_backups.isEmpty() && last_row >= 0) {
+    if (d_backups.isEmpty() && last_row >= 0 && d_first >= 0 && d_count > 0
+        && static_cast<qint64>(d_first) + static_cast<qint64>(d_count)
+                <= d_private_obj->columnCount()) {
         for (int i = 0; i < d_count; i++)
             d_backups.append(d_private_obj->columnCells(d_first + i, 0, last_row));
     }
@@ -105,7 +108,9 @@ void MatrixRemoveColumnsCmd::undo()
 {
     d_private_obj->insertColumns(d_first, d_count);
     const int last_row = d_private_obj->rowCount() - 1;
-    if (last_row >= 0) {
+    if (last_row >= 0 && d_first >= 0 && d_count > 0
+        && static_cast<qint64>(d_first) + static_cast<qint64>(d_count)
+                <= d_private_obj->columnCount()) {
         for (int i = 0; i < d_count && i < d_backups.size(); i++)
             d_private_obj->setColumnCells(d_first + i, 0, last_row, d_backups.at(i));
     }
@@ -128,8 +133,11 @@ MatrixRemoveRowsCmd::~MatrixRemoveRowsCmd() { }
 
 void MatrixRemoveRowsCmd::redo()
 {
-    if (d_backups.isEmpty() && d_count > 0) {
-        int last_row = d_first + d_count - 1;
+    if (d_backups.isEmpty() && d_first >= 0 && d_count > 0
+        && static_cast<qint64>(d_first) + static_cast<qint64>(d_count)
+                <= d_private_obj->rowCount()) {
+        const int last_row = static_cast<int>(
+                static_cast<qint64>(d_first) + static_cast<qint64>(d_count) - 1);
         for (int col = 0; col < d_private_obj->columnCount(); col++)
             d_backups.append(d_private_obj->columnCells(col, d_first, last_row));
     }
@@ -139,8 +147,11 @@ void MatrixRemoveRowsCmd::redo()
 void MatrixRemoveRowsCmd::undo()
 {
     d_private_obj->insertRows(d_first, d_count);
-    if (d_count > 0) {
-        int last_row = d_first + d_count - 1;
+    if (d_first >= 0 && d_count > 0
+        && static_cast<qint64>(d_first) + static_cast<qint64>(d_count)
+                <= d_private_obj->rowCount()) {
+        const int last_row = static_cast<int>(
+                static_cast<qint64>(d_first) + static_cast<qint64>(d_count) - 1);
         for (int col = 0; col < d_private_obj->columnCount() && col < d_backups.size(); col++)
             d_private_obj->setColumnCells(col, d_first, last_row, d_backups.at(col));
     }
@@ -441,22 +452,54 @@ void MatrixTransposeCmd::redo()
 {
     int rows = d_private_obj->rowCount();
     int cols = d_private_obj->columnCount();
-    int temp_size = qMax(rows, cols);
     d_private_obj->blockChangeSignals(true);
-    if (cols < rows)
-        d_private_obj->insertColumns(cols, temp_size - cols);
-    else if (cols > rows)
-        d_private_obj->insertRows(rows, temp_size - rows);
-    for (int i = 1; i < temp_size; i++) {
-        QVector<qreal> row = d_private_obj->rowCells(i, 0, i - 1);
-        QVector<qreal> col = d_private_obj->columnCells(i, 0, i - 1);
-        d_private_obj->setRowCells(i, 0, i - 1, col);
-        d_private_obj->setColumnCells(i, 0, i - 1, row);
+    if (rows > 0 && cols > 0) {
+        if (rows == cols) {
+            for (int i = 1; i < rows; i++) {
+                QVector<qreal> row = d_private_obj->rowCells(i, 0, i - 1);
+                QVector<qreal> col = d_private_obj->columnCells(i, 0, i - 1);
+                d_private_obj->setRowCells(i, 0, i - 1, col);
+                d_private_obj->setColumnCells(i, 0, i - 1, row);
+            }
+        } else {
+            // Transpose directly into the target cols x rows buffer without expanding to
+            // max(rows, cols)^2 (e.g. a 1x100000 matrix would otherwise allocate ~80 GB).
+            const qint64 totalCells = static_cast<qint64>(rows) * static_cast<qint64>(cols);
+            if (totalCells > (std::numeric_limits<int>::max)()) {
+                d_private_obj->blockChangeSignals(false);
+                return;
+            }
+            QVector<qreal> transposed(static_cast<int>(totalCells));
+            if (rows >= cols) {
+                for (int c = 0; c < cols; ++c) {
+                    const QVector<qreal> colData = d_private_obj->columnCells(c, 0, rows - 1);
+                    for (int r = 0; r < rows; ++r)
+                        transposed[r * cols + c] = colData.at(r);
+                }
+            } else {
+                for (int r = 0; r < rows; ++r) {
+                    const QVector<qreal> rowData = d_private_obj->rowCells(r, 0, cols - 1);
+                    const int rowOffset = r * cols;
+                    for (int c = 0; c < cols; ++c)
+                        transposed[rowOffset + c] = rowData.at(c);
+                }
+            }
+            if (cols < rows) {
+                d_private_obj->removeRows(cols, rows - cols);
+                d_private_obj->insertColumns(cols, rows - cols);
+            } else {
+                d_private_obj->removeColumns(rows, cols - rows);
+                d_private_obj->insertRows(rows, cols - rows);
+            }
+            d_private_obj->setCells(transposed);
+        }
+    } else if (cols < rows) {
+        d_private_obj->removeRows(0, rows);
+        d_private_obj->insertColumns(0, rows);
+    } else if (cols > rows) {
+        d_private_obj->removeColumns(0, cols);
+        d_private_obj->insertRows(0, cols);
     }
-    if (cols < rows)
-        d_private_obj->removeRows(cols, temp_size - cols);
-    else if (cols > rows)
-        d_private_obj->removeColumns(rows, temp_size - rows);
     // Rows and columns are swapped, so the x range (along the columns) and the y range (along the
     // rows) swap too; undo() runs redo() again, which swaps them back.
     const double xStart = d_private_obj->xStart();
@@ -468,8 +511,10 @@ void MatrixTransposeCmd::redo()
     d_private_obj->setYStart(xStart);
     d_private_obj->setYEnd(xEnd);
     d_private_obj->blockChangeSignals(false);
-    d_private_obj->emitDataChanged(0, 0, d_private_obj->rowCount() - 1,
-                                   d_private_obj->columnCount() - 1);
+    if (d_private_obj->rowCount() > 0 && d_private_obj->columnCount() > 0) {
+        d_private_obj->emitDataChanged(0, 0, d_private_obj->rowCount() - 1,
+                                       d_private_obj->columnCount() - 1);
+    }
 }
 
 void MatrixTransposeCmd::undo()

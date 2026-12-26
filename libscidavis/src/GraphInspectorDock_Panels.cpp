@@ -56,6 +56,7 @@
 #include "ImportASCIIDialog.h"
 #include "Workbook.h"
 #include "XlsxImport.h"
+#include "SafeModalDialog.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -373,24 +374,32 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                 [this](int idx) {
                     if (d_syncing_props || idx < 0)
                         return;
+                    QPointer<GraphInspectorDock> self(this);
                     QString family = d_combo_overall_font->itemData(idx).toString();
                     if (family == QLatin1String("__other__")) {
                         Graph *g = activeLayer();
                         const QString cur = currentLayerFontFamily(g);
                         family.clear();
                         if (!ApplicationWindow::isNonInteractiveContext(d_app)) {
-                            bool ok = false;
-                            const QFont picked = QFontDialog::getFont(
-                                    &ok, QFont(cur), this, tr("Typeface for the Graph Text"));
-                            if (ok)
-                                family = picked.family();
+                            struct DialogGuard {
+                                QPointer<QFontDialog> ptr;
+                                ~DialogGuard() { delete ptr.data(); }
+                            } dlgGuard{ QPointer<QFontDialog>(new QFontDialog(QFont(cur), this)) };
+                            dlgGuard.ptr->setWindowTitle(tr("Typeface for the Graph Text"));
+                            const int res = dlgGuard.ptr->exec();
+                            if (!self || !dlgGuard.ptr)
+                                return;
+                            if (res == QDialog::Accepted)
+                                family = dlgGuard.ptr->selectedFont().family();
                         }
+                        if (!self)
+                            return;
                         if (family.isEmpty()) {
-                            fillFontFamilyCombo(d_combo_overall_font, cur);
+                            fillFontFamilyCombo(self->d_combo_overall_font, cur);
                             return;
                         }
                     }
-                    applyFontFamilyFromUi(family);
+                    self->applyFontFamilyFromUi(family);
                 });
         overallFontRow->addWidget(d_lbl_overall_font, 0);
         overallFontRow->addWidget(d_combo_overall_font, 1);
@@ -1071,7 +1080,7 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
             QPointer<MultiLayer> mlGuard(d_target_ml);
             bool ok = false;
             QWidget *dlgParent = d_app ? static_cast<QWidget *>(d_app.data()) : nullptr;
-            const QString expr = QInputDialog::getText(
+            const QString expr = SafeModal::getText(
                     dlgParent, tr("Link Top-X Formula"),
                     tr("Formula in terms of bottom X (variable 'x'):"), QLineEdit::Normal,
                     QStringLiteral("1000.0/x"), &ok);
@@ -1566,24 +1575,32 @@ QWidget *GraphInspectorDock::buildAxisInspector()
             [this](int idx) {
                 if (d_syncing_props || idx < 0)
                     return;
+                QPointer<GraphInspectorDock> self(this);
                 QString family = d_combo_font_family->itemData(idx).toString();
                 if (family == QLatin1String("__other__")) {
                     Graph *g = activeLayer();
                     const QString cur = currentLayerFontFamily(g);
                     family.clear();
                     if (!ApplicationWindow::isNonInteractiveContext(d_app)) {
-                        bool ok = false;
-                        const QFont picked = QFontDialog::getFont(
-                                &ok, QFont(cur), this, tr("Typeface for the Graph Text"));
-                        if (ok)
-                            family = picked.family();
+                        struct DialogGuard {
+                            QPointer<QFontDialog> ptr;
+                            ~DialogGuard() { delete ptr.data(); }
+                        } dlgGuard{ QPointer<QFontDialog>(new QFontDialog(QFont(cur), this)) };
+                        dlgGuard.ptr->setWindowTitle(tr("Typeface for the Graph Text"));
+                        const int res = dlgGuard.ptr->exec();
+                        if (!self || !dlgGuard.ptr)
+                            return;
+                        if (res == QDialog::Accepted)
+                            family = dlgGuard.ptr->selectedFont().family();
                     }
+                    if (!self)
+                        return;
                     if (family.isEmpty()) {
-                        refreshFontFamilyCombo(cur);
+                        self->refreshFontFamilyCombo(cur);
                         return;
                     }
                 }
-                applyFontFamilyFromUi(family);
+                self->applyFontFamilyFromUi(family);
             });
     d_combo_font_scope = new QComboBox(page);
     d_combo_font_scope->setObjectName(QStringLiteral("InspectorFontScope"));
@@ -3603,7 +3620,7 @@ QWidget *GraphInspectorDock::buildLegendInspector()
                             .trimmed();
             if (!curTxt.isEmpty() && curTxt != autoTxt) {
                 QWidget *msgParent = d_app ? static_cast<QWidget *>(d_app.data()) : nullptr;
-                const auto ans = QMessageBox::question(
+                const auto ans = SafeModal::question(
                         msgParent, tr("Rebuild Legend"),
                         tr("Rebuilding the legend will overwrite your custom legend labels and "
                            "header. Continue?"),
@@ -3791,25 +3808,33 @@ QWidget *GraphInspectorDock::buildLegendInspector()
             [this](int idx) {
                 if (d_syncing_props || idx < 0)
                     return;
+                QPointer<GraphInspectorDock> self(this);
                 QString family = d_combo_leg_font_family->itemData(idx).toString();
                 if (family == QLatin1String("__other__")) {
                     Legend *target = legendFontTarget(activeLayer());
                     const QString cur = target ? target->font().family() : QString();
                     family.clear();
                     if (!ApplicationWindow::isNonInteractiveContext(d_app)) {
-                        bool ok = false;
-                        const QFont picked = QFontDialog::getFont(
-                                &ok, target ? target->font() : QFont(cur), this,
-                                tr("Typeface for the Legend / Note"));
-                        if (ok)
-                            family = picked.family();
+                        struct DialogGuard {
+                            QPointer<QFontDialog> ptr;
+                            ~DialogGuard() { delete ptr.data(); }
+                        } dlgGuard{ QPointer<QFontDialog>(
+                                new QFontDialog(target ? target->font() : QFont(cur), this)) };
+                        dlgGuard.ptr->setWindowTitle(tr("Typeface for the Legend / Note"));
+                        const int res = dlgGuard.ptr->exec();
+                        if (!self || !dlgGuard.ptr)
+                            return;
+                        if (res == QDialog::Accepted)
+                            family = dlgGuard.ptr->selectedFont().family();
                     }
+                    if (!self)
+                        return;
                     if (family.isEmpty()) {
-                        fillFontFamilyCombo(d_combo_leg_font_family, cur);
+                        fillFontFamilyCombo(self->d_combo_leg_font_family, cur);
                         return;
                     }
                 }
-                applyLegendFontFamilyFromUi(family);
+                self->applyLegendFontFamilyFromUi(family);
             });
 
     // C16 + E5-2: multi-line text annotation editor (flushes on 450ms timer, FocusOut,
@@ -4137,10 +4162,19 @@ QWidget *GraphInspectorDock::buildLegendInspector()
                 ? QFileInfo(oldIm->fileName()).absolutePath()
                 : (d_app ? d_app->workingDir : QString());
         QWidget *dlgParent = d_app ? static_cast<QWidget *>(d_app.data()) : nullptr;
-        const QString fn = QFileDialog::getOpenFileName(
+        SafeWidgetGuard<QFileDialog> dlgGuard{ QPointer<QFileDialog>(new QFileDialog(
                 dlgParent, tr("Select Replacement Image"), startDir,
-                tr("Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.gif *.svg);;All Files (*)"));
-        if (!self || !mlGuard || !gGuard || fn.isEmpty() || !QFile::exists(fn))
+                tr("Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.gif *.svg);;All Files (*)"))) };
+        if (!dlgGuard.ptr)
+            return;
+        dlgGuard.ptr->setFileMode(QFileDialog::ExistingFile);
+        dlgGuard.ptr->setAcceptMode(QFileDialog::AcceptOpen);
+        const int res = dlgGuard.ptr->exec();
+        if (!self || !mlGuard || !gGuard || !dlgGuard.ptr || res != QDialog::Accepted)
+            return;
+        const QStringList selected = dlgGuard.ptr->selectedFiles();
+        const QString fn = selected.isEmpty() ? QString() : selected.first();
+        if (fn.isEmpty() || !QFile::exists(fn))
             return;
 
         oldIm = gGuard->imageMarker(oldId);

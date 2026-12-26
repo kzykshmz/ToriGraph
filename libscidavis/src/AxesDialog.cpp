@@ -44,6 +44,7 @@
 #include "ScaleDraw.h"
 #include "Table.h"
 #include "UxNavigation.h"
+#include "SafeModalDialog.h"
 #include <qwt_symbol.h>
 #include "core/column/Column.h"
 
@@ -2414,7 +2415,6 @@ void AxesDialog::customAxisFont()
     if (!d_graph)
         return;
 
-    bool okF = false;
     const int row = axesTitlesList ? axesTitlesList->currentRow() : -1;
     QFont *targetFont = nullptr;
     switch (row) {
@@ -2441,10 +2441,16 @@ void AxesDialog::customAxisFont()
                                                                      : *targetFont;
     QPointer<AxesDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QFont fnt = QFontDialog::getFont(&okF, beforeFont, msgParent.data());
-    if (!self)
+    SafeWidgetGuard<QFontDialog> dlgGuard{
+        QPointer<QFontDialog>(new QFontDialog(beforeFont, msgParent.data()))
+    };
+    if (!dlgGuard.ptr)
         return;
-    if (okF && row >= 0 && row < 4) {
+    const int res = dlgGuard.ptr->exec();
+    if (!self || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    QFont fnt = dlgGuard.ptr->selectedFont();
+    if (row >= 0 && row < 4) {
         if (fnt.family().trimmed().isEmpty())
             fnt.setFamily(QStringLiteral("Arial"));
         fnt = PlotStyleLimits::preserveFractionalPtAfterFontDialog(beforeFont, fnt);
@@ -2809,7 +2815,7 @@ bool AxesDialog::updatePlot()
                 if (!dateTimeScaleTextToValue(r, aType, aInfo, st.start, false, &dtVal)) {
                     generalDialog.setCurrentWidget(scalesPage);
                     axesList->setCurrentRow(r);
-                    QMessageBox::critical(
+                    SafeModal::critical(
                             msgParent.data(), tr("Start limit error"),
                             tr("Please enter a valid date/time in yyyy-MM-dd hh:mm:ss format."));
                     if (!self)
@@ -2821,7 +2827,7 @@ bool AxesDialog::updatePlot()
                 if (!dateTimeScaleTextToValue(r, aType, aInfo, st.end, true, &dtVal)) {
                     generalDialog.setCurrentWidget(scalesPage);
                     axesList->setCurrentRow(r);
-                    QMessageBox::critical(
+                    SafeModal::critical(
                             msgParent.data(), tr("End limit error"),
                             tr("Please enter a valid date/time in yyyy-MM-dd hh:mm:ss format."));
                     if (!self)
@@ -2836,7 +2842,7 @@ bool AxesDialog::updatePlot()
             if (!evalAxisScalarExpr(from, &startVal, &exprErr)) {
                 generalDialog.setCurrentWidget(scalesPage);
                 axesList->setCurrentRow(r);
-                QMessageBox::critical(msgParent.data(), tr("Start limit error"), exprErr);
+                SafeModal::critical(msgParent.data(), tr("Start limit error"), exprErr);
                 if (!self)
                     return false;
                 boxStart->setFocus();
@@ -2845,7 +2851,7 @@ bool AxesDialog::updatePlot()
             if (!evalAxisScalarExpr(to, &endVal, &exprErr)) {
                 generalDialog.setCurrentWidget(scalesPage);
                 axesList->setCurrentRow(r);
-                QMessageBox::critical(msgParent.data(), tr("End limit error"), exprErr);
+                SafeModal::critical(msgParent.data(), tr("End limit error"), exprErr);
                 if (!self)
                     return false;
                 boxEnd->setFocus();
@@ -2854,8 +2860,8 @@ bool AxesDialog::updatePlot()
             if (startVal >= endVal) {
                 generalDialog.setCurrentWidget(scalesPage);
                 axesList->setCurrentRow(r);
-                QMessageBox::critical(msgParent.data(), tr("Input error"),
-                                      tr("Please enter limits that satisfy: Start < End!"));
+                SafeModal::critical(msgParent.data(), tr("Input error"),
+                                    tr("Please enter limits that satisfy: Start < End!"));
                 if (!self)
                     return false;
                 boxEnd->setFocus();
@@ -2865,7 +2871,7 @@ bool AxesDialog::updatePlot()
                 if (endVal <= 0.0) {
                     generalDialog.setCurrentWidget(scalesPage);
                     axesList->setCurrentRow(r);
-                    QMessageBox::critical(
+                    SafeModal::critical(
                             msgParent.data(), tr("Scale input error"),
                             tr("Logarithmic scale requires positive limits (> 0)."));
                     if (!self)
@@ -2877,7 +2883,7 @@ bool AxesDialog::updatePlot()
                     const double clampedStart = findSmallestPositiveOnAxis(a, endVal);
                     bool acceptClamp = ApplicationWindow::isNonInteractiveContext(this);
                     if (!acceptClamp) {
-                        acceptClamp = (QMessageBox::question(
+                        acceptClamp = (SafeModal::question(
                                                msgParent.data(), tr("Logarithmic Scale"),
                                                tr("Logarithmic scale requires a positive Start limit (> 0).\n"
                                                   "Clamp Start from %1 to the smallest positive value (%2)?")
@@ -2908,7 +2914,7 @@ bool AxesDialog::updatePlot()
                 if (!evalAxisScalarExpr(step, &stp, &stepErr)) {
                     generalDialog.setCurrentWidget(scalesPage);
                     axesList->setCurrentRow(r);
-                    QMessageBox::critical(msgParent.data(), tr("Step input error"), stepErr);
+                    SafeModal::critical(msgParent.data(), tr("Step input error"), stepErr);
                     if (!self)
                         return false;
                     boxStep->setFocus();
@@ -2917,8 +2923,8 @@ bool AxesDialog::updatePlot()
                 if (!std::isfinite(stp) || stp <= 0) {
                     generalDialog.setCurrentWidget(scalesPage);
                     axesList->setCurrentRow(r);
-                    QMessageBox::critical(msgParent.data(), tr("Step input error"),
-                                          tr("Please enter a positive step value!"));
+                    SafeModal::critical(msgParent.data(), tr("Step input error"),
+                                        tr("Please enter a positive step value!"));
                     if (!self)
                         return false;
                     boxStep->setFocus();
@@ -2941,7 +2947,7 @@ bool AxesDialog::updatePlot()
                     generalDialog.setCurrentWidget(axesPage);
                     if (axesTitlesList)
                         axesTitlesList->setCurrentRow(r);
-                    QMessageBox::critical(
+                    SafeModal::critical(
                             msgParent.data(), tr("Divide factor error"),
                             tr("Please enter a valid non-zero numeric value or expression for Divide by Factor."));
                     if (!self)
@@ -2981,10 +2987,10 @@ bool AxesDialog::updatePlot()
                 } catch (mu::ParserError &e) {
                     generalDialog.setCurrentWidget(axesPage);
                     axesTitlesList->setCurrentRow(r);
-                    QMessageBox::critical(msgParent.data(), tr("Formula input error"),
-                                          QStringFromString(e.GetMsg()) + "\n"
-                                                  + tr("Valid variables are 'x' for Top/Bottom "
-                                                       "axes and 'y' for Left/Right axes!"));
+                    SafeModal::critical(msgParent.data(), tr("Formula input error"),
+                                        QStringFromString(e.GetMsg()) + "\n"
+                                                + tr("Valid variables are 'x' for Top/Bottom "
+                                                     "axes and 'y' for Left/Right axes!"));
                     if (!self)
                         return false;
                     boxFormula->setFocus();
@@ -3008,8 +3014,8 @@ bool AxesDialog::updatePlot()
                 generalDialog.setCurrentWidget(axisBreakPage);
                 if (axisBreakAxesList)
                     axisBreakAxesList->setCurrentRow(r);
-                QMessageBox::critical(msgParent.data(), tr("Error"),
-                                      tr("Break From:") + " < " + tr("Break To:"));
+                SafeModal::critical(msgParent.data(), tr("Error"),
+                                    tr("Break From:") + " < " + tr("Break To:"));
                 if (!self)
                     return false;
                 boxBreakFrom->setFocus();
@@ -3876,7 +3882,6 @@ void AxesDialog::customAxisLabelFont()
 
     const int row = axesTitlesList ? axesTitlesList->currentRow() : 0;
     const int axis = mapToQwtAxisId();
-    bool okF = false;
     QFont oldFont = (row >= 0 && row < 4 && d_stagedAxes[row].titleFontDirty)
             ? d_stagedAxes[row].titleFont
             : d_graph->axisTitleFont(axis);
@@ -3884,22 +3889,26 @@ void AxesDialog::customAxisLabelFont()
         oldFont.setFamily(QStringLiteral("Arial"));
     QPointer<AxesDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
-    QFont fnt = QFontDialog::getFont(&okF, oldFont, msgParent.data());
-    if (!self)
+    SafeWidgetGuard<QFontDialog> dlgGuard{
+        QPointer<QFontDialog>(new QFontDialog(oldFont, msgParent.data()))
+    };
+    if (!dlgGuard.ptr)
         return;
-    if (okF) {
-        if (fnt.family().trimmed().isEmpty())
-            fnt.setFamily(QStringLiteral("Arial"));
-        fnt = PlotStyleLimits::preserveFractionalPtAfterFontDialog(oldFont, fnt);
-        if (boxTitleFontSize) {
-            QSignalBlocker sb(boxTitleFontSize);
-            boxTitleFontSize->setValue(PlotStyleLimits::effectiveFontPointSizeF(fnt, 12.0));
-        }
-        if (row >= 0 && row < 4) {
-            d_stagedAxes[row].titleFont = fnt;
-            d_stagedAxes[row].titleFontDirty = true;
-            markAxisDirty();
-        }
+    const int res = dlgGuard.ptr->exec();
+    if (!self || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    QFont fnt = dlgGuard.ptr->selectedFont();
+    if (fnt.family().trimmed().isEmpty())
+        fnt.setFamily(QStringLiteral("Arial"));
+    fnt = PlotStyleLimits::preserveFractionalPtAfterFontDialog(oldFont, fnt);
+    if (boxTitleFontSize) {
+        QSignalBlocker sb(boxTitleFontSize);
+        boxTitleFontSize->setValue(PlotStyleLimits::effectiveFontPointSizeF(fnt, 12.0));
+    }
+    if (row >= 0 && row < 4) {
+        d_stagedAxes[row].titleFont = fnt;
+        d_stagedAxes[row].titleFontDirty = true;
+        markAxisDirty();
     }
 }
 
@@ -4292,8 +4301,12 @@ bool AxesDialog::addUserFramePresetWithName(const QString &name)
     const Graph::UserFramePreset spec = buildUserFramePresetFromUi(trimmed);
     QString err;
     if (!Graph::saveUserFramePreset(spec, &err)) {
-        if (!ApplicationWindow::isNonInteractiveContext(this))
-            QMessageBox::warning(this, tr("Add Frame Preset"), err);
+        if (!ApplicationWindow::isNonInteractiveContext(this)) {
+            QPointer<AxesDialog> self(this);
+            SafeModal::warning(this, tr("Add Frame Preset"), err);
+            if (!self)
+                return false;
+        }
         return false;
     }
     refreshUserFramePresetsList();
@@ -4310,12 +4323,22 @@ bool AxesDialog::addUserFramePresetWithName(const QString &name)
 
 void AxesDialog::addCurrentUserFramePreset()
 {
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("Add Frame Preset"), tr("Preset name:"),
-                                               QLineEdit::Normal, QString(), &ok);
-    if (!ok || name.trimmed().isEmpty())
+    QPointer<AxesDialog> self(this);
+    struct DialogGuard {
+        QPointer<QInputDialog> ptr;
+        ~DialogGuard() { delete ptr.data(); }
+    } dlgGuard{ QPointer<QInputDialog>(new QInputDialog(this)) };
+    dlgGuard.ptr->setWindowTitle(tr("Add Frame Preset"));
+    dlgGuard.ptr->setLabelText(tr("Preset name:"));
+    dlgGuard.ptr->setInputMode(QInputDialog::TextInput);
+    dlgGuard.ptr->setTextEchoMode(QLineEdit::Normal);
+    dlgGuard.ptr->setTextValue(QString());
+    if (dlgGuard.ptr->exec() != QDialog::Accepted || !self || !dlgGuard.ptr)
         return;
-    addUserFramePresetWithName(name);
+    const QString name = dlgGuard.ptr->textValue();
+    if (name.trimmed().isEmpty())
+        return;
+    self->addUserFramePresetWithName(name);
 }
 
 void AxesDialog::deleteSelectedUserFramePreset()

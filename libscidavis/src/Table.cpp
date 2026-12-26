@@ -45,6 +45,7 @@
 #include "table/TableDoubleHeaderView.h"
 #include "XlsxImport.h"
 #include "ScriptEdit.h"
+#include "SafeModalDialog.h"
 
 #include <QMessageBox>
 #include <QDir>
@@ -723,8 +724,12 @@ Table::Table(ScriptingEnv *env, const QString &fname, const QString &sep, int ig
             if (!refusal.isEmpty())
                 d_last_import_error += QStringLiteral("\n") + refusal;
             qWarning("%s", qPrintable(d_last_import_error));
-            if (!ApplicationWindow::isNonInteractiveContext(parent))
-                QMessageBox::warning(parent, tr("Import failed"), d_last_import_error);
+            if (!ApplicationWindow::isNonInteractiveContext(parent)) {
+                QPointer<Table> self(this);
+                SafeModal::warning(parent, tr("Import failed"), d_last_import_error);
+                if (!self)
+                    return;
+            }
         } else {
             d_future_table->setName(label);
             d_import_failed = false;
@@ -736,8 +741,12 @@ Table::Table(ScriptingEnv *env, const QString &fname, const QString &sep, int ig
                                     .arg(QDir::toNativeSeparators(fname), file.errorString());
         d_last_import_error = msg;
         qWarning("%s", qPrintable(msg));
-        if (!ApplicationWindow::isNonInteractiveContext(parent))
-            QMessageBox::warning(parent, tr("Import failed"), msg);
+        if (!ApplicationWindow::isNonInteractiveContext(parent)) {
+            QPointer<Table> self(this);
+            SafeModal::warning(parent, tr("Import failed"), msg);
+            if (!self)
+                return;
+        }
     }
     setWindowLabel(fname);
     if (d_future_table && !fname.isEmpty()) {
@@ -933,12 +942,16 @@ void Table::handleChange()
 
 void Table::handleColumnChange(int first, int count)
 {
+    const bool includeChanged = d_future_table
+            && d_future_table->property("_tg_recalc_include_changed").toBool();
+    if (includeChanged)
+        d_future_table->setProperty("_tg_recalc_include_changed", QVariant());
     for (int i = first; i < first + count; i++)
         emit modifiedData(this, colName(i));
     if (isUndoRedoReplaying())
         enqueueUndoRedoErrorRefresh(this);
     else if (d_auto_recalc_formulas && !d_in_auto_recalc)
-        scheduleOrRunDependentRecalc(first, count);
+        scheduleOrRunDependentRecalc(includeChanged ? -1 : first, includeChanged ? 0 : count);
 }
 
 void Table::handleColumnChange(int top, int left, int bottom, int right)
@@ -1434,6 +1447,8 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
         return true;
 
     const int tableRows = numRows();
+    if (tableRows <= 0)
+        return true;
     if (only_selected_rows) {
         const int maxRow = qMax(tableRows, col_ptr->rowCount()) - 1;
         if (maxRow >= 0) {
@@ -1446,11 +1461,15 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
     evalIntervals = formula_intervals;
 
     foreach (Interval<int> interval, formula_intervals) {
-        QString formula = col_ptr->formula(interval.start());
+        if (interval.start() > interval.end() || interval.end() < 0)
+            continue;
+        QString formula = col_ptr->formula(qMax(0, interval.start()));
         if (formula.isEmpty())
             continue;
 
         Script *colscript = scriptEnv->newScript(formula, this, QString("<%1>").arg(colName(col)));
+        if (!colscript)
+            return false;
         if (errorOut) {
             connect(colscript, &Script::error,
                     [errorOut](const QString &message, const QString &, int) {
@@ -1475,22 +1494,26 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
         int start_row = qMax(0, interval.start());
         int end_row = interval.end();
         if (!only_selected_rows && formula_intervals.size() == 1 && start_row == 0
-            && tableRows > 0 && end_row < tableRows - 1
-            && end_row >= qMax(0, col_ptr->rowCount() - 1)) {
+            && end_row < tableRows - 1 && end_row >= qMax(0, col_ptr->rowCount() - 1)) {
             end_row = tableRows - 1;
             if (!s_validateFormulaErrorsOnly)
                 col_ptr->setFormula(Interval<int>(0, end_row), formula);
         }
-        if (tableRows > 0 && end_row >= tableRows)
+        if (end_row >= tableRows)
             end_row = tableRows - 1;
         if (end_row < start_row) {
             delete colscript;
             continue;
         }
+        const qint64 span64 = static_cast<qint64>(end_row) - static_cast<qint64>(start_row) + 1LL;
+        if (span64 <= 0 || span64 > static_cast<qint64>(tableRows)) {
+            delete colscript;
+            return false;
+        }
+        const int span = static_cast<int>(span64);
 
         switch (col_ptr->columnMode()) {
         case SciDAVis::ColumnMode::Numeric: {
-            const int span = end_row - start_row + 1;
             QVector<qreal> results(span, 0.0);
             QVector<bool> emptyRows(span, false);
             for (int i = start_row; i <= end_row; i++) {
@@ -1556,7 +1579,6 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             // R5E-03: a number (col() of a date/time cell, col(A)+1, a plain number) becomes the
             // date/time it stands for; an empty result an empty cell; a text is read by the
             // column's input filter as before.
-            const int span = end_row - start_row + 1;
             QList<QDateTime> dates;
             dates.reserve(span);
             QVector<bool> isText(span, false);
@@ -1826,6 +1848,26 @@ static QStringList splitUnescapedFormulaPath(const QString &raw)
     return parts;
 }
 
+static QString decodeLegacyOrPathToken(const QString &s)
+{
+    QString out;
+    out.reserve(s.size());
+    for (int i = 0; i < s.size(); ++i) {
+        const QChar ch = s.at(i);
+        if (ch == QLatin1Char('\\') && i + 1 < s.size()) {
+            const QChar next = s.at(i + 1);
+            if (next == QLatin1Char('\\') || next == QLatin1Char('"')
+                || next == QLatin1Char('/')) {
+                out.append(next);
+                ++i;
+                continue;
+            }
+        }
+        out.append(ch);
+    }
+    return out;
+}
+
 static int resolveFormulaColIndex(Table *tbl, const QString &name)
 {
     if (!tbl || !tbl->d_future_table)
@@ -1958,9 +2000,7 @@ static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
         if (m.capturedStart(3) >= 0) {
             const QString raw = m.captured(3);
             if (fn == QLatin1String("col")) {
-                QString decoded = raw;
-                decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
-                idx = resolveFormulaColIndex(tbl, decoded);
+                idx = resolveFormulaColIndex(tbl, decodeLegacyOrPathToken(raw));
             } else {
                 const QStringList parts = splitUnescapedFormulaPath(raw);
                 if (parts.size() == 1) {
@@ -2003,9 +2043,19 @@ static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
             continue;
         int idx = -1;
         if (m.capturedStart(4) >= 0) {
-            QString decoded = m.captured(4);
-            decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
-            idx = resolveFormulaColIndex(tbl, decoded);
+            const QString raw = m.captured(4);
+            idx = resolveFormulaColIndex(tbl, decodeLegacyOrPathToken(raw));
+            if (idx < 0 && raw.contains(QLatin1Char('/'))) {
+                const QStringList parts = splitUnescapedFormulaPath(raw);
+                if (parts.size() == 1) {
+                    idx = resolveFormulaColIndex(tbl, parts.at(0));
+                } else if (parts.size() >= 2) {
+                    const QString &tablePart = parts.at(parts.size() - 2);
+                    if (tablePart != tbl->name())
+                        continue; // another table: handled by the cross-table passes
+                    idx = resolveFormulaColIndex(tbl, parts.last());
+                }
+            }
         } else {
             const QString arg = m.captured(3).trimmed();
             bool isNum = false;
@@ -2066,9 +2116,7 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
         if (m.capturedStart(3) >= 0) {
             const QString raw = m.captured(3);
             if (fn == QLatin1String("col")) {
-                QString decoded = raw;
-                decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
-                idx = resolveFormulaColIndex(ownerTbl, decoded);
+                idx = resolveFormulaColIndex(ownerTbl, decodeLegacyOrPathToken(raw));
                 if (idx < 0 && raw.contains(QLatin1Char('/'))) {
                     const QStringList parts = splitUnescapedFormulaPath(raw);
                     if (parts.size() >= 2) {
@@ -2127,11 +2175,27 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
         if (m.captured(1) == QLatin1String("cell")
             && m.captured(2).trimmed().startsWith(QLatin1Char('"')))
             continue;
+        Table *targetTbl = ownerTbl;
         int idx = -1;
         if (m.capturedStart(4) >= 0) {
-            QString decoded = m.captured(4);
-            decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
-            idx = resolveFormulaColIndex(ownerTbl, decoded);
+            const QString raw = m.captured(4);
+            idx = resolveFormulaColIndex(ownerTbl, decodeLegacyOrPathToken(raw));
+            if (idx < 0 && raw.contains(QLatin1Char('/'))) {
+                const QStringList parts = splitUnescapedFormulaPath(raw);
+                if (parts.size() == 1) {
+                    idx = resolveFormulaColIndex(ownerTbl, parts.at(0));
+                } else if (parts.size() >= 2) {
+                    const QString &tablePart = parts.at(parts.size() - 2);
+                    if (tablePart != ownerTbl->name()) {
+                        targetTbl = tablesByName.value(tablePart, nullptr);
+                        if (!targetTbl) {
+                            allResolved = false;
+                            continue;
+                        }
+                    }
+                    idx = resolveFormulaColIndex(targetTbl, parts.last());
+                }
+            }
         } else {
             const QString arg = m.captured(3).trimmed();
             bool isNum = false;
@@ -2141,12 +2205,13 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
             else
                 idx = resolveFormulaColIndex(ownerTbl, arg);
         }
-        if (idx < 0 || idx >= ownerTbl->numCols()) {
+        if (!targetTbl || idx < 0 || idx >= targetTbl->numCols()) {
             allResolved = false;
             continue;
         }
-        if (idx != ownCol)
-            refs.insert(qMakePair(ownerTbl, idx));
+        if (targetTbl == ownerTbl && idx == ownCol)
+            continue;
+        refs.insert(qMakePair(targetTbl, idx));
     }
 
     forEachBareFormulaIdent(formula, [&](const QString &ident, int, int, bool hasBracket) {
@@ -2164,8 +2229,7 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
     QRegularExpressionMatchIterator itTbl = kTableColRef.globalMatch(formula);
     while (itTbl.hasNext()) {
         const QRegularExpressionMatch m = itTbl.next();
-        QString tblName = m.captured(2);
-        tblName.replace(QLatin1String("\\\\"), QLatin1String("\\"));
+        const QString tblName = decodeLegacyOrPathToken(m.captured(2));
         Table *targetTbl = tablesByName.value(tblName, nullptr);
         if (!targetTbl) {
             allResolved = false;
@@ -2173,9 +2237,7 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
         }
         int idx = -1;
         if (m.capturedStart(4) >= 0) {
-            QString colNameStr = m.captured(4);
-            colNameStr.replace(QLatin1String("\\\\"), QLatin1String("\\"));
-            idx = resolveFormulaColIndex(targetTbl, colNameStr);
+            idx = resolveFormulaColIndex(targetTbl, decodeLegacyOrPathToken(m.captured(4)));
         } else {
             const QString arg = m.captured(3).trimmed();
             bool isNum = false;
@@ -2403,14 +2465,21 @@ bool Table::evaluateCrossTableDag(const QVector<int> &localEvalCols, bool includ
         }
     }
 
+    QVector<int> orderPos(nodes.size(), -1);
+    for (int p = 0; p < order.size(); ++p)
+        orderPos[order[p]] = p;
+
     bool anyUnresolvedEval = false;
-    auto evalPass = [&](bool onlyUnresolved) -> bool {
+    QVector<bool> dirty(nodes.size(), false);
+    auto evalPass = [&](bool onlyUnresolvedOrDirty) -> bool {
         bool passChanged = false;
-        for (int idx : order) {
+        QVector<bool> nextDirty(nodes.size(), false);
+        for (int pos = 0; pos < order.size(); ++pos) {
+            const int idx = order[pos];
             const DagNode &n = nodes[idx];
             if (!n.evaluate)
                 continue;
-            if (onlyUnresolved && !n.unresolved)
+            if (onlyUnresolvedOrDirty && !n.unresolved && !dirty[idx])
                 continue;
             if (n.unresolved)
                 anyUnresolvedEval = true;
@@ -2430,8 +2499,17 @@ bool Table::evaluateCrossTableDag(const QVector<int> &localEvalCols, bool includ
             if (colChanged) {
                 passChanged = true;
                 anyChanged = true;
+                for (int u : users[idx]) {
+                    if (!nodes[u].evaluate)
+                        continue;
+                    if (orderPos[u] > pos)
+                        dirty[u] = true;
+                    else if (orderPos[u] >= 0)
+                        nextDirty[u] = true;
+                }
             }
         }
+        dirty = std::move(nextDirty);
         return passChanged;
     };
 
@@ -3284,8 +3362,8 @@ bool Table::reimportFromSource()
     if (!resolveTableImportSource(this, path, sheet, sep, enc, ignoredLines, unitsRow)
         || path.isEmpty()) {
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::information(this, tr("Import failed"),
-                                     tr("No original source file is recorded for this worksheet."));
+            SafeModal::information(this, tr("Import failed"),
+                                   tr("No original source file is recorded for this worksheet."));
         }
         return false;
     }
@@ -3293,7 +3371,7 @@ bool Table::reimportFromSource()
     if (!QFileInfo::exists(path)) {
         const QString msg = tr("Source file not found:\n%1").arg(QDir::toNativeSeparators(path));
         if (!ApplicationWindow::isNonInteractiveContext(this))
-            QMessageBox::warning(this, tr("Import failed"), msg);
+            SafeModal::warning(this, tr("Import failed"), msg);
         return false;
     }
 
@@ -3304,14 +3382,14 @@ bool Table::reimportFromSource()
         QString err;
         if (!XlsxImport::readWorkbook(path, wb, &err, sheet)) {
             if (!ApplicationWindow::isNonInteractiveContext(this))
-                QMessageBox::warning(this, tr("Import failed"), err);
+                SafeModal::warning(this, tr("Import failed"), err);
             return false;
         }
         if (wb.sheets.isEmpty()) {
             const QString msg = tr("Sheet '%1' was not found in '%2'.")
                                         .arg(sheet, QDir::toNativeSeparators(path));
             if (!ApplicationWindow::isNonInteractiveContext(this))
-                QMessageBox::warning(this, tr("Import failed"), msg);
+                SafeModal::warning(this, tr("Import failed"), msg);
             return false;
         }
         newCols = XlsxImport::sheetToColumns(wb.sheets.first(), wb.date1904);
@@ -3321,7 +3399,7 @@ bool Table::reimportFromSource()
             const QString msg = tr("Could not open the file: %1\n%2")
                                         .arg(QDir::toNativeSeparators(path), file.errorString());
             if (!ApplicationWindow::isNonInteractiveContext(this))
-                QMessageBox::warning(this, tr("Import failed"), msg);
+                SafeModal::warning(this, tr("Import failed"), msg);
             return false;
         }
         AsciiTableImportFilter filter;
@@ -3344,7 +3422,7 @@ bool Table::reimportFromSource()
                 const QString refusal = AsciiTableImportFilter::lastImportReport().refusal;
                 if (!refusal.isEmpty())
                     msg += QStringLiteral("\n") + refusal;
-                QMessageBox::warning(this, tr("Import failed"), msg);
+                SafeModal::warning(this, tr("Import failed"), msg);
             }
             return false;
         }
@@ -3366,7 +3444,7 @@ bool Table::reimportFromSource()
 
     if (newCols.isEmpty()) {
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::warning(
+            SafeModal::warning(
                     this, tr("Import failed"),
                     tr("Could not parse data from file: %1").arg(QDir::toNativeSeparators(path)));
         }
@@ -4718,20 +4796,23 @@ int Table::replaceAllCells(const QString &what, const QString &with, bool matchC
     QSet<int> colsToConvertToText;
     if (!nonNumericConflictCols.isEmpty() && !formulaMode) {
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox box(QMessageBox::Warning, tr("Convert Numeric Column to Text?"),
-                            tr("The replacement text is not numeric for %n column(s).\n"
-                               "Convert those column(s) to Text so the replaced text is preserved?",
-                               "", nonNumericConflictCols.size()),
-                            QMessageBox::NoButton, this);
-            QPushButton *convertBtn =
-                    box.addButton(tr("Convert to Text"), QMessageBox::AcceptRole);
-            box.addButton(QMessageBox::Cancel);
-            box.setDefaultButton(convertBtn);
-            QPointer<Table> guard(this);
-            box.exec();
-            if (!guard || !d_future_table)
+            SafeWidgetGuard<QMessageBox> boxGuard{ QPointer<QMessageBox>(new QMessageBox(
+                    QMessageBox::Warning, tr("Convert Numeric Column to Text?"),
+                    tr("The replacement text is not numeric for %n column(s).\n"
+                       "Convert those column(s) to Text so the replaced text is preserved?",
+                       "", nonNumericConflictCols.size()),
+                    QMessageBox::NoButton, this)) };
+            if (!boxGuard.ptr)
                 return 0;
-            if (box.clickedButton() != convertBtn)
+            QPushButton *convertBtn =
+                    boxGuard.ptr->addButton(tr("Convert to Text"), QMessageBox::AcceptRole);
+            boxGuard.ptr->addButton(QMessageBox::Cancel);
+            boxGuard.ptr->setDefaultButton(convertBtn);
+            QPointer<Table> self(this);
+            boxGuard.ptr->exec();
+            if (!self || !boxGuard.ptr || !d_future_table)
+                return 0;
+            if (boxGuard.ptr->clickedButton() != convertBtn)
                 return 0;
             colsToConvertToText = nonNumericConflictCols;
         } else {
@@ -4853,6 +4934,7 @@ void Table::showFindReplaceDialog(bool replace)
         connect(replaceOneBtn, &QPushButton::clicked, dlg, [this]() {
             if (!d_fr_find_edit || !d_fr_replace_edit || !d_fr_status_label)
                 return;
+            QPointer<Table> self(this);
             const QString what = d_fr_find_edit->text();
             if (what.isEmpty())
                 return;
@@ -4883,26 +4965,29 @@ void Table::showFindReplaceDialog(bool replace)
                             && !isEmptyClear) {
                             if (!parseTableDoubleToken(nextStr, dv) || std::isnan(dv)) {
                                 if (!ApplicationWindow::isNonInteractiveContext(this)) {
-                                    QMessageBox box(
-                                            QMessageBox::Warning,
-                                            tr("Convert Numeric Column to Text?"),
-                                            tr("The replacement text is not numeric for %n "
-                                               "column(s).\nConvert those column(s) to Text so the "
-                                               "replaced text is preserved?",
-                                               "", 1),
-                                            QMessageBox::NoButton, this);
-                                    QPushButton *convertBtn = box.addButton(
+                                    SafeWidgetGuard<QMessageBox> boxGuard{ QPointer<QMessageBox>(
+                                            new QMessageBox(
+                                                    QMessageBox::Warning,
+                                                    tr("Convert Numeric Column to Text?"),
+                                                    tr("The replacement text is not numeric for %n "
+                                                       "column(s).\nConvert those column(s) to "
+                                                       "Text so the replaced text is preserved?",
+                                                       "", 1),
+                                                    QMessageBox::NoButton, this)) };
+                                    if (!boxGuard.ptr)
+                                        return;
+                                    QPushButton *convertBtn = boxGuard.ptr->addButton(
                                             tr("Convert to Text"), QMessageBox::AcceptRole);
-                                    box.addButton(QMessageBox::Cancel);
-                                    box.setDefaultButton(convertBtn);
-                                    QPointer<Table> guard(this);
-                                    box.exec();
-                                    if (!guard || !d_future_table)
+                                    boxGuard.ptr->addButton(QMessageBox::Cancel);
+                                    boxGuard.ptr->setDefaultButton(convertBtn);
+                                    boxGuard.ptr->exec();
+                                    if (!self || !boxGuard.ptr || !d_future_table
+                                        || !d_fr_status_label)
                                         return;
                                     col = column(curCol);
                                     if (!col)
                                         return;
-                                    if (box.clickedButton() != convertBtn)
+                                    if (boxGuard.ptr->clickedButton() != convertBtn)
                                         canApply = false;
                                     else
                                         convertColToText = true;
@@ -4935,7 +5020,11 @@ void Table::showFindReplaceDialog(bool replace)
                     }
                 }
             }
+            if (!self)
+                return;
             const bool foundNext = findNextCell(what, matchCase, wholeCell);
+            if (!self || !d_fr_status_label)
+                return;
             if (!replacedCurrent && !foundNext)
                 d_fr_status_label->setText(tr("Not found."));
             else if (replacedCurrent)
@@ -5192,9 +5281,9 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
         d_last_export_error = reason;
         QApplication::restoreOverrideCursor();
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::critical(0, tr("ASCII Export Error"),
-                                  tr("Could not write to file: <br><h4>") + fname.toHtmlEscaped()
-                                          + QStringLiteral("</h4><p>") + reason.toHtmlEscaped());
+            SafeModal::critical(nullptr, tr("ASCII Export Error"),
+                                tr("Could not write to file: <br><h4>") + fname.toHtmlEscaped()
+                                        + QStringLiteral("</h4><p>") + reason.toHtmlEscaped());
         }
         return false;
     };
@@ -5322,22 +5411,35 @@ void Table::closeEvent(QCloseEvent *e)
             self->deleteLater();
     };
     if (askOnClose && !ApplicationWindow::isNonInteractiveContext(this)) {
-        switch (QMessageBox::information(this, tr("ToriGraph"),
-                                         tr("Do you want to hide or delete") + "<p><b>'"
-                                                 + objectName() + "'</b> ?",
-                                         tr("Delete"), tr("Hide"), tr("Cancel"), 1, 2)) {
-        case 0:
+        QPointer<Table> self(this);
+        SafeWidgetGuard<QMessageBox> boxGuard{ QPointer<QMessageBox>(new QMessageBox(
+                QMessageBox::Information, tr("ToriGraph"),
+                tr("Do you want to hide or delete") + "<p><b>'" + objectName() + "'</b> ?",
+                QMessageBox::NoButton, this)) };
+        if (!boxGuard.ptr)
+            return;
+        QPushButton *deleteBtn =
+                boxGuard.ptr->addButton(tr("Delete"), QMessageBox::DestructiveRole);
+        QPushButton *hideBtn = boxGuard.ptr->addButton(tr("Hide"), QMessageBox::AcceptRole);
+        QPushButton *cancelBtn = boxGuard.ptr->addButton(tr("Cancel"), QMessageBox::RejectRole);
+        boxGuard.ptr->setDefaultButton(hideBtn);
+        boxGuard.ptr->setEscapeButton(cancelBtn);
+        boxGuard.ptr->exec();
+        if (!self)
+            return;
+        if (!boxGuard.ptr) {
+            e->ignore();
+            return;
+        }
+        if (boxGuard.ptr->clickedButton() == deleteBtn) {
             acceptAndRemove();
             return;
-
-        case 1:
+        }
+        if (boxGuard.ptr->clickedButton() == hideBtn) {
             e->ignore();
             emit hiddenWindow(this);
-            break;
-
-        case 2:
+        } else {
             e->ignore();
-            break;
         }
     } else {
         acceptAndRemove();
@@ -5931,20 +6033,24 @@ void Table::showColumnPropertiesDialog(int col)
     if (col < 0 || col >= numCols())
         col = 0;
 
+    QPointer<Table> self(this);
     QPointer<QWidget> lastMetaEdit;
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Column Properties"));
-    dlg.setMinimumWidth(480);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(this)) };
+    if (!dlgGuard.ptr)
+        return;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Column Properties"));
+    dlg->setMinimumWidth(480);
 
-    QVBoxLayout *mainLay = new QVBoxLayout(&dlg);
+    QVBoxLayout *mainLay = new QVBoxLayout(dlg);
 
     // Top bar: Column selector + Prev / Next navigation
     QHBoxLayout *navLay = new QHBoxLayout();
-    QLabel *lblColTarget = new QLabel(tr("Column:"), &dlg);
-    QComboBox *boxColSelect = new QComboBox(&dlg);
+    QLabel *lblColTarget = new QLabel(tr("Column:"), dlg);
+    QComboBox *boxColSelect = new QComboBox(dlg);
     boxColSelect->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    QPushButton *btnPrevCol = new QPushButton(tr("<< Previous"), &dlg);
-    QPushButton *btnNextCol = new QPushButton(tr("Next >>"), &dlg);
+    QPushButton *btnPrevCol = new QPushButton(tr("<< Previous"), dlg);
+    QPushButton *btnNextCol = new QPushButton(tr("Next >>"), dlg);
     navLay->addWidget(lblColTarget);
     navLay->addWidget(boxColSelect, 1);
     navLay->addWidget(btnPrevCol);
@@ -5952,7 +6058,7 @@ void Table::showColumnPropertiesDialog(int col)
     mainLay->addLayout(navLay);
 
     // Labels & Designation group
-    QGroupBox *grpMeta = new QGroupBox(tr("Column Labels && Designation"), &dlg);
+    QGroupBox *grpMeta = new QGroupBox(tr("Column Labels && Designation"), dlg);
     QFormLayout *metaForm = new QFormLayout(grpMeta);
     QLineEdit *editShortName = new QLineEdit(grpMeta);
     QLineEdit *editLongName = new QLineEdit(grpMeta);
@@ -6068,7 +6174,7 @@ void Table::showColumnPropertiesDialog(int col)
             const QString ins = QString::fromUtf8(sp.insertText);
             const int mode = sp.subSupMode;
             const bool prefU = sp.preferUnits;
-            connect(tb, &QToolButton::clicked, &dlg,
+            connect(tb, &QToolButton::clicked, dlg,
                     [editUnits, editLongName, &lastMetaEdit, ins, mode, prefU, toUniChar]() {
                         QWidget *target = lastMetaEdit ? lastMetaEdit.data()
                                                        : (prefU ? static_cast<QWidget *>(editUnits)
@@ -6123,7 +6229,7 @@ void Table::showColumnPropertiesDialog(int col)
     mainLay->addWidget(grpMeta);
 
     // Formula F(x)= group
-    QGroupBox *grpFormula = new QGroupBox(tr("F(x)= Column Formula"), &dlg);
+    QGroupBox *grpFormula = new QGroupBox(tr("F(x)= Column Formula"), dlg);
     QVBoxLayout *fLay = new QVBoxLayout(grpFormula);
     QHBoxLayout *refLay = new QHBoxLayout();
     QComboBox *boxRefCol = new QComboBox(grpFormula);
@@ -6151,7 +6257,7 @@ void Table::showColumnPropertiesDialog(int col)
     mainLay->addWidget(grpFormula);
 
     QDialogButtonBox *btnBox = new QDialogButtonBox(
-            QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel, &dlg);
+            QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel, dlg);
     mainLay->addWidget(btnBox);
 
     int currentCol = col;
@@ -6338,7 +6444,7 @@ void Table::showColumnPropertiesDialog(int col)
     editLongName->setFocus();
 
     connect(boxDesignation,
-            static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dlg,
+            static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), dlg,
             [&](int) {
                 if (loadingUi)
                     return;
@@ -6351,7 +6457,7 @@ void Table::showColumnPropertiesDialog(int col)
                 }
             });
     connect(boxDataType,
-            static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dlg,
+            static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), dlg,
             [&](int) {
                 if (loadingUi)
                     return;
@@ -6366,44 +6472,66 @@ void Table::showColumnPropertiesDialog(int col)
                 }
             });
 
-    connect(btnInsertRef, &QPushButton::clicked, &dlg, [&]() {
+    connect(btnInsertRef, &QPushButton::clicked, dlg, [&]() {
         editFormula->insertPlainText(boxRefCol->currentText());
         editFormula->setFocus();
     });
     connect(boxColSelect, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged),
-            &dlg, [&](int newIdx) {
-                if (loadingUi || newIdx < 0 || newIdx >= numCols() || newIdx == currentCol)
+            dlg, [&](int newIdx) {
+                if (!self || !dlgGuard.ptr || loadingUi || newIdx < 0 || newIdx >= numCols()
+                    || newIdx == currentCol) {
                     return;
+                }
                 applyUiToColumn();
+                if (!self || !dlgGuard.ptr)
+                    return;
                 loadColIntoUi(newIdx);
             });
-    connect(btnPrevCol, &QPushButton::clicked, &dlg, [&]() {
-        if (numCols() <= 1)
+    connect(btnPrevCol, &QPushButton::clicked, dlg, [&]() {
+        if (!self || !dlgGuard.ptr || numCols() <= 1)
             return;
         applyUiToColumn();
+        if (!self || !dlgGuard.ptr)
+            return;
         loadColIntoUi((currentCol - 1 + numCols()) % numCols());
     });
-    connect(btnNextCol, &QPushButton::clicked, &dlg, [&]() {
-        if (numCols() <= 1)
+    connect(btnNextCol, &QPushButton::clicked, dlg, [&]() {
+        if (!self || !dlgGuard.ptr || numCols() <= 1)
             return;
         applyUiToColumn();
+        if (!self || !dlgGuard.ptr)
+            return;
         loadColIntoUi((currentCol + 1) % numCols());
     });
-    connect(btnFormatPanel, &QPushButton::clicked, &dlg, [&]() {
+    connect(btnFormatPanel, &QPushButton::clicked, dlg, [&]() {
+        if (!self || !dlgGuard.ptr)
+            return;
         applyUiToColumn();
-        dlg.accept();
-        columnNumericFormat(currentCol);
+        if (!self || !dlgGuard.ptr)
+            return;
+        const int targetCol = currentCol;
+        dlgGuard.ptr->accept();
+        if (self)
+            self->columnNumericFormat(targetCol);
     });
     if (QPushButton *applyBtn = btnBox->button(QDialogButtonBox::Apply)) {
-        connect(applyBtn, &QPushButton::clicked, &dlg, [&]() { applyUiToColumn(); });
+        connect(applyBtn, &QPushButton::clicked, dlg, [&]() {
+            if (!self || !dlgGuard.ptr)
+                return;
+            applyUiToColumn();
+        });
     }
-    connect(btnBox, &QDialogButtonBox::accepted, &dlg, [&]() {
-        if (applyUiToColumn())
-            dlg.accept();
+    connect(btnBox, &QDialogButtonBox::accepted, dlg, [&]() {
+        if (!self || !dlgGuard.ptr)
+            return;
+        if (applyUiToColumn() && dlgGuard.ptr)
+            dlgGuard.ptr->accept();
     });
-    connect(btnBox, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    connect(btnBox, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
 
-    dlg.exec();
+    dlgGuard.ptr->exec();
+    if (!self)
+        return;
 }
 
 void Table::applyFormula()
@@ -6514,12 +6642,166 @@ bool legacyEncode(const QString &name, QString &out)
     return true;
 }
 
+struct TwoArgCellMatch
+{
+    bool quoted = false;
+    int argStart = 0; // inner text start when quoted, trimmed arg start otherwise
+    int argLen = 0;
+    QString text; // raw inner text when quoted, trimmed arg otherwise
+};
+
+// Visits the column argument (arg 2) of Origin-style 2-arg Cell(row, col) and cell(row, col)
+// (when lowercase cell's arg 1 is not a quoted string literal, matching MuParserScript.cpp).
+template<typename Fn>
+void forEachTwoArgCellColArg(const QString &formula, Fn &&fn)
+{
+    const int n = formula.size();
+    int i = 0;
+    while (i < n) {
+        const QChar c = formula.at(i);
+        if (c == QLatin1Char('"')) {
+            ++i;
+            while (i < n) {
+                if (formula.at(i) == QLatin1Char('\\') && i + 1 < n) {
+                    i += 2;
+                    continue;
+                }
+                if (formula.at(i++) == QLatin1Char('"'))
+                    break;
+            }
+            continue;
+        }
+        if (c == QLatin1Char('#')) {
+            while (i < n && formula.at(i) != QLatin1Char('\n'))
+                ++i;
+            continue;
+        }
+        if (c.isLetter() || c == QLatin1Char('_')) {
+            const int idStart = i++;
+            while (i < n && (formula.at(i).isLetterOrNumber() || formula.at(i) == QLatin1Char('_')))
+                ++i;
+            const QString ident = formula.mid(idStart, i - idStart);
+            if (ident != QLatin1String("cell") && ident != QLatin1String("Cell"))
+                continue;
+            int openPos = i;
+            while (openPos < n && formula.at(openPos).isSpace())
+                ++openPos;
+            if (openPos >= n || formula.at(openPos) != QLatin1Char('('))
+                continue;
+            int depth = 1;
+            int pos = openPos + 1;
+            int argStart = pos;
+            int commaCount = 0;
+            int arg0Start = -1, arg0End = -1;
+            int arg1Start = -1, arg1End = -1;
+            bool foundClose = false;
+            while (pos < n && depth > 0) {
+                const QChar ch = formula.at(pos);
+                if (ch == QLatin1Char('"')) {
+                    ++pos;
+                    while (pos < n) {
+                        if (formula.at(pos) == QLatin1Char('\\') && pos + 1 < n) {
+                            pos += 2;
+                            continue;
+                        }
+                        if (formula.at(pos++) == QLatin1Char('"'))
+                            break;
+                    }
+                    continue;
+                }
+                if (ch == QLatin1Char('(')) {
+                    ++depth;
+                } else if (ch == QLatin1Char(')')) {
+                    --depth;
+                    if (depth == 0) {
+                        if (commaCount == 1) {
+                            arg1Start = argStart;
+                            arg1End = pos;
+                        }
+                        foundClose = true;
+                        break;
+                    }
+                } else if (ch == QLatin1Char(',') && depth == 1) {
+                    if (commaCount == 0) {
+                        arg0Start = argStart;
+                        arg0End = pos;
+                    }
+                    ++commaCount;
+                    argStart = pos + 1;
+                }
+                ++pos;
+            }
+            if (!foundClose || commaCount != 1) {
+                i = openPos + 1;
+                continue;
+            }
+            const QString arg0Trim = formula.mid(arg0Start, arg0End - arg0Start).trimmed();
+            const bool isCapitalCell = (ident == QLatin1String("Cell"));
+            if (!isCapitalCell && arg0Trim.size() >= 2 && arg0Trim.startsWith(QLatin1Char('"'))
+                && arg0Trim.endsWith(QLatin1Char('"'))) {
+                i = arg1Start;
+                continue;
+            }
+            int tStart = arg1Start;
+            int tEnd = arg1End;
+            while (tStart < tEnd && formula.at(tStart).isSpace())
+                ++tStart;
+            while (tEnd > tStart && formula.at(tEnd - 1).isSpace())
+                --tEnd;
+            if (tEnd > tStart) {
+                TwoArgCellMatch m;
+                if (tEnd - tStart >= 2 && formula.at(tStart) == QLatin1Char('"')
+                    && formula.at(tEnd - 1) == QLatin1Char('"')) {
+                    int q = tStart + 1;
+                    bool singleLit = false;
+                    while (q < tEnd) {
+                        if (formula.at(q) == QLatin1Char('\\') && q + 1 < tEnd) {
+                            q += 2;
+                            continue;
+                        }
+                        if (formula.at(q) == QLatin1Char('"')) {
+                            singleLit = (q == tEnd - 1);
+                            break;
+                        }
+                        ++q;
+                    }
+                    if (singleLit) {
+                        m.quoted = true;
+                        m.argStart = tStart + 1;
+                        m.argLen = (tEnd - 1) - (tStart + 1);
+                        m.text = formula.mid(m.argStart, m.argLen);
+                        fn(m);
+                    }
+                } else {
+                    m.quoted = false;
+                    m.argStart = tStart;
+                    m.argLen = tEnd - tStart;
+                    m.text = formula.mid(m.argStart, m.argLen);
+                    fn(m);
+                }
+            }
+            i = arg0Start;
+            continue;
+        }
+        ++i;
+    }
+}
+
 QString pathEscape(QString s)
 {
     s.replace(QLatin1String("\\"), QLatin1String("\\\\"));
     s.replace(QLatin1String("/"), QLatin1String("\\/"));
     s.replace(QLatin1String("\""), QLatin1String("\\\""));
     return s;
+}
+
+bool encodeTableColArg(const QString &name, QString &out)
+{
+    if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))) {
+        out = pathEscape(name);
+        return true;
+    }
+    return legacyEncode(name, out);
 }
 
 // Components of a path argument (resolveColumnPath()), with their span in the raw text.
@@ -6635,36 +6917,71 @@ QString Table::rewriteTableRefsInFormula(const QString &formula, const QString &
     if (formula.isEmpty() || oldTableName.isEmpty() || newTableName.isEmpty()
         || oldTableName == newTableName)
         return formula;
-    const QString escapedOld = QRegularExpression::escape(oldTableName);
-    const QRegularExpression tableColRx(
-            QStringLiteral("((?<![A-Za-z0-9_])(?:tablecol|column__)\\s*\\(\\s*\")") + escapedOld
-            + QStringLiteral("(\"\\s*,)"));
-    const QRegularExpression pathColRx(
-            QStringLiteral("((?<![A-Za-z0-9_])(?:col|column|column_|cell|cell_)\\s*\\(\\s*\")")
-            + escapedOld + QStringLiteral("(\\\\/|/)"));
-
-    auto replaceWithCapture = [](const QString &src, const QRegularExpression &rx,
-                                 const QString &midText) -> QString {
-        QRegularExpressionMatchIterator it = rx.globalMatch(src);
-        if (!it.hasNext())
-            return src;
-        QString out;
-        int lastPos = 0;
-        while (it.hasNext()) {
-            const QRegularExpressionMatch m = it.next();
-            out.append(src.mid(lastPos, m.capturedStart(0) - lastPos));
-            out.append(m.captured(1));
-            out.append(midText);
-            out.append(m.captured(2));
-            lastPos = m.capturedEnd(0);
+    QString out = formula;
+    QString encodedNewTable;
+    if (encodeTableColArg(newTableName, encodedNewTable)) {
+        const QRegularExpression tableColRx(QStringLiteral(
+                "((?<![A-Za-z0-9_])(?:tablecol|column__)\\s*\\(\\s*\")"
+                "((?:[^\"\\\\]|\\\\.)*)"
+                "(\"\\s*,)"));
+        QRegularExpressionMatchIterator itTbl = tableColRx.globalMatch(formula);
+        QVector<FormulaEdit> tblEdits;
+        while (itTbl.hasNext()) {
+            const QRegularExpressionMatch m = itTbl.next();
+            if (decodeLegacyOrPathToken(m.captured(2)) == oldTableName) {
+                tblEdits.push_back(
+                        { m.capturedStart(2), int(m.captured(2).size()), encodedNewTable });
+            }
         }
-        out.append(src.mid(lastPos));
-        return out;
-    };
+        out = applyFormulaEdits(formula, tblEdits);
+    }
 
-    QString out = replaceWithCapture(formula, tableColRx, newTableName);
-    out = replaceWithCapture(out, pathColRx, newTableName);
-    return out;
+    // Match the path parsing convention in rewriteColumnRefsInFormula(): for path arguments
+    // the second-to-last '/'-separated component is the table name, leaving folder prefixes
+    // (e.g. "/Sub/", "../Sub/") and escaped slashes intact.
+    QVector<FormulaEdit> edits;
+    QRegularExpressionMatchIterator it = renameColRefRx().globalMatch(out);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        if (m.capturedStart(3) < 0)
+            continue;
+        const RefArgStyle style = quotedArgStyle(m.captured(1));
+        const QString raw = m.captured(3);
+        const int rawStart = m.capturedStart(3);
+        if (style == RefArgStyle::Legacy) {
+            // Path-style col("T/A") is passed verbatim to resolveColumnPath(), so split on
+            // unescaped '/' and escape '\', '/', and '"' in newTableName (2-arg tablecol/column__
+            // use encodeTableColArg above).
+            const QVector<PathComponent> parts = splitPathArgument(raw);
+            if (parts.size() >= 2 && parts.at(parts.size() - 2).text == oldTableName) {
+                const PathComponent &tblPart = parts.at(parts.size() - 2);
+                edits.push_back({ rawStart + tblPart.start, tblPart.end - tblPart.start,
+                                  pathEscape(newTableName) });
+            }
+            continue;
+        }
+        const QVector<PathComponent> parts = splitPathArgument(raw);
+        if (parts.size() < 2)
+            continue;
+        const PathComponent &tblPart = parts.at(parts.size() - 2);
+        if (tblPart.text != oldTableName)
+            continue;
+        edits.push_back(
+                { rawStart + tblPart.start, tblPart.end - tblPart.start, pathEscape(newTableName) });
+    }
+    forEachTwoArgCellColArg(out, [&](const TwoArgCellMatch &cm) {
+        if (!cm.quoted)
+            return;
+        const QVector<PathComponent> parts = splitPathArgument(cm.text);
+        if (parts.size() < 2)
+            return;
+        const PathComponent &tblPart = parts.at(parts.size() - 2);
+        if (tblPart.text != oldTableName)
+            return;
+        edits.push_back({ cm.argStart + tblPart.start, tblPart.end - tblPart.start,
+                          pathEscape(newTableName) });
+    });
+    return applyFormulaEdits(out, edits);
 }
 
 QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString &formulaTable,
@@ -6683,6 +7000,8 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
         const QRegularExpressionMatch m = it.next();
         const RefArgStyle style = quotedArgStyle(m.captured(1));
         if (m.capturedStart(3) < 0) {
+            if (m.captured(1) == QLatin1String("cell"))
+                continue; // cell(row, col) is handled by forEachTwoArgCellColArg
             FormulaEdit e;
             if (formulaTable == targetTable && bareArgumentEdit(m, 2, oldCol, newCol, style, e))
                 edits.push_back(e);
@@ -6693,15 +7012,23 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
         if (style == RefArgStyle::Legacy) {
             // col("A") names a column of the formula's table; col("T/A") is read as column A of
             // table T (the dependency analysis), unless the whole text is the column's name.
-            QString lit;
-            if (!legacyEncode(newCol, lit))
-                continue;
-            const int slash = raw.indexOf(QLatin1Char('/'));
-            if (formulaTable == targetTable && legacyDecode(raw) == oldCol) {
+            if (formulaTable == targetTable
+                && (legacyDecode(raw) == oldCol || decodeLegacyOrPathToken(raw) == oldCol)) {
+                QString lit;
+                if (newCol.contains(QLatin1Char('/')) || newCol.contains(QLatin1Char('\\'))) {
+                    lit = pathEscape(newCol);
+                } else if (!legacyEncode(newCol, lit)) {
+                    continue;
+                }
                 edits.push_back({ rawStart, int(raw.size()), lit });
-            } else if (slash > 0 && legacyDecode(raw.left(slash)) == targetTable
-                       && legacyDecode(raw.mid(slash + 1)) == oldCol) {
-                edits.push_back({ rawStart + slash + 1, int(raw.size()) - slash - 1, lit });
+            } else {
+                const QVector<PathComponent> parts = splitPathArgument(raw);
+                if (parts.size() >= 2 && parts.at(parts.size() - 2).text == targetTable
+                    && parts.last().text == oldCol) {
+                    const PathComponent &colPart = parts.last();
+                    edits.push_back({ rawStart + colPart.start, colPart.end - colPart.start,
+                                      pathEscape(newCol) });
+                }
             }
             continue;
         }
@@ -6717,15 +7044,41 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
                 { rawStart + colPart.start, colPart.end - colPart.start, pathEscape(newCol) });
     }
 
+    // Cell(row, col) and cell(row, col) (with quoted "A" / "T/A" or bare A in arg 2)
+    forEachTwoArgCellColArg(formula, [&](const TwoArgCellMatch &cm) {
+        if (!cm.quoted) {
+            if (formulaTable != targetTable || cm.text != oldCol)
+                return;
+            bool isNum = false;
+            cm.text.toInt(&isNum);
+            if (isNum)
+                return;
+            QString rep;
+            if (!bareColumnArgument(newCol, RefArgStyle::Path, rep))
+                return;
+            edits.push_back({ cm.argStart, cm.argLen, rep });
+            return;
+        }
+        const QVector<PathComponent> parts = splitPathArgument(cm.text);
+        const PathComponent &colPart = parts.last();
+        if (colPart.text != oldCol)
+            return;
+        const QString refTable = parts.size() >= 2 ? parts.at(parts.size() - 2).text : formulaTable;
+        if (refTable != targetTable)
+            return;
+        edits.push_back(
+                { cm.argStart + colPart.start, colPart.end - colPart.start, pathEscape(newCol) });
+    });
+
     // tablecol("T", "A"), tablecol("T", A), column__("T", ...)
     QRegularExpressionMatchIterator itTbl = renameTableColRefRx().globalMatch(formula);
     while (itTbl.hasNext()) {
         const QRegularExpressionMatch m = itTbl.next();
-        if (legacyDecode(m.captured(2)) != targetTable)
+        if (decodeLegacyOrPathToken(m.captured(2)) != targetTable)
             continue;
         if (m.capturedStart(4) >= 0) {
             QString lit;
-            if (legacyDecode(m.captured(4)) != oldCol || !legacyEncode(newCol, lit))
+            if (decodeLegacyOrPathToken(m.captured(4)) != oldCol || !encodeTableColArg(newCol, lit))
                 continue;
             edits.push_back({ m.capturedStart(4), int(m.captured(4).size()), lit });
         } else {

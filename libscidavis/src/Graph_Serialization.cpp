@@ -1130,16 +1130,21 @@ QString Graph::saveToString(bool saveAsTemplate)
                      .arg(d_axis_color_manual[1] ? 1 : 0)
                      .arg(d_axis_color_manual[2] ? 1 : 0)
                      .arg(d_axis_color_manual[3] ? 1 : 0);
-        s += QString("<ToriGroupSpec dep=\"%1\" cm=\"%2\" pal=\"%3\" li=\"%4\" si=\"%5\" "
-                     "fi=\"%6\" cp=\"%7\" zc=\"%8\"/>\n")
-                     .arg(d_group_spec.dependent ? 1 : 0)
-                     .arg(d_group_spec.colorMode)
-                     .arg(escAttr(d_group_spec.paletteName))
-                     .arg(d_group_spec.lineIncrement)
-                     .arg(d_group_spec.symbolIncrement)
-                     .arg(d_group_spec.fillIncrement)
-                     .arg(d_group_spec.pointCmapPreset)
-                     .arg(escAttr(d_group_spec.pointZColumn));
+        // Attributes are concatenated, not chained through arg(), so a '%' in a user string
+        // (column name, palette, label, title, expression, prefix/suffix, etc.) can never be
+        // re-substituted by a later arg() call.
+        auto attr = [&escAttr](const char *key, const QString &val) -> QString {
+            return QStringLiteral(" ") + QLatin1String(key) + QStringLiteral("=\"")
+                    + escAttr(val) + QStringLiteral("\"");
+        };
+        s += QStringLiteral("<ToriGroupSpec") + attr("dep", QString::number(d_group_spec.dependent ? 1 : 0))
+                + attr("cm", QString::number(d_group_spec.colorMode))
+                + attr("pal", d_group_spec.paletteName)
+                + attr("li", QString::number(d_group_spec.lineIncrement))
+                + attr("si", QString::number(d_group_spec.symbolIncrement))
+                + attr("fi", QString::number(d_group_spec.fillIncrement))
+                + attr("cp", QString::number(d_group_spec.pointCmapPreset))
+                + attr("zc", d_group_spec.pointZColumn) + QStringLiteral("/>\n");
         if (!d_curve_label_specs.isEmpty()) {
             QStringList labelEntries;
             QString detailTags;
@@ -1162,18 +1167,14 @@ QString Graph::saveToString(bool saveAsTemplate)
                                             .arg(lbl.fontSize)
                                             .arg(lbl.color.name(QColor::HexArgb)));
                 if (hasDetail) {
-                    detailTags += QStringLiteral(
-                                          "<ToriCurveLabelDetail idx=\"%1\" family=\"%2\" "
-                                          "bold=\"%3\" italic=\"%4\" pos=\"%5\" ox=\"%6\" "
-                                          "oy=\"%7\" col=\"%8\"/>\n")
-                                          .arg(ci)
-                                          .arg(escAttr(lbl.fontFamily))
-                                          .arg(lbl.bold ? 1 : 0)
-                                          .arg(lbl.italic ? 1 : 0)
-                                          .arg(lbl.position)
-                                          .arg(lbl.offsetX)
-                                          .arg(lbl.offsetY)
-                                          .arg(escAttr(lbl.labelColumn));
+                    detailTags += QStringLiteral("<ToriCurveLabelDetail")
+                            + attr("idx", QString::number(ci)) + attr("family", lbl.fontFamily)
+                            + attr("bold", QString::number(lbl.bold ? 1 : 0))
+                            + attr("italic", QString::number(lbl.italic ? 1 : 0))
+                            + attr("pos", QString::number(lbl.position))
+                            + attr("ox", QString::number(lbl.offsetX))
+                            + attr("oy", QString::number(lbl.offsetY))
+                            + attr("col", lbl.labelColumn) + QStringLiteral("/>\n");
                 }
             }
             if (!labelEntries.isEmpty()) {
@@ -1184,18 +1185,15 @@ QString Graph::saveToString(bool saveAsTemplate)
         }
 
         for (const ReferenceLineSpec &rl : d_ref_lines) {
-            s += QString("<ToriRefLine orient=\"%1\" value=\"%2\" stat=\"%3\" color=\"%4\" "
-                         "style=\"%5\" width=\"%6\" label=\"%7\" fill=\"%8\" fillColor=\"%9\"")
-                         .arg(rl.orientation)
-                         .arg(QString::number(rl.value, 'g', 15))
-                         .arg(escAttr(rl.statMode))
-                         .arg(rl.color.name(QColor::HexArgb))
-                         .arg(int(rl.style))
-                         .arg(QString::number(rl.width, 'g', 8))
-                         .arg(escAttr(rl.label))
-                         .arg(rl.fillToAxis ? 1 : 0)
-                         .arg(rl.fillColor.name(QColor::HexArgb))
-                 + QStringLiteral(" visible=\"%1\"/>\n").arg(rl.visible ? 1 : 0);
+            s += QStringLiteral("<ToriRefLine") + attr("orient", QString::number(rl.orientation))
+                    + attr("value", QString::number(rl.value, 'g', 15))
+                    + attr("stat", rl.statMode) + attr("color", rl.color.name(QColor::HexArgb))
+                    + attr("style", QString::number(int(rl.style)))
+                    + attr("width", QString::number(rl.width, 'g', 8)) + attr("label", rl.label)
+                    + attr("fill", QString::number(rl.fillToAxis ? 1 : 0))
+                    + attr("fillColor", rl.fillColor.name(QColor::HexArgb))
+                    + attr("visible", QString::number(rl.visible ? 1 : 0))
+                    + QStringLiteral("/>\n");
         }
 
         if (!saveAsTemplate) {
@@ -1219,23 +1217,14 @@ QString Graph::saveToString(bool saveAsTemplate)
                         : QStringLiteral(" xaxis=\"%1\" yaxis=\"%2\"").arg(bxAxis).arg(byAxis);
                 const QString horizAttr =
                         bs.horizontal ? QStringLiteral(" horizontal=\"1\"") : QString();
-                s += QString("<ToriRefLine kind=\"band\" color=\"%1\" title=\"%2\" x=\"%3\" "
-                             "yLow=\"%4\" yHigh=\"%5\"")
-                             .arg(bs.fillColor.name(QColor::HexArgb))
-                             .arg(escAttr(bs.title))
-                             .arg(xStr.join(","))
-                             .arg(ylStr.join(","))
-                             .arg(yhStr.join(","))
+                s += QStringLiteral("<ToriRefLine") + attr("kind", QStringLiteral("band"))
+                        + attr("color", bs.fillColor.name(QColor::HexArgb))
+                        + attr("title", bs.title) + attr("x", xStr.join(","))
+                        + attr("yLow", ylStr.join(",")) + attr("yHigh", yhStr.join(","))
                         + axesAttr + horizAttr + QStringLiteral("/>\n");
             }
 
             // E11: error bands and colour-mapped scatter symbols (restored after the curves)
-            // (attributes are concatenated, not chained through arg(), so a '%' in a column
-            // name or title can never be re-substituted)
-            auto attr = [&escAttr](const char *key, const QString &val) -> QString {
-                return QStringLiteral(" ") + QLatin1String(key) + QStringLiteral("=\"")
-                        + escAttr(val) + QStringLiteral("\"");
-            };
             for (int i = 0; i < n_curves && i < c_keys.size() && i < c_type.size(); ++i) {
                 QwtPlotItem *pit = d_plot->plotItem(c_keys[i]);
                 if (c_type[i] == ErrorBars) {
@@ -1290,13 +1279,11 @@ QString Graph::saveToString(bool saveAsTemplate)
             if (MultiLayer *ml = multiLayerParent())
                 parentIdx = ml->layersList().indexOf(d_linked_parent.data());
             if (parentIdx >= 0) {
-                s += QString("<ToriLinkedLayer parentIdx=\"%1\" xMode=\"%2\" xExpr=\"%3\" "
-                             "yMode=\"%4\" yExpr=\"%5\"/>\n")
-                             .arg(parentIdx)
-                             .arg(d_x_link_mode)
-                             .arg(escAttr(d_x_link_expr))
-                             .arg(d_y_link_mode)
-                             .arg(escAttr(d_y_link_expr));
+                s += QStringLiteral("<ToriLinkedLayer") + attr("parentIdx", QString::number(parentIdx))
+                        + attr("xMode", QString::number(d_x_link_mode))
+                        + attr("xExpr", d_x_link_expr)
+                        + attr("yMode", QString::number(d_y_link_mode))
+                        + attr("yExpr", d_y_link_expr) + QStringLiteral("/>\n");
             }
         }
 
@@ -1321,20 +1308,17 @@ QString Graph::saveToString(bool saveAsTemplate)
             }
             if (qAbs(d_tick_divide_factor[a] - 1.0) > 1e-15 || !d_tick_prefix[a].isEmpty()
                 || !d_tick_suffix[a].isEmpty()) {
-                s += QString("<ToriTickTransform axis=\"%1\" factor=\"%2\" prefix=\"%3\" "
-                             "suffix=\"%4\"/>\n")
-                             .arg(a)
-                             .arg(QString::number(d_tick_divide_factor[a], 'g', 15))
-                             .arg(escAttr(d_tick_prefix[a]))
-                             .arg(escAttr(d_tick_suffix[a]));
+                s += QStringLiteral("<ToriTickTransform") + attr("axis", QString::number(a))
+                        + attr("factor", QString::number(d_tick_divide_factor[a], 'g', 15))
+                        + attr("prefix", d_tick_prefix[a]) + attr("suffix", d_tick_suffix[a])
+                        + QStringLiteral("/>\n");
             }
         }
 
         if (d_is_ternary) {
-            s += QString("<ToriTernary enabled=\"1\" a=\"%1\" b=\"%2\" c=\"%3\"/>\n")
-                         .arg(escAttr(d_ternary_labels[0]))
-                         .arg(escAttr(d_ternary_labels[1]))
-                         .arg(escAttr(d_ternary_labels[2]));
+            s += QStringLiteral("<ToriTernary") + attr("enabled", QStringLiteral("1"))
+                    + attr("a", d_ternary_labels[0]) + attr("b", d_ternary_labels[1])
+                    + attr("c", d_ternary_labels[2]) + QStringLiteral("/>\n");
         }
 
         QStringList stackedBarIndices;
@@ -1382,16 +1366,15 @@ QString Graph::saveToString(bool saveAsTemplate)
                 posStrs.reserve(d_custom_tick_positions[a].size());
                 for (double pv : d_custom_tick_positions[a])
                     posStrs << QString::number(pv, 'g', 14);
-                s += QString("<ToriCategoryAxis axis=\"%1\" positions=\"%2\" labels=\"%3\" "
-                             "rot=\"%4\"/>\n")
-                             .arg(a)
-                             .arg(posStrs.join(","))
-                             .arg(escAttr(d_custom_tick_labels[a].join(QChar(0x1F))))
-                             .arg(QString::number(d_custom_tick_rotation[a], 'g', 8));
+                s += QStringLiteral("<ToriCategoryAxis") + attr("axis", QString::number(a))
+                        + attr("positions", posStrs.join(","))
+                        + attr("labels", d_custom_tick_labels[a].join(QChar(0x1F)))
+                        + attr("rot", QString::number(d_custom_tick_rotation[a], 'g', 8))
+                        + QStringLiteral("/>\n");
             } else if (!d_custom_category_labels[a].isEmpty()) {
-                s += QString("<ToriCategoryAxis axis=\"%1\" labels=\"%2\"/>\n")
-                             .arg(a)
-                             .arg(escAttr(d_custom_category_labels[a].join(QChar(0x1F))));
+                s += QStringLiteral("<ToriCategoryAxis") + attr("axis", QString::number(a))
+                        + attr("labels", d_custom_category_labels[a].join(QChar(0x1F)))
+                        + QStringLiteral("/>\n");
             }
             if (d_weibull_prob_axis[a]) {
                 s += QString("<ToriWeibullAxis axis=\"%1\" enabled=\"1\"/>\n").arg(a);
@@ -2530,13 +2513,14 @@ bool Graph::restorePhase5Tag(const QString &line)
         st.yAxis = attrs.value("yAxis", QString::number(int(QwtPlot::yLeft))).toInt();
 
         const int idx = attrs.value("idx", "-1").toInt();
-        if (idx >= 0) {
+        constexpr int kMaxTemplateCurveStyles = 1024;
+        if (idx >= 0 && idx < kMaxTemplateCurveStyles) {
             if (idx >= d_template_curve_styles.size())
                 d_template_curve_styles.resize(idx + 1);
             d_template_curve_styles[idx] = st;
             if (idx < n_curves)
                 applyTemplateCurveStyle(idx, idx);
-        } else {
+        } else if (idx < 0) {
             d_template_curve_styles.append(st);
         }
         return true;

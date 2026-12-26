@@ -33,6 +33,7 @@
 #include <QDateTime>
 #include <QApplication>
 #include <QMessageBox>
+#include "SafeModalDialog.h"
 #include <QBitmap>
 #include <QImageWriter>
 #include <QPainter>
@@ -47,6 +48,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileDialog>
 #include <QFontComboBox>
 #include <QFormLayout>
@@ -2147,19 +2149,25 @@ bool writeStylePresetsToJsonFile(const QString &path,
     root[QStringLiteral("presets")] = arr;
     const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
 
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) {
         if (errOut)
             *errOut = QObject::tr("Could not write file: %1").arg(path);
         return false;
     }
     const qint64 written = f.write(payload);
-    const bool flushed = f.flush();
-    const bool ok = (written == payload.size()) && flushed && (f.error() == QFile::NoError);
-    if (!ok && errOut)
-        *errOut = QObject::tr("Could not write file: %1").arg(path);
-    f.close();
-    return ok;
+    if (written != payload.size() || f.error() != QFile::NoError) {
+        f.cancelWriting();
+        if (errOut)
+            *errOut = QObject::tr("Could not write file: %1").arg(path);
+        return false;
+    }
+    if (!f.commit()) {
+        if (errOut)
+            *errOut = QObject::tr("Could not write file: %1").arg(path);
+        return false;
+    }
+    return true;
 }
 
 bool writeUserStylePresetsArray(const QVector<MultiLayer::GraphStylePresetSpec> &userEntries,
@@ -2940,42 +2948,45 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     QString pendingNewGraphPresetId = origNewGraphPresetId;
     QString stagedSharedFolder = origSharedFolder;
 
-    QDialog dlg(appGuard.data());
-    dlg.setWindowTitle(QObject::tr("Graph Style Preset Manager"));
-    dlg.setMinimumSize(680, 410);
-    dlg.resize(750, 480);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(QObject::tr("Graph Style Preset Manager"));
+    dlg->setMinimumSize(680, 410);
+    dlg->resize(750, 480);
 
-    QVBoxLayout *rootLay = new QVBoxLayout(&dlg);
+    QVBoxLayout *rootLay = new QVBoxLayout(dlg);
     rootLay->setContentsMargins(8, 8, 8, 8);
     rootLay->setSpacing(6);
     QHBoxLayout *mainSplit = new QHBoxLayout();
 
     // Left column: Preset list & CRUD buttons
     QVBoxLayout *leftCol = new QVBoxLayout();
-    QListWidget *lw = new QListWidget(&dlg);
+    QListWidget *lw = new QListWidget(dlg);
     lw->setMinimumWidth(235);
     leftCol->addWidget(lw, 1);
 
     QHBoxLayout *addRow = new QHBoxLayout();
-    QPushButton *btnNew = new QPushButton(QObject::tr("New"), &dlg);
-    QPushButton *btnFromGraph = new QPushButton(QObject::tr("From Current Graph"), &dlg);
+    QPushButton *btnNew = new QPushButton(QObject::tr("New"), dlg);
+    QPushButton *btnFromGraph = new QPushButton(QObject::tr("From Current Graph"), dlg);
     btnFromGraph->setEnabled(targetGraphGuard != nullptr);
     addRow->addWidget(btnNew);
     addRow->addWidget(btnFromGraph);
     leftCol->addLayout(addRow);
 
     QHBoxLayout *actRow = new QHBoxLayout();
-    QPushButton *btnDup = new QPushButton(QObject::tr("Duplicate"), &dlg);
-    QPushButton *btnDel = new QPushButton(QObject::tr("Delete"), &dlg);
-    QPushButton *btnReset = new QPushButton(QObject::tr("Reset Default"), &dlg);
+    QPushButton *btnDup = new QPushButton(QObject::tr("Duplicate"), dlg);
+    QPushButton *btnDel = new QPushButton(QObject::tr("Delete"), dlg);
+    QPushButton *btnReset = new QPushButton(QObject::tr("Reset Default"), dlg);
     actRow->addWidget(btnDup);
     actRow->addWidget(btnDel);
     actRow->addWidget(btnReset);
     leftCol->addLayout(actRow);
 
     QHBoxLayout *ioRow = new QHBoxLayout();
-    QPushButton *btnImport = new QPushButton(QObject::tr("Import JSON..."), &dlg);
-    QPushButton *btnExport = new QPushButton(QObject::tr("Export JSON..."), &dlg);
+    QPushButton *btnImport = new QPushButton(QObject::tr("Import JSON..."), dlg);
+    QPushButton *btnExport = new QPushButton(QObject::tr("Export JSON..."), dlg);
     ioRow->addWidget(btnImport);
     ioRow->addWidget(btnExport);
     leftCol->addLayout(ioRow);
@@ -2983,7 +2994,7 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     mainSplit->addLayout(leftCol, 0);
 
     // Right column: Scrollable parameter editor + global defaults so 911x512 screens fit cleanly
-    QScrollArea *rightScroll = new QScrollArea(&dlg);
+    QScrollArea *rightScroll = new QScrollArea(dlg);
     rightScroll->setFocusPolicy(Qt::NoFocus);
     rightScroll->setWidgetResizable(true);
     rightScroll->setFrameShape(QFrame::NoFrame);
@@ -3097,19 +3108,29 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     lblAnnotationRule->setObjectName(QStringLiteral("PresetAnnotationRule"));
     lblAnnotationRule->setWordWrap(true);
     form->addRow(QObject::tr("Annotations:"), lblAnnotationRule);
-    auto updateRuleLabels = [sbTitlePt, chkBoldTitle, sbLegPt, chkBoldLeg, lblGraphTitleRule,
-                             lblAnnotationRule]() {
-        lblGraphTitleRule->setText(
+    QPointer<QDoubleSpinBox> safeSbTitlePt(sbTitlePt);
+    QPointer<QCheckBox> safeChkBoldTitle(chkBoldTitle);
+    QPointer<QDoubleSpinBox> safeSbLegPt(sbLegPt);
+    QPointer<QCheckBox> safeChkBoldLeg(chkBoldLeg);
+    QPointer<QLabel> safeLblGraphTitleRule(lblGraphTitleRule);
+    QPointer<QLabel> safeLblAnnotationRule(lblAnnotationRule);
+    auto updateRuleLabels = [safeSbTitlePt, safeChkBoldTitle, safeSbLegPt, safeChkBoldLeg,
+                             safeLblGraphTitleRule, safeLblAnnotationRule]() {
+        if (!safeSbTitlePt || !safeChkBoldTitle || !safeSbLegPt || !safeChkBoldLeg
+            || !safeLblGraphTitleRule || !safeLblAnnotationRule) {
+            return;
+        }
+        safeLblGraphTitleRule->setText(
                 QObject::tr("Same as the axis title: %1 pt%2")
-                        .arg(QLocale().toString(sbTitlePt->value(), 'g', 3),
-                             chkBoldTitle->isChecked() ? QObject::tr(", bold")
-                                                       : QObject::tr(", not bold")));
-        lblAnnotationRule->setText(
+                        .arg(QLocale().toString(safeSbTitlePt->value(), 'g', 3),
+                             safeChkBoldTitle->isChecked() ? QObject::tr(", bold")
+                                                           : QObject::tr(", not bold")));
+        safeLblAnnotationRule->setText(
                 QObject::tr("Notes up to 12 pt use the legend size (%1 pt%2) and black text; "
                             "larger notes keep their size.")
-                        .arg(QLocale().toString(sbLegPt->value(), 'g', 3),
-                             chkBoldLeg->isChecked() ? QObject::tr(", bold")
-                                                     : QObject::tr(", not bold")));
+                        .arg(QLocale().toString(safeSbLegPt->value(), 'g', 3),
+                             safeChkBoldLeg->isChecked() ? QObject::tr(", bold")
+                                                         : QObject::tr(", not bold")));
     };
     QObject::connect(sbTitlePt, QOverload<double>::of(&QDoubleSpinBox::valueChanged), editorPane,
                      [updateRuleLabels](double) { updateRuleLabels(); });
@@ -3207,18 +3228,22 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
 
     // Bottom action buttons (no default/autoDefault so Enter inPreset Name never applies & closes)
     QHBoxLayout *btnRow = new QHBoxLayout();
-    QPushButton *btnSave = new QPushButton(QObject::tr("Save Changes"), &dlg);
-    QPushButton *btnApply = new QPushButton(QObject::tr("Save && Apply to Graph"), &dlg);
+    QPushButton *btnSave = new QPushButton(QObject::tr("Save Changes"), dlg);
+    QPushButton *btnApply = new QPushButton(QObject::tr("Save && Apply to Graph"), dlg);
     btnApply->setEnabled(targetGraphGuard != nullptr);
+    QPointer<QPushButton> safeBtnFromGraph(btnFromGraph);
+    QPointer<QPushButton> safeBtnApply(btnApply);
     if (targetGraphGuard) {
-        QObject::connect(targetGraphGuard.data(), &QObject::destroyed, &dlg,
-                         [btnFromGraph, btnApply]() {
-                             btnFromGraph->setEnabled(false);
-                             btnApply->setEnabled(false);
+        QObject::connect(targetGraphGuard.data(), &QObject::destroyed, dlg,
+                         [safeBtnFromGraph, safeBtnApply]() {
+                             if (safeBtnFromGraph)
+                                 safeBtnFromGraph->setEnabled(false);
+                             if (safeBtnApply)
+                                 safeBtnApply->setEnabled(false);
                          });
     }
-    QPushButton *btnOk = new QPushButton(QObject::tr("OK"), &dlg);
-    QPushButton *btnCancel = new QPushButton(QObject::tr("Cancel"), &dlg);
+    QPushButton *btnOk = new QPushButton(QObject::tr("OK"), dlg);
+    QPushButton *btnCancel = new QPushButton(QObject::tr("Cancel"), dlg);
     for (QPushButton *b : { btnNew, btnFromGraph, btnDup, btnDel, btnReset, btnImport, btnExport,
                             btnSharedBrowse, btnSave, btnApply, btnOk, btnCancel }) {
         b->setAutoDefault(false);
@@ -3230,6 +3255,13 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     btnRow->addWidget(btnOk);
     btnRow->addWidget(btnCancel);
     rootLay->addLayout(btnRow);
+
+    QPointer<QListWidget> safeLw(lw);
+    QPointer<QLineEdit> safeLeName(leName);
+    QPointer<QLineEdit> safeLeShared(leShared);
+    QPointer<QComboBox> safeCbNewGraphPreset(cbNewGraphPreset);
+    QPointer<QComboBox> safeCbCurvePalette(cbCurvePalette);
+    QPointer<QComboBox> safeCbPanelSizing(cbPanelSizing);
 
     QVector<GraphStylePresetSpec> presets = listStylePresets();
     int currentEditRow = -1;
@@ -3246,6 +3278,8 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     };
 
     auto readFormIntoSpec = [&](GraphStylePresetSpec &s) {
+        if (!dlgGuard.ptr)
+            return;
         const QString enteredName = leName->text().trimmed();
         if (enteredName.isEmpty())
             s.name = s.id;
@@ -3279,21 +3313,25 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     };
 
     auto flushCurrentRowToModel = [&]() {
+        if (!dlgGuard.ptr || !safeLw || !safeCbNewGraphPreset)
+            return;
         if (loadingUi || currentEditRow < 0 || currentEditRow >= presets.size())
             return;
         if (presets[currentEditRow].readOnly)
             return;
         readFormIntoSpec(presets[currentEditRow]);
-        if (QListWidgetItem *item = lw->item(currentEditRow))
+        if (QListWidgetItem *item = safeLw->item(currentEditRow))
             item->setText(presetListLabel(presets[currentEditRow]));
-        const int comboIdx = cbNewGraphPreset->findData(presets[currentEditRow].id);
+        const int comboIdx = safeCbNewGraphPreset->findData(presets[currentEditRow].id);
         if (comboIdx >= 0) {
-            cbNewGraphPreset->setItemText(comboIdx,
-                                          displayPresetName(presets[currentEditRow]));
+            safeCbNewGraphPreset->setItemText(comboIdx,
+                                              displayPresetName(presets[currentEditRow]));
         }
     };
 
     auto populateForm = [&](int row) {
+        if (!dlgGuard.ptr)
+            return;
         loadingUi = true;
         if (row < 0 || row >= presets.size()) {
             lblReadOnlyHint->hide();
@@ -3301,7 +3339,8 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
             btnDup->setEnabled(false);
             btnDel->setEnabled(false);
             btnReset->setEnabled(false);
-            btnApply->setEnabled(false);
+            if (safeBtnApply)
+                safeBtnApply->setEnabled(false);
             loadingUi = false;
             return;
         }
@@ -3349,37 +3388,43 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
         btnDel->setEnabled(!s.builtIn && !s.readOnly);
         btnReset->setEnabled(s.builtIn);
         btnSave->setEnabled(true);
-        btnApply->setEnabled(targetGraphGuard != nullptr);
-        btnApply->setText(s.readOnly ? QObject::tr("Apply to Graph")
-                                     : QObject::tr("Save && Apply to Graph"));
+        if (safeBtnApply) {
+            safeBtnApply->setEnabled(targetGraphGuard != nullptr);
+            safeBtnApply->setText(s.readOnly ? QObject::tr("Apply to Graph")
+                                             : QObject::tr("Save && Apply to Graph"));
+        }
         loadingUi = false;
     };
 
     auto refillNewGraphPresetCombo = [&]() {
-        QSignalBlocker blk(cbNewGraphPreset);
-        cbNewGraphPreset->clear();
-        cbNewGraphPreset->addItem(QObject::tr("None (keep plain pixel page)"), QString());
+        if (!dlgGuard.ptr || !safeCbNewGraphPreset)
+            return;
+        QSignalBlocker blk(safeCbNewGraphPreset.data());
+        safeCbNewGraphPreset->clear();
+        safeCbNewGraphPreset->addItem(QObject::tr("None (keep plain pixel page)"), QString());
         for (const GraphStylePresetSpec &s : presets)
-            cbNewGraphPreset->addItem(displayPresetName(s), s.id);
-        const int idx = cbNewGraphPreset->findData(pendingNewGraphPresetId);
-        cbNewGraphPreset->setCurrentIndex(idx >= 0 ? idx : 0);
+            safeCbNewGraphPreset->addItem(displayPresetName(s), s.id);
+        const int idx = safeCbNewGraphPreset->findData(pendingNewGraphPresetId);
+        safeCbNewGraphPreset->setCurrentIndex(idx >= 0 ? idx : 0);
     };
 
     auto refreshListUi = [&](const QString &selectId) {
+        if (!dlgGuard.ptr || !safeLw)
+            return;
         loadingUi = true;
         currentEditRow = -1;
-        lw->clear();
+        safeLw->clear();
         int targetRow = 0;
         for (int i = 0; i < presets.size(); ++i) {
             const GraphStylePresetSpec &s = presets[i];
-            QListWidgetItem *it = new QListWidgetItem(presetListLabel(s), lw);
+            QListWidgetItem *it = new QListWidgetItem(presetListLabel(s), safeLw.data());
             it->setData(Qt::UserRole, s.id);
             if (!selectId.isEmpty() && s.id.compare(selectId, Qt::CaseInsensitive) == 0)
                 targetRow = i;
         }
-        if (lw->count() > 0) {
-            targetRow = qBound(0, targetRow, lw->count() - 1);
-            lw->setCurrentRow(targetRow);
+        if (safeLw->count() > 0) {
+            targetRow = qBound(0, targetRow, safeLw->count() - 1);
+            safeLw->setCurrentRow(targetRow);
             currentEditRow = targetRow;
         }
         populateForm(currentEditRow);
@@ -3399,6 +3444,8 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     };
 
     auto reloadSharedIntoStaged = [&](const QString &newFolder) {
+        if (!dlgGuard.ptr)
+            return;
         flushCurrentRowToModel();
         const QString curId = (currentEditRow >= 0 && currentEditRow < presets.size())
                 ? presets[currentEditRow].id
@@ -3412,28 +3459,34 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
         refreshListUi(curId);
     };
 
-    QObject::connect(cbNewGraphPreset, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbNewGraphPreset, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) {
-                         pendingNewGraphPresetId = cbNewGraphPreset->currentData().toString();
+                         if (!dlgGuard.ptr || !safeCbNewGraphPreset)
+                             return;
+                         pendingNewGraphPresetId = safeCbNewGraphPreset->currentData().toString();
                      });
-    QObject::connect(leShared, &QLineEdit::editingFinished, &dlg, [&]() {
-        const QString next = leShared->text().trimmed();
+    QObject::connect(leShared, &QLineEdit::editingFinished, dlg, [&]() {
+        if (!dlgGuard.ptr || !safeLeShared)
+            return;
+        const QString next = safeLeShared->text().trimmed();
         if (next == stagedSharedFolder)
             return;
         reloadSharedIntoStaged(next);
     });
-    QObject::connect(btnSharedBrowse, &QPushButton::clicked, &dlg, [&]() {
-        const QString dir = QFileDialog::getExistingDirectory(
-                &dlg, QObject::tr("Shared preset folder (read-only):"),
-                leShared->text().trimmed().isEmpty() ? QDir::homePath() : leShared->text());
-        if (dir.isEmpty())
+    QObject::connect(btnSharedBrowse, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr || !safeLeShared)
             return;
-        leShared->setText(QDir::toNativeSeparators(dir));
-        reloadSharedIntoStaged(leShared->text());
+        const QString dir = SafeModal::getExistingDirectory(
+                dlgGuard.ptr.data(), QObject::tr("Shared preset folder (read-only):"),
+                safeLeShared->text().trimmed().isEmpty() ? QDir::homePath() : safeLeShared->text());
+        if (!dlgGuard.ptr || !safeLeShared || dir.isEmpty())
+            return;
+        safeLeShared->setText(QDir::toNativeSeparators(dir));
+        reloadSharedIntoStaged(safeLeShared->text());
     });
 
-    QObject::connect(lw, &QListWidget::currentRowChanged, &dlg, [&](int row) {
-        if (loadingUi)
+    QObject::connect(lw, &QListWidget::currentRowChanged, dlg, [&](int row) {
+        if (!dlgGuard.ptr || loadingUi)
             return;
         if (currentEditRow >= 0 && currentEditRow < presets.size() && currentEditRow != row)
             flushCurrentRowToModel();
@@ -3442,8 +3495,12 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     });
 
     auto commitAllChanges = [&]() -> bool {
-        if (leShared->text().trimmed() != stagedSharedFolder)
-            reloadSharedIntoStaged(leShared->text());
+        if (!dlgGuard.ptr || !safeLeShared || !safeCbNewGraphPreset || !safeCbCurvePalette
+            || !safeCbPanelSizing) {
+            return false;
+        }
+        if (safeLeShared->text().trimmed() != stagedSharedFolder)
+            reloadSharedIntoStaged(safeLeShared->text());
         else
             flushCurrentRowToModel();
 
@@ -3467,19 +3524,24 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
         }
         QString err;
         if (!writeUserStylePresetsArray(userEntriesToWrite, &err)) {
-            QMessageBox::warning(&dlg, dlg.windowTitle(), err);
+            if (dlgGuard.ptr)
+                SafeModal::warning(dlgGuard.ptr.data(), dlgGuard.ptr->windowTitle(), err);
             return false;
         }
-        setNewGraphStylePresetId(cbNewGraphPreset->currentData().toString());
-        Graph::setDefaultCurvePaletteName(cbCurvePalette->currentData().toString());
+        if (!dlgGuard.ptr || !safeCbNewGraphPreset || !safeCbCurvePalette || !safeCbPanelSizing)
+            return false;
+        setNewGraphStylePresetId(safeCbNewGraphPreset->currentData().toString());
+        Graph::setDefaultCurvePaletteName(safeCbCurvePalette->currentData().toString());
         if (appGuard && appGuard->graphInspectorDock())
             appGuard->graphInspectorDock()->syncSeriesSchemeToDefaultPalette();
-        setMultiPanelSizing(static_cast<MultiPanelSizing>(cbPanelSizing->currentData().toInt()));
+        setMultiPanelSizing(static_cast<MultiPanelSizing>(safeCbPanelSizing->currentData().toInt()));
         setSharedStylePresetsFolder(stagedSharedFolder);
         return true;
     };
 
-    QObject::connect(btnNew, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnNew, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr)
+            return;
         flushCurrentRowToModel();
         GraphStylePresetSpec s;
         s.id = QStringLiteral("custom_")
@@ -3488,14 +3550,20 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
         s.builtIn = false;
         insertPersonalPresetInModel(s);
         refreshListUi(s.id);
-        leName->setFocus();
-        leName->selectAll();
+        if (safeLeName) {
+            safeLeName->setFocus();
+            safeLeName->selectAll();
+        }
     });
 
-    QObject::connect(btnFromGraph, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnFromGraph, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr)
+            return;
         if (!targetGraphGuard) {
-            btnFromGraph->setEnabled(false);
-            btnApply->setEnabled(false);
+            if (safeBtnFromGraph)
+                safeBtnFromGraph->setEnabled(false);
+            if (safeBtnApply)
+                safeBtnApply->setEnabled(false);
             return;
         }
         flushCurrentRowToModel();
@@ -3503,12 +3571,16 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
                 targetGraphGuard->captureStylePresetSpec(QObject::tr("New Custom Preset"));
         insertPersonalPresetInModel(s);
         refreshListUi(s.id);
-        leName->setFocus();
-        leName->selectAll();
+        if (safeLeName) {
+            safeLeName->setFocus();
+            safeLeName->selectAll();
+        }
     });
 
-    QObject::connect(btnDup, &QPushButton::clicked, &dlg, [&]() {
-        const int row = lw->currentRow();
+    QObject::connect(btnDup, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr || !safeLw)
+            return;
+        const int row = safeLw->currentRow();
         if (row < 0 || row >= presets.size())
             return;
         flushCurrentRowToModel();
@@ -3523,22 +3595,24 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
         refreshListUi(s.id);
     });
 
-    QObject::connect(btnDel, &QPushButton::clicked, &dlg, [&]() {
-        const int row = lw->currentRow();
+    QObject::connect(btnDel, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr || !safeLw)
+            return;
+        const int row = safeLw->currentRow();
         if (row < 0 || row >= presets.size())
             return;
         flushCurrentRowToModel();
         const GraphStylePresetSpec &target = presets[row];
         if (target.builtIn) {
-            QMessageBox::information(
-                    &dlg, dlg.windowTitle(),
+            SafeModal::information(
+                    dlgGuard.ptr.data(), dlgGuard.ptr->windowTitle(),
                     QObject::tr("Cannot delete a built-in preset. Use 'Reset Default' to "
                                 "restore its original settings."));
             return;
         }
         if (target.readOnly) {
-            QMessageBox::information(
-                    &dlg, dlg.windowTitle(),
+            SafeModal::information(
+                    dlgGuard.ptr.data(), dlgGuard.ptr->windowTitle(),
                     QObject::tr("This preset comes from the shared folder and is read-only. "
                                 "Duplicate it to make a personal copy."));
             return;
@@ -3551,8 +3625,10 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
         refreshListUi(nextId);
     });
 
-    QObject::connect(btnReset, &QPushButton::clicked, &dlg, [&]() {
-        const int row = lw->currentRow();
+    QObject::connect(btnReset, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr || !safeLw)
+            return;
+        const int row = safeLw->currentRow();
         if (row < 0 || row >= presets.size() || !presets[row].builtIn)
             return;
         const QString id = presets[row].id;
@@ -3565,35 +3641,41 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
         }
     });
 
-    QObject::connect(btnExport, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnExport, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr)
+            return;
         flushCurrentRowToModel();
-        const QString path = QFileDialog::getSaveFileName(
-                &dlg, QObject::tr("Export JSON..."),
+        const QString dlgTitle = dlgGuard.ptr->windowTitle();
+        const QString path = SafeModal::getSaveFileName(
+                dlgGuard.ptr.data(), QObject::tr("Export JSON..."),
                 QDir::homePath() + QStringLiteral("/torigraph_presets.json"),
                 QStringLiteral("JSON (*.json)"));
-        if (path.isEmpty())
+        if (!dlgGuard.ptr || path.isEmpty())
             return;
         QString err;
         if (!writeStylePresetsToJsonFile(path, presets, &err)) {
-            QMessageBox::warning(&dlg, dlg.windowTitle(), err);
+            SafeModal::warning(dlgGuard.ptr.data(), dlgTitle, err);
         } else {
-            QMessageBox::information(&dlg, dlg.windowTitle(),
-                                     QObject::tr("Saved presets to %1").arg(path));
+            SafeModal::information(dlgGuard.ptr.data(), dlgTitle,
+                                   QObject::tr("Saved presets to %1").arg(path));
         }
     });
 
-    QObject::connect(btnImport, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnImport, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr)
+            return;
         flushCurrentRowToModel();
-        const QString path = QFileDialog::getOpenFileName(
-                &dlg, QObject::tr("Import JSON..."), QDir::homePath(),
+        const QString dlgTitle = dlgGuard.ptr->windowTitle();
+        const QString path = SafeModal::getOpenFileName(
+                dlgGuard.ptr.data(), QObject::tr("Import JSON..."), QDir::homePath(),
                 QStringLiteral("JSON (*.json)"));
-        if (path.isEmpty())
+        if (!dlgGuard.ptr || path.isEmpty())
             return;
         QVector<GraphStylePresetSpec> parsedSpecs;
         QString err;
         QString warnMsg;
         if (!parseStylePresetsFromJsonFile(path, false, false, &parsedSpecs, &err, &warnMsg)) {
-            QMessageBox::warning(&dlg, dlg.windowTitle(), err);
+            SafeModal::warning(dlgGuard.ptr.data(), dlgTitle, err);
             return;
         }
         const QVector<GraphStylePresetSpec> builtInDefs = defaultBuiltInStylePresets();
@@ -3625,19 +3707,26 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
         QString msg = QObject::tr("Imported %1 preset(s).").arg(count);
         if (!warnMsg.isEmpty())
             msg += QStringLiteral("\n\n") + warnMsg;
-        QMessageBox::information(&dlg, dlg.windowTitle(), msg);
+        if (dlgGuard.ptr)
+            SafeModal::information(dlgGuard.ptr.data(), dlgTitle, msg);
     });
 
-    QObject::connect(btnSave, &QPushButton::clicked, &dlg, [&]() { commitAllChanges(); });
-    QObject::connect(btnApply, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnSave, &QPushButton::clicked, dlg, [&]() { commitAllChanges(); });
+    QObject::connect(btnApply, &QPushButton::clicked, dlg, [&]() {
+        if (!dlgGuard.ptr)
+            return;
         if (!targetGraphGuard) {
-            btnFromGraph->setEnabled(false);
-            btnApply->setEnabled(false);
+            if (safeBtnFromGraph)
+                safeBtnFromGraph->setEnabled(false);
+            if (safeBtnApply)
+                safeBtnApply->setEnabled(false);
             return;
         }
         if (!commitAllChanges())
             return;
-        const int row = lw->currentRow();
+        if (!dlgGuard.ptr || !safeLw)
+            return;
+        const int row = safeLw->currentRow();
         if (targetGraphGuard && row >= 0 && row < presets.size()) {
             targetGraphGuard->applyStylePresetSpec(presets[row]);
             if (appGuard) {
@@ -3646,16 +3735,18 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
                     insp->refreshAll();
             }
         }
-        dlg.accept();
+        if (dlgGuard.ptr)
+            dlgGuard.ptr->accept();
     });
-    QObject::connect(btnOk, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnOk, &QPushButton::clicked, dlg, [&]() {
         if (!commitAllChanges())
             return;
-        dlg.accept();
+        if (dlgGuard.ptr)
+            dlgGuard.ptr->accept();
     });
-    QObject::connect(btnCancel, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(btnCancel, &QPushButton::clicked, dlg, &QDialog::reject);
 
-    dlg.exec();
+    dlgGuard.ptr->exec();
     if (appGuard) {
         if (GraphInspectorDock *insp = appGuard->graphInspectorDock())
             insp->refreshAll();

@@ -14,7 +14,9 @@
 #include <QTextItem>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -298,6 +300,7 @@ public:
         if (r.isEmpty())
             return true;
         constexpr double kStep = 8.0;
+        constexpr int kMaxLinesPerDir = 20005;
         const double nLines = (hor ? r.height() : 0.0) + (ver ? r.width() : 0.0)
                 + ((bdiag ? 1.0 : 0.0) + (fdiag ? 1.0 : 0.0)) * (r.width() + r.height());
         if (!std::isfinite(nLines) || nLines / kStep > 20000.0)
@@ -305,31 +308,54 @@ public:
 
         QPainterPath hatch; // horizontal and vertical lines
         QPainterPath diag;  // diagonal lines
+        auto checkStep = [](double cur, double prev, int &count) -> bool {
+            return std::isfinite(cur) && cur > prev && ++count <= kMaxLinesPerDir;
+        };
         if (hor) {
-            for (double y = std::floor(r.top() / kStep) * kStep; y <= r.bottom(); y += kStep) {
+            int steps = 0;
+            double prev = -std::numeric_limits<double>::infinity();
+            for (double y = std::floor(r.top() / kStep) * kStep;
+                 y <= r.bottom() && checkStep(y, prev, steps); prev = y, y += kStep) {
                 hatch.moveTo(r.left(), y + 0.5);
                 hatch.lineTo(r.right(), y + 0.5);
             }
+            if (steps > kMaxLinesPerDir)
+                return false;
         }
         if (ver) {
-            for (double x = std::floor(r.left() / kStep) * kStep; x <= r.right(); x += kStep) {
+            int steps = 0;
+            double prev = -std::numeric_limits<double>::infinity();
+            for (double x = std::floor(r.left() / kStep) * kStep;
+                 x <= r.right() && checkStep(x, prev, steps); prev = x, x += kStep) {
                 hatch.moveTo(x + 0.5, r.top());
                 hatch.lineTo(x + 0.5, r.bottom());
             }
+            if (steps > kMaxLinesPerDir)
+                return false;
         }
         if (bdiag) { // x + y = c
+            int steps = 0;
+            double prev = -std::numeric_limits<double>::infinity();
+            const double cEnd = r.right() + r.bottom() + kStep;
             for (double c = std::floor((r.left() + r.top()) / kStep) * kStep;
-                 c <= r.right() + r.bottom() + kStep; c += kStep) {
+                 c <= cEnd && checkStep(c, prev, steps); prev = c, c += kStep) {
                 diag.moveTo(c - r.top(), r.top());
                 diag.lineTo(c - r.bottom(), r.bottom());
             }
+            if (steps > kMaxLinesPerDir)
+                return false;
         }
         if (fdiag) { // y - x = c
+            int steps = 0;
+            double prev = -std::numeric_limits<double>::infinity();
+            const double cEnd = r.bottom() - r.left() + kStep;
             for (double c = std::floor((r.top() - r.right()) / kStep) * kStep;
-                 c <= r.bottom() - r.left() + kStep; c += kStep) {
+                 c <= cEnd && checkStep(c, prev, steps); prev = c, c += kStep) {
                 diag.moveTo(r.top() - c, r.top());
                 diag.lineTo(r.bottom() - c, r.bottom());
             }
+            if (steps > kMaxLinesPerDir)
+                return false;
         }
 
         Gdiplus::GraphicsPath clipGp;
@@ -584,15 +610,20 @@ public:
         QRectF br = rawBr.adjusted(-pad, -pad, pad, pad);
         if (m_hasClip && !m_deviceClipPath.isEmpty())
             br = br.intersected(m_deviceClipPath.boundingRect().adjusted(-2.0, -2.0, 2.0, 2.0));
-        if (br.isEmpty())
+        if (br.isEmpty() || !std::isfinite(br.left()) || !std::isfinite(br.top())
+            || !std::isfinite(br.right()) || !std::isfinite(br.bottom())
+            || !std::isfinite(m_targetPxF.width()) || !std::isfinite(m_targetPxF.height())) {
             return false;
+        }
 
-        const int maxTargetW = std::max(1, static_cast<int>(std::ceil(m_targetPxF.width())));
-        const int maxTargetH = std::max(1, static_cast<int>(std::ceil(m_targetPxF.height())));
-        const int dstX = std::clamp(static_cast<int>(std::floor(br.left())), 0, maxTargetW);
-        const int dstY = std::clamp(static_cast<int>(std::floor(br.top())), 0, maxTargetH);
-        const int dstR = std::clamp(static_cast<int>(std::ceil(br.right())), 0, maxTargetW);
-        const int dstB = std::clamp(static_cast<int>(std::ceil(br.bottom())), 0, maxTargetH);
+        const double targetW = std::clamp(std::ceil(m_targetPxF.width()), 1.0,
+                                          double(std::numeric_limits<int>::max() / 2));
+        const double targetH = std::clamp(std::ceil(m_targetPxF.height()), 1.0,
+                                          double(std::numeric_limits<int>::max() / 2));
+        const int dstX = static_cast<int>(std::clamp(std::floor(br.left()), 0.0, targetW));
+        const int dstY = static_cast<int>(std::clamp(std::floor(br.top()), 0.0, targetH));
+        const int dstR = static_cast<int>(std::clamp(std::ceil(br.right()), 0.0, targetW));
+        const int dstB = static_cast<int>(std::clamp(std::ceil(br.bottom()), 0.0, targetH));
         const int dstW = dstR - dstX;
         const int dstH = dstB - dstY;
         if (dstW <= 0 || dstH <= 0)
@@ -1598,9 +1629,11 @@ HENHMETAFILE createHemfFromBytes(const QByteArray &emfBytes)
 
 QByteArray imageToDibBytes(const QImage &src)
 {
-    if (src.isNull())
+    if (src.isNull() || src.width() <= 0 || src.height() <= 0)
         return {};
     QImage rgb(src.size(), QImage::Format_RGB32);
+    if (rgb.isNull())
+        return {};
     rgb.fill(Qt::white);
     {
         QPainter p(&rgb);
@@ -1612,15 +1645,27 @@ QByteArray imageToDibBytes(const QImage &src)
 
     const int w = rgb.width();
     const int h = rgb.height();
-    const int stride = w * 4;
-    const int imageSize = stride * h;
+    const int64_t stride = int64_t(w) * 4;
+    if (w <= 0 || h <= 0 || stride <= 0
+        || stride > std::numeric_limits<int64_t>::max() / int64_t(h)) {
+        return {};
+    }
+    const int64_t imageSize = stride * int64_t(h);
+    const int64_t totalBytes = int64_t(sizeof(BITMAPINFOHEADER)) + imageSize;
+    if (imageSize <= 0 || imageSize > int64_t(std::numeric_limits<DWORD>::max())
+        || totalBytes <= 0 || totalBytes > int64_t(std::numeric_limits<int>::max())) {
+        return {};
+    }
 
     // devicePixelRatio > 1 (a grab on a scaled display): as many more pixels per inch
-    const double dpr = std::max(1.0, double(src.devicePixelRatioF()));
-    const int dpmX = static_cast<int>(
-            std::lround(((src.dotsPerMeterX() > 0) ? src.dotsPerMeterX() : 3780) * dpr));
-    const int dpmY = static_cast<int>(
-            std::lround(((src.dotsPerMeterY() > 0) ? src.dotsPerMeterY() : 3780) * dpr));
+    const double rawDpr = double(src.devicePixelRatioF());
+    const double dpr = (std::isfinite(rawDpr) && rawDpr > 1.0) ? std::min(rawDpr, 100.0) : 1.0;
+    const double baseDpmX = (src.dotsPerMeterX() > 0) ? double(src.dotsPerMeterX()) : 3780.0;
+    const double baseDpmY = (src.dotsPerMeterY() > 0) ? double(src.dotsPerMeterY()) : 3780.0;
+    const int dpmX = static_cast<int>(std::clamp(
+            std::round(baseDpmX * dpr), 1.0, double(std::numeric_limits<int>::max())));
+    const int dpmY = static_cast<int>(std::clamp(
+            std::round(baseDpmY * dpr), 1.0, double(std::numeric_limits<int>::max())));
 
     BITMAPINFOHEADER bih{};
     bih.biSize = sizeof(BITMAPINFOHEADER);
@@ -1633,12 +1678,13 @@ QByteArray imageToDibBytes(const QImage &src)
     bih.biXPelsPerMeter = dpmX;
     bih.biYPelsPerMeter = dpmY;
 
-    QByteArray dib(static_cast<int>(sizeof(BITMAPINFOHEADER)) + imageSize, '\0');
+    QByteArray dib(static_cast<int>(totalBytes), '\0');
     std::memcpy(dib.data(), &bih, sizeof(BITMAPINFOHEADER));
     char *dst = dib.data() + sizeof(BITMAPINFOHEADER);
     for (int y = 0; y < h; ++y) {
         const uchar *scan = rgb.constScanLine(h - 1 - y);
-        std::memcpy(dst + y * stride, scan, static_cast<size_t>(stride));
+        std::memcpy(dst + static_cast<size_t>(y) * static_cast<size_t>(stride), scan,
+                    static_cast<size_t>(stride));
     }
     return dib;
 }

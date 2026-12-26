@@ -10,6 +10,7 @@
 #include "ApplicationWindow.h"
 #include "I18nJapanese.h"
 #include "MyWidget.h"
+#include "SafeModalDialog.h"
 #include "Table.h"
 #include "Workbook.h"
 #include "ZipReader.h"
@@ -261,8 +262,10 @@ bool parseStyles(const QByteArray &xml, QVector<FormatKind> &kinds, QString *out
         if (tt == QXmlStreamReader::StartElement) {
             if (r.name() == QLatin1String("numFmt")) {
                 const QXmlStreamAttributes a = r.attributes();
-                customFormats.insert(a.value(QLatin1String("numFmtId")).toInt(),
-                                     a.value(QLatin1String("formatCode")).toString());
+                bool ok = false;
+                const int id = a.value(QLatin1String("numFmtId")).toInt(&ok);
+                if (ok && id >= 0)
+                    customFormats.insert(id, a.value(QLatin1String("formatCode")).toString());
             } else if (r.name() == QLatin1String("cellXfs")) {
                 inCellXfs = true;
             } else if (inCellXfs && r.name() == QLatin1String("xf")) {
@@ -1775,25 +1778,23 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
     Table *blankInitial = findBlankInitialTable(app);
     QStringList parts;
     QString oversizedSheetName;
+    QStringList oversizedSheets;
     auto processSheet = [&](const Sheet &sh) {
         result.uncachedFormulas += sh.uncachedFormulas;
         result.trimmedStrayCells += sh.trimmedStrayCells;
         SheetLayout layout;
         QList<Column *> cols = sheetToColumns(sh, wb.date1904, &layout, keepOriginShortNames);
         if (cols.isEmpty()) {
-            if (layout.dataRows < 0 && oversizedSheetName.isEmpty())
-                oversizedSheetName = sh.name;
-            else
+            if (layout.dataRows < 0) {
+                if (oversizedSheetName.isEmpty())
+                    oversizedSheetName = sh.name;
+                oversizedSheets << sh.name;
+            } else {
                 result.emptySheets << sh.name;
+            }
             return;
         }
         result.nonNumericCells += layout.nonNumericCells;
-        if (blankInitial) {
-            blankInitial->askOnCloseEvent(false);
-            if (blankInitial->d_future_table)
-                blankInitial->d_future_table->remove();
-            blankInitial = nullptr;
-        }
         const QString name =
                 uniqueWindowName(app, tableBaseName(fi.completeBaseName(), sh.name));
         // D4-5: keep the full source path (not just the file name) in the window label
@@ -1805,6 +1806,12 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
         if (!t) {
             qDeleteAll(cols);
             return;
+        }
+        if (blankInitial) {
+            blankInitial->askOnCloseEvent(false);
+            if (blankInitial->d_future_table)
+                blankInitial->d_future_table->remove();
+            blankInitial = nullptr;
         }
         if (t->d_future_table) {
             t->d_future_table->setImportSource(QDir::toNativeSeparators(fi.absoluteFilePath()),
@@ -1892,6 +1899,9 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
                              .arg(fi.fileName())
                              .arg(result.tables.size())
                              .arg(parts.join(QStringLiteral(", ")));
+    if (!oversizedSheets.isEmpty())
+        result.summary += trX(" / warning: oversized sheet(s) skipped (>20,000,000 cells): %1")
+                                  .arg(oversizedSheets.join(QStringLiteral(", ")));
     if (!result.emptySheets.isEmpty())
         result.summary += trX(" / empty sheets skipped: %1")
                                   .arg(result.emptySheets.join(QStringLiteral(", ")));
@@ -1943,7 +1953,7 @@ bool importDroppedFile(ApplicationWindow *app, const QString &path, QString *out
     app->setProperty("torigraph_last_xlsx_import_error", err);
     app->setProperty("torigraph_last_drop_unsupported_message", msg);
     if (!ApplicationWindow::isNonInteractiveContext(app))
-        QMessageBox::warning(app, trX("Excel Import"), msg);
+        SafeModal::warning(app, trX("Excel Import"), msg);
     else
         app->statusBar()->showMessage(err.section(QLatin1Char('\n'), 0, 0), 15000);
     return false;
@@ -1953,35 +1963,45 @@ void importWithDialog(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     // Qt's own file dialog, so that the workbook choice can sit right in it (D8)
-    QFileDialog dlg(app, trX("Import Excel Workbook"), app->asciiDirPath,
-                    trX("Excel workbook (*.xlsx *.xlsm)") + QStringLiteral(";;")
-                            + trX("All files (*)"));
-    dlg.setFileMode(QFileDialog::ExistingFiles);
-    dlg.setAcceptMode(QFileDialog::AcceptOpen);
-    dlg.setOption(QFileDialog::DontUseNativeDialog, true);
-    auto *asBook = new QCheckBox(trX("Put the sheets of a file into one workbook (sheet tabs)"),
-                                 &dlg);
-    asBook->setObjectName(QStringLiteral("torigraph_xlsx_as_workbook"));
-    asBook->setToolTip(trX("Off: every sheet becomes a separate worksheet window."));
-    asBook->setChecked(importAsWorkbookSetting());
-    if (auto *grid = qobject_cast<QGridLayout *>(dlg.layout()))
-        grid->addWidget(asBook, grid->rowCount(), 0, 1, grid->columnCount());
-    if (dlg.exec() != QDialog::Accepted)
+    SafeWidgetGuard<QFileDialog> dlgGuard{ QPointer<QFileDialog>(
+            new QFileDialog(appGuard, trX("Import Excel Workbook"), appGuard->asciiDirPath,
+                            trX("Excel workbook (*.xlsx *.xlsm)") + QStringLiteral(";;")
+                                    + trX("All files (*)"))) };
+    if (!dlgGuard.ptr)
         return;
-    const QStringList files = dlg.selectedFiles();
+    dlgGuard.ptr->setFileMode(QFileDialog::ExistingFiles);
+    dlgGuard.ptr->setAcceptMode(QFileDialog::AcceptOpen);
+    dlgGuard.ptr->setOption(QFileDialog::DontUseNativeDialog, true);
+    QPointer<QCheckBox> asBookGuard(new QCheckBox(
+            trX("Put the sheets of a file into one workbook (sheet tabs)"), dlgGuard.ptr));
+    asBookGuard->setObjectName(QStringLiteral("torigraph_xlsx_as_workbook"));
+    asBookGuard->setToolTip(trX("Off: every sheet becomes a separate worksheet window."));
+    asBookGuard->setChecked(importAsWorkbookSetting());
+    if (auto *grid = qobject_cast<QGridLayout *>(dlgGuard.ptr->layout()))
+        grid->addWidget(asBookGuard, grid->rowCount(), 0, 1, grid->columnCount());
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr)
+        return;
+    if (res != QDialog::Accepted)
+        return;
+    const QStringList files = dlgGuard.ptr->selectedFiles();
     if (files.isEmpty())
         return;
-    setImportAsWorkbookSetting(asBook->isChecked());
-    app->asciiDirPath = QFileInfo(files.first()).absolutePath();
+    if (asBookGuard)
+        setImportAsWorkbookSetting(asBookGuard->isChecked());
+    appGuard->asciiDirPath = QFileInfo(files.first()).absolutePath();
     QStringList summaries;
     for (const QString &f : files) {
+        if (!appGuard)
+            return;
         QString summary;
-        if (importDroppedFile(app, f, &summary))
+        if (importDroppedFile(appGuard, f, &summary))
             summaries << summary;
     }
-    if (!summaries.isEmpty())
-        app->statusBar()->showMessage(summaries.join(QStringLiteral(" / ")), 15000);
+    if (appGuard && appGuard->statusBar() && !summaries.isEmpty())
+        appGuard->statusBar()->showMessage(summaries.join(QStringLiteral(" / ")), 15000);
 }
 
 void registerTranslations()

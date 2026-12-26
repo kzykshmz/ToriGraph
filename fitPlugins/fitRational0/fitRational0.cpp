@@ -31,11 +31,13 @@
  ***************************************************************************/
 
 #include <cmath>
+#include <limits>
 #include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <stddef.h>
 
+#include <gsl/gsl_errno.h>
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_blas.h>
 
@@ -71,7 +73,11 @@ extern "C" MY_EXPORT const char *parameters()
 
 extern "C" MY_EXPORT double function_eval(double x, double *params)
 {
-    return (params[1] + x * params[2]) / (1 + x * params[0]);
+    double denom = 1.0 + x * params[0];
+    if (!std::isfinite(denom) || std::fabs(denom) < 1e-15)
+        return std::numeric_limits<double>::quiet_NaN();
+    double val = (params[1] + x * params[2]) / denom;
+    return std::isfinite(val) ? val : std::numeric_limits<double>::quiet_NaN();
 }
 
 static inline bool invalid_sigma(const double *sigma, size_t i)
@@ -100,8 +106,14 @@ extern "C" MY_EXPORT int function_f(const gsl_vector *x, void *params, gsl_vecto
             continue;
         }
         double s = sigma ? sigma[i] : 1.0;
-        double Yi = (b + c * X[i]) / (1 + a * X[i]);
-        gsl_vector_set(f, i, (Yi - Y[i]) / s);
+        double denom = 1.0 + a * X[i];
+        if (!std::isfinite(denom) || std::fabs(denom) < 1e-15)
+            return GSL_EDOM;
+        double Yi = (b + c * X[i]) / denom;
+        double res = (Yi - Y[i]) / s;
+        if (!std::isfinite(res))
+            return GSL_EDOM;
+        gsl_vector_set(f, i, res);
     }
 
     return GSL_SUCCESS;
@@ -123,8 +135,15 @@ extern "C" MY_EXPORT double function_d(const gsl_vector *x, void *params)
         if (invalid_sigma(sigma, i))
             continue;
         double s = sigma ? sigma[i] : 1.0;
-        double dYi = (((b + c * X[i]) / (1 + a * X[i])) - Y[i]) / s;
+        double denom = 1.0 + a * X[i];
+        if (!std::isfinite(denom) || std::fabs(denom) < 1e-15)
+            return std::numeric_limits<double>::quiet_NaN();
+        double dYi = (((b + c * X[i]) / denom) - Y[i]) / s;
+        if (!std::isfinite(dYi))
+            return std::numeric_limits<double>::quiet_NaN();
         val += dYi * dYi;
+        if (!std::isfinite(val))
+            return std::numeric_limits<double>::quiet_NaN();
     }
 
     return val;
@@ -155,10 +174,18 @@ extern "C" MY_EXPORT int function_df(const gsl_vector *x, void *params, gsl_matr
 
         double s = sigma ? sigma[i] : 1.0;
         double t = X[i];
-        double e = 1 / (1 + a * t);
-        gsl_matrix_set(J, i, 0, -e * e * t * (b + c * t) / s);
-        gsl_matrix_set(J, i, 1, e / s);
-        gsl_matrix_set(J, i, 2, e * t / s);
+        double denom = 1.0 + a * t;
+        if (!std::isfinite(denom) || std::fabs(denom) < 1e-15)
+            return GSL_EDOM;
+        double e = 1.0 / denom;
+        double j0 = -e * e * t * (b + c * t) / s;
+        double j1 = e / s;
+        double j2 = e * t / s;
+        if (!std::isfinite(j0) || !std::isfinite(j1) || !std::isfinite(j2))
+            return GSL_EDOM;
+        gsl_matrix_set(J, i, 0, j0);
+        gsl_matrix_set(J, i, 1, j1);
+        gsl_matrix_set(J, i, 2, j2);
     }
     return GSL_SUCCESS;
 }
@@ -166,8 +193,8 @@ extern "C" MY_EXPORT int function_df(const gsl_vector *x, void *params, gsl_matr
 extern "C" MY_EXPORT int function_fdf(const gsl_vector *x, void *params, gsl_vector *f,
                                       gsl_matrix *J)
 {
-    function_f(x, params, f);
-    function_df(x, params, J);
-
-    return GSL_SUCCESS;
+    int st = function_f(x, params, f);
+    if (st != GSL_SUCCESS)
+        return st;
+    return function_df(x, params, J);
 }

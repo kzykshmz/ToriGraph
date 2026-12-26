@@ -39,6 +39,7 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QLocale>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 
 #include <algorithm>
@@ -203,6 +204,7 @@ void Differentiation::output()
             d_error_message = msg;
             app->updateLog(msg + QLatin1Char('\n'));
             if (!isSilentOrNonInteractive()) {
+                QPointer<Differentiation> self(this);
                 // Filter::run() has set the wait cursor: take it off while the message is up
                 // (otherwise the box shows a busy cursor), then put it back so run()'s own
                 // restoreOverrideCursor() stays balanced.
@@ -211,9 +213,11 @@ void Differentiation::output()
                     QApplication::restoreOverrideCursor();
                     ++restored;
                 }
-                QMessageBox::critical(app, tr("ToriGraph") + " - " + tr("Error"), msg);
+                SafeModal::critical(app, tr("ToriGraph") + " - " + tr("Error"), msg);
                 for (int k = 0; k < restored; ++k)
                     QApplication::setOverrideCursor(Qt::WaitCursor);
+                if (!self)
+                    return;
             }
             d_init_err = true;
             return;

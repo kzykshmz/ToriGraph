@@ -130,6 +130,7 @@
 #include "PythonAutomationServer.h"
 #include "PiecewiseAndRobustFit.h"
 #include "GraphDigitizer.h"
+#include "SafeModalDialog.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -371,6 +372,13 @@ void evaluateAnchorBaselineSamples(const QVector<QPointF> &rawAnchors, bool cubi
     }
 }
 
+template <typename T>
+struct FilterPtrGuard
+{
+    QPointer<T> ptr;
+    ~FilterPtrGuard() { delete ptr.data(); }
+};
+
 } // anonymous namespace
 
 void ApplicationWindow::correlate()
@@ -382,15 +390,17 @@ void ApplicationWindow::correlate()
     QStringList s = t->selectedColumns();
     if ((int)s.count() != 2) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Error"),
-                                 tr("Please select two columns for this operation!"));
+            SafeModal::warning(this, tr("Error"),
+                               tr("Please select two columns for this operation!"));
         }
         return;
     }
 
-    Correlation *cor = new Correlation(this, t, s[0], s[1]);
-    cor->run();
-    delete cor;
+    QPointer<ApplicationWindow> appGuard(this);
+    FilterPtrGuard<Correlation> cor{ QPointer<Correlation>(new Correlation(this, t, s[0], s[1])) };
+    if (!appGuard || !cor.ptr)
+        return;
+    cor.ptr->run();
 }
 
 void ApplicationWindow::autoCorrelate()
@@ -402,15 +412,17 @@ void ApplicationWindow::autoCorrelate()
     QStringList s = t->selectedColumns();
     if ((int)s.count() != 1) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Error"),
-                                 tr("Please select exactly one columns for this operation!"));
+            SafeModal::warning(this, tr("Error"),
+                               tr("Please select exactly one columns for this operation!"));
         }
         return;
     }
 
-    Correlation *cor = new Correlation(this, t, s[0], s[0]);
-    cor->run();
-    delete cor;
+    QPointer<ApplicationWindow> appGuard(this);
+    FilterPtrGuard<Correlation> cor{ QPointer<Correlation>(new Correlation(this, t, s[0], s[0])) };
+    if (!appGuard || !cor.ptr)
+        return;
+    cor.ptr->run();
 }
 
 void ApplicationWindow::convolute()
@@ -422,16 +434,18 @@ void ApplicationWindow::convolute()
     QStringList s = t->selectedColumns();
     if ((int)s.count() != 2) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Error"),
-                                 tr("Please select two columns for this operation:\n the first "
-                                    "represents the signal and the second the response function!"));
+            SafeModal::warning(this, tr("Error"),
+                               tr("Please select two columns for this operation:\n the first "
+                                  "represents the signal and the second the response function!"));
         }
         return;
     }
 
-    Convolution *cv = new Convolution(this, t, s[0], s[1]);
-    cv->run();
-    delete cv;
+    QPointer<ApplicationWindow> appGuard(this);
+    FilterPtrGuard<Convolution> cv{ QPointer<Convolution>(new Convolution(this, t, s[0], s[1])) };
+    if (!appGuard || !cv.ptr)
+        return;
+    cv.ptr->run();
 }
 
 void ApplicationWindow::deconvolute()
@@ -443,16 +457,19 @@ void ApplicationWindow::deconvolute()
     QStringList s = t->selectedColumns();
     if ((int)s.count() != 2) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Error"),
-                                 tr("Please select two columns for this operation:\n the first "
-                                    "represents the signal and the second the response function!"));
+            SafeModal::warning(this, tr("Error"),
+                               tr("Please select two columns for this operation:\n the first "
+                                  "represents the signal and the second the response function!"));
         }
         return;
     }
 
-    Deconvolution *dcv = new Deconvolution(this, t, s[0], s[1]);
-    dcv->run();
-    delete dcv;
+    QPointer<ApplicationWindow> appGuard(this);
+    FilterPtrGuard<Deconvolution> dcv{ QPointer<Deconvolution>(
+            new Deconvolution(this, t, s[0], s[1])) };
+    if (!appGuard || !dcv.ptr)
+        return;
+    dcv.ptr->run();
 }
 
 namespace {
@@ -518,8 +535,8 @@ void ApplicationWindow::showColStatistics()
         TableStatistics *ts = newTableStatistics(t, TableStatistics::StatColumn, targets);
         materializeStatsSheetInOriginMode(this, t, ts, QStringLiteral("ColStats"));
     } else if (!isNonInteractiveContext(this))
-        QMessageBox::warning(this, tr("Column selection error"),
-                             tr("Please select a column first!"));
+        SafeModal::warning(this, tr("Column selection error"),
+                           tr("Please select a column first!"));
 }
 
 void ApplicationWindow::showRowStatistics()
@@ -536,7 +553,7 @@ void ApplicationWindow::showRowStatistics()
         TableStatistics *ts = newTableStatistics(t, TableStatistics::StatRow, targets);
         materializeStatsSheetInOriginMode(this, t, ts, QStringLiteral("RowStats"));
     } else if (!isNonInteractiveContext(this))
-        QMessageBox::warning(this, tr("Row selection error"), tr("Please select a row first!"));
+        SafeModal::warning(this, tr("Row selection error"), tr("Please select a row first!"));
 }
 
 void ApplicationWindow::showExpGrowthDialog()
@@ -1116,41 +1133,53 @@ void ApplicationWindow::showDataSetDialog(const QString &whichFit)
 
 void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QString &curveTitle)
 {
+    QPointer<ApplicationWindow> self(this);
+    QPointer<Graph> safeG(g);
+    if (!self || !safeG)
+        return;
     if (whichFit == "fitLinear" || whichFit == "fitApparentLinear" || whichFit == "fitSigmoidal"
         || whichFit == "fitGauss" || whichFit == "fitLorentz") {
-        std::unique_ptr<Fit> fitter;
+        SafeWidgetGuard<Fit> fitter;
         if (whichFit == "fitLinear")
-            fitter.reset(new LinearFit(this, g));
+            fitter.ptr = new LinearFit(this, safeG.data());
         else if (whichFit == "fitApparentLinear") {
-            LinearFit *lf = new LinearFit(this, g);
+            LinearFit *lf = new LinearFit(this, safeG.data());
             lf->setApparentFit(true);
-            fitter.reset(lf);
+            fitter.ptr = lf;
         } else if (whichFit == "fitSigmoidal")
-            fitter.reset(new SigmoidalFit(this, g));
+            fitter.ptr = new SigmoidalFit(this, safeG.data());
         else if (whichFit == "fitGauss")
-            fitter.reset(new GaussFit(this, g));
+            fitter.ptr = new GaussFit(this, safeG.data());
         else if (whichFit == "fitLorentz")
-            fitter.reset(new LorentzFit(this, g));
+            fitter.ptr = new LorentzFit(this, safeG.data());
 
-        if (fitter && fitter->setDataFromCurve(curveTitle)) {
+        if (fitter.ptr && fitter.ptr->setDataFromCurve(curveTitle)) {
+            if (!self || !safeG || !fitter.ptr)
+                return;
             if (whichFit != "fitLinear" && whichFit != "fitApparentLinear")
-                fitter->guessInitialValues();
+                fitter.ptr->guessInitialValues();
+            if (!self || !safeG || !fitter.ptr)
+                return;
 
-            fitter->scaleErrors(fit_scale_errors);
-            fitter->setOutputPrecision(fit_output_precision);
+            fitter.ptr->scaleErrors(fit_scale_errors);
+            fitter.ptr->setOutputPrecision(fit_output_precision);
 
             if (whichFit == "fitLinear" && d_2_linear_fit_points)
-                fitter->generateFunction(generateUniformFitPoints, 2);
+                fitter.ptr->generateFunction(generateUniformFitPoints, 2);
             else
-                fitter->generateFunction(generateUniformFitPoints, fitPoints);
+                fitter.ptr->generateFunction(generateUniformFitPoints, fitPoints);
 
-            const QStringList curvesBefore = g->curvesList();
-            fitter->fit();
+            const QStringList curvesBefore = safeG->curvesList();
+            fitter.ptr->fit();
+            if (!self || !safeG || !fitter.ptr)
+                return;
             Legend *summaryMrk = nullptr;
             if (pasteFitResultsToPlot)
-                summaryMrk = fitter->insertFitSummaryBoxOnGraph();
+                summaryMrk = fitter.ptr->insertFitSummaryBoxOnGraph();
+            if (!self || !safeG || !fitter.ptr)
+                return;
 
-            const QStringList curvesAfter = g->curvesList();
+            const QStringList curvesAfter = safeG->curvesList();
             QString outCurveTitle;
             for (int i = curvesAfter.size() - 1; i >= 0; --i) {
                 if (!curvesBefore.contains(curvesAfter[i])) {
@@ -1158,17 +1187,20 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
                     break;
                 }
             }
-            Table *srcTbl = RecalcManager::sourceTableForCurve(g, curveTitle);
+            Table *srcTbl = RecalcManager::sourceTableForCurve(safeG.data(), curveTitle);
             Table *outSheet = nullptr;
-            if (isOriginProUiStyle() && srcTbl && !fitter->results().empty()) {
+            if (isOriginProUiStyle() && srcTbl && !fitter.ptr->results().empty()) {
                 const QString prefix = (whichFit == "fitLinear" || whichFit == "fitApparentLinear")
                         ? QStringLiteral("FitLinear")
                         : QStringLiteral("FitNL");
                 outSheet = RecalcManager::writeFitResultSheet(
-                        this, srcTbl, prefix, fitter->objectName(), fitter->parameterNames(),
-                        fitter->results(), fitter->errors(), fitter->rSquare(),
-                        fitter->reducedChiSquare(), fitter->degreesOfFreedom(), fitter->rss(), false);
+                        this, srcTbl, prefix, fitter.ptr->objectName(), fitter.ptr->parameterNames(),
+                        fitter.ptr->results(), fitter.ptr->errors(), fitter.ptr->rSquare(),
+                        fitter.ptr->reducedChiSquare(), fitter.ptr->degreesOfFreedom(),
+                        fitter.ptr->rss(), false);
             }
+            if (!self || !safeG || !fitter.ptr)
+                return;
             if (RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled && srcTbl
                 && !outCurveTitle.isEmpty()) {
                 RecalcManager::OpType op = RecalcManager::OpLinearFit;
@@ -1189,10 +1221,10 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
                     lp.insert(QStringLiteral("peaks"), 1);
                 }
                 const int linkId = RecalcManager::instance(this)->registerLink(
-                        this, g, srcTbl, curveTitle, outCurveTitle, op, lp, outSheet);
+                        this, safeG.data(), srcTbl, curveTitle, outCurveTitle, op, lp, outSheet);
                 if (linkId > 0 && summaryMrk) {
-                    for (int k : g->textMarkerKeys()) {
-                        if (g->textMarker(k) == summaryMrk) {
+                    for (int k : safeG->textMarkerKeys()) {
+                        if (safeG->textMarker(k) == summaryMrk) {
                             RecalcManager::instance(this)->setLinkSummaryMarkerId(linkId, k);
                             break;
                         }
@@ -1200,14 +1232,19 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
                 }
             } else if (srcTbl && outSheet) {
                 RecalcManager::instance(this)->markStaticResultTable(srcTbl, outSheet,
-                                                                    fitter->objectName());
+                                                                    fitter.ptr->objectName());
             }
         }
     } else if (whichFit == "differentiate") {
-        const QStringList curvesBefore = g->curvesList();
-        Differentiation *diff = new Differentiation(this, g, curveTitle);
-        if (diff->run()) {
-            const QStringList curvesAfter = g->curvesList();
+        const QStringList curvesBefore = safeG->curvesList();
+        SafeWidgetGuard<Differentiation> diff{ QPointer<Differentiation>(
+                new Differentiation(this, safeG.data(), curveTitle)) };
+        if (!diff.ptr)
+            return;
+        if (diff.ptr->run()) {
+            if (!self || !safeG || !diff.ptr)
+                return;
+            const QStringList curvesAfter = safeG->curvesList();
             QString outCurveTitle;
             for (int i = curvesAfter.size() - 1; i >= 0; --i) {
                 if (!curvesBefore.contains(curvesAfter[i])) {
@@ -1215,27 +1252,28 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
                     break;
                 }
             }
-            Table *srcTbl = RecalcManager::sourceTableForCurve(g, curveTitle);
+            Table *srcTbl = RecalcManager::sourceTableForCurve(safeG.data(), curveTitle);
             Table *outSheet = nullptr;
-            if (isOriginProUiStyle() && srcTbl && !diff->lastOutputX().empty()) {
+            if (isOriginProUiStyle() && srcTbl && !diff.ptr->lastOutputX().empty()) {
                 outSheet = RecalcManager::writeCurveResultSheet(
                         this, srcTbl, QStringLiteral("Differentiate"), tr("Derivative"), nullptr,
-                        tr("Derivative dY/dX"), QString(), diff->lastOutputX(),
-                        diff->lastOutputY(), false);
+                        tr("Derivative dY/dX"), QString(), diff.ptr->lastOutputX(),
+                        diff.ptr->lastOutputY(), false);
             }
+            if (!self || !safeG || !diff.ptr)
+                return;
             if (RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled && srcTbl) {
                 // The derivative is drawn on a graph of its own; the link keeps its hidden table
                 // up to date (N1-03).
                 RecalcManager::instance(this)->registerLink(
-                        this, g, srcTbl, curveTitle, outCurveTitle,
+                        this, safeG.data(), srcTbl, curveTitle, outCurveTitle,
                         RecalcManager::OpDifferentiate, QVariantMap(), outSheet,
-                        RecalcManager::Auto, diff->lastPlotTable());
+                        RecalcManager::Auto, diff.ptr->lastPlotTable());
             } else if (srcTbl && outSheet) {
                 RecalcManager::instance(this)->markStaticResultTable(srcTbl, outSheet,
                                                                     tr("Differentiate"));
             }
         }
-        delete diff;
     }
 }
 
@@ -1319,11 +1357,13 @@ void ApplicationWindow::translateCurveHor()
         return;
 
     MultiLayer *plot = (MultiLayer *)w;
+    QPointer<ApplicationWindow> self(this);
     if (plot->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("<h4>There are no plot layers available in this window.</h4>"
-                                "<p><h4>Please add a layer and try again!</h4>"));
-        btnPointer->setChecked(true);
+        SafeModal::warning(this, tr("Warning"),
+                           tr("<h4>There are no plot layers available in this window.</h4>"
+                              "<p><h4>Please add a layer and try again!</h4>"));
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
@@ -1332,10 +1372,10 @@ void ApplicationWindow::translateCurveHor()
         return;
 
     if (g->isPiePlot()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("This functionality is not available for pie plots!"));
-
-        btnPointer->setChecked(true);
+        SafeModal::warning(this, tr("Warning"),
+                           tr("This functionality is not available for pie plots!"));
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     } else if (g->validCurvesDataSize()) {
         btnPointer->setChecked(true);
@@ -1354,11 +1394,13 @@ void ApplicationWindow::translateCurveVert()
         return;
 
     MultiLayer *plot = (MultiLayer *)w;
+    QPointer<ApplicationWindow> self(this);
     if (plot->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("<h4>There are no plot layers available in this window.</h4>"
-                                "<p><h4>Please add a layer and try again!</h4>"));
-        btnPointer->setChecked(true);
+        SafeModal::warning(this, tr("Warning"),
+                           tr("<h4>There are no plot layers available in this window.</h4>"
+                              "<p><h4>Please add a layer and try again!</h4>"));
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
@@ -1367,10 +1409,10 @@ void ApplicationWindow::translateCurveVert()
         return;
 
     if (g->isPiePlot()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("This functionality is not available for pie plots!"));
-
-        btnPointer->setChecked(true);
+        SafeModal::warning(this, tr("Warning"),
+                           tr("This functionality is not available for pie plots!"));
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     } else if (g->validCurvesDataSize()) {
         btnPointer->setChecked(true);
@@ -1456,43 +1498,53 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
     if (targetCurve.isEmpty())
         return;
 
+    QPointer<ApplicationWindow> self(this);
+    QPointer<Graph> safeG(g);
     int initialPeaks = (numPeaks > 0) ? numPeaks : 1;
-    MultiPeakFit *fitter = new MultiPeakFit(
-            this, g, static_cast<MultiPeakFit::PeakProfile>(profile), initialPeaks);
-    fitter->setLorentzFraction(voigtMu);
-    fitter->setPearsonShape(pearsonM);
-    fitter->setAsymmetryFactor(asymAlpha);
-    fitter->setTailFactor(tailTau);
-    fitter->setBaselineMode(static_cast<MultiPeakFit::BaselineMode>(baselineMode));
-    fitter->enablePeakCurves(plotPeakCurves);
-    fitter->setPeakCurvesColor(peakCurvesColor);
-    fitter->scaleErrors(fit_scale_errors);
-    fitter->setOutputPrecision(fit_output_precision);
-    fitter->generateFunction(generateUniformFitPoints, fitPoints);
+    SafeWidgetGuard<MultiPeakFit> fitter{ QPointer<MultiPeakFit>(new MultiPeakFit(
+            this, safeG.data(), static_cast<MultiPeakFit::PeakProfile>(profile), initialPeaks)) };
+    if (!fitter.ptr)
+        return;
+    fitter.ptr->setLorentzFraction(voigtMu);
+    fitter.ptr->setPearsonShape(pearsonM);
+    fitter.ptr->setAsymmetryFactor(asymAlpha);
+    fitter.ptr->setTailFactor(tailTau);
+    fitter.ptr->setBaselineMode(static_cast<MultiPeakFit::BaselineMode>(baselineMode));
+    fitter.ptr->enablePeakCurves(plotPeakCurves);
+    fitter.ptr->setPeakCurvesColor(peakCurvesColor);
+    fitter.ptr->scaleErrors(fit_scale_errors);
+    fitter.ptr->setOutputPrecision(fit_output_precision);
+    fitter.ptr->generateFunction(generateUniformFitPoints, fitPoints);
 
-    if (fitter->setDataFromCurve(targetCurve)) {
-        const QStringList curvesBefore = g->curvesList();
+    if (fitter.ptr->setDataFromCurve(targetCurve)) {
+        if (!self || !safeG || !fitter.ptr)
+            return;
+        const QStringList curvesBefore = safeG->curvesList();
         if (autoCount || numPeaks <= 0) {
             int maxP = (numPeaks > 0) ? numPeaks : 10;
-            fitter->autoDetectAndUpdateNumPeaks(maxP, prominence);
+            fitter.ptr->autoDetectAndUpdateNumPeaks(maxP, prominence);
         } else {
-            fitter->setNumPeaks(numPeaks);
-            fitter->autoDetectPeaks(numPeaks, prominence);
+            fitter.ptr->setNumPeaks(numPeaks);
+            fitter.ptr->autoDetectPeaks(numPeaks, prominence);
         }
-        fitter->fit();
+        fitter.ptr->fit();
+        if (!self || !safeG || !fitter.ptr)
+            return;
         if (plotBaseline)
-            fitter->insertBaselineCurve();
-        if (pasteFitResultsToPlot)
-            fitter->showLegend();
-        if (createSummary)
-            fitter->createPeakSummaryTable();
-        if (integratePeaks)
-            fitter->integratePeaksToTable();
-        if (createResiduals)
-            fitter->createResidualsTable();
-        g->replot();
+            fitter.ptr->insertBaselineCurve();
+        if (pasteFitResultsToPlot && fitter.ptr)
+            fitter.ptr->showLegend();
+        if (createSummary && fitter.ptr)
+            fitter.ptr->createPeakSummaryTable();
+        if (integratePeaks && fitter.ptr)
+            fitter.ptr->integratePeaksToTable();
+        if (createResiduals && fitter.ptr)
+            fitter.ptr->createResidualsTable();
+        if (!self || !safeG || !fitter.ptr)
+            return;
+        safeG->replot();
         if (RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled) {
-            const QStringList curvesAfter = g->curvesList();
+            const QStringList curvesAfter = safeG->curvesList();
             QString outCurveTitle;
             for (int i = curvesAfter.size() - 1; i >= 0; --i) {
                 if (!curvesBefore.contains(curvesAfter[i])) {
@@ -1500,19 +1552,18 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
                     break;
                 }
             }
-            if (Table *srcTbl = RecalcManager::sourceTableForCurve(g, targetCurve)) {
+            if (Table *srcTbl = RecalcManager::sourceTableForCurve(safeG.data(), targetCurve)) {
                 if (!outCurveTitle.isEmpty()) {
                     QVariantMap lp;
                     lp.insert(QStringLiteral("profile"), profile);
-                    lp.insert(QStringLiteral("peaks"), fitter->peaks());
+                    lp.insert(QStringLiteral("peaks"), fitter.ptr->peaks());
                     RecalcManager::instance(this)->registerLink(
-                            this, g, srcTbl, targetCurve, outCurveTitle,
+                            this, safeG.data(), srcTbl, targetCurve, outCurveTitle,
                             RecalcManager::OpMultiPeakFit, lp);
                 }
             }
         }
     }
-    delete fitter;
 }
 
 void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
@@ -1570,10 +1621,12 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
         return;
 
     if (plot->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("<h4>There are no plot layers available in this window.</h4>"
-                                "<p><h4>Please add a layer and try again!</h4>"));
-        btnPointer->setChecked(true);
+        QPointer<ApplicationWindow> self(this);
+        SafeModal::warning(this, tr("Warning"),
+                           tr("<h4>There are no plot layers available in this window.</h4>"
+                              "<p><h4>Please add a layer and try again!</h4>"));
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
@@ -1582,8 +1635,8 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
         return;
 
     if (g->isPiePlot()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("This functionality is not available for pie plots!"));
+        SafeModal::warning(this, tr("Warning"),
+                           tr("This functionality is not available for pie plots!"));
         return;
     }
 
@@ -3067,29 +3120,43 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
         }
 
         if (overwriteSource) {
+            const QString yColName = srcYCol->name();
+            QPointer<Table> safeT(t);
             if (!ApplicationWindow::isNonInteractiveContext(st->app.data())) {
-                if (QMessageBox::question(
+                if (SafeModal::question(
                             st->dlg ? static_cast<QWidget *>(st->dlg.data())
                                     : static_cast<QWidget *>(st->app.data()),
                             ApplicationWindow::tr("Overwrite Original Column?"),
                             ApplicationWindow::tr("Overwrite worksheet column \"%1\" in-place with "
                                                   "baseline-subtracted values? (This can be undone "
                                                   "with Ctrl+Z.)")
-                                    .arg(srcYCol->name()),
+                                    .arg(yColName),
                             QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
                     != QMessageBox::Yes) {
                     return false;
                 }
             }
-            t->d_future_table->beginMacro(ApplicationWindow::tr("Subtract Baseline"));
-            for (const QPair<int, double> &w : writes)
-                srcYCol->setValueAt(w.first, w.second);
-            t->d_future_table->endMacro();
-            st->g->replot();
+            if (!st->app || !st->g || !safeT || !safeT->d_future_table)
+                return false;
+            int resolvedYIdx = safeT->colIndex(yColName);
+            if (resolvedYIdx < 0)
+                resolvedYIdx = safeT->colIndex(safeT->name() + QLatin1Char('_') + yColName);
+            Column *resolvedYCol =
+                    (resolvedYIdx >= 0) ? safeT->column(resolvedYIdx) : safeT->column(yColName);
+            if (!resolvedYCol)
+                return false;
+            safeT->d_future_table->beginMacro(ApplicationWindow::tr("Subtract Baseline"));
+            for (const QPair<int, double> &w : writes) {
+                if (w.first >= 0 && w.first < resolvedYCol->rowCount())
+                    resolvedYCol->setValueAt(w.first, w.second);
+            }
+            safeT->d_future_table->endMacro();
+            if (st->g)
+                st->g->replot();
             if (st->app && st->app->statusBar()) {
                 st->app->statusBar()->showMessage(
                         ApplicationWindow::tr("Baseline subtracted from \"%1\".")
-                                .arg(srcYCol->name()),
+                                .arg(yColName),
                         8000);
             }
             return true;
@@ -3497,19 +3564,23 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                      });
     updateGoalTabsUi(goalCombo->currentData().toInt());
 
-    QObject::connect(buttonBox, &QDialogButtonBox::accepted, dlg, [dlg, st]() {
+    QPointer<QDialog> dlgPtr(dlg);
+    QObject::connect(buttonBox, &QDialogButtonBox::accepted, dlg, [dlgPtr, st]() {
+        if (!dlgPtr)
+            return;
         const int goal = st->goalCombo ? st->goalCombo->currentData().toInt() : 0;
         if (goal == 0 && st->manualModeRadio && st->manualModeRadio->isChecked() && st->peakTable
             && st->peakTable->rowCount() == 0) {
             if (st->tabs)
                 st->tabs->setCurrentIndex(1);
-            QMessageBox::information(
-                    dlg, tr("Peak Analyzer"),
+            SafeModal::information(
+                    dlgPtr.data(), tr("Peak Analyzer"),
                     tr("Click at least one peak center on the graph (or switch to Auto peak "
                        "detection) before running the fit."));
             return;
         }
-        dlg->accept();
+        if (dlgPtr)
+            dlgPtr->accept();
     });
     QObject::connect(buttonBox, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     mainLayout->addWidget(buttonBox);
@@ -3682,52 +3753,64 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             }
         }
 
-        MultiPeakFit *fitter = new MultiPeakFit(
-                mw, gr, static_cast<MultiPeakFit::PeakProfile>(chosenProfile), qMax(1, nPeaks));
-        fitter->enablePeakCurves(plotPeaks);
-        fitter->setPeakCurvesColor(mw->peakCurvesColor);
-        fitter->scaleErrors(mw->fit_scale_errors);
-        fitter->setOutputPrecision(mw->fit_output_precision);
-        fitter->generateFunction(mw->generateUniformFitPoints, mw->fitPoints);
+        if (!st->app || !st->g)
+            return;
+        SafeWidgetGuard<MultiPeakFit> fitter{ QPointer<MultiPeakFit>(new MultiPeakFit(
+                st->app.data(), st->g.data(), static_cast<MultiPeakFit::PeakProfile>(chosenProfile),
+                qMax(1, nPeaks))) };
+        if (!fitter.ptr)
+            return;
+        fitter.ptr->enablePeakCurves(plotPeaks);
+        fitter.ptr->setPeakCurvesColor(st->app->peakCurvesColor);
+        fitter.ptr->scaleErrors(st->app->fit_scale_errors);
+        fitter.ptr->setOutputPrecision(st->app->fit_output_precision);
+        fitter.ptr->generateFunction(st->app->generateUniformFitPoints, st->app->fitPoints);
 
-        if (fitter->setDataFromCurve(targetCurve)) {
-            configureFitterAll(*fitter, voigtMu);
+        if (fitter.ptr->setDataFromCurve(targetCurve)) {
+            if (!st->app || !st->g || !fitter.ptr)
+                return;
+            configureFitterAll(*fitter.ptr, voigtMu);
 
             if (goal == 4) {
-                fitter->insertBaselineCurve();
+                fitter.ptr->insertBaselineCurve();
             } else if (goal == 3) {
-                applyBaselineSubtractionSafe(*fitter, targetCurve, overwriteBaseline);
+                applyBaselineSubtractionSafe(*fitter.ptr, targetCurve, overwriteBaseline);
             } else if (goal == 2) {
                 if (plotBaseline)
-                    fitter->insertBaselineCurve();
-                fitter->createPeakSummaryTable();
+                    fitter.ptr->insertBaselineCurve();
+                if (fitter.ptr)
+                    fitter.ptr->createPeakSummaryTable();
             } else if (goal == 1) {
                 if (plotBaseline)
-                    fitter->insertBaselineCurve();
-                fitter->integratePeaksToTable();
-                if (summaryTbl)
-                    fitter->createPeakSummaryTable();
+                    fitter.ptr->insertBaselineCurve();
+                if (fitter.ptr)
+                    fitter.ptr->integratePeaksToTable();
+                if (summaryTbl && fitter.ptr)
+                    fitter.ptr->createPeakSummaryTable();
             } else {
-                fitter->fit();
-                if (optimizeFreeMu && mw->writeFitResultsToLog) {
-                    mw->updateLog(tr("Optimized Lorentz fraction (\xCE\xBC) = %1\n")
-                                          .arg(voigtMu, 0, 'g', 6));
+                fitter.ptr->fit();
+                if (!st->app || !st->g || !fitter.ptr)
+                    return;
+                if (optimizeFreeMu && st->app->writeFitResultsToLog) {
+                    st->app->updateLog(tr("Optimized Lorentz fraction (\xCE\xBC) = %1\n")
+                                               .arg(voigtMu, 0, 'g', 6));
                 }
-                if (plotBaseline)
-                    fitter->insertBaselineCurve();
-                if (mw->pasteFitResultsToPlot)
-                    fitter->showLegend();
-                if (summaryTbl)
-                    fitter->createPeakSummaryTable();
-                if (integrateTbl)
-                    fitter->integratePeaksToTable();
-                if (residualsTbl)
-                    fitter->createResidualsTable();
+                if (plotBaseline && fitter.ptr)
+                    fitter.ptr->insertBaselineCurve();
+                if (st->app && st->app->pasteFitResultsToPlot && fitter.ptr)
+                    fitter.ptr->showLegend();
+                if (summaryTbl && fitter.ptr)
+                    fitter.ptr->createPeakSummaryTable();
+                if (integrateTbl && fitter.ptr)
+                    fitter.ptr->integratePeaksToTable();
+                if (residualsTbl && fitter.ptr)
+                    fitter.ptr->createResidualsTable();
             }
-            gr->replot();
-            emit mw->modified();
+            if (!st->app || !st->g)
+                return;
+            st->g->replot();
+            emit st->app->modified();
         }
-        delete fitter;
     });
 
     QObject::connect(dlg, &QDialog::rejected, this, [st]() {
@@ -3774,33 +3857,37 @@ Matrix *activeOrChosenMatrix(ApplicationWindow *app, QMdiArea &workspace)
     if (w && w->inherits("Matrix"))
         return static_cast<Matrix *>(w);
 
-    QList<Matrix *> matrices;
+    QPointer<ApplicationWindow> safeApp(app);
+    if (!safeApp)
+        return nullptr;
+    QVector<QPointer<Matrix>> matrices;
     QStringList names;
-    for (MyWidget *mw : app->windowsList()) {
+    for (MyWidget *mw : safeApp->windowsList()) {
         if (mw && mw->inherits("Matrix")) {
-            matrices.append(static_cast<Matrix *>(mw));
+            matrices.append(QPointer<Matrix>(static_cast<Matrix *>(mw)));
             names.append(mw->name());
         }
     }
     if (matrices.isEmpty()) {
-        if (!ApplicationWindow::isNonInteractiveContext(app)) {
-            QMessageBox::information(
-                    app, ApplicationWindow::tr("2D FFT / IFFT (Matrix)"),
+        if (!ApplicationWindow::isNonInteractiveContext(safeApp.data())) {
+            SafeModal::information(
+                    safeApp.data(), ApplicationWindow::tr("2D FFT / IFFT (Matrix)"),
                     ApplicationWindow::tr("Please create or activate a Matrix window first."));
         }
         return nullptr;
     }
-    if (matrices.size() == 1 || ApplicationWindow::isNonInteractiveContext(app))
-        return matrices.first();
+    if (matrices.size() == 1 || ApplicationWindow::isNonInteractiveContext(safeApp.data()))
+        return matrices.first().data();
 
     bool ok = false;
-    QString chosen = QInputDialog::getItem(app, ApplicationWindow::tr("2D FFT / IFFT (Matrix)"),
-                                           ApplicationWindow::tr("Select Matrix:"), names, 0,
-                                           false, &ok);
-    if (!ok || chosen.isEmpty())
+    QString chosen = SafeModal::getItem(safeApp.data(),
+                                        ApplicationWindow::tr("2D FFT / IFFT (Matrix)"),
+                                        ApplicationWindow::tr("Select Matrix:"), names, 0,
+                                        false, &ok);
+    if (!ok || chosen.isEmpty() || !safeApp)
         return nullptr;
     int idx = names.indexOf(chosen);
-    return (idx >= 0 && idx < matrices.size()) ? matrices[idx] : nullptr;
+    return (idx >= 0 && idx < matrices.size()) ? matrices[idx].data() : nullptr;
 }
 
 } // anonymous namespace
@@ -4038,27 +4125,29 @@ void ApplicationWindow::calculatePolygonLoopArea()
     if (!g)
         return;
 
+    QPointer<ApplicationWindow> self(this);
+    QPointer<Graph> safeG(g);
     const bool nonInteractive = isNonInteractiveContext(this);
-    QString targetCurve = g->selectedCurveTitle();
+    QString targetCurve = safeG->selectedCurveTitle();
     if (targetCurve.isEmpty()) {
-        const QStringList curves = g->analysableCurvesList();
+        const QStringList curves = safeG->analysableCurvesList();
         if (curves.isEmpty())
             return;
         if (curves.size() == 1 || nonInteractive) {
             targetCurve = curves.first();
         } else {
             bool ok = false;
-            targetCurve = QInputDialog::getItem(
+            targetCurve = SafeModal::getItem(
                     this, tr("Polygon / Hysteresis Loop Area & Arc Length"), tr("Target Curve:"),
                     curves, 0, false, &ok);
-            if (!ok || targetCurve.isEmpty())
+            if (!ok || targetCurve.isEmpty() || !self || !safeG)
                 return;
         }
     }
 
-    const double areaAbs = CurveMathTools::polygonArea(g, targetCurve, false);
-    const double areaSigned = CurveMathTools::polygonArea(g, targetCurve, true);
-    const double arcLen = CurveMathTools::curveArcLength(g, targetCurve);
+    const double areaAbs = CurveMathTools::polygonArea(safeG.data(), targetCurve, false);
+    const double areaSigned = CurveMathTools::polygonArea(safeG.data(), targetCurve, true);
+    const double arcLen = CurveMathTools::curveArcLength(safeG.data(), targetCurve);
 
     const QString report =
             QString("[%1 - %2]\n"
@@ -4078,7 +4167,7 @@ void ApplicationWindow::calculatePolygonLoopArea()
                     .arg(targetCurve, QString::number(areaAbs, 'g', 6),
                          QString::number(arcLen, 'g', 6)));
     if (!nonInteractive) {
-        QMessageBox::information(
+        SafeModal::information(
                 this, tr("Polygon / Hysteresis Loop Area & Arc Length"),
                 tr("Target Curve: %1\n\n|Area| = %2\nSigned Area = %3\nArc Length = %4")
                         .arg(targetCurve, QString::number(areaAbs, 'g', fit_output_precision),
@@ -4104,15 +4193,19 @@ void ApplicationWindow::showYorkLinearFitDialog()
     if (curves.isEmpty())
         return;
 
+    QPointer<ApplicationWindow> safeSelf(this);
     QPointer<Graph> safeG(g);
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Linear Fit with X & Y Errors (York)..."));
-    dlg.setMinimumWidth(440);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(this)) };
+    if (!dlgGuard.ptr)
+        return;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Linear Fit with X & Y Errors (York)..."));
+    dlg->setMinimumWidth(440);
 
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QVBoxLayout *vbox = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *curveCombo = new QComboBox(&dlg);
+    QComboBox *curveCombo = new QComboBox(dlg);
     curveCombo->addItems(curves);
     const QString selCurve = g->selectedCurveTitle();
     if (!selCurve.isEmpty()) {
@@ -4122,14 +4215,14 @@ void ApplicationWindow::showYorkLinearFitDialog()
     }
     form->addRow(tr("Target Curve:"), curveCombo);
 
-    QComboBox *xErrCombo = new QComboBox(&dlg);
-    QComboBox *yErrCombo = new QComboBox(&dlg);
+    QComboBox *xErrCombo = new QComboBox(dlg);
+    QComboBox *yErrCombo = new QComboBox(dlg);
     form->addRow(tr("X Error Column (\xCF\x83x):"), xErrCombo);
     form->addRow(tr("Y Error Column (\xCF\x83y):"), yErrCombo);
 
-    QCheckBox *confBandCheck = new QCheckBox(tr("Plot 95% Confidence Band"), &dlg);
-    QCheckBox *predBandCheck = new QCheckBox(tr("Plot 95% Prediction Band"), &dlg);
-    QCheckBox *summaryBoxCheck = new QCheckBox(tr("Insert Fit Summary Box on Graph"), &dlg);
+    QCheckBox *confBandCheck = new QCheckBox(tr("Plot 95% Confidence Band"), dlg);
+    QCheckBox *predBandCheck = new QCheckBox(tr("Plot 95% Prediction Band"), dlg);
+    QCheckBox *summaryBoxCheck = new QCheckBox(tr("Insert Fit Summary Box on Graph"), dlg);
     summaryBoxCheck->setChecked(true);
     form->addRow(QString(), confBandCheck);
     form->addRow(QString(), predBandCheck);
@@ -4159,39 +4252,52 @@ void ApplicationWindow::showYorkLinearFitDialog()
             }
         }
     };
-    QObject::connect(curveCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(curveCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [=](int) { populateErrorCombos(); });
     populateErrorCombos();
 
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     vbox->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted || !safeG)
+    if (dlgGuard.ptr->exec() != QDialog::Accepted || !safeSelf || !safeG || !dlgGuard.ptr)
         return;
 
-    LinearFit *lf = new LinearFit(this, safeG.data());
-    lf->scaleErrors(fit_scale_errors);
-    lf->setOutputPrecision(fit_output_precision);
-    lf->generateFunction(generateUniformFitPoints, d_2_linear_fit_points ? 2 : fitPoints);
-    lf->enableConfidenceBand(confBandCheck->isChecked(), 0.95);
-    lf->enablePredictionBand(predBandCheck->isChecked(), 0.95);
+    const bool wantConfBand = confBandCheck->isChecked();
+    const bool wantPredBand = predBandCheck->isChecked();
+    const bool wantSummaryBox = summaryBoxCheck->isChecked();
+    const QString targetCurve = curveCombo->currentText();
+    const QString xErrCol = xErrCombo->currentData().toString();
+    const QString yErrCol = yErrCombo->currentData().toString();
 
-    if (lf->setDataFromCurve(curveCombo->currentText())) {
-        if (lf->fitWithXYErrors(xErrCombo->currentData().toString(),
-                                yErrCombo->currentData().toString())) {
+    SafeWidgetGuard<LinearFit> lf{ QPointer<LinearFit>(
+            new LinearFit(safeSelf.data(), safeG.data())) };
+    if (!lf.ptr)
+        return;
+    lf.ptr->scaleErrors(fit_scale_errors);
+    lf.ptr->setOutputPrecision(fit_output_precision);
+    lf.ptr->generateFunction(generateUniformFitPoints, d_2_linear_fit_points ? 2 : fitPoints);
+    lf.ptr->enableConfidenceBand(wantConfBand, 0.95);
+    lf.ptr->enablePredictionBand(wantPredBand, 0.95);
+
+    if (lf.ptr->setDataFromCurve(targetCurve)) {
+        if (!safeSelf || !safeG || !lf.ptr)
+            return;
+        if (lf.ptr->fitWithXYErrors(xErrCol, yErrCol)) {
+            if (!safeSelf || !safeG || !lf.ptr)
+                return;
             if (pasteFitResultsToPlot)
-                lf->showLegend();
-            if (summaryBoxCheck->isChecked())
-                lf->insertFitSummaryBoxOnGraph();
+                lf.ptr->showLegend();
+            if (wantSummaryBox && lf.ptr)
+                lf.ptr->insertFitSummaryBoxOnGraph();
             if (safeG)
                 safeG->replot();
-            emit modified();
+            if (safeSelf)
+                emit safeSelf->modified();
         }
     }
-    delete lf;
 }
 
 void ApplicationWindow::showGlobalCurveFitDialog()

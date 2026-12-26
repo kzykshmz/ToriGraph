@@ -59,6 +59,7 @@
 #include "QwtHistogram.h"
 #include "QwtPieCurve.h"
 #include "RecalcEngine.h"
+#include "SafeModalDialog.h"
 #include "ScaleDraw.h"
 #include "SmoothFilter.h"
 #include "Spectrogram.h"
@@ -153,6 +154,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
@@ -2602,6 +2604,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
     };
 
     QHash<Table *, QString> tblVarMap;
+    QSet<QString> usedCsvNames;
     for (int ti = 0; ti < refTables.size(); ++ti) {
         Table *t = refTables[ti];
         const QString varName =
@@ -2614,10 +2617,77 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             continue;
         }
         if (embedMode == QStringLiteral("csv")) {
-            const QString csvName = QStringLiteral("%1.csv").arg(t->name());
+            QString safeStem = t->name();
+            safeStem.remove(QLatin1Char('/'));
+            safeStem.remove(QLatin1Char('\\'));
+            safeStem.remove(QLatin1Char(':'));
+            while (safeStem.contains(QStringLiteral("..")))
+                safeStem.remove(QStringLiteral(".."));
+            safeStem = QFileInfo(safeStem).fileName().trimmed();
+            if (safeStem.isEmpty() || safeStem == QStringLiteral(".")
+                || safeStem == QStringLiteral("..")) {
+                safeStem = QStringLiteral("table_%1").arg(ti + 1);
+            }
+            const int dotIdx = safeStem.indexOf(QLatin1Char('.'));
+            QString devStem = (dotIdx >= 0) ? safeStem.left(dotIdx) : safeStem;
+            while (devStem.endsWith(QLatin1Char(' ')))
+                devStem.chop(1);
+            const QString devUpper = devStem.toUpper();
+            bool isWinReserved = (devUpper == QLatin1String("CON")
+                                  || devUpper == QLatin1String("PRN")
+                                  || devUpper == QLatin1String("AUX")
+                                  || devUpper == QLatin1String("NUL"));
+            if (!isWinReserved && devUpper.size() == 4
+                && (devUpper.startsWith(QLatin1String("COM"))
+                    || devUpper.startsWith(QLatin1String("LPT")))) {
+                const QChar d = devUpper.at(3);
+                if (d >= QLatin1Char('1') && d <= QLatin1Char('9'))
+                    isWinReserved = true;
+            }
+            if (isWinReserved)
+                safeStem.prepend(QLatin1Char('_'));
+            QString csvName = QStringLiteral("%1.csv").arg(safeStem);
+            if (usedCsvNames.contains(csvName.toLower())) {
+                int suffix = 2;
+                do {
+                    csvName = QStringLiteral("%1_%2.csv").arg(safeStem).arg(suffix);
+                    ++suffix;
+                } while (usedCsvNames.contains(csvName.toLower()));
+            }
+            usedCsvNames.insert(csvName.toLower());
             if (!csvSidecarDir.isEmpty()) {
-                const QString fullCsv = QDir(csvSidecarDir).filePath(csvName);
-                t->exportASCII(fullCsv, QStringLiteral(","), true, false);
+                const QDir baseDir(QFileInfo(csvSidecarDir).absoluteFilePath());
+                const QString fullCsv = QDir::cleanPath(baseDir.filePath(csvName));
+                const QString relCheck = baseDir.relativeFilePath(fullCsv);
+                const QString baseCanon = QFileInfo(baseDir.absolutePath()).canonicalFilePath();
+                const QString parentCanon =
+                        QFileInfo(QFileInfo(fullCsv).absolutePath()).canonicalFilePath();
+                const bool canonMatch = baseCanon.isEmpty() || parentCanon.isEmpty()
+                        || (QString::compare(baseCanon, parentCanon,
+#ifdef Q_OS_WIN
+                                             Qt::CaseInsensitive
+#else
+                                             Qt::CaseSensitive
+#endif
+                                             )
+                            == 0);
+                const bool insideDir = !relCheck.isEmpty() && !QDir::isAbsolutePath(relCheck)
+                        && relCheck != QStringLiteral("..")
+                        && !relCheck.startsWith(QStringLiteral("../"))
+                        && !relCheck.startsWith(QStringLiteral("..\\"))
+                        && !relCheck.contains(QLatin1Char('/'))
+                        && !relCheck.contains(QLatin1Char('\\')) && canonMatch;
+                if (!insideDir) {
+                    noteUnreproduced(pyTr(
+                            "CSV file (%1) resolved outside output directory and was not written")
+                                             .arg(csvName));
+                } else if (!t->exportASCII(fullCsv, QStringLiteral(","), true, false)) {
+                    const QString expErr = t->lastExportError().trimmed();
+                    noteUnreproduced(expErr.isEmpty()
+                                             ? pyTr("Failed to write CSV file (%1)").arg(csvName)
+                                             : pyTr("Failed to write CSV file (%1): %2")
+                                                       .arg(csvName, expErr));
+                }
             } else {
                 noteUnreproduced(pyTr(
                         "embed_data='csv' requires an output directory; CSV file (%1) was not written")
@@ -4448,10 +4518,10 @@ bool ensurePrivateRpcTokenDirectory(const QString &rpcDir)
 }
 #endif
 
-void lockDownWindowsOwnerOnlyAcl(const QString &targetPath)
-{
-    QFile::setPermissions(targetPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 #ifdef Q_OS_WIN
+bool lockDownWindowsOwnerOnlyAcl(const QString &targetPath)
+{
+    (void)QFile::setPermissions(targetPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     QString userSidClause;
     HANDLE hTok = nullptr;
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hTok) && hTok) {
@@ -4480,21 +4550,26 @@ void lockDownWindowsOwnerOnlyAcl(const QString &targetPath)
         // Fallback to strict D:P(A;;FA;;;SY)(A;;FA;;;OW)
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
                     L"D:P(A;;FA;;;SY)(A;;FA;;;OW)", SDDL_REVISION_1, &pSD, nullptr)) {
-            return;
+            return false;
         }
     }
+    bool ok = false;
     PACL pDacl = nullptr;
     BOOL daclPresent = FALSE;
     BOOL daclDefaulted = FALSE;
-    if (GetSecurityDescriptorDacl(pSD, &daclPresent, &pDacl, &daclDefaulted) && daclPresent) {
+    if (GetSecurityDescriptorDacl(pSD, &daclPresent, &pDacl, &daclDefaulted) && daclPresent
+        && pDacl) {
         std::wstring wPath = QDir::toNativeSeparators(targetPath).toStdWString();
-        SetNamedSecurityInfoW(wPath.data(), SE_FILE_OBJECT,
-                              DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                              nullptr, nullptr, pDacl, nullptr);
+        const DWORD rc = SetNamedSecurityInfoW(
+                wPath.data(), SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                pDacl, nullptr);
+        ok = (rc == ERROR_SUCCESS);
     }
     LocalFree(pSD);
-#endif
+    return ok;
 }
+#endif
 
 } // namespace
 
@@ -4543,13 +4618,29 @@ void PythonAutomationServer::writeTcpTokenFile(quint16 port)
 
 #ifdef Q_OS_WIN
     QFile tf(filePath);
-    if (tf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        tf.write(d_tcp_auth_token.toUtf8());
-        tf.flush();
-        tf.close();
-        lockDownWindowsOwnerOnlyAcl(filePath);
-        d_tcp_token_file_path = filePath;
+    if (!tf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        qWarning("ToriGraph RPC: failed to open TCP token file '%s' for writing: %s",
+                 qPrintable(QDir::toNativeSeparators(filePath)), qPrintable(tf.errorString()));
+        return;
     }
+    if (!lockDownWindowsOwnerOnlyAcl(filePath)) {
+        tf.close();
+        QFile::remove(filePath);
+        qWarning("ToriGraph RPC: failed to lock down ACL on TCP token file '%s'.",
+                 qPrintable(QDir::toNativeSeparators(filePath)));
+        return;
+    }
+    const QByteArray tok = d_tcp_auth_token.toUtf8();
+    if (tf.write(tok) != tok.size() || !tf.flush()) {
+        const QString err = tf.errorString();
+        tf.close();
+        QFile::remove(filePath);
+        qWarning("ToriGraph RPC: failed to write TCP token file '%s': %s",
+                 qPrintable(QDir::toNativeSeparators(filePath)), qPrintable(err));
+        return;
+    }
+    tf.close();
+    d_tcp_token_file_path = filePath;
 #else
     // The file is written to a temporary in the 0700 directory that is made owner-only *before*
     // the token is written, then renamed over the old file (which also replaces, rather than
@@ -5076,15 +5167,11 @@ void PythonAutomationServer::onTcpReadyRead()
         if (it == d_tcp_buffers.end())
             return;
         if (!d_authed_tcp_sockets.contains(sockGuard.data())) {
-            // Before rpc.auth only one short line (the rpc.auth request) is accepted: its
-            // length is checked here, before the data is kept, instead of the 64 MiB frame limit.
+            // Before rpc.auth, total buffered bytes on an unauthenticated socket must never exceed
+            // 8 KiB (even across pipelined data after a newline).
             const QByteArray &buf = it.value();
-            qint64 lineLen = buf.indexOf('\n');
-            if (lineLen < 0) {
-                const int nlIn = incoming.indexOf('\n');
-                lineLen = qint64(buf.size()) + (nlIn < 0 ? qint64(incoming.size()) : qint64(nlIn));
-            }
-            if (lineLen > kMaxTcpPreAuthLineBytes) {
+            const qint64 maxPreAuthBytes = std::min<qint64>(kMaxTcpPreAuthLineBytes, 8192);
+            if (qint64(buf.size()) + qint64(incoming.size()) > maxPreAuthBytes) {
                 rejectUnauthenticatedTcpLine(sockGuard.data());
                 return;
             }
@@ -5295,32 +5382,90 @@ QByteArray PythonAutomationServer::handleRpcLine(const QByteArray &line)
     }
 
     if (doc.isArray()) {
-        const QJsonArray reqArr = doc.array();
-        if (reqArr.isEmpty()) {
+        auto makeBatchError = [](const QString &message) -> QByteArray {
             QJsonObject errObj;
             errObj[QStringLiteral("code")] = -32600;
-            errObj[QStringLiteral("message")] = QStringLiteral("Invalid Request: empty batch.");
+            errObj[QStringLiteral("message")] = message;
             QJsonObject resp;
             resp[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
             resp[QStringLiteral("id")] = QJsonValue::Null;
             resp[QStringLiteral("error")] = errObj;
             return QJsonDocument(resp).toJson(QJsonDocument::Compact) + "\n";
+        };
+        const QJsonArray reqArr = doc.array();
+        if (reqArr.isEmpty()) {
+            return makeBatchError(QStringLiteral("Invalid Request: empty batch."));
         }
+        static constexpr int kMaxJsonRpcBatchItems = 1000;
+        if (reqArr.size() > kMaxJsonRpcBatchItems) {
+            return makeBatchError(
+                    QStringLiteral("Invalid Request: batch exceeds maximum item count."));
+        }
+        static constexpr qint64 kMaxBatchResponseBytes = 60LL * 1024 * 1024;
+        QPointer<PythonAutomationServer> selfGuard(this);
         QJsonArray respArr;
+        qint64 respBytes = 3; // '[', ']', '\n'
+        auto makeBatchLimitError = [](const QJsonValue &reqItem,
+                                      const QString &message) -> QJsonObject {
+            QJsonValue errId = QJsonValue::Null;
+            if (reqItem.isObject()) {
+                const QJsonObject reqObj = reqItem.toObject();
+                if (reqObj.contains(QStringLiteral("id"))) {
+                    const QJsonValue candidate = reqObj.value(QStringLiteral("id"));
+                    if (candidate.isNull()) {
+                        errId = QJsonValue::Null;
+                    } else if (candidate.isDouble() && !candidate.isBool()
+                               && std::isfinite(candidate.toDouble())) {
+                        errId = candidate;
+                    } else if (candidate.isString()) {
+                        const QString idStr = candidate.toString();
+                        if (idStr.size() <= 256)
+                            errId = sanitizeUtf16Surrogates(idStr);
+                    }
+                }
+            }
+            QJsonObject errObj;
+            errObj[QStringLiteral("code")] = -32603;
+            errObj[QStringLiteral("message")] = message;
+            QJsonObject limitResp;
+            limitResp[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            limitResp[QStringLiteral("id")] = errId;
+            limitResp[QStringLiteral("error")] = errObj;
+            return limitResp;
+        };
         for (const QJsonValue &item : reqArr) {
+            if (!selfGuard)
+                return QByteArray();
+            if (respBytes >= kMaxBatchResponseBytes)
+                break;
+            QJsonObject r;
             if (!item.isObject()) {
                 QJsonObject errObj;
                 errObj[QStringLiteral("code")] = -32600;
                 errObj[QStringLiteral("message")] = QStringLiteral("Invalid Request");
-                QJsonObject r;
                 r[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
                 r[QStringLiteral("id")] = QJsonValue::Null;
                 r[QStringLiteral("error")] = errObj;
-                respArr.append(r);
             } else {
-                const QJsonObject r = handleRpcRequest(item.toObject());
-                if (!r.isEmpty())
-                    respArr.append(r);
+                r = handleRpcRequest(item.toObject());
+                if (!selfGuard)
+                    return QByteArray();
+            }
+            if (!r.isEmpty()) {
+                const qint64 itemBytes =
+                        static_cast<qint64>(QJsonDocument(r).toJson(QJsonDocument::Compact).size())
+                        + (respArr.isEmpty() ? 0 : 1);
+                if (respBytes + itemBytes > kMaxBatchResponseBytes) {
+                    respArr.append(makeBatchLimitError(
+                            item,
+                            QStringLiteral(
+                                    "Internal error: batch response exceeded 60 MiB limit after "
+                                    "executing this request; its result was omitted and remaining "
+                                    "requests were not executed.")));
+                    break;
+                }
+                respBytes += itemBytes;
+                respArr.append(r);
             }
         }
         if (respArr.isEmpty())
@@ -5411,9 +5556,11 @@ QJsonObject PythonAutomationServer::handleRpcRequest(const QJsonObject &req)
         }
     }
 
+    QPointer<PythonAutomationServer> selfGuard(this);
     try {
         const QJsonObject result = dispatchMethod(method, params);
-        emit rpcRequestHandled(method, true);
+        if (selfGuard)
+            emit selfGuard->rpcRequestHandled(method, true);
         if (!hasId)
             return QJsonObject(); // JSON-RPC 2.0 notification
 
@@ -5423,17 +5570,20 @@ QJsonObject PythonAutomationServer::handleRpcRequest(const QJsonObject &req)
         resp[QStringLiteral("result")] = result;
         return resp;
     } catch (const RpcDispatchException &ex) {
-        emit rpcRequestHandled(method, false);
+        if (selfGuard)
+            emit selfGuard->rpcRequestHandled(method, false);
         if (!hasId)
             return QJsonObject();
         return makeError(ex.code, QString::fromUtf8(ex.what()), ex.data);
     } catch (const std::exception &ex) {
-        emit rpcRequestHandled(method, false);
+        if (selfGuard)
+            emit selfGuard->rpcRequestHandled(method, false);
         if (!hasId)
             return QJsonObject();
         return makeError(-32000, QString::fromUtf8(ex.what()));
     } catch (...) {
-        emit rpcRequestHandled(method, false);
+        if (selfGuard)
+            emit selfGuard->rpcRequestHandled(method, false);
         if (!hasId)
             return QJsonObject();
         return makeError(-32603, QStringLiteral("Internal error during RPC execution."));
@@ -5616,21 +5766,38 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
                 QStringLiteral("Server busy (re-entrant RPC): another RPC request is still being "
                                "processed. Retry after the previous call completes."));
     }
+    QPointer<PythonAutomationServer> selfGuard(this);
     struct ScopedDispatchFlag
     {
-        bool &flag;
-        explicit ScopedDispatchFlag(bool &f) : flag(f) { flag = true; }
-        ~ScopedDispatchFlag() { flag = false; }
-    } dispatchFlag(d_rpc_dispatching);
+        QPointer<PythonAutomationServer> server;
+        explicit ScopedDispatchFlag(QPointer<PythonAutomationServer> s) : server(s)
+        {
+            if (server)
+                server->d_rpc_dispatching = true;
+        }
+        ~ScopedDispatchFlag()
+        {
+            if (server)
+                server->d_rpc_dispatching = false;
+        }
+    } dispatchFlag(selfGuard);
 
     struct ScopedCallerInteractiveTracker
     {
-        bool &slot;
+        QPointer<PythonAutomationServer> server;
         bool prev;
-        ScopedCallerInteractiveTracker(bool &s, bool cur) : slot(s), prev(s) { slot = cur; }
-        ~ScopedCallerInteractiveTracker() { slot = prev; }
-    } callerInteractiveGuard(d_caller_noninteractive,
-                             ApplicationWindow::isNonInteractiveContext(d_app));
+        ScopedCallerInteractiveTracker(QPointer<PythonAutomationServer> s, bool cur)
+            : server(s), prev(s ? s->d_caller_noninteractive : false)
+        {
+            if (server)
+                server->d_caller_noninteractive = cur;
+        }
+        ~ScopedCallerInteractiveTracker()
+        {
+            if (server)
+                server->d_caller_noninteractive = prev;
+        }
+    } callerInteractiveGuard(selfGuard, ApplicationWindow::isNonInteractiveContext(d_app));
 
     // torigraph_noninteractive is application-global; it is only forced to true for the
     // duration of this call and handlers that spin a nested event loop must restore the
@@ -5676,13 +5843,9 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
     // redo log, redoing moves it back; a new change ends the redo log.
     struct UndoTargetWatch
     {
-        ApplicationWindow *app;
+        QPointer<PythonAutomationServer> server;
+        QPointer<ApplicationWindow> app;
         const QString &method;
-        QString &domain;
-        QString &graphName;
-        QList<QPointer<QUndoStack>> &undoLog;
-        QList<QPointer<QUndoStack>> &redoLog;
-        bool &windowChosen;
         QUndoStack *projStack = nullptr;
         QUndoStack *firstStack = nullptr;
         QUndoStack *lastStack = nullptr;
@@ -5694,9 +5857,8 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
         bool succeeded = false;
         bool resetUndoHistory = false;
 
-        UndoTargetWatch(ApplicationWindow *a, const QString &m, QString &d, QString &g,
-                        QList<QPointer<QUndoStack>> &ul, QList<QPointer<QUndoStack>> &rl, bool &wc)
-            : app(a), method(m), domain(d), graphName(g), undoLog(ul), redoLog(rl), windowChosen(wc)
+        UndoTargetWatch(QPointer<PythonAutomationServer> s, ApplicationWindow *a, const QString &m)
+            : server(s), app(a), method(m)
         {
             if (!app)
                 return;
@@ -5749,6 +5911,11 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
         }
         void updateLogs()
         {
+            if (!server)
+                return;
+            QList<QPointer<QUndoStack>> &undoLog = server->d_undo_log;
+            QList<QPointer<QUndoStack>> &redoLog = server->d_redo_log;
+            bool &windowChosen = server->d_undo_window_chosen;
             const bool redoCall = method == QStringLiteral("app.redo");
             const bool stepCall = redoCall || method == QStringLiteral("app.undo");
             bool newChange = false;
@@ -5823,6 +5990,13 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
         {
             for (const QMetaObject::Connection &c : conns)
                 QObject::disconnect(c);
+            if (!server)
+                return;
+            QString &domain = server->d_last_undo_domain;
+            QString &graphName = server->d_last_undo_graph;
+            QList<QPointer<QUndoStack>> &undoLog = server->d_undo_log;
+            QList<QPointer<QUndoStack>> &redoLog = server->d_redo_log;
+            bool &windowChosen = server->d_undo_window_chosen;
             if (resetUndoHistory) {
                 domain.clear();
                 graphName.clear();
@@ -5868,8 +6042,7 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
         }
         UndoTargetWatch(const UndoTargetWatch &) = delete;
         UndoTargetWatch &operator=(const UndoTargetWatch &) = delete;
-    } undoTargetWatch(d_app, method, d_last_undo_domain, d_last_undo_graph, d_undo_log,
-                      d_redo_log, d_undo_window_chosen);
+    } undoTargetWatch(selfGuard, d_app, method);
 
     auto markWatchCompleted = [&](const QJsonObject &res) {
         const bool batchRolledBack = (method == QStringLiteral("app.batch")
@@ -6237,26 +6410,30 @@ void PythonConsoleDialog::loadAndRunScriptFile(const QString &pyFilePath)
 
 void PythonConsoleDialog::openScriptDialog()
 {
+    QPointer<PythonConsoleDialog> selfGuard(this);
     const QString startDir = d_current_file_path.isEmpty()
             ? QDir::homePath()
             : QFileInfo(d_current_file_path).absolutePath();
-    const QString chosen = QFileDialog::getOpenFileName(
+    const QString chosen = SafeModal::getOpenFileName(
             this, tr("Open Python Automation Script"), startDir,
             tr("Python Scripts (*.py);;All Files (*)"));
-    if (!chosen.isEmpty())
-        loadScriptFile(chosen);
+    if (!selfGuard || chosen.isEmpty())
+        return;
+    loadScriptFile(chosen);
 }
 
 void PythonConsoleDialog::saveScriptDialog()
 {
+    QPointer<PythonConsoleDialog> selfGuard(this);
     const QString startPath = d_current_file_path.isEmpty()
             ? QDir(QDir::homePath()).filePath(QStringLiteral("torigraph_script.py"))
             : d_current_file_path;
-    const QString chosen = QFileDialog::getSaveFileName(
+    const QString chosen = SafeModal::getSaveFileName(
             this, tr("Save Python Automation Script"), startPath,
             tr("Python Scripts (*.py);;All Files (*)"));
-    if (!chosen.isEmpty())
-        saveScriptFile(chosen);
+    if (!selfGuard || chosen.isEmpty())
+        return;
+    saveScriptFile(chosen);
 }
 
 void PythonConsoleDialog::clearOutput()
@@ -6301,7 +6478,15 @@ void PythonConsoleDialog::runCurrentScript()
         return;
     }
     d_temp_script_path = tmp.fileName();
-    tmp.write(d_editor ? d_editor->toPlainText().toUtf8() : QByteArray());
+    const QByteArray scriptBytes = d_editor ? d_editor->toPlainText().toUtf8() : QByteArray();
+    if ((!scriptBytes.isEmpty() && tmp.write(scriptBytes) != scriptBytes.size()) || !tmp.flush()) {
+        const QString errStr = tmp.errorString();
+        tmp.close();
+        cleanupTempScript();
+        appendOutput(tr("[Error] Failed to write temporary Python script file: %1\n").arg(errStr),
+                     true);
+        return;
+    }
     tmp.close();
 
     appendOutput(tr("[Running] %1 (Endpoint: %2)\n").arg(pyExe, d_server->endpointString()), false);

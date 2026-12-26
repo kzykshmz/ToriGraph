@@ -11,6 +11,7 @@
 #include "MultiLayer.h"
 #include "MyWidget.h"
 #include "Plot.h"
+#include "SafeModalDialog.h"
 
 #include <qwt_plot_canvas.h>
 
@@ -1381,11 +1382,14 @@ void GuiEventRecorder::retranslateDeveloperMenu(QMenu *help)
 
 void GuiEventRecorder::toggleRecordingFromMenu(ApplicationWindow *app)
 {
+    QPointer<ApplicationWindow> appGuard(app);
+    if (!appGuard)
+        return;
     GuiEventRecorder *r = instance();
     if (!r->isRecording()) {
-        r->start(app);
-        if (app->statusBar())
-            app->statusBar()->showMessage(
+        r->start(appGuard.data());
+        if (appGuard->statusBar())
+            appGuard->statusBar()->showMessage(
                     tr("Recording mouse and keyboard operations. Choose Help > Developer > "
                        "Start/Stop Recording Operations again to stop."),
                     8000);
@@ -1398,21 +1402,24 @@ void GuiEventRecorder::toggleRecordingFromMenu(ApplicationWindow *app)
                     .filePath(QStringLiteral("ToriGraph-operations-%1.json")
                                       .arg(QDateTime::currentDateTime().toString(
                                               QStringLiteral("yyyyMMdd-HHmmss"))));
-    const QString path = QFileDialog::getSaveFileName(
-            app, tr("Save Recorded Operations"), defaultPath,
+    const QString path = SafeModal::getSaveFileName(
+            appGuard.data(), tr("Save Recorded Operations"), defaultPath,
             tr("Operation recordings (*.json)"));
+    if (!appGuard)
+        return;
     if (path.isEmpty()) {
-        if (app->statusBar())
-            app->statusBar()->showMessage(tr("The recorded operations were discarded."), 5000);
+        if (appGuard->statusBar())
+            appGuard->statusBar()->showMessage(tr("The recorded operations were discarded."), 5000);
         return;
     }
     QString err;
     if (!saveToFile(rec, path, &err)) {
-        QMessageBox::warning(app, tr("Save Recorded Operations"), err);
+        SafeModal::warning(appGuard.data(), tr("Save Recorded Operations"), err);
         return;
     }
-    if (app->statusBar())
-        app->statusBar()->showMessage(tr("Saved %1 recorded events to %2.").arg(n).arg(path), 8000);
+    if (appGuard->statusBar())
+        appGuard->statusBar()->showMessage(tr("Saved %1 recorded events to %2.").arg(n).arg(path),
+                                           8000);
 }
 
 void GuiEventRecorder::replayFromMenu(ApplicationWindow *app)
@@ -1430,30 +1437,30 @@ void GuiEventRecorder::replayFromMenu(ApplicationWindow *app)
         return nullptr;
     };
     if (instance()->isRecording()) {
-        QMessageBox::information(appGuard.data(), tr("Replay Recording"),
-                                 tr("Stop the recording before replaying one."));
+        SafeModal::information(appGuard.data(), tr("Replay Recording"),
+                               tr("Stop the recording before replaying one."));
         return;
     }
-    const QString path = QFileDialog::getOpenFileName(
+    const QString path = SafeModal::getOpenFileName(
             appGuard.data(), tr("Replay Recording"),
             QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
             tr("Operation recordings (*.json)"));
-    if (path.isEmpty())
+    if (!appGuard || path.isEmpty())
         return;
     QString err;
     const QJsonObject rec = loadFromFile(path, &err);
     if (rec.isEmpty()) {
-        QMessageBox::warning(appGuard.data(), tr("Replay Recording"), err);
+        SafeModal::warning(appGuard.data(), tr("Replay Recording"), err);
         return;
     }
     const GuiReplayResult res = replay(appGuard.data(), rec);
     ApplicationWindow *curApp = liveApp();
     if (!res.ok) {
-        QMessageBox::warning(curApp, tr("Replay Recording"),
-                             tr("The replay stopped after %1 of %2 events.\n%3")
-                                     .arg(res.played)
-                                     .arg(res.total)
-                                     .arg(res.error));
+        SafeModal::warning(curApp, tr("Replay Recording"),
+                           tr("The replay stopped after %1 of %2 events.\n%3")
+                                   .arg(res.played)
+                                   .arg(res.total)
+                                   .arg(res.error));
         return;
     }
     if (curApp && curApp->statusBar())

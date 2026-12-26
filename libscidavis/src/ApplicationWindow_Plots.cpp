@@ -135,6 +135,7 @@
 #include "PythonAutomationServer.h"
 #include "PiecewiseAndRobustFit.h"
 #include "GraphDigitizer.h"
+#include "SafeModalDialog.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -320,7 +321,7 @@ void ApplicationWindow::plot3DRibbon()
             return;
         dataPlot3D(table, table->colName(table->firstSelectedColumn()));
     } else if (!isNonInteractiveContext(this))
-        QMessageBox::warning(this, tr("Plot error"),
+        SafeModal::warning(this, tr("Plot error"),
                              tr("You must select exactly one column for plotting!"));
 }
 
@@ -358,7 +359,7 @@ void ApplicationWindow::plot3DBars()
                 return;
             dataPlotXYZ(table, table->colName(table->firstSelectedColumn()), Graph3D::Bars);
         } else if (!isNonInteractiveContext(this))
-            QMessageBox::warning(this, tr("Plot error"),
+            SafeModal::warning(this, tr("Plot error"),
                                  tr("You must select exactly one column for plotting!"));
     } else if (w->inherits("Matrix"))
         plot3DMatrix(Qwt3D::USER);
@@ -378,7 +379,7 @@ void ApplicationWindow::plot3DScatter()
                 return;
             dataPlotXYZ(table, table->colName(table->firstSelectedColumn()), Graph3D::Scatter);
         } else if (!isNonInteractiveContext(this))
-            QMessageBox::warning(this, tr("Plot error"),
+            SafeModal::warning(this, tr("Plot error"),
                                  tr("You must select exactly one column for plotting!"));
     } else if (w->inherits("Matrix"))
         plot3DMatrix(Qwt3D::POINTS);
@@ -398,7 +399,7 @@ void ApplicationWindow::plot3DTrajectory()
                 return;
             dataPlotXYZ(table, table->colName(table->firstSelectedColumn()), Graph3D::Trajectory);
         } else if (!isNonInteractiveContext(this))
-            QMessageBox::warning(this, tr("Plot error"),
+            SafeModal::warning(this, tr("Plot error"),
                                  tr("You must select exactly one column for plotting!"));
     }
 }
@@ -416,15 +417,15 @@ void ApplicationWindow::plotPie()
 
     if (s.count() != 1) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Plot error"),
+            SafeModal::warning(this, tr("Plot error"),
                                  tr("You must select exactly one column for plotting!"));
         }
         return;
     }
     if (table->noXColumn()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(0, tr("Error"),
-                                  tr("Please set a default X column for this table, first!"));
+            SafeModal::critical(nullptr, tr("Error"),
+                                tr("Please set a default X column for this table, first!"));
         }
         return;
     }
@@ -449,7 +450,7 @@ void ApplicationWindow::plotVectXYXY()
         multilayerPlot(table, s, Graph::VectXYXY, table->firstSelectedRow(),
                        table->lastSelectedRow());
     } else if (!isNonInteractiveContext(this))
-        QMessageBox::warning(this, tr("Error"),
+        SafeModal::warning(this, tr("Error"),
                              tr("Please select four columns for this operation!"));
 }
 
@@ -468,7 +469,7 @@ void ApplicationWindow::plotVectXYAM()
         multilayerPlot(table, s, Graph::VectXYAM, table->firstSelectedRow(),
                        table->lastSelectedRow());
     } else if (!isNonInteractiveContext(this))
-        QMessageBox::warning(this, tr("Error"),
+        SafeModal::warning(this, tr("Error"),
                              tr("Please select four columns for this operation!"));
 }
 
@@ -487,7 +488,7 @@ void ApplicationWindow::plotDoubleY()
         Table *t = static_cast<Table *>(w);
         if (t->noXColumn()) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(this, tr("Error"),
+                SafeModal::critical(this, tr("Error"),
                                       tr("You need at least one X column for this operation!"));
             }
             return;
@@ -503,7 +504,7 @@ void ApplicationWindow::plotDoubleY()
         }
         if (cols.count() < 2) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::warning(this, tr("Plot error"),
+                SafeModal::warning(this, tr("Plot error"),
                                      tr("Please select at least two Y columns for a Double-Y plot!"));
             } else {
                 showUxHint(tr("Please select at least two Y columns for a Double-Y plot!"));
@@ -709,7 +710,7 @@ void ApplicationWindow::plotYOffsetStack()
         }
         if (cols.isEmpty()) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::warning(this, tr("Plot error"),
+                SafeModal::warning(this, tr("Plot error"),
                                      tr("Please select one or more Y columns to stack!"));
             }
             return;
@@ -759,7 +760,7 @@ void ApplicationWindow::plotViolin()
             cols << t->colName(t->numCols() - 1);
         if (cols.isEmpty()) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::warning(this, tr("Plot error"),
+                SafeModal::warning(this, tr("Plot error"),
                                      tr("Please select at least one column for a Violin plot!"));
             }
             return;
@@ -797,7 +798,7 @@ void ApplicationWindow::plotPareto()
 {
     if (!activeWindow() || !activeWindow()->inherits("Table")) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Plot error"),
+            SafeModal::warning(this, tr("Plot error"),
                                  tr("Please activate a Table and select a column for a Pareto chart!"));
         }
         return;
@@ -811,7 +812,7 @@ void ApplicationWindow::plotPareto()
         selCols = srcTable->YColumns();
     if (selCols.isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Plot error"),
+            SafeModal::warning(this, tr("Plot error"),
                                  tr("Please select a column containing values for the Pareto chart!"));
         }
         return;
@@ -851,7 +852,7 @@ void ApplicationWindow::plotPareto()
 
     if (items.size() < 2 || totalSum <= 0.0) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(
+            SafeModal::warning(
                     this, tr("Plot error"),
                     tr("At least two non-negative numeric values are required for a Pareto chart!"));
         }
@@ -917,7 +918,7 @@ void ApplicationWindow::plotQQ()
 {
     if (!activeWindow() || !activeWindow()->inherits("Table")) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(
+            SafeModal::warning(
                     this, tr("Plot error"),
                     tr("Please activate a Table and select a column for a Normal Q-Q plot!"));
         }
@@ -932,7 +933,7 @@ void ApplicationWindow::plotQQ()
         selCols = srcTable->YColumns();
     if (selCols.isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Plot error"),
+            SafeModal::warning(this, tr("Plot error"),
                                  tr("Please select a numeric column for the Normal Q-Q plot!"));
         }
         return;
@@ -966,7 +967,7 @@ void ApplicationWindow::plotQQ()
     const int n = vals.size();
     if (n < 3) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(
+            SafeModal::warning(
                     this, tr("Plot error"),
                     tr("At least 3 numeric data points are required for a Normal Q-Q plot!"));
         }
@@ -1030,7 +1031,7 @@ void ApplicationWindow::plotTernary()
 {
     if (!activeWindow() || !activeWindow()->inherits("Table")) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(
+            SafeModal::warning(
                     this, tr("Plot error"),
                     tr("Please activate a Table and select 3 columns (A, B, C) for a Ternary plot!"));
         }
@@ -1045,7 +1046,7 @@ void ApplicationWindow::plotTernary()
     }
     if (selCols.count() < 3) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Plot error"),
+            SafeModal::warning(this, tr("Plot error"),
                                  tr("Please select three columns (A, B, C) for a Ternary plot!"));
         }
         return;
@@ -1085,7 +1086,7 @@ void ApplicationWindow::plotTernary()
 
     if (ternaryPts.isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Plot error"),
+            SafeModal::warning(this, tr("Plot error"),
                                  tr("No valid ternary data rows (A + B + C != 0) found!"));
         }
         return;
@@ -1214,7 +1215,7 @@ void ApplicationWindow::add3DData()
     if (isNonInteractiveContext(this))
         return;
     if (tableWindows().count() <= 0) {
-        QMessageBox::warning(this, tr("Warning"),
+        SafeModal::warning(this, tr("Warning"),
                              tr("<h4>There are no tables available in this project.</h4>"
                                 "<p><h4>Please create a table and try again!</h4>"));
         return;
@@ -1223,7 +1224,7 @@ void ApplicationWindow::add3DData()
     // TODO: string list -> Column * list
     QStringList zColumns = columnsList(SciDAVis::Z);
     if ((int)zColumns.count() <= 0) {
-        QMessageBox::critical(this, tr("Warning"),
+        SafeModal::critical(this, tr("Warning"),
                               tr("There are no available columns with plot designation set to Z!"));
         return;
     }
@@ -1285,7 +1286,7 @@ void ApplicationWindow::add3DMatrixPlot()
         return;
     QStringList matrices = matrixNames();
     if ((int)matrices.count() <= 0) {
-        QMessageBox::warning(this, tr("Warning"),
+        SafeModal::warning(this, tr("Warning"),
                              tr("<h4>There are no matrices available in this project.</h4>"
                                 "<p><h4>Please create a matrix and try again!</h4>"));
         return;
@@ -2396,7 +2397,7 @@ void ApplicationWindow::addErrorBars()
 
     MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
+        SafeModal::warning(this, tr("Warning"),
                              tr("<h4>There are no plot layers available in this window.</h4>"
                                 "<p><h4>Please add a layer and try again!</h4>"));
         return;
@@ -2407,13 +2408,13 @@ void ApplicationWindow::addErrorBars()
         return;
 
     if (!g->curves()) {
-        QMessageBox::warning(this, tr("Warning"),
+        SafeModal::warning(this, tr("Warning"),
                              tr("There are no curves available on this plot!"));
         return;
     }
 
     if (g->isPiePlot()) {
-        QMessageBox::warning(this, tr("Warning"),
+        SafeModal::warning(this, tr("Warning"),
                              tr("This functionality is not available for pie plots!"));
         return;
     }
@@ -2444,7 +2445,7 @@ void ApplicationWindow::defineErrorBars(const QString &name, int type, const QSt
     Table *w = table(name);
     if (!w || !w->d_future_table) { // user defined function
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Error bars error"),
                     tr("This feature is not available for user defined function curves!"));
         }
@@ -2547,7 +2548,7 @@ void ApplicationWindow::defineErrorBars(const QString &curveName, const QString 
     Table *w = table(curveName);
     if (!w) { // user defined function --> no worksheet available
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Error"),
                     tr("This feature is not available for user defined function curves!"));
         }
@@ -2557,9 +2558,11 @@ void ApplicationWindow::defineErrorBars(const QString &curveName, const QString 
     Table *errTable = table(errColumnName);
     if (!errTable) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(this, tr("Error"),
-                                  tr("The selected error column could not be found!"));
-            addErrorBars();
+            QPointer<ApplicationWindow> self(this);
+            SafeModal::critical(this, tr("Error"),
+                                tr("The selected error column could not be found!"));
+            if (self)
+                self->addErrorBars();
         }
         return;
     }
@@ -2570,9 +2573,11 @@ void ApplicationWindow::defineErrorBars(const QString &curveName, const QString 
             : nullptr;
     if (!errColPtr || errColPtr->dataType() != SciDAVis::TypeDouble) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(this, tr("Error"),
-                                  tr("You can only define error bars for numeric columns."));
-            addErrorBars();
+            QPointer<ApplicationWindow> self(this);
+            SafeModal::critical(this, tr("Error"),
+                                tr("You can only define error bars for numeric columns."));
+            if (self)
+                self->addErrorBars();
         }
         return;
     }
@@ -2610,9 +2615,11 @@ void ApplicationWindow::defineErrorBars(const QString &curveName, const QString 
     }
     if (validErrRows == 0 || (validDataRows > 0 && validDataRows != validErrRows)) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(this, tr("Error"),
-                                  tr("The selected columns have different numbers of valid rows!"));
-            addErrorBars();
+            QPointer<ApplicationWindow> self(this);
+            SafeModal::critical(this, tr("Error"),
+                                tr("The selected columns have different numbers of valid rows!"));
+            if (self)
+                self->addErrorBars();
         }
         return;
     }
@@ -3171,7 +3178,7 @@ void ApplicationWindow::showCurvesDialog()
         return;
 
     if (ml->isEmpty()) {
-        QMessageBox::warning(this, tr("Error"),
+        SafeModal::warning(this, tr("Error"),
                              tr("<h4>There are no plot layers available in this window.</h4>"
                                 "<p><h4>Please add a layer and try again!</h4>"));
         return;
@@ -3182,7 +3189,7 @@ void ApplicationWindow::showCurvesDialog()
         return;
 
     if (g->isPiePlot()) {
-        QMessageBox::warning(this, tr("Error"),
+        SafeModal::warning(this, tr("Error"),
                              tr("This functionality is not available for pie plots!"));
     } else {
         if (d_active_curves_dialog) {
@@ -3464,7 +3471,7 @@ Plot3DDialog *ApplicationWindow::openPlot3dDialogConfigured(
         Graph3D *g = (Graph3D *)d_workspace.activeSubWindow();
         if (!g->hasData()) {
             QApplication::restoreOverrideCursor();
-            QMessageBox::warning(this, tr("Warning"),
+            SafeModal::warning(this, tr("Warning"),
                                  tr("Not available for empty 3D surface plots!"));
             return nullptr;
         }
@@ -3830,21 +3837,24 @@ void ApplicationWindow::zoomIn()
     MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
     if (!plot || plot->isHidden())
         return;
+    QPointer<ApplicationWindow> self(this);
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("<h4>There are no plot layers available in this window.</h4>"
-                                    "<p><h4>Please add a layer and try again!</h4>"));
+            SafeModal::warning(this, tr("Warning"),
+                               tr("<h4>There are no plot layers available in this window.</h4>"
+                                  "<p><h4>Please add a layer and try again!</h4>"));
         }
-        btnPointer->setChecked(true);
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
     if ((Graph *)plot->activeGraph()->isPiePlot()) {
         if (btnZoomIn->isChecked() && !isNonInteractiveContext(this))
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("This functionality is not available for pie plots!"));
-        btnPointer->setChecked(true);
+            SafeModal::warning(this, tr("Warning"),
+                               tr("This functionality is not available for pie plots!"));
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
@@ -3875,7 +3885,7 @@ void ApplicationWindow::setAutoScale()
         return;
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
+            SafeModal::warning(this, tr("Warning"),
                                  tr("<h4>There are no plot layers available in this window.</h4>"));
         }
         return;
@@ -3897,11 +3907,13 @@ void ApplicationWindow::removePoints()
     MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
     if (!plot || plot->isHidden())
         return;
+    QPointer<ApplicationWindow> self(this);
     if (plot->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("<h4>There are no plot layers available in this window.</h4>"
-                                "<p><h4>Please add a layer and try again!</h4>"));
-        btnPointer->setChecked(true);
+        SafeModal::warning(this, tr("Warning"),
+                           tr("<h4>There are no plot layers available in this window.</h4>"
+                              "<p><h4>Please add a layer and try again!</h4>"));
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
@@ -3912,16 +3924,35 @@ void ApplicationWindow::removePoints()
     }
 
     if (g->isPiePlot()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("This functionality is not available for pie plots!"));
-        btnPointer->setChecked(true);
+        SafeModal::warning(this, tr("Warning"),
+                           tr("This functionality is not available for pie plots!"));
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     } else {
         QPointer<Graph> safeG(g);
-        switch (QMessageBox::warning(this, tr("ToriGraph"),
-                                     tr("This will modify the data in the worksheets!\nAre you "
-                                        "sure you want to continue?"),
-                                     tr("Continue"), tr("Cancel"), 0, 1)) {
+        int choice = 1;
+        {
+            SafeWidgetGuard<QMessageBox> box{ QPointer<QMessageBox>(new QMessageBox(
+                    QMessageBox::Warning, tr("ToriGraph"),
+                    tr("This will modify the data in the worksheets!\nAre you "
+                       "sure you want to continue?"),
+                    QMessageBox::NoButton, this)) };
+            if (box.ptr) {
+                QPushButton *contBtn =
+                        box.ptr->addButton(tr("Continue"), QMessageBox::AcceptRole);
+                QPushButton *cancelBtn =
+                        box.ptr->addButton(tr("Cancel"), QMessageBox::RejectRole);
+                box.ptr->setDefaultButton(contBtn);
+                box.ptr->setEscapeButton(cancelBtn);
+                box.ptr->exec();
+                if (box.ptr && box.ptr->clickedButton() == contBtn)
+                    choice = 0;
+            }
+        }
+        if (!self)
+            return;
+        switch (choice) {
         case 0:
             if (safeG) {
                 safeG->setActiveTool(new DataPickerTool(safeG.data(), this, DataPickerTool::Remove,
@@ -3931,7 +3962,8 @@ void ApplicationWindow::removePoints()
             break;
 
         case 1:
-            btnPointer->setChecked(true);
+            if (self->btnPointer)
+                self->btnPointer->setChecked(true);
             break;
         }
     }
@@ -3944,11 +3976,13 @@ void ApplicationWindow::movePoints()
     MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
     if (!plot || plot->isHidden())
         return;
+    QPointer<ApplicationWindow> self(this);
     if (plot->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("<h4>There are no plot layers available in this window.</h4>"
-                                "<p><h4>Please add a layer and try again!</h4>"));
-        btnPointer->setChecked(true);
+        SafeModal::warning(this, tr("Warning"),
+                           tr("<h4>There are no plot layers available in this window.</h4>"
+                              "<p><h4>Please add a layer and try again!</h4>"));
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
@@ -3959,17 +3993,35 @@ void ApplicationWindow::movePoints()
     }
 
     if (g->isPiePlot()) {
-        QMessageBox::warning(this, tr("Warning"),
-                             tr("This functionality is not available for pie plots!"));
-
-        btnPointer->setChecked(true);
+        SafeModal::warning(this, tr("Warning"),
+                           tr("This functionality is not available for pie plots!"));
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     } else {
         QPointer<Graph> safeG(g);
-        switch (QMessageBox::warning(this, tr("ToriGraph"),
-                                     tr("This will modify the data in the worksheets!\nAre you "
-                                        "sure you want to continue?"),
-                                     tr("Continue"), tr("Cancel"), 0, 1)) {
+        int choice = 1;
+        {
+            SafeWidgetGuard<QMessageBox> box{ QPointer<QMessageBox>(new QMessageBox(
+                    QMessageBox::Warning, tr("ToriGraph"),
+                    tr("This will modify the data in the worksheets!\nAre you "
+                       "sure you want to continue?"),
+                    QMessageBox::NoButton, this)) };
+            if (box.ptr) {
+                QPushButton *contBtn =
+                        box.ptr->addButton(tr("Continue"), QMessageBox::AcceptRole);
+                QPushButton *cancelBtn =
+                        box.ptr->addButton(tr("Cancel"), QMessageBox::RejectRole);
+                box.ptr->setDefaultButton(contBtn);
+                box.ptr->setEscapeButton(cancelBtn);
+                box.ptr->exec();
+                if (box.ptr && box.ptr->clickedButton() == contBtn)
+                    choice = 0;
+            }
+        }
+        if (!self)
+            return;
+        switch (choice) {
         case 0:
             if (safeG) {
                 safeG->setActiveTool(new DataPickerTool(safeG.data(), this, DataPickerTool::Move,
@@ -3979,7 +4031,8 @@ void ApplicationWindow::movePoints()
             break;
 
         case 1:
-            btnPointer->setChecked(true);
+            if (self->btnPointer)
+                self->btnPointer->setChecked(true);
             break;
         }
     }
@@ -3992,11 +4045,15 @@ void ApplicationWindow::showScreenReader()
         return;
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("<h4>There are no plot layers available in this window.</h4>"
-                                    "<p><h4>Please add a layer and try again!</h4>"));
+            QPointer<ApplicationWindow> self(this);
+            SafeModal::warning(this, tr("Warning"),
+                               tr("<h4>There are no plot layers available in this window.</h4>"
+                                  "<p><h4>Please add a layer and try again!</h4>"));
+            if (!self)
+                return;
         }
-        btnPointer->setChecked(true);
+        if (btnPointer)
+            btnPointer->setChecked(true);
         return;
     }
 
@@ -4012,12 +4069,14 @@ void ApplicationWindow::showRangeSelectors()
     MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
     if (!plot || plot->isHidden())
         return;
+    QPointer<ApplicationWindow> self(this);
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("There are no plot layers available in this window!"));
+            SafeModal::warning(this, tr("Warning"),
+                               tr("There are no plot layers available in this window!"));
         }
-        btnPointer->setChecked(true);
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
@@ -4027,17 +4086,19 @@ void ApplicationWindow::showRangeSelectors()
 
     if (!g->curves()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("There are no curves available on this plot!"));
+            SafeModal::warning(this, tr("Warning"),
+                               tr("There are no curves available on this plot!"));
         }
-        btnPointer->setChecked(true);
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     } else if (g->isPiePlot()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("This functionality is not available for pie plots!"));
+            SafeModal::warning(this, tr("Warning"),
+                               tr("This functionality is not available for pie plots!"));
         }
-        btnPointer->setChecked(true);
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
@@ -4049,23 +4110,25 @@ void ApplicationWindow::showCursor()
     MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
     if (!plot || plot->isHidden())
         return;
+    QPointer<ApplicationWindow> self(this);
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("<h4>There are no plot layers available in this window.</h4>"
-                                    "<p><h4>Please add a layer and try again!</h4>"));
+            SafeModal::warning(this, tr("Warning"),
+                               tr("<h4>There are no plot layers available in this window.</h4>"
+                                  "<p><h4>Please add a layer and try again!</h4>"));
         }
-        btnPointer->setChecked(true);
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
     if ((Graph *)plot->activeGraph()->isPiePlot()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("This functionality is not available for pie plots!"));
+            SafeModal::warning(this, tr("Warning"),
+                               tr("This functionality is not available for pie plots!"));
         }
-
-        btnPointer->setChecked(true);
+        if (self && self->btnPointer)
+            self->btnPointer->setChecked(true);
         return;
     }
 
@@ -4086,7 +4149,7 @@ void ApplicationWindow::newLegend()
     MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
+            SafeModal::warning(this, tr("Warning"),
                                  tr("<h4>There are no plot layers available in this window.</h4>"
                                     "<p><h4>Please add a layer and try again!</h4>"));
         }
@@ -4115,7 +4178,7 @@ void ApplicationWindow::addTimeStamp()
         return;
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
+            SafeModal::warning(this, tr("Warning"),
                                  tr("<h4>There are no plot layers available in this window.</h4>"
                                     "<p><h4>Please add a layer and try again!</h4>"));
         }
@@ -4186,7 +4249,7 @@ void ApplicationWindow::addImage()
 
     MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
+        SafeModal::warning(this, tr("Warning"),
                              tr("<h4>There are no plot layers available in this window.</h4>"
                                 "<p><h4>Please add a layer and try again!</h4>"));
         return;
@@ -4207,8 +4270,10 @@ void ApplicationWindow::addImage()
     }
     filter += ");;" + aux2;
 
-    QString fn =
-            QFileDialog::getOpenFileName(this, tr("Insert image from file"), imagesDirPath, filter);
+    QPointer<ApplicationWindow> self(this);
+    QString fn = SafeModal::getOpenFileName(this, tr("Insert image from file"), imagesDirPath, filter);
+    if (!self)
+        return;
     if (!fn.isEmpty() && safePlot && safeG) {
         QFileInfo fi(fn);
         imagesDirPath = fi.absolutePath();
@@ -4229,12 +4294,15 @@ void ApplicationWindow::drawLine()
         return;
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("<h4>There are no plot layers available in this window.</h4>"
-                                    "<p><h4>Please add a layer and try again!</h4>"));
+            QPointer<ApplicationWindow> self(this);
+            SafeModal::warning(this, tr("Warning"),
+                               tr("<h4>There are no plot layers available in this window.</h4>"
+                                  "<p><h4>Please add a layer and try again!</h4>"));
+            if (!self)
+                return;
         }
-
-        btnPointer->setChecked(true);
+        if (btnPointer)
+            btnPointer->setChecked(true);
         return;
     }
 
@@ -4252,12 +4320,15 @@ void ApplicationWindow::drawArrow()
         return;
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("<h4>There are no plot layers available in this window.</h4>"
-                                    "<p><h4>Please add a layer and try again!</h4>"));
+            QPointer<ApplicationWindow> self(this);
+            SafeModal::warning(this, tr("Warning"),
+                               tr("<h4>There are no plot layers available in this window.</h4>"
+                                  "<p><h4>Please add a layer and try again!</h4>"));
+            if (!self)
+                return;
         }
-
-        btnPointer->setChecked(true);
+        if (btnPointer)
+            btnPointer->setChecked(true);
         return;
     }
 
@@ -4304,7 +4375,7 @@ void ApplicationWindow::showLayerDialog()
 
     MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
+        SafeModal::warning(this, tr("Warning"),
                              tr("There are no plot layers available in this window."));
         return;
     }
@@ -4420,7 +4491,7 @@ void ApplicationWindow::showPlotWizard()
         pw->changeColumnsList(tableWindows()[0]);
         pw->exec();
     } else
-        QMessageBox::warning(this, tr("Warning"),
+        SafeModal::warning(this, tr("Warning"),
                              tr("<h4>There are no tables available in this project.</h4>"
                                 "<p><h4>Please create a table and try again!</h4>"));
 }
@@ -4531,7 +4602,7 @@ void ApplicationWindow::addFunctionCurve()
         return;
 
     if (((MultiLayer *)w)->isEmpty()) {
-        QMessageBox::warning(this, tr("Warning"),
+        SafeModal::warning(this, tr("Warning"),
                              tr("<h4>There are no plot layers available in this window.</h4>"
                                 "<p><h4>Please add a layer and try again!</h4>"));
         return;
@@ -4790,20 +4861,21 @@ void ApplicationWindow::pixelLineProfile()
         return;
 
     if (!dynamic_cast<ImageMarker *>(g->selectedMarkerPtr())) {
-        QMessageBox::warning(this, tr("Pixel selection warning"),
+        SafeModal::warning(this, tr("Pixel selection warning"),
                              tr("Please select an image marker first."));
         return;
     }
 
+    QPointer<ApplicationWindow> self(this);
     QPointer<Graph> gGuard(g);
-    bool ok;
-    int res = QInputDialog::getInt(this, tr("Set the number of pixels to average"),
-                                   tr("Number of averaged pixels"), 1, 1, 2000, 2, &ok);
-    if (!ok || !gGuard)
+    bool ok = false;
+    int res = SafeModal::getInt(this, tr("Set the number of pixels to average"),
+                                tr("Number of averaged pixels"), 1, 1, 2000, 2, &ok);
+    if (!ok || !self || !gGuard)
         return;
 
     if (!dynamic_cast<ImageMarker *>(gGuard->selectedMarkerPtr())) {
-        QMessageBox::warning(this, tr("Pixel selection warning"),
+        SafeModal::warning(this, tr("Pixel selection warning"),
                              tr("Please select an image marker first."));
         return;
     }
@@ -5412,7 +5484,7 @@ bool ApplicationWindow::validFor3DPlot(Table *table)
         return false;
     if (table->numCols() < 2) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(this, tr("Error"),
+            SafeModal::critical(this, tr("Error"),
                                   tr("You need at least two columns (X, Y, and Z) for a 3D plot!")
                                           + QStringLiteral("<p>")
                                           + tr("Add columns via Table -> Add Column or paste data "
@@ -5423,7 +5495,7 @@ bool ApplicationWindow::validFor3DPlot(Table *table)
     if (table->firstSelectedColumn() < 0
         || table->colPlotDesignation(table->firstSelectedColumn()) != SciDAVis::Z) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Error"),
                     tr("Please select a Z column for this operation!") + QStringLiteral("<p>")
                             + tr("Right-click a column header -> \"Set Column(s) As\" -> \"Z\", "
@@ -5433,7 +5505,7 @@ bool ApplicationWindow::validFor3DPlot(Table *table)
     }
     if (table->noXColumn()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(this, tr("Error"),
+            SafeModal::critical(this, tr("Error"),
                                   tr("You need to define an X column first!") + QStringLiteral("<p>")
                                           + tr("Right-click the X column header -> \"Set Column(s) "
                                                "As\" -> \"X\"."));
@@ -5442,7 +5514,7 @@ bool ApplicationWindow::validFor3DPlot(Table *table)
     }
     if (table->noYColumn()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::critical(this, tr("Error"),
+            SafeModal::critical(this, tr("Error"),
                                   tr("You need to define a Y column first!") + QStringLiteral("<p>")
                                           + tr("Right-click the Y column header -> \"Set Column(s) "
                                                "As\" -> \"Y\"."));
@@ -5478,7 +5550,7 @@ bool ApplicationWindow::validFor2DPlot(Table *table, int type)
         if (table->selectedColumnCount() < 1 && table->YColumns().isEmpty()
             && table->numCols() < 1) {
             if (!isNonInteractiveContext(this))
-                QMessageBox::warning(this, tr("Error"),
+                SafeModal::warning(this, tr("Error"),
                                      tr("Please select a column to plot!") + QStringLiteral("<p>")
                                              + tr("Click a column header in the worksheet to "
                                                   "select it, then press the plot button again."));
@@ -5489,20 +5561,20 @@ bool ApplicationWindow::validFor2DPlot(Table *table, int type)
     case Graph::VectXYAM:
         if (table->numCols() < 4) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(this, tr("Error"),
+                SafeModal::critical(this, tr("Error"),
                                       tr("You need at least four columns for this operation!"));
             }
             return false;
         } else if (table->noXColumn()) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(this, tr("Error"),
+                SafeModal::critical(this, tr("Error"),
                                       tr("Please set a default X column for this table, first!")
                                               + QStringLiteral("<p>") + xColumnHowToHint());
             }
             return false;
         } else if (table->selectedColumnCount(SciDAVis::Y) < 2 && table->YColumns().size() < 2) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::warning(this, tr("Error"),
+                SafeModal::warning(this, tr("Error"),
                                      tr("Please select a Y column to plot!") + QStringLiteral("<p>")
                                              + yColumnHowToHint());
             }
@@ -5512,7 +5584,7 @@ bool ApplicationWindow::validFor2DPlot(Table *table, int type)
     default:
         if (table->numCols() < 2) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(this, tr("Error"),
+                SafeModal::critical(this, tr("Error"),
                                       tr("You need at least two columns for this operation!")
                                               + QStringLiteral("<p>")
                                               + tr("Paste X and Y data from Excel (Ctrl+V) or add "
@@ -5521,14 +5593,14 @@ bool ApplicationWindow::validFor2DPlot(Table *table, int type)
             return false;
         } else if (table->noXColumn()) {
             if (!isNonInteractiveContext(this)) {
-                QMessageBox::critical(this, tr("Error"),
+                SafeModal::critical(this, tr("Error"),
                                       tr("Please set a default X column for this table, first!")
                                               + QStringLiteral("<p>") + xColumnHowToHint());
             }
             return false;
         } else if (table->selectedColumnCount(SciDAVis::Y) < 1 && table->YColumns().isEmpty()) {
             if (!isNonInteractiveContext(this))
-                QMessageBox::warning(this, tr("Error"),
+                SafeModal::warning(this, tr("Error"),
                                      tr("Please select a Y column to plot!") + QStringLiteral("<p>")
                                              + yColumnHowToHint());
             return false;
@@ -5742,7 +5814,7 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
         const QString blocker = plotBlockerForTable(table, plotStyle);
         if (!blocker.isEmpty()) {
             if (!isNonInteractiveContext(this))
-                QMessageBox::information(this, tr("Nothing to plot yet"), blocker);
+                SafeModal::information(this, tr("Nothing to plot yet"), blocker);
             else if (statusBar())
                 statusBar()->showMessage(
                         QString(blocker).replace(QStringLiteral("<p>"), QStringLiteral(" ")),
@@ -6285,25 +6357,29 @@ void ApplicationWindow::showStackOffsetsDialog()
         safeG->updatePlot();
     };
 
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Interactive Waterfall / Spectra Stacker"));
-    dlg.setMinimumWidth(480);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QPointer<ApplicationWindow> safeSelf(this);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(this)) };
+    if (!dlgGuard.ptr)
+        return;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Interactive Waterfall / Spectra Stacker"));
+    dlg->setMinimumWidth(480);
+    QVBoxLayout *vbox = new QVBoxLayout(dlg);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *modeCombo = new QComboBox(&dlg);
+    QComboBox *modeCombo = new QComboBox(dlg);
     modeCombo->addItem(tr("Uniform Step (% of Span)"), 0);
     modeCombo->addItem(tr("Auto Gap (% above Previous Curve Peak)"), 1);
     modeCombo->setCurrentIndex(initMode);
     form->addRow(tr("Offset Mode:"), modeCombo);
 
     QHBoxLayout *yRow = new QHBoxLayout();
-    QSlider *ySlider = new QSlider(Qt::Horizontal, &dlg);
+    QSlider *ySlider = new QSlider(Qt::Horizontal, dlg);
     ySlider->setRange(-1000, 2000);
     ySlider->setSingleStep(10);
     ySlider->setPageStep(100);
     ySlider->setValue(qRound(initYPct * 10.0));
-    QDoubleSpinBox *ySpin = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *ySpin = new QDoubleSpinBox(dlg);
     ySpin->setRange(-100.0, 200.0);
     ySpin->setSingleStep(1.0);
     ySpin->setDecimals(1);
@@ -6314,12 +6390,12 @@ void ApplicationWindow::showStackOffsetsDialog()
     form->addRow(tr("Y Offset (%):"), yRow);
 
     QHBoxLayout *xRow = new QHBoxLayout();
-    QSlider *xSlider = new QSlider(Qt::Horizontal, &dlg);
+    QSlider *xSlider = new QSlider(Qt::Horizontal, dlg);
     xSlider->setRange(-1000, 2000);
     xSlider->setSingleStep(10);
     xSlider->setPageStep(100);
     xSlider->setValue(qRound(initXPct * 10.0));
-    QDoubleSpinBox *xSpin = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *xSpin = new QDoubleSpinBox(dlg);
     xSpin->setRange(-100.0, 200.0);
     xSpin->setSingleStep(1.0);
     xSpin->setDecimals(1);
@@ -6332,30 +6408,30 @@ void ApplicationWindow::showStackOffsetsDialog()
     vbox->addLayout(form);
 
     QCheckBox *normCheck =
-            new QCheckBox(tr("Normalize [0, 1] (Scale Each Curve to Unit Span)"), &dlg);
+            new QCheckBox(tr("Normalize [0, 1] (Scale Each Curve to Unit Span)"), dlg);
     normCheck->setChecked(initNorm);
     vbox->addWidget(normCheck);
 
     QCheckBox *autoScaleCheck =
-            new QCheckBox(tr("Auto-Rescale Axes (Individual Autoscale)"), &dlg);
+            new QCheckBox(tr("Auto-Rescale Axes (Individual Autoscale)"), dlg);
     autoScaleCheck->setChecked(initAutoScale);
     vbox->addWidget(autoScaleCheck);
 
     QCheckBox *revOrderCheck =
-            new QCheckBox(tr("Reverse Curve Order (Top-to-Bottom)"), &dlg);
+            new QCheckBox(tr("Reverse Curve Order (Top-to-Bottom)"), dlg);
     revOrderCheck->setChecked(initRevOrder);
     vbox->addWidget(revOrderCheck);
 
-    QCheckBox *livePreviewCheck = new QCheckBox(tr("Live Preview on Canvas"), &dlg);
+    QCheckBox *livePreviewCheck = new QCheckBox(tr("Live Preview on Canvas"), dlg);
     livePreviewCheck->setChecked(true);
     vbox->addWidget(livePreviewCheck);
 
     QHBoxLayout *btnRow = new QHBoxLayout();
-    QPushButton *resetBtn = new QPushButton(tr("Reset (0%, 0%)"), &dlg);
+    QPushButton *resetBtn = new QPushButton(tr("Reset (0%, 0%)"), dlg);
     btnRow->addWidget(resetBtn);
     btnRow->addStretch();
     QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
     btnRow->addWidget(btns);
     vbox->addLayout(btnRow);
 
@@ -6367,47 +6443,47 @@ void ApplicationWindow::showStackOffsetsDialog()
                           revOrderCheck->isChecked());
     };
 
-    QObject::connect(ySlider, &QSlider::valueChanged, &dlg, [&](int val) {
+    QObject::connect(ySlider, &QSlider::valueChanged, dlg, [&](int val) {
         ySpin->blockSignals(true);
         ySpin->setValue(double(val) / 10.0);
         ySpin->blockSignals(false);
         refreshLivePreview();
     });
-    QObject::connect(ySpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
+    QObject::connect(ySpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), dlg,
                      [&](double val) {
                          ySlider->blockSignals(true);
                          ySlider->setValue(qRound(val * 10.0));
                          ySlider->blockSignals(false);
                          refreshLivePreview();
                      });
-    QObject::connect(xSlider, &QSlider::valueChanged, &dlg, [&](int val) {
+    QObject::connect(xSlider, &QSlider::valueChanged, dlg, [&](int val) {
         xSpin->blockSignals(true);
         xSpin->setValue(double(val) / 10.0);
         xSpin->blockSignals(false);
         refreshLivePreview();
     });
-    QObject::connect(xSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
+    QObject::connect(xSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), dlg,
                      [&](double val) {
                          xSlider->blockSignals(true);
                          xSlider->setValue(qRound(val * 10.0));
                          xSlider->blockSignals(false);
                          refreshLivePreview();
                      });
-    QObject::connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int) { refreshLivePreview(); });
-    QObject::connect(normCheck, &QCheckBox::toggled, &dlg, [&](bool) { refreshLivePreview(); });
-    QObject::connect(autoScaleCheck, &QCheckBox::toggled, &dlg,
+    QObject::connect(normCheck, &QCheckBox::toggled, dlg, [&](bool) { refreshLivePreview(); });
+    QObject::connect(autoScaleCheck, &QCheckBox::toggled, dlg,
                      [&](bool) { refreshLivePreview(); });
-    QObject::connect(revOrderCheck, &QCheckBox::toggled, &dlg,
+    QObject::connect(revOrderCheck, &QCheckBox::toggled, dlg,
                      [&](bool) { refreshLivePreview(); });
-    QObject::connect(livePreviewCheck, &QCheckBox::toggled, &dlg, [&](bool checked) {
+    QObject::connect(livePreviewCheck, &QCheckBox::toggled, dlg, [&](bool checked) {
         if (checked)
             refreshLivePreview();
         else
             restoreInitialSnapshot();
     });
 
-    QObject::connect(resetBtn, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(resetBtn, &QPushButton::clicked, dlg, [&]() {
         modeCombo->blockSignals(true);
         modeCombo->setCurrentIndex(0);
         modeCombo->blockSignals(false);
@@ -6432,11 +6508,11 @@ void ApplicationWindow::showStackOffsetsDialog()
         refreshLivePreview();
     });
 
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        if (!safeG || !safeG->plotWidget())
+    if (dlgGuard.ptr->exec() == QDialog::Accepted) {
+        if (!safeSelf || !safeG || !safeG->plotWidget() || !dlgGuard.ptr)
             return;
         const int finalMode = modeCombo->currentData().toInt();
         const double finalY = ySpin->value();
@@ -6456,7 +6532,7 @@ void ApplicationWindow::showStackOffsetsDialog()
         if (safeMl)
             safeMl->pushUndoSnapshot(tr("Waterfall / Y-Offset Stack"), beforeUndoSnap);
         emit modified();
-    } else {
+    } else if (safeSelf && dlgGuard.ptr) {
         restoreInitialSnapshot();
     }
 }
@@ -7496,25 +7572,29 @@ void ApplicationWindow::plotPolarData()
 
     bool inRadians = false;
     QList<int> radiusCols;
+    QPointer<ApplicationWindow> safeSelf(this);
     if (!isNonInteractiveContext(this) && safeT->numCols() >= 2) {
-        QDialog dlg(this);
-        dlg.setWindowTitle(tr("Polar Plot"));
-        dlg.setMinimumWidth(380);
-        QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+        SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(this)) };
+        if (!dlgGuard.ptr)
+            return;
+        QDialog *dlg = dlgGuard.ptr.data();
+        dlg->setWindowTitle(tr("Polar Plot"));
+        dlg->setMinimumWidth(380);
+        QVBoxLayout *vbox = new QVBoxLayout(dlg);
         QFormLayout *form = new QFormLayout();
-        QComboBox *cbTheta = new QComboBox(&dlg);
+        QComboBox *cbTheta = new QComboBox(dlg);
         for (int c = 0; c < safeT->numCols(); ++c)
             cbTheta->addItem(safeT->colLabel(c), c);
         cbTheta->setCurrentIndex(qBound(0, thetaCol, safeT->numCols() - 1));
-        QComboBox *cbUnits = new QComboBox(&dlg);
+        QComboBox *cbUnits = new QComboBox(dlg);
         cbUnits->addItem(tr("Degrees (0–360°)"), false);
         cbUnits->addItem(tr("Radians (0–2π)"), true);
         form->addRow(tr("Angle Column (θ):"), cbTheta);
         form->addRow(tr("Angle Units:"), cbUnits);
         vbox->addLayout(form);
 
-        vbox->addWidget(new QLabel(tr("Radius Column(s) (r):"), &dlg));
-        QListWidget *rList = new QListWidget(&dlg);
+        vbox->addWidget(new QLabel(tr("Radius Column(s) (r):"), dlg));
+        QListWidget *rList = new QListWidget(dlg);
         for (int c = 0; c < safeT->numCols(); ++c) {
             QListWidgetItem *it = new QListWidgetItem(safeT->colLabel(c), rList);
             it->setData(Qt::UserRole, c);
@@ -7532,13 +7612,11 @@ void ApplicationWindow::plotPolarData()
         vbox->addWidget(rList, 1);
 
         QDialogButtonBox *btns =
-                new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-        QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-        QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+                new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+        QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+        QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
         vbox->addWidget(btns);
-        if (dlg.exec() != QDialog::Accepted)
-            return;
-        if (!safeT)
+        if (dlgGuard.ptr->exec() != QDialog::Accepted || !safeSelf || !safeT || !dlgGuard.ptr)
             return;
 
         thetaCol = cbTheta->currentData().toInt();
@@ -7567,7 +7645,7 @@ void ApplicationWindow::plotPolarData()
 
     if (radiusCols.isEmpty()) {
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Polar Plot"),
+            SafeModal::warning(this, tr("Polar Plot"),
                                  tr("Please select at least one radius column."));
         }
         return;
@@ -7613,7 +7691,7 @@ void ApplicationWindow::plotPolarData()
         ml->askOnCloseEvent(false);
         closeWindow(ml);
         if (!isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Polar Plot"),
+            SafeModal::warning(this, tr("Polar Plot"),
                                  tr("No valid finite (theta, r) numeric pairs were found."));
         }
         return;

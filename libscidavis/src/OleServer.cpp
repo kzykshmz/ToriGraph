@@ -180,6 +180,7 @@ QString selectGraphFirstMessage()
 #include <QFont>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QPainter>
 #include <QPen>
@@ -199,8 +200,10 @@ extern "C" HRESULT STDAPICALLTYPE SHCreateStdEnumFmtEtc(UINT cfmt, const FORMATE
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -464,9 +467,16 @@ QByteArray synthesizeDibFromEmf(const QByteArray &emfBytes, SIZEL extentHm)
         return {};
     if (extentHm.cx <= 0 || extentHm.cy <= 0) {
         ENHMETAHEADER hdr{};
-        if (GetEnhMetaFileHeader(hemf, sizeof(hdr), &hdr) != 0)
-            extentHm = SIZEL{ hdr.rclFrame.right - hdr.rclFrame.left,
-                              hdr.rclFrame.bottom - hdr.rclFrame.top };
+        if (GetEnhMetaFileHeader(hemf, sizeof(hdr), &hdr) != 0) {
+            const int64_t dx = int64_t(hdr.rclFrame.right) - int64_t(hdr.rclFrame.left);
+            const int64_t dy = int64_t(hdr.rclFrame.bottom) - int64_t(hdr.rclFrame.top);
+            if (dx > 0 && dy > 0) {
+                extentHm = SIZEL{
+                    static_cast<LONG>(std::min<int64_t>(dx, std::numeric_limits<LONG>::max())),
+                    static_cast<LONG>(std::min<int64_t>(dy, std::numeric_limits<LONG>::max()))
+                };
+            }
+        }
     }
     if (extentHm.cx <= 0 || extentHm.cy <= 0) {
         DeleteEnhMetaFile(hemf);
@@ -532,10 +542,12 @@ void reportEmbeddedOpenFailure(const QString &reason)
         qApp->setProperty("torigraph_last_ole_open_error", msg);
     if (ApplicationWindow::isNonInteractiveContext(nullptr))
         return;
-    QMessageBox box(QMessageBox::Critical, QObject::tr("Edit Embedded Graph"), msg,
-                    QMessageBox::Ok);
-    box.setWindowFlag(Qt::WindowStaysOnTopHint, true);
-    box.exec();
+    SafeWidgetGuard<QMessageBox> box{ QPointer<QMessageBox>(new QMessageBox(
+            QMessageBox::Critical, QObject::tr("Edit Embedded Graph"), msg, QMessageBox::Ok)) };
+    if (!box.ptr)
+        return;
+    box.ptr->setWindowFlag(Qt::WindowStaysOnTopHint, true);
+    box.ptr->exec();
 }
 
 // Hidden message-only window that owns the clipboard for the static (non-OLE) fallback:
@@ -771,12 +783,18 @@ void ensureRenderedPayload(OleGraphPayload *payload)
         } else if (g3d) {
             if (payload->targetWindow.isEmpty())
                 payload->targetWindow = g3d->name();
-            OleRenderedGraph rg = SciDAVisEmf::renderFromImage(captureGraph3DOleImage(g3d));
-            payload->emfBytes = rg.emfBytes;
-            payload->dibBytes = rg.dibBytes;
-            payload->pixelSize = rg.pixelSize;
-            if (payload->extentHm.cx <= 0 || payload->extentHm.cy <= 0)
-                payload->extentHm = rg.extentHm;
+            const QImage g3dImg = captureGraph3DOleImage(g3d);
+            if (!g3dImg.isNull()) {
+                OleRenderedGraph rg = SciDAVisEmf::renderFromImage(g3dImg);
+                payload->emfBytes = rg.emfBytes;
+                payload->dibBytes = rg.dibBytes;
+                payload->pixelSize = rg.pixelSize;
+                if (payload->extentHm.cx <= 0 || payload->extentHm.cy <= 0)
+                    payload->extentHm = rg.extentHm;
+            } else if (placeholderReason.isEmpty()) {
+                placeholderReason =
+                        QObject::tr("Could not capture the 3D graph image.");
+            }
         } else if (!payload->targetWindow.isEmpty()) {
             placeholderReason = QObject::tr("Graph \"%1\" was not found in the embedded project.")
                                         .arg(payload->targetWindow);
@@ -805,10 +823,14 @@ SIZEL naturalPayloadExtentHm(const OleGraphPayload &payload)
     if (payload.emfBytes.size() >= static_cast<int>(sizeof(ENHMETAHEADER))) {
         ENHMETAHEADER hdr{};
         std::memcpy(&hdr, payload.emfBytes.constData(), sizeof(hdr));
-        const LONG cx = hdr.rclFrame.right - hdr.rclFrame.left;
-        const LONG cy = hdr.rclFrame.bottom - hdr.rclFrame.top;
-        if (hdr.iType == EMR_HEADER && cx > 0 && cy > 0)
-            return SIZEL{ cx, cy };
+        const int64_t dx = int64_t(hdr.rclFrame.right) - int64_t(hdr.rclFrame.left);
+        const int64_t dy = int64_t(hdr.rclFrame.bottom) - int64_t(hdr.rclFrame.top);
+        if (hdr.iType == EMR_HEADER && dx > 0 && dy > 0) {
+            return SIZEL{
+                static_cast<LONG>(std::min<int64_t>(dx, std::numeric_limits<LONG>::max())),
+                static_cast<LONG>(std::min<int64_t>(dy, std::numeric_limits<LONG>::max()))
+            };
+        }
     }
     if (payload.pixelSize.width() > 0 && payload.pixelSize.height() > 0) {
         const LONG cx = std::max<LONG>(
@@ -1065,15 +1087,26 @@ class SciDAVisGraphObject final : public IOleObject,
             const QImage g3dImg = captureGraph3DOleImage(g3dGuard);
             if (!m_editor)
                 return S_FALSE;
-            if (g3dGuard) {
-                OleRenderedGraph rg = SciDAVisEmf::renderFromImage(g3dImg);
-                if (!rg.emfBytes.isEmpty()) {
-                    newEmf = rg.emfBytes;
-                    newDib = rg.dibBytes;
-                    newPx = rg.pixelSize;
-                    updateExtentPreservingSlideBox(rg.extentHm, rg.pixelSize);
-                }
+            if (!g3dGuard) {
+                if (errOut)
+                    *errOut = QObject::tr("The embedded graph window was closed or deleted.");
+                return OLE_E_BLANK;
             }
+            if (g3dImg.isNull()) {
+                if (errOut)
+                    *errOut = QObject::tr("Could not capture the 3D graph image.");
+                return E_FAIL;
+            }
+            OleRenderedGraph rg = SciDAVisEmf::renderFromImage(g3dImg);
+            if (rg.emfBytes.isEmpty()) {
+                if (errOut)
+                    *errOut = QObject::tr("The graph could not be drawn as a vector picture (EMF).");
+                return E_FAIL;
+            }
+            newEmf = rg.emfBytes;
+            newDib = rg.dibBytes;
+            newPx = rg.pixelSize;
+            updateExtentPreservingSlideBox(rg.extentHm, rg.pixelSize);
         }
 
         if (newEmf.isEmpty()) {
@@ -1245,7 +1278,7 @@ public:
                 updateOleQuitGuard();
                 if (standaloneEd && !ApplicationWindow::isNonInteractiveContext(standaloneEd)) {
                     ToriGraphOleUi::registerJapaneseStrings();
-                    QMessageBox::warning(
+                    SafeModal::warning(
                             standaloneEd,
                             ApplicationWindow::tr("PowerPoint Connection Lost"),
                             ApplicationWindow::tr(
@@ -1922,7 +1955,14 @@ public:
     HRESULT STDMETHODCALLTYPE Save(LPCOLESTR path, BOOL remember) override
     {
         ComPtr<IOleObject> alive(this);
-        syncFromEditor();
+        HRESULT syncHr = S_OK;
+        try {
+            syncHr = syncFromEditor();
+        } catch (...) {
+            return E_FAIL;
+        }
+        if (FAILED(syncHr))
+            return syncHr;
         std::wstring target = path ? path : m_filename;
         if (target.empty())
             return STG_E_INVALIDNAME;
@@ -2801,6 +2841,8 @@ int choosePngDpi(SIZEL extentHm)
         dpi -= 25;
     while (dpi > 72 && !fits(dpi))
         dpi -= 12;
+    if (!fits(dpi))
+        return 0;
     return dpi;
 }
 
@@ -2816,8 +2858,14 @@ QByteArray renderEmfToPng(const QByteArray &emfBytes, SIZEL extentHm, int *outDp
     if (extentHm.cx <= 0 || extentHm.cy <= 0) {
         ENHMETAHEADER hdr{};
         if (GetEnhMetaFileHeader(hemf, sizeof(hdr), &hdr) != 0) {
-            extentHm = SIZEL{ hdr.rclFrame.right - hdr.rclFrame.left,
-                              hdr.rclFrame.bottom - hdr.rclFrame.top };
+            const int64_t dx = int64_t(hdr.rclFrame.right) - int64_t(hdr.rclFrame.left);
+            const int64_t dy = int64_t(hdr.rclFrame.bottom) - int64_t(hdr.rclFrame.top);
+            if (dx > 0 && dy > 0) {
+                extentHm = SIZEL{
+                    static_cast<LONG>(std::min<int64_t>(dx, std::numeric_limits<LONG>::max())),
+                    static_cast<LONG>(std::min<int64_t>(dy, std::numeric_limits<LONG>::max()))
+                };
+            }
         }
     }
     const int dpi = choosePngDpi(extentHm);
@@ -2835,33 +2883,35 @@ QByteArray renderEmfToPng(const QByteArray &emfBytes, SIZEL extentHm, int *outDp
     QByteArray png;
     if (SciDAVisEmf::ensureGdiplusInitialized()) {
         QImage img(w, h, QImage::Format_ARGB32_Premultiplied);
-        img.fill(Qt::transparent);
         bool okGdip = false;
-        {
-            Gdiplus::Bitmap bmp(w, h, img.bytesPerLine(), PixelFormat32bppPARGB, img.bits());
-            Gdiplus::Graphics gfx(&bmp);
-            Gdiplus::Metafile meta(hemf, FALSE);
-            if (bmp.GetLastStatus() == Gdiplus::Ok && gfx.GetLastStatus() == Gdiplus::Ok
-                && meta.GetLastStatus() == Gdiplus::Ok) {
-                gfx.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
-                gfx.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-                gfx.SetPixelOffsetMode(Gdiplus::PixelOffsetModeDefault);
-                gfx.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-                // sRGB blending as on screen (HighQuality = gamma-corrected, lightens translucency)
-                gfx.SetCompositingQuality(Gdiplus::CompositingQualityAssumeLinear);
-                gfx.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-                if (gfx.DrawImage(&meta, Gdiplus::Rect(0, 0, w, h)) == Gdiplus::Ok) {
-                    gfx.Flush(Gdiplus::FlushIntentionSync);
-                    okGdip = true;
+        if (!img.isNull()) {
+            img.fill(Qt::transparent);
+            {
+                Gdiplus::Bitmap bmp(w, h, img.bytesPerLine(), PixelFormat32bppPARGB, img.bits());
+                Gdiplus::Graphics gfx(&bmp);
+                Gdiplus::Metafile meta(hemf, FALSE);
+                if (bmp.GetLastStatus() == Gdiplus::Ok && gfx.GetLastStatus() == Gdiplus::Ok
+                    && meta.GetLastStatus() == Gdiplus::Ok) {
+                    gfx.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+                    gfx.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                    gfx.SetPixelOffsetMode(Gdiplus::PixelOffsetModeDefault);
+                    gfx.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+                    // sRGB blending as on screen (HighQuality = gamma-corrected, lightens translucency)
+                    gfx.SetCompositingQuality(Gdiplus::CompositingQualityAssumeLinear);
+                    gfx.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
+                    if (gfx.DrawImage(&meta, Gdiplus::Rect(0, 0, w, h)) == Gdiplus::Ok) {
+                        gfx.Flush(Gdiplus::FlushIntentionSync);
+                        okGdip = true;
+                    }
                 }
             }
-        }
-        if (okGdip) {
-            img.setDotsPerMeterX(dpm);
-            img.setDotsPerMeterY(dpm);
-            QBuffer buf(&png);
-            if (buf.open(QIODevice::WriteOnly))
-                img.save(&buf, "PNG");
+            if (okGdip) {
+                img.setDotsPerMeterX(dpm);
+                img.setDotsPerMeterY(dpm);
+                QBuffer buf(&png);
+                if (buf.open(QIODevice::WriteOnly))
+                    img.save(&buf, "PNG");
+            }
         }
     }
 
@@ -3395,16 +3445,21 @@ void reportCopyResult(ApplicationWindow *app, const OleCopyResult &r, bool showD
 
     if (!showDialog || dialogMsg.isEmpty() || ApplicationWindow::isNonInteractiveContext(app))
         return;
-    QMessageBox box(r.ok ? QMessageBox::Information : QMessageBox::Warning,
-                    ToriGraphOleUi::copyForPowerPointLabel(), dialogMsg, QMessageBox::NoButton,
-                    app);
-    QPushButton *repair = nullptr;
+    QPointer<ApplicationWindow> appGuard(app);
+    SafeWidgetGuard<QMessageBox> box{ QPointer<QMessageBox>(new QMessageBox(
+            r.ok ? QMessageBox::Information : QMessageBox::Warning,
+            ToriGraphOleUi::copyForPowerPointLabel(), dialogMsg, QMessageBox::NoButton, app)) };
+    if (!box.ptr)
+        return;
+    QPointer<QPushButton> repair;
     if (r.registrationProblem)
-        repair = box.addButton(QObject::tr("Repair PowerPoint Link"), QMessageBox::ActionRole);
-    box.addButton(QMessageBox::Ok);
-    box.exec();
-    if (repair && box.clickedButton() == repair)
-        repairRegistrationInteractive(app);
+        repair = box.ptr->addButton(QObject::tr("Repair PowerPoint Link"), QMessageBox::ActionRole);
+    box.ptr->addButton(QMessageBox::Ok);
+    box.ptr->exec();
+    if (!box.ptr)
+        return;
+    if (repair && box.ptr->clickedButton() == repair.data() && appGuard)
+        repairRegistrationInteractive(appGuard.data());
 }
 
 bool hasRegistrationProblem(const RegistrationInfo &reg, QString *problemTextOut)
@@ -3436,8 +3491,8 @@ bool repairRegistrationInteractive(ApplicationWindow *app)
         app->statusBar()->showMessage(QString(msg).replace(QLatin1Char('\n'), QLatin1Char(' ')),
                                       12000);
     if (!ApplicationWindow::isNonInteractiveContext(app)) {
-        QMessageBox::information(app, QObject::tr("Repair PowerPoint Link (OLE Registration)"),
-                                 msg);
+        SafeModal::information(app, QObject::tr("Repair PowerPoint Link (OLE Registration)"),
+                               msg);
     }
     return ok;
 }

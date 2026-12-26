@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "QwtErrorPlotCurve.h"
+#include "Plot.h"
 #include "QwtBarCurve.h"
 #include "core/column/Column.h"
 
@@ -37,6 +38,92 @@
 #include <QLocale>
 #include <cmath>
 #include <limits>
+
+namespace {
+
+// Fallback for StackPercent100 when scale / maxAbs overflows (tiny positive maxAbs < ~1e-306):
+// compute (e / maxAbs) * (100 / absTotal) directly so error bars stay accurate and finite.
+double scalePercent100Error(const QwtBarCurve *bar, int idx, double e)
+{
+    if (!bar || idx < 0 || idx >= bar->dataSize() || e == 0.0 || !std::isfinite(e))
+        return 0.0;
+    const Plot *p = dynamic_cast<const Plot *>(bar->plot());
+    if (!p)
+        return 0.0;
+
+    const bool isVert = (bar->orientation() == QwtBarCurve::Vertical);
+    const double catVal = isVert ? bar->x(idx) : bar->y(idx);
+    const double selfVal = isVert ? bar->y(idx) : bar->x(idx);
+    if (!std::isfinite(catVal) || !std::isfinite(selfVal))
+        return 0.0;
+
+    double absTotal = 0.0;
+    double maxAbs = 0.0;
+    const double tol = 1e-12 * qMax(1.0, std::fabs(catVal));
+    const QList<QwtPlotItem *> items = const_cast<Plot *>(p)->curvesList();
+    for (QwtPlotItem *item : items) {
+        const auto *bc = dynamic_cast<const QwtBarCurve *>(item);
+        if (!bc || !bc->isVisible())
+            continue;
+        if (bc->orientation() != bar->orientation() || bc->xAxis() != bar->xAxis()
+            || bc->yAxis() != bar->yAxis() || bc->stackMode() != bar->stackMode())
+            continue;
+
+        double val = 0.0;
+        if (bc == bar) {
+            val = selfVal;
+        } else {
+            int matchIdx = -1;
+            const int bSize = bc->dataSize();
+            if (idx < bSize) {
+                const double candCat = isVert ? bc->x(idx) : bc->y(idx);
+                if (std::isfinite(candCat) && std::fabs(candCat - catVal) <= tol)
+                    matchIdx = idx;
+            }
+            if (matchIdx < 0) {
+                for (int j = 0; j < bSize; ++j) {
+                    const double candCat = isVert ? bc->x(j) : bc->y(j);
+                    if (std::isfinite(candCat) && std::fabs(candCat - catVal) <= tol) {
+                        matchIdx = j;
+                        break;
+                    }
+                }
+            }
+            if (matchIdx >= 0) {
+                bool masked = false;
+                if (bc->hasAnyMaskedPoints()) {
+                    Column *ox = nullptr;
+                    Column *oy = nullptr;
+                    bc->resolveColumns(ox, oy);
+                    masked = bc->isPointMaskedFast(matchIdx, ox, oy);
+                }
+                if (!masked) {
+                    const double candVal = isVert ? bc->y(matchIdx) : bc->x(matchIdx);
+                    if (std::isfinite(candVal))
+                        val = candVal;
+                }
+            }
+        }
+
+        const double av = std::fabs(val);
+        if (av > 0.0) {
+            if (av > maxAbs) {
+                if (maxAbs > 0.0)
+                    absTotal *= (maxAbs / av);
+                maxAbs = av;
+            }
+            absTotal += av / maxAbs;
+        }
+    }
+
+    if (!(absTotal > 0.0) || !(maxAbs > 0.0))
+        return 0.0;
+    const double scale = 100.0 / absTotal;
+    const double scaled = (e / maxAbs) * scale;
+    return std::isfinite(scaled) ? scaled : 0.0;
+}
+
+} // namespace
 
 QwtErrorPlotCurve::QwtErrorPlotCurve(int orientation, Table *t, const QString &name)
     : DataCurve(t, QString(), name), d_master_curve(NULL)
@@ -84,7 +171,14 @@ QColor QwtErrorPlotCurve::bandFillColor() const
 void QwtErrorPlotCurve::drawErrorBand(QPainter *painter, const QwtScaleMap &xMap,
                                       const QwtScaleMap &yMap, int from, int to) const
 {
-    if (!d_master_curve || !painter)
+    const int n = dataSize();
+    if (!d_master_curve || !painter || n <= 0)
+        return;
+    if (from < 0)
+        from = 0;
+    if (to < 0 || to >= n)
+        to = n - 1;
+    if (from > to)
         return;
     const bool vertical = (type != Horizontal);
     const QwtScaleMap &valMap = vertical ? yMap : xMap;
@@ -208,11 +302,16 @@ void QwtErrorPlotCurve::drawErrorBand(QPainter *painter, const QwtScaleMap &xMap
 void QwtErrorPlotCurve::draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                              int from, int to) const
 {
-    if (!painter || dataSize() <= 0)
+    const int n = dataSize();
+    if (!painter || n <= 0)
         return;
 
-    if (to < 0)
-        to = dataSize() - 1;
+    if (from < 0)
+        from = 0;
+    if (to < 0 || to >= n)
+        to = n - 1;
+    if (from > to)
+        return;
 
     painter->save();
     if (d_band) {
@@ -227,7 +326,14 @@ void QwtErrorPlotCurve::draw(QPainter *painter, const QwtScaleMap &xMap, const Q
 void QwtErrorPlotCurve::drawErrorBars(QPainter *painter, const QwtScaleMap &xMap,
                                       const QwtScaleMap &yMap, int from, int to) const
 {
-    if (!d_master_curve)
+    const int n = dataSize();
+    if (!d_master_curve || !painter || n <= 0)
+        return;
+    if (from < 0)
+        from = 0;
+    if (to < 0 || to >= n)
+        to = n - 1;
+    if (from > to)
         return;
 
     if (testRenderHint(QwtPlotItem::RenderAntialiased))
@@ -544,9 +650,11 @@ bool QwtErrorPlotCurve::loadData()
         double px = d_master_curve->x(i);
         double py = d_master_curve->y(i);
         double barScale = 1.0;
+        bool hasStackedRange = false;
         if (isStackedBar) {
             double baseVal = 0.0, topVal = 0.0;
             if (masterBar->stackedValueRange(i, baseVal, topVal, &barScale)) {
+                hasStackedRange = true;
                 if (isVertBar)
                     py = topVal;
                 else
@@ -577,7 +685,9 @@ bool QwtErrorPlotCurve::loadData()
             rawEs[i] = e;
             if (isPct100
                 && ((isVertBar && type == Vertical) || (!isVertBar && type == Horizontal))) {
-                e *= barScale;
+                e = (hasStackedRange && barScale == 0.0 && e != 0.0)
+                        ? scalePercent100Error(masterBar, i, e)
+                        : (e * barScale);
             }
         } else {
             e = std::numeric_limits<double>::quiet_NaN();
@@ -626,15 +736,19 @@ bool QwtErrorPlotCurve::syncStackedTops()
         double py = bar->y(i);
         double barScale = 1.0;
         double baseVal = 0.0, topVal = 0.0;
-        if (bar->stackedValueRange(i, baseVal, topVal, &barScale)) {
+        const bool hasStackedRange = bar->stackedValueRange(i, baseVal, topVal, &barScale);
+        if (hasStackedRange) {
             if (isVert)
                 py = topVal;
             else
                 px = topVal;
         }
         double e = d_raw_err[i];
-        if (std::isfinite(e) && scaleErr)
-            e *= barScale;
+        if (std::isfinite(e) && scaleErr) {
+            e = (hasStackedRange && barScale == 0.0 && e != 0.0)
+                    ? scalePercent100Error(bar, i, e)
+                    : (e * barScale);
+        }
         xs[i] = px;
         ys[i] = py;
         es[i] = e;

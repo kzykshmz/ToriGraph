@@ -31,6 +31,7 @@
 #include "RecalcEngine.h"
 
 #include <QApplication>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 
 #include <gsl/gsl_sort.h>
@@ -45,7 +46,8 @@ Interpolation::Interpolation(ApplicationWindow *parent, Graph *g, const QString 
     : Filter(parent, g)
 {
     init(m);
-    setDataFromCurve(curveTitle);
+    if (!d_init_err)
+        setDataFromCurve(curveTitle);
 }
 
 Interpolation::Interpolation(ApplicationWindow *parent, Graph *g, const QString &curveTitle,
@@ -53,7 +55,8 @@ Interpolation::Interpolation(ApplicationWindow *parent, Graph *g, const QString 
     : Filter(parent, g)
 {
     init(m);
-    setDataFromCurve(curveTitle, start, end);
+    if (!d_init_err)
+        setDataFromCurve(curveTitle, start, end);
 }
 
 Interpolation::Interpolation(ApplicationWindow *parent, int m)
@@ -67,11 +70,15 @@ void Interpolation::init(int m)
     if (m < 0 || m > 2) {
         if (!isSilentOrNonInteractive()
             && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Unknown interpolation method. Valid values are: 0 - Linear, "
-                                     "1 - Cubic, 2 - Akima."));
+            QPointer<Interpolation> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Unknown interpolation method. Valid values are: 0 - Linear, "
+                                   "1 - Cubic, 2 - Akima."));
+            if (!self)
+                return;
         }
+        d_method = -1;
         d_init_err = true;
         return;
     }
@@ -96,6 +103,10 @@ void Interpolation::init(int m)
 
 void Interpolation::setDataCurve(int curve, double start, double end)
 {
+    if (d_method < 0 || d_method > 2) {
+        d_init_err = true;
+        return;
+    }
     if (start > end)
         qSwap(start, end);
     d_range_clipped = false;
@@ -103,9 +114,12 @@ void Interpolation::setDataCurve(int curve, double start, double end)
     // [start, end] only would change the spline (and leave nothing to interpolate in a gap
     // between two points). Filter::setDataCurve sets d_from / d_to to the data range. A repeated
     // X is checked below, on the points the interpolant is built from.
+    QPointer<Interpolation> self(this);
     d_defer_duplicate_check = true;
     Filter::setDataCurve(curve, -std::numeric_limits<double>::infinity(),
                          std::numeric_limits<double>::infinity());
+    if (!self)
+        return;
     d_defer_duplicate_check = false;
     if (d_init_err || d_x.empty())
         return;
@@ -117,18 +131,25 @@ void Interpolation::setDataCurve(int curve, double start, double end)
 bool Interpolation::setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
                                      int startRow, int endRow, double xFrom, double xTo)
 {
+    if (d_method < 0 || d_method > 2) {
+        d_init_err = true;
+        return false;
+    }
     if (xFrom > xTo)
         qSwap(xFrom, xTo);
     d_init_err = false;
     d_range_clipped = false;
     d_table = t;
     d_curve = nullptr;
+    QPointer<Interpolation> self(this);
     d_defer_duplicate_check = true;
     const double negInf = -std::numeric_limits<double>::infinity();
     const double posInf = std::numeric_limits<double>::infinity();
     const bool ok = RecalcManager::readTableXYData(t, xColName, yColName, startRow, endRow,
                                                    negInf, posInf, true, d_x, d_y, d_indices)
             && isDataAcceptable();
+    if (!self)
+        return false;
     d_defer_duplicate_check = false;
     if (!ok || d_x.empty()) {
         d_init_err = true;
@@ -139,7 +160,7 @@ bool Interpolation::setDataFromTable(Table *t, const QString &xColName, const QS
     d_from = d_data_x_min;
     d_to = d_data_x_max;
     finalizeInterpolantWindow(xFrom, xTo);
-    return !d_init_err;
+    return !self.isNull() && !d_init_err;
 }
 
 void Interpolation::finalizeInterpolantWindow(double start, double end)
@@ -147,15 +168,19 @@ void Interpolation::finalizeInterpolantWindow(double start, double end)
     const double from = std::max(start, d_data_x_min);
     const double to = std::min(end, d_data_x_max);
     if (!(from < to)) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("The interpolation range from %1 to %2 does not overlap the X "
-                                     "range of the data (%3 to %4).")
-                                          .arg(start)
-                                          .arg(end)
-                                          .arg(d_data_x_min)
-                                          .arg(d_data_x_max));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Interpolation> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("The interpolation range from %1 to %2 does not overlap the X "
+                                   "range of the data (%3 to %4).")
+                                        .arg(start)
+                                        .arg(end)
+                                        .arg(d_data_x_min)
+                                        .arg(d_data_x_max));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
@@ -190,15 +215,22 @@ void Interpolation::finalizeInterpolantWindow(double start, double end)
         d_y = std::vector<double>(d_y.begin() + lo, d_y.begin() + hi);
         d_indices = std::vector<size_t>(d_indices.begin() + lo, d_indices.begin() + hi);
     }
-    if (!isDataAcceptable())
-        d_init_err = true;
+    QPointer<Interpolation> self(this);
+    if (!isDataAcceptable()) {
+        if (self)
+            d_init_err = true;
+    }
 }
 
 void Interpolation::output()
 {
+    if (d_init_err)
+        return;
     std::vector<double> X(d_points);
     std::vector<double> Y(d_points);
     calculateOutputData(X, Y);
+    if (d_init_err)
+        return;
     d_last_out_x = X;
     d_last_out_y = Y;
     if (d_plot_result && d_graph)
@@ -211,21 +243,28 @@ void Interpolation::setMethod(int m)
             || (qApp && qApp->property("torigraph_noninteractive").toBool());
     if (m < 0 || m > 2) {
         if (!quiet) {
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("Error"),
-                                  tr("Unknown interpolation method, valid values are: 0 - Linear, "
-                                     "1 - Cubic, 2 - Akima."));
+            QPointer<Interpolation> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(), tr("Error"),
+                                tr("Unknown interpolation method, valid values are: 0 - Linear, "
+                                   "1 - Cubic, 2 - Akima."));
+            if (!self)
+                return;
         }
+        d_method = -1;
         d_init_err = true;
         return;
     }
     unsigned min_points = (m == Linear) ? 2u : static_cast<unsigned>(m + 3);
     if (d_x.size() < min_points) {
         if (!quiet) {
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("You need at least %1 points in order to perform this "
-                                     "operation!")
-                                          .arg(min_points));
+            QPointer<Interpolation> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("You need at least %1 points in order to perform this "
+                                   "operation!")
+                                        .arg(min_points));
+            if (!self)
+                return;
         }
         d_init_err = true;
         return;
@@ -236,7 +275,8 @@ void Interpolation::setMethod(int m)
 
 void Interpolation::calculateOutputData(std::vector<double>& x, std::vector<double>& y)
 {
-    if (d_points <= 0 || d_x.size() < static_cast<size_t>(std::max(2, d_min_points))
+    if (d_method < 0 || d_method > 2 || d_points <= 0
+        || d_x.size() < static_cast<size_t>(std::max(2, d_min_points))
         || d_y.size() < d_x.size()) {
         d_init_err = true;
         return;
@@ -250,6 +290,10 @@ void Interpolation::calculateOutputData(std::vector<double>& x, std::vector<doub
     }
 
     gsl_interp_accel *acc = gsl_interp_accel_alloc();
+    if (!acc) {
+        d_init_err = true;
+        return;
+    }
     const gsl_interp_type *method = nullptr;
     switch (d_method) {
     case 0:
@@ -262,25 +306,32 @@ void Interpolation::calculateOutputData(std::vector<double>& x, std::vector<doub
         method = gsl_interp_akima;
         break;
     default:
-        method = gsl_interp_linear;
-        break;
+        gsl_interp_accel_free(acc);
+        d_init_err = true;
+        return;
     }
 
     gsl_spline *interp = gsl_spline_alloc(method, d_x.size());
     if (!interp || gsl_spline_init(interp, d_x.data(), d_y.data(), d_x.size()) != 0) {
         if (interp)
             gsl_spline_free(interp);
-        if (acc)
-            gsl_interp_accel_free(acc);
+        gsl_interp_accel_free(acc);
         d_init_err = true;
         return;
     }
 
     const double xMin = d_x.front();
     const double xMax = d_x.back();
-    const double step = (d_points > 1) ? ((d_to - d_from) / static_cast<double>(d_points - 1)) : 0.0;
     for (int j = 0; j < d_points; j++) {
-        const double rawX = (j == 0) ? d_from : ((j == d_points - 1) ? d_to : (d_from + j * step));
+        double rawX;
+        if (j == 0) {
+            rawX = d_from;
+        } else if (j == d_points - 1) {
+            rawX = d_to;
+        } else {
+            const double t = static_cast<double>(j) / static_cast<double>(d_points - 1);
+            rawX = (1.0 - t) * d_from + t * d_to;
+        }
         x[j] = rawX;
         const double evalX = std::clamp(rawX, xMin, xMax);
         y[j] = gsl_spline_eval(interp, evalX, acc);
@@ -292,6 +343,8 @@ void Interpolation::calculateOutputData(std::vector<double>& x, std::vector<doub
 
 bool Interpolation::isDataAcceptable() const
 {
+    if (d_method < 0 || d_method > 2)
+        return false;
     if (!Filter::isDataAcceptable())
         return false;
 
@@ -309,10 +362,13 @@ bool Interpolation::isDataAcceptable() const
         if (!(d_x[i - 1] < d_x[i])) {
             if (!isSilentOrNonInteractive()
                 && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
-                QMessageBox::critical((ApplicationWindow *)parent(),
-                                      tr("ToriGraph") + " - " + tr("Error"),
-                                      tr("Several data points have the same x value causing divisions "
-                                         "by zero, operation aborted!"));
+                QPointer<const Interpolation> self(this);
+                SafeModal::critical((ApplicationWindow *)parent(),
+                                    tr("ToriGraph") + " - " + tr("Error"),
+                                    tr("Several data points have the same x value causing divisions "
+                                       "by zero, operation aborted!"));
+                if (!self)
+                    return false;
             }
             return false;
         }

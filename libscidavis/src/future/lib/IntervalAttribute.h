@@ -32,6 +32,8 @@
 
 #include "Interval.h"
 #include <QList>
+#include <algorithm>
+#include <limits>
 
 //! A class representing an interval-based attribute
 template<class T>
@@ -124,8 +126,13 @@ public:
 
     void removeRows(int first, int count)
     {
+        if (first < 0 || count <= 0)
+            return;
+        const qint64 end64 = static_cast<qint64>(first) + static_cast<qint64>(count);
+        const int last = static_cast<int>(
+                (std::min)(end64 - 1, static_cast<qint64>((std::numeric_limits<int>::max)())));
         QList<Interval<int>> temp_list;
-        Interval<int> i(first, first + count - 1);
+        Interval<int> i(first, last);
         // first: remove the relevant rows from all intervals
         for (int c = 0; c < d_intervals.size(); c++) {
             temp_list = Interval<int>::subtract(d_intervals.at(c), i);
@@ -143,7 +150,7 @@ public:
         }
         // second: translate all intervals that start at 'first+count' or later
         for (int c = 0; c < d_intervals.size(); c++) {
-            if (d_intervals.at(c).start() >= first + count)
+            if (static_cast<qint64>(d_intervals.at(c).start()) >= end64)
                 d_intervals[c].translate(-count);
         }
         // third: merge as many intervals as possible
@@ -274,13 +281,17 @@ public:
 
     void removeRows(int first, int count)
     {
+        if (first < 0 || count <= 0)
+            return;
+        const qint64 end64 = static_cast<qint64>(first) + static_cast<qint64>(count);
+        const int last = static_cast<int>(
+                (std::min)(end64 - 1, static_cast<qint64>((std::numeric_limits<int>::max)())));
         int c;
         // first: remove the relevant rows from all intervals
-        Interval<int>::subtractIntervalFromList(&d_intervals,
-                                                Interval<int>(first, first + count - 1));
+        Interval<int>::subtractIntervalFromList(&d_intervals, Interval<int>(first, last));
         // second: translate all intervals that start at 'first+count' or later
         for (c = 0; c < d_intervals.size(); c++) {
-            if (d_intervals.at(c).start() >= first + count)
+            if (static_cast<qint64>(d_intervals.at(c).start()) >= end64)
                 d_intervals[c].translate(-count);
         }
         // third: merge as many intervals as possible

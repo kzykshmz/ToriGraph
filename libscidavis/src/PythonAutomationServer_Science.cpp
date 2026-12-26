@@ -1078,17 +1078,29 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                 if (xr.size() >= 3) {
                     std::vector<double> d2;
                     d2.reserve(xr.size());
-                    for (size_t i = 1; i + 1 < xr.size(); ++i)
-                        d2.push_back(xr[i] - 0.5 * (xr[i - 1] + xr[i + 1]));
+                    for (size_t i = 1; i + 1 < xr.size(); ++i) {
+                        const double v = xr[i] - 0.5 * (xr[i - 1] + xr[i + 1]);
+                        if (std::isfinite(v))
+                            d2.push_back(v);
+                    }
                     auto median = [](std::vector<double> v) {
+                        if (v.empty())
+                            return 0.0;
                         auto mid = v.begin() + v.size() / 2;
                         std::nth_element(v.begin(), mid, v.end());
                         return *mid;
                     };
-                    const double med = median(d2);
-                    for (double &v : d2)
-                        v = std::fabs(v - med);
-                    xNoise = 1.4826 * median(d2) / std::sqrt(1.5);
+                    if (!d2.empty()) {
+                        const double med = median(d2);
+                        std::vector<double> absDev;
+                        absDev.reserve(d2.size());
+                        for (double v : d2) {
+                            const double ad = std::fabs(v - med);
+                            if (std::isfinite(ad))
+                                absDev.push_back(ad);
+                        }
+                        xNoise = 1.4826 * median(absDev) / std::sqrt(1.5);
+                    }
                     const auto mm = std::minmax_element(xr.begin(), xr.end());
                     const double span = *mm.second - *mm.first;
                     const double scale = std::max(std::fabs(*mm.first), std::fabs(*mm.second));
@@ -1756,18 +1768,30 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                     std::vector<double> res2;
                     res2.reserve(size_t(n));
                     for (int k = 1; k + 1 < n; ++k) {
-                        res2.push_back(pts[size_t(k)].second
-                                       - 0.5 * (pts[size_t(k - 1)].second + pts[size_t(k + 1)].second));
+                        const double rv = pts[size_t(k)].second
+                                - 0.5 * (pts[size_t(k - 1)].second + pts[size_t(k + 1)].second);
+                        if (std::isfinite(rv))
+                            res2.push_back(rv);
                     }
                     auto median = [](std::vector<double> v) {
+                        if (v.empty())
+                            return 0.0;
                         auto mid = v.begin() + v.size() / 2;
                         std::nth_element(v.begin(), mid, v.end());
                         return *mid;
                     };
-                    const double med = median(res2);
-                    for (double &v : res2)
-                        v = std::fabs(v - med);
-                    const double sigma = 1.4826 * median(res2) / std::sqrt(1.5);
+                    double sigma = 0.0;
+                    if (!res2.empty()) {
+                        const double med = median(res2);
+                        std::vector<double> absDev;
+                        absDev.reserve(res2.size());
+                        for (double v : res2) {
+                            const double ad = std::fabs(v - med);
+                            if (std::isfinite(ad))
+                                absDev.push_back(ad);
+                        }
+                        sigma = 1.4826 * median(absDev) / std::sqrt(1.5);
+                    }
                     const int m = 2;
                     std::vector<double> sm(static_cast<size_t>(n), 0.0);
                     for (int k = 0; k < n; ++k) {
@@ -4297,13 +4321,24 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         const bool wantBiplot = optionalJsonBool(params, QStringLiteral("biplot"), true);
         QStringList colNames;
         QVector<int> colIdxs;
+        QSet<int> seenCols;
+        static constexpr int kMaxStatsCols = 512;
         if (params.contains(QStringLiteral("cols")) && !params.value(QStringLiteral("cols")).isNull()) {
             const QJsonValue colsVal = params.value(QStringLiteral("cols"));
             if (colsVal.isArray()) {
-                for (const QJsonValue &cv : colsVal.toArray()) {
+                const QJsonArray ca = colsVal.toArray();
+                if (ca.size() > kMaxStatsCols) {
+                    throwInvalidParams(
+                            QStringLiteral("stats.pca 'cols' exceeds maximum count (%1).")
+                                    .arg(kMaxStatsCols));
+                }
+                for (const QJsonValue &cv : ca) {
                     const int ci = resolveColumnIndex(t, cv, true);
-                    colIdxs.append(ci);
-                    colNames << t->colLabel(ci);
+                    if (!seenCols.contains(ci)) {
+                        seenCols.insert(ci);
+                        colIdxs.append(ci);
+                        colNames << t->colLabel(ci);
+                    }
                 }
             } else if (colsVal.isString() || colsVal.isDouble()) {
                 const int ci = resolveColumnIndex(t, colsVal, true);
@@ -4316,6 +4351,11 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         } else {
             for (int c = 0; c < t->numCols(); ++c) {
                 if (t->column(c) && t->column(c)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+                    if (colIdxs.size() >= kMaxStatsCols) {
+                        throwInvalidParams(
+                                QStringLiteral("stats.pca supports at most %1 numeric columns.")
+                                        .arg(kMaxStatsCols));
+                    }
                     colIdxs.append(c);
                     colNames << t->colLabel(c);
                 }
@@ -4375,15 +4415,36 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         Table *t = resolveTable(d_app, params);
         QStringList colNames;
         QVector<int> colIdxs;
-        if (params.value(QStringLiteral("cols")).isArray()) {
-            for (const QJsonValue &cv : params.value(QStringLiteral("cols")).toArray()) {
+        QSet<int> seenCols;
+        static constexpr int kMaxCorrCols = 512;
+        if (params.contains(QStringLiteral("cols")) && !params.value(QStringLiteral("cols")).isNull()) {
+            const QJsonValue colsVal = params.value(QStringLiteral("cols"));
+            if (!colsVal.isArray()) {
+                throwInvalidParams(
+                        QStringLiteral("stats.correlation 'cols' must be a list of column names or indices."));
+            }
+            const QJsonArray ca = colsVal.toArray();
+            if (ca.size() > kMaxCorrCols) {
+                throwInvalidParams(
+                        QStringLiteral("stats.correlation 'cols' exceeds maximum count (%1).")
+                                .arg(kMaxCorrCols));
+            }
+            for (const QJsonValue &cv : ca) {
                 const int ci = resolveColumnIndex(t, cv, true);
-                colIdxs.append(ci);
-                colNames << t->colLabel(ci);
+                if (!seenCols.contains(ci)) {
+                    seenCols.insert(ci);
+                    colIdxs.append(ci);
+                    colNames << t->colLabel(ci);
+                }
             }
         } else {
             for (int c = 0; c < t->numCols(); ++c) {
                 if (t->column(c) && t->column(c)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+                    if (colIdxs.size() >= kMaxCorrCols) {
+                        throwInvalidParams(
+                                QStringLiteral("stats.correlation supports at most %1 numeric columns.")
+                                        .arg(kMaxCorrCols));
+                    }
                     colIdxs.append(c);
                     colNames << t->colLabel(c);
                 }
@@ -5120,10 +5181,35 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                            ? parseBoundedInt(params, QStringLiteral("n_points"), 100, 5, 4000)
                            : parseBoundedInt(params, QStringLiteral("points"), 100, 5, 4000));
         QRect roi;
-        if (params.contains(QStringLiteral("roi")) && params.value(QStringLiteral("roi")).isArray()) {
+        if (params.contains(QStringLiteral("roi")) && !params.value(QStringLiteral("roi")).isNull()) {
+            if (!params.value(QStringLiteral("roi")).isArray()) {
+                throwInvalidParams(QStringLiteral(
+                        "digitizer.extract 'roi' must be a 4-element array [x, y, w, h]."));
+            }
             const QJsonArray ra = params.value(QStringLiteral("roi")).toArray();
-            if (ra.size() >= 4)
-                roi = QRect(ra[0].toInt(), ra[1].toInt(), ra[2].toInt(), ra[3].toInt());
+            if (!ra.isEmpty()) {
+                if (ra.size() != 4) {
+                    throwInvalidParams(QStringLiteral(
+                            "digitizer.extract 'roi' must have exactly 4 elements [x, y, w, h]."));
+                }
+                const int rx = parseStrictJsonInt(ra[0], QStringLiteral("roi[0]"));
+                const int ry = parseStrictJsonInt(ra[1], QStringLiteral("roi[1]"));
+                const int rw = parseStrictJsonInt(ra[2], QStringLiteral("roi[2]"));
+                const int rh = parseStrictJsonInt(ra[3], QStringLiteral("roi[3]"));
+                if (rx < 0 || ry < 0 || rw <= 0 || rh <= 0
+                    || qint64(rx) + qint64(rw) > qint64(img.width())
+                    || qint64(ry) + qint64(rh) > qint64(img.height())) {
+                    throwInvalidParams(
+                            QStringLiteral("digitizer.extract 'roi' [%1, %2, %3, %4] is invalid or exceeds image bounds (%5x%6).")
+                                    .arg(rx)
+                                    .arg(ry)
+                                    .arg(rw)
+                                    .arg(rh)
+                                    .arg(img.width())
+                                    .arg(img.height()));
+                }
+                roi = QRect(rx, ry, rw, rh);
+            }
         }
 
         const QVector<QPointF> pts = GraphDigitizer::autoTraceCurveByColor(img, cal, targetColor,

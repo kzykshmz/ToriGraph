@@ -70,6 +70,7 @@
 #include "IconLoader.h"
 #include "MenuDisposal.h"
 #include "ModernUiTheme.h"
+#include "SafeModalDialog.h"
 #include <algorithm>
 #include <memory>
 #include <QUndoCommand>
@@ -964,7 +965,8 @@ void Table::insertColumns(int before, QList<Column *> new_cols)
 
 void Table::removeColumns(int first, int count)
 {
-    if (count < 1 || first < 0 || first + count > columnCount())
+    if (count < 1 || first < 0
+        || static_cast<qint64>(first) + static_cast<qint64>(count) > columnCount())
         return;
     WAIT_CURSOR;
     BulkColumnChangeGuard bulk(d_view);
@@ -1006,11 +1008,18 @@ void Table::removeColumn(Column *col)
 
 void Table::removeRows(int first, int count)
 {
-    if (count < 1 || first < 0 || first + count > rowCount())
+    if (count < 1 || first < 0
+        || static_cast<qint64>(first) + static_cast<qint64>(count) > rowCount())
         return;
     WAIT_CURSOR;
+    const int new_row_count = d_table_private.rowCount() - count;
     beginMacro(QObject::tr("%1: remove %2 row(s)").arg(name()).arg(count));
     exec(new MixedShiftSuppressMarkerCmd(this, true));
+    // Defer formula auto-recalculation until all columns and the table row count have been
+    // shrunk; otherwise removing rows from a later source column triggers dependent recalc
+    // mid-loop while d_table_private.rowCount() still holds the old count, extending an
+    // earlier formula column back to old_row_count.
+    ++d_formula_recalc_defer_depth;
     int end = d_table_private.columnCount();
     QVector<QPair<Column *, QVariantMap>> oldMixed;
     oldMixed.reserve(end);
@@ -1025,8 +1034,19 @@ void Table::removeRows(int first, int count)
         if (next != entry.second)
             pushMixedTextsMapChange(this, entry.first, entry.second, next);
     }
-    exec(new TableSetNumberOfRowsCmd(d_table_private, d_table_private.rowCount() - count));
+    exec(new TableSetNumberOfRowsCmd(d_table_private, new_row_count));
     exec(new MixedShiftSuppressMarkerCmd(this, false));
+    --d_formula_recalc_defer_depth;
+    if (d_formula_recalc_defer_depth == 0 && end > 0) {
+        if (new_row_count > 0) {
+            const QVariant prevIncludeChanged = property("_tg_recalc_include_changed");
+            setProperty("_tg_recalc_include_changed", true);
+            emit dataChanged(0, 0, new_row_count - 1, end - 1);
+            setProperty("_tg_recalc_include_changed", prevIncludeChanged);
+        } else if (::Table *legacy = qobject_cast<::Table *>(d_view.data())) {
+            legacy->scheduleOrRunDependentRecalc(-1, 0);
+        }
+    }
     endMacro();
     RESET_CURSOR;
 }
@@ -1035,9 +1055,13 @@ void Table::insertRows(int before, int count)
 {
     if (count < 1 || before < 0 || before > rowCount())
         return;
-    WAIT_CURSOR;
     const int old_row_count = rowCount();
-    int new_row_count = old_row_count + count;
+    const qint64 new_row_count64 =
+            static_cast<qint64>(old_row_count) + static_cast<qint64>(count);
+    if (new_row_count64 > (std::numeric_limits<int>::max)())
+        return;
+    WAIT_CURSOR;
+    const int new_row_count = static_cast<int>(new_row_count64);
     beginMacro(QObject::tr("%1: insert %2 row(s)").arg(name()).arg(count));
     exec(new MixedShiftSuppressMarkerCmd(this, true));
     // Defer formula auto-recalculation until all columns have inserted the new rows and had
@@ -1069,8 +1093,12 @@ void Table::insertRows(int before, int count)
     setRowCount(new_row_count);
     exec(new MixedShiftSuppressMarkerCmd(this, false));
     --d_formula_recalc_defer_depth;
-    if (d_formula_recalc_defer_depth == 0 && end > 0 && new_row_count > before)
+    if (d_formula_recalc_defer_depth == 0 && end > 0 && new_row_count > before) {
+        const QVariant prevIncludeChanged = property("_tg_recalc_include_changed");
+        setProperty("_tg_recalc_include_changed", true);
         emit dataChanged(before, 0, new_row_count - 1, end - 1);
+        setProperty("_tg_recalc_include_changed", prevIncludeChanged);
+    }
     endMacro();
     RESET_CURSOR;
 }
@@ -1083,6 +1111,10 @@ void Table::setRowCount(int new_size)
     beginMacro(QObject::tr("%1: set the number of rows to %2").arg(name()).arg(new_size));
     if (new_size < d_table_private.rowCount()) {
         exec(new MixedShiftSuppressMarkerCmd(this, true));
+        // Defer formula auto-recalculation until all columns and the table row count have been
+        // shrunk; otherwise shrinking a later source column triggers dependent recalc mid-loop
+        // while d_table_private.rowCount() still holds the old count.
+        ++d_formula_recalc_defer_depth;
         int end = d_table_private.columnCount();
         QVector<QPair<Column *, QVariantMap>> oldMixed;
         oldMixed.reserve(end);
@@ -1102,6 +1134,17 @@ void Table::setRowCount(int new_size)
         }
         exec(new TableSetNumberOfRowsCmd(d_table_private, new_size));
         exec(new MixedShiftSuppressMarkerCmd(this, false));
+        --d_formula_recalc_defer_depth;
+        if (d_formula_recalc_defer_depth == 0 && end > 0) {
+            if (new_size > 0) {
+                const QVariant prevIncludeChanged = property("_tg_recalc_include_changed");
+                setProperty("_tg_recalc_include_changed", true);
+                emit dataChanged(0, 0, new_size - 1, end - 1);
+                setProperty("_tg_recalc_include_changed", prevIncludeChanged);
+            } else if (::Table *legacy = qobject_cast<::Table *>(d_view.data())) {
+                legacy->scheduleOrRunDependentRecalc(-1, 0);
+            }
+        }
     } else {
         exec(new TableSetNumberOfRowsCmd(d_table_private, new_size));
     }
@@ -2880,10 +2923,10 @@ bool Table::export_to_TeX(QString fileName, TeXTableSettings &tex_settings)
 
     if (!file.open(QIODevice::WriteOnly)) {
         QApplication::restoreOverrideCursor();
-        QMessageBox::critical(0, tr("TeX Export Error"),
-                              tr("Could not write to file: <br><h4>%1</h4><p>Please verify that "
-                                 "you have the right to write to this location!")
-                                      .arg(fileName));
+        SafeModal::critical(0, tr("TeX Export Error"),
+                            tr("Could not write to file: <br><h4>%1</h4><p>Please verify that "
+                               "you have the right to write to this location!")
+                                    .arg(fileName));
         return false;
     }
 
@@ -3131,14 +3174,15 @@ void Table::goToCell()
     if (!d_view)
         return;
     bool ok;
+    QPointer<Table> self(this);
 
-    int col = QInputDialog::getInt(0, tr("Go to Cell"), tr("Enter column"), 1, 1, columnCount(), 1,
-                                   &ok);
-    if (!ok)
+    int col = SafeModal::getInt(0, tr("Go to Cell"), tr("Enter column"), 1, 1, columnCount(), 1,
+                                &ok);
+    if (!self || !ok)
         return;
 
-    int row = QInputDialog::getInt(0, tr("Go to Cell"), tr("Enter row"), 1, 1, rowCount(), 1, &ok);
-    if (!ok)
+    int row = SafeModal::getInt(0, tr("Go to Cell"), tr("Enter row"), 1, 1, rowCount(), 1, &ok);
+    if (!self || !ok || !d_view)
         return;
 
     d_view->goToCell(row - 1, col - 1);
@@ -3315,10 +3359,36 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
     };
 
     auto decodeQuoted = [](const QString &qStr) -> QString {
-        QString inner = qStr.mid(1, qStr.size() - 2);
-        inner.replace(QLatin1String("\\\""), QLatin1String("\""));
-        inner.replace(QLatin1String("\\\\"), QLatin1String("\\"));
-        return inner;
+        const QString inner = qStr.mid(1, qStr.size() - 2);
+        QString out;
+        out.reserve(inner.size());
+        for (int i = 0; i < inner.size(); ++i) {
+            const QChar ch = inner.at(i);
+            if (ch == QLatin1Char('\\') && i + 1 < inner.size()
+                && (inner.at(i + 1) == QLatin1Char('\\')
+                    || inner.at(i + 1) == QLatin1Char('"'))) {
+                out.append(inner.at(++i));
+            } else {
+                out.append(ch);
+            }
+        }
+        return out;
+    };
+    auto decodePathSegment = [](const QString &rawSeg) -> QString {
+        QString out;
+        out.reserve(rawSeg.size());
+        for (int i = 0; i < rawSeg.size(); ++i) {
+            const QChar ch = rawSeg.at(i);
+            if (ch == QLatin1Char('\\') && i + 1 < rawSeg.size()
+                && (rawSeg.at(i + 1) == QLatin1Char('\\')
+                    || rawSeg.at(i + 1) == QLatin1Char('"')
+                    || rawSeg.at(i + 1) == QLatin1Char('/'))) {
+                out.append(rawSeg.at(++i));
+            } else {
+                out.append(ch);
+            }
+        }
+        return out;
     };
     auto encodeQuoted = [](const QString &raw) -> QString {
         QString esc = raw;
@@ -3439,34 +3509,59 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
 
         const bool quoted = !isBareIdent && trimmed.size() >= 2
                 && trimmed.startsWith(QLatin1Char('"')) && trimmed.endsWith(QLatin1Char('"'));
+        const QString rawInner = quoted ? trimmed.mid(1, trimmed.size() - 2) : QString();
         const QString key = quoted ? decodeQuoted(trimmed) : trimmed;
         if (key.isEmpty())
             return rawArg;
 
-        if (key.contains(QLatin1Char('/'))) {
-            if (!allowCrossTablePath || !quoted)
+        if (quoted && rawInner.contains(QLatin1Char('/'))) {
+            const QString pathKey = decodePathSegment(rawInner);
+            if (isSelfTarget
+                && (findOldColByExactShort(pathKey) >= 0 || findOldColByExactShort(key) >= 0
+                    || findOldColByLongOrCI(pathKey) >= 0 || findOldColByLongOrCI(key) >= 0)) {
                 return rawArg;
-            const int slash = key.lastIndexOf(QLatin1Char('/'));
-            if (slash <= 0 || slash + 1 >= key.size())
-                return rawArg;
-            QString tablePrefix = key.left(slash);
-            const bool escapedSlash = tablePrefix.endsWith(QLatin1Char('\\'));
-            const QString logicalTable =
-                    escapedSlash ? tablePrefix.left(tablePrefix.size() - 1) : tablePrefix;
-            if (!matchesThisTableName(logicalTable))
-                return rawArg;
-            const QString colKey = key.mid(slash + 1);
-            QString newToken;
-            const TokenRewriteKind kind =
-                    resolveColTokenChange(colKey, true, byName, &newToken, nullptr);
-            if (kind == TokenRewriteKind::Unchanged)
-                return rawArg;
-            if (kind == TokenRewriteKind::Deleted) {
-                const QString deletedText = QStringLiteral("__deleted_col_%1__").arg(key);
-                return leadWs + encodeQuoted(deletedText) + trailWs;
             }
-            const QString updatedPath = tablePrefix + QLatin1Char('/') + newToken;
-            return leadWs + encodeQuoted(updatedPath) + trailWs;
+            if (!allowCrossTablePath)
+                return rawArg;
+            int slash = -1;
+            for (int si = rawInner.size() - 1; si >= 0; --si) {
+                if (rawInner.at(si) != QLatin1Char('/'))
+                    continue;
+                int backslashes = 0;
+                for (int bi = si - 1; bi >= 0 && rawInner.at(bi) == QLatin1Char('\\'); --bi)
+                    ++backslashes;
+                if (backslashes % 2 == 0) {
+                    slash = si;
+                    break;
+                }
+            }
+            if (slash >= 0) {
+                if (slash == 0 || slash + 1 >= rawInner.size())
+                    return rawArg;
+                const QString rawTablePrefix = rawInner.left(slash);
+                const QString logicalTable = decodePathSegment(rawTablePrefix);
+                if (!matchesThisTableName(logicalTable))
+                    return rawArg;
+                const QString rawColKey = rawInner.mid(slash + 1);
+                const QString colKey = decodePathSegment(rawColKey);
+                QString newToken;
+                const TokenRewriteKind kind =
+                        resolveColTokenChange(colKey, true, byName, &newToken, nullptr);
+                if (kind == TokenRewriteKind::Unchanged)
+                    return rawArg;
+                if (kind == TokenRewriteKind::Deleted) {
+                    const QString deletedText = QStringLiteral("__deleted_col_%1__").arg(key);
+                    return leadWs + encodeQuoted(deletedText) + trailWs;
+                }
+                // Keep rawTablePrefix intact so path-escaped "\/" stays "\/" and "\\" stays "\\".
+                QString escapedNewToken = newToken;
+                escapedNewToken.replace(QLatin1Char('\\'), QLatin1String("\\\\"));
+                escapedNewToken.replace(QLatin1Char('"'), QLatin1String("\\\""));
+                escapedNewToken.replace(QLatin1Char('/'), QLatin1String("\\/"));
+                const QString updatedRaw = rawTablePrefix + QLatin1Char('/') + escapedNewToken;
+                return leadWs + QLatin1Char('"') + updatedRaw + QLatin1Char('"') + trailWs;
+            }
+            // No unescaped '/' (e.g., "T\/B"): fall through to same-table lookup.
         }
 
         if (!isSelfTarget)
@@ -3615,8 +3710,10 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
                                     const bool tblQuoted = tblArgTrim.size() >= 2
                                             && tblArgTrim.startsWith(QLatin1Char('"'))
                                             && tblArgTrim.endsWith(QLatin1Char('"'));
-                                    const QString tblName = tblQuoted ? decodeQuoted(tblArgTrim)
-                                                                      : tblArgTrim;
+                                    const QString tblName = tblQuoted
+                                            ? decodePathSegment(
+                                                    tblArgTrim.mid(1, tblArgTrim.size() - 2))
+                                            : tblArgTrim;
                                     const bool targetsThis = matchesThisTableName(tblName);
                                     QStringList rewrittenArgs;
                                     rewrittenArgs.reserve(args.size());
@@ -4265,8 +4362,7 @@ void Table::sortColumns(Column *leading, QList<Column *> cols, bool ascending)
             applySortPermutation(col, perm);
         }
     }
-    --d_formula_recalc_defer_depth;
-    if (d_formula_recalc_defer_depth == 0) {
+    if (d_formula_recalc_defer_depth == 1) {
         QVector<int> touched;
         for (Column *col : visited) {
             const int idx = columnIndex(col);
@@ -4274,15 +4370,31 @@ void Table::sortColumns(Column *leading, QList<Column *> cols, bool ascending)
                 touched.append(idx);
         }
         std::sort(touched.begin(), touched.end());
-        const int lastRow = qMax(0, rowCount() - 1);
-        // One dataChanged() per contiguous run of sorted columns (normally a single run).
-        for (int k = 0; k < touched.size();) {
-            int end = k;
-            while (end + 1 < touched.size() && touched.at(end + 1) == touched.at(end) + 1)
-                ++end;
-            emit dataChanged(0, touched.at(k), lastRow, touched.at(end));
-            k = end + 1;
+        if (touched.isEmpty()) {
+            --d_formula_recalc_defer_depth;
+        } else {
+            const int lastRow = qMax(0, rowCount() - 1);
+            // One dataChanged() per contiguous run of sorted columns (normally a single run).
+            // Defer formula recalc until the last run so all runs notify views once, then
+            // recalculate formula columns including those inside the sorted range.
+            for (int k = 0; k < touched.size();) {
+                int end = k;
+                while (end + 1 < touched.size() && touched.at(end + 1) == touched.at(end) + 1)
+                    ++end;
+                if (end + 1 >= touched.size()) {
+                    --d_formula_recalc_defer_depth;
+                    const QVariant prevIncludeChanged = property("_tg_recalc_include_changed");
+                    setProperty("_tg_recalc_include_changed", true);
+                    emit dataChanged(0, touched.at(k), lastRow, touched.at(end));
+                    setProperty("_tg_recalc_include_changed", prevIncludeChanged);
+                } else {
+                    emit dataChanged(0, touched.at(k), lastRow, touched.at(end));
+                }
+                k = end + 1;
+            }
         }
+    } else {
+        --d_formula_recalc_defer_depth;
     }
     endMacro();
     RESET_CURSOR;
@@ -4773,19 +4885,19 @@ void Table::shiftMixedCellTextsOnRowsInserted(Column *col, int before, int count
 
 void Table::shiftMixedCellTextsOnRowsRemoved(Column *col, int first, int count)
 {
-    if (!col || count <= 0)
+    if (!col || first < 0 || count <= 0)
         return;
     const QVariantMap oldMap = col->property("_tg_mixed_texts").toMap();
     if (oldMap.isEmpty())
         return;
     QVariantMap nextMap;
-    const int last = first + count - 1;
+    const qint64 last = static_cast<qint64>(first) + static_cast<qint64>(count) - 1;
     for (auto it = oldMap.constBegin(); it != oldMap.constEnd(); ++it) {
         bool ok = false;
         const int r = it.key().toInt(&ok);
-        if (!ok || (r >= first && r <= last))
+        if (!ok || (r >= first && static_cast<qint64>(r) <= last))
             continue;
-        const int nr = (r > last) ? (r - count) : r;
+        const int nr = (static_cast<qint64>(r) > last) ? (r - count) : r;
         nextMap.insert(QString::number(nr), it.value());
     }
     col->setProperty("_tg_mixed_texts", nextMap.isEmpty() ? QVariant() : QVariant(nextMap));
@@ -5050,9 +5162,17 @@ bool Table::load(XmlStreamReader *reader)
                         return false;
                     }
                     Column *column = new Column(tr("Column %1").arg(1), SciDAVis::ColumnMode::Text);
+                    column->setProperty("_tg_load_max_rows", rows);
                     if (!column->load(reader)) {
                         delete column;
                         cleanupOnLoadFailure();
+                        return false;
+                    }
+                    column->setProperty("_tg_load_max_rows", QVariant());
+                    if (column->rowCount() > rows) {
+                        delete column;
+                        cleanupOnLoadFailure();
+                        reader->raiseError(tr("row index out of range"));
                         return false;
                     }
                     pendingColumns.append(column);

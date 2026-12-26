@@ -33,8 +33,9 @@
 #include "Fit.h"
 #include "ExponentialFit.h"
 #include "Legend.h"
+#include "SafeModalDialog.h"
 
-#include <QMessageBox>
+#include <QPointer>
 #include <QLayout>
 #include <QGroupBox>
 #include <QPushButton>
@@ -188,9 +189,12 @@ void ExpDecayDialog::fit()
     QwtPlotCurve *c = graph->curve(curve);
     QStringList curvesList = graph->analysableCurvesList();
     if (!c || !curvesList.contains(curve)) {
-        QMessageBox::critical(
+        QPointer<ExpDecayDialog> self(this);
+        SafeModal::critical(
                 this, tr("Warning"),
                 tr("The curve <b> %1 </b> doesn't exist anymore! Operation aborted!").arg(curve));
+        if (!self)
+            return;
         boxName->clear();
         boxName->addItems(curvesList);
         return;

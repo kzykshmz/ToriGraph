@@ -19,6 +19,7 @@
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
 #include "QwtHistogram.h"
+#include "SafeModalDialog.h"
 #include "ScaleDraw.h"
 #include "Spectrogram.h"
 #include "Table.h"
@@ -638,36 +639,46 @@ void ExtraPlotTypes::showErrorBandDialog(ApplicationWindow *app)
     if (!app || isHeadless(app))
         return;
     registerE11Translations();
-    Graph *g = activeGraph(app);
-    QList<DataCurve *> curves;
-    if (g) {
-        for (int i = 0; i < g->curves(); ++i) {
-            if (g->curveType(i) == Graph::ErrorBars)
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> gGuard(activeGraph(app));
+    struct CurveRef
+    {
+        QPointer<Table> table;
+        QString title;
+        QString xColumnName;
+    };
+    QList<CurveRef> curves;
+    if (gGuard) {
+        for (int i = 0; i < gGuard->curves(); ++i) {
+            if (gGuard->curveType(i) == Graph::ErrorBars)
                 continue;
-            auto *dc = dynamic_cast<DataCurve *>(g->curve(i));
+            auto *dc = dynamic_cast<DataCurve *>(gGuard->curve(i));
             if (dc && dc->table())
-                curves << dc;
+                curves.append({ QPointer<Table>(dc->table()), dc->title().text(),
+                                dc->xColumnName() });
         }
     }
     if (curves.isEmpty()) {
-        QMessageBox::information(app, trE11("Error Band"),
-                                 trE11("The active graph has no data curve to add an error band to."));
+        SafeModal::information(appGuard.data(), trE11("Error Band"),
+                               trE11("The active graph has no data curve to add an error band to."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trE11("Error Band"));
-    auto *lay = new QVBoxLayout(&dlg);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trE11("Error Band"));
+    auto *lay = new QVBoxLayout(dlgGuard.ptr.data());
     auto *form = new QFormLayout();
-    auto *cbCurve = new QComboBox(&dlg);
-    for (DataCurve *dc : curves)
-        cbCurve->addItem(dc->title().text());
-    auto *cbMode = new QComboBox(&dlg);
+    auto *cbCurve = new QComboBox(dlgGuard.ptr.data());
+    for (const CurveRef &cr : curves)
+        cbCurve->addItem(cr.title);
+    auto *cbMode = new QComboBox(dlgGuard.ptr.data());
     cbMode->addItem(trE11("Symmetric (one ± column)"));
     cbMode->addItem(trE11("Asymmetric (+ and − columns)"));
-    auto *cbPlus = new QComboBox(&dlg);
-    auto *cbMinus = new QComboBox(&dlg);
-    auto *sbAlpha = new QSpinBox(&dlg);
+    auto *cbPlus = new QComboBox(dlgGuard.ptr.data());
+    auto *cbMinus = new QComboBox(dlgGuard.ptr.data());
+    auto *sbAlpha = new QSpinBox(dlgGuard.ptr.data());
     sbAlpha->setRange(5, 90);
     sbAlpha->setValue(25);
 
@@ -677,15 +688,17 @@ void ExtraPlotTypes::showErrorBandDialog(ApplicationWindow *app)
         const int idx = cbCurve->currentIndex();
         if (idx < 0 || idx >= curves.size())
             return;
-        Table *t = curves[idx]->table();
-        const QString yName = curves[idx]->title().text();
+        Table *t = curves[idx].table.data();
+        if (!t)
+            return;
+        const QString yName = curves[idx].title;
         int prefer = -1;
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
             if (!col || col->columnMode() != SciDAVis::ColumnMode::Numeric)
                 continue;
             const QString full = fullColumnName(t, col);
-            if (full == yName || full == curves[idx]->xColumnName())
+            if (full == yName || full == curves[idx].xColumnName)
                 continue;
             cbPlus->addItem(col->name(), full);
             cbMinus->addItem(col->name(), full);
@@ -698,11 +711,11 @@ void ExtraPlotTypes::showErrorBandDialog(ApplicationWindow *app)
             cbMinus->setCurrentIndex(qMin(cbPlus->currentIndex() + 1, cbMinus->count() - 1));
     };
     refreshCols();
-    QObject::connect(cbCurve, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { refreshCols(); });
+    QObject::connect(cbCurve, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { refreshCols(); });
     auto syncMode = [&]() { cbMinus->setEnabled(cbMode->currentIndex() == 1); };
-    QObject::connect(cbMode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncMode(); });
+    QObject::connect(cbMode, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncMode(); });
     syncMode();
 
     form->addRow(trE11("Curve:"), cbCurve);
@@ -711,30 +724,37 @@ void ExtraPlotTypes::showErrorBandDialog(ApplicationWindow *app)
     form->addRow(trE11("− error column:"), cbMinus);
     form->addRow(trE11("Fill opacity (%):"), sbAlpha);
     lay->addLayout(form);
-    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                      dlgGuard.ptr.data());
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
     lay->addWidget(btns);
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || !gGuard || res != QDialog::Accepted)
         return;
     const int idx = cbCurve->currentIndex();
     if (idx < 0 || idx >= curves.size() || cbPlus->currentIndex() < 0)
         return;
+    Table *curveTbl = curves[idx].table.data();
+    if (!curveTbl)
+        return;
     const QString minusCol =
             cbMode->currentIndex() == 1 ? cbMinus->currentData().toString() : QString();
     const int alpha = qRound(sbAlpha->value() * 255.0 / 100.0);
-    MultiLayer *ml = g ? g->multiLayerParent() : nullptr;
-    const QString beforeSnap = ml ? ml->captureUndoSnapshot() : QString();
-    if (addErrorBand(g, curves[idx]->title().text(), curves[idx]->table(),
+    QPointer<MultiLayer> mlGuard(gGuard->multiLayerParent());
+    const QString beforeSnap = mlGuard ? mlGuard->captureUndoSnapshot() : QString();
+    if (addErrorBand(gGuard.data(), curves[idx].title, curveTbl,
                      cbPlus->currentData().toString(), minusCol, alpha)
         == 0) {
-        QMessageBox::warning(app, trE11("Error Band"),
-                             trE11("The error band could not be added (check the error columns)."));
+        SafeModal::warning(appGuard.data(), trE11("Error Band"),
+                           trE11("The error band could not be added (check the error columns)."));
     } else {
-        if (ml && !beforeSnap.isEmpty())
-            ml->pushUndoSnapshot(trE11("Add Error Band"), beforeSnap);
-        app->modifiedProject();
-        app->updateUndoRedoActionsForActiveWindow();
+        if (mlGuard && !beforeSnap.isEmpty())
+            mlGuard->pushUndoSnapshot(trE11("Add Error Band"), beforeSnap);
+        if (appGuard) {
+            appGuard->modifiedProject();
+            appGuard->updateUndoRedoActionsForActiveWindow();
+        }
     }
 }
 
@@ -822,28 +842,37 @@ void ExtraPlotTypes::showColorScatterDialog(ApplicationWindow *app)
     if (!app || isHeadless(app))
         return;
     registerE11Translations();
-    const QList<Table *> tables = projectTables(app);
-    if (tables.isEmpty())
+    QPointer<ApplicationWindow> appGuard(app);
+    const QList<Table *> rawTables = projectTables(appGuard.data());
+    if (rawTables.isEmpty())
         return;
-    Table *act = activeTable(app);
+    QList<QPointer<Table>> tables;
+    tables.reserve(rawTables.size());
+    for (Table *rt : rawTables)
+        tables.append(QPointer<Table>(rt));
+    Table *act = activeTable(appGuard.data());
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trE11("Color-Mapped Scatter (Z)"));
-    auto *lay = new QVBoxLayout(&dlg);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trE11("Color-Mapped Scatter (Z)"));
+    auto *lay = new QVBoxLayout(dlgGuard.ptr.data());
     auto *form = new QFormLayout();
-    auto *cbTable = new QComboBox(&dlg);
-    for (Table *t : tables) {
+    auto *cbTable = new QComboBox(dlgGuard.ptr.data());
+    for (const QPointer<Table> &t : tables) {
+        if (!t)
+            continue;
         cbTable->addItem(t->name());
-        if (t == act)
+        if (t.data() == act)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
-    auto *cbX = new QComboBox(&dlg);
-    auto *cbY = new QComboBox(&dlg);
-    auto *cbZ = new QComboBox(&dlg);
-    auto *cbS = new QComboBox(&dlg);
-    auto *cbMap = new QComboBox(&dlg);
+    auto *cbX = new QComboBox(dlgGuard.ptr.data());
+    auto *cbY = new QComboBox(dlgGuard.ptr.data());
+    auto *cbZ = new QComboBox(dlgGuard.ptr.data());
+    auto *cbS = new QComboBox(dlgGuard.ptr.data());
+    auto *cbMap = new QComboBox(dlgGuard.ptr.data());
     fillPresetCombo(cbMap);
-    auto *chkRev = new QCheckBox(trE11("Reverse color map"), &dlg);
+    auto *chkRev = new QCheckBox(trE11("Reverse color map"), dlgGuard.ptr.data());
 
     auto refresh = [&]() {
         cbX->clear();
@@ -854,7 +883,9 @@ void ExtraPlotTypes::showColorScatterDialog(ApplicationWindow *app)
         const int ti = cbTable->currentIndex();
         if (ti < 0 || ti >= tables.size())
             return;
-        Table *t = tables[ti];
+        Table *t = tables[ti].data();
+        if (!t)
+            return;
         QStringList numericCols;
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
@@ -887,8 +918,8 @@ void ExtraPlotTypes::showColorScatterDialog(ApplicationWindow *app)
             cbS->setCurrentText(sel[3]);
     };
     refresh();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { refresh(); });
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { refresh(); });
 
     form->addRow(trE11("Source Table:"), cbTable);
     form->addRow(trE11("X column:"), cbX);
@@ -898,18 +929,20 @@ void ExtraPlotTypes::showColorScatterDialog(ApplicationWindow *app)
     form->addRow(trE11("Color map:"), cbMap);
     form->addRow(QString(), chkRev);
     lay->addLayout(form);
-    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                      dlgGuard.ptr.data());
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
     lay->addWidget(btns);
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
         return;
-    Table *t = tables.value(cbTable->currentIndex());
-    if (!plotColorMappedScatter(app, t, cbX->currentText(), cbY->currentText(),
+    Table *t = tables.value(cbTable->currentIndex()).data();
+    if (!plotColorMappedScatter(appGuard.data(), t, cbX->currentText(), cbY->currentText(),
                                 cbZ->currentText(), cbS->currentData().toString(),
                                 cbMap->currentData().toInt(), chkRev->isChecked())) {
-        QMessageBox::warning(app, trE11("Color-Mapped Scatter (Z)"),
-                             trE11("The colour-mapped scatter needs numeric X, Y and Z columns."));
+        SafeModal::warning(appGuard.data(), trE11("Color-Mapped Scatter (Z)"),
+                           trE11("The colour-mapped scatter needs numeric X, Y and Z columns."));
     }
 }
 
@@ -1084,28 +1117,38 @@ void ExtraPlotTypes::showHistogramCumulativeDialog(ApplicationWindow *app)
     if (!app || isHeadless(app))
         return;
     registerE11Translations();
-    const QList<Table *> tables = projectTables(app);
-    if (tables.isEmpty())
+    QPointer<ApplicationWindow> appGuard(app);
+    const QList<Table *> rawTables = projectTables(appGuard.data());
+    if (rawTables.isEmpty())
         return;
-    Table *act = activeTable(app);
-    QDialog dlg(app);
-    dlg.setWindowTitle(trE11("Histogram + Cumulative %"));
-    auto *lay = new QVBoxLayout(&dlg);
+    QList<QPointer<Table>> tables;
+    tables.reserve(rawTables.size());
+    for (Table *rt : rawTables)
+        tables.append(QPointer<Table>(rt));
+    Table *act = activeTable(appGuard.data());
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trE11("Histogram + Cumulative %"));
+    auto *lay = new QVBoxLayout(dlgGuard.ptr.data());
     auto *form = new QFormLayout();
-    auto *cbTable = new QComboBox(&dlg);
-    for (Table *t : tables) {
+    auto *cbTable = new QComboBox(dlgGuard.ptr.data());
+    for (const QPointer<Table> &t : tables) {
+        if (!t)
+            continue;
         cbTable->addItem(t->name());
-        if (t == act)
+        if (t.data() == act)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
-    auto *cbCol = new QComboBox(&dlg);
-    auto *sbW = new QDoubleSpinBox(&dlg);
+    auto *cbCol = new QComboBox(dlgGuard.ptr.data());
+    auto *sbW = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbW->setDecimals(6);
     sbW->setRange(0.0, 1e12);
     sbW->setValue(0.0);
-    auto *chkAutoBegin = new QCheckBox(trE11("Automatic (from data minimum)"), &dlg);
+    auto *chkAutoBegin =
+            new QCheckBox(trE11("Automatic (from data minimum)"), dlgGuard.ptr.data());
     chkAutoBegin->setChecked(true);
-    auto *sbBegin = new QDoubleSpinBox(&dlg);
+    auto *sbBegin = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbBegin->setDecimals(6);
     sbBegin->setRange(-1e12, 1e12);
     sbBegin->setValue(0.0);
@@ -1116,7 +1159,7 @@ void ExtraPlotTypes::showHistogramCumulativeDialog(ApplicationWindow *app)
     beginRow->addWidget(sbBegin, 1);
 
     auto syncMinVal = [&]() {
-        Table *t = tables.value(cbTable->currentIndex());
+        Table *t = tables.value(cbTable->currentIndex()).data();
         Column *c = t ? resolveColumn(t, cbCol->currentText()) : nullptr;
         if (!c)
             return;
@@ -1134,7 +1177,7 @@ void ExtraPlotTypes::showHistogramCumulativeDialog(ApplicationWindow *app)
     };
     auto refresh = [&]() {
         cbCol->clear();
-        Table *t = tables.value(cbTable->currentIndex());
+        Table *t = tables.value(cbTable->currentIndex()).data();
         if (!t)
             return;
         for (int c = 0; c < t->numCols(); ++c) {
@@ -1148,11 +1191,11 @@ void ExtraPlotTypes::showHistogramCumulativeDialog(ApplicationWindow *app)
         syncMinVal();
     };
     refresh();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { refresh(); });
-    QObject::connect(cbCol, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncMinVal(); });
-    QObject::connect(chkAutoBegin, &QCheckBox::toggled, &dlg, [&](bool on) {
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { refresh(); });
+    QObject::connect(cbCol, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncMinVal(); });
+    QObject::connect(chkAutoBegin, &QCheckBox::toggled, dlgGuard.ptr.data(), [&](bool on) {
         sbBegin->setEnabled(!on);
         if (on)
             syncMinVal();
@@ -1163,22 +1206,24 @@ void ExtraPlotTypes::showHistogramCumulativeDialog(ApplicationWindow *app)
     form->addRow(trE11("Bin width (0 = automatic):"), sbW);
     form->addRow(trE11("Bin start:"), beginRow);
     lay->addLayout(form);
-    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                      dlgGuard.ptr.data());
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
     lay->addWidget(btns);
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
         return;
     const double beginParam = chkAutoBegin->isChecked()
             ? std::numeric_limits<double>::quiet_NaN()
             : sbBegin->value();
     const HistogramCumulativeResult r = plotHistogramCumulative(
-            app, tables.value(cbTable->currentIndex()), cbCol->currentText(), sbW->value(),
-            beginParam);
+            appGuard.data(), tables.value(cbTable->currentIndex()).data(), cbCol->currentText(),
+            sbW->value(), beginParam);
     if (!r.valid)
-        QMessageBox::warning(app, trE11("Histogram + Cumulative %"),
-                             r.error.isEmpty() ? trE11("No numeric data in the selected column.")
-                                               : r.error);
+        SafeModal::warning(appGuard.data(), trE11("Histogram + Cumulative %"),
+                           r.error.isEmpty() ? trE11("No numeric data in the selected column.")
+                                             : r.error);
 }
 
 // ============================================================================
@@ -1430,26 +1475,35 @@ void ExtraPlotTypes::showProbabilityPlotDialog(ApplicationWindow *app,
     if (!app || isHeadless(app))
         return;
     registerE11Translations();
-    const QList<Table *> tables = projectTables(app);
-    if (tables.isEmpty())
+    QPointer<ApplicationWindow> appGuard(app);
+    const QList<Table *> rawTables = projectTables(appGuard.data());
+    if (rawTables.isEmpty())
         return;
-    Table *act = activeTable(app);
+    QList<QPointer<Table>> tables;
+    tables.reserve(rawTables.size());
+    for (Table *rt : rawTables)
+        tables.append(QPointer<Table>(rt));
+    Table *act = activeTable(appGuard.data());
     const QString title = dist == LogNormal ? trE11("Lognormal Probability Plot")
                                             : trE11("Gumbel (Extreme Value) Probability Plot");
-    QDialog dlg(app);
-    dlg.setWindowTitle(title);
-    auto *lay = new QVBoxLayout(&dlg);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(title);
+    auto *lay = new QVBoxLayout(dlgGuard.ptr.data());
     auto *form = new QFormLayout();
-    auto *cbTable = new QComboBox(&dlg);
-    for (Table *t : tables) {
+    auto *cbTable = new QComboBox(dlgGuard.ptr.data());
+    for (const QPointer<Table> &t : tables) {
+        if (!t)
+            continue;
         cbTable->addItem(t->name());
-        if (t == act)
+        if (t.data() == act)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
-    auto *cbCol = new QComboBox(&dlg);
+    auto *cbCol = new QComboBox(dlgGuard.ptr.data());
     auto refresh = [&]() {
         cbCol->clear();
-        Table *t = tables.value(cbTable->currentIndex());
+        Table *t = tables.value(cbTable->currentIndex()).data();
         if (!t)
             return;
         for (int c = 0; c < t->numCols(); ++c) {
@@ -1462,16 +1516,16 @@ void ExtraPlotTypes::showProbabilityPlotDialog(ApplicationWindow *app,
             cbCol->setCurrentText(sel.first().mid(t->name().size() + 1));
     };
     refresh();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { refresh(); });
-    auto *cbPos = new QComboBox(&dlg);
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { refresh(); });
+    auto *cbPos = new QComboBox(dlgGuard.ptr.data());
     cbPos->addItem(trE11("Median rank (i−0.3)/(n+0.4)"), int(MedianRank));
     cbPos->addItem(trE11("Mean rank i/(n+1)"), int(MeanRank));
     cbPos->addItem(trE11("Hazen (i−0.5)/n"), int(Hazen));
     cbPos->addItem(trE11("Blom (i−0.375)/(n+0.25)"), int(Blom));
     // Gumbel / extreme value statistics (ASTM E2283, Murakami) use the mean rank j/(n+1).
     cbPos->setCurrentIndex(dist == Gumbel ? 1 : 0);
-    auto *sbT = new QDoubleSpinBox(&dlg);
+    auto *sbT = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbT->setDecimals(2);
     sbT->setRange(0.0, 1e12);
     sbT->setValue(0.0);
@@ -1483,20 +1537,22 @@ void ExtraPlotTypes::showProbabilityPlotDialog(ApplicationWindow *app,
     else
         sbT->hide();
     lay->addLayout(form);
-    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                      dlgGuard.ptr.data());
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
     lay->addWidget(btns);
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
         return;
     const ProbabilityPlotResult r = plotProbability(
-            app, tables.value(cbTable->currentIndex()), cbCol->currentText(), dist,
-            static_cast<PlottingPosition>(cbPos->currentData().toInt()), sbT->value(), true);
+            appGuard.data(), tables.value(cbTable->currentIndex()).data(), cbCol->currentText(),
+            dist, static_cast<PlottingPosition>(cbPos->currentData().toInt()), sbT->value(), true);
     if (!r.valid) {
-        QMessageBox::warning(app, title, r.error);
+        SafeModal::warning(appGuard.data(), title, r.error);
     } else if (r.excluded > 0) {
-        QMessageBox::information(
-                app, title,
+        SafeModal::information(
+                appGuard.data(), title,
                 trE11("%1 value(s) <= 0 were excluded (the lognormal plot needs positive values).")
                         .arg(r.excluded));
     }
@@ -2019,11 +2075,17 @@ ExtraPlotTypes::Density2DResult ExtraPlotTypes::binDensity2D(const QVector<doubl
             if (!(w > 0.0) || !std::isfinite(w))
                 w = 1.0;
             start = lo - 0.5 * w * nb;
+            if (!std::isfinite(start)) {
+                w = 1.0;
+                start = lo - 0.5 * w * nb;
+            }
         }
         if (!(w > 0.0) || !std::isfinite(w) || !std::isfinite(1.0 / w)) {
             w = 1.0;
             start = lo - 0.5 * w * nb;
         }
+        if (!std::isfinite(start))
+            start = lo;
         return true;
     };
     int nbx = 0, nby = 0;
@@ -2376,6 +2438,10 @@ ExtraPlotTypes::PoleFigureResult buildPoleFigure(ApplicationWindow *app, const P
             return res;
         }
         norm = 1.0 / res.meanIntensity;
+        if (!std::isfinite(norm)) {
+            res.error = trE11("The mean intensity is too small to normalize to MRD.");
+            return res;
+        }
     }
     bool haveMax = false;
     for (int i = 0; i < res.nAlpha; ++i)
@@ -2801,37 +2867,48 @@ void ExtraPlotTypes::showDensity2DDialog(ApplicationWindow *app)
     if (!app || isHeadless(app))
         return;
     registerE11Translations();
-    const QList<Table *> tables = projectTables(app);
-    if (tables.isEmpty())
+    QPointer<ApplicationWindow> appGuard(app);
+    const QList<Table *> rawTables = projectTables(appGuard.data());
+    if (rawTables.isEmpty())
         return;
-    Graph *ag = activeGraph(app);
-    const QString existingTag = ag ? graphTag(ag, QStringLiteral("ToriDensity2D")) : QString();
+    QList<QPointer<Table>> tables;
+    tables.reserve(rawTables.size());
+    for (Table *rt : rawTables)
+        tables.append(QPointer<Table>(rt));
+    QPointer<Graph> agGuard(activeGraph(appGuard.data()));
+    const QString existingTag = agGuard ? graphTag(agGuard.data(), QStringLiteral("ToriDensity2D"))
+                                        : QString();
     const bool isEditing = !existingTag.isEmpty();
     const QMap<QString, QString> existingAttrs =
             isEditing ? parseTagAttrs(existingTag) : QMap<QString, QString>();
-    Spectrogram *existingSp = isEditing ? firstSpectrogram(ag) : nullptr;
+    Spectrogram *existingSp = isEditing ? firstSpectrogram(agGuard.data()) : nullptr;
 
-    Table *act = isEditing ? app->table(existingAttrs.value(QStringLiteral("table"))) : nullptr;
+    Table *act =
+            isEditing ? appGuard->table(existingAttrs.value(QStringLiteral("table"))) : nullptr;
     if (!act)
-        act = activeTable(app);
+        act = activeTable(appGuard.data());
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trE11("2D Density (2D Histogram)"));
-    auto *lay = new QVBoxLayout(&dlg);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trE11("2D Density (2D Histogram)"));
+    auto *lay = new QVBoxLayout(dlgGuard.ptr.data());
     auto *form = new QFormLayout();
-    auto *cbTable = new QComboBox(&dlg);
-    for (Table *t : tables) {
+    auto *cbTable = new QComboBox(dlgGuard.ptr.data());
+    for (const QPointer<Table> &t : tables) {
+        if (!t)
+            continue;
         cbTable->addItem(t->name());
-        if (t == act)
+        if (t.data() == act)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
-    auto *cbX = new QComboBox(&dlg);
-    auto *cbY = new QComboBox(&dlg);
+    auto *cbX = new QComboBox(dlgGuard.ptr.data());
+    auto *cbY = new QComboBox(dlgGuard.ptr.data());
     bool applyInitialCols = isEditing;
     auto refresh = [&]() {
         cbX->clear();
         cbY->clear();
-        Table *t = tables.value(cbTable->currentIndex());
+        Table *t = tables.value(cbTable->currentIndex()).data();
         if (!t)
             return;
         QStringList numericCols;
@@ -2870,23 +2947,24 @@ void ExtraPlotTypes::showDensity2DDialog(ApplicationWindow *app)
             cbY->setCurrentText(sel[1]);
     };
     refresh();
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { refresh(); });
-    auto *sbBx = new QSpinBox(&dlg);
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { refresh(); });
+    auto *sbBx = new QSpinBox(dlgGuard.ptr.data());
     sbBx->setRange(0, 4096);
-    auto *sbBy = new QSpinBox(&dlg);
+    auto *sbBy = new QSpinBox(dlgGuard.ptr.data());
     sbBy->setRange(0, 4096);
-    auto *sbWx = new QDoubleSpinBox(&dlg);
+    auto *sbWx = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbWx->setDecimals(6);
     sbWx->setRange(0.0, 1e12);
-    auto *sbWy = new QDoubleSpinBox(&dlg);
+    auto *sbWy = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbWy->setDecimals(6);
     sbWy->setRange(0.0, 1e12);
-    auto *cbMap = new QComboBox(&dlg);
+    auto *cbMap = new QComboBox(dlgGuard.ptr.data());
     fillPresetCombo(cbMap);
-    auto *chkReverse = new QCheckBox(trE11("Reverse color map"), &dlg);
-    auto *chkLog = new QCheckBox(trE11("Logarithmic color scale"), &dlg);
-    auto *chkCellBlocks = new QCheckBox(trE11("Flat cell blocks (no smoothing)"), &dlg);
+    auto *chkReverse = new QCheckBox(trE11("Reverse color map"), dlgGuard.ptr.data());
+    auto *chkLog = new QCheckBox(trE11("Logarithmic color scale"), dlgGuard.ptr.data());
+    auto *chkCellBlocks =
+            new QCheckBox(trE11("Flat cell blocks (no smoothing)"), dlgGuard.ptr.data());
     QCheckBox *chkUpdateExisting = nullptr;
 
     bool initLog = false;
@@ -2930,30 +3008,32 @@ void ExtraPlotTypes::showDensity2DDialog(ApplicationWindow *app)
     form->addRow(QString(), chkLog);
     form->addRow(QString(), chkCellBlocks);
     if (isEditing) {
-        chkUpdateExisting =
-                new QCheckBox(trE11("Update active plot (uncheck to create new)"), &dlg);
+        chkUpdateExisting = new QCheckBox(
+                trE11("Update active plot (uncheck to create new)"), dlgGuard.ptr.data());
         chkUpdateExisting->setChecked(true);
         form->addRow(QString(), chkUpdateExisting);
     }
     lay->addLayout(form);
-    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                      dlgGuard.ptr.data());
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
     lay->addWidget(btns);
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
         return;
 
-    Table *selTable = tables.value(cbTable->currentIndex());
+    Table *selTable = tables.value(cbTable->currentIndex()).data();
     Density2DResult r;
     if (isEditing && chkUpdateExisting && chkUpdateExisting->isChecked()) {
-        r = updateDensity2D(app, ag, selTable, cbX->currentText(), cbY->currentText(),
-                            sbBx->value(), sbBy->value(), sbWx->value(), sbWy->value(),
-                            chkLog->isChecked(), cbMap->currentData().toInt(),
+        r = updateDensity2D(appGuard.data(), agGuard.data(), selTable, cbX->currentText(),
+                            cbY->currentText(), sbBx->value(), sbBy->value(), sbWx->value(),
+                            sbWy->value(), chkLog->isChecked(), cbMap->currentData().toInt(),
                             chkCellBlocks->isChecked(), chkReverse->isChecked());
     } else {
-        r = plotDensity2D(app, selTable, cbX->currentText(), cbY->currentText(), sbBx->value(),
-                          sbBy->value(), sbWx->value(), sbWy->value(), chkLog->isChecked(),
-                          cbMap->currentData().toInt(), true);
+        r = plotDensity2D(appGuard.data(), selTable, cbX->currentText(), cbY->currentText(),
+                          sbBx->value(), sbBy->value(), sbWx->value(), sbWy->value(),
+                          chkLog->isChecked(), cbMap->currentData().toInt(), true);
         if (r.valid && r.plot) {
             if (Graph *ng = r.plot->activeGraph()) {
                 if (!chkCellBlocks->isChecked() || chkReverse->isChecked()) {
@@ -2975,9 +3055,9 @@ void ExtraPlotTypes::showDensity2DDialog(ApplicationWindow *app)
         }
     }
     if (!r.valid)
-        QMessageBox::warning(app, trE11("2D Density (2D Histogram)"), r.error);
-    else
-        app->modifiedProject();
+        SafeModal::warning(appGuard.data(), trE11("2D Density (2D Histogram)"), r.error);
+    else if (appGuard)
+        appGuard->modifiedProject();
 }
 
 void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
@@ -2985,26 +3065,29 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
     if (!app || isHeadless(app))
         return;
     registerE11Translations();
-    const QList<Table *> tables = projectTables(app);
+    QPointer<ApplicationWindow> appGuard(app);
+    const QList<Table *> tables = projectTables(appGuard.data());
     QList<Matrix *> matrices;
-    for (MyWidget *w : app->windowsList())
+    for (MyWidget *w : appGuard->windowsList())
         if (w && w->inherits("Matrix"))
             matrices << static_cast<Matrix *>(w);
     if (tables.isEmpty() && matrices.isEmpty())
         return;
-    Table *act = activeTable(app);
+    Table *act = activeTable(appGuard.data());
     Matrix *actMatrix = nullptr;
-    if (QMdiSubWindow *sub = app->d_workspace.activeSubWindow()) {
+    if (QMdiSubWindow *sub = appGuard->d_workspace.activeSubWindow()) {
         if (sub->inherits("Matrix"))
             actMatrix = static_cast<Matrix *>(sub);
         else if (sub->widget() && sub->widget()->inherits("Matrix"))
             actMatrix = static_cast<Matrix *>(sub->widget());
     }
-    QDialog dlg(app);
-    dlg.setWindowTitle(trE11("Pole Figure (XRD)"));
-    auto *lay = new QVBoxLayout(&dlg);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trE11("Pole Figure (XRD)"));
+    auto *lay = new QVBoxLayout(dlgGuard.ptr.data());
     auto *form = new QFormLayout();
-    auto *cbSrc = new QComboBox(&dlg);
+    auto *cbSrc = new QComboBox(dlgGuard.ptr.data());
     for (Table *t : tables) {
         cbSrc->addItem(t->name(), QStringLiteral("T"));
         if (!actMatrix && t == act)
@@ -3015,14 +3098,15 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
         if (m == actMatrix)
             cbSrc->setCurrentIndex(cbSrc->count() - 1);
     }
-    auto *cbA = new QComboBox(&dlg);
-    auto *cbB = new QComboBox(&dlg);
-    auto *cbI = new QComboBox(&dlg);
+    auto *cbA = new QComboBox(dlgGuard.ptr.data());
+    auto *cbB = new QComboBox(dlgGuard.ptr.data());
+    auto *cbI = new QComboBox(dlgGuard.ptr.data());
     auto *lblMatrix = new QLabel(
-            trE11("Matrix: rows = alpha (Y coordinates), columns = beta (X coordinates)"), &dlg);
+            trE11("Matrix: rows = alpha (Y coordinates), columns = beta (X coordinates)"),
+            dlgGuard.ptr.data());
     lblMatrix->setWordWrap(true);
 
-    auto *matAlphaPane = new QWidget(&dlg);
+    auto *matAlphaPane = new QWidget(dlgGuard.ptr.data());
     auto *matAlphaLay = new QHBoxLayout(matAlphaPane);
     matAlphaLay->setContentsMargins(0, 0, 0, 0);
     auto *sbAlphaMin = new QDoubleSpinBox(matAlphaPane);
@@ -3039,7 +3123,7 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
     matAlphaLay->addWidget(new QLabel(QStringLiteral("–"), matAlphaPane));
     matAlphaLay->addWidget(sbAlphaMax, 1);
 
-    auto *matBetaPane = new QWidget(&dlg);
+    auto *matBetaPane = new QWidget(dlgGuard.ptr.data());
     auto *matBetaLay = new QHBoxLayout(matBetaPane);
     matBetaLay->setContentsMargins(0, 0, 0, 0);
     auto *sbBetaMin = new QDoubleSpinBox(matBetaPane);
@@ -3056,13 +3140,15 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
     matBetaLay->addWidget(new QLabel(QStringLiteral("–"), matBetaPane));
     matBetaLay->addWidget(sbBetaMax, 1);
 
-    auto *lblMatAlpha = new QLabel(trE11("Alpha range (deg):"), &dlg);
-    auto *lblMatBeta = new QLabel(trE11("Beta range (deg):"), &dlg);
-    auto *lblColA = new QLabel(trE11("Alpha (tilt) column:"), &dlg);
-    auto *lblColB = new QLabel(trE11("Beta (rotation) column:"), &dlg);
-    auto *lblColI = new QLabel(trE11("Intensity column:"), &dlg);
+    auto *lblMatAlpha = new QLabel(trE11("Alpha range (deg):"), dlgGuard.ptr.data());
+    auto *lblMatBeta = new QLabel(trE11("Beta range (deg):"), dlgGuard.ptr.data());
+    auto *lblColA = new QLabel(trE11("Alpha (tilt) column:"), dlgGuard.ptr.data());
+    auto *lblColB = new QLabel(trE11("Beta (rotation) column:"), dlgGuard.ptr.data());
+    auto *lblColI = new QLabel(trE11("Intensity column:"), dlgGuard.ptr.data());
 
     auto refresh = [&]() {
+        if (!appGuard)
+            return;
         cbA->clear();
         cbB->clear();
         cbI->clear();
@@ -3079,7 +3165,7 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
         lblMatBeta->setVisible(!isTable);
         matBetaPane->setVisible(!isTable);
         if (!isTable) {
-            if (Matrix *m = app->matrix(cbSrc->currentText())) {
+            if (Matrix *m = appGuard->matrix(cbSrc->currentText())) {
                 const bool isDefaultGridCoords = std::fabs(m->xStart() - 1.0) < 1e-6
                         && std::fabs(m->xEnd() - double(m->numCols())) < 1e-6
                         && std::fabs(m->yStart() - 1.0) < 1e-6
@@ -3101,7 +3187,7 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
             }
             return;
         }
-        Table *t = app->table(cbSrc->currentText());
+        Table *t = appGuard->table(cbSrc->currentText());
         if (!t)
             return;
         QStringList numericCols;
@@ -3122,25 +3208,27 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
             cbI->setCurrentIndex(2);
     };
     refresh();
-    QObject::connect(cbSrc, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { refresh(); });
-    auto *cbProj = new QComboBox(&dlg);
+    QObject::connect(cbSrc, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { refresh(); });
+    auto *cbProj = new QComboBox(dlgGuard.ptr.data());
     cbProj->addItem(trE11("Equal-area (Schmidt)"), int(EqualArea));
     cbProj->addItem(trE11("Equal-angle (Wulff)"), int(EqualAngle));
-    auto *chkMrd = new QCheckBox(trE11("Normalize to MRD (multiples of random)"), &dlg);
+    auto *chkMrd =
+            new QCheckBox(trE11("Normalize to MRD (multiples of random)"), dlgGuard.ptr.data());
     chkMrd->setChecked(true);
-    auto *chkRim = new QCheckBox(trE11("Alpha = 90° at the centre (Rigaku style)"), &dlg);
-    auto *chkTop = new QCheckBox(trE11("Beta = 0° at the top"), &dlg);
-    auto *chkCw = new QCheckBox(trE11("Beta increases clockwise"), &dlg);
-    auto *chkRings = new QCheckBox(trE11("Show 30° and 60° tilt circles"), &dlg);
+    auto *chkRim = new QCheckBox(trE11("Alpha = 90° at the centre (Rigaku style)"),
+                                 dlgGuard.ptr.data());
+    auto *chkTop = new QCheckBox(trE11("Beta = 0° at the top"), dlgGuard.ptr.data());
+    auto *chkCw = new QCheckBox(trE11("Beta increases clockwise"), dlgGuard.ptr.data());
+    auto *chkRings = new QCheckBox(trE11("Show 30° and 60° tilt circles"), dlgGuard.ptr.data());
 
-    auto *cbRefAxes = new QComboBox(&dlg);
+    auto *cbRefAxes = new QComboBox(dlgGuard.ptr.data());
     cbRefAxes->addItem(trE11("RD / TD (Rolled sheet)"), QStringLiteral("RD|TD"));
     cbRefAxes->addItem(trE11("ED / TD (Extruded)"), QStringLiteral("ED|TD"));
     cbRefAxes->addItem(trE11("LD / TD (Longitudinal / Transverse)"), QStringLiteral("LD|TD"));
     cbRefAxes->addItem(trE11("Custom..."), QStringLiteral("CUSTOM"));
 
-    auto *customAxesPane = new QWidget(&dlg);
+    auto *customAxesPane = new QWidget(dlgGuard.ptr.data());
     auto *customAxesLay = new QHBoxLayout(customAxesPane);
     customAxesLay->setContentsMargins(0, 0, 0, 0);
     auto *edAx1 = new QLineEdit(QStringLiteral("RD"), customAxesPane);
@@ -3148,25 +3236,25 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
     customAxesLay->addWidget(edAx1, 1);
     customAxesLay->addWidget(new QLabel(QStringLiteral("/"), customAxesPane));
     customAxesLay->addWidget(edAx2, 1);
-    auto *lblCustomAxes = new QLabel(trE11("Custom axis labels:"), &dlg);
+    auto *lblCustomAxes = new QLabel(trE11("Custom axis labels:"), dlgGuard.ptr.data());
     lblCustomAxes->setVisible(false);
     customAxesPane->setVisible(false);
-    QObject::connect(cbRefAxes, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) {
+    QObject::connect(cbRefAxes, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) {
                          const bool isCustom =
                                  cbRefAxes->currentData().toString() == QStringLiteral("CUSTOM");
                          lblCustomAxes->setVisible(isCustom);
                          customAxesPane->setVisible(isCustom);
                      });
 
-    auto *cbRd = new QComboBox(&dlg);
+    auto *cbRd = new QComboBox(dlgGuard.ptr.data());
     cbRd->addItem(trE11("Top (secondary right)"));
     cbRd->addItem(trE11("Right (secondary top)"));
-    auto *sbLevels = new QSpinBox(&dlg);
+    auto *sbLevels = new QSpinBox(dlgGuard.ptr.data());
     sbLevels->setRange(2, 50);
     sbLevels->setValue(8);
-    auto *edLabel = new QLineEdit(&dlg);
-    auto *cbMap = new QComboBox(&dlg);
+    auto *edLabel = new QLineEdit(dlgGuard.ptr.data());
+    auto *cbMap = new QComboBox(dlgGuard.ptr.data());
     fillPresetCombo(cbMap);
     form->addRow(trE11("Source:"), cbSrc);
     form->addRow(QString(), lblMatrix);
@@ -3188,11 +3276,13 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
     form->addRow(trE11("Label (e.g. (111)):"), edLabel);
     form->addRow(trE11("Color map:"), cbMap);
     lay->addLayout(form);
-    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                      dlgGuard.ptr.data());
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
     lay->addWidget(btns);
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
         return;
     PoleFigureOptions opt;
     opt.projection = static_cast<PoleProjection>(cbProj->currentData().toInt());
@@ -3215,18 +3305,19 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
     opt.preset = cbMap->currentData().toInt();
     PoleFigureResult r;
     if (cbSrc->currentData().toString() == QStringLiteral("T")) {
-        r = plotPoleFigure(app, app->table(cbSrc->currentText()), cbA->currentText(),
-                           cbB->currentText(), cbI->currentText(), opt, true);
+        r = plotPoleFigure(appGuard.data(), appGuard->table(cbSrc->currentText()),
+                           cbA->currentText(), cbB->currentText(), cbI->currentText(), opt, true);
     } else {
         opt.useCustomMatrixAngles = true;
         opt.matrixAlphaMin = sbAlphaMin->value();
         opt.matrixAlphaMax = sbAlphaMax->value();
         opt.matrixBetaMin = sbBetaMin->value();
         opt.matrixBetaMax = sbBetaMax->value();
-        r = plotPoleFigureFromMatrix(app, app->matrix(cbSrc->currentText()), opt, true);
+        r = plotPoleFigureFromMatrix(appGuard.data(), appGuard->matrix(cbSrc->currentText()), opt,
+                                     true);
     }
     if (!r.valid)
-        QMessageBox::warning(app, trE11("Pole Figure (XRD)"), r.error);
-    else
-        app->modifiedProject();
+        SafeModal::warning(appGuard.data(), trE11("Pole Figure (XRD)"), r.error);
+    else if (appGuard)
+        appGuard->modifiedProject();
 }

@@ -1156,6 +1156,8 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
         return QImage();
 
     QImage image(rect.size(), QImage::Format_ARGB32);
+    if (image.isNull())
+        return QImage();
     image.fill(Qt::transparent);
     if (!rawRange.isValid())
         return image;
@@ -1196,21 +1198,46 @@ double MatrixData::value(double x, double y) const
     if (d_data.isEmpty() || n_rows <= 0 || n_cols <= 0 || !std::isfinite(x) || !std::isfinite(y))
         return 0.0;
 
-    double u = 0.0;
-    if (n_cols > 1 && std::fabs(x_end - x_start) > 1e-300)
-        u = ((x - x_start) / (x_end - x_start)) * double(n_cols - 1);
-    u = qBound(0.0, u, double(n_cols - 1));
+    auto mapCoord = [](double val, double start, double end, int count) -> double {
+        if (count <= 1 || !std::isfinite(start) || !std::isfinite(end))
+            return 0.0;
+        const double maxIdx = double(count - 1);
+        const double span = end - start;
+        double frac = 0.0;
+        if (std::isfinite(span)) {
+            if (std::fabs(span) <= 1e-300)
+                return 0.0;
+            const double num = val - start;
+            frac = std::isfinite(num)
+                    ? (num / span)
+                    : ((val * 0.5 - start * 0.5) / (end * 0.5 - start * 0.5));
+        } else {
+            const double halfSpan = end * 0.5 - start * 0.5;
+            if (!std::isfinite(halfSpan) || std::fabs(halfSpan) <= 1e-300)
+                return 0.0;
+            frac = (val * 0.5 - start * 0.5) / halfSpan;
+        }
+        if (!std::isfinite(frac)) {
+            const bool towardEnd = (end >= start) ? (val >= end) : (val <= end);
+            return towardEnd ? maxIdx : 0.0;
+        }
+        return qBound(0.0, frac, 1.0) * maxIdx;
+    };
 
-    double v = 0.0;
-    if (n_rows > 1 && std::fabs(y_end - y_start) > 1e-300)
-        v = ((y - y_start) / (y_end - y_start)) * double(n_rows - 1);
-    v = qBound(0.0, v, double(n_rows - 1));
+    const double u = mapCoord(x, x_start, x_end, n_cols);
+    const double v = mapCoord(y, y_start, y_end, n_rows);
+
+    auto cellAt = [&](int r, int c) -> double {
+        const size_t idx =
+                static_cast<size_t>(r) * static_cast<size_t>(n_cols) + static_cast<size_t>(c);
+        return (idx < static_cast<size_t>(d_data.size())) ? d_data[static_cast<int>(idx)] : 0.0;
+    };
 
     // E11b: flat blocks (nearest cell) for binned data such as 2D histograms
     if (d_flags & FlagCellBlocks) {
         const int cn = qBound(0, int(std::floor(u + 0.5)), n_cols - 1);
         const int rn = qBound(0, int(std::floor(v + 0.5)), n_rows - 1);
-        return d_data[rn * n_cols + cn];
+        return cellAt(rn, cn);
     }
 
     const int c0 = qBound(0, int(std::floor(u)), n_cols - 1);
@@ -1221,10 +1248,10 @@ double MatrixData::value(double x, double y) const
     const int r1 = qMin(r0 + 1, n_rows - 1);
     const double ty = v - double(r0);
 
-    const double z00 = d_data[r0 * n_cols + c0];
-    const double z01 = d_data[r0 * n_cols + c1];
-    const double z10 = d_data[r1 * n_cols + c0];
-    const double z11 = d_data[r1 * n_cols + c1];
+    const double z00 = cellAt(r0, c0);
+    const double z01 = cellAt(r0, c1);
+    const double z10 = cellAt(r1, c0);
+    const double z11 = cellAt(r1, c1);
 
     if (((d_flags & (FlagMaskInvalid | FlagLog10)) || d_has_unfilled)
         && !(std::isfinite(z00) && std::isfinite(z01) && std::isfinite(z10)
@@ -1232,7 +1259,7 @@ double MatrixData::value(double x, double y) const
         // next to a missing cell: the nearest cell decides (keeps the measured edge sharp)
         const int cn = (tx < 0.5) ? c0 : c1;
         const int rn = (ty < 0.5) ? r0 : r1;
-        return d_data[rn * n_cols + cn];
+        return cellAt(rn, cn);
     }
 
     const double top = z00 + tx * (z01 - z00);

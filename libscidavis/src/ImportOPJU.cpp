@@ -18,6 +18,7 @@
 #include "Note.h"
 #include "QwtBarCurve.h"
 #include "QwtHistogram.h"
+#include "SafeModalDialog.h"
 #include "Table.h"
 #include "ZipReader.h"
 #include "future/core/column/Column.h"
@@ -116,6 +117,36 @@ inline bool isValidMatrixDimensions(qint64 rows, qint64 cols)
             && (rows * cols) <= kMaxMatrixCells;
 }
 
+constexpr int kMaxOpjuXmlDepth = 128;
+thread_local int g_opjuXmlDepth = 0;
+
+struct OpjuXmlDepthGuard
+{
+    bool ok = false;
+    OpjuXmlDepthGuard()
+    {
+        if (g_opjuXmlDepth < kMaxOpjuXmlDepth) {
+            ++g_opjuXmlDepth;
+            ok = true;
+        }
+    }
+    ~OpjuXmlDepthGuard()
+    {
+        if (ok)
+            --g_opjuXmlDepth;
+    }
+};
+
+inline double clampLineWidth(double w, double fallback = 1.5)
+{
+    return std::isfinite(w) ? std::max(0.1, std::min(100.0, w)) : fallback;
+}
+
+inline double clampSymbolSize(double s, double fallback = 7.0)
+{
+    return std::isfinite(s) ? std::max(2.0, std::min(200.0, s)) : fallback;
+}
+
 // ---------------------------------------------------------------------------
 // Little-endian binary readers with strict bounds checking
 // ---------------------------------------------------------------------------
@@ -202,6 +233,15 @@ QString decodeTextBytes(const QByteArray &bytes, const QString &encodingHint = Q
     if (bytes.isEmpty())
         return QString();
 
+    auto decodeUtf16Le = [](const char *data, int byteLen) -> QString {
+        const int u16Len = byteLen / 2;
+        if (u16Len <= 0)
+            return QString();
+        QVector<ushort> aligned(u16Len);
+        std::memcpy(aligned.data(), data, static_cast<size_t>(u16Len) * sizeof(ushort));
+        return QString::fromUtf16(aligned.constData(), u16Len);
+    };
+
     const QString hint = encodingHint.trimmed().toLower();
     if (hint == QLatin1String("utf-16") || hint == QLatin1String("utf-16le")
         || hint == QLatin1String("utf16") || hint == QLatin1String("utf16le")) {
@@ -210,9 +250,7 @@ QString decodeTextBytes(const QByteArray &bytes, const QString &encodingHint = Q
             && static_cast<unsigned char>(bytes[1]) == 0xFE) {
             start = 2;
         }
-        const int u16Len = (bytes.size() - start) / 2;
-        return QString::fromUtf16(reinterpret_cast<const ushort *>(bytes.constData() + start),
-                                  u16Len);
+        return decodeUtf16Le(bytes.constData() + start, bytes.size() - start);
     }
 
     // BOM detection
@@ -223,8 +261,7 @@ QString decodeTextBytes(const QByteArray &bytes, const QString &encodingHint = Q
     }
     if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF
         && static_cast<unsigned char>(bytes[1]) == 0xFE) {
-        return QString::fromUtf16(reinterpret_cast<const ushort *>(bytes.constData() + 2),
-                                  (bytes.size() - 2) / 2);
+        return decodeUtf16Le(bytes.constData() + 2, bytes.size() - 2);
     }
     if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFE
         && static_cast<unsigned char>(bytes[1]) == 0xFF) {
@@ -768,7 +805,8 @@ void splitDatasetSpec(const QString &spec, QString &outTable, QString &outSheet,
 // ---------------------------------------------------------------------------
 // Binary & inline data decoding for Columns and Matrices
 // ---------------------------------------------------------------------------
-bool decodeBinaryIntoColumn(const QByteArray &rawBytes, OpjuColumn &col, QString *outErr)
+bool decodeBinaryIntoColumn(const QByteArray &rawBytes, OpjuColumn &col, QString *outErr,
+                            qint64 maxCells = kMaxWorksheetRows, bool *budgetExceeded = nullptr)
 {
     QByteArray payload;
     qint64 off = std::max<qint64>(0, col.dataOffset);
@@ -784,19 +822,28 @@ bool decodeBinaryIntoColumn(const QByteArray &rawBytes, OpjuColumn &col, QString
     if (!maybeDecompressInnerStream(slice, col.compressed, payload, outErr))
         return false;
 
+    const qint64 cellCap = std::max<qint64>(0, maxCells);
     const OpjuDataType dt = (col.dataType == OpjuDataType::Auto) ? OpjuDataType::Double : col.dataType;
 
     if (dt == OpjuDataType::Text) {
         col.hasText = true;
+        const qint64 beforeText = col.textValues.size();
         const QString enc = col.encoding.trimmed().toLower();
         const bool isUtf16 = (enc == QLatin1String("utf-16") || enc == QLatin1String("utf-16le")
                               || enc == QLatin1String("utf16") || enc == QLatin1String("utf16le"));
 
         if (col.stringStride > 0) {
-            const int count = payload.size() / col.stringStride;
-            const int remaining = std::max(0, kMaxWorksheetRows - col.textValues.size());
-            const int n = std::min({ count, (col.rowCountHint > 0) ? col.rowCountHint : count,
-                                     remaining });
+            const qint64 count = payload.size() / col.stringStride;
+            const qint64 remaining = std::max<qint64>(0, kMaxWorksheetRows - col.textValues.size());
+            const qint64 hint = (col.rowCountHint > 0) ? static_cast<qint64>(col.rowCountHint)
+                                                       : count;
+            const qint64 n64 = std::min({ count, hint, remaining });
+            if (n64 > cellCap) {
+                if (budgetExceeded)
+                    *budgetExceeded = true;
+                return false;
+            }
+            const int n = static_cast<int>(n64);
             col.textValues.reserve(col.textValues.size() + n);
             for (int i = 0; i < n; ++i) {
                 QByteArray cell = payload.mid(i * col.stringStride, col.stringStride);
@@ -828,6 +875,11 @@ bool decodeBinaryIntoColumn(const QByteArray &rawBytes, OpjuColumn &col, QString
                 p += 4;
                 if (p + static_cast<qint64>(byteLen) > payload.size())
                     break;
+                if (col.textValues.size() - beforeText >= cellCap) {
+                    if (budgetExceeded)
+                        *budgetExceeded = true;
+                    return false;
+                }
                 col.textValues.append(
                         decodeTextBytes(payload.mid(static_cast<int>(p), static_cast<int>(byteLen)),
                                         col.encoding));
@@ -845,6 +897,11 @@ bool decodeBinaryIntoColumn(const QByteArray &rawBytes, OpjuColumn &col, QString
                 p = 2;
             }
             while (p + 1 < payload.size() && col.textValues.size() < kMaxWorksheetRows) {
+                if (col.textValues.size() - beforeText >= cellCap) {
+                    if (budgetExceeded)
+                        *budgetExceeded = true;
+                    return false;
+                }
                 int start = p;
                 while (p + 1 < payload.size() && !(payload[p] == '\0' && payload[p + 1] == '\0'))
                     p += 2;
@@ -861,6 +918,11 @@ bool decodeBinaryIntoColumn(const QByteArray &rawBytes, OpjuColumn &col, QString
         if (payload.contains('\0')) {
             int p = 0;
             while (p < payload.size() && col.textValues.size() < kMaxWorksheetRows) {
+                if (col.textValues.size() - beforeText >= cellCap) {
+                    if (budgetExceeded)
+                        *budgetExceeded = true;
+                    return false;
+                }
                 int nul = payload.indexOf('\0', p);
                 if (nul < 0)
                     nul = payload.size();
@@ -871,13 +933,26 @@ bool decodeBinaryIntoColumn(const QByteArray &rawBytes, OpjuColumn &col, QString
             }
         } else {
             const QString all = decodeTextBytes(payload, col.encoding);
-            const QStringList lines = all.split(QRegularExpression(QStringLiteral("\\r?\\n")));
-            for (const QString &ln : lines) {
+            int pos = 0;
+            const int allLen = all.size();
+            while (pos <= allLen) {
                 if (col.textValues.size() >= kMaxWorksheetRows)
                     break;
-                col.textValues.append(ln);
+                if (col.textValues.size() - beforeText >= cellCap) {
+                    if (budgetExceeded)
+                        *budgetExceeded = true;
+                    return false;
+                }
+                const int nl = all.indexOf(QLatin1Char('\n'), pos);
+                int lineEnd = (nl < 0) ? allLen : nl;
+                if (nl >= 0 && lineEnd > pos && all.at(lineEnd - 1) == QLatin1Char('\r'))
+                    --lineEnd;
+                col.textValues.append(all.mid(pos, lineEnd - pos));
                 if (col.rowCountHint > 0 && col.textValues.size() >= col.rowCountHint)
                     break;
+                if (nl < 0)
+                    break;
+                pos = nl + 1;
             }
         }
         return true;
@@ -917,7 +992,13 @@ bool decodeBinaryIntoColumn(const QByteArray &rawBytes, OpjuColumn &col, QString
     const qint64 availCount64 = static_cast<qint64>(payload.size()) / elemSize;
     const qint64 hint64 = (col.rowCountHint > 0) ? static_cast<qint64>(col.rowCountHint) : availCount64;
     const qint64 remaining64 = std::max<qint64>(0, kMaxWorksheetRows - col.numericValues.size());
-    const int n = static_cast<int>(std::min({ availCount64, hint64, remaining64 }));
+    const qint64 n64 = std::min({ availCount64, hint64, remaining64 });
+    if (n64 > cellCap) {
+        if (budgetExceeded)
+            *budgetExceeded = true;
+        return false;
+    }
+    const int n = static_cast<int>(n64);
     col.numericValues.reserve(col.numericValues.size() + n);
 
     for (int i = 0; i < n; ++i) {
@@ -972,7 +1053,9 @@ bool decodeBinaryIntoColumn(const QByteArray &rawBytes, OpjuColumn &col, QString
     return true;
 }
 
-void parseInlineTextTokensIntoColumn(const QString &text, OpjuColumn &col)
+void parseInlineTextTokensIntoColumn(const QString &text, OpjuColumn &col,
+                                     qint64 maxCells = kMaxWorksheetRows,
+                                     bool *budgetExceeded = nullptr)
 {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty())
@@ -982,49 +1065,43 @@ void parseInlineTextTokensIntoColumn(const QString &text, OpjuColumn &col)
     const bool hasComma = trimmed.contains(QLatin1Char(','));
     const bool hasTab = trimmed.contains(QLatin1Char('\t'));
 
-    QStringList tokens;
-    if (hasNewline) {
-        tokens = trimmed.split(QRegularExpression(QStringLiteral("\\r?\\n")), Qt::KeepEmptyParts);
-    } else if (hasTab) {
-        tokens = trimmed.split(QLatin1Char('\t'), Qt::KeepEmptyParts);
-    } else if (hasComma) {
-        tokens = trimmed.split(QLatin1Char(','), Qt::KeepEmptyParts);
-    } else {
-        tokens = trimmed.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-    }
-
     const double qnan = std::numeric_limits<double>::quiet_NaN();
     const bool forceText = (col.dataType == OpjuDataType::Text);
-
-    if (forceText) {
-        col.hasText = true;
-        for (const QString &tok : tokens) {
-            if (col.textValues.size() >= kMaxWorksheetRows)
-                break;
-            col.textValues.append(tok.trimmed());
-        }
+    const int existingRows = forceText
+            ? col.textValues.size()
+            : std::max(col.numericValues.size(), col.textValues.size());
+    const int rowCap = std::max(0, kMaxWorksheetRows - existingRows);
+    const qint64 maxAllowed64 = std::min<qint64>(rowCap, std::max<qint64>(0, maxCells));
+    if (maxAllowed64 <= 0) {
+        if (maxCells < rowCap && budgetExceeded)
+            *budgetExceeded = true;
         return;
     }
 
-    const int existingRows = std::max(col.numericValues.size(), col.textValues.size());
-    const int limit = std::min(tokens.size(), std::max(0, kMaxWorksheetRows - existingRows));
-    if (limit <= 0)
-        return;
-
-    // Try numeric parsing; if any non-empty, non-missing token is non-numeric, retain text too
+    qint64 count = 0;
     int numericCount = 0;
     int nonNumericCount = 0;
+    bool abortedForBudget = false;
     QVector<double> nums;
     QVector<QString> strs;
-    nums.reserve(limit);
-    strs.reserve(limit);
 
-    for (int i = 0; i < limit; ++i) {
-        const QString tok = tokens[i].trimmed();
+    auto emitToken = [&](const QStringRef &tokRef) -> bool {
+        if (count >= maxAllowed64) {
+            if (maxCells < rowCap) {
+                if (budgetExceeded)
+                    *budgetExceeded = true;
+                abortedForBudget = true;
+            }
+            return false;
+        }
+        ++count;
+        const QString tok = tokRef.toString();
         strs.append(tok);
+        if (forceText)
+            return true;
         if (isOriginMissingNumericText(tok)) {
             nums.append(qnan);
-            continue;
+            return true;
         }
         bool ok = false;
         const double v = tok.toDouble(&ok);
@@ -1035,6 +1112,55 @@ void parseInlineTextTokensIntoColumn(const QString &text, OpjuColumn &col)
             nums.append(qnan);
             ++nonNumericCount;
         }
+        return true;
+    };
+
+    const int n = trimmed.size();
+    int pos = 0;
+    if (hasNewline) {
+        while (pos <= n) {
+            const int nl = trimmed.indexOf(QLatin1Char('\n'), pos);
+            int tokEnd = (nl < 0) ? n : nl;
+            if (nl >= 0 && tokEnd > pos && trimmed.at(tokEnd - 1) == QLatin1Char('\r'))
+                --tokEnd;
+            if (!emitToken(trimmed.midRef(pos, tokEnd - pos).trimmed()))
+                break;
+            if (nl < 0)
+                break;
+            pos = nl + 1;
+        }
+    } else if (hasTab || hasComma) {
+        const QLatin1Char delim = hasTab ? QLatin1Char('\t') : QLatin1Char(',');
+        while (pos <= n) {
+            const int sep = trimmed.indexOf(delim, pos);
+            const int tokEnd = (sep < 0) ? n : sep;
+            if (!emitToken(trimmed.midRef(pos, tokEnd - pos).trimmed()))
+                break;
+            if (sep < 0)
+                break;
+            pos = sep + 1;
+        }
+    } else {
+        while (pos < n) {
+            while (pos < n && trimmed.at(pos).isSpace())
+                ++pos;
+            if (pos >= n)
+                break;
+            const int start = pos;
+            while (pos < n && !trimmed.at(pos).isSpace())
+                ++pos;
+            if (!emitToken(trimmed.midRef(start, pos - start)))
+                break;
+        }
+    }
+
+    if (abortedForBudget || count <= 0)
+        return;
+
+    if (forceText) {
+        col.hasText = true;
+        col.textValues.append(strs);
+        return;
     }
 
     if (nonNumericCount > 0 && (col.dataType == OpjuDataType::Auto || numericCount == 0)) {
@@ -1046,7 +1172,8 @@ void parseInlineTextTokensIntoColumn(const QString &text, OpjuColumn &col)
     }
 }
 
-bool decodeBinaryIntoMatrix(const QByteArray &rawBytes, OpjuMatrix &mat, QString *outErr)
+bool decodeBinaryIntoMatrix(const QByteArray &rawBytes, OpjuMatrix &mat, QString *outErr,
+                            qint64 maxCells = kMaxMatrixCells, bool *budgetExceeded = nullptr)
 {
     if (mat.rows < 0 || mat.cols < 0 || mat.rows > kMaxMatrixDim || mat.cols > kMaxMatrixDim) {
         if (outErr)
@@ -1081,15 +1208,29 @@ bool decodeBinaryIntoMatrix(const QByteArray &rawBytes, OpjuMatrix &mat, QString
             ? 2
             : (dt == OpjuDataType::Int8 || dt == OpjuDataType::UInt8) ? 1 : 8;
 
+    const qint64 existing = static_cast<qint64>(mat.values.size());
+    const qint64 remainingBudget = kMaxMatrixCells - existing;
+    if (remainingBudget <= 0)
+        return true;
+
     const qint64 avail = static_cast<qint64>(payload.size()) / elemSize;
-    const qint64 expected = (mat.rows > 0 && mat.cols > 0)
+    const bool hasExplicitDims = (mat.rows > 0 && mat.cols > 0);
+    const qint64 expected = hasExplicitDims
             ? (static_cast<qint64>(mat.rows) * static_cast<qint64>(mat.cols))
             : avail;
-    const qint64 count64 = std::min({ avail, expected, kMaxMatrixCells });
+    const qint64 remainingExpected = hasExplicitDims ? (expected - existing) : avail;
+    if (remainingExpected <= 0)
+        return true;
+    const qint64 count64 = std::min({ avail, remainingExpected, remainingBudget });
     if (count64 <= 0)
         return true;
+    if (count64 > std::max<qint64>(0, maxCells)) {
+        if (budgetExceeded)
+            *budgetExceeded = true;
+        return false;
+    }
     const int count = static_cast<int>(count64);
-    mat.values.reserve(count);
+    mat.values.reserve(static_cast<int>(existing + count64));
 
     for (int i = 0; i < count; ++i) {
         const qint64 p = static_cast<qint64>(i) * elemSize;
@@ -1183,6 +1324,11 @@ public:
             if (lower.endsWith(QLatin1String(".xml")) || lower == QLatin1String("originproj")) {
                 QString subErr;
                 if (!parseXmlEntry(i, QString(), &subErr)) {
+                    if (d_cellBudgetExceeded) {
+                        if (outErr)
+                            *outErr = subErr;
+                        return false;
+                    }
                     // Only fail overall if no root XML was parsed and this was our only XML
                     if (rootIdx < 0 && d_parsedXmlCount == 0) {
                         if (outErr)
@@ -1204,9 +1350,35 @@ public:
         return resolveExternalStreams(outErr);
     }
 
+    bool cellBudgetExceeded() const { return d_cellBudgetExceeded; }
+
 private:
+    bool setOverBudget(QString *outErr) const
+    {
+        if (outErr)
+            *outErr = QObject::tr("The .opju file holds more than %1 data cells and cannot "
+                                  "be imported.")
+                              .arg(g_opjuParseCellBudget);
+        return false;
+    }
+
+    bool consumeCellBudget(qint64 count)
+    {
+        if (d_cellBudgetExceeded)
+            return false;
+        if (count < 0 || count > d_cellsLeft) {
+            d_cellsLeft = -1;
+            d_cellBudgetExceeded = true;
+            return false;
+        }
+        d_cellsLeft -= count;
+        return true;
+    }
+
     bool parseXmlEntry(int entryIdx, const QString &folderContext, QString *outErr)
     {
+        if (d_cellBudgetExceeded)
+            return setOverBudget(outErr);
         if (d_parsedEntries.contains(entryIdx))
             return true;
         d_parsedEntries.insert(entryIdx);
@@ -1227,13 +1399,15 @@ private:
         QXmlStreamReader xr(xmlText);
 
         bool sawStartElement = false;
-        while (!xr.atEnd()) {
+        while (!xr.atEnd() && !d_cellBudgetExceeded) {
             xr.readNext();
             if (xr.isStartElement()) {
                 sawStartElement = true;
                 handleTopElement(xr, baseDir, folderContext);
             }
         }
+        if (d_cellBudgetExceeded)
+            return setOverBudget(outErr);
 
         if (xr.hasError()) {
             if (outErr)
@@ -1265,7 +1439,8 @@ private:
             parseContainerChildren(xr, baseDir, folderContext, nullptr);
         } else if (tag == QLatin1String("folder") || tag == QLatin1String("projectfolder")) {
             OpjuFolderNode fn = parseFolderElement(xr, baseDir, folderContext);
-            d_proj.rootSubfolders.append(fn);
+            if (!fn.name.isEmpty())
+                d_proj.rootSubfolders.append(fn);
         } else if (tag == QLatin1String("workbook") || tag == QLatin1String("spreadsheet")
                    || tag == QLatin1String("table") || tag == QLatin1String("worksheet")
                    || tag == QLatin1String("sheet")) {
@@ -1288,7 +1463,12 @@ private:
     void parseContainerChildren(QXmlStreamReader &xr, const QString &baseDir,
                                 const QString &folderPath, OpjuFolderNode *currentFolder)
     {
-        while (!xr.atEnd()) {
+        OpjuXmlDepthGuard depthGuard;
+        if (!depthGuard.ok) {
+            xr.skipCurrentElement();
+            return;
+        }
+        while (!xr.atEnd() && !d_cellBudgetExceeded) {
             const QXmlStreamReader::TokenType tok = xr.readNext();
             if (tok == QXmlStreamReader::EndElement)
                 break;
@@ -1314,10 +1494,12 @@ private:
             if (tag == QLatin1String("folder") || tag == QLatin1String("projectfolder")
                 || tag == QLatin1String("dir")) {
                 OpjuFolderNode child = parseFolderElement(xr, baseDir, folderPath);
-                if (currentFolder)
-                    currentFolder->children.append(child);
-                else
-                    d_proj.rootSubfolders.append(child);
+                if (!child.name.isEmpty()) {
+                    if (currentFolder)
+                        currentFolder->children.append(child);
+                    else
+                        d_proj.rootSubfolders.append(child);
+                }
             } else if (tag == QLatin1String("workbook") || tag == QLatin1String("spreadsheet")
                        || tag == QLatin1String("table") || tag == QLatin1String("worksheet")
                        || tag == QLatin1String("sheet")) {
@@ -1391,6 +1573,11 @@ private:
                                       const QString &parentPath)
     {
         OpjuFolderNode node;
+        OpjuXmlDepthGuard depthGuard;
+        if (!depthGuard.ok) {
+            xr.skipCurrentElement();
+            return node;
+        }
         node.name = attrCI(xr.attributes(), { "name", "title", "id" }).trimmed();
         if (node.name.isEmpty())
             node.name = QStringLiteral("Folder");
@@ -1403,6 +1590,11 @@ private:
     void parseWorkbookOrSheet(QXmlStreamReader &xr, const QString &baseDir,
                               const QString &folderPath, const QString &parentBookName)
     {
+        OpjuXmlDepthGuard depthGuard;
+        if (!depthGuard.ok) {
+            xr.skipCurrentElement();
+            return;
+        }
         const QString tag = xr.name().toString().toLower();
         const QXmlStreamAttributes attrs = xr.attributes();
         const QString elemName = attrCI(attrs, { "name", "shortName", "id" }).trimmed();
@@ -1428,7 +1620,7 @@ private:
         int childSheetsAdded = 0;
         const int startIdx = d_proj.worksheets.size();
 
-        while (!xr.atEnd()) {
+        while (!xr.atEnd() && !d_cellBudgetExceeded) {
             const QXmlStreamReader::TokenType tok = xr.readNext();
             if (tok == QXmlStreamReader::EndElement)
                 break;
@@ -1447,7 +1639,7 @@ private:
                     xr.skipCurrentElement();
                 }
             } else if (ctag == QLatin1String("columns")) {
-                while (!xr.atEnd()) {
+                while (!xr.atEnd() && !d_cellBudgetExceeded) {
                     const auto t2 = xr.readNext();
                     if (t2 == QXmlStreamReader::EndElement)
                         break;
@@ -1551,7 +1743,7 @@ private:
             col.compressed = true;
         }
 
-        while (!xr.atEnd()) {
+        while (!xr.atEnd() && !d_cellBudgetExceeded) {
             const QXmlStreamReader::TokenType tok = xr.readNext();
             if (tok == QXmlStreamReader::EndElement)
                 break;
@@ -1599,8 +1791,12 @@ private:
 
     void appendSingleCell(OpjuColumn &col, const QString &rawText)
     {
+        if (d_cellBudgetExceeded)
+            return;
         if (col.textValues.size() >= kMaxWorksheetRows
             || col.numericValues.size() >= kMaxWorksheetRows)
+            return;
+        if (!consumeCellBudget(1))
             return;
         const double qnan = std::numeric_limits<double>::quiet_NaN();
         if (col.dataType == OpjuDataType::Text) {
@@ -1667,7 +1863,7 @@ private:
 
         QString collectedText;
         bool hadChildCells = false;
-        while (!xr.atEnd()) {
+        while (!xr.atEnd() && !d_cellBudgetExceeded) {
             const auto tok = xr.readNext();
             if (tok == QXmlStreamReader::EndElement)
                 break;
@@ -1685,19 +1881,30 @@ private:
                 }
             }
         }
+        if (d_cellBudgetExceeded)
+            return;
 
         if (!hadChildCells && !collectedText.trimmed().isEmpty()) {
             if (enc == QLatin1String("base64")) {
                 col.inlineBinary = QByteArray::fromBase64(collectedText.toLatin1());
             } else {
-                parseInlineTextTokensIntoColumn(collectedText, col);
+                const qint64 before = col.numericValues.size() + col.textValues.size();
+                bool hitBudget = false;
+                parseInlineTextTokensIntoColumn(collectedText, col,
+                                                std::max<qint64>(0, d_cellsLeft), &hitBudget);
+                const qint64 added = std::max<qint64>(
+                        0, col.numericValues.size() + col.textValues.size() - before);
+                if (hitBudget || !consumeCellBudget(added)) {
+                    d_cellsLeft = -1;
+                    d_cellBudgetExceeded = true;
+                }
             }
         }
     }
 
     void parseRowOrientedData(QXmlStreamReader &xr, OpjuWorksheet &ws)
     {
-        while (!xr.atEnd()) {
+        while (!xr.atEnd() && !d_cellBudgetExceeded) {
             const auto tok = xr.readNext();
             if (tok == QXmlStreamReader::EndElement)
                 break;
@@ -1706,7 +1913,7 @@ private:
             const QString tag = xr.name().toString().toLower();
             if (tag == QLatin1String("row") || tag == QLatin1String("r")) {
                 int cIdx = 0;
-                while (!xr.atEnd()) {
+                while (!xr.atEnd() && !d_cellBudgetExceeded) {
                     const auto t2 = xr.readNext();
                     if (t2 == QXmlStreamReader::EndElement)
                         break;
@@ -1755,6 +1962,11 @@ private:
     void parseMatrixElement(QXmlStreamReader &xr, const QString &baseDir,
                             const QString &folderPath)
     {
+        OpjuXmlDepthGuard depthGuard;
+        if (!depthGuard.ok) {
+            xr.skipCurrentElement();
+            return;
+        }
         OpjuMatrix mat;
         mat.baseDir = baseDir;
         const QXmlStreamAttributes attrs = xr.attributes();
@@ -1820,7 +2032,7 @@ private:
         int parsedRowCount = 0;
         int parsedMaxCols = 0;
 
-        while (!xr.atEnd()) {
+        while (!xr.atEnd() && !d_cellBudgetExceeded) {
             const auto tok = xr.readNext();
             if (tok == QXmlStreamReader::EndElement)
                 break;
@@ -1845,35 +2057,84 @@ private:
                 const QString txt = xr.readElementText().trimmed();
                 if (!txt.isEmpty()) {
                     if (enc == QLatin1String("base64")) {
+                        const qint64 maxExpected = (mat.rows > 0 && mat.cols > 0)
+                                ? std::min(static_cast<qint64>(mat.rows)
+                                                   * static_cast<qint64>(mat.cols),
+                                           kMaxMatrixCells)
+                                : kMaxMatrixCells;
+                        if (static_cast<qint64>(mat.values.size()) >= maxExpected)
+                            continue;
+                        const qint64 before = mat.values.size();
+                        bool hitBudget = false;
                         QString ignored;
                         if (!decodeBinaryIntoMatrix(QByteArray::fromBase64(txt.toLatin1()), mat,
-                                                    &ignored)) {
+                                                    &ignored, std::max<qint64>(0, d_cellsLeft),
+                                                    &hitBudget)) {
+                            if (hitBudget) {
+                                d_cellsLeft = -1;
+                                d_cellBudgetExceeded = true;
+                                return;
+                            }
                             invalidDims = true;
                             mat.values.clear();
+                        } else if (!consumeCellBudget(
+                                           std::max<qint64>(0, mat.values.size() - before))) {
+                            return;
                         }
                     } else {
-                        const QStringList lines = txt.split(
-                                QRegularExpression(QStringLiteral("\\r?\\n")), Qt::SkipEmptyParts);
-                        for (const QString &ln : lines) {
-                            const QStringList parts = ln.trimmed().split(
-                                    QRegularExpression(QStringLiteral("[,\\t\\s]+")),
-                                    Qt::SkipEmptyParts);
-                            if (parts.isEmpty())
-                                continue;
-                            if (parsedRowCount >= kMaxMatrixDim || parts.size() > kMaxMatrixDim
-                                || static_cast<qint64>(mat.values.size()) + parts.size()
-                                        > kMaxMatrixCells) {
-                                invalidDims = true;
-                                mat.values.clear();
-                                break;
+                        auto isMatrixSep = [](QChar ch) -> bool {
+                            return ch == QLatin1Char(',') || ch.isSpace();
+                        };
+                        const int txtLen = txt.size();
+                        int linePos = 0;
+                        while (linePos < txtLen && !invalidDims) {
+                            const int nl = txt.indexOf(QLatin1Char('\n'), linePos);
+                            int lineEnd = (nl < 0) ? txtLen : nl;
+                            if (nl >= 0 && lineEnd > linePos
+                                && txt.at(lineEnd - 1) == QLatin1Char('\r')) {
+                                --lineEnd;
                             }
-                            ++parsedRowCount;
-                            parsedMaxCols = std::max(parsedMaxCols, parts.size());
-                            for (const QString &p : parts) {
+                            int p = linePos;
+                            int colsInRow = 0;
+                            while (p < lineEnd) {
+                                while (p < lineEnd && isMatrixSep(txt.at(p)))
+                                    ++p;
+                                if (p >= lineEnd)
+                                    break;
+                                const int tokStart = p;
+                                while (p < lineEnd && !isMatrixSep(txt.at(p)))
+                                    ++p;
+                                if (colsInRow == 0 && parsedRowCount >= kMaxMatrixDim) {
+                                    invalidDims = true;
+                                    mat.values.clear();
+                                    break;
+                                }
+                                if (colsInRow >= kMaxMatrixDim
+                                    || static_cast<qint64>(mat.values.size()) >= kMaxMatrixCells) {
+                                    invalidDims = true;
+                                    mat.values.clear();
+                                    break;
+                                }
+                                if (!consumeCellBudget(1)) {
+                                    invalidDims = true;
+                                    mat.values.clear();
+                                    return;
+                                }
+                                if (colsInRow == 0)
+                                    ++parsedRowCount;
                                 bool ok = false;
-                                const double v = p.toDouble(&ok);
+                                const double v =
+                                        txt.midRef(tokStart, p - tokStart).toDouble(&ok);
                                 mat.values.append((ok && !isOriginMissingDouble(v)) ? v : 0.0);
+                                ++colsInRow;
                             }
+                            if (invalidDims)
+                                break;
+                            if (colsInRow > 0)
+                                parsedMaxCols = std::max(parsedMaxCols, colsInRow);
+                            if (nl < 0)
+                                break;
+                            linePos = nl + 1;
                         }
                     }
                 }
@@ -1886,7 +2147,7 @@ private:
                 }
                 ++parsedRowCount;
                 int c = 0;
-                while (!xr.atEnd()) {
+                while (!xr.atEnd() && !d_cellBudgetExceeded) {
                     const auto t2 = xr.readNext();
                     if (t2 == QXmlStreamReader::EndElement)
                         break;
@@ -1900,6 +2161,11 @@ private:
                                 mat.values.clear();
                                 xr.skipCurrentElement();
                                 continue;
+                            }
+                            if (!consumeCellBudget(1)) {
+                                invalidDims = true;
+                                mat.values.clear();
+                                return;
                             }
                             bool ok = false;
                             const double v = xr.readElementText().trimmed().toDouble(&ok);
@@ -1915,6 +2181,8 @@ private:
                 xr.skipCurrentElement();
             }
         }
+        if (d_cellBudgetExceeded)
+            return;
 
         if (mat.rows <= 0)
             mat.rows = parsedRowCount;
@@ -2125,8 +2393,12 @@ private:
 
         cv.lineColor = parseColor(attrCI(attrs, { "lineColor", "color" }));
         const QString lwStr = attrCI(attrs, { "lineWidth", "width" });
-        if (!lwStr.isEmpty())
-            cv.lineWidth = std::max(0.1, lwStr.toDouble());
+        if (!lwStr.isEmpty()) {
+            bool ok = false;
+            const double w = lwStr.toDouble(&ok);
+            if (ok)
+                cv.lineWidth = clampLineWidth(w, cv.lineWidth);
+        }
         cv.lineStyle = parseLineStyle(attrCI(attrs, { "lineStyle", "dash" }));
 
         const QString symStr = attrCI(attrs, { "symbol", "symbolShape", "marker" });
@@ -2136,8 +2408,12 @@ private:
             cv.symbolShape = 1; // Circle default for scatter/line+symbol
 
         const QString szStr = attrCI(attrs, { "symbolSize", "markerSize" });
-        if (!szStr.isEmpty())
-            cv.symbolSize = std::max(2.0, szStr.toDouble());
+        if (!szStr.isEmpty()) {
+            bool ok = false;
+            const double s = szStr.toDouble(&ok);
+            if (ok)
+                cv.symbolSize = clampSymbolSize(s, cv.symbolSize);
+        }
 
         cv.symbolColor = parseColor(attrCI(attrs, { "symbolColor", "markerColor" }));
         cv.symbolFillColor = parseColor(attrCI(attrs, { "symbolFillColor", "markerFillColor" }));
@@ -2180,8 +2456,12 @@ private:
                 if (lc.isValid())
                     cv.lineColor = lc;
                 const QString lw = attrCI(cattrs, { "width" });
-                if (!lw.isEmpty())
-                    cv.lineWidth = std::max(0.1, lw.toDouble());
+                if (!lw.isEmpty()) {
+                    bool ok = false;
+                    const double w = lw.toDouble(&ok);
+                    if (ok)
+                        cv.lineWidth = clampLineWidth(w, cv.lineWidth);
+                }
                 const QString ls = attrCI(cattrs, { "style" });
                 if (!ls.isEmpty())
                     cv.lineStyle = parseLineStyle(ls);
@@ -2191,8 +2471,12 @@ private:
                 if (!sh.isEmpty())
                     cv.symbolShape = parseSymbolShape(sh);
                 const QString sz = attrCI(cattrs, { "size" });
-                if (!sz.isEmpty())
-                    cv.symbolSize = std::max(2.0, sz.toDouble());
+                if (!sz.isEmpty()) {
+                    bool ok = false;
+                    const double s = sz.toDouble(&ok);
+                    if (ok)
+                        cv.symbolSize = clampSymbolSize(s, cv.symbolSize);
+                }
                 const QColor sc = parseColor(attrCI(cattrs, { "color", "edgeColor" }));
                 if (sc.isValid())
                     cv.symbolColor = sc;
@@ -2324,7 +2608,8 @@ private:
     //! is extracted (inflated) once while the extracted streams kept stay below 512 MiB.
     bool resolveExternalStreams(QString *outErr)
     {
-        qint64 cellsLeft = g_opjuParseCellBudget;
+        if (d_cellBudgetExceeded)
+            return setOverBudget(outErr);
         constexpr qint64 kMaxCachedStreamBytes = 512LL * 1024 * 1024;
         QHash<int, QByteArray> streamCache; // entry index -> extracted bytes (null: failed)
         qint64 cachedBytes = 0;
@@ -2344,47 +2629,57 @@ private:
             }
             return it->isNull() ? nullptr : &it.value();
         };
-        auto overBudget = [&]() {
-            if (outErr)
-                *outErr = QObject::tr("The .opju file holds more than %1 data cells and cannot "
-                                      "be imported.")
-                                  .arg(g_opjuParseCellBudget);
-            return false;
-        };
 
         for (OpjuWorksheet &ws : d_proj.worksheets) {
             for (OpjuColumn &col : ws.columns) {
                 const qint64 before = col.numericValues.size() + col.textValues.size();
+                bool hitBudget = false;
                 if (!col.inlineBinary.isEmpty()) {
                     QString ignored;
-                    decodeBinaryIntoColumn(col.inlineBinary, col, &ignored);
+                    decodeBinaryIntoColumn(col.inlineBinary, col, &ignored,
+                                           std::max<qint64>(0, d_cellsLeft), &hitBudget);
                 } else if (!col.dataRef.isEmpty()) {
                     const int idx = d_zip.findEntry(col.dataRef, col.baseDir);
                     if (idx >= 0) {
                         QString ignored;
-                        if (const QByteArray *stream = extractCached(idx))
-                            decodeBinaryIntoColumn(*stream, col, &ignored);
+                        if (const QByteArray *stream = extractCached(idx)) {
+                            decodeBinaryIntoColumn(*stream, col, &ignored,
+                                                   std::max<qint64>(0, d_cellsLeft), &hitBudget);
+                        }
                     }
                 }
-                cellsLeft -= std::max<qint64>(
-                        0, col.numericValues.size() + col.textValues.size() - before);
-                if (cellsLeft < 0)
-                    return overBudget();
+                if (hitBudget) {
+                    d_cellsLeft = -1;
+                    d_cellBudgetExceeded = true;
+                    return setOverBudget(outErr);
+                }
+                if (!consumeCellBudget(std::max<qint64>(
+                            0, col.numericValues.size() + col.textValues.size() - before))) {
+                    return setOverBudget(outErr);
+                }
             }
         }
 
         for (OpjuMatrix &mat : d_proj.matrices) {
+            const qint64 before = mat.values.size();
             if (mat.values.isEmpty() && !mat.dataRef.isEmpty()) {
                 const int idx = d_zip.findEntry(mat.dataRef, mat.baseDir);
                 if (idx >= 0) {
                     QString ignored;
-                    if (const QByteArray *stream = extractCached(idx))
-                        decodeBinaryIntoMatrix(*stream, mat, &ignored);
+                    bool hitBudget = false;
+                    if (const QByteArray *stream = extractCached(idx)) {
+                        decodeBinaryIntoMatrix(*stream, mat, &ignored,
+                                               std::max<qint64>(0, d_cellsLeft), &hitBudget);
+                    }
+                    if (hitBudget) {
+                        d_cellsLeft = -1;
+                        d_cellBudgetExceeded = true;
+                        return setOverBudget(outErr);
+                    }
                 }
             }
-            cellsLeft -= mat.values.size();
-            if (cellsLeft < 0)
-                return overBudget();
+            if (!consumeCellBudget(std::max<qint64>(0, mat.values.size() - before)))
+                return setOverBudget(outErr);
         }
         streamCache.clear();
 
@@ -2409,6 +2704,8 @@ private:
     OpjuProject &d_proj;
     QSet<int> d_parsedEntries;
     int d_parsedXmlCount = 0;
+    qint64 d_cellsLeft = g_opjuParseCellBudget;
+    bool d_cellBudgetExceeded = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -2944,13 +3241,15 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                     firstYCol = table->column(yShort);
 
                 const int prevCurves = graph->curves();
+                const double safeLineWidth = clampLineWidth(cv.lineWidth);
+                const double safeSymbolSize = clampSymbolSize(cv.symbolSize);
                 if (cv.plotStyle == Graph::ErrorBars) {
                     const QString errShort = resolveColumnShortName(
                             table, cv.errColName.isEmpty() ? yShort : cv.errColName, false);
                     graph->addErrorBars(QStringLiteral("%1_%2").arg(actualTbl, yShort), table,
                                         QStringLiteral("%1_%2").arg(actualTbl, errShort), 1,
-                                        std::max(1, static_cast<int>(std::ceil(cv.lineWidth))),
-                                        std::max(3, static_cast<int>(std::ceil(cv.symbolSize))),
+                                        std::max(1, static_cast<int>(std::ceil(safeLineWidth))),
+                                        std::max(3, static_cast<int>(std::ceil(safeSymbolSize))),
                                         cv.lineColor.isValid() ? cv.lineColor : QColor(Qt::black),
                                         true, true, true);
                 } else if (cv.plotStyle == Graph::Histogram || cv.plotStyle == Graph::Box
@@ -2958,8 +3257,8 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                     graph->insertCurvesList(
                             table, QStringList() << QStringLiteral("%1_%2").arg(actualTbl, yShort),
                             cv.plotStyle,
-                            std::max(1, static_cast<int>(std::ceil(cv.lineWidth))),
-                            std::max(3, static_cast<int>(std::ceil(cv.symbolSize))));
+                            std::max(1, static_cast<int>(std::ceil(safeLineWidth))),
+                            std::max(3, static_cast<int>(std::ceil(safeSymbolSize))));
                 } else {
                     if (xShort.isEmpty())
                         continue;
@@ -2980,10 +3279,10 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                         autoColor++ % static_cast<int>(ColorButton::colors_count));
                 cl.lCol = cv.lineColor.isValid() ? ColorButton::colorIndex(cv.lineColor)
                                                  : fallbackIdx;
-                cl.lWidth = std::max(0.1, cv.lineWidth);
+                cl.lWidth = safeLineWidth;
                 cl.lStyle = cv.lineStyle;
                 cl.sType = cv.symbolShape;
-                cl.sSize = std::max(2, static_cast<int>(std::lround(cv.symbolSize)));
+                cl.sSize = std::max(2, static_cast<int>(std::lround(safeSymbolSize)));
                 cl.symCol = cv.symbolColor.isValid() ? ColorButton::colorIndex(cv.symbolColor)
                                                      : cl.lCol;
                 cl.symbolFill = cv.symbolFilled;
@@ -3269,6 +3568,7 @@ struct CpyuaFpcTables
     QVector<quint64> dfcm;
     QVector<int> touchedFcm;
     QVector<int> touchedDfcm;
+    bool fullClear = false;
 
     void prepare(int tableSize)
     {
@@ -3277,11 +3577,12 @@ struct CpyuaFpcTables
             dfcm.fill(0ULL, tableSize);
             touchedFcm.clear();
             touchedDfcm.clear();
+            fullClear = false;
             return;
         }
         // Clearing every touched entry costs as much as the chunk that wrote them; past an
         // eighth of the tables one fill is cheaper.
-        if (touchedFcm.size() > fcm.size() / 8) {
+        if (fullClear || touchedFcm.size() > fcm.size() / 8) {
             std::fill(fcm.begin(), fcm.end(), 0ULL);
             std::fill(dfcm.begin(), dfcm.end(), 0ULL);
         } else {
@@ -3292,6 +3593,7 @@ struct CpyuaFpcTables
         }
         touchedFcm.clear();
         touchedDfcm.clear();
+        fullClear = false;
     }
 };
 
@@ -3334,11 +3636,19 @@ bool decodeCpyuaFpcChunk(const unsigned char *buf, qint64 len, qint64 &pos, int 
             pos += nbytes;
             const quint64 val = pred ^ xorVal;
             fcm[hash1] = val;
-            tables.touchedFcm.append(static_cast<int>(hash1));
-            hash1 = ((hash1 << 6) ^ (val >> 48)) & mask;
             const quint64 diff = val - lastval;
             dfcm[hash2] = diff;
-            tables.touchedDfcm.append(static_cast<int>(hash2));
+            if (!tables.fullClear) {
+                if (tables.touchedFcm.size() > tables.fcm.size() / 8) {
+                    tables.fullClear = true;
+                    tables.touchedFcm.clear();
+                    tables.touchedDfcm.clear();
+                } else {
+                    tables.touchedFcm.append(static_cast<int>(hash1));
+                    tables.touchedDfcm.append(static_cast<int>(hash2));
+                }
+            }
+            hash1 = ((hash1 << 6) ^ (val >> 48)) & mask;
             hash2 = ((hash2 << 2) ^ (diff >> 40)) & mask;
             lastval = val;
 
@@ -3356,9 +3666,21 @@ bool decodeCpyuaFpcChunk(const unsigned char *buf, qint64 len, qint64 &pos, int 
 //! kMaxWorksheetRows, \c *budgetExceeded is set: the caller's parse-wide cell budget is spent.
 bool decodeCpyuaNumericPayload(const QByteArray &pay, QVector<double> &outValues,
                                quint64 maxValues = static_cast<quint64>(kMaxWorksheetRows),
-                               bool *budgetExceeded = nullptr)
+                               bool *budgetExceeded = nullptr, qint64 *decodedCount = nullptr)
 {
     outValues.clear();
+    if (decodedCount)
+        *decodedCount = 0;
+    struct DecodedCountGuard
+    {
+        const QVector<double> &values;
+        qint64 *out;
+        ~DecodedCountGuard()
+        {
+            if (out)
+                *out = values.size();
+        }
+    } countGuard { outValues, decodedCount };
     if (pay.size() < 4 || static_cast<unsigned char>(pay[0]) != 0x05U)
         return false;
 
@@ -3452,9 +3774,13 @@ bool decodeCpyuaNumericPayload(const QByteArray &pay, QVector<double> &outValues
 // Best-effort decoder for non-0x05 CPYUA dataset payloads (e.g. text columns).
 // Returns true when at least one printable text cell was recovered (D4-8).
 bool decodeCpyuaTextPayload(const QByteArray &pay, const QString &encodingHint,
-                            QVector<QString> &outTexts)
+                            QVector<QString> &outTexts,
+                            quint64 maxValues = static_cast<quint64>(kMaxWorksheetRows),
+                            bool *budgetExceeded = nullptr, qint64 *decodedCount = nullptr)
 {
     outTexts.clear();
+    if (decodedCount)
+        *decodedCount = 0;
     if (pay.isEmpty())
         return false;
 
@@ -3497,40 +3823,83 @@ bool decodeCpyuaTextPayload(const QByteArray &pay, const QString &encodingHint,
         return true;
     };
 
+    const qint64 worksheetRows = static_cast<qint64>(kMaxWorksheetRows);
+    const qint64 maxRows = static_cast<qint64>(
+            std::min<quint64>(static_cast<quint64>(worksheetRows), maxValues));
     const QByteArray slice = pay.mid(start, end - start);
     QVector<QString> cells;
     int nonEmptyCount = 0;
+    auto recordFailure = [&](bool hitBudget) -> bool {
+        if (hitBudget && budgetExceeded && maxRows < worksheetRows)
+            *budgetExceeded = true;
+        if (decodedCount)
+            *decodedCount = cells.size();
+        return false;
+    };
     if (slice.contains('\0')) {
-        const QList<QByteArray> parts = slice.split('\0');
-        for (const QByteArray &part : parts) {
-            if (part.isEmpty()) {
+        int pos = 0;
+        const int sliceLen = slice.size();
+        while (pos <= sliceLen) {
+            if (cells.size() >= maxRows)
+                return recordFailure(true);
+            int nul = slice.indexOf('\0', pos);
+            if (nul < 0)
+                nul = sliceLen;
+            const int partLen = nul - pos;
+            if (partLen <= 0) {
                 cells.append(QString());
-                continue;
+            } else {
+                const QString s = decodeTextBytes(
+                        QByteArray::fromRawData(slice.constData() + pos, partLen), encodingHint);
+                if (!isPrintableCell(s))
+                    return recordFailure(false);
+                cells.append(s);
+                ++nonEmptyCount;
             }
-            const QString s = decodeTextBytes(part, encodingHint);
-            if (!isPrintableCell(s))
-                return false;
-            cells.append(s);
-            ++nonEmptyCount;
+            if (nul == sliceLen)
+                break;
+            pos = nul + 1;
         }
     } else {
         const QString all = decodeTextBytes(slice, encodingHint);
-        const QStringList lines = all.split(QRegularExpression(QStringLiteral("\\r?\\n")));
-        for (const QString &ln : lines) {
-            if (ln.isEmpty()) {
-                cells.append(QString());
-                continue;
+        int pos = 0;
+        const int allLen = all.size();
+        while (pos <= allLen) {
+            if (cells.size() >= maxRows) {
+                // Do not trip the cap on the trailing empty segment after a final '\n' / '\r\n'.
+                if (pos == allLen && allLen > 0 && all.at(allLen - 1) == QLatin1Char('\n'))
+                    break;
+                return recordFailure(true);
             }
-            if (!isPrintableCell(ln))
-                return false;
-            cells.append(ln);
-            ++nonEmptyCount;
+            int nl = all.indexOf(QLatin1Char('\n'), pos);
+            int lineEnd = (nl < 0) ? allLen : nl;
+            if (lineEnd > pos && all.at(lineEnd - 1) == QLatin1Char('\r'))
+                --lineEnd;
+            const int lineLen = lineEnd - pos;
+            if (lineLen <= 0) {
+                cells.append(QString());
+            } else {
+                const QString ln = all.mid(pos, lineLen);
+                if (!isPrintableCell(ln))
+                    return recordFailure(false);
+                cells.append(ln);
+                ++nonEmptyCount;
+            }
+            if (nl < 0)
+                break;
+            pos = nl + 1;
         }
     }
+    const qint64 decodedBeforeTrim = cells.size();
     while (!cells.isEmpty() && cells.last().isEmpty())
         cells.removeLast();
-    if (nonEmptyCount <= 0 || cells.isEmpty())
+    if (nonEmptyCount <= 0 || cells.isEmpty()) {
+        if (decodedCount)
+            *decodedCount = decodedBeforeTrim;
         return false;
+    }
+    if (decodedCount)
+        *decodedCount = cells.size();
     outTexts = cells;
     return true;
 }
@@ -3806,10 +4175,18 @@ bool parseCpyuaOpjuBuffer(const QByteArray &data, OpjuProject &proj, QString *ou
         }
 
         bool budgetExceeded = false;
-        if (decodeCpyuaNumericPayload(payload, ds.values, static_cast<quint64>(cellsLeft),
-                                      &budgetExceeded)) {
+        bool numOk = false;
+        bool textOk = false;
+        qint64 numDecoded = 0;
+        qint64 textDecoded = 0;
+        if ((numOk = decodeCpyuaNumericPayload(payload, ds.values, static_cast<quint64>(cellsLeft),
+                                               &budgetExceeded, &numDecoded))) {
             ds.hasNumeric = true;
-        } else if (!budgetExceeded && decodeCpyuaTextPayload(payload, textHint, ds.textValues)) {
+        } else if (!budgetExceeded
+                   && (textOk = decodeCpyuaTextPayload(
+                               payload, textHint, ds.textValues,
+                               static_cast<quint64>(std::max<qint64>(0, cellsLeft - numDecoded)),
+                               &budgetExceeded, &textDecoded))) {
             ds.isText = true;
             ds.values.clear(); // what the numeric decoder read before it gave up
         } else {
@@ -3818,7 +4195,8 @@ bool parseCpyuaOpjuBuffer(const QByteArray &data, OpjuProject &proj, QString *ou
             ds.skipped = true;
             ds.values.clear();
         }
-        cellsLeft -= ds.values.size() + ds.textValues.size();
+        cellsLeft -= (numOk ? ds.values.size() : numDecoded)
+                + (textOk ? ds.textValues.size() : textDecoded);
         if (budgetExceeded || cellsLeft < 0) {
             if (outErr)
                 *outErr = QObject::tr("The CPYUA .opju file holds more than %1 data cells and "
@@ -4237,15 +4615,18 @@ bool ImportOPJU::importFile(ApplicationWindow *app, const QString &fileName, QSt
 
         OpjuXmlParser parser(zip, project);
         if (!parser.parseArchive(&err)) {
-            // Fallback: check if the ZIP contains an embedded CPYUA stream
             bool decodedEmbeddedCpyua = false;
-            for (int i = 0; i < zip.entries().size(); ++i) {
-                QByteArray entryBytes;
-                QString ignored;
-                if (zip.extract(i, entryBytes, &ignored) && entryBytes.startsWith("CPYU")) {
-                    if (parseCpyuaOpjuBuffer(entryBytes, project, &ignored, codePage)) {
-                        decodedEmbeddedCpyua = true;
-                        break;
+            if (!parser.cellBudgetExceeded()) {
+                // Fallback: check if the ZIP contains an embedded CPYUA stream
+                for (int i = 0; i < zip.entries().size(); ++i) {
+                    QByteArray entryBytes;
+                    QString ignored;
+                    if (zip.extract(i, entryBytes, &ignored) && entryBytes.startsWith("CPYU")) {
+                        project = OpjuProject{};
+                        if (parseCpyuaOpjuBuffer(entryBytes, project, &ignored, codePage)) {
+                            decodedEmbeddedCpyua = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -4279,7 +4660,7 @@ bool ImportOPJU::importFile(ApplicationWindow *app, const QString &fileName, QSt
                          app->logWindow.isVisible());
         app->setStatusBarText(stats.warnings.join(QStringLiteral("; ")));
         if (!ApplicationWindow::isNonInteractiveContext(app))
-            QMessageBox::information(app, QObject::tr("Origin .opju Import"), joinedWarn);
+            SafeModal::information(app, QObject::tr("Origin .opju Import"), joinedWarn);
     } else {
         app->setStatusBarText(QString());
     }

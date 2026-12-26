@@ -33,6 +33,9 @@
 #include "Integration.h"
 #include "FunctionCurve.h"
 #include "Differentiation.h"
+#include "SafeModalDialog.h"
+
+#include <QPointer>
 
 #include <QGroupBox>
 #include <QSpinBox>
@@ -98,9 +101,12 @@ void IntDialog::accept()
     QwtPlotCurve *c = graph->curve(curveName);
     QStringList curvesList = graph->analysableCurvesList();
     if (!c || !curvesList.contains(curveName)) {
-        QMessageBox::critical((ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Warning"),
-                              tr("The curve <b> %1 </b> doesn't exist anymore! Operation aborted!")
-                                      .arg(curveName));
+        QPointer<IntDialog> self(this);
+        SafeModal::critical((ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Warning"),
+                            tr("The curve <b> %1 </b> doesn't exist anymore! Operation aborted!")
+                                    .arg(curveName));
+        if (!self)
+            return;
         boxName->clear();
         boxName->addItems(curvesList);
         return;
@@ -125,26 +131,35 @@ void IntDialog::accept()
             start = parser.Eval();
 
             if (start < minx) {
-                QMessageBox::warning((ApplicationWindow *)parent(), tr("Input error"),
-                                     tr("Please give a number larger or equal to the minimum value "
-                                        "of X, for the lower limit.\n If you do not know that "
-                                        "value, type min in the box."));
+                QPointer<IntDialog> self(this);
+                SafeModal::warning((ApplicationWindow *)parent(), tr("Input error"),
+                                   tr("Please give a number larger or equal to the minimum value "
+                                      "of X, for the lower limit.\n If you do not know that "
+                                      "value, type min in the box."));
+                if (!self)
+                    return;
                 boxStart->clear();
                 boxStart->setFocus();
                 return;
             }
             if (start > maxx) {
-                QMessageBox::warning((ApplicationWindow *)parent(), tr("Input error"),
-                                     tr("Please give a number smaller or equal to the maximum "
-                                        "value of X, for the lower limit.\n If you do not know "
-                                        "that value, type max in the box."));
+                QPointer<IntDialog> self(this);
+                SafeModal::warning((ApplicationWindow *)parent(), tr("Input error"),
+                                   tr("Please give a number smaller or equal to the maximum "
+                                      "value of X, for the lower limit.\n If you do not know "
+                                      "that value, type max in the box."));
+                if (!self)
+                    return;
                 boxStart->clear();
                 boxStart->setFocus();
                 return;
             }
         } catch (mu::ParserError &e) {
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("Start limit error"),
-                                  QStringFromString(e.GetMsg()));
+            QPointer<IntDialog> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(), tr("Start limit error"),
+                                QStringFromString(e.GetMsg()));
+            if (!self)
+                return;
             boxStart->clear();
             boxStart->setFocus();
             return;
@@ -176,17 +191,23 @@ void IntDialog::accept()
                 boxEnd->setText(QString::number(maxx));
             }
             if (stop < minx) {
-                QMessageBox::warning((ApplicationWindow *)parent(), tr("Input error"),
-                                     tr("Please give a number larger or equal to the minimum value "
-                                        "of X, for the upper limit.\n If you do not know that "
-                                        "value, type min in the box."));
+                QPointer<IntDialog> self(this);
+                SafeModal::warning((ApplicationWindow *)parent(), tr("Input error"),
+                                   tr("Please give a number larger or equal to the minimum value "
+                                      "of X, for the upper limit.\n If you do not know that "
+                                      "value, type min in the box."));
+                if (!self)
+                    return;
                 boxEnd->clear();
                 boxEnd->setFocus();
                 return;
             }
         } catch (mu::ParserError &e) {
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("End limit error"),
-                                  QStringFromString(e.GetMsg()));
+            QPointer<IntDialog> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(), tr("End limit error"),
+                                QStringFromString(e.GetMsg()));
+            if (!self)
+                return;
             boxEnd->clear();
             boxEnd->setFocus();
             return;
@@ -246,7 +267,7 @@ void IntDialog::changeDataRange()
 
 void IntDialog::help()
 {
-    QMessageBox::about(
+    SafeModal::about(
             this, tr("Help for Integration"),
             tr("The integration of a curve consists of the following five steps:\n 1) Choose which "
                "curve you want to integrate\n 2) Set the order of the integration. The higher it "

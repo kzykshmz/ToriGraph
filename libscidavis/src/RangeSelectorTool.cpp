@@ -34,6 +34,9 @@
 #include "Plot.h"
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
+#include "SafeModalDialog.h"
+
+#include <QPointer>
 
 #include <qwt_symbol.h>
 #include <qwt_scale_map.h>
@@ -87,8 +90,8 @@ RangeSelectorTool::RangeSelectorTool(Graph *graph, const QObject *status_target,
     }
     if (!d_selected_curve) {
         if (!ApplicationWindow::isNonInteractiveContext(d_graph)) {
-            QMessageBox::critical(d_graph, tr("Warning"),
-                                  tr("All the curves on this plot are empty!"));
+            SafeModal::critical(d_graph, tr("Warning"),
+                                tr("All the curves on this plot are empty!"));
         }
         return;
     }

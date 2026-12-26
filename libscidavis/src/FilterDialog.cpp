@@ -31,6 +31,9 @@
 #include "MyParser.h"
 #include "ColorButton.h"
 #include "FFTFilter.h"
+#include "SafeModalDialog.h"
+
+#include <cmath>
 
 #include <QGroupBox>
 #include <QCheckBox>
@@ -44,6 +47,8 @@
 FilterDialog::FilterDialog(int type, QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
 {
     setWindowTitle(tr("Filter options"));
+    boxOffset = nullptr;
+    boxEnd = nullptr;
     filter_type = type;
 
     QGroupBox *gb1 = new QGroupBox();
@@ -107,20 +112,25 @@ FilterDialog::FilterDialog(int type, QWidget *parent, Qt::WindowFlags fl) : QDia
 
 void FilterDialog::filter()
 {
+    QPointer<FilterDialog> self(this);
     double from = 0.0, to = 0.0;
     try {
         MyParser parser;
         parser.SetExpr(boxStart->text().replace(",", "."));
         from = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(this, tr("Frequency input error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("Frequency input error"), QStringFromString(e.GetMsg()));
+        if (!self)
+            return;
         boxStart->setFocus();
         return;
     }
 
-    if (from < 0) {
-        QMessageBox::critical(this, tr("Frequency input error"),
-                              tr("Please enter positive frequency values!"));
+    if (!(from >= 0.0) || !std::isfinite(from)) {
+        SafeModal::critical(this, tr("Frequency input error"),
+                            tr("Please enter positive frequency values!"));
+        if (!self)
+            return;
         boxStart->setFocus();
         return;
     }
@@ -131,41 +141,62 @@ void FilterDialog::filter()
             parser.SetExpr(boxEnd->text().replace(",", "."));
             to = parser.Eval();
         } catch (mu::ParserError &e) {
-            QMessageBox::critical(this, tr("High Frequency input error"),
-                                  QStringFromString(e.GetMsg()));
+            SafeModal::critical(this, tr("High Frequency input error"),
+                                QStringFromString(e.GetMsg()));
+            if (!self)
+                return;
             boxEnd->setFocus();
             return;
         }
 
-        if (to < 0) {
-            QMessageBox::critical(this, tr("High Frequency input error"),
-                                  tr("Please enter positive frequency values!"));
+        if (!(to >= 0.0) || !std::isfinite(to)) {
+            SafeModal::critical(this, tr("High Frequency input error"),
+                                tr("Please enter positive frequency values!"));
+            if (!self)
+                return;
             boxEnd->setFocus();
             return;
         }
 
-        if (from >= to) {
-            QMessageBox::critical(this, tr("Frequency input error"),
-                                  tr("Please enter frequency limits that satisfy: Low < High !"));
+        if (!(from < to)) {
+            SafeModal::critical(this, tr("Frequency input error"),
+                                tr("Please enter frequency limits that satisfy: Low < High !"));
+            if (!self)
+                return;
             boxEnd->setFocus();
             return;
         }
     }
 
-    FFTFilter *f = new FFTFilter((ApplicationWindow *)this->parent(), graph, boxName->currentText(),
-                                 filter_type);
+    QPointer<ApplicationWindow> appGuard(qobject_cast<ApplicationWindow *>(this->parent()));
+    if (!appGuard)
+        return;
+    QPointer<QCheckBox> offsetGuard(boxOffset);
+    QPointer<ColorButton> colorGuard(btnColor);
+    struct FilterGuard
+    {
+        QPointer<FFTFilter> ptr;
+        ~FilterGuard() { delete ptr.data(); }
+    } fGuard;
+    fGuard.ptr = new FFTFilter(appGuard.data(), graph, boxName->currentText(), filter_type);
+    if (!self || !appGuard || !fGuard.ptr)
+        return;
     if (filter_type == FFTFilter::BandPass) {
-        f->setBand(from, to);
-        f->enableOffset(boxOffset->isChecked());
+        fGuard.ptr->setBand(from, to);
+        if (offsetGuard)
+            fGuard.ptr->enableOffset(offsetGuard->isChecked());
     } else if (filter_type == FFTFilter::BandBlock) {
-        f->setBand(from, to);
-        f->enableOffset(!boxOffset->isChecked());
+        fGuard.ptr->setBand(from, to);
+        if (offsetGuard)
+            fGuard.ptr->enableOffset(!offsetGuard->isChecked());
     } else
-        f->setCutoff(from);
+        fGuard.ptr->setCutoff(from);
 
-    f->setColor(btnColor->color());
-    f->run();
-    delete f;
+    if (colorGuard)
+        fGuard.ptr->setColor(colorGuard->color());
+    if (!self || !appGuard || !fGuard.ptr)
+        return;
+    fGuard.ptr->run();
 }
 
 void FilterDialog::setGraph(Graph *g)

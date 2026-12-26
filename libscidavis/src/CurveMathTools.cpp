@@ -24,6 +24,7 @@ void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
 #include "Plot.h"
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
+#include "SafeModalDialog.h"
 #include "ScaleDraw.h"
 #include "Spectrogram.h"
 #include "Table.h"
@@ -807,7 +808,7 @@ QwtPlotCurve *CurveMathTools::normalizeCurve(ApplicationWindow *app, Graph *g,
                                         .arg(xm.back(), 0, 'g', 6);
             app->updateLog(msg + QLatin1Char('\n'));
             if (!ApplicationWindow::isNonInteractiveContext(app))
-                QMessageBox::warning(app, trMath("Normalize Curves"), msg);
+                SafeModal::warning(app, trMath("Normalize Curves"), msg);
             return nullptr;
         }
         refValue = interpLinearSorted(xm, ym, std::clamp(refX, xm.front(), xm.back()));
@@ -818,7 +819,7 @@ QwtPlotCurve *CurveMathTools::normalizeCurve(ApplicationWindow *app, Graph *g,
                                         .arg(refX, 0, 'g', 6);
             app->updateLog(msg + QLatin1Char('\n'));
             if (!ApplicationWindow::isNonInteractiveContext(app))
-                QMessageBox::warning(app, trMath("Normalize Curves"), msg);
+                SafeModal::warning(app, trMath("Normalize Curves"), msg);
             return nullptr;
         }
     }
@@ -831,7 +832,7 @@ QwtPlotCurve *CurveMathTools::normalizeCurve(ApplicationWindow *app, Graph *g,
                                     .arg(curveTitle);
         app->updateLog(msg + QLatin1Char('\n'));
         if (!ApplicationWindow::isNonInteractiveContext(app))
-            QMessageBox::warning(app, trMath("Normalize Curves"), msg);
+            SafeModal::warning(app, trMath("Normalize Curves"), msg);
         return nullptr;
     }
 
@@ -1279,23 +1280,28 @@ void CurveMathTools::showCurveMathDialog(ApplicationWindow *app, Graph *g)
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trMath("Simple Curve Math"));
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> gGuard(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trMath("Simple Curve Math"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbA = new QComboBox(&dlg);
+    QComboBox *cbA = new QComboBox(dlgGuard.ptr.data());
     cbA->addItems(curves);
-    QComboBox *cbOp = new QComboBox(&dlg);
+    QComboBox *cbOp = new QComboBox(dlgGuard.ptr.data());
     cbOp->addItem(trMath("Add (A + B)"), static_cast<int>(Add));
     cbOp->addItem(trMath("Subtract (A - B)"), static_cast<int>(Subtract));
     cbOp->addItem(trMath("Multiply (A * B)"), static_cast<int>(Multiply));
     cbOp->addItem(trMath("Divide (A / B)"), static_cast<int>(Divide));
-    QComboBox *cbB = new QComboBox(&dlg);
+    QComboBox *cbB = new QComboBox(dlgGuard.ptr.data());
     cbB->addItems(curves);
     if (curves.size() >= 2)
         cbB->setCurrentIndex(1);
 
-    QCheckBox *chkUnion = new QCheckBox(trMath("Use Union X Grid of Both Curves"), &dlg);
+    QCheckBox *chkUnion =
+            new QCheckBox(trMath("Use Union X Grid of Both Curves"), dlgGuard.ptr.data());
     chkUnion->setChecked(false);
 
     form->addRow(trMath("Curve A (Reference):"), cbA);
@@ -1303,19 +1309,20 @@ void CurveMathTools::showCurveMathDialog(ApplicationWindow *app, Graph *g)
     form->addRow(trMath("Curve B:"), cbB);
     form->addRow(QString(), chkUnion);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
 
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        simpleCurveMath(app, g, cbA->currentText(), cbB->currentText(),
-                        static_cast<MathOp>(cbOp->currentData().toInt()), chkUnion->isChecked());
-    }
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || !gGuard || res != QDialog::Accepted)
+        return;
+    simpleCurveMath(appGuard.data(), gGuard.data(), cbA->currentText(), cbB->currentText(),
+                    static_cast<MathOp>(cbOp->currentData().toInt()), chkUnion->isChecked());
 }
 
 void CurveMathTools::showSubtractLineDialog(ApplicationWindow *app, Graph *g)
@@ -1326,15 +1333,19 @@ void CurveMathTools::showSubtractLineDialog(ApplicationWindow *app, Graph *g)
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trMath("Subtract Straight Line"));
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> gGuard(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trMath("Subtract Straight Line"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItems(curves);
 
     auto makeSpin = [&](double val) {
-        QDoubleSpinBox *sb = new QDoubleSpinBox(&dlg);
+        QDoubleSpinBox *sb = new QDoubleSpinBox(dlgGuard.ptr.data());
         sb->setRange(-1e15, 1e15);
         sb->setDecimals(6);
         sb->setValue(val);
@@ -1342,7 +1353,7 @@ void CurveMathTools::showSubtractLineDialog(ApplicationWindow *app, Graph *g)
     };
 
     std::vector<double> xs, ys;
-    extractUnmaskedCurvePoints(g, curves.first(), xs, ys, true, false);
+    extractUnmaskedCurvePoints(gGuard.data(), curves.first(), xs, ys, true, false);
     const double x1Init = xs.empty() ? 0.0 : xs.front();
     const double y1Init = ys.empty() ? 0.0 : ys.front();
     const double x2Init = xs.empty() ? 1.0 : xs.back();
@@ -1352,18 +1363,22 @@ void CurveMathTools::showSubtractLineDialog(ApplicationWindow *app, Graph *g)
     QDoubleSpinBox *sbY1 = makeSpin(y1Init);
     QDoubleSpinBox *sbX2 = makeSpin(x2Init);
     QDoubleSpinBox *sbY2 = makeSpin(y2Init);
-    QCheckBox *chkInPlace = new QCheckBox(trMath("Modify Source Curve In-Place"), &dlg);
+    QCheckBox *chkInPlace = new QCheckBox(trMath("Modify Source Curve In-Place"), dlgGuard.ptr.data());
     chkInPlace->setChecked(false);
 
-    QObject::connect(cbCurve, &QComboBox::currentTextChanged, &dlg, [&](const QString &name) {
-        std::vector<double> cx, cy;
-        if (extractUnmaskedCurvePoints(g, name, cx, cy, true, false) && !cx.empty()) {
-            sbX1->setValue(cx.front());
-            sbY1->setValue(cy.front());
-            sbX2->setValue(cx.back());
-            sbY2->setValue(cy.back());
-        }
-    });
+    QObject::connect(cbCurve, &QComboBox::currentTextChanged, dlgGuard.ptr.data(),
+                     [&](const QString &name) {
+                         if (!gGuard)
+                             return;
+                         std::vector<double> cx, cy;
+                         if (extractUnmaskedCurvePoints(gGuard.data(), name, cx, cy, true, false)
+                             && !cx.empty()) {
+                             sbX1->setValue(cx.front());
+                             sbY1->setValue(cy.front());
+                             sbX2->setValue(cx.back());
+                             sbY2->setValue(cy.back());
+                         }
+                     });
 
     form->addRow(trMath("Curve:"), cbCurve);
     form->addRow(trMath("Point 1 X:"), sbX1);
@@ -1372,34 +1387,35 @@ void CurveMathTools::showSubtractLineDialog(ApplicationWindow *app, Graph *g)
     form->addRow(trMath("Point 2 Y:"), sbY2);
     form->addRow(QString(), chkInPlace);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
 
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        if (chkInPlace->isChecked()) {
-            const QMessageBox::StandardButton ans = QMessageBox::warning(
-                    app, trMath("Subtract Straight Line"),
-                    QObject::tr("Overwrite the source Y column of \"%1\" in place?\n\n"
-                                "Masked rows are left unchanged, and any other graph using this "
-                                "column will also change. The edit can be undone with Undo (Ctrl+Z) "
-                                "on the source worksheet.\n\n"
-                                "Uncheck \"Modify Source Curve In-Place\" to write the result to a "
-                                "new table and curve instead.")
-                            .arg(cbCurve->currentText()),
-                    QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-            if (ans != QMessageBox::Yes)
-                return;
-        }
-        subtractStraightLine(app, g, cbCurve->currentText(),
-                             QPointF(sbX1->value(), sbY1->value()),
-                             QPointF(sbX2->value(), sbY2->value()), chkInPlace->isChecked());
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || !gGuard || res != QDialog::Accepted)
+        return;
+    if (chkInPlace->isChecked()) {
+        const QMessageBox::StandardButton ans = SafeModal::warning(
+                appGuard.data(), trMath("Subtract Straight Line"),
+                QObject::tr("Overwrite the source Y column of \"%1\" in place?\n\n"
+                            "Masked rows are left unchanged, and any other graph using this "
+                            "column will also change. The edit can be undone with Undo (Ctrl+Z) "
+                            "on the source worksheet.\n\n"
+                            "Uncheck \"Modify Source Curve In-Place\" to write the result to a "
+                            "new table and curve instead.")
+                        .arg(cbCurve->currentText()),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (!appGuard || !dlgGuard.ptr || !gGuard || ans != QMessageBox::Yes)
+            return;
     }
+    subtractStraightLine(appGuard.data(), gGuard.data(), cbCurve->currentText(),
+                         QPointF(sbX1->value(), sbY1->value()),
+                         QPointF(sbX2->value(), sbY2->value()), chkInPlace->isChecked());
 }
 
 void CurveMathTools::showAverageCurvesDialog(ApplicationWindow *app, Graph *g)
@@ -1410,13 +1426,17 @@ void CurveMathTools::showAverageCurvesDialog(ApplicationWindow *app, Graph *g)
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trMath("Average Multiple Curves"));
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> gGuard(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trMath("Average Multiple Curves"));
 
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
-    vbox->addWidget(new QLabel(trMath("Select Curves to Average:"), &dlg));
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
+    vbox->addWidget(new QLabel(trMath("Select Curves to Average:"), dlgGuard.ptr.data()));
 
-    QListWidget *listWidget = new QListWidget(&dlg);
+    QListWidget *listWidget = new QListWidget(dlgGuard.ptr.data());
     listWidget->setSelectionMode(QAbstractItemView::MultiSelection);
     for (const QString &c : curves) {
         QListWidgetItem *item = new QListWidgetItem(c, listWidget);
@@ -1425,29 +1445,31 @@ void CurveMathTools::showAverageCurvesDialog(ApplicationWindow *app, Graph *g)
     vbox->addWidget(listWidget);
 
     QFormLayout *form = new QFormLayout();
-    QSpinBox *sbPts = new QSpinBox(&dlg);
+    QSpinBox *sbPts = new QSpinBox(dlgGuard.ptr.data());
     sbPts->setRange(10, 100000);
     sbPts->setValue(200);
-    QCheckBox *chkBand = new QCheckBox(trMath("Plot Mean ± SD Dashed Curves"), &dlg);
+    QCheckBox *chkBand = new QCheckBox(trMath("Plot Mean ± SD Dashed Curves"), dlgGuard.ptr.data());
     chkBand->setChecked(true);
 
     form->addRow(trMath("Interpolated Grid Points:"), sbPts);
     form->addRow(QString(), chkBand);
     vbox->addLayout(form);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        QStringList selected;
-        for (QListWidgetItem *it : listWidget->selectedItems())
-            selected << it->text();
-        if (!selected.isEmpty())
-            averageMultipleCurves(app, g, selected, sbPts->value(), chkBand->isChecked(), nullptr);
-    }
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || !gGuard || res != QDialog::Accepted)
+        return;
+    QStringList selected;
+    for (QListWidgetItem *it : listWidget->selectedItems())
+        selected << it->text();
+    if (!selected.isEmpty())
+        averageMultipleCurves(appGuard.data(), gGuard.data(), selected, sbPts->value(),
+                              chkBand->isChecked(), nullptr);
 }
 
 void CurveMathTools::showNormalizeDialog(ApplicationWindow *app, Graph *g)
@@ -1458,18 +1480,22 @@ void CurveMathTools::showNormalizeDialog(ApplicationWindow *app, Graph *g)
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trMath("Normalize Curves"));
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> gGuard(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trMath("Normalize Curves"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItem(trMath("[All Curves on Graph]"), "__ALL__");
     for (const QString &c : curves)
         cbCurve->addItem(c, c);
     if (curves.size() == 1)
         cbCurve->setCurrentIndex(1);
 
-    QComboBox *cbMode = new QComboBox(&dlg);
+    QComboBox *cbMode = new QComboBox(dlgGuard.ptr.data());
     cbMode->addItem(trMath("Divide by Maximum (Max = 1)"), static_cast<int>(DivideByMax));
     cbMode->addItem(trMath("Normalize to [0, 1]"), static_cast<int>(Range0To1));
     cbMode->addItem(trMath("Normalize to [-1, 1]"), static_cast<int>(RangeMinus1To1));
@@ -1478,13 +1504,13 @@ void CurveMathTools::showNormalizeDialog(ApplicationWindow *app, Graph *g)
     cbMode->addItem(trMath("Sum to 100%"), static_cast<int>(SumTo100));
     cbMode->addItem(trMath("Divide by Y at Reference X"), static_cast<int>(DivideByRefX));
 
-    QDoubleSpinBox *sbRefX = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbRefX = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbRefX->setRange(-1e15, 1e15);
     sbRefX->setDecimals(6);
     sbRefX->setEnabled(false);
 
-    QObject::connect(cbMode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int idx) {
+    QObject::connect(cbMode, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int idx) {
                          sbRefX->setEnabled(cbMode->itemData(idx).toInt()
                                             == static_cast<int>(DivideByRefX));
                      });
@@ -1493,23 +1519,28 @@ void CurveMathTools::showNormalizeDialog(ApplicationWindow *app, Graph *g)
     form->addRow(trMath("Normalization Method:"), cbMode);
     form->addRow(trMath("Reference X:"), sbRefX);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        const NormMode mode = static_cast<NormMode>(cbMode->currentData().toInt());
-        const QString sel = cbCurve->currentData().toString();
-        if (sel == "__ALL__") {
-            for (const QString &c : curves)
-                normalizeCurve(app, g, c, mode, sbRefX->value());
-        } else {
-            normalizeCurve(app, g, sel, mode, sbRefX->value());
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || !gGuard || res != QDialog::Accepted)
+        return;
+    const NormMode mode = static_cast<NormMode>(cbMode->currentData().toInt());
+    const QString sel = cbCurve->currentData().toString();
+    const double refX = sbRefX->value();
+    if (sel == "__ALL__") {
+        for (const QString &c : curves) {
+            if (!appGuard || !gGuard)
+                break;
+            normalizeCurve(appGuard.data(), gGuard.data(), c, mode, refX);
         }
+    } else {
+        normalizeCurve(appGuard.data(), gGuard.data(), sel, mode, refX);
     }
 }
 
@@ -1521,17 +1552,21 @@ void CurveMathTools::showIntersectionLookupDialog(ApplicationWindow *app, Graph 
     if (curves.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(trMath("Curve Intersections & X/Y Lookup"));
-    dlg.resize(480, 380);
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> gGuard(g);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(trMath("Curve Intersections & X/Y Lookup"));
+    dlgGuard.ptr->resize(480, 380);
 
-    QVBoxLayout *mainLayout = new QVBoxLayout(&dlg);
-    QTabWidget *tabs = new QTabWidget(&dlg);
-    QTextEdit *outputBox = new QTextEdit(&dlg);
+    QVBoxLayout *mainLayout = new QVBoxLayout(dlgGuard.ptr.data());
+    QTabWidget *tabs = new QTabWidget(dlgGuard.ptr.data());
+    QTextEdit *outputBox = new QTextEdit(dlgGuard.ptr.data());
     outputBox->setReadOnly(true);
 
     // Tab 1: Curve Intersections
-    QWidget *tabInter = new QWidget(&dlg);
+    QWidget *tabInter = new QWidget(dlgGuard.ptr.data());
     QFormLayout *formInter = new QFormLayout(tabInter);
     QComboBox *cbInterA = new QComboBox(tabInter);
     cbInterA->addItems(curves);
@@ -1549,7 +1584,7 @@ void CurveMathTools::showIntersectionLookupDialog(ApplicationWindow *app, Graph 
     tabs->addTab(tabInter, trMath("Intersections"));
 
     // Tab 2: X from Y / Y from X Lookup & Loop Area
-    QWidget *tabLookup = new QWidget(&dlg);
+    QWidget *tabLookup = new QWidget(dlgGuard.ptr.data());
     QFormLayout *formLookup = new QFormLayout(tabLookup);
     QComboBox *cbLookCurve = new QComboBox(tabLookup);
     cbLookCurve->addItems(curves);
@@ -1571,15 +1606,18 @@ void CurveMathTools::showIntersectionLookupDialog(ApplicationWindow *app, Graph 
     mainLayout->addWidget(tabs);
     mainLayout->addWidget(outputBox);
 
-    QDialogButtonBox *closeBtn = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);
+    QDialogButtonBox *closeBtn =
+            new QDialogButtonBox(QDialogButtonBox::Close, dlgGuard.ptr.data());
     mainLayout->addWidget(closeBtn);
-    QObject::connect(closeBtn, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(closeBtn, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    QObject::connect(btnComputeInter, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnComputeInter, &QPushButton::clicked, dlgGuard.ptr.data(), [&]() {
+        if (!appGuard || !gGuard || !dlgGuard.ptr)
+            return;
         Table *outTbl = nullptr;
         const QVector<QPointF> pts = findCurveIntersections(
-                g, cbInterA->currentText(), cbInterB->currentText(), chkMark->isChecked(), app,
-                &outTbl);
+                gGuard.data(), cbInterA->currentText(), cbInterB->currentText(),
+                chkMark->isChecked(), appGuard.data(), &outTbl);
         QString txt = trMath("Found %1 intersection(s):\n").arg(pts.size());
         for (int i = 0; i < pts.size(); ++i)
             txt += QString("  #%1: X = %2, Y = %3\n")
@@ -1589,46 +1627,55 @@ void CurveMathTools::showIntersectionLookupDialog(ApplicationWindow *app, Graph 
         if (outTbl)
             txt += trMath("Output Table: %1\n").arg(outTbl->name());
         outputBox->setPlainText(txt);
-        app->updateLog(txt);
+        if (appGuard)
+            appGuard->updateLog(txt);
     });
 
-    QObject::connect(btnFindY, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnFindY, &QPushButton::clicked, dlgGuard.ptr.data(), [&]() {
+        if (!appGuard || !gGuard || !dlgGuard.ptr)
+            return;
         bool ok = false;
-        const double yVal = findYFromX(g, cbLookCurve->currentText(), sbQueryVal->value(), &ok);
+        const double yVal =
+                findYFromX(gGuard.data(), cbLookCurve->currentText(), sbQueryVal->value(), &ok);
         const QString txt = ok
                 ? QString("Y(X = %1) = %2\n")
                           .arg(sbQueryVal->value(), 0, 'g', 10)
                           .arg(yVal, 0, 'g', 10)
                 : trMath("Target X is outside the curve's X range.\n");
         outputBox->setPlainText(txt);
-        app->updateLog(txt);
+        appGuard->updateLog(txt);
     });
 
-    QObject::connect(btnFindX, &QPushButton::clicked, &dlg, [&]() {
-        const QVector<double> xs = findXFromY(g, cbLookCurve->currentText(), sbQueryVal->value());
+    QObject::connect(btnFindX, &QPushButton::clicked, dlgGuard.ptr.data(), [&]() {
+        if (!appGuard || !gGuard || !dlgGuard.ptr)
+            return;
+        const QVector<double> xs =
+                findXFromY(gGuard.data(), cbLookCurve->currentText(), sbQueryVal->value());
         QString txt = trMath("X values for Y = %1 (%2 match(es)):\n")
                               .arg(sbQueryVal->value(), 0, 'g', 10)
                               .arg(xs.size());
         for (int i = 0; i < xs.size(); ++i)
             txt += QString("  #%1: X = %2\n").arg(i + 1).arg(xs[i], 0, 'g', 10);
         outputBox->setPlainText(txt);
-        app->updateLog(txt);
+        appGuard->updateLog(txt);
     });
 
-    QObject::connect(btnArea, &QPushButton::clicked, &dlg, [&]() {
-        const double areaAbs = polygonArea(g, cbLookCurve->currentText(), false);
-        const double areaSigned = polygonArea(g, cbLookCurve->currentText(), true);
-        const double arcLen = curveArcLength(g, cbLookCurve->currentText());
+    QObject::connect(btnArea, &QPushButton::clicked, dlgGuard.ptr.data(), [&]() {
+        if (!appGuard || !gGuard || !dlgGuard.ptr)
+            return;
+        const double areaAbs = polygonArea(gGuard.data(), cbLookCurve->currentText(), false);
+        const double areaSigned = polygonArea(gGuard.data(), cbLookCurve->currentText(), true);
+        const double arcLen = curveArcLength(gGuard.data(), cbLookCurve->currentText());
         const QString txt = trMath("Curve: %1\n  Polygon Area = %2 (Signed = %3)\n  Arc Length = %4\n")
                                     .arg(cbLookCurve->currentText())
                                     .arg(areaAbs, 0, 'g', 10)
                                     .arg(areaSigned, 0, 'g', 10)
                                     .arg(arcLen, 0, 'g', 10);
         outputBox->setPlainText(txt);
-        app->updateLog(txt);
+        appGuard->updateLog(txt);
     });
 
-    dlg.exec();
+    dlgGuard.ptr->exec();
 }
 
 // ============================================================================
@@ -3264,8 +3311,27 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
         return res;
 
     const double yMax = *std::max_element(Y.begin(), Y.end());
-    if (yMax <= 0.0)
+    if (!(yMax > 0.0) || !std::isfinite(yMax))
         return res;
+
+    // Scale-normalize Y and center prefix sums around (e0, y0) to avoid cancellation and overflow
+    double yScale = 0.0;
+    for (double yv : Y) {
+        if (std::isfinite(yv))
+            yScale = std::max(yScale, std::fabs(yv));
+    }
+    if (!(yScale > 0.0) || !std::isfinite(yScale))
+        return res;
+
+    double e0 = E[0];
+    double eDeltaSum = 0.0;
+    double y0 = 0.0;
+    for (int k = 0; k < N; ++k) {
+        eDeltaSum += E[static_cast<size_t>(k)] - e0;
+        y0 += Y[static_cast<size_t>(k)] / yScale;
+    }
+    e0 += eDeltaSum / static_cast<double>(N);
+    y0 /= static_cast<double>(N);
 
     // Prefix sums for O(1) window OLS
     std::vector<double> pE(static_cast<size_t>(N + 1), 0.0);
@@ -3274,8 +3340,8 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
     std::vector<double> pYY(static_cast<size_t>(N + 1), 0.0);
     std::vector<double> pEY(static_cast<size_t>(N + 1), 0.0);
     for (int k = 0; k < N; ++k) {
-        const double ek = E[static_cast<size_t>(k)];
-        const double yk = Y[static_cast<size_t>(k)];
+        const double ek = E[static_cast<size_t>(k)] - e0;
+        const double yk = Y[static_cast<size_t>(k)] / yScale - y0;
         pE[static_cast<size_t>(k + 1)] = pE[static_cast<size_t>(k)] + ek;
         pY[static_cast<size_t>(k + 1)] = pY[static_cast<size_t>(k)] + yk;
         pEE[static_cast<size_t>(k + 1)] = pEE[static_cast<size_t>(k)] + ek * ek;
@@ -3318,28 +3384,40 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
                         - s1 * meanY * meanY;
                 const double sEY = (pEY[static_cast<size_t>(j + 1)] - pEY[static_cast<size_t>(i)])
                         - s1 * meanE * meanY;
-                if (sEE <= 1e-24 || sYY <= 1e-30 || sEY <= 0.0)
+                if (!std::isfinite(sEE) || !std::isfinite(sYY) || !std::isfinite(sEY)
+                    || sEE <= 1e-24 || !(sYY > 0.0) || sYY <= 1e-30 || sEY <= 0.0)
                     continue;
 
-                const double b = sEY / sEE;
-                if (b <= 0.0)
+                const double bNorm = sEY / sEE;
+                if (!std::isfinite(bNorm) || bNorm <= 0.0)
                     continue;
-                const double a = meanY - b * meanE;
-                const double eg = -a / b;
+                const double meanEAbs = meanE + e0;
+                const double meanYNorm = meanY + y0;
+                const double egRel = meanE - meanYNorm / bNorm;
+                const double eg = e0 + egRel;
                 if (!std::isfinite(eg) || eg <= 0.0 || eg >= E[static_cast<size_t>(j)])
                     continue;
 
-                const double rss = std::max(0.0, sYY - b * sEY);
-                const double r2 = std::clamp(1.0 - rss / sYY, 0.0, 1.0);
-                const double sResid = (m > 2)
+                const double b = bNorm * yScale;
+                const double a = (meanYNorm - bNorm * meanEAbs) * yScale;
+                if (!std::isfinite(b) || b <= 0.0 || !std::isfinite(a))
+                    continue;
+
+                const double rss = std::max(0.0, sYY - bNorm * sEY);
+                const double r2Raw = 1.0 - rss / sYY;
+                if (!std::isfinite(r2Raw))
+                    continue;
+                const double r2 = std::clamp(r2Raw, 0.0, 1.0);
+                const double sResidNorm = (m > 2)
                         ? std::sqrt(rss / static_cast<double>(m - 2))
                         : 0.0;
-                const double egSE = (m > 2 && std::fabs(b) > 1e-30)
-                        ? ((sResid / std::fabs(b))
-                           * std::sqrt(1.0 / s1 + ((eg - meanE) * (eg - meanE)) / sEE))
+                const double egDelta = egRel - meanE;
+                const double egSE = (m > 2 && bNorm > 0.0)
+                        ? ((sResidNorm / bNorm)
+                           * std::sqrt(1.0 / s1 + (egDelta * egDelta) / sEE))
                         : 0.0;
 
-                cands.push_back({ i, j, a, b, r2, eg, egSE,
+                cands.push_back({ i, j, a, b, r2, eg, std::isfinite(egSE) ? egSE : 0.0,
                                   Y[static_cast<size_t>(i)] / yMax,
                                   Y[static_cast<size_t>(j)] / yMax });
             }
@@ -4377,36 +4455,48 @@ void CurveMathTools::showArrheniusDialog(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerMatSciTranslationsOnce();
-    const QList<Table *> tables = collectProjectTables(app);
-    if (tables.isEmpty()) {
-        QMessageBox::information(app, QObject::tr("Arrhenius Plot (Activation Energy)"),
-                                 QObject::tr("No numeric worksheets are open."));
+    const QList<Table *> rawTables = collectProjectTables(appGuard.data());
+    if (rawTables.isEmpty()) {
+        SafeModal::information(appGuard.data(), QObject::tr("Arrhenius Plot (Activation Energy)"),
+                               QObject::tr("No numeric worksheets are open."));
         return;
     }
+    QList<QPointer<Table>> tables;
+    tables.reserve(rawTables.size());
+    for (Table *rt : rawTables)
+        tables.append(QPointer<Table>(rt));
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Arrhenius Plot (Activation Energy)"));
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("Arrhenius Plot (Activation Energy)"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *activeTbl = findActiveOrFirstTable(app);
+    QComboBox *cbTable = new QComboBox(dlgGuard.ptr.data());
+    Table *activeTbl = findActiveOrFirstTable(appGuard.data());
     int initIdx = 0;
     for (int i = 0; i < tables.size(); ++i) {
-        cbTable->addItem(tables[i]->name());
-        if (tables[i] == activeTbl)
-            initIdx = i;
+        if (!tables[i])
+            continue;
+        cbTable->addItem(tables[i]->name(), i);
+        if (tables[i].data() == activeTbl)
+            initIdx = cbTable->count() - 1;
     }
     cbTable->setCurrentIndex(initIdx);
 
-    QComboBox *cbTemp = new QComboBox(&dlg);
-    QComboBox *cbRate = new QComboBox(&dlg);
-    auto repopulateCols = [&](int tblIdx) {
+    QComboBox *cbTemp = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbRate = new QComboBox(dlgGuard.ptr.data());
+    auto repopulateCols = [&](int comboIdx) {
         cbTemp->clear();
         cbRate->clear();
+        const int tblIdx = (comboIdx >= 0) ? cbTable->itemData(comboIdx).toInt() : -1;
         if (tblIdx < 0 || tblIdx >= tables.size())
             return;
-        Table *t = tables[tblIdx];
+        Table *t = tables[tblIdx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
             if (!matSciColumnHasNumeric(col))
@@ -4419,16 +4509,19 @@ void CurveMathTools::showArrheniusDialog(ApplicationWindow *app)
             cbRate->setCurrentIndex(1);
     };
     repopulateCols(initIdx);
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     repopulateCols);
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), repopulateCols);
 
-    QCheckBox *chkCelsius =
-            new QCheckBox(QObject::tr("Temperature in Celsius (°C -> +273.15 K)"), &dlg);
+    QCheckBox *chkCelsius = new QCheckBox(
+            QObject::tr("Temperature in Celsius (°C -> +273.15 K)"), dlgGuard.ptr.data());
     auto syncArrheniusTempUnit = [&]() {
-        const int tblIdx = cbTable->currentIndex();
+        const int tblIdx = cbTable->currentData().toInt();
         if (tblIdx < 0 || tblIdx >= tables.size())
             return;
-        Column *cT = resolveMatSciColumn(tables[tblIdx], cbTemp->currentText());
+        Table *t = tables[tblIdx].data();
+        if (!t)
+            return;
+        Column *cT = resolveMatSciColumn(t, cbTemp->currentText());
         if (!cT)
             return;
         const QString u = cT->units().trimmed();
@@ -4445,12 +4538,13 @@ void CurveMathTools::showArrheniusDialog(ApplicationWindow *app)
         }
     };
     syncArrheniusTempUnit();
-    QObject::connect(cbTemp, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncArrheniusTempUnit(); });
-    QCheckBox *chk1000 = new QCheckBox(QObject::tr("Plot vs. 1000 / T (K^-1)"), &dlg);
+    QObject::connect(cbTemp, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncArrheniusTempUnit(); });
+    QCheckBox *chk1000 =
+            new QCheckBox(QObject::tr("Plot vs. 1000 / T (K^-1)"), dlgGuard.ptr.data());
     chk1000->setChecked(true);
-    QCheckBox *chkSigmaT =
-            new QCheckBox(QObject::tr("Modified Arrhenius: ln(k * T) (Ionic Conductivity)"), &dlg);
+    QCheckBox *chkSigmaT = new QCheckBox(
+            QObject::tr("Modified Arrhenius: ln(k * T) (Ionic Conductivity)"), dlgGuard.ptr.data());
 
     form->addRow(QObject::tr("Source Worksheet:"), cbTable);
     form->addRow(QObject::tr("Temperature Column:"), cbTemp);
@@ -4459,26 +4553,31 @@ void CurveMathTools::showArrheniusDialog(ApplicationWindow *app)
     form->addRow(QString(), chk1000);
     form->addRow(QString(), chkSigmaT);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        const int idx = cbTable->currentIndex();
-        if (idx >= 0 && idx < tables.size()) {
-            const ArrheniusResult ar = createArrheniusPlot(
-                    app, tables[idx], cbTemp->currentText(), cbRate->currentText(),
-                    chkCelsius->isChecked(), chk1000->isChecked(), chkSigmaT->isChecked());
-            if (!ar.valid) {
-                QString msg = ar.error;
-                if (!ar.notes.isEmpty())
-                    msg += QStringLiteral("\n\n") + ar.notes.join(QLatin1Char('\n'));
-                QMessageBox::warning(app, QObject::tr("Arrhenius Plot (Activation Energy)"), msg);
-            }
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    const int idx = cbTable->currentData().toInt();
+    if (idx >= 0 && idx < tables.size()) {
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
+        const ArrheniusResult ar = createArrheniusPlot(
+                appGuard.data(), t, cbTemp->currentText(), cbRate->currentText(),
+                chkCelsius->isChecked(), chk1000->isChecked(), chkSigmaT->isChecked());
+        if (!ar.valid) {
+            QString msg = ar.error;
+            if (!ar.notes.isEmpty())
+                msg += QStringLiteral("\n\n") + ar.notes.join(QLatin1Char('\n'));
+            SafeModal::warning(appGuard.data(), QObject::tr("Arrhenius Plot (Activation Energy)"),
+                               msg);
         }
     }
 }
@@ -4487,36 +4586,48 @@ void CurveMathTools::showTaucDialog(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerMatSciTranslationsOnce();
-    const QList<Table *> tables = collectProjectTables(app);
-    if (tables.isEmpty()) {
-        QMessageBox::information(app, QObject::tr("Tauc Plot (Optical Bandgap)"),
-                                 QObject::tr("No numeric worksheets are open."));
+    const QList<Table *> rawTables = collectProjectTables(appGuard.data());
+    if (rawTables.isEmpty()) {
+        SafeModal::information(appGuard.data(), QObject::tr("Tauc Plot (Optical Bandgap)"),
+                               QObject::tr("No numeric worksheets are open."));
         return;
     }
+    QList<QPointer<Table>> tables;
+    tables.reserve(rawTables.size());
+    for (Table *rt : rawTables)
+        tables.append(QPointer<Table>(rt));
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Tauc Plot (Optical Bandgap)"));
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("Tauc Plot (Optical Bandgap)"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *activeTbl = findActiveOrFirstTable(app);
+    QComboBox *cbTable = new QComboBox(dlgGuard.ptr.data());
+    Table *activeTbl = findActiveOrFirstTable(appGuard.data());
     int initIdx = 0;
     for (int i = 0; i < tables.size(); ++i) {
-        cbTable->addItem(tables[i]->name());
-        if (tables[i] == activeTbl)
-            initIdx = i;
+        if (!tables[i])
+            continue;
+        cbTable->addItem(tables[i]->name(), i);
+        if (tables[i].data() == activeTbl)
+            initIdx = cbTable->count() - 1;
     }
     cbTable->setCurrentIndex(initIdx);
 
-    QComboBox *cbWave = new QComboBox(&dlg);
-    QComboBox *cbAlpha = new QComboBox(&dlg);
-    auto repopulateCols = [&](int tblIdx) {
+    QComboBox *cbWave = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbAlpha = new QComboBox(dlgGuard.ptr.data());
+    auto repopulateCols = [&](int comboIdx) {
         cbWave->clear();
         cbAlpha->clear();
+        const int tblIdx = (comboIdx >= 0) ? cbTable->itemData(comboIdx).toInt() : -1;
         if (tblIdx < 0 || tblIdx >= tables.size())
             return;
-        Table *t = tables[tblIdx];
+        Table *t = tables[tblIdx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
             if (!matSciColumnHasNumeric(col))
@@ -4529,14 +4640,14 @@ void CurveMathTools::showTaucDialog(ApplicationWindow *app)
             cbAlpha->setCurrentIndex(1);
     };
     repopulateCols(initIdx);
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     repopulateCols);
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), repopulateCols);
 
-    QComboBox *cbUnit = new QComboBox(&dlg);
+    QComboBox *cbUnit = new QComboBox(dlgGuard.ptr.data());
     cbUnit->addItem(QObject::tr("Wavelength λ (nm -> hν = 1239.84 / λ eV)"), true);
     cbUnit->addItem(QObject::tr("Photon Energy hν (eV)"), false);
 
-    QComboBox *cbTransition = new QComboBox(&dlg);
+    QComboBox *cbTransition = new QComboBox(dlgGuard.ptr.data());
     cbTransition->addItem(QObject::tr("Direct Allowed: (αhν)^2"), true);
     cbTransition->addItem(QObject::tr("Indirect Allowed: (αhν)^(1/2)"), false);
 
@@ -4546,18 +4657,21 @@ void CurveMathTools::showTaucDialog(ApplicationWindow *app)
     form->addRow(QObject::tr("X Column Unit:"), cbUnit);
     form->addRow(QObject::tr("Transition Type:"), cbTransition);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        const int idx = cbTable->currentIndex();
-        if (idx >= 0 && idx < tables.size()) {
-            createTaucPlot(app, tables[idx], cbWave->currentText(), cbAlpha->currentText(),
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    const int idx = cbTable->currentData().toInt();
+    if (idx >= 0 && idx < tables.size()) {
+        if (Table *t = tables[idx].data()) {
+            createTaucPlot(appGuard.data(), t, cbWave->currentText(), cbAlpha->currentText(),
                            cbUnit->currentData().toBool(), cbTransition->currentData().toBool());
         }
     }
@@ -4567,28 +4681,31 @@ void CurveMathTools::showFillBetweenDialog(ApplicationWindow *app, Graph *g)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerMatSciTranslationsOnce();
-    Graph *targetGraph = findActiveOrFirstGraph(app, g);
+    QPointer<Graph> targetGraph(findActiveOrFirstGraph(appGuard.data(), g));
     if (!targetGraph || targetGraph->analysableCurvesList().size() < 2) {
-        QMessageBox::information(
-                app, QObject::tr("Fill Area Between Curves"),
+        SafeModal::information(
+                appGuard.data(), QObject::tr("Fill Area Between Curves"),
                 QObject::tr("Please open a graph with at least two curves first."));
         return;
     }
 
     const QStringList curves = targetGraph->analysableCurvesList();
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Fill Area Between Curves"));
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("Fill Area Between Curves"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbA = new QComboBox(&dlg);
-    QComboBox *cbB = new QComboBox(&dlg);
+    QComboBox *cbA = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbB = new QComboBox(dlgGuard.ptr.data());
     cbA->addItems(curves);
     cbB->addItems(curves);
     cbB->setCurrentIndex(1);
 
     QColor chosenColor(30, 102, 184, 55);
-    QLabel *lblSwatch = new QLabel(&dlg);
+    QLabel *lblSwatch = new QLabel(dlgGuard.ptr.data());
     lblSwatch->setFixedSize(36, 22);
     auto updateSwatch = [&]() {
         lblSwatch->setStyleSheet(
@@ -4600,8 +4717,8 @@ void CurveMathTools::showFillBetweenDialog(ApplicationWindow *app, Graph *g)
     };
     updateSwatch();
 
-    QPushButton *btnColor = new QPushButton(QObject::tr("Choose Color..."), &dlg);
-    QSpinBox *sbOpacity = new QSpinBox(&dlg);
+    QPushButton *btnColor = new QPushButton(QObject::tr("Choose Color..."), dlgGuard.ptr.data());
+    QSpinBox *sbOpacity = new QSpinBox(dlgGuard.ptr.data());
     sbOpacity->setRange(5, 100);
     sbOpacity->setValue(std::clamp(static_cast<int>(std::round(chosenColor.alpha() * 100.0 / 255.0)),
                                    5, 100));
@@ -4610,47 +4727,61 @@ void CurveMathTools::showFillBetweenDialog(ApplicationWindow *app, Graph *g)
     colorRow->addWidget(lblSwatch);
     colorRow->addWidget(btnColor);
 
-    QObject::connect(btnColor, &QPushButton::clicked, &dlg, [&]() {
-        const QColor c = QColorDialog::getColor(chosenColor, &dlg,
-                                                QObject::tr("Fill Area Between Curves"));
+    QObject::connect(btnColor, &QPushButton::clicked, dlgGuard.ptr.data(), [&]() {
+        if (!appGuard || !dlgGuard.ptr)
+            return;
+        SafeWidgetGuard<QColorDialog> colorGuard{
+            QPointer<QColorDialog>(new QColorDialog(chosenColor, dlgGuard.ptr.data()))
+        };
+        if (!colorGuard.ptr)
+            return;
+        colorGuard.ptr->setWindowTitle(QObject::tr("Fill Area Between Curves"));
+        const int cres = colorGuard.ptr->exec();
+        if (!appGuard || !dlgGuard.ptr || !colorGuard.ptr || cres != QDialog::Accepted)
+            return;
+        const QColor c = colorGuard.ptr->selectedColor();
         if (c.isValid()) {
             chosenColor.setRgb(c.red(), c.green(), c.blue(),
                                std::clamp(sbOpacity->value() * 255 / 100, 10, 255));
             updateSwatch();
         }
     });
-    QObject::connect(sbOpacity, QOverload<int>::of(&QSpinBox::valueChanged), &dlg, [&](int pct) {
-        chosenColor.setAlpha(std::clamp(pct * 255 / 100, 10, 255));
-        updateSwatch();
-    });
+    QObject::connect(sbOpacity, QOverload<int>::of(&QSpinBox::valueChanged), dlgGuard.ptr.data(),
+                     [&](int pct) {
+                         chosenColor.setAlpha(std::clamp(pct * 255 / 100, 10, 255));
+                         updateSwatch();
+                     });
 
     form->addRow(QObject::tr("First Curve (Boundary A):"), cbA);
     form->addRow(QObject::tr("Second Curve (Boundary B):"), cbB);
-    QLabel *lblColor = new QLabel(QObject::tr("Fill Color && Opacity:"), &dlg);
+    QLabel *lblColor = new QLabel(QObject::tr("Fill Color && Opacity:"), dlgGuard.ptr.data());
     lblColor->setBuddy(btnColor);
     form->addRow(lblColor, colorRow);
     form->addRow(QObject::tr("Fill Opacity (%):"), sbOpacity);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        fillBetweenCurves(app, targetGraph, cbA->currentText(), cbB->currentText(), chosenColor);
-    }
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || !targetGraph || res != QDialog::Accepted)
+        return;
+    fillBetweenCurves(appGuard.data(), targetGraph.data(), cbA->currentText(), cbB->currentText(),
+                      chosenColor);
 }
 
 void CurveMathTools::showEISAnalyzerDialog(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerMatSciTranslationsOnce();
-    const QList<Table *> allTables = collectProjectTables(app);
-    QList<Table *> tables;
+    const QList<Table *> allTables = collectProjectTables(appGuard.data());
+    QList<QPointer<Table>> tables;
     for (Table *t : allTables) {
         int numValidCols = 0;
         for (int c = 0; c < t->numCols(); ++c) {
@@ -4658,39 +4789,46 @@ void CurveMathTools::showEISAnalyzerDialog(ApplicationWindow *app)
                 ++numValidCols;
         }
         if (numValidCols >= 3)
-            tables.append(t);
+            tables.append(QPointer<Table>(t));
     }
     if (tables.isEmpty()) {
-        QMessageBox::information(
-                app, QObject::tr("EIS Nyquist & Bode Analyzer (Randles-CPE)"),
+        SafeModal::information(
+                appGuard.data(), QObject::tr("EIS Nyquist & Bode Analyzer (Randles-CPE)"),
                 QObject::tr("Please open a worksheet with at least 3 numeric columns (Frequency, Z', Z'')."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("EIS Nyquist & Bode Analyzer (Randles-CPE)"));
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("EIS Nyquist & Bode Analyzer (Randles-CPE)"));
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *activeTbl = findActiveOrFirstTable(app);
+    QComboBox *cbTable = new QComboBox(dlgGuard.ptr.data());
+    Table *activeTbl = findActiveOrFirstTable(appGuard.data());
     int initIdx = 0;
     for (int i = 0; i < tables.size(); ++i) {
-        cbTable->addItem(tables[i]->name());
-        if (tables[i] == activeTbl)
-            initIdx = i;
+        if (!tables[i])
+            continue;
+        cbTable->addItem(tables[i]->name(), i);
+        if (tables[i].data() == activeTbl)
+            initIdx = cbTable->count() - 1;
     }
     cbTable->setCurrentIndex(initIdx);
 
-    QComboBox *cbFreq = new QComboBox(&dlg);
-    QComboBox *cbRe = new QComboBox(&dlg);
-    QComboBox *cbIm = new QComboBox(&dlg);
-    auto repopulateCols = [&](int tblIdx) {
+    QComboBox *cbFreq = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbRe = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbIm = new QComboBox(dlgGuard.ptr.data());
+    auto repopulateCols = [&](int comboIdx) {
         cbFreq->clear();
         cbRe->clear();
         cbIm->clear();
+        const int tblIdx = (comboIdx >= 0) ? cbTable->itemData(comboIdx).toInt() : -1;
         if (tblIdx < 0 || tblIdx >= tables.size())
             return;
-        Table *t = tables[tblIdx];
+        Table *t = tables[tblIdx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
             if (!matSciColumnHasNumeric(col))
@@ -4706,14 +4844,15 @@ void CurveMathTools::showEISAnalyzerDialog(ApplicationWindow *app)
             cbIm->setCurrentIndex(2);
     };
     repopulateCols(initIdx);
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     repopulateCols);
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), repopulateCols);
 
-    QCheckBox *chkNegated =
-            new QCheckBox(QObject::tr("Imaginary column is already negated (-Z'' > 0)"), &dlg);
+    QCheckBox *chkNegated = new QCheckBox(
+            QObject::tr("Imaginary column is already negated (-Z'' > 0)"), dlgGuard.ptr.data());
     chkNegated->setChecked(false);
     QCheckBox *chkFit = new QCheckBox(
-            QObject::tr("Fit Randles + CPE Equivalent Circuit (Rs + Rct || CPE)"), &dlg);
+            QObject::tr("Fit Randles + CPE Equivalent Circuit (Rs + Rct || CPE)"),
+            dlgGuard.ptr.data());
     chkFit->setChecked(true);
 
     form->addRow(QObject::tr("Source Worksheet:"), cbTable);
@@ -4723,25 +4862,29 @@ void CurveMathTools::showEISAnalyzerDialog(ApplicationWindow *app)
     form->addRow(QString(), chkNegated);
     form->addRow(QString(), chkFit);
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() == QDialog::Accepted) {
-        const int idx = cbTable->currentIndex();
-        if (idx >= 0 && idx < tables.size()) {
-            const EISResult eis = analyzeEIS(
-                    app, tables[idx], cbFreq->currentText(), cbRe->currentText(),
-                    cbIm->currentText(), chkNegated->isChecked(), chkFit->isChecked());
-            if (!eis.valid) {
-                QMessageBox::warning(
-                        app, QObject::tr("EIS Nyquist & Bode Analyzer (Randles-CPE)"),
-                        QObject::tr("EIS analysis requires at least 4 valid positive-frequency data points."));
-            }
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    const int idx = cbTable->currentData().toInt();
+    if (idx >= 0 && idx < tables.size()) {
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
+        const EISResult eis = analyzeEIS(
+                appGuard.data(), t, cbFreq->currentText(), cbRe->currentText(),
+                cbIm->currentText(), chkNegated->isChecked(), chkFit->isChecked());
+        if (!eis.valid) {
+            SafeModal::warning(
+                    appGuard.data(), QObject::tr("EIS Nyquist & Bode Analyzer (Randles-CPE)"),
+                    QObject::tr("EIS analysis requires at least 4 valid positive-frequency data points."));
         }
     }
 }
@@ -4926,19 +5069,25 @@ int askTensileStrainUnit(QWidget *parent, const CurveMathTools::TensileResult &p
                          .arg(probe.youngsModulusIfPercentGPa, 0, 'g', 4)
                          .arg(probe.youngsModulusIfFractionGPa, 0, 'g', 4);
     }
-    QMessageBox box(parent);
-    box.setIcon(QMessageBox::Question);
-    box.setWindowTitle(QObject::tr("Strain Unit Check"));
-    box.setText(QObject::tr("The strain unit of the selected curve is ambiguous.\n\n%1\n\nWhich unit does the strain data use?")
-                        .arg(detail));
-    QPushButton *bPct = box.addButton(QObject::tr("Percent (%)"), QMessageBox::AcceptRole);
-    QPushButton *bFrac = box.addButton(QObject::tr("Fraction (mm/mm)"), QMessageBox::AcceptRole);
-    box.addButton(QMessageBox::Cancel);
-    box.setDefaultButton(probe.strainInPercent ? bPct : bFrac);
-    box.exec();
-    if (box.clickedButton() == bPct)
+    SafeWidgetGuard<QMessageBox> boxGuard{ QPointer<QMessageBox>(new QMessageBox(parent)) };
+    if (!boxGuard.ptr)
+        return -2;
+    boxGuard.ptr->setIcon(QMessageBox::Question);
+    boxGuard.ptr->setWindowTitle(QObject::tr("Strain Unit Check"));
+    boxGuard.ptr->setText(QObject::tr("The strain unit of the selected curve is ambiguous.\n\n%1\n\nWhich unit does the strain data use?")
+                                  .arg(detail));
+    QPushButton *bPct =
+            boxGuard.ptr->addButton(QObject::tr("Percent (%)"), QMessageBox::AcceptRole);
+    QPushButton *bFrac =
+            boxGuard.ptr->addButton(QObject::tr("Fraction (mm/mm)"), QMessageBox::AcceptRole);
+    boxGuard.ptr->addButton(QMessageBox::Cancel);
+    boxGuard.ptr->setDefaultButton(probe.strainInPercent ? bPct : bFrac);
+    boxGuard.ptr->exec();
+    if (!boxGuard.ptr)
+        return -2;
+    if (boxGuard.ptr->clickedButton() == bPct)
         return 1;
-    if (box.clickedButton() == bFrac)
+    if (boxGuard.ptr->clickedButton() == bFrac)
         return 0;
     return -2;
 }
@@ -5704,23 +5853,24 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerMatSciTranslationsOnce();
     registerTensileExtraTranslations();
 
-    QList<Graph *> graphs;
-    Graph *activeG = findActiveOrFirstGraph(app, nullptr);
-    for (MyWidget *w : app->windowsList()) {
+    QList<QPointer<Graph>> graphs;
+    Graph *activeG = findActiveOrFirstGraph(appGuard.data(), nullptr);
+    for (MyWidget *w : appGuard->windowsList()) {
         if (w && w->inherits("MultiLayer")) {
             MultiLayer *ml = static_cast<MultiLayer *>(w);
             if (Graph *g = ml->activeGraph()) {
                 if (!g->analysableCurvesList().isEmpty())
-                    graphs.append(g);
+                    graphs.append(QPointer<Graph>(g));
             }
         }
     }
 
-    const QList<Table *> allTables = collectProjectTables(app);
-    QList<Table *> tables;
+    const QList<Table *> allTables = collectProjectTables(appGuard.data());
+    QList<QPointer<Table>> tables;
     for (Table *t : allTables) {
         int numCols = 0;
         for (int c = 0; c < t->numCols(); ++c) {
@@ -5728,23 +5878,25 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
                 ++numCols;
         }
         if (numCols >= 2)
-            tables.append(t);
+            tables.append(QPointer<Table>(t));
     }
 
     if (graphs.isEmpty() && tables.isEmpty()) {
-        QMessageBox::information(
-                app, QObject::tr("Tensile / 0.2% Proof Stress Analyzer"),
+        SafeModal::information(
+                appGuard.data(), QObject::tr("Tensile / 0.2% Proof Stress Analyzer"),
                 QObject::tr("Please open a graph or numeric worksheet with stress-strain data first."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setObjectName(QStringLiteral("TensileAnalysisDialog"));
-    dlg.setWindowTitle(QObject::tr("Tensile / 0.2% Proof Stress Analyzer"));
-    dlg.setMinimumWidth(420);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setObjectName(QStringLiteral("TensileAnalysisDialog"));
+    dlgGuard.ptr->setWindowTitle(QObject::tr("Tensile / 0.2% Proof Stress Analyzer"));
+    dlgGuard.ptr->setMinimumWidth(420);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbSourceMode = new QComboBox(&dlg);
+    QComboBox *cbSourceMode = new QComboBox(dlgGuard.ptr.data());
     cbSourceMode->setObjectName(QStringLiteral("TensileSourceModeCombo"));
     cbSourceMode->setAccessibleName(QObject::tr("Data Source"));
     if (!graphs.isEmpty())
@@ -5754,53 +5906,61 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
 
     // Prefer Graph mode if active window is a MultiLayer, else Table mode if active window is a Table
     if (cbSourceMode->count() == 2) {
-        if (QMdiSubWindow *sub = app->d_workspace.activeSubWindow()) {
+        if (QMdiSubWindow *sub = appGuard->d_workspace.activeSubWindow()) {
             if (sub->inherits("Table") || (sub->widget() && sub->widget()->inherits("Table")))
                 cbSourceMode->setCurrentIndex(1);
         }
     }
 
-    QComboBox *cbGraph = new QComboBox(&dlg);
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbGraph = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     int initGraphIdx = 0;
     for (int i = 0; i < graphs.size(); ++i) {
+        if (!graphs[i])
+            continue;
         MultiLayer *ml = graphs[i]->multiLayerParent();
-        cbGraph->addItem(ml ? ml->name() : graphs[i]->parentPlotName());
-        if (graphs[i] == activeG)
-            initGraphIdx = i;
+        cbGraph->addItem(ml ? ml->name() : graphs[i]->parentPlotName(), i);
+        if (graphs[i].data() == activeG)
+            initGraphIdx = cbGraph->count() - 1;
     }
-    if (!graphs.isEmpty())
+    if (cbGraph->count() > 0)
         cbGraph->setCurrentIndex(initGraphIdx);
 
-    auto repopulateCurves = [&](int gIdx) {
+    auto repopulateCurves = [&](int comboIdx) {
         cbCurve->clear();
-        if (gIdx < 0 || gIdx >= graphs.size())
+        const int gIdx = (comboIdx >= 0) ? cbGraph->itemData(comboIdx).toInt() : -1;
+        if (gIdx < 0 || gIdx >= graphs.size() || !graphs[gIdx])
             return;
         cbCurve->addItems(graphs[gIdx]->analysableCurvesList());
     };
     repopulateCurves(initGraphIdx);
-    QObject::connect(cbGraph, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     repopulateCurves);
+    QObject::connect(cbGraph, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), repopulateCurves);
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    QComboBox *cbStrainCol = new QComboBox(&dlg);
-    QComboBox *cbStressCol = new QComboBox(&dlg);
-    Table *activeTbl = findActiveOrFirstTable(app);
+    QComboBox *cbTable = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbStrainCol = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbStressCol = new QComboBox(dlgGuard.ptr.data());
+    Table *activeTbl = findActiveOrFirstTable(appGuard.data());
     int initTblIdx = 0;
     for (int i = 0; i < tables.size(); ++i) {
-        cbTable->addItem(tables[i]->name());
-        if (tables[i] == activeTbl)
-            initTblIdx = i;
+        if (!tables[i])
+            continue;
+        cbTable->addItem(tables[i]->name(), i);
+        if (tables[i].data() == activeTbl)
+            initTblIdx = cbTable->count() - 1;
     }
-    if (!tables.isEmpty())
+    if (cbTable->count() > 0)
         cbTable->setCurrentIndex(initTblIdx);
 
-    auto repopulateTableCols = [&](int tIdx) {
+    auto repopulateTableCols = [&](int comboIdx) {
         cbStrainCol->clear();
         cbStressCol->clear();
+        const int tIdx = (comboIdx >= 0) ? cbTable->itemData(comboIdx).toInt() : -1;
         if (tIdx < 0 || tIdx >= tables.size())
             return;
-        Table *t = tables[tIdx];
+        Table *t = tables[tIdx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
             if (!matSciColumnHasNumeric(col))
@@ -5813,14 +5973,14 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
             cbStressCol->setCurrentIndex(1);
     };
     repopulateTableCols(initTblIdx);
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     repopulateTableCols);
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), repopulateTableCols);
 
-    QLabel *lblGraph = new QLabel(QObject::tr("Target Graph:"), &dlg);
-    QLabel *lblCurve = new QLabel(QObject::tr("Stress-Strain Curve:"), &dlg);
-    QLabel *lblTable = new QLabel(QObject::tr("Source Worksheet:"), &dlg);
-    QLabel *lblStrainCol = new QLabel(QObject::tr("Strain Column (X):"), &dlg);
-    QLabel *lblStressCol = new QLabel(QObject::tr("Stress Column (Y):"), &dlg);
+    QLabel *lblGraph = new QLabel(QObject::tr("Target Graph:"), dlgGuard.ptr.data());
+    QLabel *lblCurve = new QLabel(QObject::tr("Stress-Strain Curve:"), dlgGuard.ptr.data());
+    QLabel *lblTable = new QLabel(QObject::tr("Source Worksheet:"), dlgGuard.ptr.data());
+    QLabel *lblStrainCol = new QLabel(QObject::tr("Strain Column (X):"), dlgGuard.ptr.data());
+    QLabel *lblStressCol = new QLabel(QObject::tr("Stress Column (Y):"), dlgGuard.ptr.data());
 
     auto syncSourceVisibility = [&]() {
         const bool fromTable = (cbSourceMode->currentData().toInt() == 1);
@@ -5835,19 +5995,19 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
         lblStressCol->setVisible(fromTable);
         cbStressCol->setVisible(fromTable);
     };
-    QObject::connect(cbSourceMode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncSourceVisibility(); });
+    QObject::connect(cbSourceMode, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncSourceVisibility(); });
 
     const TensileDialogMemory &mem = tensileDialogMemory();
 
-    QDoubleSpinBox *sbOffsetPct = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbOffsetPct = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbOffsetPct->setRange(0.01, 20.0);
     sbOffsetPct->setDecimals(3);
     sbOffsetPct->setSingleStep(0.05);
     sbOffsetPct->setValue(mem.valid ? mem.offsetFraction * 100.0 : 0.200);
     sbOffsetPct->setSuffix(QStringLiteral(" %"));
 
-    QComboBox *cbStrainUnit = new QComboBox(&dlg);
+    QComboBox *cbStrainUnit = new QComboBox(dlgGuard.ptr.data());
     cbStrainUnit->addItem(QObject::tr("Auto-detect (% or mm/mm)"), -1);
     cbStrainUnit->addItem(QObject::tr("Percent (%)"), 1);
     cbStrainUnit->addItem(QObject::tr("Engineering Fraction (mm/mm)"), 0);
@@ -5857,23 +6017,23 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
             cbStrainUnit->setCurrentIndex(ui);
     }
 
-    QCheckBox *chkAutoElastic =
-            new QCheckBox(QObject::tr("Auto-detect linear-elastic region (max R²)"), &dlg);
+    QCheckBox *chkAutoElastic = new QCheckBox(
+            QObject::tr("Auto-detect linear-elastic region (max R²)"), dlgGuard.ptr.data());
     chkAutoElastic->setChecked(mem.valid ? mem.autoElastic : true);
 
-    QDoubleSpinBox *sbElasticMin = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbElasticMin = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbElasticMin->setRange(-1000.0, 10000.0);
     sbElasticMin->setDecimals(5);
     sbElasticMin->setValue(mem.valid ? mem.elasticMin : 0.02);
     sbElasticMin->setEnabled(!chkAutoElastic->isChecked());
 
-    QDoubleSpinBox *sbElasticMax = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbElasticMax = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbElasticMax->setRange(-1000.0, 10000.0);
     sbElasticMax->setDecimals(5);
     sbElasticMax->setValue(mem.valid ? mem.elasticMax : 0.30);
     sbElasticMax->setEnabled(!chkAutoElastic->isChecked());
 
-    QLabel *lblElasticStatus = new QLabel(&dlg);
+    QLabel *lblElasticStatus = new QLabel(dlgGuard.ptr.data());
     lblElasticStatus->setWordWrap(true);
     auto previewInPct = std::make_shared<bool>(mem.valid ? (mem.resolvedStrainMode != 0) : true);
     auto syncingElastic = std::make_shared<bool>(false);
@@ -5989,22 +6149,25 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
         };
 
         if (cbSourceMode->currentData().toInt() == 1) {
-            const int tIdx = cbTable->currentIndex();
+            const int tIdx = cbTable->currentData().toInt();
             if (tIdx >= 0 && tIdx < tables.size()) {
-                Table *t = tables[tIdx];
-                Column *cX = resolveMatSciColumn(t, cbStrainCol->currentText());
-                Column *cY = resolveMatSciColumn(t, cbStressCol->currentText());
-                const bool inferredPct = inferColumnStrainPct(cX, cY, detMin, detMax);
-                inPct = (uMode == 1 || uMode == 0) ? (uMode == 1) : inferredPct;
-                probeValid = (std::isfinite(detMin) && std::isfinite(detMax) && detMax > detMin);
-                if (!probeValid)
-                    probeError = QObject::tr(
-                            "Could not find at least 2 rising points in 10–55% of UTS for automatic elastic preview.");
+                Table *t = tables[tIdx].data();
+                if (t) {
+                    Column *cX = resolveMatSciColumn(t, cbStrainCol->currentText());
+                    Column *cY = resolveMatSciColumn(t, cbStressCol->currentText());
+                    const bool inferredPct = inferColumnStrainPct(cX, cY, detMin, detMax);
+                    inPct = (uMode == 1 || uMode == 0) ? (uMode == 1) : inferredPct;
+                    probeValid = (std::isfinite(detMin) && std::isfinite(detMax) && detMax > detMin);
+                    if (!probeValid)
+                        probeError = QObject::tr(
+                                "Could not find at least 2 rising points in 10–55% of UTS for automatic elastic preview.");
+                }
             }
         } else {
-            const int gIdx = cbGraph->currentIndex();
-            if (gIdx >= 0 && gIdx < graphs.size()) {
-                if (QwtPlotCurve *cv = resolveCurve(graphs[gIdx], cbCurve->currentText())) {
+            const int gIdx = cbGraph->currentData().toInt();
+            if (gIdx >= 0 && gIdx < graphs.size() && graphs[gIdx]) {
+                Graph *pg = graphs[gIdx].data();
+                if (QwtPlotCurve *cv = resolveCurve(pg, cbCurve->currentText())) {
                     double loX = 1e300, hiX = -1e300, hiY = -1e300;
                     for (int i = 0; i < cv->dataSize(); ++i) {
                         const double xv = cv->x(i), yv = cv->y(i);
@@ -6025,7 +6188,7 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
                         searchedUtsY = hiY;
                 }
                 const TensileResult pr = analyzeTensile(
-                        nullptr, graphs[gIdx], cbCurve->currentText(),
+                        nullptr, pg, cbCurve->currentText(),
                         sbOffsetPct->value() / 100.0, uMode, qNaN, qNaN, false, false, false);
                 if (pr.valid) {
                     inPct = pr.strainInPercent;
@@ -6039,7 +6202,7 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
                 } else {
                     probeError = pr.error;
                     if (uMode != 1 && uMode != 0) {
-                        if (QwtPlotCurve *cv = resolveCurve(graphs[gIdx], cbCurve->currentText())) {
+                        if (QwtPlotCurve *cv = resolveCurve(pg, cbCurve->currentText())) {
                             if (auto *dc = dynamic_cast<DataCurve *>(cv)) {
                                 Table *st = dc->table();
                                 Column *cX = st ? st->column(dc->xColumnName()) : nullptr;
@@ -6142,41 +6305,46 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
         }
     };
 
-    QObject::connect(chkAutoElastic, &QCheckBox::toggled, &dlg, [&](bool autoOn) {
+    QObject::connect(chkAutoElastic, &QCheckBox::toggled, dlgGuard.ptr.data(), [&](bool autoOn) {
         sbElasticMin->setEnabled(!autoOn);
         sbElasticMax->setEnabled(!autoOn);
         if (autoOn)
             syncElasticPreview(true);
     });
-    QObject::connect(cbSourceMode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbSourceMode, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(),
                      [&](int) { syncElasticPreview(chkAutoElastic->isChecked()); });
-    QObject::connect(cbGraph, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbGraph, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(),
                      [&](int) { syncElasticPreview(chkAutoElastic->isChecked()); });
-    QObject::connect(cbCurve, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncElasticPreview(true); });
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbCurve, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncElasticPreview(true); });
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(),
                      [&](int) { syncElasticPreview(chkAutoElastic->isChecked()); });
-    QObject::connect(cbStrainCol, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncElasticPreview(true); });
-    QObject::connect(cbStressCol, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncElasticPreview(true); });
-    QObject::connect(cbStrainUnit, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbStrainCol, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncElasticPreview(true); });
+    QObject::connect(cbStressCol, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncElasticPreview(true); });
+    QObject::connect(cbStrainUnit, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(),
                      [&](int) { syncElasticPreview(chkAutoElastic->isChecked()); });
 
     QCheckBox *chkPlotConstruct = new QCheckBox(
-            QObject::tr("Plot 0.2% offset construction line && yield marker"), &dlg);
+            QObject::tr("Plot 0.2% offset construction line && yield marker"),
+            dlgGuard.ptr.data());
     chkPlotConstruct->setChecked(true);
 
-    QCheckBox *chkCallout =
-            new QCheckBox(QObject::tr("Add summary callout (σ0.2, E, UTS) on graph"), &dlg);
+    QCheckBox *chkCallout = new QCheckBox(
+            QObject::tr("Add summary callout (σ0.2, E, UTS) on graph"), dlgGuard.ptr.data());
     chkCallout->setChecked(true);
 
-    QCheckBox *chkTrueTable =
-            new QCheckBox(QObject::tr("Generate True Stress - True Strain worksheet"), &dlg);
+    QCheckBox *chkTrueTable = new QCheckBox(
+            QObject::tr("Generate True Stress - True Strain worksheet"), dlgGuard.ptr.data());
     chkTrueTable->setChecked(false);
 
-    QCheckBox *chkSummarySheet =
-            new QCheckBox(QObject::tr("Append results to TensileSummary worksheet"), &dlg);
+    QCheckBox *chkSummarySheet = new QCheckBox(
+            QObject::tr("Append results to TensileSummary worksheet"), dlgGuard.ptr.data());
     chkSummarySheet->setChecked(false);
 
     if (cbSourceMode->count() > 1)
@@ -6194,13 +6362,13 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
     form->addRow(QObject::tr("Elastic Strain Min:"), sbElasticMin);
     form->addRow(QObject::tr("Elastic Strain Max:"), sbElasticMax);
     form->addRow(QString(), lblElasticStatus);
-    QObject::connect(sbElasticMin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
-                     [&](double) {
+    QObject::connect(sbElasticMin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                     dlgGuard.ptr.data(), [&](double) {
                          if (!chkAutoElastic->isChecked() && !*syncingElastic)
                              syncElasticPreview(false);
                      });
-    QObject::connect(sbElasticMax, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dlg,
-                     [&](double) {
+    QObject::connect(sbElasticMax, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                     dlgGuard.ptr.data(), [&](double) {
                          if (!chkAutoElastic->isChecked() && !*syncingElastic)
                              syncElasticPreview(false);
                      });
@@ -6211,28 +6379,32 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
     syncSourceVisibility();
     syncElasticPreview(!mem.valid || chkAutoElastic->isChecked());
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
         return;
 
-    Graph *chosenGraph = nullptr;
+    QPointer<Graph> chosenGraph;
     QString chosenCurve;
-    MultiLayer *createdMl = nullptr;
+    QPointer<MultiLayer> createdMl;
     if (cbSourceMode->currentData().toInt() == 1) {
-        const int tIdx = cbTable->currentIndex();
+        const int tIdx = cbTable->currentData().toInt();
         if (tIdx < 0 || tIdx >= tables.size())
             return;
-        Table *t = tables[tIdx];
+        Table *t = tables[tIdx].data();
+        if (!t)
+            return;
         const QString xName = cbStrainCol->currentText();
         const QString yName = cbStressCol->currentText();
-        createdMl = app->newGraph(makeUniqueTableName(app, QStringLiteral("TensilePlot")));
+        createdMl = appGuard->newGraph(
+                makeUniqueTableName(appGuard.data(), QStringLiteral("TensilePlot")));
         if (!createdMl || !createdMl->activeGraph())
             return;
         chosenGraph = createdMl->activeGraph();
@@ -6246,11 +6418,11 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
         chosenGraph->refreshAutoAxisTitlesFromColumns();
         chosenGraph->setTitle(QString());
         chosenGraph->setAutoScale();
-        applyArialToMatSciGraph(chosenGraph);
+        applyArialToMatSciGraph(chosenGraph.data());
         chosenGraph->replot();
     } else {
-        const int gIdx = cbGraph->currentIndex();
-        if (gIdx < 0 || gIdx >= graphs.size())
+        const int gIdx = cbGraph->currentData().toInt();
+        if (gIdx < 0 || gIdx >= graphs.size() || !graphs[gIdx])
             return;
         chosenGraph = graphs[gIdx];
         chosenCurve = cbCurve->currentText();
@@ -6269,26 +6441,32 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
     // from worksheet columns, remove that graph so no orphan plot window is left behind.
     int strainMode = cbStrainUnit->currentData().toInt();
     if (strainMode < 0) {
-        const TensileResult probe = analyzeTensile(nullptr, chosenGraph, chosenCurve, offFrac, -1,
-                                                   eMin, eMax, false, false, false);
+        const TensileResult probe = analyzeTensile(nullptr, chosenGraph.data(), chosenCurve,
+                                                   offFrac, -1, eMin, eMax, false, false, false);
         if (probe.strainUnitAmbiguous) {
-            const int ans = askTensileStrainUnit(app, probe);
+            const int ans = askTensileStrainUnit(appGuard.data(), probe);
+            if (!appGuard || !dlgGuard.ptr)
+                return;
             if (ans == -2) {
                 if (createdMl) {
-                    app->removeWindowFromLists(createdMl);
+                    appGuard->removeWindowFromLists(createdMl.data());
                     createdMl->close();
-                    delete createdMl;
+                    delete createdMl.data();
                 }
                 return;
             }
+            if (!chosenGraph)
+                return;
             strainMode = ans;
         }
     }
 
     const TensileResult trRes = analyzeTensile(
-            app, chosenGraph, chosenCurve, offFrac, strainMode, eMin, eMax,
+            appGuard.data(), chosenGraph.data(), chosenCurve, offFrac, strainMode, eMin, eMax,
             chkPlotConstruct->isChecked(), chkCallout->isChecked(),
             chkTrueTable->isChecked());
+    if (!appGuard || !dlgGuard.ptr)
+        return;
 
     if (trRes.valid && chkSummarySheet->isChecked()) {
         auto matchesTensileSummary = [](Table *cand) {
@@ -6297,10 +6475,10 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
                     && cand->colLabel(1) == QLatin1String("YoungsModulus")
                     && cand->colLabel(4) == QLatin1String("UTS");
         };
-        Table *sumTbl = app->table(QStringLiteral("TensileSummary"));
+        Table *sumTbl = appGuard->table(QStringLiteral("TensileSummary"));
         if (!matchesTensileSummary(sumTbl)) {
             sumTbl = nullptr;
-            for (MyWidget *w : app->windowsList()) {
+            for (MyWidget *w : appGuard->windowsList()) {
                 Table *cand = qobject_cast<Table *>(w);
                 if (matchesTensileSummary(cand)) {
                     sumTbl = cand;
@@ -6311,8 +6489,8 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
         int rowIdx = 0;
         if (!sumTbl) {
             const QString sumName =
-                    app->generateUniqueName(QStringLiteral("TensileSummary"), false);
-            sumTbl = app->newTable(sumName, 1, 9);
+                    appGuard->generateUniqueName(QStringLiteral("TensileSummary"), false);
+            sumTbl = appGuard->newTable(sumName, 1, 9);
             if (sumTbl) {
                 sumTbl->setHeader(QStringList()
                                   << QStringLiteral("Specimen")
@@ -6376,22 +6554,24 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
         memW.autoElastic = chkAutoElastic->isChecked();
         memW.elasticMin = sbElasticMin->value();
         memW.elasticMax = sbElasticMax->value();
-        memW.graphName = chosenGraph->multiLayerParent() ? chosenGraph->multiLayerParent()->name()
-                                                         : QString();
+        memW.graphName = (chosenGraph && chosenGraph->multiLayerParent())
+                ? chosenGraph->multiLayerParent()->name()
+                : QString();
         memW.curveTitle = chosenCurve;
     }
 
-    if (!trRes.valid && !ApplicationWindow::isNonInteractiveContext(app)) {
+    if (!trRes.valid && !ApplicationWindow::isNonInteractiveContext(appGuard.data())) {
         QString msg = trRes.error.isEmpty()
                 ? QObject::tr("Could not determine a positive linear-elastic slope in the specified range.")
                 : trRes.error;
         if (!trRes.warnings.isEmpty())
             msg += QStringLiteral("\n\n") + trRes.warnings.join(QStringLiteral("\n"));
-        QMessageBox::warning(app, QObject::tr("Tensile / 0.2% Proof Stress Analyzer"), msg);
+        SafeModal::warning(appGuard.data(), QObject::tr("Tensile / 0.2% Proof Stress Analyzer"),
+                           msg);
     } else if (trRes.valid && !trRes.warnings.isEmpty()
-               && !ApplicationWindow::isNonInteractiveContext(app)) {
-        QMessageBox::information(app, QObject::tr("Tensile Analysis Notes"),
-                                 trRes.warnings.join(QStringLiteral("\n\n")));
+               && !ApplicationWindow::isNonInteractiveContext(appGuard.data())) {
+        SafeModal::information(appGuard.data(), QObject::tr("Tensile Analysis Notes"),
+                               trRes.warnings.join(QStringLiteral("\n\n")));
     }
 }
 
@@ -8141,6 +8321,7 @@ void CurveMathTools::showSampleGalleryDialog(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerMatSciTranslationsOnce();
 
     QVector<SampleDatasetInfo> datasets;
@@ -8152,21 +8333,23 @@ void CurveMathTools::showSampleGalleryDialog(ApplicationWindow *app)
     if (datasets.isEmpty())
         return;
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Sample Gallery"));
-    dlg.setMinimumSize(740, 520);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("Sample Gallery"));
+    dlgGuard.ptr->setMinimumSize(740, 520);
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
 
     QLabel *intro = new QLabel(
             QObject::tr("Select a built-in materials science dataset to generate a ready-to-analyze worksheet and publication plot:"),
-            &dlg);
+            dlgGuard.ptr.data());
     intro->setWordWrap(true);
     vbox->addWidget(intro);
 
     // Category filter & keyword search row
     QHBoxLayout *filterRow = new QHBoxLayout();
-    filterRow->addWidget(new QLabel(QObject::tr("Category:"), &dlg));
-    QComboBox *cbCat = new QComboBox(&dlg);
+    filterRow->addWidget(new QLabel(QObject::tr("Category:"), dlgGuard.ptr.data()));
+    QComboBox *cbCat = new QComboBox(dlgGuard.ptr.data());
     cbCat->addItem(QObject::tr("All Categories"), QString());
     QStringList seenCats;
     for (const SampleDatasetInfo &ds : datasets) {
@@ -8177,17 +8360,17 @@ void CurveMathTools::showSampleGalleryDialog(ApplicationWindow *app)
     }
     filterRow->addWidget(cbCat, 1);
 
-    filterRow->addWidget(new QLabel(QObject::tr("Filter:"), &dlg));
-    QLineEdit *leSearch = new QLineEdit(&dlg);
+    filterRow->addWidget(new QLabel(QObject::tr("Filter:"), dlgGuard.ptr.data()));
+    QLineEdit *leSearch = new QLineEdit(dlgGuard.ptr.data());
     leSearch->setClearButtonEnabled(true);
     leSearch->setPlaceholderText(QObject::tr("Search by alloy, test type, or keyword..."));
     filterRow->addWidget(leSearch, 1);
     vbox->addLayout(filterRow);
 
-    QListWidget *lw = new QListWidget(&dlg);
+    QListWidget *lw = new QListWidget(dlgGuard.ptr.data());
     vbox->addWidget(lw, 1);
 
-    QLabel *descLbl = new QLabel(&dlg);
+    QLabel *descLbl = new QLabel(dlgGuard.ptr.data());
     descLbl->setWordWrap(true);
     descLbl->setFrameStyle(QFrame::StyledPanel | QFrame::Plain);
     descLbl->setMargin(8);
@@ -8242,17 +8425,20 @@ void CurveMathTools::showSampleGalleryDialog(ApplicationWindow *app)
     };
     repopulate();
 
-    QObject::connect(lw, &QListWidget::currentRowChanged, &dlg, [&](int) { updateDesc(); });
-    QObject::connect(cbCat, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { repopulate(); });
-    QObject::connect(leSearch, &QLineEdit::textChanged, &dlg, [&](const QString &) { repopulate(); });
+    QObject::connect(lw, &QListWidget::currentRowChanged, dlgGuard.ptr.data(),
+                     [&](int) { updateDesc(); });
+    QObject::connect(cbCat, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { repopulate(); });
+    QObject::connect(leSearch, &QLineEdit::textChanged, dlgGuard.ptr.data(),
+                     [&](const QString &) { repopulate(); });
 
     int chosenAction = 0; // 1 = Load & Plot, 2 = Load, Plot & Analyze
     QHBoxLayout *btnRow = new QHBoxLayout();
-    QPushButton *btnLoadPlot = new QPushButton(QObject::tr("Generate Worksheet && Plot"), &dlg);
-    QPushButton *btnAnalyze =
-            new QPushButton(QObject::tr("Generate && Run Recommended Analysis"), &dlg);
-    QPushButton *btnCancel = new QPushButton(QObject::tr("Cancel"), &dlg);
+    QPushButton *btnLoadPlot =
+            new QPushButton(QObject::tr("Generate Worksheet && Plot"), dlgGuard.ptr.data());
+    QPushButton *btnAnalyze = new QPushButton(
+            QObject::tr("Generate && Run Recommended Analysis"), dlgGuard.ptr.data());
+    QPushButton *btnCancel = new QPushButton(QObject::tr("Cancel"), dlgGuard.ptr.data());
     btnLoadPlot->setDefault(true);
     btnRow->addStretch(1);
     btnRow->addWidget(btnLoadPlot);
@@ -8260,25 +8446,30 @@ void CurveMathTools::showSampleGalleryDialog(ApplicationWindow *app)
     btnRow->addWidget(btnCancel);
     vbox->addLayout(btnRow);
 
-    QObject::connect(btnLoadPlot, &QPushButton::clicked, &dlg, [&]() {
-        if (lw->currentItem()) {
+    QObject::connect(btnLoadPlot, &QPushButton::clicked, dlgGuard.ptr.data(), [&]() {
+        if (lw->currentItem() && dlgGuard.ptr) {
             chosenAction = 1;
-            dlg.accept();
+            dlgGuard.ptr->accept();
         }
     });
-    QObject::connect(btnAnalyze, &QPushButton::clicked, &dlg, [&]() {
-        if (lw->currentItem()) {
+    QObject::connect(btnAnalyze, &QPushButton::clicked, dlgGuard.ptr.data(), [&]() {
+        if (lw->currentItem() && dlgGuard.ptr) {
             chosenAction = 2;
-            dlg.accept();
+            dlgGuard.ptr->accept();
         }
     });
-    QObject::connect(lw, &QListWidget::itemDoubleClicked, &dlg, [&](QListWidgetItem *) {
-        chosenAction = 1;
-        dlg.accept();
-    });
-    QObject::connect(btnCancel, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(lw, &QListWidget::itemDoubleClicked, dlgGuard.ptr.data(),
+                     [&](QListWidgetItem *) {
+                         if (dlgGuard.ptr) {
+                             chosenAction = 1;
+                             dlgGuard.ptr->accept();
+                         }
+                     });
+    QObject::connect(btnCancel, &QPushButton::clicked, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() != QDialog::Accepted || chosenAction == 0 || !lw->currentItem())
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted || chosenAction == 0
+        || !lw->currentItem())
         return;
 
     const QString id = lw->currentItem()->data(Qt::UserRole).toString();
@@ -8286,27 +8477,29 @@ void CurveMathTools::showSampleGalleryDialog(ApplicationWindow *app)
     // the preset for new graphs (mm page, journal typography), so the page size shown on the
     // graph and in the inspector is a real figure size instead of the window's pixels.
     QSet<MultiLayer *> graphsBefore;
-    for (MyWidget *w : app->windowsList())
+    for (MyWidget *w : appGuard->windowsList())
         if (auto *m = qobject_cast<MultiLayer *>(w))
             graphsBefore.insert(m);
     struct NewGraphPresetOnExit
     {
-        ApplicationWindow *app;
+        QPointer<ApplicationWindow> app;
         const QSet<MultiLayer *> &before;
         ~NewGraphPresetOnExit()
         {
+            if (!app)
+                return;
             for (MyWidget *w : app->windowsList()) {
                 auto *m = qobject_cast<MultiLayer *>(w);
                 if (m && !before.contains(m) && m->activeGraph())
                     MultiLayer::requestNewGraphStylePreset(m->activeGraph());
             }
         }
-    } presetOnExit{ app, graphsBefore };
+    } presetOnExit{ appGuard, graphsBefore };
     Table *tbl = nullptr;
     Matrix *mat = nullptr;
     const bool skipAutoForArrhenius =
             (chosenAction == 2 && id == QLatin1String("arrhenius_diffusion"));
-    MultiLayer *ml = loadSampleDataset(app, id, !skipAutoForArrhenius, &tbl, &mat);
+    MultiLayer *ml = loadSampleDataset(appGuard.data(), id, !skipAutoForArrhenius, &tbl, &mat);
 
     if (chosenAction == 2) {
         if (id == QLatin1String("intro_simple_xy") && ml && ml->activeGraph()) {
@@ -8871,10 +9064,11 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerMatSciTranslationsOnce();
 
-    const QList<Table *> allTables = collectProjectTables(app);
-    QList<Table *> tables;
+    const QList<Table *> allTables = collectProjectTables(appGuard.data());
+    QList<QPointer<Table>> tables;
     for (Table *t : allTables) {
         int numCols = 0;
         for (int c = 0; c < t->numCols(); ++c) {
@@ -8882,23 +9076,25 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
                 ++numCols;
         }
         if (numCols >= 2)
-            tables.append(t);
+            tables.append(QPointer<Table>(t));
     }
 
     registerAnalysisNoticeTranslationsOnce();
-    QList<Table *> fitTables;
+    QList<QPointer<Table>> fitTables;
     for (Table *t : allTables) {
         if (isPeakFitResultTable(t))
-            fitTables.append(t);
+            fitTables.append(QPointer<Table>(t));
     }
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("Kissinger TDS / DSC Activation Energy Analyzer"));
-    dlg.setMinimumWidth(540);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(QObject::tr("Kissinger TDS / DSC Activation Energy Analyzer"));
+    dlgGuard.ptr->setMinimumWidth(540);
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     QFormLayout *topForm = new QFormLayout();
 
-    QComboBox *cbMode = new QComboBox(&dlg);
+    QComboBox *cbMode = new QComboBox(dlgGuard.ptr.data());
     if (!tables.isEmpty()) {
         cbMode->addItem(QObject::tr("From Worksheet (β, Tp Columns)"), 0);
         cbMode->addItem(QObject::tr("Auto-Extract Peaks from TDS Curves"), 1);
@@ -8908,41 +9104,46 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
     cbMode->addItem(QObject::tr("Manual Input (β, Tp Lists)"), 2);
     topForm->addRow(QObject::tr("Data Source:"), cbMode);
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    Table *actTbl = findActiveOrFirstTable(app);
+    QComboBox *cbTable = new QComboBox(dlgGuard.ptr.data());
+    Table *actTbl = findActiveOrFirstTable(appGuard.data());
     for (int i = 0; i < tables.size(); ++i) {
-        cbTable->addItem(tables[i]->name());
-        if (tables[i] == actTbl)
-            cbTable->setCurrentIndex(i);
+        if (!tables[i])
+            continue;
+        cbTable->addItem(tables[i]->name(), i);
+        if (tables[i].data() == actTbl)
+            cbTable->setCurrentIndex(cbTable->count() - 1);
     }
-    QLabel *lblTable = new QLabel(QObject::tr("Source Worksheet:"), &dlg);
+    QLabel *lblTable = new QLabel(QObject::tr("Source Worksheet:"), dlgGuard.ptr.data());
     topForm->addRow(lblTable, cbTable);
 
     // Mode 0 widgets
-    QComboBox *cbRateCol = new QComboBox(&dlg);
-    QComboBox *cbTpCol = new QComboBox(&dlg);
-    QLabel *lblRateCol = new QLabel(QObject::tr("Heating Rate Column (β):"), &dlg);
-    QLabel *lblTpCol = new QLabel(QObject::tr("Peak Temperature Column (Tp):"), &dlg);
+    QComboBox *cbRateCol = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbTpCol = new QComboBox(dlgGuard.ptr.data());
+    QLabel *lblRateCol = new QLabel(QObject::tr("Heating Rate Column (β):"), dlgGuard.ptr.data());
+    QLabel *lblTpCol =
+            new QLabel(QObject::tr("Peak Temperature Column (Tp):"), dlgGuard.ptr.data());
     topForm->addRow(lblRateCol, cbRateCol);
     topForm->addRow(lblTpCol, cbTpCol);
 
     // Mode 1 widgets (Spectra Peak Extraction)
-    QComboBox *cbSpecTempCol = new QComboBox(&dlg);
-    QListWidget *lwFluxCols = new QListWidget(&dlg);
+    QComboBox *cbSpecTempCol = new QComboBox(dlgGuard.ptr.data());
+    QListWidget *lwFluxCols = new QListWidget(dlgGuard.ptr.data());
     lwFluxCols->setSelectionMode(QAbstractItemView::MultiSelection);
     lwFluxCols->setMaximumHeight(110);
-    QLineEdit *leSpecRates = new QLineEdit(QStringLiteral("100, 200, 400"), &dlg);
-    QDoubleSpinBox *sbWinMin = new QDoubleSpinBox(&dlg);
+    QLineEdit *leSpecRates = new QLineEdit(QStringLiteral("100, 200, 400"), dlgGuard.ptr.data());
+    QDoubleSpinBox *sbWinMin = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbWinMin->setRange(-273.15, 3000.0);
     sbWinMin->setValue(30.0);
-    QDoubleSpinBox *sbWinMax = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbWinMax = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbWinMax->setRange(-273.15, 3000.0);
     sbWinMax->setValue(280.0);
-    QLabel *lblSpecTemp = new QLabel(QObject::tr("Temperature Column:"), &dlg);
-    QLabel *lblFluxCols = new QLabel(QObject::tr("TDS Flux Columns (Select 2+ Rates):"), &dlg);
-    QLabel *lblSpecRates = new QLabel(QObject::tr("Heating Rates (comma-separated):"), &dlg);
-    QLabel *lblWinMin = new QLabel(QObject::tr("Peak Search Window Min T:"), &dlg);
-    QLabel *lblWinMax = new QLabel(QObject::tr("Peak Search Window Max T:"), &dlg);
+    QLabel *lblSpecTemp = new QLabel(QObject::tr("Temperature Column:"), dlgGuard.ptr.data());
+    QLabel *lblFluxCols =
+            new QLabel(QObject::tr("TDS Flux Columns (Select 2+ Rates):"), dlgGuard.ptr.data());
+    QLabel *lblSpecRates =
+            new QLabel(QObject::tr("Heating Rates (comma-separated):"), dlgGuard.ptr.data());
+    QLabel *lblWinMin = new QLabel(QObject::tr("Peak Search Window Min T:"), dlgGuard.ptr.data());
+    QLabel *lblWinMax = new QLabel(QObject::tr("Peak Search Window Max T:"), dlgGuard.ptr.data());
     topForm->addRow(lblSpecTemp, cbSpecTempCol);
     topForm->addRow(lblFluxCols, lwFluxCols);
     topForm->addRow(lblSpecRates, leSpecRates);
@@ -8950,45 +9151,54 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
     topForm->addRow(lblWinMax, sbWinMax);
 
     // Mode 2 widgets (Manual)
-    QLineEdit *leManualRates = new QLineEdit(QStringLiteral("100, 200, 400"), &dlg);
-    QLineEdit *leManualTemps = new QLineEdit(QStringLiteral("119.5, 134.8, 151.6"), &dlg);
-    QLabel *lblManRates = new QLabel(QObject::tr("Heating Rates (comma-separated):"), &dlg);
-    QLabel *lblManTemps = new QLabel(QObject::tr("Peak Temperatures (comma-separated):"), &dlg);
+    QLineEdit *leManualRates = new QLineEdit(QStringLiteral("100, 200, 400"), dlgGuard.ptr.data());
+    QLineEdit *leManualTemps =
+            new QLineEdit(QStringLiteral("119.5, 134.8, 151.6"), dlgGuard.ptr.data());
+    QLabel *lblManRates =
+            new QLabel(QObject::tr("Heating Rates (comma-separated):"), dlgGuard.ptr.data());
+    QLabel *lblManTemps =
+            new QLabel(QObject::tr("Peak Temperatures (comma-separated):"), dlgGuard.ptr.data());
     topForm->addRow(lblManRates, leManualRates);
     topForm->addRow(lblManTemps, leManualTemps);
 
     // Mode 3 widgets (centres of peak N from peak-fit result tables, e.g. overlapping TDS peaks)
-    QListWidget *lwFitTables = new QListWidget(&dlg);
+    QListWidget *lwFitTables = new QListWidget(dlgGuard.ptr.data());
     lwFitTables->setSelectionMode(QAbstractItemView::MultiSelection);
     lwFitTables->setMaximumHeight(110);
-    for (Table *t : fitTables) {
+    for (const QPointer<Table> &t : fitTables) {
+        if (!t)
+            continue;
         auto *it = new QListWidgetItem(t->name(), lwFitTables);
         it->setSelected(true);
     }
-    QSpinBox *sbPeakN = new QSpinBox(&dlg);
+    QSpinBox *sbPeakN = new QSpinBox(dlgGuard.ptr.data());
     sbPeakN->setRange(1, 50);
     sbPeakN->setValue(1);
-    QLineEdit *leFitRates = new QLineEdit(&dlg);
-    QLabel *lblFitTables = new QLabel(QObject::tr("Peak-Fit Result Tables:"), &dlg);
-    QLabel *lblPeakN = new QLabel(QObject::tr("Peak Number N:"), &dlg);
-    QLabel *lblFitRates = new QLabel(QObject::tr("Heating Rates (comma-separated):"), &dlg);
+    QLineEdit *leFitRates = new QLineEdit(dlgGuard.ptr.data());
+    QLabel *lblFitTables =
+            new QLabel(QObject::tr("Peak-Fit Result Tables:"), dlgGuard.ptr.data());
+    QLabel *lblPeakN = new QLabel(QObject::tr("Peak Number N:"), dlgGuard.ptr.data());
+    QLabel *lblFitRates =
+            new QLabel(QObject::tr("Heating Rates (comma-separated):"), dlgGuard.ptr.data());
     topForm->addRow(lblFitTables, lwFitTables);
     topForm->addRow(lblPeakN, sbPeakN);
     topForm->addRow(lblFitRates, leFitRates);
-    QComboBox *cbRateUnit = new QComboBox(&dlg);
+    QComboBox *cbRateUnit = new QComboBox(dlgGuard.ptr.data());
     cbRateUnit->addItem(QObject::tr("K/min (°C/min)"), false);
     cbRateUnit->addItem(QObject::tr("K/h (°C/h)"), true);
 
-    QCheckBox *chkTempC = new QCheckBox(QObject::tr("Peak Temperatures in Celsius (°C)"), &dlg);
+    QCheckBox *chkTempC =
+            new QCheckBox(QObject::tr("Peak Temperatures in Celsius (°C)"), dlgGuard.ptr.data());
     chkTempC->setChecked(true);
-    QCheckBox *chkTopC = new QCheckBox(QObject::tr("Top Temperature Axis in Celsius (°C)"), &dlg);
+    QCheckBox *chkTopC = new QCheckBox(QObject::tr("Top Temperature Axis in Celsius (°C)"),
+                                       dlgGuard.ptr.data());
     chkTopC->setChecked(true);
 
     auto selectedFitTables = [&]() {
         QList<Table *> sel;
         for (int i = 0; i < lwFitTables->count(); ++i) {
-            if (lwFitTables->item(i)->isSelected() && i < fitTables.size())
-                sel.append(fitTables[i]);
+            if (lwFitTables->item(i)->isSelected() && i < fitTables.size() && fitTables[i])
+                sel.append(fitTables[i].data());
         }
         return sel;
     };
@@ -9047,9 +9257,9 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
             leFitRates->clear(); // never leave rates that belong to another selection
     };
     refreshFitRates();
-    QObject::connect(lwFitTables, &QListWidget::itemSelectionChanged, &dlg,
+    QObject::connect(lwFitTables, &QListWidget::itemSelectionChanged, dlgGuard.ptr.data(),
                      [&]() { refreshFitRates(); });
-    QObject::connect(sbPeakN, QOverload<int>::of(&QSpinBox::valueChanged), &dlg,
+    QObject::connect(sbPeakN, QOverload<int>::of(&QSpinBox::valueChanged), dlgGuard.ptr.data(),
                      [&](int) { refreshFitRates(); });
 
     topForm->addRow(QObject::tr("Heating Rate Unit:"), cbRateUnit);
@@ -9058,10 +9268,12 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
     vbox->addLayout(topForm);
 
     auto applyTempUnitFromColName = [&](const QString &colName) {
-        const int tIdx = cbTable->currentIndex();
+        const int tIdx = cbTable->currentIndex() >= 0 ? cbTable->currentData().toInt() : -1;
         if (tIdx < 0 || tIdx >= tables.size() || colName.isEmpty())
             return false;
-        Table *t = tables[tIdx];
+        Table *t = tables[tIdx].data();
+        if (!t)
+            return false;
         Column *col = nullptr;
         for (int i = 0; i < t->numCols(); ++i) {
             if (t->column(i) && t->column(i)->name() == colName) {
@@ -9094,10 +9306,12 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         cbTpCol->clear();
         cbSpecTempCol->clear();
         lwFluxCols->clear();
-        const int tIdx = cbTable->currentIndex();
+        const int tIdx = cbTable->currentIndex() >= 0 ? cbTable->currentData().toInt() : -1;
         if (tIdx < 0 || tIdx >= tables.size())
             return;
-        Table *t = tables[tIdx];
+        Table *t = tables[tIdx].data();
+        if (!t)
+            return;
         QStringList parsedRates;
         int detectedUnit = -1;
         static const QRegularExpression kHourRateUnitRx(
@@ -9159,15 +9373,15 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         refreshCols();
     else
         cbRateUnit->setCurrentIndex(1); // Manual sample "100, 200, 400" + "119.5, 134.8, 151.6 °C" is in K/h
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { refreshCols(); });
-    QObject::connect(cbTpCol, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) {
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { refreshCols(); });
+    QObject::connect(cbTpCol, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) {
                          if (cbMode->currentData().toInt() == 0)
                              applyTempUnitFromColName(cbTpCol->currentText());
                      });
-    QObject::connect(cbSpecTempCol, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) {
+    QObject::connect(cbSpecTempCol, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) {
                          if (cbMode->currentData().toInt() == 1)
                              applyTempUnitFromColName(cbSpecTempCol->currentText());
                      });
@@ -9208,16 +9422,17 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         cbTable->setVisible(mode == 0 || mode == 1);
     };
     syncVis();
-    QObject::connect(cbMode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncVis(); });
+    QObject::connect(cbMode, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncVis(); });
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
         return;
 
     auto parseCsvDoubles = [](const QString &s) -> QVector<double> {
@@ -9235,10 +9450,11 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
     QVector<double> rates, peakTemps;
     QStringList inputNotes;
     const int mode = cbMode->currentData().toInt();
-    if (mode == 0 && cbTable->currentIndex() >= 0) {
-        Table *t = tables[cbTable->currentIndex()];
-        Column *cR = resolveMatSciColumn(t, cbRateCol->currentText());
-        Column *cT = resolveMatSciColumn(t, cbTpCol->currentText());
+    const int tblIdx = cbTable->currentIndex() >= 0 ? cbTable->currentData().toInt() : -1;
+    if (mode == 0 && tblIdx >= 0 && tblIdx < tables.size()) {
+        Table *t = tables[tblIdx].data();
+        Column *cR = t ? resolveMatSciColumn(t, cbRateCol->currentText()) : nullptr;
+        Column *cT = t ? resolveMatSciColumn(t, cbTpCol->currentText()) : nullptr;
         if (cR && cT) {
             const int nR = std::max(cR->rowCount(), cT->rowCount());
             constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
@@ -9267,12 +9483,12 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         QStringList missing;
         if (!pairKissingerFitRates(inRates, sources, &rates, &peakTemps, &pairError, &missing)) {
             // Pairing by position alone would attach rates to the wrong peaks: stop here.
-            app->updateLog(QStringLiteral("[%1] Kissinger\n  %2\n")
-                                   .arg(QLocale().toString(QDateTime::currentDateTime()))
-                                   .arg(pairError));
-            if (!ApplicationWindow::isNonInteractiveContext(app)) {
-                QMessageBox::warning(
-                        app, QObject::tr("Kissinger TDS / DSC Activation Energy Analyzer"),
+            appGuard->updateLog(QStringLiteral("[%1] Kissinger\n  %2\n")
+                                        .arg(QLocale().toString(QDateTime::currentDateTime()))
+                                        .arg(pairError));
+            if (!ApplicationWindow::isNonInteractiveContext(appGuard.data())) {
+                SafeModal::warning(
+                        appGuard.data(), QObject::tr("Kissinger TDS / DSC Activation Energy Analyzer"),
                         pairError);
             }
             return;
@@ -9293,9 +9509,9 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
                                   .arg(sbPeakN->value())
                                   .arg(used.join(QStringLiteral(", ")));
         }
-    } else if (mode == 1 && cbTable->currentIndex() >= 0) {
-        Table *t = tables[cbTable->currentIndex()];
-        Column *cTemp = resolveMatSciColumn(t, cbSpecTempCol->currentText());
+    } else if (mode == 1 && tblIdx >= 0 && tblIdx < tables.size()) {
+        Table *t = tables[tblIdx].data();
+        Column *cTemp = t ? resolveMatSciColumn(t, cbSpecTempCol->currentText()) : nullptr;
         const QVector<double> inRates = parseCsvDoubles(leSpecRates->text());
         const QList<QListWidgetItem *> selItems = lwFluxCols->selectedItems();
         const double wLo = std::min(sbWinMin->value(), sbWinMax->value());
@@ -9309,7 +9525,7 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         }
         QStringList noPeakCols;
         for (int k = 0; k < kCnt; ++k) {
-            Column *cF = resolveMatSciColumn(t, selItems[k]->text());
+            Column *cF = t ? resolveMatSciColumn(t, selItems[k]->text()) : nullptr;
             if (!cTemp || !cF) {
                 noPeakCols << selItems[k]->text();
                 continue;
@@ -9363,19 +9579,18 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
                               .arg(QLocale().toString(QDateTime::currentDateTime()));
         for (const QString &nt : inputNotes)
             txt += QStringLiteral("  ") + nt + QLatin1Char('\n');
-        app->updateLog(txt);
+        appGuard->updateLog(txt);
     }
-    const KissingerResult kr = analyzeKissinger(app, rates, peakTemps,
+    const KissingerResult kr = analyzeKissinger(appGuard.data(), rates, peakTemps,
                                                 cbRateUnit->currentData().toBool(),
                                                 chkTempC->isChecked(), chkTopC->isChecked());
-    if (!kr.valid && !ApplicationWindow::isNonInteractiveContext(app)) {
+    if (!kr.valid && !ApplicationWindow::isNonInteractiveContext(appGuard.data())) {
         QStringList all = inputNotes + kr.notes;
         QString msg = kr.error;
         if (!all.isEmpty())
             msg += QStringLiteral("\n\n") + all.join(QLatin1Char('\n'));
-        QMessageBox::warning(app,
-                             QObject::tr("Kissinger TDS / DSC Activation Energy Analyzer"),
-                             msg);
+        SafeModal::warning(appGuard.data(),
+                           QObject::tr("Kissinger TDS / DSC Activation Energy Analyzer"), msg);
     }
 }
 
@@ -10097,21 +10312,22 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerMatSciTranslationsOnce();
     registerTensileExtraTranslations();
 
-    QList<Graph *> graphs;
-    Graph *activeG = findActiveOrFirstGraph(app, nullptr);
-    for (MyWidget *w : app->windowsList()) {
+    QList<QPointer<Graph>> graphs;
+    Graph *activeG = findActiveOrFirstGraph(appGuard.data(), nullptr);
+    for (MyWidget *w : appGuard->windowsList()) {
         if (w && w->inherits("MultiLayer")) {
             if (Graph *g = static_cast<MultiLayer *>(w)->activeGraph()) {
                 if (!g->analysableCurvesList().isEmpty())
-                    graphs.append(g);
+                    graphs.append(QPointer<Graph>(g));
             }
         }
     }
-    const QList<Table *> allTables = collectProjectTables(app);
-    QList<Table *> tables;
+    const QList<Table *> allTables = collectProjectTables(appGuard.data());
+    QList<QPointer<Table>> tables;
     for (Table *t : allTables) {
         int numCols = 0;
         for (int c = 0; c < t->numCols(); ++c) {
@@ -10119,22 +10335,26 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
                 ++numCols;
         }
         if (numCols >= 2)
-            tables.append(t);
+            tables.append(QPointer<Table>(t));
     }
     if (graphs.isEmpty() && tables.isEmpty()) {
-        QMessageBox::information(
-                app, QObject::tr("Kocks-Mecking Work-Hardening & Considere Necking Analyzer"),
+        SafeModal::information(
+                appGuard.data(),
+                QObject::tr("Kocks-Mecking Work-Hardening & Considere Necking Analyzer"),
                 QObject::tr("Please open a graph or numeric worksheet with stress-strain data first."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setObjectName(QStringLiteral("WorkHardeningAnalysisDialog"));
-    dlg.setWindowTitle(QObject::tr("Kocks-Mecking Work-Hardening & Considere Necking Analyzer"));
-    dlg.setMinimumWidth(520);
-    QFormLayout *form = new QFormLayout(&dlg);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setObjectName(QStringLiteral("WorkHardeningAnalysisDialog"));
+    dlgGuard.ptr->setWindowTitle(
+            QObject::tr("Kocks-Mecking Work-Hardening & Considere Necking Analyzer"));
+    dlgGuard.ptr->setMinimumWidth(520);
+    QFormLayout *form = new QFormLayout(dlgGuard.ptr.data());
 
-    QComboBox *cbSourceMode = new QComboBox(&dlg);
+    QComboBox *cbSourceMode = new QComboBox(dlgGuard.ptr.data());
     cbSourceMode->setObjectName(QStringLiteral("WorkHardeningSourceModeCombo"));
     cbSourceMode->setAccessibleName(QObject::tr("Data Source"));
     if (!graphs.isEmpty())
@@ -10142,20 +10362,22 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
     if (!tables.isEmpty())
         cbSourceMode->addItem(QObject::tr("Worksheet Columns (Plot & Analyze)"), 1);
     if (cbSourceMode->count() == 2) {
-        if (QMdiSubWindow *sub = app->d_workspace.activeSubWindow()) {
+        if (QMdiSubWindow *sub = appGuard->d_workspace.activeSubWindow()) {
             if (sub->inherits("Table") || (sub->widget() && sub->widget()->inherits("Table")))
                 cbSourceMode->setCurrentIndex(1);
         }
     }
 
-    QComboBox *cbGraph = new QComboBox(&dlg);
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbGraph = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     int initIdx = 0;
     for (int i = 0; i < graphs.size(); ++i) {
+        if (!graphs[i])
+            continue;
         MultiLayer *ml = graphs[i]->multiLayerParent();
-        cbGraph->addItem(ml ? ml->name() : graphs[i]->parentPlotName());
-        if (graphs[i] == activeG)
-            initIdx = i;
+        cbGraph->addItem(ml ? ml->name() : graphs[i]->parentPlotName(), i);
+        if (graphs[i].data() == activeG)
+            initIdx = cbGraph->count() - 1;
     }
     const TensileDialogMemory &mem = tensileDialogMemory();
     if (mem.valid && !mem.graphName.isEmpty()) {
@@ -10163,11 +10385,12 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
         if (gi >= 0)
             initIdx = gi;
     }
-    if (!graphs.isEmpty())
+    if (cbGraph->count() > 0)
         cbGraph->setCurrentIndex(initIdx);
-    auto fillCurves = [&](int idx) {
+    auto fillCurves = [&](int comboIdx) {
         cbCurve->clear();
-        if (idx >= 0 && idx < graphs.size())
+        const int idx = (comboIdx >= 0) ? cbGraph->itemData(comboIdx).toInt() : -1;
+        if (idx >= 0 && idx < graphs.size() && graphs[idx])
             cbCurve->addItems(graphs[idx]->analysableCurvesList());
     };
     fillCurves(initIdx);
@@ -10176,27 +10399,32 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
         if (ci >= 0)
             cbCurve->setCurrentIndex(ci);
     }
-    QObject::connect(cbGraph, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     fillCurves);
+    QObject::connect(cbGraph, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), fillCurves);
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    QComboBox *cbStrainCol = new QComboBox(&dlg);
-    QComboBox *cbStressCol = new QComboBox(&dlg);
-    Table *activeTbl = findActiveOrFirstTable(app);
+    QComboBox *cbTable = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbStrainCol = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbStressCol = new QComboBox(dlgGuard.ptr.data());
+    Table *activeTbl = findActiveOrFirstTable(appGuard.data());
     int initTblIdx = 0;
     for (int i = 0; i < tables.size(); ++i) {
-        cbTable->addItem(tables[i]->name());
-        if (tables[i] == activeTbl)
-            initTblIdx = i;
+        if (!tables[i])
+            continue;
+        cbTable->addItem(tables[i]->name(), i);
+        if (tables[i].data() == activeTbl)
+            initTblIdx = cbTable->count() - 1;
     }
-    if (!tables.isEmpty())
+    if (cbTable->count() > 0)
         cbTable->setCurrentIndex(initTblIdx);
-    auto fillTableCols = [&](int tIdx) {
+    auto fillTableCols = [&](int comboIdx) {
         cbStrainCol->clear();
         cbStressCol->clear();
+        const int tIdx = (comboIdx >= 0) ? cbTable->itemData(comboIdx).toInt() : -1;
         if (tIdx < 0 || tIdx >= tables.size())
             return;
-        Table *t = tables[tIdx];
+        Table *t = tables[tIdx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
             if (!matSciColumnHasNumeric(col))
@@ -10209,14 +10437,14 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
             cbStressCol->setCurrentIndex(1);
     };
     fillTableCols(initTblIdx);
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     fillTableCols);
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), fillTableCols);
 
-    QLabel *lblGraph = new QLabel(QObject::tr("Target Graph:"), &dlg);
-    QLabel *lblCurve = new QLabel(QObject::tr("Stress-Strain Curve:"), &dlg);
-    QLabel *lblTable = new QLabel(QObject::tr("Source Worksheet:"), &dlg);
-    QLabel *lblStrainCol = new QLabel(QObject::tr("Strain Column (X):"), &dlg);
-    QLabel *lblStressCol = new QLabel(QObject::tr("Stress Column (Y):"), &dlg);
+    QLabel *lblGraph = new QLabel(QObject::tr("Target Graph:"), dlgGuard.ptr.data());
+    QLabel *lblCurve = new QLabel(QObject::tr("Stress-Strain Curve:"), dlgGuard.ptr.data());
+    QLabel *lblTable = new QLabel(QObject::tr("Source Worksheet:"), dlgGuard.ptr.data());
+    QLabel *lblStrainCol = new QLabel(QObject::tr("Strain Column (X):"), dlgGuard.ptr.data());
+    QLabel *lblStressCol = new QLabel(QObject::tr("Stress Column (Y):"), dlgGuard.ptr.data());
     auto syncWhSourceVis = [&]() {
         const bool fromTable = (cbSourceMode->currentData().toInt() == 1);
         lblGraph->setVisible(!fromTable);
@@ -10230,26 +10458,28 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
         lblStressCol->setVisible(fromTable);
         cbStressCol->setVisible(fromTable);
     };
-    QObject::connect(cbSourceMode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncWhSourceVis(); });
+    QObject::connect(cbSourceMode, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncWhSourceVis(); });
 
-    QSpinBox *sbWin = new QSpinBox(&dlg);
+    QSpinBox *sbWin = new QSpinBox(dlgGuard.ptr.data());
     sbWin->setRange(5, 51);
     sbWin->setSingleStep(2);
     sbWin->setValue(11);
 
-    QCheckBox *chkPlot =
-            new QCheckBox(QObject::tr("Create Considere (θ && σt vs εt) Plot"), &dlg);
+    QCheckBox *chkPlot = new QCheckBox(
+            QObject::tr("Create Considere (θ && σt vs εt) Plot"), dlgGuard.ptr.data());
     chkPlot->setChecked(true);
 
-    QComboBox *cbPlotMode = new QComboBox(&dlg);
+    QComboBox *cbPlotMode = new QComboBox(dlgGuard.ptr.data());
     cbPlotMode->addItem(QObject::tr("Considère (θ & σt vs εt)"), false);
     cbPlotMode->addItem(QObject::tr("Kocks-Mecking Stage-III (θ vs σt)"), true);
     QObject::connect(chkPlot, &QCheckBox::toggled, cbPlotMode, &QWidget::setEnabled);
 
     // Tensile settings shared with the tensile analyzer (F2/F4). They start from the last
     // tensile analysis; for the same curve the unit actually used there is preselected.
-    QGroupBox *grpTen = new QGroupBox(QObject::tr("Tensile settings (shared with the tensile analyzer)"), &dlg);
+    QGroupBox *grpTen = new QGroupBox(
+            QObject::tr("Tensile settings (shared with the tensile analyzer)"),
+            dlgGuard.ptr.data());
     QFormLayout *tenForm = new QFormLayout(grpTen);
     QLabel *lblInherited = new QLabel(
             QObject::tr("Settings below are inherited from the last tensile analysis of this curve."), grpTen);
@@ -10277,7 +10507,7 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
     sbElasticMax->setValue(mem.valid ? mem.elasticMax : 0.30);
     sbElasticMin->setEnabled(!chkAutoElastic->isChecked());
     sbElasticMax->setEnabled(!chkAutoElastic->isChecked());
-    QObject::connect(chkAutoElastic, &QCheckBox::toggled, &dlg, [&](bool autoOn) {
+    QObject::connect(chkAutoElastic, &QCheckBox::toggled, dlgGuard.ptr.data(), [&](bool autoOn) {
         sbElasticMin->setEnabled(!autoOn);
         sbElasticMax->setEnabled(!autoOn);
     });
@@ -10286,35 +10516,37 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
         bool inPct = (uMode != 0);
         if (uMode != 1 && uMode != 0) {
             if (cbSourceMode->currentData().toInt() == 1) {
-                const int tIdx = cbTable->currentIndex();
+                const int tIdx = cbTable->currentData().toInt();
                 if (tIdx >= 0 && tIdx < tables.size()) {
-                    Table *t = tables[tIdx];
-                    if (Column *cX = resolveMatSciColumn(t, cbStrainCol->currentText())) {
-                        int vote = classifyStrainUnitText(cX->units(), true);
-                        if (vote < 0)
-                            vote = classifyStrainUnitText(cX->longName(), false);
-                        if (vote < 0)
-                            vote = classifyStrainUnitText(cX->name(), false);
-                        if (vote >= 0) {
-                            inPct = (vote == 1);
-                        } else {
-                            double maxX = -1e300;
-                            for (int r = 0; r < cX->rowCount(); ++r) {
-                                double xv = 0.0;
-                                if (readMatSciCell(cX, r, xv))
-                                    maxX = std::max(maxX, xv);
+                    Table *t = tables[tIdx].data();
+                    if (t) {
+                        if (Column *cX = resolveMatSciColumn(t, cbStrainCol->currentText())) {
+                            int vote = classifyStrainUnitText(cX->units(), true);
+                            if (vote < 0)
+                                vote = classifyStrainUnitText(cX->longName(), false);
+                            if (vote < 0)
+                                vote = classifyStrainUnitText(cX->name(), false);
+                            if (vote >= 0) {
+                                inPct = (vote == 1);
+                            } else {
+                                double maxX = -1e300;
+                                for (int r = 0; r < cX->rowCount(); ++r) {
+                                    double xv = 0.0;
+                                    if (readMatSciCell(cX, r, xv))
+                                        maxX = std::max(maxX, xv);
+                                }
+                                if (maxX > -1e290)
+                                    inPct = (maxX > 1.2);
                             }
-                            if (maxX > -1e290)
-                                inPct = (maxX > 1.2);
                         }
                     }
                 }
             } else {
-                const int gIdx = cbGraph->currentIndex();
-                if (gIdx >= 0 && gIdx < graphs.size()) {
+                const int gIdx = cbGraph->currentData().toInt();
+                if (gIdx >= 0 && gIdx < graphs.size() && graphs[gIdx]) {
                     const double qNaN = std::numeric_limits<double>::quiet_NaN();
                     const TensileResult pr = analyzeTensile(
-                            nullptr, graphs[gIdx], cbCurve->currentText(),
+                            nullptr, graphs[gIdx].data(), cbCurve->currentText(),
                             sbOffsetPct->value() / 100.0, uMode, qNaN, qNaN, false, false, false);
                     if (pr.valid)
                         inPct = pr.strainInPercent;
@@ -10340,18 +10572,18 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
         syncWhElasticSuffix();
     };
     syncInherited();
-    QObject::connect(cbCurve, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncInherited(); });
-    QObject::connect(cbSourceMode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncWhElasticSuffix(); });
-    QObject::connect(cbGraph, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncWhElasticSuffix(); });
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncWhElasticSuffix(); });
-    QObject::connect(cbStrainCol, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncWhElasticSuffix(); });
-    QObject::connect(cbStrainUnit, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncWhElasticSuffix(); });
+    QObject::connect(cbCurve, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncInherited(); });
+    QObject::connect(cbSourceMode, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncWhElasticSuffix(); });
+    QObject::connect(cbGraph, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncWhElasticSuffix(); });
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncWhElasticSuffix(); });
+    QObject::connect(cbStrainCol, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncWhElasticSuffix(); });
+    QObject::connect(cbStrainUnit, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncWhElasticSuffix(); });
     tenForm->addRow(lblInherited);
     tenForm->addRow(QObject::tr("Strain Unit:"), cbStrainUnit);
     tenForm->addRow(QObject::tr("Offset Proof Strain (%):"), sbOffsetPct);
@@ -10360,7 +10592,7 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
     tenForm->addRow(QObject::tr("Elastic Strain Max:"), sbElasticMax);
 
     QCheckBox *chkWhSummary = new QCheckBox(
-            QObject::tr("Append results to WorkHardeningSummary worksheet"), &dlg);
+            QObject::tr("Append results to WorkHardeningSummary worksheet"), dlgGuard.ptr.data());
     chkWhSummary->setChecked(false);
 
     if (cbSourceMode->count() > 1)
@@ -10379,26 +10611,30 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
     form->addRow(QString(), chkWhSummary);
     syncWhSourceVis();
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
     form->addRow(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
         return;
 
-    Graph *chosenGraph = nullptr;
+    QPointer<Graph> chosenGraph;
     QString chosenCurve;
-    MultiLayer *createdMl = nullptr;
+    QPointer<MultiLayer> createdMl;
     if (cbSourceMode->currentData().toInt() == 1) {
-        const int tIdx = cbTable->currentIndex();
+        const int tIdx = cbTable->currentData().toInt();
         if (tIdx < 0 || tIdx >= tables.size())
             return;
-        Table *t = tables[tIdx];
+        Table *t = tables[tIdx].data();
+        if (!t)
+            return;
         const QString xName = cbStrainCol->currentText();
         const QString yName = cbStressCol->currentText();
-        createdMl = app->newGraph(makeUniqueTableName(app, QStringLiteral("TensilePlot")));
+        createdMl = appGuard->newGraph(
+                makeUniqueTableName(appGuard.data(), QStringLiteral("TensilePlot")));
         if (!createdMl || !createdMl->activeGraph())
             return;
         chosenGraph = createdMl->activeGraph();
@@ -10412,11 +10648,11 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
         chosenGraph->refreshAutoAxisTitlesFromColumns();
         chosenGraph->setTitle(QString());
         chosenGraph->setAutoScale();
-        applyArialToMatSciGraph(chosenGraph);
+        applyArialToMatSciGraph(chosenGraph.data());
         chosenGraph->replot();
     } else {
-        const int gIdx = cbGraph->currentIndex();
-        if (gIdx < 0 || gIdx >= graphs.size())
+        const int gIdx = cbGraph->currentData().toInt();
+        if (gIdx < 0 || gIdx >= graphs.size() || !graphs[gIdx])
             return;
         chosenGraph = graphs[gIdx];
         chosenCurve = cbCurve->currentText();
@@ -10428,32 +10664,38 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
 
     int strainMode = cbStrainUnit->currentData().toInt();
     if (strainMode < 0) {
-        const TensileResult probe = analyzeTensile(nullptr, chosenGraph, chosenCurve, offFrac, -1,
-                                                   eMin, eMax, false, false, false);
+        const TensileResult probe = analyzeTensile(nullptr, chosenGraph.data(), chosenCurve,
+                                                   offFrac, -1, eMin, eMax, false, false, false);
         if (probe.strainUnitAmbiguous) {
-            const int ans = askTensileStrainUnit(app, probe);
+            const int ans = askTensileStrainUnit(appGuard.data(), probe);
+            if (!appGuard || !dlgGuard.ptr)
+                return;
             if (ans == -2) {
                 if (createdMl) {
-                    app->removeWindowFromLists(createdMl);
+                    appGuard->removeWindowFromLists(createdMl.data());
                     createdMl->close();
-                    delete createdMl;
+                    delete createdMl.data();
                 }
                 return;
             }
+            if (!chosenGraph)
+                return;
             strainMode = ans;
         }
     }
 
     const WorkHardeningResult wr = analyzeWorkHardening(
-            app, chosenGraph, chosenCurve, sbWin->value(), chkPlot->isChecked(),
+            appGuard.data(), chosenGraph.data(), chosenCurve, sbWin->value(), chkPlot->isChecked(),
             cbPlotMode->currentData().toBool(), strainMode, offFrac, eMin, eMax);
+    if (!appGuard || !dlgGuard.ptr)
+        return;
     if (wr.valid && chkWhSummary->isChecked()) {
         const QString resStressUnit = (wr.resultTable && wr.resultTable->column(1)
                                        && !wr.resultTable->column(1)->units().trimmed().isEmpty())
                 ? wr.resultTable->column(1)->units().trimmed()
                 : QStringLiteral("MPa");
         Table *sumTbl = nullptr;
-        for (MyWidget *w : app->windowsList()) {
+        for (MyWidget *w : appGuard->windowsList()) {
             Table *cand = qobject_cast<Table *>(w);
             if (cand && cand->name().startsWith(QLatin1String("WorkHardeningSummary"))
                 && cand->numCols() >= 8 && cand->colLabel(0) == QLatin1String("Specimen")
@@ -10465,8 +10707,8 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
         int rowIdx = 0;
         if (!sumTbl) {
             const QString sumName =
-                    app->generateUniqueName(QStringLiteral("WorkHardeningSummary"), false);
-            sumTbl = app->newTable(sumName, 1, 8);
+                    appGuard->generateUniqueName(QStringLiteral("WorkHardeningSummary"), false);
+            sumTbl = appGuard->newTable(sumName, 1, 8);
             if (sumTbl) {
                 sumTbl->setHeader(QStringList()
                                   << QStringLiteral("Specimen")
@@ -10523,16 +10765,17 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
             sumTbl->showNormal();
         }
     }
-    if (!wr.valid && !ApplicationWindow::isNonInteractiveContext(app)) {
+    if (!wr.valid && !ApplicationWindow::isNonInteractiveContext(appGuard.data())) {
         QString msg = wr.error;
         if (!wr.warnings.isEmpty())
             msg += QStringLiteral("\n\n") + wr.warnings.join(QStringLiteral("\n"));
-        QMessageBox::warning(
-                app, QObject::tr("Kocks-Mecking Work-Hardening & Considere Necking Analyzer"), msg);
+        SafeModal::warning(
+                appGuard.data(),
+                QObject::tr("Kocks-Mecking Work-Hardening & Considere Necking Analyzer"), msg);
     } else if (wr.valid && !wr.warnings.isEmpty()
-               && !ApplicationWindow::isNonInteractiveContext(app)) {
-        QMessageBox::information(app, QObject::tr("Work-Hardening Analysis Notes"),
-                                 wr.warnings.join(QStringLiteral("\n\n")));
+               && !ApplicationWindow::isNonInteractiveContext(appGuard.data())) {
+        SafeModal::information(appGuard.data(), QObject::tr("Work-Hardening Analysis Notes"),
+                               wr.warnings.join(QStringLiteral("\n\n")));
     }
 }
 
@@ -10876,7 +11119,8 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                                    std::max(6, N / 4));
     std::vector<double> lls(size_t(N), 0.0);
     for (int i = 0; i < N; ++i) {
-        const double posI = std::max(0.0, yRaw[size_t(i)] + shiftZero);
+        const double shifted = yRaw[size_t(i)] + shiftZero;
+        const double posI = std::isfinite(shifted) ? std::max(0.0, shifted) : 0.0;
         lls[size_t(i)] = std::log(std::log(std::sqrt(posI + 1.0) + 1.0) + 1.0);
     }
     std::vector<double> llsTmp = lls;
@@ -10890,10 +11134,13 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
     std::vector<double> bg(size_t(N), 0.0);
     std::vector<double> yNet(size_t(N), 0.0);
     for (int i = 0; i < N; ++i) {
-        const double bVal = std::pow(std::exp(std::exp(lls[size_t(i)]) - 1.0) - 1.0, 2.0) - 1.0;
-        const double posI = std::max(0.0, yRaw[size_t(i)] + shiftZero);
-        bg[size_t(i)] = std::clamp(bVal, 0.0, posI) - shiftZero;
-        yNet[size_t(i)] = std::max(0.0, posI - std::clamp(bVal, 0.0, posI));
+        const double bValRaw = std::pow(std::exp(std::exp(lls[size_t(i)]) - 1.0) - 1.0, 2.0) - 1.0;
+        const double shifted = yRaw[size_t(i)] + shiftZero;
+        const double posI = std::isfinite(shifted) ? std::max(0.0, shifted) : 0.0;
+        const double bVal = std::isfinite(bValRaw) ? std::clamp(bValRaw, 0.0, posI) : 0.0;
+        bg[size_t(i)] = bVal - shiftZero;
+        const double netVal = std::max(0.0, posI - bVal);
+        yNet[size_t(i)] = std::isfinite(netVal) ? netVal : 0.0;
     }
 
     // 2. Optional Rachinger Kα2 doublet stripping on net intensity
@@ -10966,11 +11213,23 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
     // median ignores the few samples where a peak's curvature dominates the residual.
     std::vector<double> noiseBuf;
     auto madSigmaOfBuf = [&]() -> double {
+        if (noiseBuf.empty())
+            return 0.0;
         auto mid = noiseBuf.begin() + noiseBuf.size() / 2;
         std::nth_element(noiseBuf.begin(), mid, noiseBuf.end());
         const double med = *mid;
-        for (double &v : noiseBuf)
-            v = std::fabs(v - med);
+        if (!std::isfinite(med))
+            return 0.0;
+        size_t outIdx = 0;
+        for (double v : noiseBuf) {
+            const double d = std::fabs(v - med);
+            if (std::isfinite(d))
+                noiseBuf[outIdx++] = d;
+        }
+        noiseBuf.resize(outIdx);
+        if (noiseBuf.empty())
+            return 0.0;
+        mid = noiseBuf.begin() + noiseBuf.size() / 2;
         std::nth_element(noiseBuf.begin(), mid, noiseBuf.end());
         return 1.4826 * (*mid) / std::sqrt(1.5);
     };
@@ -11015,7 +11274,10 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
             const double dNext = yRaw[size_t(k + 1)] - yRaw[size_t(k)];
             if (ySmooth[size_t(k)] >= 0.035 * maxNet || dPrev == 0.0 || dNext == 0.0)
                 continue;
-            noiseBuf.push_back(residual(k));
+            const double r = residual(k);
+            if (!std::isfinite(r))
+                continue;
+            noiseBuf.push_back(r);
             if (dPrev * dNext < 0.0) {
                 ++nExtrema;
                 if (isExtremum(k - 1) && isExtremum(k + 1))
@@ -11036,8 +11298,13 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
         if (hi - lo + 1 < 5)
             return 0.0;
         noiseBuf.clear();
-        for (int k = lo; k <= hi; ++k)
-            noiseBuf.push_back(residual(k));
+        for (int k = lo; k <= hi; ++k) {
+            const double r = residual(k);
+            if (std::isfinite(r))
+                noiseBuf.push_back(r);
+        }
+        if (noiseBuf.size() < 5)
+            return 0.0;
         return std::min(madSigmaOfBuf(), 3.0 * bgNoiseSigma);
     };
     std::vector<int> candIdx;
@@ -12463,21 +12730,22 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerMatSciTranslationsOnce();
 
-    QList<Graph *> graphs;
-    Graph *activeG = findActiveOrFirstGraph(app, nullptr);
-    for (MyWidget *w : app->windowsList()) {
+    QList<QPointer<Graph>> graphs;
+    Graph *activeG = findActiveOrFirstGraph(appGuard.data(), nullptr);
+    for (MyWidget *w : appGuard->windowsList()) {
         if (w && w->inherits("MultiLayer")) {
             if (Graph *g = static_cast<MultiLayer *>(w)->activeGraph()) {
                 if (!g->analysableCurvesList().isEmpty())
-                    graphs.append(g);
+                    graphs.append(QPointer<Graph>(g));
             }
         }
     }
 
-    const QList<Table *> allTables = collectProjectTables(app);
-    QList<Table *> tables;
+    const QList<Table *> allTables = collectProjectTables(appGuard.data());
+    QList<QPointer<Table>> tables;
     for (Table *t : allTables) {
         int numCols = 0;
         for (int c = 0; c < t->numCols(); ++c) {
@@ -12485,23 +12753,25 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
                 ++numCols;
         }
         if (numCols >= 2)
-            tables.append(t);
+            tables.append(QPointer<Table>(t));
     }
 
     if (graphs.isEmpty() && tables.isEmpty()) {
-        QMessageBox::information(
-                app, QObject::tr("XRD Peak, Scherrer & Williamson-Hall Analyzer"),
+        SafeModal::information(
+                appGuard.data(), QObject::tr("XRD Peak, Scherrer & Williamson-Hall Analyzer"),
                 QObject::tr("Please open a graph or numeric worksheet with XRD data first."));
         return;
     }
 
-    QDialog dlg(app);
-    dlg.setObjectName(QStringLiteral("XrdAnalysisDialog"));
-    dlg.setWindowTitle(QObject::tr("XRD Peak, Scherrer & Williamson-Hall Analyzer"));
-    dlg.setMinimumWidth(540);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setObjectName(QStringLiteral("XrdAnalysisDialog"));
+    dlgGuard.ptr->setWindowTitle(QObject::tr("XRD Peak, Scherrer & Williamson-Hall Analyzer"));
+    dlgGuard.ptr->setMinimumWidth(540);
     QFormLayout *form = new QFormLayout();
 
-    QComboBox *cbSource = new QComboBox(&dlg);
+    QComboBox *cbSource = new QComboBox(dlgGuard.ptr.data());
     cbSource->setObjectName(QStringLiteral("XrdSourceModeCombo"));
     cbSource->setAccessibleName(QObject::tr("Data Source"));
     if (!graphs.isEmpty())
@@ -12509,42 +12779,52 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
     if (!tables.isEmpty())
         cbSource->addItem(QObject::tr("Worksheet Columns (Plot & Analyze)"), 1);
 
-    QComboBox *cbGraph = new QComboBox(&dlg);
-    QComboBox *cbCurve = new QComboBox(&dlg);
+    QComboBox *cbGraph = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     int initG = 0;
     for (int i = 0; i < graphs.size(); ++i) {
+        if (!graphs[i])
+            continue;
         MultiLayer *ml = graphs[i]->multiLayerParent();
-        cbGraph->addItem(ml ? ml->name() : graphs[i]->parentPlotName());
-        if (graphs[i] == activeG)
-            initG = i;
+        cbGraph->addItem(ml ? ml->name() : graphs[i]->parentPlotName(), i);
+        if (graphs[i].data() == activeG)
+            initG = cbGraph->count() - 1;
     }
-    cbGraph->setCurrentIndex(initG);
-    auto fillCurves = [&](int idx) {
+    if (cbGraph->count() > 0)
+        cbGraph->setCurrentIndex(initG);
+    auto fillCurves = [&](int comboIdx) {
         cbCurve->clear();
-        if (idx >= 0 && idx < graphs.size())
+        const int idx = (comboIdx >= 0) ? cbGraph->itemData(comboIdx).toInt() : -1;
+        if (idx >= 0 && idx < graphs.size() && graphs[idx])
             cbCurve->addItems(graphs[idx]->analysableCurvesList());
     };
     fillCurves(initG);
-    QObject::connect(cbGraph, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     fillCurves);
+    QObject::connect(cbGraph, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), fillCurves);
 
-    QComboBox *cbTable = new QComboBox(&dlg);
-    QComboBox *cbTwoTheta = new QComboBox(&dlg);
-    QComboBox *cbInten = new QComboBox(&dlg);
-    Table *actTbl = findActiveOrFirstTable(app);
+    QComboBox *cbTable = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbTwoTheta = new QComboBox(dlgGuard.ptr.data());
+    QComboBox *cbInten = new QComboBox(dlgGuard.ptr.data());
+    Table *actTbl = findActiveOrFirstTable(appGuard.data());
     int initT = 0;
     for (int i = 0; i < tables.size(); ++i) {
-        cbTable->addItem(tables[i]->name());
-        if (tables[i] == actTbl)
-            initT = i;
+        if (!tables[i])
+            continue;
+        cbTable->addItem(tables[i]->name(), i);
+        if (tables[i].data() == actTbl)
+            initT = cbTable->count() - 1;
     }
-    cbTable->setCurrentIndex(initT);
-    auto fillCols = [&](int idx) {
+    if (cbTable->count() > 0)
+        cbTable->setCurrentIndex(initT);
+    auto fillCols = [&](int comboIdx) {
         cbTwoTheta->clear();
         cbInten->clear();
+        const int idx = (comboIdx >= 0) ? cbTable->itemData(comboIdx).toInt() : -1;
         if (idx < 0 || idx >= tables.size())
             return;
-        Table *t = tables[idx];
+        Table *t = tables[idx].data();
+        if (!t)
+            return;
         for (int c = 0; c < t->numCols(); ++c) {
             if (matSciColumnHasNumeric(t->column(c))) {
                 const QString cn = t->column(c)->name();
@@ -12556,13 +12836,14 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
             cbInten->setCurrentIndex(1);
     };
     fillCols(initT);
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg, fillCols);
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), fillCols);
 
-    QLabel *lblG = new QLabel(QObject::tr("Target Graph:"), &dlg);
-    QLabel *lblC = new QLabel(QObject::tr("Diffractogram Curve:"), &dlg);
-    QLabel *lblT = new QLabel(QObject::tr("Source Worksheet:"), &dlg);
-    QLabel *lblX = new QLabel(QObject::tr("2θ Column (deg):"), &dlg);
-    QLabel *lblY = new QLabel(QObject::tr("Intensity Column:"), &dlg);
+    QLabel *lblG = new QLabel(QObject::tr("Target Graph:"), dlgGuard.ptr.data());
+    QLabel *lblC = new QLabel(QObject::tr("Diffractogram Curve:"), dlgGuard.ptr.data());
+    QLabel *lblT = new QLabel(QObject::tr("Source Worksheet:"), dlgGuard.ptr.data());
+    QLabel *lblX = new QLabel(QObject::tr("2θ Column (deg):"), dlgGuard.ptr.data());
+    QLabel *lblY = new QLabel(QObject::tr("Intensity Column:"), dlgGuard.ptr.data());
 
     auto syncSrc = [&]() {
         const bool fromTbl = (cbSource->currentData().toInt() == 1);
@@ -12577,10 +12858,10 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
         lblY->setVisible(fromTbl);
         cbInten->setVisible(fromTbl);
     };
-    QObject::connect(cbSource, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) { syncSrc(); });
+    QObject::connect(cbSource, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) { syncSrc(); });
 
-    QComboBox *cbAnode = new QComboBox(&dlg);
+    QComboBox *cbAnode = new QComboBox(dlgGuard.ptr.data());
     auto addAnodePreset = [&](const QString &label, double wlAngstrom, bool isKaAvg) {
         const int idx = cbAnode->count();
         cbAnode->addItem(label, wlAngstrom);
@@ -12597,12 +12878,12 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
     addAnodePreset(QStringLiteral("Mo K\u03B1 avg (0.710749 \u00C5)"), 0.710749, true);
     addAnodePreset(QStringLiteral("Mo K\u03B11 (0.709319 \u00C5)"), 0.709319, false);
 
-    QDoubleSpinBox *sbLambda = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbLambda = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbLambda->setRange(0.005, 50.0);
     sbLambda->setDecimals(6);
     sbLambda->setValue(1.541838);
 
-    QComboBox *cbLambdaUnit = new QComboBox(&dlg);
+    QComboBox *cbLambdaUnit = new QComboBox(dlgGuard.ptr.data());
     cbLambdaUnit->addItem(QStringLiteral("\u00C5"), 0);
     cbLambdaUnit->addItem(QStringLiteral("nm"), 1);
     cbLambdaUnit->addItem(QStringLiteral("keV"), 2);
@@ -12636,8 +12917,8 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
             sbLambda->setValue(ang);
     };
     auto prevLambdaUnit = std::make_shared<int>(0);
-    QObject::connect(cbLambdaUnit, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&, prevLambdaUnit](int) {
+    QObject::connect(cbLambdaUnit, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&, prevLambdaUnit](int) {
                          const double v = sbLambda->value();
                          double ang = v;
                          if (*prevLambdaUnit == 1)
@@ -12647,67 +12928,69 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
                          *prevLambdaUnit = cbLambdaUnit->currentData().toInt();
                          setLambdaBoxFromAngstrom(ang);
                      });
-    QObject::connect(cbAnode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(cbAnode, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(),
                      [&](int) { setLambdaBoxFromAngstrom(cbAnode->currentData().toDouble()); });
 
-    QWidget *lambdaRow = new QWidget(&dlg);
+    QWidget *lambdaRow = new QWidget(dlgGuard.ptr.data());
     QHBoxLayout *lambdaLay = new QHBoxLayout(lambdaRow);
     lambdaLay->setContentsMargins(0, 0, 0, 0);
     lambdaLay->addWidget(sbLambda, 1);
     lambdaLay->addWidget(cbLambdaUnit);
 
-    QDoubleSpinBox *sbInst = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbInst = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbInst->setRange(0.0, 2.0);
     sbInst->setDecimals(4);
     sbInst->setSingleStep(0.01);
     sbInst->setValue(0.0500);
 
-    QDoubleSpinBox *sbK = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbK = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbK->setRange(0.50, 1.50);
     sbK->setDecimals(2);
     sbK->setSingleStep(0.02);
     sbK->setValue(0.90);
 
-    QComboBox *cbCrystal = new QComboBox(&dlg);
+    QComboBox *cbCrystal = new QComboBox(dlgGuard.ptr.data());
     cbCrystal->addItem(QStringLiteral("FCC (111, 200, 220, 311...)"), QStringLiteral("fcc"));
     cbCrystal->addItem(QStringLiteral("BCC (110, 200, 211, 220...)"), QStringLiteral("bcc"));
     cbCrystal->addItem(QObject::tr("HCP / Hexagonal (100, 002, 101...)"), QStringLiteral("hcp"));
     cbCrystal->addItem(QStringLiteral("Simple Cubic (100, 110, 111...)"), QStringLiteral("sc"));
     cbCrystal->addItem(QObject::tr("None (Peak Table & W-H Only)"), QStringLiteral("none"));
 
-    QDoubleSpinBox *sbCOverA = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *sbCOverA = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbCOverA->setRange(0.50, 4.00);
     sbCOverA->setDecimals(4);
     sbCOverA->setSingleStep(0.01);
     sbCOverA->setValue(1.6330);
     sbCOverA->setEnabled(false);
-    QObject::connect(cbCrystal, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) {
+    QObject::connect(cbCrystal, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) {
                          sbCOverA->setEnabled(cbCrystal->currentData().toString()
                                               == QLatin1String("hcp"));
                      });
 
     registerAnalysisNoticeTranslationsOnce();
     QCheckBox *chkStripKa2 = new QCheckBox(
-            QObject::tr("Strip K\u03B12 Doublet (Rachinger, per-anode wavelengths)"), &dlg);
+            QObject::tr("Strip K\u03B12 Doublet (Rachinger, per-anode wavelengths)"),
+            dlgGuard.ptr.data());
     // Default radiation source is unmonochromated Cu Ka avg (1.541838 A), so Ka2 stripping
     // starts ON and toggles automatically between Ka avg presets (ON) and Ka1 presets (OFF).
     chkStripKa2->setChecked(true);
-    QObject::connect(cbAnode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     [&](int) {
+    QObject::connect(cbAnode, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), [&](int) {
                          chkStripKa2->setChecked(cbAnode->currentData(Qt::UserRole + 1).toBool());
                      });
 
-    QCheckBox *chkTopD =
-            new QCheckBox(QObject::tr("Add Linked Top Bragg d-Spacing Axis (Å)"), &dlg);
+    QCheckBox *chkTopD = new QCheckBox(
+            QObject::tr("Add Linked Top Bragg d-Spacing Axis (Å)"), dlgGuard.ptr.data());
     chkTopD->setChecked(true);
 
     QCheckBox *chkWH = new QCheckBox(
-            QObject::tr("Create Williamson-Hall Plot (β cos θ vs 4 sin θ)"), &dlg);
+            QObject::tr("Create Williamson-Hall Plot (β cos θ vs 4 sin θ)"), dlgGuard.ptr.data());
     chkWH->setChecked(true);
 
     QCheckBox *chkXrdSummary = new QCheckBox(
-            QObject::tr("Append results to XRDSummary worksheet"), &dlg);
+            QObject::tr("Append results to XRDSummary worksheet"), dlgGuard.ptr.data());
     chkXrdSummary->setChecked(false);
 
     if (cbSource->count() > 1)
@@ -12731,22 +13014,29 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
     form->addRow(QString(), chkXrdSummary);
     syncSrc();
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
+    QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     vbox->addLayout(form);
     vbox->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
         return;
 
-    Graph *chosenG = nullptr;
+    QPointer<Graph> chosenG;
     QString chosenC;
     if (cbSource->currentData().toInt() == 1) {
-        Table *t = tables[cbTable->currentIndex()];
-        MultiLayer *ml = app->newGraph(makeUniqueTableName(app, QStringLiteral("XRDPlot")));
+        const int tIdx = cbTable->currentData().toInt();
+        if (tIdx < 0 || tIdx >= tables.size())
+            return;
+        Table *t = tables[tIdx].data();
+        if (!t)
+            return;
+        MultiLayer *ml = appGuard->newGraph(
+                makeUniqueTableName(appGuard.data(), QStringLiteral("XRDPlot")));
         if (!ml || !ml->activeGraph())
             return;
         chosenG = ml->activeGraph();
@@ -12762,20 +13052,25 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
         chosenG->setYAxisTitle(QStringLiteral("Intensity, <i>I</i> / counts"));
         chosenG->setTitle(QString());
         chosenG->setAutoScale();
-        applyArialToMatSciGraph(chosenG);
+        applyArialToMatSciGraph(chosenG.data());
         chosenG->replot();
     } else {
-        chosenG = graphs[cbGraph->currentIndex()];
+        const int gIdx = cbGraph->currentData().toInt();
+        if (gIdx < 0 || gIdx >= graphs.size() || !graphs[gIdx])
+            return;
+        chosenG = graphs[gIdx];
         chosenC = cbCurve->currentText();
     }
 
     const XRDAnalysisResult xr = analyzeXRD(
-            app, chosenG, chosenC, lambdaBoxToAngstrom(), sbInst->value(), sbK->value(),
-            cbCrystal->currentData().toString(), chkStripKa2->isChecked(),
+            appGuard.data(), chosenG.data(), chosenC, lambdaBoxToAngstrom(), sbInst->value(),
+            sbK->value(), cbCrystal->currentData().toString(), chkStripKa2->isChecked(),
             chkTopD->isChecked(), chkWH->isChecked(), sbCOverA->value());
+    if (!appGuard || !dlgGuard.ptr)
+        return;
     if (xr.valid && chkXrdSummary->isChecked()) {
         Table *sumTbl = nullptr;
-        for (MyWidget *w : app->windowsList()) {
+        for (MyWidget *w : appGuard->windowsList()) {
             Table *cand = qobject_cast<Table *>(w);
             if (cand && cand->name().startsWith(QLatin1String("XRDSummary"))
                 && cand->numCols() >= 9 && cand->colLabel(0) == QLatin1String("Specimen")
@@ -12787,8 +13082,8 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
         int rowIdx = 0;
         if (!sumTbl) {
             const QString sumName =
-                    app->generateUniqueName(QStringLiteral("XRDSummary"), false);
-            sumTbl = app->newTable(sumName, 1, 9);
+                    appGuard->generateUniqueName(QStringLiteral("XRDSummary"), false);
+            sumTbl = appGuard->newTable(sumName, 1, 9);
             if (sumTbl) {
                 sumTbl->setHeader(QStringList()
                                   << QStringLiteral("Specimen")
@@ -12841,16 +13136,16 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
             sumTbl->showNormal();
         }
     }
-    if (!xr.valid && !ApplicationWindow::isNonInteractiveContext(app)) {
-        QMessageBox::warning(app, QObject::tr("XRD Peak, Scherrer & Williamson-Hall Analyzer"),
-                             xr.error);
+    if (!xr.valid && !ApplicationWindow::isNonInteractiveContext(appGuard.data())) {
+        SafeModal::warning(appGuard.data(),
+                           QObject::tr("XRD Peak, Scherrer & Williamson-Hall Analyzer"), xr.error);
     } else if (xr.valid && chkStripKa2->isChecked() && !xr.kAlpha2Notice.isEmpty()
-               && !ApplicationWindow::isNonInteractiveContext(app)) {
+               && !ApplicationWindow::isNonInteractiveContext(appGuard.data())) {
         // K-alpha2 stripping was requested: say whether it was skipped or done on an assumed
         // tube, instead of leaving it to the log only.
-        QMessageBox::information(app,
-                                 QObject::tr("XRD Peak, Scherrer & Williamson-Hall Analyzer"),
-                                 xr.kAlpha2Notice);
+        SafeModal::information(appGuard.data(),
+                               QObject::tr("XRD Peak, Scherrer & Williamson-Hall Analyzer"),
+                               xr.kAlpha2Notice);
     }
 }
 
@@ -13748,25 +14043,29 @@ void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
 {
     if (!app || ApplicationWindow::isNonInteractiveContext(app))
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerMatSciTranslationsOnce();
 
-    QDialog dlg(app);
-    dlg.setWindowTitle(QObject::tr("VASP Electronic Structure Plotter (DOS & Band Structure)"));
-    dlg.setMinimumWidth(540);
-    QVBoxLayout *root = new QVBoxLayout(&dlg);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setWindowTitle(
+            QObject::tr("VASP Electronic Structure Plotter (DOS & Band Structure)"));
+    dlgGuard.ptr->setMinimumWidth(540);
+    QVBoxLayout *root = new QVBoxLayout(dlgGuard.ptr.data());
 
     QHBoxLayout *topBar = new QHBoxLayout();
-    QComboBox *cbTable = new QComboBox(&dlg);
-    QPushButton *btnLoadFile =
-            new QPushButton(QObject::tr("Load VASP DOSCAR / EIGENVAL File..."), &dlg);
-    topBar->addWidget(new QLabel(QObject::tr("Source Worksheet:"), &dlg));
+    QComboBox *cbTable = new QComboBox(dlgGuard.ptr.data());
+    QPushButton *btnLoadFile = new QPushButton(
+            QObject::tr("Load VASP DOSCAR / EIGENVAL File..."), dlgGuard.ptr.data());
+    topBar->addWidget(new QLabel(QObject::tr("Source Worksheet:"), dlgGuard.ptr.data()));
     topBar->addWidget(cbTable, 1);
     topBar->addWidget(btnLoadFile);
     root->addLayout(topBar);
 
-    QTabWidget *tabs = new QTabWidget(&dlg);
-    QWidget *tabDos = new QWidget(&dlg);
-    QWidget *tabBands = new QWidget(&dlg);
+    QTabWidget *tabs = new QTabWidget(dlgGuard.ptr.data());
+    QWidget *tabDos = new QWidget(dlgGuard.ptr.data());
+    QWidget *tabBands = new QWidget(dlgGuard.ptr.data());
     tabs->addTab(tabDos, QObject::tr("DOS / PDOS"));
     tabs->addTab(tabBands, QObject::tr("Band Structure"));
     root->addWidget(tabs);
@@ -13841,31 +14140,40 @@ void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
     bandForm->addRow(QObject::tr("Energy Window Min (E - E_F, eV):"), sbEMin);
     bandForm->addRow(QObject::tr("Energy Window Max (E - E_F, eV):"), sbEMax);
 
-    QList<Table *> tables = collectProjectTables(app);
+    QList<QPointer<Table>> tables;
     auto refreshTableList = [&](Table *prefer) {
-        tables = collectProjectTables(app);
+        if (!appGuard)
+            return;
+        tables.clear();
+        for (Table *rt : collectProjectTables(appGuard.data()))
+            tables.append(QPointer<Table>(rt));
         cbTable->blockSignals(true);
         cbTable->clear();
         int sel = 0;
         for (int i = 0; i < tables.size(); ++i) {
-            cbTable->addItem(tables[i]->name());
-            if (tables[i] == prefer)
-                sel = i;
+            if (!tables[i])
+                continue;
+            cbTable->addItem(tables[i]->name(), i);
+            if (tables[i].data() == prefer)
+                sel = cbTable->count() - 1;
         }
-        if (!tables.isEmpty())
+        if (cbTable->count() > 0)
             cbTable->setCurrentIndex(sel);
         cbTable->blockSignals(false);
     };
 
-    auto populateFromTable = [&](int tIdx) {
+    auto populateFromTable = [&](int comboIdx) {
         cbEnergy->clear();
         lwDosUp->clear();
         lwDosDn->clear();
         cbKDist->clear();
         lwBands->clear();
+        const int tIdx = (comboIdx >= 0) ? cbTable->itemData(comboIdx).toInt() : -1;
         if (tIdx < 0 || tIdx >= tables.size())
             return;
-        Table *t = tables[tIdx];
+        Table *t = tables[tIdx].data();
+        if (!t)
+            return;
         double autoEf = 0.0;
         if (t->numCols() > 0 && extractAutoVaspFermiFromColumn(t->column(0), autoEf)) {
             sbDosEf->setValue(autoEf);
@@ -13901,19 +14209,31 @@ void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
             tabs->setCurrentIndex(1);
     };
 
-    refreshTableList(findActiveOrFirstTable(app));
+    refreshTableList(findActiveOrFirstTable(appGuard.data()));
     populateFromTable(cbTable->currentIndex());
-    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
-                     populateFromTable);
+    QObject::connect(cbTable, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     dlgGuard.ptr.data(), populateFromTable);
 
-    QObject::connect(btnLoadFile, &QPushButton::clicked, &dlg, [&]() {
-        const QString path = QFileDialog::getOpenFileName(
-                &dlg, QObject::tr("Load VASP DOSCAR / EIGENVAL File..."), QString(),
-                QStringLiteral("VASP & ASCII Files (DOSCAR* EIGENVAL* *.dat *.txt *.csv *);;All Files (*)"));
+    QObject::connect(btnLoadFile, &QPushButton::clicked, dlgGuard.ptr.data(), [&]() {
+        if (!appGuard || !dlgGuard.ptr)
+            return;
+        SafeWidgetGuard<QFileDialog> fileGuard{ QPointer<QFileDialog>(new QFileDialog(
+                dlgGuard.ptr.data(), QObject::tr("Load VASP DOSCAR / EIGENVAL File..."),
+                QString(),
+                QStringLiteral("VASP & ASCII Files (DOSCAR* EIGENVAL* *.dat *.txt *.csv *);;All Files (*)"))) };
+        if (!fileGuard.ptr)
+            return;
+        fileGuard.ptr->setFileMode(QFileDialog::ExistingFile);
+        fileGuard.ptr->setAcceptMode(QFileDialog::AcceptOpen);
+        const int fres = fileGuard.ptr->exec();
+        if (!appGuard || !dlgGuard.ptr || !fileGuard.ptr || fres != QDialog::Accepted)
+            return;
+        const QStringList selected = fileGuard.ptr->selectedFiles();
+        const QString path = selected.isEmpty() ? QString() : selected.first();
         if (path.isEmpty())
             return;
         double ef = 0.0;
-        if (Table *loaded = importVaspFileAsProjectTable(app, path, &ef)) {
+        if (Table *loaded = importVaspFileAsProjectTable(appGuard.data(), path, &ef)) {
             refreshTableList(loaded);
             populateFromTable(cbTable->currentIndex());
             if (ef != 0.0) {
@@ -13923,19 +14243,22 @@ void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
         }
     });
 
-    QDialogButtonBox *btns =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    QDialogButtonBox *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                                  dlgGuard.ptr.data());
     root->addWidget(btns);
-    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    if (dlg.exec() != QDialog::Accepted)
+    const int res = dlgGuard.ptr->exec();
+    if (!appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
         return;
 
-    const int tIdx = cbTable->currentIndex();
+    const int tIdx = cbTable->currentIndex() >= 0 ? cbTable->currentData().toInt() : -1;
     if (tIdx < 0 || tIdx >= tables.size())
         return;
-    Table *srcTbl = tables[tIdx];
+    Table *srcTbl = tables[tIdx].data();
+    if (!srcTbl)
+        return;
 
     VaspPlotResult vr;
     if (tabs->currentIndex() == 0) {
@@ -13947,7 +14270,7 @@ void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
         const double qNaN = std::numeric_limits<double>::quiet_NaN();
         const double dMin = chkDosWin->isChecked() ? sbDosEMin->value() : qNaN;
         const double dMax = chkDosWin->isChecked() ? sbDosEMax->value() : qNaN;
-        vr = plotVaspDosImpl(app, srcTbl, cbEnergy->currentText(), upSel, dnSel,
+        vr = plotVaspDosImpl(appGuard.data(), srcTbl, cbEnergy->currentText(), upSel, dnSel,
                              sbDosEf->value(), chkVertDos->isChecked(), dMin, dMax);
     } else {
         QStringList bandSel;
@@ -13963,12 +14286,13 @@ void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
         QStringList kLbls;
         for (const QString &tok : leKLbl->text().split(QLatin1Char(','), Qt::SkipEmptyParts))
             kLbls << tok.trimmed();
-        vr = plotVaspBands(app, srcTbl, cbKDist->currentText(), bandSel, kPos, kLbls,
+        vr = plotVaspBands(appGuard.data(), srcTbl, cbKDist->currentText(), bandSel, kPos, kLbls,
                            sbBandEf->value(), sbEMin->value(), sbEMax->value());
     }
-    if (!vr.valid && !ApplicationWindow::isNonInteractiveContext(app)) {
-        QMessageBox::warning(
-                app, QObject::tr("VASP Electronic Structure Plotter (DOS & Band Structure)"),
+    if (!vr.valid && !ApplicationWindow::isNonInteractiveContext(appGuard.data())) {
+        SafeModal::warning(
+                appGuard.data(),
+                QObject::tr("VASP Electronic Structure Plotter (DOS & Band Structure)"),
                 vr.error);
     }
 }

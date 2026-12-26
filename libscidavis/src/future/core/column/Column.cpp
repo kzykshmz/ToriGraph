@@ -53,7 +53,8 @@ QList<Interval<int>> normalizedIntervals(QList<Interval<int>> list)
     QList<Interval<int>> out;
     out.reserve(list.size());
     for (const Interval<int> &iv : list) {
-        if (!out.isEmpty() && iv.start() <= out.last().end() + 1)
+        if (!out.isEmpty()
+            && static_cast<qint64>(iv.start()) <= static_cast<qint64>(out.last().end()) + 1LL)
             out.last().setEnd(qMax(out.last().end(), iv.end()));
         else
             out.append(iv);
@@ -69,21 +70,21 @@ QList<Interval<int>> subtractedIntervals(const QList<Interval<int>> &from,
     int j = 0;
     const int n = minus.size();
     for (const Interval<int> &iv : from) {
-        int s = iv.start();
-        const int e = iv.end();
-        while (j < n && minus.at(j).end() < s)
+        qint64 s = iv.start();
+        const qint64 e = iv.end();
+        while (j < n && static_cast<qint64>(minus.at(j).end()) < s)
             ++j;
         int k = j;
-        while (k < n && minus.at(k).start() <= e) {
-            if (minus.at(k).start() > s)
-                out.append(Interval<int>(s, minus.at(k).start() - 1));
-            s = qMax(s, minus.at(k).end() + 1);
-            if (minus.at(k).end() >= e)
+        while (k < n && static_cast<qint64>(minus.at(k).start()) <= e) {
+            if (static_cast<qint64>(minus.at(k).start()) > s)
+                out.append(Interval<int>(static_cast<int>(s), minus.at(k).start() - 1));
+            s = qMax(s, static_cast<qint64>(minus.at(k).end()) + 1LL);
+            if (static_cast<qint64>(minus.at(k).end()) >= e)
                 break; // it may also cover the start of the next interval
             ++k;
         }
         if (s <= e)
-            out.append(Interval<int>(s, e));
+            out.append(Interval<int>(static_cast<int>(s), static_cast<int>(e)));
         j = k;
     }
     return out;
@@ -629,8 +630,8 @@ struct Column::RowBuffer
     //! The largest row index a project file may give a <row> (exclusive). A crafted
     //! index="2147483647" overflowed row + 1 (writing out of bounds, or looping forever for
     //! text columns) and index="1000000000" failed with bad_alloc; the same limit caps the row
-    //! count of a table read from a project.
-    static constexpr int kMaxRowIndex = 1 << 26;
+    //! count of a table read from a project (capped at kMaxLoadCells = 25,000,000).
+    static constexpr int kMaxRowIndex = 25000000;
 
     //! Makes room for \c row like Private::resizeTo(): rows added are 0 / empty / invalid.
     //! \c row must be in [0, kMaxRowIndex) (XmlReadRow() checks it).
@@ -828,7 +829,7 @@ bool Column::XmlReadMask(XmlStreamReader *reader, QList<Interval<int>> *masks)
     int start, end;
     start = reader->readAttributeInt("start_row", &ok1);
     end = reader->readAttributeInt("end_row", &ok2);
-    if (!ok1 || !ok2) {
+    if (!ok1 || !ok2 || start < 0 || end < start || end >= RowBuffer::kMaxRowIndex) {
         reader->raiseError(tr("invalid or missing start or end row"));
         return false;
     }
@@ -847,7 +848,7 @@ bool Column::XmlReadFormula(XmlStreamReader *reader)
     int start, end;
     start = reader->readAttributeInt("start_row", &ok1);
     end = reader->readAttributeInt("end_row", &ok2);
-    if (!ok1 || !ok2) {
+    if (!ok1 || !ok2 || start < 0 || end < start || end >= RowBuffer::kMaxRowIndex) {
         reader->raiseError(tr("invalid or missing start or end row"));
         return false;
     }
@@ -912,7 +913,15 @@ bool Column::XmlReadRow(XmlStreamReader *reader, RowBuffer *rows)
         reader->raiseError(tr("invalid or missing row index"));
         return false;
     }
-    if (index >= RowBuffer::kMaxRowIndex) {
+    int maxRows = RowBuffer::kMaxRowIndex;
+    const QVariant maxRowsVar = property("_tg_load_max_rows");
+    if (maxRowsVar.isValid()) {
+        bool okMax = false;
+        const int propRows = maxRowsVar.toInt(&okMax);
+        if (okMax && propRows >= 0 && propRows < maxRows)
+            maxRows = propRows;
+    }
+    if (index >= maxRows) {
         reader->raiseError(tr("row index out of range"));
         return false;
     }

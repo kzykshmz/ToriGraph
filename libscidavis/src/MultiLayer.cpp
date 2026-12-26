@@ -458,9 +458,15 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
         });
         addMenu->addAction(IconLoader::duotoneIcon(QStringLiteral("layer-arrange"), 18, false),
                            tr("Layer Management..."), this, [this]() {
-            LayerDialog dlg(this);
-            dlg.setMultiLayer(this);
-            dlg.exec();
+            QPointer<MultiLayer> self(this);
+            struct DialogGuard {
+                QPointer<LayerDialog> ptr;
+                ~DialogGuard() { delete ptr.data(); }
+            } dlgGuard{ QPointer<LayerDialog>(new LayerDialog(this)) };
+            dlgGuard.ptr->setMultiLayer(this);
+            dlgGuard.ptr->exec();
+            if (!self)
+                return;
         });
         addMenu->addAction(IconLoader::duotoneIcon(QStringLiteral("page-setup"), 18, false),
                            tr("Page Setup..."), this, [this]() { showPageSetupDialog(); });
@@ -807,7 +813,8 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
 
     if (QAbstractEventDispatcher *ed = QAbstractEventDispatcher::instance()) {
         connect(ed, &QAbstractEventDispatcher::awake, this, [this]() {
-            if (graphs > 0 && canvas && canvas->size() != lastSize && canvas->width() >= 100
+            if (!d_suppress_canvas_resize_layout && !d_is_restoring_snapshot && graphs > 0
+                && canvas && canvas->size() != lastSize && canvas->width() >= 100
                 && canvas->height() >= 100) {
                 resizeLayers(canvas->size(), lastSize, false);
             }
@@ -1454,22 +1461,31 @@ void MultiLayer::resizeLayers(const QSize &size, const QSize &oldSize, bool scal
 void MultiLayer::confirmRemoveLayer()
 {
     if (graphs > 1 && !ApplicationWindow::isNonInteractiveContext(this)) {
-        switch (QMessageBox::information(
-                this, tr("Guess best layout?"),
-                tr("Do you want ToriGraph to rearrange the remaining layers?"), tr("&Yes"),
-                tr("&No"), tr("&Cancel"), 0, 2)) {
-        case 0:
-            removeLayer();
-            arrangeLayers(true, false);
-            break;
-
-        case 1:
-            removeLayer();
-            break;
-
-        case 2:
+        QPointer<MultiLayer> self(this);
+        struct DialogGuard {
+            QPointer<QMessageBox> ptr;
+            ~DialogGuard() { delete ptr.data(); }
+        } msgGuard{ QPointer<QMessageBox>(new QMessageBox(
+                QMessageBox::Information, tr("Guess best layout?"),
+                tr("Do you want ToriGraph to rearrange the remaining layers?"),
+                QMessageBox::NoButton, this)) };
+        QPushButton *yesBtn = msgGuard.ptr->addButton(tr("&Yes"), QMessageBox::YesRole);
+        QPushButton *noBtn = msgGuard.ptr->addButton(tr("&No"), QMessageBox::NoRole);
+        QPushButton *cancelBtn = msgGuard.ptr->addButton(tr("&Cancel"), QMessageBox::RejectRole);
+        msgGuard.ptr->setDefaultButton(yesBtn);
+        msgGuard.ptr->setEscapeButton(cancelBtn);
+        msgGuard.ptr->exec();
+        if (!self || !msgGuard.ptr)
             return;
-            break;
+        const auto *clicked = msgGuard.ptr->clickedButton();
+        if (clicked == yesBtn) {
+            self->removeLayer();
+            if (self)
+                self->arrangeLayers(true, false);
+        } else if (clicked == noBtn) {
+            self->removeLayer();
+        } else {
+            return;
         }
     } else
         removeLayer();
@@ -1944,7 +1960,11 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
     if (d_passthrough_source && object == d_passthrough_source.data()) {
         if (e->type() == QEvent::MouseMove || e->type() == QEvent::MouseButtonRelease) {
             const auto *me = static_cast<const QMouseEvent *>(e);
-            if (QWidget *dst = d_passthrough_target.data()) {
+            const bool isFinalRelease =
+                    (e->type() == QEvent::MouseButtonRelease && me->buttons() == Qt::NoButton);
+            QPointer<MultiLayer> self(this);
+            if (QPointer<QWidget> dst = d_passthrough_target.data()) {
+                QPointer<QWidget> src(d_passthrough_source.data());
                 const QPoint globalPos = me->globalPos();
                 const QPoint dstLocal = dst->mapFromGlobal(globalPos);
                 const QPointF dstWinPos = dst->window()
@@ -1953,12 +1973,14 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
                 QMouseEvent fwd(e->type(), QPointF(dstLocal), dstWinPos, me->screenPos(),
                                 me->button(), me->buttons(), me->modifiers(), me->source());
                 d_forwarding_mouse = true;
-                QCoreApplication::sendEvent(dst, &fwd);
+                QCoreApplication::sendEvent(dst.data(), &fwd);
+                if (!self)
+                    return true;
                 d_forwarding_mouse = false;
-                if (dst->testAttribute(Qt::WA_SetCursor))
-                    d_passthrough_source->setCursor(dst->cursor());
+                if (dst && src && dst->testAttribute(Qt::WA_SetCursor))
+                    src->setCursor(dst->cursor());
             }
-            if (e->type() == QEvent::MouseButtonRelease && me->buttons() == Qt::NoButton) {
+            if (self && isFinalRelease) {
                 d_passthrough_source = nullptr;
                 d_passthrough_target = nullptr;
             }
@@ -2090,7 +2112,8 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
                         if (baseParent && (active_graph == baseParent || ownerLayer->curves() == 0)
                             && baseParent->plotWidget() && baseParent->plotWidget()->canvas()) {
                             const auto *we = static_cast<const QWheelEvent *>(e);
-                            QWidget *baseCanvas = baseParent->plotWidget()->canvas();
+                            QPointer<MultiLayer> self(this);
+                            QPointer<QWidget> baseCanvas(baseParent->plotWidget()->canvas());
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
                             const QPoint globalPos = we->globalPosition().toPoint();
                             const QPointF dstLocal(baseCanvas->mapFromGlobal(globalPos));
@@ -2106,8 +2129,9 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
                                                  we->source(), we->inverted());
 #endif
                             d_forwarding_mouse = true;
-                            QCoreApplication::sendEvent(baseCanvas, &fwdWheel);
-                            d_forwarding_mouse = false;
+                            QCoreApplication::sendEvent(baseCanvas.data(), &fwdWheel);
+                            if (self)
+                                d_forwarding_mouse = false;
                             return true;
                         }
                     }
@@ -2118,7 +2142,7 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
                     const bool isPressOrDbl = (e->type() == QEvent::MouseButtonPress
                                                || e->type() == QEvent::MouseButtonDblClick);
                     if (isPressOrDbl || isPassiveMove) {
-                        auto *srcWidget = qobject_cast<QWidget *>(object);
+                        QPointer<QWidget> srcWidget(qobject_cast<QWidget *>(object));
                         const QPoint globalPos = me->globalPos();
                         if (graphHasInteractiveHitAtGlobal(ownerLayer, globalPos, nullptr, true)) {
                             if (Graph *pLayer = ownerLayer->linkedParentLayer()) {
@@ -2128,7 +2152,7 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
                             if (isPressOrDbl && active_graph != ownerLayer)
                                 setActiveGraph(ownerLayer);
                         } else {
-                            QWidget *forwardTarget = nullptr;
+                            QPointer<QWidget> forwardTarget = nullptr;
                             Graph *targetGraph = nullptr;
                             int hop = 0;
                             for (Graph *pLayer = ownerLayer->linkedParentLayer();
@@ -2153,10 +2177,13 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
                                 }
                             }
                             if (forwardTarget && targetGraph) {
+                                QPointer<MultiLayer> self(this);
                                 if (ownerLayer->plotWidget())
                                     ownerLayer->plotWidget()->clearHoverPoint();
                                 if (isPressOrDbl && active_graph != targetGraph)
                                     setActiveGraph(targetGraph);
+                                if (!self || !forwardTarget)
+                                    return true;
                                 if (e->type() == QEvent::MouseButtonPress && srcWidget) {
                                     d_passthrough_source = srcWidget;
                                     d_passthrough_target = forwardTarget;
@@ -2169,9 +2196,11 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
                                                 me->screenPos(), me->button(), me->buttons(),
                                                 me->modifiers(), me->source());
                                 d_forwarding_mouse = true;
-                                QCoreApplication::sendEvent(forwardTarget, &fwd);
+                                QCoreApplication::sendEvent(forwardTarget.data(), &fwd);
+                                if (!self)
+                                    return true;
                                 d_forwarding_mouse = false;
-                                if (isPassiveMove && srcWidget) {
+                                if (isPassiveMove && srcWidget && forwardTarget) {
                                     if (forwardTarget->testAttribute(Qt::WA_SetCursor))
                                         srcWidget->setCursor(forwardTarget->cursor());
                                     else

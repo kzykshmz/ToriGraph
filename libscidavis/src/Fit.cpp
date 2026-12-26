@@ -58,6 +58,7 @@
 #include <QDateTime>
 #include <QFontMetricsF>
 #include <QLocale>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QRegExp>
 #include <qwt_plot_canvas.h>
@@ -708,6 +709,14 @@ struct ConstrainedFitContext
 
         gsl_matrix *J_phys_free = gsl_matrix_alloc(n_pts, p_free);
         gsl_matrix *cov_free = gsl_matrix_alloc(p_free, p_free);
+        if (!J_phys_free || !cov_free) {
+            if (J_phys_free)
+                gsl_matrix_free(J_phys_free);
+            if (cov_free)
+                gsl_matrix_free(cov_free);
+            gsl_matrix_set_zero(covarOut);
+            return;
+        }
         for (size_t k = 0; k < p_free; ++k) {
             int j = free_to_full[k];
             for (size_t i = 0; i < n_pts; ++i) {
@@ -1519,6 +1528,21 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
         ctx.base_p.resize(d_p, 0.0);
         ctx.x_full_buf = gsl_vector_alloc(d_p);
         ctx.J_full_buf = gsl_matrix_alloc(d_x.size(), d_p);
+        if (!ctx.x_full_buf || !ctx.J_full_buf) {
+            if (ctx.x_full_buf) {
+                gsl_vector_free(ctx.x_full_buf);
+                ctx.x_full_buf = nullptr;
+            }
+            if (ctx.J_full_buf) {
+                gsl_matrix_free(ctx.J_full_buf);
+                ctx.J_full_buf = nullptr;
+            }
+            iterations = 0;
+            chi_2 = -1.0;
+            status = GSL_ENOMEM;
+            result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+            return result;
+        }
 
         std::vector<bool> fixedMask(d_p, false);
         std::vector<bool> boundedMask(d_p, false);
@@ -1634,6 +1658,13 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             for (unsigned j = 0; j < d_p; ++j)
                 gsl_vector_set(ctx.x_full_buf, j, result[j]);
             gsl_vector *f_vec = gsl_vector_alloc(d_x.size());
+            if (!f_vec) {
+                chi_2 = -1.0;
+                iterations = 0;
+                status = GSL_ENOMEM;
+                result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+                return result;
+            }
             int evalSt = d_f(ctx.x_full_buf, &data, f_vec);
             if (evalSt != GSL_SUCCESS) {
                 gsl_vector_free(f_vec);
@@ -1657,17 +1688,25 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             for (unsigned j = 0; j < d_p; ++j)
                 gsl_vector_set(ctx.x_full_buf, j, ctx.base_p[j]);
             gsl_vector *f_init = gsl_vector_alloc(d_x.size());
-            if (d_f(ctx.x_full_buf, &data, f_init) == GSL_SUCCESS) {
-                double nrm = gsl_blas_dnrm2(f_init);
-                if (std::isfinite(nrm) && nrm > 1.0)
-                    initResNorm = nrm;
+            if (f_init) {
+                if (d_f(ctx.x_full_buf, &data, f_init) == GSL_SUCCESS) {
+                    double nrm = gsl_blas_dnrm2(f_init);
+                    if (std::isfinite(nrm) && nrm > 1.0)
+                        initResNorm = nrm;
+                }
+                gsl_vector_free(f_init);
             }
-            gsl_vector_free(f_init);
         }
         registerDependentPenaltySlots(d_p, lc, boundedMask, loInternal, hiInternal, initResNorm,
                                       ctx);
 
         gsl_vector *u_init = gsl_vector_alloc(p_free);
+        if (!u_init) {
+            chi_2 = -1.0;
+            status = GSL_ENOMEM;
+            result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+            return result;
+        }
         for (size_t k = 0; k < p_free; ++k)
             gsl_vector_set(u_init, k, u0_vals[k]);
 
@@ -1681,6 +1720,13 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
         f.params = &ctx;
 
         gsl_multifit_fdfsolver *s = gsl_multifit_fdfsolver_alloc(T, n_solver, p_free);
+        if (!s) {
+            gsl_vector_free(u_init);
+            chi_2 = -1.0;
+            status = GSL_ENOMEM;
+            result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+            return result;
+        }
         status = gsl_multifit_fdfsolver_set(s, &f, u_init);
         if (status) {
             gsl_multifit_fdfsolver_free(s);
@@ -1778,7 +1824,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             gsl_vector_set(ctx.x_full_buf, j, result[j]);
 
         gsl_vector *f_final = gsl_vector_alloc(d_x.size());
-        if (d_f(ctx.x_full_buf, &data, f_final) == GSL_SUCCESS) {
+        if (f_final && d_f(ctx.x_full_buf, &data, f_final) == GSL_SUCCESS) {
             gsl_blas_ddot(f_final, f_final, &chi_2);
             populateYFit(f_final, result);
         } else {
@@ -1786,7 +1832,8 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             gsl_blas_ddot(&fDataView.vector, &fDataView.vector, &chi_2);
             populateYFit(s->f, result);
         }
-        gsl_vector_free(f_final);
+        if (f_final)
+            gsl_vector_free(f_final);
 
         gsl_matrix_set_zero(covar);
         if (d_df(ctx.x_full_buf, &data, ctx.J_full_buf) == GSL_SUCCESS)
@@ -1806,6 +1853,12 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
     f.params = &data;
 
     gsl_multifit_fdfsolver *s = gsl_multifit_fdfsolver_alloc(T, d_x.size(), d_p);
+    if (!s) {
+        chi_2 = -1.0;
+        status = GSL_ENOMEM;
+        result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+        return result;
+    }
     status = gsl_multifit_fdfsolver_set(s, &f, d_param_init);
     if (status) {
         gsl_multifit_fdfsolver_free(s);
@@ -1834,7 +1887,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             if ((status == GSL_EINVAL || status == GSL_EDOM) && d_f && d_df && d_p > 0) {
                 gsl_matrix *J_bt = gsl_matrix_alloc(d_x.size(), d_p);
                 gsl_vector *f_cur = gsl_vector_alloc(d_x.size());
-                if (d_f(s->x, &data, f_cur) == GSL_SUCCESS
+                if (J_bt && f_cur && d_f(s->x, &data, f_cur) == GSL_SUCCESS
                     && d_df(s->x, &data, J_bt) == GSL_SUCCESS) {
                     double curNorm2 = 0.0;
                     gsl_blas_ddot(f_cur, f_cur, &curNorm2);
@@ -1859,6 +1912,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
                     gsl_vector *x_try = gsl_vector_alloc(d_p);
                     gsl_vector *f_try = gsl_vector_alloc(d_x.size());
                     gsl_vector *dx_try = gsl_vector_alloc(d_p);
+                    if (x_try && f_try && dx_try)
                     for (int dampPow = -2; dampPow <= 10 && !recovered; ++dampPow) {
                         const double lam = std::pow(10.0, double(dampPow));
                         std::vector<double> A = jtj;
@@ -1991,8 +2045,22 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
 #else
     {
         gsl_matrix *J = gsl_matrix_alloc(d_x.size(), d_p);
-        gsl_multifit_fdfsolver_jac(s, J);
-        gsl_multifit_covar(J, 0.0, covar);
+        if (!J) {
+            if (covar)
+                gsl_matrix_set_zero(covar);
+            gsl_multifit_fdfsolver_free(s);
+            chi_2 = -1.0;
+            d_y_fit.clear();
+            status = GSL_ENOMEM;
+            result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+            return result;
+        }
+        if (gsl_multifit_fdfsolver_jac(s, J) == GSL_SUCCESS) {
+            if (covar)
+                gsl_multifit_covar(J, 0.0, covar);
+        } else if (covar) {
+            gsl_matrix_set_zero(covar);
+        }
         gsl_matrix_free(J);
     }
 #endif
@@ -2059,6 +2127,21 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
         ctx.base_p.resize(d_p, 0.0);
         ctx.x_full_buf = gsl_vector_alloc(d_p);
         ctx.J_full_buf = gsl_matrix_alloc(d_x.size(), d_p);
+        if (!ctx.x_full_buf || !ctx.J_full_buf) {
+            if (ctx.x_full_buf) {
+                gsl_vector_free(ctx.x_full_buf);
+                ctx.x_full_buf = nullptr;
+            }
+            if (ctx.J_full_buf) {
+                gsl_matrix_free(ctx.J_full_buf);
+                ctx.J_full_buf = nullptr;
+            }
+            iterations = 0;
+            chi_2 = -1.0;
+            status = GSL_ENOMEM;
+            result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+            return result;
+        }
 
         std::vector<bool> fixedMask(d_p, false);
         std::vector<bool> boundedMask(d_p, false);
@@ -2183,9 +2266,11 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
             }
             if (d_f) {
                 gsl_vector *f_vec = gsl_vector_alloc(d_x.size());
-                if (d_f(ctx.x_full_buf, &data, f_vec) == GSL_SUCCESS)
-                    populateYFit(f_vec, result);
-                gsl_vector_free(f_vec);
+                if (f_vec) {
+                    if (d_f(ctx.x_full_buf, &data, f_vec) == GSL_SUCCESS)
+                        populateYFit(f_vec, result);
+                    gsl_vector_free(f_vec);
+                }
             }
             gsl_matrix_set_zero(covar);
             iterations = 0;
@@ -2213,6 +2298,16 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
 
         gsl_vector *u_init = gsl_vector_alloc(p_free);
         gsl_vector *ss = gsl_vector_alloc(p_free);
+        if (!u_init || !ss) {
+            if (u_init)
+                gsl_vector_free(u_init);
+            if (ss)
+                gsl_vector_free(ss);
+            chi_2 = -1.0;
+            status = GSL_ENOMEM;
+            result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+            return result;
+        }
         for (size_t k = 0; k < p_free; ++k) {
             gsl_vector_set(u_init, k, u0_vals[k]);
             gsl_vector_set(ss, k, (ctx.modes[k] == BoundNone) ? 1.0 : 0.5);
@@ -2225,7 +2320,23 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
 
         const gsl_multimin_fminimizer_type *T = gsl_multimin_fminimizer_nmsimplex;
         gsl_multimin_fminimizer *s_min = gsl_multimin_fminimizer_alloc(T, f.n);
-        gsl_multimin_fminimizer_set(s_min, &f, u_init, ss);
+        if (!s_min) {
+            gsl_vector_free(ss);
+            gsl_vector_free(u_init);
+            chi_2 = -1.0;
+            status = GSL_ENOMEM;
+            result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+            return result;
+        }
+        status = gsl_multimin_fminimizer_set(s_min, &f, u_init, ss);
+        if (status) {
+            gsl_multimin_fminimizer_free(s_min);
+            gsl_vector_free(ss);
+            gsl_vector_free(u_init);
+            chi_2 = -1.0;
+            result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+            return result;
+        }
 
         for (iterations = 0; iterations < d_max_iterations; iterations++) {
             status = gsl_multimin_fminimizer_iterate(s_min);
@@ -2257,11 +2368,13 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
             result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
         } else if (d_f) {
             gsl_vector *f_vec = gsl_vector_alloc(d_x.size());
-            if (d_f(ctx.x_full_buf, &data, f_vec) == GSL_SUCCESS) {
-                gsl_blas_ddot(f_vec, f_vec, &chi_2);
-                populateYFit(f_vec, result);
+            if (f_vec) {
+                if (d_f(ctx.x_full_buf, &data, f_vec) == GSL_SUCCESS) {
+                    gsl_blas_ddot(f_vec, f_vec, &chi_2);
+                    populateYFit(f_vec, result);
+                }
+                gsl_vector_free(f_vec);
             }
-            gsl_vector_free(f_vec);
         }
         gsl_matrix_set_zero(covar);
         if (status == GSL_SUCCESS && d_df && d_df(ctx.x_full_buf, &data, ctx.J_full_buf) == GSL_SUCCESS)
@@ -2292,12 +2405,35 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
     // step size (size of the simplex)
     // can be increased for faster convergence
     gsl_vector *ss = gsl_vector_alloc(f.n);
+    if (!ss) {
+        iterations = 0;
+        chi_2 = -1.0;
+        status = GSL_ENOMEM;
+        result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+        return result;
+    }
     gsl_vector_set_all(ss, 10.0);
 
     // initialize minimizer
     const gsl_multimin_fminimizer_type *T = gsl_multimin_fminimizer_nmsimplex;
     gsl_multimin_fminimizer *s_min = gsl_multimin_fminimizer_alloc(T, f.n);
-    gsl_multimin_fminimizer_set(s_min, &f, d_param_init, ss);
+    if (!s_min) {
+        gsl_vector_free(ss);
+        iterations = 0;
+        chi_2 = -1.0;
+        status = GSL_ENOMEM;
+        result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+        return result;
+    }
+    status = gsl_multimin_fminimizer_set(s_min, &f, d_param_init, ss);
+    if (status) {
+        gsl_multimin_fminimizer_free(s_min);
+        gsl_vector_free(ss);
+        iterations = 0;
+        chi_2 = -1.0;
+        result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+        return result;
+    }
 
     // iterate minimization algorithm
     for (iterations = 0; iterations < d_max_iterations; iterations++) {
@@ -2327,16 +2463,40 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
     } else {
         if (d_f) {
             gsl_vector *f_vec = gsl_vector_alloc(d_x.size());
+            if (!f_vec) {
+                chi_2 = -1.0;
+                status = GSL_ENOMEM;
+                d_y_fit.clear();
+                result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+                gsl_multimin_fminimizer_free(s_min);
+                gsl_vector_free(ss);
+                return result;
+            }
             if (d_f(s_min->x, (void *)f.params, f_vec) == GSL_SUCCESS)
                 populateYFit(f_vec, result);
             gsl_vector_free(f_vec);
         }
-        gsl_matrix *J = gsl_matrix_alloc(d_x.size(), d_p);
-        if (d_df(s_min->x, (void *)f.params, J) == GSL_SUCCESS)
-            gsl_multifit_covar(J, 0.0, covar);
-        else
+        if (d_df) {
+            gsl_matrix *J = gsl_matrix_alloc(d_x.size(), d_p);
+            if (!J) {
+                if (covar)
+                    gsl_matrix_set_zero(covar);
+                chi_2 = -1.0;
+                status = GSL_ENOMEM;
+                d_y_fit.clear();
+                result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+                gsl_multimin_fminimizer_free(s_min);
+                gsl_vector_free(ss);
+                return result;
+            }
+            if (covar && d_df(s_min->x, (void *)f.params, J) == GSL_SUCCESS)
+                gsl_multifit_covar(J, 0.0, covar);
+            else if (covar)
+                gsl_matrix_set_zero(covar);
+            gsl_matrix_free(J);
+        } else if (covar) {
             gsl_matrix_set_zero(covar);
-        gsl_matrix_free(J);
+        }
     }
 
     // free previously allocated memory
@@ -2568,7 +2728,7 @@ void Fit::generateFunction(bool yes, int points)
 {
     d_gen_function = yes;
     if (d_gen_function)
-        d_points = points;
+        d_points = points < 2 ? 2 : std::min(points, 1000000);
 }
 
 QString Fit::logFitInfo(const vector<double> &par, int iterations, int status,
@@ -2896,10 +3056,10 @@ bool Fit::readAlignedColumnValues(const QString &colName, std::vector<double> &v
         return false;
     if (unsigned(t->numRows()) < d_x.size()) {
         if (!failSilently && !isNonInteractiveFit(app, d_silent))
-            QMessageBox::critical(app, tr("Error"),
-                                  tr("The column %1 has less points than the fitted data set. "
-                                     "Please choose another column!")
-                                          .arg(colName));
+            SafeModal::critical(app, tr("Error"),
+                                tr("The column %1 has less points than the fitted data set. "
+                                   "Please choose another column!")
+                                        .arg(colName));
         return false;
     }
 
@@ -2918,10 +3078,10 @@ bool Fit::readAlignedColumnValues(const QString &colName, std::vector<double> &v
         }
         if (row < 0 || row >= t->numRows()) {
             if (!failSilently && !isNonInteractiveFit(app, d_silent))
-                QMessageBox::critical(app, tr("Error"),
-                                      tr("The column %1 has less points than the fitted data set. "
-                                         "Please choose another column!")
-                                              .arg(colName));
+                SafeModal::critical(app, tr("Error"),
+                                    tr("The column %1 has less points than the fitted data set. "
+                                       "Please choose another column!")
+                                            .arg(colName));
             return false;
         }
         if (!colPtr || colPtr->isInvalid(row))
@@ -2940,10 +3100,14 @@ bool Fit::setYErrorSource(ErrorSource err, const QString &colName, bool fail_sil
     }
     catch (const std::bad_alloc& e)
     {
-        if (!fail_silently && !isNonInteractiveFit(parent(), d_silent))
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Could not allocate memory, operation aborted!\n")
-                                          + tr("Allocator returned: ") + e.what());
+        if (!fail_silently && !isNonInteractiveFit(parent(), d_silent)) {
+            QPointer<Fit> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Could not allocate memory, operation aborted!\n")
+                                        + tr("Allocator returned: ") + e.what());
+            if (!self)
+                return false;
+        }
         d_init_err = true;
         return false;
     }
@@ -3011,9 +3175,9 @@ bool Fit::setYErrorSource(ErrorSource err, const QString &colName, bool fail_sil
         }
         if (error) {
             if (!fail_silently && !isNonInteractiveFit(parent(), d_silent))
-                QMessageBox::critical((ApplicationWindow *)parent(), tr("Error"),
-                                      tr("The curve %1 has no associated Y error bars.")
-                                              .arg(curveAlive ? d_curve->title().text() : QString()));
+                SafeModal::critical((ApplicationWindow *)parent(), tr("Error"),
+                                    tr("The curve %1 has no associated Y error bars.")
+                                            .arg(curveAlive ? d_curve->title().text() : QString()));
             return false;
         }
         d_raw_weights.clear();
@@ -3635,14 +3799,14 @@ void Fit::fit()
 
     if (d_x.empty()) {
         if (!isNonInteractiveFit(parent(), d_silent))
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("Fit Error"),
-                                  tr("You didn't specify a valid data set for this fit operation. "
-                                     "Operation aborted!"));
+            SafeModal::critical((ApplicationWindow *)parent(), tr("Fit Error"),
+                                tr("You didn't specify a valid data set for this fit operation. "
+                                   "Operation aborted!"));
         return;
     }
     if (!d_p) {
         if (!isNonInteractiveFit(parent(), d_silent))
-            QMessageBox::critical(
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("Fit Error"),
                     tr("There are no parameters specified for this fit operation. Operation aborted!"));
         return;
@@ -3653,7 +3817,7 @@ void Fit::fit()
     const int nActive = effectivePointCount();
     if (minNeeded > nActive) {
         if (!isNonInteractiveFit(parent(), d_silent))
-            QMessageBox::critical(
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("Fit Error"),
                     tr("You need at least %1 valid data points (with positive weight) for this fit operation. "
                        "Operation aborted!")
@@ -3662,7 +3826,7 @@ void Fit::fit()
     }
     if (d_formula.isEmpty()) {
         if (!isNonInteractiveFit(parent(), d_silent))
-            QMessageBox::critical(
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("Fit Error"),
                     tr("You must specify a valid fit function first. Operation aborted!"));
         return;
@@ -3691,6 +3855,8 @@ void Fit::fit()
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
 
+    QPointer<Fit> self(this);
+    QPointer<Table> tblGuard(d_table);
     int status = GSL_EINVAL, iterations = 0;
     vector<double> par;
     d_script.reset(scriptEnv->newScript(d_formula, this, metaObject()->className()));
@@ -3702,8 +3868,22 @@ void Fit::fit()
     else
         par = fitGslMultifit(iterations, status);
 
+    if (!self) {
+        QApplication::restoreOverrideCursor();
+        return;
+    }
+    if (d_table && !tblGuard)
+        d_table = nullptr;
+
     if (status == GSL_SUCCESS && std::isfinite(chi_2) && chi_2 >= 0.0)
         refineSolverResult(par, iterations, status);
+
+    if (!self) {
+        QApplication::restoreOverrideCursor();
+        return;
+    }
+    if (d_table && !tblGuard)
+        d_table = nullptr;
 
     if (status != GSL_SUCCESS || !std::isfinite(chi_2) || chi_2 < 0.0) {
         chi_2 = -1.0;
@@ -3714,6 +3894,10 @@ void Fit::fit()
     }
 
     storeCustomFitResults(par);
+    if (!self) {
+        QApplication::restoreOverrideCursor();
+        return;
+    }
     if (status == GSL_SUCCESS && chi_2 >= 0.0) {
         // A curve further from the data than their mean usually means a wrong minimum (a model
         // with an offset can always do better); say so even when the solver stopped regularly.
@@ -3725,30 +3909,42 @@ void Fit::fit()
     }
     if (status == GSL_SUCCESS && chi_2 >= 0.0 && !d_suppress_curve_output && d_graph) {
         generateFitCurve(par);
+        if (!self) {
+            QApplication::restoreOverrideCursor();
+            return;
+        }
         if ((d_conf_band || d_pred_band) && d_graph)
             addConfidenceAndPredictionBands(par);
+        if (!self) {
+            QApplication::restoreOverrideCursor();
+            return;
+        }
     }
+    if (d_table && !tblGuard)
+        d_table = nullptr;
 
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
     if (app && app->writeFitResultsToLog && !d_silent) {
         const QString targetName =
-                d_graph ? d_graph->parentPlotName() : (d_table ? d_table->name() : objectName());
+                d_graph ? d_graph->parentPlotName() : (tblGuard ? tblGuard->name() : objectName());
         app->updateLog(logFitInfo(d_results, iterations, status, targetName));
     }
-    disconnect(d_script.get(), SIGNAL(error(const QString &, const QString &, int)), this,
-               SLOT(scriptError(const QString &, const QString &, int)));
+    if (self && d_script)
+        disconnect(d_script.get(), SIGNAL(error(const QString &, const QString &, int)), this,
+                   SLOT(scriptError(const QString &, const QString &, int)));
     QApplication::restoreOverrideCursor();
 }
 
 void Fit::scriptError(const QString &message, const QString &script_name, int line_number)
 {
     if (!isNonInteractiveFit(parent(), d_silent))
-        QMessageBox::critical(qobject_cast<QWidget *>(parent()), tr("Input function error"),
-                              QString("%1:%2\n").arg(script_name).arg(line_number) + message);
+        SafeModal::critical(qobject_cast<QWidget *>(parent()), tr("Input function error"),
+                            QString("%1:%2\n").arg(script_name).arg(line_number) + message);
 }
 
 int Fit::evaluate_f(const gsl_vector *x, gsl_vector *f)
 {
+    QPointer<Fit> self(this);
     for (unsigned i = 0; i < d_p; i++) {
         d_script->setDouble(gsl_vector_get(x, i), d_param_names[i].toUtf8());
     }
@@ -3761,6 +3957,8 @@ int Fit::evaluate_f(const gsl_vector *x, gsl_vector *f)
             return GSL_EINVAL;
         bool success;
         auto y = d_script->eval();
+        if (!self)
+            return GSL_EINVAL;
         if (y.isNull())
             return GSL_EINVAL;
         double yVal = y.toDouble(&success);
@@ -3773,6 +3971,7 @@ int Fit::evaluate_f(const gsl_vector *x, gsl_vector *f)
 
 double Fit::evaluate_d(const gsl_vector *x)
 {
+    QPointer<Fit> self(this);
     double result = 0.0;
     for (unsigned i = 0; i < d_p; i++)
         d_script->setDouble(gsl_vector_get(x, i), d_param_names[i].toUtf8());
@@ -3783,6 +3982,8 @@ double Fit::evaluate_d(const gsl_vector *x)
             return std::numeric_limits<double>::quiet_NaN();
         bool success = false;
         auto y = d_script->eval();
+        if (!self)
+            return std::numeric_limits<double>::quiet_NaN();
         if (y.isNull())
             return std::numeric_limits<double>::quiet_NaN();
         double yVal = y.toDouble(&success);
@@ -3804,21 +4005,27 @@ typedef struct
 double Fit::evaluate_df_helper(double x, void *params)
 {
     DiffData *data = static_cast<DiffData *>(params);
-    if (!data->script->setDouble(x, (data->param).toUtf8())) {
-        data->script->disconnect(SIGNAL(error(const QString &, const QString &, int)));
+    QPointer<Script> scriptGuard(data->script);
+    if (!scriptGuard || !scriptGuard->setDouble(x, (data->param).toUtf8())) {
+        if (scriptGuard)
+            scriptGuard->disconnect(SIGNAL(error(const QString &, const QString &, int)));
         data->success = false;
         return std::numeric_limits<double>::quiet_NaN();
     }
     bool success = false;
-    QVariant v = data->script->eval();
+    QVariant v = scriptGuard->eval();
+    if (!scriptGuard) {
+        data->success = false;
+        return std::numeric_limits<double>::quiet_NaN();
+    }
     if (v.isNull()) {
-        data->script->disconnect(SIGNAL(error(const QString &, const QString &, int)));
+        scriptGuard->disconnect(SIGNAL(error(const QString &, const QString &, int)));
         data->success = false;
         return std::numeric_limits<double>::quiet_NaN();
     }
     double result = v.toDouble(&success);
     if (!success || !std::isfinite(result)) {
-        data->script->disconnect(SIGNAL(error(const QString &, const QString &, int)));
+        scriptGuard->disconnect(SIGNAL(error(const QString &, const QString &, int)));
         data->success = false;
         return std::numeric_limits<double>::quiet_NaN();
     }
@@ -3827,6 +4034,7 @@ double Fit::evaluate_df_helper(double x, void *params)
 
 int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
 {
+    QPointer<Fit> self(this);
     double result, abserr;
     gsl_function F;
     F.function = &evaluate_df_helper;
@@ -3927,10 +4135,14 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
             bool ok = false;
             if (stepScale[j] > 0.0) {
                 ok = derivAt(xj, 1e-6 * std::max(std::abs(xj), stepScale[j]), result, abserr);
+                if (!self)
+                    return GSL_EINVAL;
             } else {
                 const double hx = 1e-6 * std::max(std::abs(xj), xStepScale);
                 const double hy = 1e-6 * std::max(std::abs(xj), yStepScale);
                 ok = derivAt(xj, hx, result, abserr);
+                if (!self)
+                    return GSL_EINVAL;
                 if (hy != hx) {
                     d_script->setDouble(xj, d_param_names[j].toUtf8());
                     double resultY = 0.0, abserrY = 0.0;
@@ -3939,6 +4151,8 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
                         abserr = abserrY;
                         ok = true;
                     }
+                    if (!self)
+                        return GSL_EINVAL;
                 }
             }
             d_script->setDouble(xj, d_param_names[j].toUtf8());
@@ -3960,13 +4174,17 @@ void Fit::generateFitCurve(const vector<double> &par)
 
     if (!d_gen_function)
         d_points = d_x.size();
+    else
+        d_points = d_points < 2 ? 2 : std::min(d_points, 1000000);
+    if (d_points <= 0)
+        return;
 
     std::vector<double> X(d_points);
     std::vector<double> Y(d_points);
 
     if (!evaluateModelCurve(par, X, Y)) {
         if (!isNonInteractiveFit(parent(), d_silent))
-            QMessageBox::critical(0, tr("Fit failed"), tr("An error occurred during fit!"));
+            SafeModal::critical(0, tr("Fit failed"), tr("An error occurred during fit!"));
         return;
     }
 
@@ -5360,7 +5578,10 @@ Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curve
         } else if (mName.compare("Quartic", Qt::CaseInsensitive) == 0) {
             fitter.reset(new PolynomialFit(app, g, 4, false));
         } else if (polyRx.exactMatch(mName)) {
-            int ord = std::max(1, polyRx.cap(1).toInt());
+            bool ok = false;
+            int ord = polyRx.cap(1).toInt(&ok);
+            if (!ok || ord < 1 || ord > 99)
+                continue;
             if (ord == 1)
                 fitter.reset(new LinearFit(app, g));
             else

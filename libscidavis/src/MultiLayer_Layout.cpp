@@ -34,6 +34,7 @@
 #include <QDateTime>
 #include <QApplication>
 #include <QMessageBox>
+#include "SafeModalDialog.h"
 #include <QBitmap>
 #include <QImageWriter>
 #include <QPainter>
@@ -1591,21 +1592,29 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
     if (btn)
         activateGraph(btn);
 
-    QMenu menu(this);
-    menu.addAction(IconLoader::duotoneIcon(QStringLiteral("plot-line-symbol"), 18, false),
-                   tr("&Add/Remove Curves..."), this, [this]() { emit showCurvesDialog(); });
-    menu.addAction(IconLoader::duotoneIcon(QStringLiteral("layer-arrange"), 18, false),
-                   tr("&Layer Properties..."), this, [this]() { emit showPlotDialog(-1); });
-    menu.addAction(IconLoader::duotoneIcon(QStringLiteral("layer-linked"), 18, false),
-                   tr("Link Axes &Scales..."), this, [this]() {
-        LayerDialog dlg(this);
-        dlg.setMultiLayer(this);
-        dlg.exec();
-        refreshLayerButtonBadges();
+    SafeWidgetGuard<QMenu> menuGuard{ QPointer<QMenu>(new QMenu(this)) };
+    if (!menuGuard.ptr)
+        return;
+    QMenu *menu = menuGuard.ptr.data();
+    menu->addAction(IconLoader::duotoneIcon(QStringLiteral("plot-line-symbol"), 18, false),
+                    tr("&Add/Remove Curves..."), this, [this]() { emit showCurvesDialog(); });
+    menu->addAction(IconLoader::duotoneIcon(QStringLiteral("layer-arrange"), 18, false),
+                    tr("&Layer Properties..."), this, [this]() { emit showPlotDialog(-1); });
+    menu->addAction(IconLoader::duotoneIcon(QStringLiteral("layer-linked"), 18, false),
+                    tr("Link Axes &Scales..."), this, [this]() {
+        QPointer<MultiLayer> self(this);
+        SafeWidgetGuard<LayerDialog> dlgGuard{ QPointer<LayerDialog>(new LayerDialog(this)) };
+        if (!dlgGuard.ptr)
+            return;
+        dlgGuard.ptr->setMultiLayer(this);
+        dlgGuard.ptr->exec();
+        if (!self)
+            return;
+        self->refreshLayerButtonBadges();
     });
-    menu.addSeparator();
-    menu.addAction(IconLoader::duotoneIcon(QStringLiteral("plot-double-y"), 18, false),
-                   tr("Enable &Right-Y Axis on Active Layer (Double-Y)"), this, [this]() {
+    menu->addSeparator();
+    menu->addAction(IconLoader::duotoneIcon(QStringLiteral("plot-double-y"), 18, false),
+                    tr("Enable &Right-Y Axis on Active Layer (Double-Y)"), this, [this]() {
         Graph *g = activeGraph() ? activeGraph() : layer(1);
         if (!g || !g->plotWidget())
             return;
@@ -1633,8 +1642,8 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
         emit modifiedPlot();
         pushUndoSnapshot(tr("Enable Right-Y Axis"), snap);
     });
-    menu.addAction(IconLoader::duotoneIcon(QStringLiteral("layer-linked"), 18, false),
-                   tr("Add Linked &Overlay Layer (Twin-Axis)"), this, [this]() {
+    menu->addAction(IconLoader::duotoneIcon(QStringLiteral("layer-linked"), 18, false),
+                    tr("Add Linked &Overlay Layer (Twin-Axis)"), this, [this]() {
         const QString snap = captureUndoSnapshot();
         Graph *g = addLinkedLayer(activeGraph(), true, false, QString("x"), QString("y"));
         if (g && g->plotWidget()) {
@@ -1652,8 +1661,8 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
         refreshLayerButtonBadges();
         pushUndoSnapshot(tr("Add Linked Layer"), snap);
     });
-    menu.addAction(IconLoader::duotoneIcon(QStringLiteral("layer-linked"), 18, false),
-                   tr("Add Linked &Top-X / Right-Y Layer"), this, [this]() {
+    menu->addAction(IconLoader::duotoneIcon(QStringLiteral("layer-linked"), 18, false),
+                    tr("Add Linked &Top-X / Right-Y Layer"), this, [this]() {
         const QString snap = captureUndoSnapshot();
         Graph *g = addLinkedLayer(activeGraph(), true, true, QString("x"), QString("y"));
         if (g) {
@@ -1666,8 +1675,8 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
         refreshLayerButtonBadges();
         pushUndoSnapshot(tr("Add Linked Layer"), snap);
     });
-    menu.addAction(IconLoader::duotoneIcon(QStringLiteral("layer-inset"), 18, false),
-                   tr("Add &Zoom Inset Layer"), this, [this]() {
+    menu->addAction(IconLoader::duotoneIcon(QStringLiteral("layer-inset"), 18, false),
+                    tr("Add &Zoom Inset Layer"), this, [this]() {
         const QString snap = captureUndoSnapshot();
         addInsetLayer(activeGraph());
         refreshLayerButtonBadges();
@@ -1675,8 +1684,8 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
     });
     Graph *actGr = activeGraph();
     if (actGr && d_inset_specs.contains(actGr)) {
-        menu.addSeparator();
-        QAction *actConn = menu.addAction(tr("Show Zoom Connectors"));
+        menu->addSeparator();
+        QAction *actConn = menu->addAction(tr("Show Zoom Connectors"));
         actConn->setCheckable(true);
         actConn->setChecked(insetShowConnectors(actGr));
         QPointer<Graph> safeAct(actGr);
@@ -1688,25 +1697,28 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
             pushUndoSnapshot(tr("Toggle Zoom Connectors"), snap);
         });
     }
-    menu.addSeparator();
-    QAction *actRemove = menu.addAction(
+    menu->addSeparator();
+    QAction *actRemove = menu->addAction(
             IconLoader::duotoneIcon(QStringLiteral("delete"), 18, false),
             tr("Re&move Layer"), this, [this]() {
+                QPointer<MultiLayer> self(this);
                 const QString snap = captureUndoSnapshot();
                 const int prevGraphs = graphs;
                 if (graphs > 1)
                     confirmRemoveLayer();
                 else if (graphs == 1)
                     removeLayer();
-                refreshLayerButtonBadges();
-                if (graphs != prevGraphs && graphs > 0)
-                    pushUndoSnapshot(tr("Remove Layer"), snap);
+                if (!self)
+                    return;
+                self->refreshLayerButtonBadges();
+                if (self->graphs != prevGraphs && self->graphs > 0)
+                    self->pushUndoSnapshot(tr("Remove Layer"), snap);
             });
     actRemove->setEnabled(graphs > 0);
-    ModernUiTheme::upgradeMenuIcons(&menu);
+    ModernUiTheme::upgradeMenuIcons(menu);
     const QRect btnRectGlobal =
             btn ? QRect(btn->mapToGlobal(QPoint(0, 0)), btn->size()) : QRect();
-    menu.exec(ToriUx::menuPosOutsideGraph(&menu, globalPos, activeGraph(), this, btnRectGlobal));
+    menu->exec(ToriUx::menuPosOutsideGraph(menu, globalPos, activeGraph(), this, btnRectGlobal));
 }
 
 void MultiLayer::setPageViewMode(bool enabled)
@@ -2275,13 +2287,17 @@ void MultiLayer::showPageSetupDialog()
     bool anyApplied = false;
 
     QWidget *dlgParent = (window() && window() != this) ? window() : nullptr;
-    QDialog dlg(dlgParent);
-    dlg.setWindowTitle(tr("Page Setup"));
-    dlg.setMinimumWidth(420);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(dlgParent)) };
+    if (!dlgGuard.ptr)
+        return;
+    QPointer<QDialog> dlgPtr = dlgGuard.ptr;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setWindowTitle(tr("Page Setup"));
+    dlg->setMinimumWidth(420);
 
-    QVBoxLayout *mainLayout = new QVBoxLayout(&dlg);
+    QVBoxLayout *mainLayout = new QVBoxLayout(dlg);
 
-    QGroupBox *grpPreset = new QGroupBox(tr("Page Size"), &dlg);
+    QGroupBox *grpPreset = new QGroupBox(tr("Page Size"), dlg);
     QGridLayout *grid = new QGridLayout(grpPreset);
 
     grid->addWidget(new QLabel(tr("Preset:"), grpPreset), 0, 0);
@@ -2326,7 +2342,7 @@ void MultiLayer::showPageSetupDialog()
 
     mainLayout->addWidget(grpPreset);
 
-    QGroupBox *grpView = new QGroupBox(tr("Page View Mode"), &dlg);
+    QGroupBox *grpView = new QGroupBox(tr("Page View Mode"), dlg);
     QGridLayout *vGrid = new QGridLayout(grpView);
 
     QCheckBox *chkPageView = new QCheckBox(tr("Page View Mode"), grpView);
@@ -2394,7 +2410,7 @@ void MultiLayer::showPageSetupDialog()
     };
 
     PageUnit lastUnit = d_page_unit;
-    QObject::connect(comboUnit, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(comboUnit, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int idx) {
                          const PageUnit newUnit = PageUnit(comboUnit->itemData(idx).toInt());
                          const double wMm = toMm(spinW->value(), lastUnit);
@@ -2408,7 +2424,7 @@ void MultiLayer::showPageSetupDialog()
                          lastUnit = newUnit;
                      });
 
-    QObject::connect(comboPreset, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+    QObject::connect(comboPreset, QOverload<int>::of(&QComboBox::currentIndexChanged), dlg,
                      [&](int idx) {
                          double wMm = 0.0, hMm = 0.0;
                          if (idx == 1) {
@@ -2438,6 +2454,8 @@ void MultiLayer::showPageSetupDialog()
     // The fit buttons change the page at once; the boxes then show the new page, so that OK
     // or Apply afterwards keeps it instead of setting the size from before the fit again.
     auto reloadPageFields = [&]() {
+        if (!self || !dlgPtr)
+            return;
         QSignalBlocker bp(comboPreset);
         QSignalBlocker bu(comboUnit);
         QSignalBlocker bw(spinW);
@@ -2450,25 +2468,25 @@ void MultiLayer::showPageSetupDialog()
         spinH->setValue(d_page_height_val);
         spinZoom->setValue(d_page_zoom * 100.0);
     };
-    QObject::connect(btnFitPage, &QPushButton::clicked, &dlg, [&]() {
-        if (!self)
+    QObject::connect(btnFitPage, &QPushButton::clicked, dlg, [&]() {
+        if (!self || !dlgPtr)
             return;
         fitPageToLayers(14);
         anyApplied = true;
-        if (self)
+        if (self && dlgPtr)
             reloadPageFields();
     });
-    QObject::connect(btnFitLayers, &QPushButton::clicked, &dlg, [&]() {
-        if (!self)
+    QObject::connect(btnFitLayers, &QPushButton::clicked, dlg, [&]() {
+        if (!self || !dlgPtr)
             return;
         fillPageWithFrames();
         anyApplied = true;
-        if (self)
+        if (self && dlgPtr)
             reloadPageFields();
     });
 
     auto applyNow = [&]() {
-        if (!self)
+        if (!self || !dlgPtr)
             return;
         const PageUnit u = PageUnit(comboUnit->currentData().toInt());
         QColor bg = btnBg->color();
@@ -2488,24 +2506,27 @@ void MultiLayer::showPageSetupDialog()
 
     QHBoxLayout *btnLayout = new QHBoxLayout();
     btnLayout->addStretch();
-    QPushButton *btnApply = new QPushButton(tr("&Apply"), &dlg);
-    QPushButton *btnOk = new QPushButton(tr("&OK"), &dlg);
-    QPushButton *btnCancel = new QPushButton(tr("&Cancel"), &dlg);
+    QPushButton *btnApply = new QPushButton(tr("&Apply"), dlg);
+    QPushButton *btnOk = new QPushButton(tr("&OK"), dlg);
+    QPushButton *btnCancel = new QPushButton(tr("&Cancel"), dlg);
     btnOk->setDefault(true);
     btnLayout->addWidget(btnApply);
     btnLayout->addWidget(btnOk);
     btnLayout->addWidget(btnCancel);
     mainLayout->addLayout(btnLayout);
 
-    QObject::connect(btnApply, &QPushButton::clicked, &dlg, applyNow);
-    QObject::connect(btnOk, &QPushButton::clicked, &dlg, [&]() {
+    QObject::connect(btnApply, &QPushButton::clicked, dlg, applyNow);
+    QObject::connect(btnOk, &QPushButton::clicked, dlg, [&]() {
         applyNow();
-        dlg.accept();
+        if (dlgPtr)
+            dlgPtr->accept();
     });
-    QObject::connect(btnCancel, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(btnCancel, &QPushButton::clicked, dlg, &QDialog::reject);
 
-    dlg.exec();
-    if (self && anyApplied)
+    dlgGuard.ptr->exec();
+    if (!self || !dlgGuard.ptr)
+        return;
+    if (anyApplied)
         pushUndoSnapshot(tr("Page Setup"), beforeSnap);
 }
 

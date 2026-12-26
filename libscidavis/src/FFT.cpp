@@ -33,6 +33,7 @@
 #include "core/column/Column.h"
 
 #include <QApplication>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QLocale>
 
@@ -143,11 +144,19 @@ void ensureUniformGridAndSampling(std::vector<double> &x, std::vector<double> &y
         const double x0 = pts[j].x;
         const double x1 = pts[j + 1].x;
         const double dx = x1 - x0;
-        double t = 0.0;
-        if (dx > 0.0)
-            t = std::clamp((gx - x0) / dx, 0.0, 1.0);
-        newY[2 * i] = pts[j].re + t * (pts[j + 1].re - pts[j].re);
-        newY[2 * i + 1] = pts[j].im + t * (pts[j + 1].im - pts[j].im);
+        double re = pts[j].re;
+        double im = pts[j].im;
+        if (std::isfinite(dx) && dx > 0.0) {
+            const double num = gx - x0;
+            const double t = std::isfinite(num) ? std::clamp(num / dx, 0.0, 1.0)
+                                                : ((gx >= x0) ? 1.0 : 0.0);
+            const double interpRe = (1.0 - t) * pts[j].re + t * pts[j + 1].re;
+            const double interpIm = (1.0 - t) * pts[j].im + t * pts[j + 1].im;
+            re = std::isfinite(interpRe) ? interpRe : pts[j + 1].re;
+            im = std::isfinite(interpIm) ? interpIm : pts[j + 1].im;
+        }
+        newY[2 * i] = re;
+        newY[2 * i + 1] = im;
     }
     x = std::move(newX);
     yInterleaved = std::move(newY);
@@ -205,38 +214,49 @@ QList<Column *> FFT::fftTable()
         if ((nullptr == wavetable) || (nullptr == workspace))
             throw std::bad_alloc();
     } catch (const std::bad_alloc &) {
+        QPointer<FFT> self(this);
         if (!isSilentOrNonInteractive()
             && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Could not allocate memory, operation aborted!"));
+            SafeModal::critical((ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Could not allocate memory, operation aborted!"));
         }
         if (nullptr != wavetable)
             gsl_fft_complex_wavetable_free(wavetable);
         if (nullptr != workspace)
             gsl_fft_complex_workspace_free(workspace);
-        d_init_err = true;
+        if (self)
+            d_init_err = true;
         return QList<Column *>();
     }
 
     // A negative interval (X in descending order) describes the same grid step.
     const double absSampling = std::fabs(d_sampling);
     const double safeSampling = (std::isfinite(absSampling) && absSampling > 0.0) ? absSampling : 1.0;
-    double df = 1.0 / (static_cast<double>(d_x.size()) * safeSampling); // frequency sampling
+    const size_t n = d_x.size();
+    const double denom = static_cast<double>(n) * safeSampling;
+    const double df = (std::isfinite(denom) && denom > 0.0) ? (1.0 / denom) : 0.0; // frequency sampling
+    const size_t maxFreqIndex = d_shift_order ? (n / 2) : ((n > 0) ? (n - 1) : 0);
+    const double maxFreq = (maxFreqIndex > 0) ? (static_cast<double>(maxFreqIndex) * df) : df;
+    if (!std::isfinite(df) || !(df > 0.0) || !std::isfinite(maxFreq)) {
+        gsl_fft_complex_wavetable_free(wavetable);
+        gsl_fft_complex_workspace_free(workspace);
+        d_init_err = true;
+        return QList<Column *>();
+    }
     double aMax = 0.0; // max amplitude
     QList<Column *> columns;
     if (!d_inverse) {
         columns << new Column(tr("Frequency"), SciDAVis::ColumnMode::Numeric);
-        gsl_fft_complex_forward(d_y.data(), 1, d_x.size(), wavetable, workspace);
+        gsl_fft_complex_forward(d_y.data(), 1, n, wavetable, workspace);
     } else {
         columns << new Column(tr("Time"), SciDAVis::ColumnMode::Numeric);
-        gsl_fft_complex_inverse(d_y.data(), 1, d_x.size(), wavetable, workspace);
+        gsl_fft_complex_inverse(d_y.data(), 1, n, wavetable, workspace);
     }
 
     gsl_fft_complex_wavetable_free(wavetable);
     gsl_fft_complex_workspace_free(workspace);
 
     if (d_shift_order) {
-        const size_t n = d_x.size();
         const int n2 = static_cast<int>(n / 2);
         for (size_t i = 0; i < n; i++)
             d_x[i] = (static_cast<int>(i) - n2) * df;
@@ -247,7 +267,7 @@ QList<Column *> FFT::fftTable()
                         d_y.begin() + static_cast<std::ptrdiff_t>(2 * n));
         }
     } else {
-        for (size_t i = 0; i < d_x.size(); i++)
+        for (size_t i = 0; i < n; i++)
             d_x[i] = static_cast<double>(i) * df;
     }
 
@@ -255,7 +275,9 @@ QList<Column *> FFT::fftTable()
         size_t i2 = 2 * i;
         double a = std::hypot(d_y[i2], d_y[i2 + 1]);
         amp[i] = a;
-        if (a > aMax)
+        if (!std::isfinite(a))
+            aMax = a;
+        else if (std::isfinite(aMax) && a > aMax)
             aMax = a;
     }
 
@@ -271,7 +293,8 @@ QList<Column *> FFT::fftTable()
         columns.at(1)->setValueAt(i, re);
         columns.at(2)->setValueAt(i, im);
         if (d_normalize)
-            columns.at(3)->setValueAt(i, (aMax > 0.0) ? (amp[i] / aMax) : 0.0);
+            columns.at(3)->setValueAt(
+                    i, (std::isfinite(aMax) && aMax > 0.0) ? (amp[i] / aMax) : amp[i]);
         else
             columns.at(3)->setValueAt(i, amp[i]);
         columns.at(4)->setValueAt(i, (re == 0.0 && im == 0.0) ? 0.0 : std::atan2(im, re));
@@ -357,13 +380,15 @@ void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &
         d_y.assign(n2, 0.0);
         d_x.resize(rows);
     } catch (const std::bad_alloc &e) {
+        QPointer<FFT> self(this);
         if (!isSilentOrNonInteractive()
             && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
-            QMessageBox::critical((ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Could not allocate memory, operation aborted!\n")
-                                          + tr("Allocator returned: ") + e.what());
+            SafeModal::critical((ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Could not allocate memory, operation aborted!\n")
+                                        + tr("Allocator returned: ") + e.what());
         }
-        d_init_err = true;
+        if (self)
+            d_init_err = true;
         return;
     }
 
@@ -379,6 +404,13 @@ void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &
         d_y[i2 + 1] = (d_imag_col >= 0) ? d_table->cell(static_cast<int>(i), d_imag_col) : 0.0;
     }
 
-    if (xc)
-        ensureUniformGridAndSampling(d_x, d_y, d_sampling);
+    ensureUniformGridAndSampling(d_x, d_y, d_sampling);
+    for (size_t i = 0; i < d_x.size(); ++i) {
+        if (!std::isfinite(d_x[i]) || !std::isfinite(d_y[2 * i]) || !std::isfinite(d_y[2 * i + 1])) {
+            d_init_err = true;
+            d_x.clear();
+            d_y.clear();
+            return;
+        }
+    }
 }

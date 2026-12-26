@@ -330,7 +330,10 @@ if (-not $SkipInstaller) {
     if ($resolvedIscc -and (Test-Path $resolvedIscc)) {
         $issFile = Join-Path $repoRoot "installer\ToriGraph.iss"
         Write-Host "==> Compiling integrated Windows installer with Inno Setup: $resolvedIscc"
-        & $resolvedIscc "/DMyAppVersion=$Version" "/DStageDir=$stageDir" "/DOutDir=$OutDir" $issFile
+        $stageDirClean = $stageDir.TrimEnd('\', '/')
+        $outDirClean = $OutDir.TrimEnd('\', '/')
+        if ($outDirClean -match '^[A-Za-z]:$') { $outDirClean += '\' }
+        & $resolvedIscc "/DMyAppVersion=$Version" "/DStageDir=$stageDirClean" "/DOutDir=$outDirClean" $issFile
         if ($LASTEXITCODE -ne 0) {
             throw "ISCC.exe failed with exit code $LASTEXITCODE"
         }

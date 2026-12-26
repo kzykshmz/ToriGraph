@@ -96,6 +96,7 @@
 #include "I18nJapanese.h"
 #include "IconLoader.h"
 #include "MultiLayer.h"
+#include "SafeModalDialog.h"
 #include "Table.h"
 #include "Workbook.h"
 
@@ -3012,21 +3013,28 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
         if (watched == v_header)
             d_table->showTableViewRowContextMenu(global_pos);
         else if (d_corner_btn && watched == d_corner_btn) {
-            QMenu cornerMenu(d_corner_btn);
-            QAction *actToggleHdr = cornerMenu.addAction(tr("Show/Hide Header Rows"));
+            QPointer<TableView> self(this);
+            QPointer<future::Table> tblGuard(d_table);
+            SafeWidgetGuard<QMenu> cornerMenuGuard{ QPointer<QMenu>(new QMenu(d_corner_btn)) };
+            if (!cornerMenuGuard.ptr)
+                return true;
+            QMenu *cornerMenu = cornerMenuGuard.ptr;
+            QAction *actToggleHdr = cornerMenu->addAction(tr("Show/Hide Header Rows"));
             actToggleHdr->setCheckable(true);
             actToggleHdr->setChecked(areCommentsShown());
-            QAction *actAutoFit = cornerMenu.addAction(tr("Auto &Column Width"));
-            cornerMenu.addSeparator();
-            QAction *actDims = cornerMenu.addAction(tr("Worksheet Dimensions..."));
-            QAction *picked = cornerMenu.exec(global_pos);
+            QAction *actAutoFit = cornerMenu->addAction(tr("Auto &Column Width"));
+            cornerMenu->addSeparator();
+            QAction *actDims = cornerMenu->addAction(tr("Worksheet Dimensions..."));
+            QAction *picked = cornerMenu->exec(global_pos);
+            if (!self || !picked || !cornerMenuGuard.ptr)
+                return true;
             if (picked == actToggleHdr) {
-                toggleComments();
-            } else if (picked == actAutoFit) {
-                for (int c = 0; c < d_model->columnCount(); ++c)
-                    autoExpandColumnWidthForHeader(c, true);
-            } else if (picked == actDims) {
-                d_table->dimensionsDialog();
+                self->toggleComments();
+            } else if (picked == actAutoFit && self->d_model) {
+                for (int c = 0; c < self->d_model->columnCount(); ++c)
+                    self->autoExpandColumnWidthForHeader(c, true);
+            } else if (picked == actDims && tblGuard) {
+                tblGuard->dimensionsDialog();
             }
         } else if (watched == d_horizontal_header) {
             int col = d_horizontal_header->logicalIndexAt(cm_event->pos());
@@ -3049,17 +3057,30 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
                 const int maxRows = qMax(1, d_horizontal_header->subRowCount());
                 const int subRow = qBound(0, (cm_event->pos().y() - topH - 2) / lineH,
                                           maxRows - 1);
-                Column *colPtr = d_table->column(col);
-                QMenu metaMenu(d_horizontal_header);
-                QAction *actEdit = metaMenu.addAction(tr("&Edit Inline"));
-                QAction *actClear = metaMenu.addAction(tr("Clea&r"));
-                QAction *actCopy = metaMenu.addAction(tr("&Copy"));
-                metaMenu.addSeparator();
-                QAction *actFormula = metaMenu.addAction(tr("Set Column Values (F(x)=)..."));
-                QAction *actProps = metaMenu.addAction(tr("Column Properties..."));
-                QAction *picked = metaMenu.exec(global_pos);
+                QPointer<TableView> self(this);
+                QPointer<future::Table> tblGuard(d_table);
+                QPointer<TableDoubleHeaderView> hdrGuard(d_horizontal_header);
+                SafeWidgetGuard<QMenu> metaMenuGuard{
+                    QPointer<QMenu>(new QMenu(d_horizontal_header))
+                };
+                if (!metaMenuGuard.ptr)
+                    return true;
+                QMenu *metaMenu = metaMenuGuard.ptr;
+                QAction *actEdit = metaMenu->addAction(tr("&Edit Inline"));
+                QAction *actClear = metaMenu->addAction(tr("Clea&r"));
+                QAction *actCopy = metaMenu->addAction(tr("&Copy"));
+                metaMenu->addSeparator();
+                QAction *actFormula = metaMenu->addAction(tr("Set Column Values (F(x)=)..."));
+                QAction *actProps = metaMenu->addAction(tr("Column Properties..."));
+                QAction *picked = metaMenu->exec(global_pos);
+                if (!self || !picked || !metaMenuGuard.ptr)
+                    return true;
+                Column *colPtr = (tblGuard && col >= 0 && col < tblGuard->columnCount())
+                        ? tblGuard->column(col)
+                        : nullptr;
                 if (picked == actEdit) {
-                    d_horizontal_header->beginInlineSubHeaderEdit(col, subRow);
+                    if (hdrGuard && tblGuard && col >= 0 && col < tblGuard->columnCount())
+                        hdrGuard->beginInlineSubHeaderEdit(col, subRow);
                 } else if (picked == actClear && colPtr) {
                     if (subRow == 0)
                         colPtr->setLongName(QString());
@@ -3068,12 +3089,13 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
                     else if (subRow == 2)
                         colPtr->setComment(QString());
                     else if (subRow == 3) {
-                        if (::Table *legacyTbl = qobject_cast<::Table *>(this))
+                        if (::Table *legacyTbl = qobject_cast<::Table *>(self.data()))
                             legacyTbl->setCommand(col, QString());
                         else
                             colPtr->clearFormulas();
                     }
-                    d_horizontal_header->scheduleRefresh();
+                    if (hdrGuard)
+                        hdrGuard->scheduleRefresh();
                 } else if (picked == actCopy && colPtr) {
                     QString txt;
                     if (subRow == 0)
@@ -3086,8 +3108,9 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
                         txt = colPtr->formula(0);
                     if (QClipboard *cb = QApplication::clipboard())
                         cb->setText(txt);
-                } else if (picked == actFormula || picked == actProps) {
-                    if (::Table *legacyTbl = qobject_cast<::Table *>(this))
+                } else if ((picked == actFormula || picked == actProps) && tblGuard && col >= 0
+                           && col < tblGuard->columnCount()) {
+                    if (::Table *legacyTbl = qobject_cast<::Table *>(self.data()))
                         legacyTbl->showColumnPropertiesDialog(col);
                 }
             } else {

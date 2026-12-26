@@ -2,7 +2,9 @@
     [ValidateSet("Inspect", "Install", "Uninstall")]
     [string]$Mode = "Inspect",
     [string]$ExePath = "",
+    [ValidatePattern('\A\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}\z')]
     [string]$Clsid = "{8E6B9541-3C74-4D28-A915-7D84E5A12001}",
+    [ValidatePattern('\A(?=.{3,64}\z)[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z0-9._-]+\z')]
     [string]$ProgId = "ToriGraph.Graph.1",
     [string]$FriendlyName = "ToriGraph Graph",
     [switch]$PauseOnError
@@ -127,6 +129,17 @@ function Get-KeySummary {
 }
 
 try {
+    if ($Clsid -notmatch '\A\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}\z') {
+        throw "Invalid -Clsid format: '$Clsid'"
+    }
+    $reservedClassesKeys = @(
+        "CLSID", "Interface", "TypeLib", "AppID", "MIME", "Wow6432Node",
+        "Applications", "Local Settings", "SystemFileAssociations", "*",
+        "Directory", "Drive", "Folder"
+    )
+    if (($reservedClassesKeys -contains $ProgId) -or ($ProgId -notmatch '\A(?=.{3,64}\z)[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z0-9._-]+\z') -or $ProgId.Contains('..') -or $ProgId.EndsWith('.')) {
+        throw "Invalid -ProgId format: '$ProgId'"
+    }
     $resolvedExe = Resolve-DefaultExePath -Candidate $ExePath
     $clsidBase = "HKCU:\Software\Classes\CLSID\$Clsid"
     $progIdBase = "HKCU:\Software\Classes\$ProgId"
@@ -207,8 +220,16 @@ try {
         }
         "Uninstall" {
             $paths = @($clsidBase)
-            foreach ($pid_ in $progIds) { $paths += "HKCU:\Software\Classes\$pid_" }
+            foreach ($pid_ in $progIds) {
+                if (($reservedClassesKeys -contains $pid_) -or ($pid_ -notmatch '\A(?=.{3,64}\z)[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z0-9._-]+\z') -or $pid_.Contains('..') -or $pid_.EndsWith('.')) {
+                    throw "Refusing to remove invalid ProgID key: '$pid_'"
+                }
+                $paths += "HKCU:\Software\Classes\$pid_"
+            }
             foreach ($path in $paths) {
+                if ($path -notmatch '\AHKCU:\\Software\\Classes\\(CLSID\\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}|(?=.{3,64}\z)(?!.*\.\.)[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z0-9._-]+)\z' -or $path.EndsWith('.')) {
+                    throw "Refusing to remove unexpected registry path: '$path'"
+                }
                 if (Test-Path -LiteralPath $path) {
                     Remove-Item -LiteralPath $path -Recurse -Force
                 }

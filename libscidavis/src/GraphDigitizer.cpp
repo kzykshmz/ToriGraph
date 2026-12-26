@@ -12,6 +12,7 @@
 #include "I18nJapanese.h"
 #include "Legend.h"
 #include "MultiLayer.h"
+#include "SafeModalDialog.h"
 #include "Table.h"
 #include "core/column/Column.h"
 
@@ -20,11 +21,9 @@
 
 #include <QCheckBox>
 #include <QClipboard>
-#include <QColorDialog>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
-#include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QGuiApplication>
@@ -32,9 +31,9 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSpinBox>
@@ -832,9 +831,12 @@ public:
 
         // Wire signals
         connect(btnOpen, &QPushButton::clicked, this, [this]() {
-            const QString fn = QFileDialog::getOpenFileName(
+            QPointer<DigitizerDialog> self(this);
+            const QString fn = SafeModal::getOpenFileName(
                     this, tr("Open Graph Image"), QString(),
                     tr("Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff);;All Files (*)"));
+            if (!self)
+                return;
             if (!fn.isEmpty())
                 loadImageFile(fn);
         });
@@ -844,8 +846,8 @@ public:
                 return;
             QImage clipImg = cb->image();
             if (clipImg.isNull()) {
-                QMessageBox::information(this, tr("Graph Image Digitizer"),
-                                         tr("No image found in the system clipboard."));
+                SafeModal::information(this, tr("Graph Image Digitizer"),
+                                       tr("No image found in the system clipboard."));
                 return;
             }
             setWorkingImage(clipImg);
@@ -894,7 +896,11 @@ public:
                 [onCalChanged](int) { onCalChanged(); });
 
         connect(btnChooseColor, &QPushButton::clicked, this, [this]() {
-            const QColor chosen = QColorDialog::getColor(d_targetColor, this, tr("Select Curve Color"));
+            QPointer<DigitizerDialog> self(this);
+            const QColor chosen =
+                    SafeModal::getColor(d_targetColor, this, tr("Select Curve Color"));
+            if (!self)
+                return;
             if (chosen.isValid()) {
                 d_targetColor = chosen;
                 updateColorSwatch();
@@ -958,8 +964,11 @@ public:
                 d_lblZoom->setText(QStringLiteral("%1%").arg(qRound(z * 100.0)));
         };
 
+        QPointer<DigitizerDialog> self(this);
         if (!initialPath.trimmed().isEmpty())
             loadImageFile(initialPath);
+        if (!self)
+            return;
         refreshCalibrationAndPreview();
     }
 
@@ -1018,8 +1027,8 @@ private:
     {
         QImage img(path);
         if (img.isNull()) {
-            QMessageBox::warning(this, tr("Graph Image Digitizer"),
-                                 tr("Failed to load image file: %1").arg(path));
+            SafeModal::warning(this, tr("Graph Image Digitizer"),
+                               tr("Failed to load image file: %1").arg(path));
             return;
         }
         setWorkingImage(img);
@@ -1098,7 +1107,10 @@ private:
             const int iy = std::clamp(static_cast<int>(std::round(pix.y())), 0, im.height() - 1);
             d_targetColor = im.pixelColor(ix, iy);
             updateColorSwatch();
+            QPointer<DigitizerDialog> self(this);
             runAutoTraceNow();
+            if (!self)
+                return;
             setMode(DigitizerToolMode::PickPoints);
             return;
         }
@@ -1146,7 +1158,7 @@ private:
             const QObject *ctxObj = d_app ? static_cast<const QObject *>(d_app)
                                           : static_cast<const QObject *>(this);
             if (!ApplicationWindow::isNonInteractiveContext(ctxObj)) {
-                QMessageBox::warning(this, tr("Graph Image Digitizer"), calWarn);
+                SafeModal::warning(this, tr("Graph Image Digitizer"), calWarn);
             }
             return;
         }
@@ -1161,11 +1173,12 @@ private:
             const QObject *ctxObj = d_app ? static_cast<const QObject *>(d_app)
                                           : static_cast<const QObject *>(this);
             if (hasManualPts && !ApplicationWindow::isNonInteractiveContext(ctxObj)) {
-                const auto ans = QMessageBox::question(
+                QPointer<DigitizerDialog> self(this);
+                const auto ans = SafeModal::question(
                         this, tr("Graph Image Digitizer"),
                         tr("Auto-trace with \"Append\" unchecked will replace your existing manually picked points.\nContinue and replace existing points?"),
                         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-                if (ans != QMessageBox::Yes)
+                if (!self || ans != QMessageBox::Yes)
                     return;
             }
             d_pixelPts.clear();
@@ -1315,15 +1328,16 @@ private:
         const QString warn =
                 calibrationWarningMessage(cal, &logError, &missingAnchors, &degenerateError);
         if (logError || degenerateError) {
-            QMessageBox::warning(this, tr("Graph Image Digitizer"), warn);
+            SafeModal::warning(this, tr("Graph Image Digitizer"), warn);
             return;
         }
         if (missingAnchors) {
-            const auto ans = QMessageBox::warning(
+            QPointer<DigitizerDialog> self(this);
+            const auto ans = SafeModal::warning(
                     this, tr("Graph Image Digitizer"),
                     warn + QStringLiteral("\n\n") + tr("Export with uncalibrated defaults anyway?"),
                     QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-            if (ans != QMessageBox::Yes)
+            if (!self || ans != QMessageBox::Yes)
                 return;
         }
 
@@ -1334,8 +1348,8 @@ private:
             dataPts.append(op.dataPt);
 
         if (dataPts.isEmpty()) {
-            QMessageBox::information(this, tr("Graph Image Digitizer"),
-                                     tr("Please pick or auto-trace at least one curve point first."));
+            SafeModal::information(this, tr("Graph Image Digitizer"),
+                                   tr("Please pick or auto-trace at least one curve point first."));
             return;
         }
         MultiLayer *ml = nullptr;
@@ -1721,6 +1735,9 @@ void GraphDigitizer::showDigitizerDialog(ApplicationWindow *app, const QString &
 {
     if (!app)
         return;
-    DigitizerDialog dlg(app, imagePath);
-    dlg.exec();
+    SafeWidgetGuard<DigitizerDialog> dlg{ QPointer<DigitizerDialog>(
+            new DigitizerDialog(app, imagePath)) };
+    if (!dlg.ptr)
+        return;
+    dlg.ptr->exec();
 }

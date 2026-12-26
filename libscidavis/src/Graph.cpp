@@ -95,6 +95,7 @@ ApplicationWindow *findGraphAppWindow(const QObject *from);
 #include <QStandardPaths>
 #include <QUuid>
 #include <QMessageBox>
+#include "SafeModalDialog.h"
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPainter>
@@ -514,8 +515,8 @@ void Graph::exportToFile(const QString &fileName)
     QString err;
     if (!exportToFileChecked(fileName, &err)) {
         if (!ApplicationWindow::isNonInteractiveContext(this))
-            QMessageBox::critical(this, tr("Error"),
-                                  err.isEmpty() ? tr("Export failed.") : err);
+            SafeModal::critical(this, tr("Error"),
+                                err.isEmpty() ? tr("Export failed.") : err);
     }
 }
 
@@ -662,8 +663,14 @@ bool Graph::exportVectorChecked(const QString &fileName, int res, bool color, bo
         || fileName.endsWith(".ps", Qt::CaseInsensitive)) {
 #if QT_VERSION >= 0x050000
         if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::warning(this, tr("Warning"),
-                                 tr("Output in postscript format is not available for Qt5, using PDF"));
+            QPointer<Graph> self(this);
+            SafeModal::warning(this, tr("Warning"),
+                               tr("Output in postscript format is not available for Qt5, using PDF"));
+            if (!self) {
+                if (errOut)
+                    *errOut = tr("Graph window was closed during export.");
+                return false;
+            }
         }
         printer.setOutputFormat(QPrinter::PdfFormat);
         outPath = fileName + ".pdf";
@@ -721,7 +728,7 @@ void Graph::exportVector(const QString &fileName, int res, bool color, bool keep
     QString err;
     if (!exportVectorChecked(fileName, res, color, keepAspect, pageSize, orientation, &err)) {
         if (!ApplicationWindow::isNonInteractiveContext(this) && fileName.isEmpty())
-            QMessageBox::critical(this, tr("Error"), err);
+            SafeModal::critical(this, tr("Error"), err);
     }
 }
 
@@ -738,16 +745,21 @@ void Graph::print()
     else
         printer.setPageOrientation(QPageLayout::Landscape);
 
-    QPrintDialog printDialog(&printer);
-    if (printDialog.exec() == QDialog::Accepted) {
+    QPointer<Graph> self(this);
+    SafeWidgetGuard<QPrintDialog> dlgGuard{ QPointer<QPrintDialog>(new QPrintDialog(&printer)) };
+    if (!dlgGuard.ptr)
+        return;
+    if (dlgGuard.ptr->exec() == QDialog::Accepted) {
+        if (!self || !self->d_plot)
+            return;
         // Print as at 100 % (only once the dialog is accepted, so the view does not shrink
         // while the dialog is open).
-        ScopedUnzoomForExport unzoomGuard(multiLayerParent());
+        ScopedUnzoomForExport unzoomGuard(self->multiLayerParent());
         // The aspect of the layer as at 100 % (the zoomed rectangle is rounded differently).
-        aspect = double(d_plot->width()) / double(qMax(1, d_plot->height()));
-        QRect plotRect = d_plot->rect();
+        aspect = double(self->d_plot->width()) / double(qMax(1, self->d_plot->height()));
+        QRect plotRect = self->d_plot->rect();
         QRect paperRect = printer.pageLayout().fullRectPixels(printer.resolution());
-        if (d_scale_on_print) {
+        if (self->d_scale_on_print) {
             int dpiy = printer.logicalDpiY();
             int margin = (int)((2 / 2.54) * dpiy); // 2 cm margins
 
@@ -766,7 +778,7 @@ void Graph::print()
         }
 
         QPainter paint(&printer);
-        if (d_print_cropmarks) {
+        if (self->d_print_cropmarks) {
             QRect cr = plotRect; // cropmarks rectangle
             cr.adjust(-1, -1, 2, 2);
             paint.save();
@@ -778,7 +790,7 @@ void Graph::print()
             paint.restore();
         }
 
-        print(&paint, plotRect);
+        self->print(&paint, plotRect);
     }
 }
 
@@ -791,15 +803,6 @@ bool Graph::exportSVGChecked(const QString &fname, QString *errOut)
     }
 #if QT_VERSION >= 0x040300
     ScopedUnzoomForExport unzoomGuard(multiLayerParent()); // export as at 100 %
-    QFile outFile(fname);
-    if (!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        if (errOut) {
-            *errOut = outFile.errorString().isEmpty()
-                    ? tr("Could not open SVG file for writing: %1").arg(fname)
-                    : outFile.errorString();
-        }
-        return false;
-    }
     QByteArray svgBytes;
     bool endOk = false;
     {
@@ -815,7 +818,6 @@ bool Graph::exportSVGChecked(const QString &fname, QString *errOut)
 #endif
         QPainter p;
         if (!p.begin(&svg)) {
-            outFile.close();
             if (errOut)
                 *errOut = tr("Failed to initialize SVG painter.");
             return false;
@@ -823,15 +825,36 @@ bool Graph::exportSVGChecked(const QString &fname, QString *errOut)
         exportPainter(p, false, QRect(), QSize(svg.width(), svg.height()));
         endOk = p.end();
     }
-    if (endOk && !svgBytes.isEmpty())
-        Plot::injectSvgClipPaths(svgBytes);
-    const qint64 writtenBytes = (endOk && !svgBytes.isEmpty()) ? outFile.write(svgBytes) : -1;
-    const bool flushOk = outFile.flush();
-    const QFile::FileError ferr = outFile.error();
-    const QString ferrStr = outFile.errorString();
-    outFile.close();
-    if (!endOk || !flushOk || ferr != QFile::NoError || writtenBytes != svgBytes.size()
-        || writtenBytes <= 0) {
+    if (!endOk || svgBytes.isEmpty()) {
+        if (errOut)
+            *errOut = tr("Failed to write SVG file: %1").arg(fname);
+        return false;
+    }
+    Plot::injectSvgClipPaths(svgBytes);
+    if (svgBytes.isEmpty()) {
+        if (errOut)
+            *errOut = tr("Failed to write SVG file: %1").arg(fname);
+        return false;
+    }
+    QSaveFile outFile(fname);
+    if (!outFile.open(QIODevice::WriteOnly)) {
+        if (errOut) {
+            *errOut = outFile.errorString().isEmpty()
+                    ? tr("Could not open SVG file for writing: %1").arg(fname)
+                    : outFile.errorString();
+        }
+        return false;
+    }
+    const qint64 writtenBytes = outFile.write(svgBytes);
+    if (writtenBytes != svgBytes.size() || outFile.error() != QFile::NoError) {
+        const QString ferrStr = outFile.errorString();
+        outFile.cancelWriting();
+        if (errOut)
+            *errOut = ferrStr.isEmpty() ? tr("Failed to write SVG file: %1").arg(fname) : ferrStr;
+        return false;
+    }
+    if (!outFile.commit()) {
+        const QString ferrStr = outFile.errorString();
         if (errOut)
             *errOut = ferrStr.isEmpty() ? tr("Failed to write SVG file: %1").arg(fname) : ferrStr;
         return false;
@@ -1229,13 +1252,13 @@ void Graph::showPlotErrorMessage(QWidget *parent, const QStringList &emptyColumn
         for (int i = 0; i < n; i++)
             columns += "<p><b>" + emptyColumns[i] + "</b></p>";
 
-        QMessageBox::warning(parent, tr("Warning"),
-                             tr("The columns") + ": " + columns
-                                     + tr("are empty and will not be added to the plot!"));
+        SafeModal::warning(parent, tr("Warning"),
+                           tr("The columns") + ": " + columns
+                                   + tr("are empty and will not be added to the plot!"));
     } else if (n == 1)
-        QMessageBox::warning(parent, tr("Warning"),
-                             tr("The column") + " <b>" + emptyColumns[0] + "</b> "
-                                     + tr("is empty and will not be added to the plot!"));
+        SafeModal::warning(parent, tr("Warning"),
+                           tr("The column") + " <b>" + emptyColumns[0] + "</b> "
+                                   + tr("is empty and will not be added to the plot!"));
 }
 
 void Graph::showTitleContextMenu()
@@ -3183,26 +3206,30 @@ bool Graph::editReferenceLineDialog(int index)
     ReferenceLineSpec spec = d_ref_lines[index];
 
     QPointer<Graph> safeG(this);
-    QDialog dlg(window());
-    dlg.setWindowTitle(tr("Edit Reference Line"));
-    dlg.setModal(true);
-    dlg.setFont(QFont(QStringLiteral("Arial"), 10));
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(window())) };
+    if (!dlgGuard.ptr)
+        return false;
+    QDialog *dlg = dlgGuard.ptr.data();
+    QPointer<QDialog> dlgPtr = dlgGuard.ptr;
+    dlg->setWindowTitle(tr("Edit Reference Line"));
+    dlg->setModal(true);
+    dlg->setFont(QFont(QStringLiteral("Arial"), 10));
 
-    QVBoxLayout *mainLay = new QVBoxLayout(&dlg);
+    QVBoxLayout *mainLay = new QVBoxLayout(dlg);
     QGridLayout *grid = new QGridLayout();
     grid->setHorizontalSpacing(10);
     grid->setVerticalSpacing(8);
 
-    QComboBox *orientBox = new QComboBox(&dlg);
+    QComboBox *orientBox = new QComboBox(dlg);
     orientBox->addItem(tr("Horizontal (Y = const)"), 0);
     orientBox->addItem(tr("Vertical (X = const)"), 1);
     orientBox->setCurrentIndex(spec.orientation == 1 ? 1 : 0);
 
-    QLineEdit *valEdit = new QLineEdit(QLocale::c().toString(spec.value, 'g', 10), &dlg);
-    QLineEdit *labelEdit = new QLineEdit(spec.label, &dlg);
+    QLineEdit *valEdit = new QLineEdit(QLocale::c().toString(spec.value, 'g', 10), dlg);
+    QLineEdit *labelEdit = new QLineEdit(spec.label, dlg);
     labelEdit->setPlaceholderText(tr("Optional label (e.g. Y = 0)"));
 
-    QComboBox *styleBox = new QComboBox(&dlg);
+    QComboBox *styleBox = new QComboBox(dlg);
     styleBox->addItem(tr("Solid"), int(Qt::SolidLine));
     styleBox->addItem(tr("Dash"), int(Qt::DashLine));
     styleBox->addItem(tr("Dot"), int(Qt::DotLine));
@@ -3210,69 +3237,80 @@ bool Graph::editReferenceLineDialog(int index)
     int styleIdx = styleBox->findData(int(spec.style));
     styleBox->setCurrentIndex(styleIdx >= 0 ? styleIdx : 1);
 
-    QDoubleSpinBox *widthSpin = new QDoubleSpinBox(&dlg);
+    QDoubleSpinBox *widthSpin = new QDoubleSpinBox(dlg);
     widthSpin->setRange(0.5, 12.0);
     widthSpin->setSingleStep(0.5);
     widthSpin->setDecimals(1);
     widthSpin->setValue(qBound(0.5, spec.width, 12.0));
 
     QColor chosenColor = spec.color.isValid() ? spec.color : QColor(30, 102, 184);
-    QPushButton *colorBtn = new QPushButton(tr("Choose Color..."), &dlg);
-    auto updateColorBtnStyle = [colorBtn](const QColor &c) {
-        colorBtn->setStyleSheet(
+    QPushButton *colorBtn = new QPushButton(tr("Choose Color..."), dlg);
+    QPointer<QPushButton> safeColorBtn(colorBtn);
+    auto updateColorBtnStyle = [safeColorBtn](const QColor &c) {
+        if (!safeColorBtn)
+            return;
+        safeColorBtn->setStyleSheet(
                 QStringLiteral("QPushButton { background-color: %1; color: %2; padding: 4px 10px; "
                                "border: 1px solid #888; border-radius: 3px; }")
                         .arg(c.name(), c.lightness() < 140 ? QStringLiteral("#ffffff")
                                                            : QStringLiteral("#111111")));
     };
     updateColorBtnStyle(chosenColor);
-    connect(colorBtn, &QPushButton::clicked, &dlg, [&dlg, &chosenColor, updateColorBtnStyle]() {
-        const QColor c = QColorDialog::getColor(chosenColor, &dlg, tr("Reference Line Color"));
-        if (c.isValid()) {
-            chosenColor = c;
-            updateColorBtnStyle(chosenColor);
-        }
-    });
+    connect(colorBtn, &QPushButton::clicked, dlg,
+            [dlgPtr, &chosenColor, updateColorBtnStyle]() {
+                if (!dlgPtr)
+                    return;
+                const QColor c = SafeModal::getColor(chosenColor, dlgPtr.data(),
+                                                     tr("Reference Line Color"));
+                if (!dlgPtr || !c.isValid())
+                    return;
+                chosenColor = c;
+                updateColorBtnStyle(chosenColor);
+            });
 
-    QCheckBox *fillCheck = new QCheckBox(tr("Shade to zero / axis baseline"), &dlg);
+    QCheckBox *fillCheck = new QCheckBox(tr("Shade to zero / axis baseline"), dlg);
     fillCheck->setChecked(spec.fillToAxis);
 
-    grid->addWidget(new QLabel(tr("Orientation:"), &dlg), 0, 0);
+    grid->addWidget(new QLabel(tr("Orientation:"), dlg), 0, 0);
     grid->addWidget(orientBox, 0, 1);
-    grid->addWidget(new QLabel(tr("Value:"), &dlg), 1, 0);
+    grid->addWidget(new QLabel(tr("Value:"), dlg), 1, 0);
     grid->addWidget(valEdit, 1, 1);
-    grid->addWidget(new QLabel(tr("Label:"), &dlg), 2, 0);
+    grid->addWidget(new QLabel(tr("Label:"), dlg), 2, 0);
     grid->addWidget(labelEdit, 2, 1);
-    grid->addWidget(new QLabel(tr("Line Style:"), &dlg), 3, 0);
+    grid->addWidget(new QLabel(tr("Line Style:"), dlg), 3, 0);
     grid->addWidget(styleBox, 3, 1);
-    grid->addWidget(new QLabel(tr("Line Width:"), &dlg), 4, 0);
+    grid->addWidget(new QLabel(tr("Line Width:"), dlg), 4, 0);
     grid->addWidget(widthSpin, 4, 1);
-    grid->addWidget(new QLabel(tr("Color:"), &dlg), 5, 0);
+    grid->addWidget(new QLabel(tr("Color:"), dlg), 5, 0);
     grid->addWidget(colorBtn, 5, 1);
     grid->addWidget(fillCheck, 6, 0, 1, 2);
     mainLay->addLayout(grid);
 
     QHBoxLayout *btnRow = new QHBoxLayout();
-    QPushButton *deleteBtn = new QPushButton(tr("Delete"), &dlg);
+    QPushButton *deleteBtn = new QPushButton(tr("Delete"), dlg);
     bool deleted = false;
-    connect(deleteBtn, &QPushButton::clicked, &dlg, [&dlg, &deleted]() {
+    connect(deleteBtn, &QPushButton::clicked, dlg, [dlgPtr, &deleted]() {
         deleted = true;
-        dlg.accept();
+        if (dlgPtr)
+            dlgPtr->accept();
     });
     btnRow->addWidget(deleteBtn);
     btnRow->addStretch(1);
     QDialogButtonBox *bbox =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    connect(bbox, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(bbox, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
+    connect(bbox, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    connect(bbox, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     btnRow->addWidget(bbox);
     mainLay->addLayout(btnRow);
 
-    if (dlg.exec() != QDialog::Accepted || !safeG || index < 0 || index >= d_ref_lines.size())
+    const int res = dlgGuard.ptr->exec();
+    if (res != QDialog::Accepted || !dlgPtr || !safeG || index < 0
+        || index >= safeG->d_ref_lines.size()) {
         return false;
+    }
 
     if (deleted) {
-        removeReferenceLine(index);
+        safeG->removeReferenceLine(index);
         return true;
     }
 
@@ -3283,7 +3321,7 @@ bool Graph::editReferenceLineDialog(int index)
     if (!valOk || !std::isfinite(newVal))
         return false;
 
-    MultiLayer *ml = multiLayerParent();
+    MultiLayer *ml = safeG->multiLayerParent();
     const QString beforeSnap = ml ? ml->captureUndoSnapshot() : QString();
 
     if (qAbs(newVal - spec.value) > 1e-15
@@ -3301,7 +3339,7 @@ bool Graph::editReferenceLineDialog(int index)
     fillCol.setAlpha(32);
     spec.fillColor = fillCol;
 
-    updateReferenceLine(index, spec);
+    safeG->updateReferenceLine(index, spec);
     if (ml && !beforeSnap.isEmpty())
         ml->pushUndoSnapshot(tr("Edit Reference Line"), beforeSnap);
     return true;

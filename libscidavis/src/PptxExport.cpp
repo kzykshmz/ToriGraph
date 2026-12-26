@@ -48,6 +48,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
@@ -69,6 +70,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #ifdef Q_OS_WIN
 #include <objbase.h>
@@ -82,6 +84,34 @@ QString T(const char *s)
 {
     registerTranslations();
     return QCoreApplication::translate("ToriGraphPptx", s);
+}
+
+struct DialogGuard
+{
+    QPointer<QDialog> ptr;
+    ~DialogGuard() { delete ptr.data(); }
+};
+
+struct MsgBoxGuard
+{
+    QPointer<QMessageBox> ptr;
+    ~MsgBoxGuard() { delete ptr.data(); }
+};
+
+QMessageBox::StandardButton execSafeMessageBox(QMessageBox::Icon icon,
+                                               ApplicationWindow *app,
+                                               const QString &title,
+                                               const QString &text,
+                                               QMessageBox::StandardButtons buttons = QMessageBox::Ok,
+                                               QMessageBox::StandardButton defaultButton = QMessageBox::NoButton)
+{
+    QPointer<ApplicationWindow> appGuard(app);
+    MsgBoxGuard boxGuard{ QPointer<QMessageBox>(
+            new QMessageBox(icon, title, text, buttons, appGuard.data())) };
+    if (defaultButton != QMessageBox::NoButton)
+        boxGuard.ptr->setDefaultButton(defaultButton);
+    const int ret = boxGuard.ptr->exec();
+    return boxGuard.ptr ? static_cast<QMessageBox::StandardButton>(ret) : QMessageBox::NoButton;
 }
 
 const QString kNsP = QStringLiteral("http://schemas.openxmlformats.org/presentationml/2006/main");
@@ -945,10 +975,14 @@ bool appendSlides(Package &pkg, const QVector<SlideItem> &items, const DeckOptio
     res.slideWidth = slideW;
     res.slideHeight = slideH;
 
-    int maxRid = 0;
+    qint64 maxRid = 0;
     for (const Rel &r : presRels) {
-        if (r.id.startsWith(QLatin1String("rId")))
-            maxRid = std::max(maxRid, r.id.mid(3).toInt());
+        if (r.id.startsWith(QLatin1String("rId"))) {
+            bool okRid = false;
+            const qint64 ridNum = r.id.mid(3).toLongLong(&okRid);
+            if (okRid && ridNum > maxRid)
+                maxRid = ridNum;
+        }
     }
     auto ridTaken = [&presRels](const QString &id) {
         for (const Rel &r : presRels)
@@ -1031,6 +1065,10 @@ bool appendSlides(Package &pkg, const QVector<SlideItem> &items, const DeckOptio
 
         QString rid;
         do {
+            if (maxRid == std::numeric_limits<qint64>::max()) {
+                res.error = T("The presentation part of the existing file could not be read.");
+                return false;
+            }
             rid = QStringLiteral("rId%1").arg(++maxRid);
         } while (ridTaken(rid));
         presRels.append({ rid, kRelBase + QStringLiteral("slide"),
@@ -1641,13 +1679,35 @@ DeckResult exportGraphsImpl(ApplicationWindow *app, const QList<MyWidget *> &win
                             const DeckOptions &opt, const QString &path,
                             bool transparentWhitePage)
 {
+    QPointer<ApplicationWindow> appGuard(app);
+    QList<QPointer<MyWidget>> windowGuards;
+    windowGuards.reserve(windows.size());
+    for (MyWidget *rawW : windows)
+        windowGuards.append(QPointer<MyWidget>(rawW));
+
     QVector<SlideItem> items;
     QStringList warnings;
     QString firstError;
-    for (MyWidget *w : windows) {
+    for (const QPointer<MyWidget> &w : windowGuards) {
+        if (!appGuard) {
+            const QString msg = T("Application window was closed during PowerPoint export.");
+            warnings << msg;
+            if (firstError.isEmpty())
+                firstError = msg;
+            break;
+        }
+        if (!w) {
+            const QString msg = T("%1 could not be drawn: %2")
+                                        .arg(QString(), T("The graph window was closed or deleted."));
+            warnings << msg;
+            if (firstError.isEmpty())
+                firstError = msg;
+            continue;
+        }
+        const QString wName = w->name();
         SlideItem it;
         QString err;
-        if (buildSlideItemImpl(app, w, transparentWhitePage, &it, &err)) {
+        if (buildSlideItemImpl(appGuard.data(), w.data(), transparentWhitePage, &it, &err)) {
             if (opt.perGraphPresetScale && it.scalePercent < 0.0 && w && w->inherits("MultiLayer")) {
                 const QString pid = w->property("toriAppliedStylePreset").toString().trimmed();
                 if (!pid.isEmpty())
@@ -1655,9 +1715,9 @@ DeckResult exportGraphsImpl(ApplicationWindow *app, const QList<MyWidget *> &win
             }
             items.append(it);
             if (!err.isEmpty())
-                warnings << QStringLiteral("%1: %2").arg(w->name(), err);
+                warnings << QStringLiteral("%1: %2").arg(w ? w->name() : wName, err);
         } else {
-            const QString msg = T("%1 could not be drawn: %2").arg(w ? w->name() : QString(), err);
+            const QString msg = T("%1 could not be drawn: %2").arg(w ? w->name() : wName, err);
             warnings << msg;
             if (firstError.isEmpty())
                 firstError = msg;
@@ -2202,12 +2262,27 @@ QDialog *createSendDialog(ApplicationWindow *app, QWidget *parent)
     vf->addWidget(note);
     bodyLayout->addWidget(gbFile);
     bodyLayout->addStretch(1);
-    QObject::connect(btnBrowse, &QPushButton::clicked, dlg, [dlg, edPath]() {
-        const QString f = QFileDialog::getSaveFileName(
-                dlg, sendToPowerPointLabel(), QDir::fromNativeSeparators(edPath->text()),
-                T("PowerPoint Files (*.pptx)"), nullptr, QFileDialog::DontConfirmOverwrite);
+    QPointer<QDialog> dlgGuard(dlg);
+    QPointer<QLineEdit> edGuard(edPath);
+    QObject::connect(btnBrowse, &QPushButton::clicked, dlg, [dlgGuard, edGuard]() {
+        if (!dlgGuard || !edGuard)
+            return;
+        SafeWidgetGuard<QFileDialog> fileGuard{ QPointer<QFileDialog>(new QFileDialog(
+                dlgGuard.data(), sendToPowerPointLabel(),
+                QDir::fromNativeSeparators(edGuard->text()),
+                T("PowerPoint Files (*.pptx)"))) };
+        if (!fileGuard.ptr)
+            return;
+        fileGuard.ptr->setAcceptMode(QFileDialog::AcceptSave);
+        fileGuard.ptr->setFileMode(QFileDialog::AnyFile);
+        fileGuard.ptr->setOption(QFileDialog::DontConfirmOverwrite, true);
+        const int res = fileGuard.ptr->exec();
+        if (!dlgGuard || !edGuard || !fileGuard.ptr || res != QDialog::Accepted)
+            return;
+        const QStringList selected = fileGuard.ptr->selectedFiles();
+        const QString f = selected.isEmpty() ? QString() : selected.first();
         if (!f.isEmpty())
-            edPath->setText(QDir::toNativeSeparators(f));
+            edGuard->setText(QDir::toNativeSeparators(f));
     });
 
     auto updateLayoutPreview = [cbPer, cbSize, rbScale, spin, chkShrink, chkPreset,
@@ -2332,12 +2407,16 @@ QDialog *createSendDialog(ApplicationWindow *app, QWidget *parent)
     bb->setObjectName(QStringLiteral("pptxButtons"));
     bb->button(QDialogButtonBox::Ok)->setText(T("Send Graphs"));
     QObject::connect(bb, &QDialogButtonBox::accepted, dlg, [dlg, app]() {
+        QPointer<QDialog> dlgGuard(dlg);
+        QPointer<ApplicationWindow> appGuard(app);
         QString err;
-        if (!readSendDialog(dlg, app, nullptr, nullptr, nullptr, nullptr, &err)) {
-            QMessageBox::warning(dlg, sendToPowerPointLabel(), err);
+        if (!readSendDialog(dlgGuard.data(), appGuard.data(), nullptr, nullptr, nullptr, nullptr,
+                            &err)) {
+            SafeModal::warning(dlgGuard.data(), sendToPowerPointLabel(), err);
             return;
         }
-        dlg->accept();
+        if (dlgGuard)
+            dlgGuard->accept();
     });
     QObject::connect(bb, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     top->addWidget(bb);
@@ -2441,63 +2520,74 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
 {
     if (!app)
         return;
+    QPointer<ApplicationWindow> appGuard(app);
     registerTranslations();
     const QString title = sendToPowerPointLabel();
-    const bool interactive = !ApplicationWindow::isNonInteractiveContext(app);
-    if (graphWindows(app).isEmpty()) {
-        if (app->statusBar())
-            app->statusBar()->showMessage(T("No graph to send."), 8000);
+    const bool interactive = !ApplicationWindow::isNonInteractiveContext(appGuard.data());
+    if (graphWindows(appGuard.data()).isEmpty()) {
+        if (appGuard->statusBar())
+            appGuard->statusBar()->showMessage(T("No graph to send."), 8000);
         if (interactive)
-            QMessageBox::information(app, title, T("No graph to send."));
+            execSafeMessageBox(QMessageBox::Information, appGuard.data(), title,
+                               T("No graph to send."));
         return;
     }
     if (!interactive)
         return;
 
-    QScopedPointer<QDialog> dlg(createSendDialog(app, app));
-    if (dlg->exec() != QDialog::Accepted)
+    DialogGuard dlgGuard{ QPointer<QDialog>(createSendDialog(appGuard.data(), appGuard.data())) };
+    if (!dlgGuard.ptr)
+        return;
+    if (dlgGuard.ptr->exec() != QDialog::Accepted || !appGuard || !dlgGuard.ptr)
         return;
     QList<MyWidget *> rawWindows;
     DeckOptions opt;
     QString path, err;
     bool applyPreset = false;
-    if (!readSendDialog(dlg.data(), app, &rawWindows, &opt, &path, &applyPreset, &err)) {
-        QMessageBox::warning(app, title, err);
+    if (!readSendDialog(dlgGuard.ptr.data(), appGuard.data(), &rawWindows, &opt, &path,
+                        &applyPreset, &err)) {
+        execSafeMessageBox(QMessageBox::Warning, appGuard.data(), title, err);
         return;
     }
     bool transparentBg = true;
-    if (auto *chkBg = dlg->findChild<QCheckBox *>(QStringLiteral("pptxTransparentBg")))
+    if (auto *chkBg = dlgGuard.ptr->findChild<QCheckBox *>(QStringLiteral("pptxTransparentBg")))
         transparentBg = chkBg->isChecked();
-    dlg.reset();
+    delete dlgGuard.ptr.data();
+    dlgGuard.ptr.clear();
     QList<QPointer<MyWidget>> safeWindows;
     safeWindows.reserve(rawWindows.size());
     for (MyWidget *w : rawWindows)
         safeWindows.append(QPointer<MyWidget>(w));
 
     if (QFileInfo::exists(path)) {
-        QMessageBox box(QMessageBox::Question, title,
-                        T("%1 already exists.\nAdd the graphs as new slides at the end, or "
-                          "replace the file?")
-                                .arg(QDir::toNativeSeparators(path)),
-                        QMessageBox::NoButton, app);
-        QPushButton *btnAdd = box.addButton(T("Add Slides at End"), QMessageBox::AcceptRole);
-        QPushButton *btnReplace = box.addButton(T("Replace File"), QMessageBox::DestructiveRole);
-        box.addButton(QMessageBox::Cancel);
-        box.setDefaultButton(btnAdd);
-        box.exec();
-        if (box.clickedButton() == btnAdd)
+        MsgBoxGuard boxGuard{ QPointer<QMessageBox>(new QMessageBox(
+                QMessageBox::Question, title,
+                T("%1 already exists.\nAdd the graphs as new slides at the end, or "
+                  "replace the file?")
+                        .arg(QDir::toNativeSeparators(path)),
+                QMessageBox::NoButton, appGuard.data())) };
+        QPushButton *btnAdd =
+                boxGuard.ptr->addButton(T("Add Slides at End"), QMessageBox::AcceptRole);
+        QPushButton *btnReplace =
+                boxGuard.ptr->addButton(T("Replace File"), QMessageBox::DestructiveRole);
+        boxGuard.ptr->addButton(QMessageBox::Cancel);
+        boxGuard.ptr->setDefaultButton(btnAdd);
+        boxGuard.ptr->exec();
+        if (!appGuard || !boxGuard.ptr)
+            return;
+        if (boxGuard.ptr->clickedButton() == btnAdd)
             opt.appendToExisting = true;
-        else if (box.clickedButton() == btnReplace)
+        else if (boxGuard.ptr->clickedButton() == btnReplace)
             opt.appendToExisting = false;
         else
             return;
     }
 
     if (!ApplicationWindow::probeExportWritableNoTruncate(path)) {
-        QMessageBox::warning(app, title,
-                             T("Cannot write to %1.\nClose the file in PowerPoint or check folder "
-                               "permissions and try again.")
-                                     .arg(QDir::toNativeSeparators(path)));
+        execSafeMessageBox(QMessageBox::Warning, appGuard.data(), title,
+                           T("Cannot write to %1.\nClose the file in PowerPoint or check folder "
+                             "permissions and try again.")
+                                   .arg(QDir::toNativeSeparators(path)));
         return;
     }
 
@@ -2507,12 +2597,12 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
             windows << wp.data();
     }
     if (windows.isEmpty()) {
-        QMessageBox::warning(app, title, T("No graph to send."));
+        execSafeMessageBox(QMessageBox::Warning, appGuard.data(), title, T("No graph to send."));
         return;
     }
 
     QSettings &st = ApplicationWindow::getSettings();
-    saveRememberedDeckPath(app, path);
+    saveRememberedDeckPath(appGuard.data(), path);
     st.setValue(QLatin1String(kKeyPerSlide), opt.perSlide);
     st.setValue(QLatin1String(kKeyWide), opt.widescreen);
     st.setValue(QLatin1String(kKeyFit), opt.scalePercent <= 0.0);
@@ -2525,22 +2615,22 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
                 (SciDAVisOle::embedScopeSetting() == SciDAVisOle::EmbedScope::WholeProject);
         qint64 estTotalBytes = 0;
         for (MyWidget *w : windows) {
-            qint64 one = estimateWindowDataBytes(app, w, wholeProj);
+            qint64 one = estimateWindowDataBytes(appGuard.data(), w, wholeProj);
             if (wholeProj && one > SciDAVisOle::kMaxOleStreamBytes)
-                one = estimateWindowDataBytes(app, w, false);
+                one = estimateWindowDataBytes(appGuard.data(), w, false);
             // Compound file stores SciDAVisProject + ToriGraphProject (~2x project stream)
             estTotalBytes += one * 2LL;
         }
         constexpr qint64 kLargeBatchWarnBytes = 256LL * 1000LL * 1000LL;
         if (estTotalBytes >= kLargeBatchWarnBytes) {
-            const QMessageBox::StandardButton proceed = QMessageBox::question(
-                    app, title,
+            const QMessageBox::StandardButton proceed = execSafeMessageBox(
+                    QMessageBox::Question, appGuard.data(), title,
                     T("Sending %1 graph(s) will embed approximately %2 MB of data into the "
                       "PowerPoint file.\n\nContinue?")
                             .arg(windows.size())
                             .arg(fmtNumber(double(estTotalBytes) / 1.0e6)),
                     QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-            if (proceed != QMessageBox::Yes)
+            if (!appGuard || proceed != QMessageBox::Yes)
                 return;
         }
     }
@@ -2552,7 +2642,7 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
         QVariant prevPresetProp;
     };
     QVector<PresetRollbackState> rollbackStates;
-    const bool wasProjectSaved = app->saved;
+    const bool wasProjectSaved = appGuard->saved;
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
     if (applyPreset) {
@@ -2571,9 +2661,15 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
                 ml->applyStylePresetSpec(spec);
                 ml->setProperty("torigraph_suppress_preset_undo", QVariant());
             }
-            if (GraphInspectorDock *insp = app->graphInspectorDock())
-                insp->refreshAll();
+            if (appGuard) {
+                if (GraphInspectorDock *insp = appGuard->graphInspectorDock())
+                    insp->refreshAll();
+            }
             QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+            if (!appGuard) {
+                QApplication::restoreOverrideCursor();
+                return;
+            }
         }
     }
     windows.clear();
@@ -2581,20 +2677,30 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
         if (wp)
             windows << wp.data();
     }
-    const DeckResult res = exportGraphsImpl(app, windows, opt, path, transparentBg);
+    const DeckResult res = exportGraphsImpl(appGuard.data(), windows, opt, path, transparentBg);
+    if (!appGuard) {
+        QApplication::restoreOverrideCursor();
+        return;
+    }
     // Non-destructive preset export: always restore the original graphs immediately after writing.
     if (!rollbackStates.isEmpty()) {
         for (const PresetRollbackState &rb : rollbackStates) {
             if (!rb.ml)
                 continue;
-            if (!rb.snapshot.isEmpty())
-                rb.ml->restoreSnapshotInPlace(app, rb.snapshot);
-            rb.ml->setProperty("toriAppliedStylePreset", rb.prevPresetProp);
+            if (!rb.snapshot.isEmpty()) {
+                rb.ml->restoreSnapshotInPlace(appGuard.data(), rb.snapshot);
+                if (!appGuard) {
+                    QApplication::restoreOverrideCursor();
+                    return;
+                }
+            }
+            if (rb.ml)
+                rb.ml->setProperty("toriAppliedStylePreset", rb.prevPresetProp);
         }
         if (wasProjectSaved)
-            app->markProjectSaved();
-        app->updateUndoRedoActionsForActiveWindow();
-        if (GraphInspectorDock *insp = app->graphInspectorDock())
+            appGuard->markProjectSaved();
+        appGuard->updateUndoRedoActionsForActiveWindow();
+        if (GraphInspectorDock *insp = appGuard->graphInspectorDock())
             insp->refreshAll();
     }
     QApplication::restoreOverrideCursor();
@@ -2604,7 +2710,7 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
                 + res.error;
         if (!res.warnings.isEmpty())
             msg += QStringLiteral("\n\n") + res.warnings.join(QLatin1Char('\n'));
-        QMessageBox::warning(app, title, msg);
+        execSafeMessageBox(QMessageBox::Warning, appGuard.data(), title, msg);
         return;
     }
 
@@ -2643,29 +2749,33 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
 #endif
     for (const QString &w : res.warnings)
         lines << w;
-    if (app->statusBar())
-        app->statusBar()->showMessage(lines.at(0) + QStringLiteral(" ") + lines.at(1), 10000);
+    if (appGuard->statusBar())
+        appGuard->statusBar()->showMessage(lines.at(0) + QStringLiteral(" ") + lines.at(1), 10000);
 
-    QMessageBox done(QMessageBox::Information, title, lines.join(QLatin1Char('\n')),
-                     QMessageBox::NoButton, app);
-    QPushButton *btnOpen = done.addButton(T("Open"), QMessageBox::AcceptRole);
+    MsgBoxGuard doneGuard{ QPointer<QMessageBox>(new QMessageBox(
+            QMessageBox::Information, title, lines.join(QLatin1Char('\n')),
+            QMessageBox::NoButton, appGuard.data())) };
+    QPushButton *btnOpen = doneGuard.ptr->addButton(T("Open"), QMessageBox::AcceptRole);
 #ifdef Q_OS_WIN
     QPushButton *btnRepair = nullptr;
     if (regProblem) {
         ToriGraphOleUi::registerJapaneseStrings();
-        btnRepair = done.addButton(QObject::tr("Repair PowerPoint Link"), QMessageBox::ActionRole);
+        btnRepair = doneGuard.ptr->addButton(QObject::tr("Repair PowerPoint Link"),
+                                             QMessageBox::ActionRole);
     }
 #endif
-    done.addButton(T("Close"), QMessageBox::RejectRole);
-    done.setDefaultButton(btnOpen);
-    done.exec();
+    doneGuard.ptr->addButton(T("Close"), QMessageBox::RejectRole);
+    doneGuard.ptr->setDefaultButton(btnOpen);
+    doneGuard.ptr->exec();
+    if (!appGuard || !doneGuard.ptr)
+        return;
 #ifdef Q_OS_WIN
-    if (btnRepair && done.clickedButton() == btnRepair) {
-        SciDAVisOle::repairRegistrationInteractive(app);
+    if (btnRepair && doneGuard.ptr->clickedButton() == btnRepair) {
+        SciDAVisOle::repairRegistrationInteractive(appGuard.data());
         return;
     }
 #endif
-    if (done.clickedButton() == btnOpen)
+    if (doneGuard.ptr->clickedButton() == btnOpen)
         QDesktopServices::openUrl(QUrl::fromLocalFile(res.path));
 }
 

@@ -16,6 +16,7 @@
 #include "MyWidget.h"
 #include "Table.h"
 #include "table/future_Table.h"
+#include "SafeModalDialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -1041,13 +1042,15 @@ bool WorkbookManager::deleteSheet(Table *t, bool confirm, QString *err)
         setErr(err, wbTr("No worksheet was given."));
         return false;
     }
+    QPointer<WorkbookManager> selfGuard(this);
+    QPointer<ApplicationWindow> appGuard(d_app);
     QPointer<Table> safe(t);
     if (confirm && !nonInteractive(d_app)) {
-        const auto ans = QMessageBox::question(
+        const auto ans = SafeModal::question(
                 d_app, wbTr("Delete Sheet"),
                 wbTr("Delete the sheet %1 and its data?\nYou can undo this with Ctrl+Z.").arg(t->name()),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (ans != QMessageBox::Yes || !safe)
+        if (ans != QMessageBox::Yes || !selfGuard || !appGuard || !safe)
             return false;
     }
     safe->askOnCloseEvent(false);
@@ -1316,38 +1319,42 @@ bool WorkbookManager::eventFilter(QObject *watched, QEvent *event)
             QPointer<WorkbookManager> safeThis(this);
             const QString bookName = b->name;
             const bool multiSheet = (b->sheets.size() >= 2);
-            QMessageBox msgBox(d_app);
-            msgBox.setIcon(QMessageBox::Question);
-            msgBox.setWindowTitle(wbTr("Close Workbook"));
+            SafeWidgetGuard<QMessageBox> boxGuard{ QPointer<QMessageBox>(new QMessageBox(d_app)) };
+            if (!boxGuard.ptr)
+                return false;
+            QMessageBox *msgBox = boxGuard.ptr.data();
+            msgBox->setIcon(QMessageBox::Question);
+            msgBox->setWindowTitle(wbTr("Close Workbook"));
             if (multiSheet) {
-                msgBox.setText(wbTr("Workbook \"%1\" has %2 sheets (active sheet: \"%3\").\n"
-                                    "What would you like to do?")
-                                       .arg(b->name)
-                                       .arg(b->sheets.size())
-                                       .arg(t->name()));
+                msgBox->setText(wbTr("Workbook \"%1\" has %2 sheets (active sheet: \"%3\").\n"
+                                     "What would you like to do?")
+                                        .arg(b->name)
+                                        .arg(b->sheets.size())
+                                        .arg(t->name()));
             } else {
-                msgBox.setText(wbTr("Workbook \"%1\" has 1 sheet (\"%2\").\n"
-                                    "What would you like to do?")
-                                       .arg(b->name)
-                                       .arg(t->name()));
+                msgBox->setText(wbTr("Workbook \"%1\" has 1 sheet (\"%2\").\n"
+                                     "What would you like to do?")
+                                        .arg(b->name)
+                                        .arg(t->name()));
             }
             QPushButton *btnHideBook =
-                    msgBox.addButton(wbTr("Hide Workbook"), QMessageBox::AcceptRole);
+                    msgBox->addButton(wbTr("Hide Workbook"), QMessageBox::AcceptRole);
             QPushButton *btnDeleteSheet = multiSheet
-                    ? msgBox.addButton(wbTr("Delete This Sheet Only"), QMessageBox::DestructiveRole)
+                    ? msgBox->addButton(wbTr("Delete This Sheet Only"), QMessageBox::DestructiveRole)
                     : nullptr;
             QPushButton *btnDeleteBook =
-                    msgBox.addButton(wbTr("Delete Entire Workbook"), QMessageBox::DestructiveRole);
+                    msgBox->addButton(wbTr("Delete Entire Workbook"), QMessageBox::DestructiveRole);
             QPushButton *btnCancel =
-                    msgBox.addButton(wbTr("Cancel"), QMessageBox::RejectRole);
-            msgBox.setDefaultButton(btnHideBook);
-            msgBox.setEscapeButton(btnCancel);
-            msgBox.exec();
+                    msgBox->addButton(wbTr("Cancel"), QMessageBox::RejectRole);
+            msgBox->setDefaultButton(btnHideBook);
+            msgBox->setEscapeButton(btnCancel);
+            boxGuard.ptr->exec();
 
-            QAbstractButton *clicked = msgBox.clickedButton();
             event->ignore();
-            if (!safeThis || !safeApp || !safe || d_shutdown || !d_app)
+            if (!safeThis || !safeApp || !safe || !boxGuard.ptr || d_shutdown || !d_app)
                 return true;
+
+            QAbstractButton *clicked = boxGuard.ptr->clickedButton();
 
             if (clicked == btnHideBook) {
                 if (Book *bk = find(bookName)) {
@@ -1817,40 +1824,42 @@ void WorkbookManager::showRenameSheetDialog(Table *t)
 {
     if (!t || nonInteractive(d_app))
         return;
-    Book *b = bookFor(t);
+    QPointer<WorkbookManager> selfGuard(this);
+    QPointer<ApplicationWindow> appGuard(d_app);
     QPointer<Table> safe(t);
     bool ok = false;
-    const QString cur = effectiveSheetDisplayLabel(d_app, t);
-    const QString text = QInputDialog::getText(
-            d_app, wbTr("Rename Sheet"),
+    const QString cur = effectiveSheetDisplayLabel(appGuard.data(), t);
+    const QString text = SafeModal::getText(
+            appGuard.data(), wbTr("Rename Sheet"),
             wbTr("Sheet name (letters, digits, _ or -).\nGraphs and column formulas that name "
                  "this sheet (%1) follow the new name.")
                     .arg(t->name()),
             QLineEdit::Normal, cur, &ok);
-    if (!ok || !safe || d_shutdown)
+    if (!ok || !selfGuard || !appGuard || !safe || selfGuard->d_shutdown)
         return;
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() || trimmed == cur)
         return;
-    if (b) {
+    if (Book *b = selfGuard->bookFor(safe)) {
+        Q_UNUSED(b);
         QString err;
-        if (!renameSheet(safe, text, &err) && !err.isEmpty())
-            QMessageBox::warning(d_app, wbTr("Rename Sheet"), err);
+        if (!selfGuard->renameSheet(safe, text, &err) && !err.isEmpty())
+            SafeModal::warning(appGuard.data(), wbTr("Rename Sheet"), err);
     } else {
         const QString lbl = sanitizeName(trimmed);
         if (lbl.isEmpty()) {
-            QMessageBox::warning(d_app, wbTr("Rename Sheet"),
-                                 wbTr("Please enter a sheet name (letters, digits, _ or -)."));
+            SafeModal::warning(appGuard.data(), wbTr("Rename Sheet"),
+                               wbTr("Please enter a sheet name (letters, digits, _ or -)."));
             return;
         }
         safe->setProperty("_tg_sheet_label", lbl);
         safe->syncOriginWorksheetTabBar();
-        if (d_app) {
-            d_app->modifiedProject();
-            if (GraphInspectorDock *insp = d_app->graphInspectorDock())
+        if (appGuard) {
+            appGuard->modifiedProject();
+            if (GraphInspectorDock *insp = appGuard->graphInspectorDock())
                 insp->refreshAll();
-            if (d_app->activeWindow() == safe)
-                d_app->windowActivated(safe);
+            if (appGuard->activeWindow() == safe)
+                appGuard->windowActivated(safe);
         }
     }
 }
@@ -1860,61 +1869,71 @@ void WorkbookManager::showSheetPropertiesDialog(Table *t)
     if (!t || nonInteractive(d_app))
         return;
     QPointer<Table> safe(t);
-    QDialog dlg(d_app);
-    dlg.setObjectName(QStringLiteral("WorksheetPropertiesDialog"));
-    dlg.setAccessibleName(wbTr("Worksheet Properties"));
-    dlg.setWindowTitle(wbTr("Worksheet Properties"));
+    QPointer<WorkbookManager> safeThis(this);
+    QPointer<ApplicationWindow> safeApp(d_app);
+    SafeWidgetGuard<QDialog> dlgGuard{ QPointer<QDialog>(new QDialog(d_app)) };
+    if (!dlgGuard.ptr)
+        return;
+    QDialog *dlg = dlgGuard.ptr.data();
+    dlg->setObjectName(QStringLiteral("WorksheetPropertiesDialog"));
+    dlg->setAccessibleName(wbTr("Worksheet Properties"));
+    dlg->setWindowTitle(wbTr("Worksheet Properties"));
 
-    auto *rootLay = new QVBoxLayout(&dlg);
+    auto *rootLay = new QVBoxLayout(dlg);
     auto *form = new QFormLayout();
     rootLay->addLayout(form);
 
-    auto *nameEdit = new QLineEdit(effectiveSheetDisplayLabel(d_app, t), &dlg);
+    auto *nameEdit = new QLineEdit(effectiveSheetDisplayLabel(d_app, t), dlg);
     nameEdit->setObjectName(QStringLiteral("WsPropSheetNameEdit"));
     nameEdit->setAccessibleName(wbTr("Sheet Name"));
     form->addRow(wbTr("Sheet Name:"), nameEdit);
 
-    auto *labelEdit = new QLineEdit(t->windowLabel(), &dlg);
+    auto *labelEdit = new QLineEdit(t->windowLabel(), dlg);
     labelEdit->setObjectName(QStringLiteral("WsPropLabelEdit"));
     labelEdit->setAccessibleName(wbTr("Window Label"));
     form->addRow(wbTr("Window Label:"), labelEdit);
 
-    auto *rowsSpin = new QSpinBox(&dlg);
+    auto *rowsSpin = new QSpinBox(dlg);
     rowsSpin->setObjectName(QStringLiteral("WsPropRowsSpin"));
     rowsSpin->setAccessibleName(wbTr("Rows"));
     rowsSpin->setRange(1, 1000000);
     rowsSpin->setValue(qMax(1, t->numRows()));
     form->addRow(wbTr("Rows:"), rowsSpin);
 
-    auto *colsSpin = new QSpinBox(&dlg);
+    auto *colsSpin = new QSpinBox(dlg);
     colsSpin->setObjectName(QStringLiteral("WsPropColsSpin"));
     colsSpin->setAccessibleName(wbTr("Columns"));
     colsSpin->setRange(1, 10000);
     colsSpin->setValue(qMax(1, t->numCols()));
     form->addRow(wbTr("Columns:"), colsSpin);
 
-    auto *hdrCheck = new QCheckBox(wbTr("Show Header Rows"), &dlg);
+    auto *hdrCheck = new QCheckBox(wbTr("Show Header Rows"), dlg);
     hdrCheck->setObjectName(QStringLiteral("WsPropShowHeadersCheck"));
     hdrCheck->setAccessibleName(wbTr("Show Header Rows"));
     hdrCheck->setChecked(t->areCommentsShown());
     form->addRow(QString(), hdrCheck);
 
-    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg);
     btns->setObjectName(QStringLiteral("WsPropButtonBox"));
-    connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     rootLay->addWidget(btns);
 
-    if (dlg.exec() != QDialog::Accepted || !safe || d_shutdown)
+    if (dlgGuard.ptr->exec() != QDialog::Accepted || !safeThis || !safeApp || !safe
+        || !dlgGuard.ptr || d_shutdown || !d_app) {
         return;
+    }
 
     const QString oldSheet = effectiveSheetDisplayLabel(d_app, safe);
     const QString newSheet = sanitizeName(nameEdit->text().trimmed());
     if (!newSheet.isEmpty() && newSheet != oldSheet) {
         if (bookFor(safe)) {
             QString err;
-            if (!renameSheet(safe, newSheet, &err) && !err.isEmpty())
-                QMessageBox::warning(d_app, wbTr("Rename Sheet"), err);
+            if (!renameSheet(safe, newSheet, &err) && !err.isEmpty()) {
+                SafeModal::warning(d_app, wbTr("Rename Sheet"), err);
+                if (!safeThis || !safeApp || !safe || !dlgGuard.ptr || d_shutdown || !d_app)
+                    return;
+            }
         } else {
             safe->setProperty("_tg_sheet_label", newSheet);
             safe->syncOriginWorksheetTabBar();
@@ -1942,20 +1961,21 @@ void WorkbookManager::showRenameBookDialog(const QString &book)
 {
     if (!find(book) || nonInteractive(d_app))
         return;
-    QPointer<WorkbookManager> self(this);
+    QPointer<WorkbookManager> selfGuard(this);
+    QPointer<ApplicationWindow> appGuard(d_app);
     bool ok = false;
-    const QString text = QInputDialog::getText(
-            d_app, wbTr("Rename Workbook"),
+    const QString text = SafeModal::getText(
+            appGuard.data(), wbTr("Rename Workbook"),
             wbTr("Workbook name (letters, digits, _ or -).\nThe sheets keep their names, so graphs "
                  "and formulas are not affected."),
             QLineEdit::Normal, book, &ok);
-    if (!self || !ok || d_shutdown || !find(book))
+    if (!selfGuard || !appGuard || !ok || selfGuard->d_shutdown || !selfGuard->find(book))
         return;
     if (text.trimmed().isEmpty() || text.trimmed() == book)
         return;
     QString err;
-    if (!renameBook(book, text, &err) && !err.isEmpty())
-        QMessageBox::warning(d_app, wbTr("Rename Workbook"), err);
+    if (!selfGuard->renameBook(book, text, &err) && !err.isEmpty())
+        SafeModal::warning(appGuard.data(), wbTr("Rename Workbook"), err);
 }
 
 void WorkbookManager::buildSheetMenu(QMenu *menu, Table *t, bool fromTab)
@@ -2126,7 +2146,7 @@ QAction *WorkbookManager::newWorkbookAction()
             QString err;
             const QString name = createBook(QString(), 1, &err);
             if (name.isEmpty() && !err.isEmpty() && !nonInteractive(d_app))
-                QMessageBox::warning(d_app, wbTr("New Workbook"), err);
+                SafeModal::warning(d_app, wbTr("New Workbook"), err);
         });
         retranslateUi();
     }

@@ -30,6 +30,7 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <gsl/gsl_errno.h>
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_matrix.h>
 #include <math.h>
@@ -56,7 +57,11 @@ MY_EXPORT char * parameters() { return "b1,b2"; }
 
 MY_EXPORT double function_eval(double x, double * params)
 {
-	return params[0]*(1-exp(-params[1]*x));
+	double arg = -params[1] * x;
+	if (!isfinite(params[0]) || !isfinite(arg) || arg > 700.0)
+		return NAN;
+	double val = params[0] * (1.0 - exp(arg));
+	return isfinite(val) ? val : NAN;
 }
 
 static int invalid_sigma(const double *sigma, size_t i)
@@ -70,6 +75,8 @@ static int invalid_sigma(const double *sigma, size_t i)
 MY_EXPORT int function_f(const gsl_vector * params, void * void_data, gsl_vector * f)
 {
 	struct data * d = (struct data*) void_data;
+	if (!d || d->p < 2)
+		return GSL_EDOM;
 	double b1 = gsl_vector_get(params, 0);
 	double b2 = gsl_vector_get(params, 1);
 	size_t i;
@@ -79,7 +86,13 @@ MY_EXPORT int function_f(const gsl_vector * params, void * void_data, gsl_vector
 			continue;
 		}
 		double s = d->sigma ? d->sigma[i] : 1.0;
-		gsl_vector_set(f, i, (b1*(1-exp(-b2*d->X[i])) - d->Y[i])/s);
+		double arg = -b2 * d->X[i];
+		if (!isfinite(b1) || !isfinite(arg) || arg > 700.0)
+			return GSL_EDOM;
+		double res = (b1 * (1.0 - exp(arg)) - d->Y[i]) / s;
+		if (!isfinite(res))
+			return GSL_EDOM;
+		gsl_vector_set(f, i, res);
 	}
 	return GSL_SUCCESS;
 }
@@ -87,6 +100,8 @@ MY_EXPORT int function_f(const gsl_vector * params, void * void_data, gsl_vector
 MY_EXPORT int function_df(const gsl_vector * params, void * void_data, gsl_matrix *J)
 {
 	struct data * d = (struct data*) void_data;
+	if (!d || d->p < 2)
+		return GSL_EDOM;
 	double b1 = gsl_vector_get(params, 0);
 	double b2 = gsl_vector_get(params, 1);
 	size_t i;
@@ -98,18 +113,26 @@ MY_EXPORT int function_df(const gsl_vector * params, void * void_data, gsl_matri
 		}
 		double x = d->X[i];
 		double s = d->sigma ? d->sigma[i] : 1.0;
-		double e = exp(-b2*x);
-		gsl_matrix_set(J, i, 0, (1.0 - e) / s);
-		gsl_matrix_set(J, i, 1, b1 * x * e / s);
+		double arg = -b2 * x;
+		if (!isfinite(b1) || !isfinite(arg) || arg > 700.0)
+			return GSL_EDOM;
+		double e = exp(arg);
+		double j0 = (1.0 - e) / s;
+		double j1 = b1 * x * e / s;
+		if (!isfinite(j0) || !isfinite(j1))
+			return GSL_EDOM;
+		gsl_matrix_set(J, i, 0, j0);
+		gsl_matrix_set(J, i, 1, j1);
 	}
 	return GSL_SUCCESS;
 }
 
 MY_EXPORT int function_fdf(const gsl_vector * params, void * void_data, gsl_vector * f, gsl_matrix * J)
 {
-	function_f(params, void_data, f);
-	function_df(params, void_data, J);
-	return GSL_SUCCESS;
+	int st = function_f(params, void_data, f);
+	if (st != GSL_SUCCESS)
+		return st;
+	return function_df(params, void_data, J);
 }
 
 MY_EXPORT double function_d(const gsl_vector * params, void * void_data)
@@ -118,10 +141,15 @@ MY_EXPORT double function_d(const gsl_vector * params, void * void_data)
 	if (!d || d->n == 0)
 		return 0.0;
 	gsl_vector * f = gsl_vector_alloc(d->n);
+	if (!f)
+		return NAN;
 	double result = 0;
 	size_t i;
 
-	function_f(params, void_data, f);
+	if (function_f(params, void_data, f) != GSL_SUCCESS) {
+		gsl_vector_free(f);
+		return NAN;
+	}
 	for (i=0; i<d->n; i++)
 		result += pow(gsl_vector_get(f, i), 2);
 

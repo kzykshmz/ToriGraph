@@ -46,7 +46,7 @@ LABEL_VAR_RE = re.compile(r"(?:lbl|label|hint|cue|badge|pill|preview)", re.IGNOR
 SINGLE_AMP_TR_RE = re.compile(r'\btr(?:Utf8)?\s*\(\s*"([^"\n]*(?<!&) & (?!&)[^"\n]*)"')
 BARE_QSETTINGS_RE = re.compile(r"^\s*QSettings\s+(?![&*])([A-Za-z_]\w*)\s*(?:;|\(\s*\)\s*;)")
 SHORTCUT_CTRL_A_RE = re.compile(r"new\s+QShortcut\s*\([^;]*\bCtrl\+A\b[^;]*\)", re.DOTALL)
-DELETE_LATER_RE = re.compile(r"(?:([A-Za-z_]\w*(?:->|\.)?[A-Za-z_]\w*)\s*->\s*)?\bdeleteLater\s*\(\s*\)\s*;")
+DELETE_LATER_RE = re.compile(r"(?:([A-Za-z_]\w*(?:(?:->|\.)[A-Za-z_]\w*)*)\s*(?:->|\.)\s*)?\bdeleteLater\s*\(\s*\)\s*;")
 REG_EXTRA_TR_RE = re.compile(
     r'registerExtraTranslation\s*\(\s*(?:QString::fromUtf8|QStringLiteral|QLatin1String)?\s*\(?\s*"([^"\n]+)"\s*\)?\s*,\s*'
     r'(?:QString::fromUtf8|QStringLiteral|QLatin1String)?\s*\(?\s*"([^"\n]+)"'
@@ -355,9 +355,9 @@ def _scan_lifecycle_and_i18n_rules(
         has_zero_disconnect = False
         for wln in trimmed_win:
             if recv:
-                bs_true = re.search(rf"\b{re.escape(recv)}->blockSignals\(\s*true\s*\)", wln)
-                bs_false = re.search(rf"\b{re.escape(recv)}->blockSignals\(\s*false\s*\)", wln)
-                zero_disc = re.search(rf"\b{re.escape(recv)}->disconnect\(\s*\)", wln)
+                bs_true = re.search(rf"\b{re.escape(recv)}(?:->|\.)blockSignals\(\s*true\s*\)", wln)
+                bs_false = re.search(rf"\b{re.escape(recv)}(?:->|\.)blockSignals\(\s*false\s*\)", wln)
+                zero_disc = re.search(rf"\b{re.escape(recv)}(?:->|\.)disconnect\(\s*\)", wln)
             else:
                 bs_true = re.search(r"(?<![>\.\w])blockSignals\(\s*true\s*\)", wln)
                 bs_false = re.search(r"(?<![>\.\w])blockSignals\(\s*false\s*\)", wln)

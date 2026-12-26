@@ -31,6 +31,7 @@
 #include "Legend.h"
 #include "RecalcEngine.h"
 
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QDateTime>
 #include <QLocale>
@@ -76,12 +77,16 @@ bool Integration::setDataFromTable(Table *t, const QString &xColName, const QStr
     d_init_err = false;
     d_table = t;
     d_curve = nullptr;
+    QPointer<Integration> self(this);
     if (!RecalcManager::readTableXYData(t, xColName, yColName, startRow, endRow, xFrom, xTo,
                                         d_sort_data, d_x, d_y, d_indices)
         || !isDataAcceptable()) {
-        d_init_err = true;
+        if (self)
+            d_init_err = true;
         return false;
     }
+    if (!self)
+        return false;
     d_from = d_x.front();
     d_to = d_x.back();
     return true;
@@ -119,21 +124,29 @@ bool Integration::isDataAcceptable() const
     case Akima:
         break;
     default:
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical((ApplicationWindow *)parent(),
-                                  tr("ToriGraph") + " - " + tr("Error"),
-                                  tr("Unknown interpolation method. Valid values are: 0 - Linear, "
-                                     "1 - Cubic, 2 - Akima."));
+        if (!isSilentOrNonInteractive()) {
+            QPointer<const Integration> self(this);
+            SafeModal::critical((ApplicationWindow *)parent(),
+                                tr("ToriGraph") + " - " + tr("Error"),
+                                tr("Unknown interpolation method. Valid values are: 0 - Linear, "
+                                   "1 - Cubic, 2 - Akima."));
+            if (!self)
+                return false;
+        }
         return false;
     }
     // GSL interpolation routines fail with division by zero on duplicate / non-increasing X values
     for (unsigned i = 1; i < d_x.size(); i++) {
         if (d_x[i - 1] >= d_x[i]) {
-            if (!isSilentOrNonInteractive())
-                QMessageBox::critical(
+            if (!isSilentOrNonInteractive()) {
+                QPointer<const Integration> self(this);
+                SafeModal::critical(
                         (ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
                         tr("Several data points have the same x value causing divisions "
                            "by zero, operation aborted!"));
+                if (!self)
+                    return false;
+            }
             return false;
         }
     }
@@ -164,11 +177,15 @@ void Integration::output()
     }
 
     if (d_x.size() < gsl_interp_type_min_size(method_t)) {
-        if (!isSilentOrNonInteractive())
-            QMessageBox::critical(
+        if (!isSilentOrNonInteractive()) {
+            QPointer<Integration> self(this);
+            SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("ToriGraph") + " - " + tr("Error"),
                     tr("You need at least %1 points in order to perform this operation!")
                             .arg(gsl_interp_type_min_size(method_t)));
+            if (!self)
+                return;
+        }
         d_init_err = true;
         return;
     }
@@ -179,7 +196,17 @@ void Integration::output()
         return;
     }
     gsl_interp_accel *acc = gsl_interp_accel_alloc();
-    gsl_interp_init(interpolation, d_x.data(), d_y.data(), d_x.size());
+    if (!acc) {
+        gsl_interp_free(interpolation);
+        d_init_err = true;
+        return;
+    }
+    if (gsl_interp_init(interpolation, d_x.data(), d_y.data(), d_x.size()) != 0) {
+        gsl_interp_accel_free(acc);
+        gsl_interp_free(interpolation);
+        d_init_err = true;
+        return;
+    }
 
     d_result = gsl_interp_eval_integ(interpolation, d_x.data(), d_y.data(), d_from, d_to, acc);
 

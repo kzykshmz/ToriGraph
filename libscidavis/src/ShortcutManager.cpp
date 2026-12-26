@@ -5,6 +5,7 @@
 #include "ShortcutManager.h"
 
 #include "ApplicationWindow.h"
+#include "SafeModalDialog.h"
 
 #include <QAction>
 #include <QCoreApplication>
@@ -715,18 +716,21 @@ bool ShortcutDialog::askReplace(const QString &message)
         || (qApp && qApp->property("torigraph_automated_test").toBool())) {
         return false;
     }
-    return QMessageBox::question(this, tr("Shortcut Already Used"), message,
-                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+    return SafeModal::question(this, tr("Shortcut Already Used"), message,
+                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
             == QMessageBox::Yes;
 }
 
 bool ShortcutDialog::assignShortcut(const QString &objectName, const QKeySequence &seq)
 {
+    QPointer<ShortcutDialog> self(this);
+    QPointer<ApplicationWindow> appGuard(d_app);
     d_last_warning.clear();
-    QAction *a = d_app ? d_app->findChild<QAction *>(objectName, Qt::FindDirectChildrenOnly)
-                       : nullptr;
+    QAction *a = appGuard ? appGuard->findChild<QAction *>(objectName, Qt::FindDirectChildrenOnly)
+                          : nullptr;
     if (!a)
         return false;
+    QPointer<QAction> aGuard(a);
     auto setPending = [this](QAction *act, const QString &value) {
         if (value == ToriShortcuts::defaultShortcutOf(act))
             d_pending.remove(act->objectName());
@@ -736,7 +740,7 @@ bool ShortcutDialog::assignShortcut(const QString &objectName, const QKeySequenc
 
     if (!seq.isEmpty()) {
         const QStringList others =
-                ToriShortcuts::conflictingActions(d_app, seq, objectName, d_pending);
+                ToriShortcuts::conflictingActions(appGuard.data(), seq, objectName, d_pending);
         const QStringList gestures = ToriShortcuts::conflictingGestures(seq);
         if (!others.isEmpty() || !gestures.isEmpty()) {
             const QString keyText = seq.toString(QKeySequence::NativeText);
@@ -744,8 +748,10 @@ bool ShortcutDialog::assignShortcut(const QString &objectName, const QKeySequenc
             if (!others.isEmpty()) {
                 QStringList titles;
                 for (const QString &o : others) {
-                    if (QAction *oa = d_app->findChild<QAction *>(o, Qt::FindDirectChildrenOnly))
+                    if (QAction *oa =
+                                appGuard->findChild<QAction *>(o, Qt::FindDirectChildrenOnly)) {
                         titles << ToriShortcuts::cleanTitle(oa->text());
+                    }
                 }
                 lines << tr("%1 is already assigned to: %2.").arg(keyText, titles.join(tr(", ")));
             }
@@ -754,17 +760,17 @@ bool ShortcutDialog::assignShortcut(const QString &objectName, const QKeySequenc
             lines << (others.isEmpty()
                               ? tr("Assign it to \"%1\" anyway?")
                               : tr("Assign it to \"%1\" and remove it from the other command?"))
-                             .arg(ToriShortcuts::cleanTitle(a->text()));
+                             .arg(ToriShortcuts::cleanTitle(aGuard->text()));
             d_last_warning = lines.join(QLatin1Char('\n'));
             bool go = false;
             if (d_policy == ReplaceOther)
                 go = true;
             else if (d_policy == AskUser)
                 go = askReplace(d_last_warning);
-            if (!go)
+            if (!self || !appGuard || !aGuard || !go)
                 return false;
             for (const QString &o : others) {
-                QAction *oa = d_app->findChild<QAction *>(o, Qt::FindDirectChildrenOnly);
+                QAction *oa = appGuard->findChild<QAction *>(o, Qt::FindDirectChildrenOnly);
                 if (!oa)
                     continue;
                 QList<QKeySequence> keep = QKeySequence::listFromString(
@@ -774,7 +780,9 @@ bool ShortcutDialog::assignShortcut(const QString &objectName, const QKeySequenc
             }
         }
     }
-    setPending(a, seq.toString(QKeySequence::PortableText));
+    if (!self || !appGuard || !aGuard)
+        return false;
+    setPending(aGuard.data(), seq.toString(QKeySequence::PortableText));
     rebuild();
     return true;
 }
@@ -858,27 +866,45 @@ void ShortcutDialog::exportHtmlInteractive()
 {
     const QString startDir =
             QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    const QString path = QFileDialog::getSaveFileName(
-            this, tr("Export Shortcut List"),
-            QDir(startDir).filePath(QStringLiteral("ToriGraph_shortcuts.html")),
-            tr("HTML Files (*.html *.htm)"));
+    const QString defaultPath =
+            QDir(startDir).filePath(QStringLiteral("ToriGraph_shortcuts.html"));
+    QPointer<ShortcutDialog> self(this);
+    QPointer<ApplicationWindow> appGuard(d_app);
+    SafeWidgetGuard<QFileDialog> dlgGuard{ QPointer<QFileDialog>(new QFileDialog(
+            this, tr("Export Shortcut List"), defaultPath,
+            tr("HTML Files (*.html *.htm)"))) };
+    if (!dlgGuard.ptr)
+        return;
+    dlgGuard.ptr->setAcceptMode(QFileDialog::AcceptSave);
+    dlgGuard.ptr->setFileMode(QFileDialog::AnyFile);
+    dlgGuard.ptr->selectFile(defaultPath);
+    const int res = dlgGuard.ptr->exec();
+    if (!self || !appGuard || !dlgGuard.ptr || res != QDialog::Accepted)
+        return;
+    const QStringList selected = dlgGuard.ptr->selectedFiles();
+    const QString path = selected.isEmpty() ? QString() : selected.first();
     if (path.isEmpty())
         return;
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        QMessageBox::warning(this, tr("Export Shortcut List"), f.errorString());
+        SafeModal::warning(self.data(), tr("Export Shortcut List"), f.errorString());
         return;
     }
-    f.write(ToriShortcuts::toHtml(ToriShortcuts::collectEntries(d_app, &d_pending)).toUtf8());
+    f.write(ToriShortcuts::toHtml(ToriShortcuts::collectEntries(appGuard.data(), &self->d_pending))
+                    .toUtf8());
     if (!f.commit())
-        QMessageBox::warning(this, tr("Export Shortcut List"), f.errorString());
+        SafeModal::warning(self.data(), tr("Export Shortcut List"), f.errorString());
 }
 
 void ShortcutDialog::printList()
 {
     QPrinter printer(QPrinter::HighResolution);
-    QPrintDialog dlg(&printer, this);
-    if (dlg.exec() != QDialog::Accepted)
+    QPointer<ShortcutDialog> safeThis(this);
+    QPointer<ApplicationWindow> safeApp(d_app);
+    SafeWidgetGuard<QPrintDialog> dlgGuard{ QPointer<QPrintDialog>(new QPrintDialog(&printer, this)) };
+    if (!dlgGuard.ptr)
+        return;
+    if (dlgGuard.ptr->exec() != QDialog::Accepted || !safeThis || !safeApp || !dlgGuard.ptr)
         return;
     QTextDocument doc;
     doc.setHtml(ToriShortcuts::toHtml(ToriShortcuts::collectEntries(d_app, &d_pending)));

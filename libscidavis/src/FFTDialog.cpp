@@ -39,6 +39,7 @@
 #include <QRadioButton>
 #include <QGroupBox>
 #include <QCheckBox>
+#include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QPushButton>
 #include <QLabel>
@@ -181,37 +182,51 @@ FFTDialog::FFTDialog(int type, QWidget *parent, Qt::WindowFlags fl) : QDialog(pa
 
 void FFTDialog::accept()
 {
+    QPointer<FFTDialog> self(this);
     double sampling;
     try {
         MyParser parser;
         parser.SetExpr(boxSampling->text());
         sampling = parser.Eval();
     } catch (mu::ParserError &e) {
-        QMessageBox::critical(this, tr("Sampling value error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("Sampling value error"), QStringFromString(e.GetMsg()));
+        if (!self)
+            return;
         boxSampling->setFocus();
         return;
     }
 
-    ApplicationWindow *app = (ApplicationWindow *)parent();
-    unique_ptr<FFT> fft;
+    QPointer<ApplicationWindow> appGuard(qobject_cast<ApplicationWindow *>(parent()));
+    if (!appGuard)
+        return;
+    struct FftGuard
+    {
+        QPointer<FFT> ptr;
+        ~FftGuard() { delete ptr.data(); }
+    } fftGuard;
     if (graph) {
-        fft.reset(new FFT(app, graph, boxName->currentText()));
+        fftGuard.ptr = new FFT(appGuard.data(), graph, boxName->currentText());
     } else if (d_table) {
         if (boxReal->currentText().isEmpty()) {
-            QMessageBox::critical(this, tr("Error"),
-                                  tr("Please choose a column for the real part of the data!"));
+            SafeModal::critical(this, tr("Error"),
+                                tr("Please choose a column for the real part of the data!"));
+            if (!self)
+                return;
             boxReal->setFocus();
             return;
         }
-        fft.reset(new FFT(app, d_table, boxReal->currentText(), boxImaginary->currentText()));
+        fftGuard.ptr = new FFT(appGuard.data(), d_table, boxReal->currentText(),
+                               boxImaginary->currentText());
     }
-    if (fft) {
-        fft->setInverseFFT(backwardBtn->isChecked());
-        fft->setSampling(sampling);
-        fft->normalizeAmplitudes(boxNormalize->isChecked());
-        fft->shiftFrequencies(boxOrder->isChecked());
-        fft->run();
-    }
+    if (!self || !appGuard || !fftGuard.ptr)
+        return;
+    fftGuard.ptr->setInverseFFT(backwardBtn->isChecked());
+    fftGuard.ptr->setSampling(sampling);
+    fftGuard.ptr->normalizeAmplitudes(boxNormalize->isChecked());
+    fftGuard.ptr->shiftFrequencies(boxOrder->isChecked());
+    fftGuard.ptr->run();
+    if (!self || !appGuard)
+        return;
     close();
 }
 

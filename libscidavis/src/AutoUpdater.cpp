@@ -9,6 +9,7 @@
 #include "ApplicationWindow.h"
 #include "IconLoader.h"
 #include "I18nJapanese.h"
+#include "SafeModalDialog.h"
 #include "globals.h"
 
 #include <QApplication>
@@ -33,6 +34,7 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPointer>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
@@ -96,6 +98,39 @@ bool isAllDigits(const QString &s)
     for (int i = 0; i < s.size(); ++i) {
         const QChar c = s.at(i);
         if (c < QLatin1Char('0') || c > QLatin1Char('9'))
+            return false;
+    }
+    return true;
+}
+
+bool isSafeLeafFileName(const QString &name)
+{
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String(".."))
+        return false;
+    if (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')))
+        return false;
+    for (int i = 0; i < name.size(); ++i) {
+        const QChar c = name.at(i);
+        if (c.unicode() < 0x20 || c == QLatin1Char('/') || c == QLatin1Char('\\')
+            || c == QLatin1Char(':') || c == QLatin1Char('<') || c == QLatin1Char('>')
+            || c == QLatin1Char('"') || c == QLatin1Char('|') || c == QLatin1Char('?')
+            || c == QLatin1Char('*')) {
+            return false;
+        }
+    }
+    const int dotIdx = name.indexOf(QLatin1Char('.'));
+    QString stem = (dotIdx >= 0) ? name.left(dotIdx) : name;
+    while (stem.endsWith(QLatin1Char(' ')))
+        stem.chop(1);
+    const QString upper = stem.toUpper();
+    if (upper == QLatin1String("CON") || upper == QLatin1String("PRN")
+        || upper == QLatin1String("AUX") || upper == QLatin1String("NUL")) {
+        return false;
+    }
+    if (upper.size() == 4
+        && (upper.startsWith(QLatin1String("COM")) || upper.startsWith(QLatin1String("LPT")))) {
+        const QChar d = upper.at(3);
+        if (d >= QLatin1Char('1') && d <= QLatin1Char('9'))
             return false;
     }
     return true;
@@ -569,10 +604,9 @@ void registerAutoUpdaterExtraTranslations()
 QString updateStagingDirectory()
 {
     // Keep test/automation staging and stale-file cleanup out of the user's installation data.
-    const QByteArray overrideIni = qgetenv("TORIGRAPH_SETTINGS_INI");
+    const QString overrideIni = qEnvironmentVariable("TORIGRAPH_SETTINGS_INI");
     if (!overrideIni.isEmpty())
-        return QFileInfo(QString::fromLocal8Bit(overrideIni)).absoluteFilePath()
-                + QStringLiteral(".UpdateStaging");
+        return QFileInfo(overrideIni).absoluteFilePath() + QStringLiteral(".UpdateStaging");
     QString base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (base.isEmpty())
         base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
@@ -1211,17 +1245,38 @@ void UpdateAvailableDialog::onStartDownloadAndInstall()
         return;
     }
 
+    const QString trimmedAssetName = d_info.assetName.trimmed();
+    QString safeFileName;
+    if (!trimmedAssetName.isEmpty()) {
+        if (!isSafeLeafFileName(trimmedAssetName)) {
+            AutoUpdater::showFailureWithReleasePage(
+                    this, tr("Update Download Failed"),
+                    tr("Blocked invalid update asset file name: %1").arg(trimmedAssetName),
+                    d_info.htmlUrl);
+            return;
+        }
+        safeFileName = trimmedAssetName;
+    } else {
+        const QString urlLeaf = QFileInfo(d_info.assetUrl.path()).fileName().trimmed();
+        if (!urlLeaf.isEmpty()) {
+            if (!isSafeLeafFileName(urlLeaf)) {
+                AutoUpdater::showFailureWithReleasePage(
+                        this, tr("Update Download Failed"),
+                        tr("Blocked invalid update asset file name: %1").arg(urlLeaf),
+                        d_info.htmlUrl);
+                return;
+            }
+            safeFileName = urlLeaf;
+        } else {
+            safeFileName = QStringLiteral("ToriGraph-Update.zip");
+        }
+    }
+
     const QString stagingBase = updateStagingDirectory();
     purgeStaleStagingSubdirs(stagingBase);
     const QString stagingDir =
             QDir(stagingBase).filePath(QUuid::createUuid().toString(QUuid::Id128));
     QDir().mkpath(stagingDir);
-
-    QString safeFileName = QFileInfo(d_info.assetName).fileName();
-    if (safeFileName.isEmpty())
-        safeFileName = QFileInfo(d_info.assetUrl.path()).fileName();
-    if (safeFileName.isEmpty())
-        safeFileName = QStringLiteral("ToriGraph-Update.zip");
 
     d_finalPackagePath = QDir(stagingDir).filePath(safeFileName);
     d_partFilePath = d_finalPackagePath + QStringLiteral(".part");
@@ -1229,6 +1284,7 @@ void UpdateAvailableDialog::onStartDownloadAndInstall()
     d_downloadCanceled = false;
     d_downloadStalled = false;
     d_downloadBlockedRedirect = false;
+    setProperty("tori_part_write_error", QVariant());
     d_lastReceivedBytes = 0;
     d_lastTotalBytes = d_info.assetSize;
 
@@ -1278,13 +1334,16 @@ void UpdateAvailableDialog::onStartDownloadAndInstall()
 
 void UpdateAvailableDialog::onDownloadReadyRead()
 {
-    if (!d_activeReply || !d_partFile)
+    if (!d_activeReply || !d_partFile || !d_partFile->isOpen())
         return;
     if (d_stallTimer)
         d_stallTimer->start(kDownloadStallTimeoutMs);
     const QByteArray chunk = d_activeReply->readAll();
-    if (!chunk.isEmpty())
-        d_partFile->write(chunk);
+    if (!chunk.isEmpty() && d_partFile->write(chunk) != chunk.size()) {
+        setProperty("tori_part_write_error", d_partFile->errorString());
+        d_partFile->close();
+        d_activeReply->abort();
+    }
 }
 
 void UpdateAvailableDialog::onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
@@ -1330,11 +1389,16 @@ void UpdateAvailableDialog::onDownloadFinished()
     QNetworkReply *reply = d_activeReply;
     d_activeReply = nullptr;
 
+    QString writeErr = property("tori_part_write_error").toString();
+    setProperty("tori_part_write_error", QVariant());
     if (d_partFile && d_partFile->isOpen()) {
         const QByteArray rest = reply->readAll();
-        if (!rest.isEmpty())
-            d_partFile->write(rest);
-        d_partFile->flush();
+        if (!rest.isEmpty() && d_partFile->write(rest) != rest.size()) {
+            if (writeErr.isEmpty())
+                writeErr = d_partFile->errorString();
+        } else if (!d_partFile->flush() && writeErr.isEmpty()) {
+            writeErr = d_partFile->errorString();
+        }
         d_partFile->close();
     }
     delete d_partFile;
@@ -1352,6 +1416,18 @@ void UpdateAvailableDialog::onDownloadFinished()
         d_btnSkipVersion->setEnabled(true);
         d_btnLater->setEnabled(true);
         d_btnCancelDownload->setEnabled(false);
+        return;
+    }
+
+    if (!writeErr.isEmpty()) {
+        QFile::remove(d_partFilePath);
+        d_progressBar->setRange(0, 100);
+        d_progressBar->setValue(0);
+        restoreButtonsAfterFailure();
+        const QString reason = tr("Failed to write update file: %1").arg(writeErr);
+        d_lblProgressDetail->setText(reason);
+        AutoUpdater::showFailureWithReleasePage(this, tr("Update Download Failed"), reason,
+                                                d_info.htmlUrl);
         return;
     }
 
@@ -1403,7 +1479,7 @@ void UpdateAvailableDialog::onDownloadFinished()
             d_btnLater->setEnabled(true);
             d_btnCancelDownload->setEnabled(false);
             d_lblProgressDetail->setText(tr("SHA-256 Verification Failed"));
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Security Verification Failed"),
                     tr("The downloaded file failed SHA-256 checksum verification and was deleted "
                        "for your safety."));
@@ -1434,7 +1510,7 @@ void UpdateAvailableDialog::onDownloadFinished()
             updateShaBadgeStyle();
             restoreButtonsAfterFailure();
             d_lblProgressDetail->setText(tr("Digital signature verification failed."));
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Security Verification Failed"),
                     tr("The downloaded update package has an invalid or untrusted digital "
                        "signature and was deleted for your safety.\n\n%1")
@@ -1508,7 +1584,7 @@ void UpdateAvailableDialog::offerInstallAfterDownload(bool verified)
             QFile::remove(d_finalPackagePath);
             restoreButtonsAfterFailure();
             if (interactiveGui) {
-                QMessageBox::critical(
+                SafeModal::critical(
                         this, tr("Security Verification Failed"),
                         tr("The downloaded update package has an invalid or untrusted digital "
                            "signature and was deleted for your safety.\n\n%1")
@@ -1586,10 +1662,11 @@ void UpdateAvailableDialog::offerInstallAfterDownload(bool verified)
         return;
     }
 
+    QPointer<UpdateAvailableDialog> selfGuard(this);
     QMessageBox::StandardButton ans = QMessageBox::No;
     if (shaVerified) {
         if (packageUnsigned) {
-            ans = QMessageBox::warning(
+            ans = SafeModal::warning(
                     this, tr("Install Unsigned Update?"),
                     tr("The update package (v%1) passed SHA-256 checksum verification, HOWEVER "
                        "it is NOT digitally signed with an Authenticode certificate.\n\n"
@@ -1598,7 +1675,7 @@ void UpdateAvailableDialog::offerInstallAfterDownload(bool verified)
                             .arg(d_info.version),
                     QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         } else {
-            ans = QMessageBox::question(
+            ans = SafeModal::question(
                     this, tr("Install Update & Restart"),
                     tr("The update package (v%1) has been downloaded and its SHA-256 checksum "
                        "verified.\n\nToriGraph will now ask you to save unsaved changes and close. "
@@ -1619,10 +1696,12 @@ void UpdateAvailableDialog::offerInstallAfterDownload(bool verified)
                     + tr("Warning: This package is also NOT digitally signed with an Authenticode "
                          "certificate.");
         }
-        ans = QMessageBox::warning(
+        ans = SafeModal::warning(
                 this, tr("Install Unverified Update?"), unverifiedMsg,
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     }
+    if (!selfGuard)
+        return;
     if (ans != QMessageBox::Yes) {
         if (d_stagedScriptPath.endsWith(QStringLiteral(".ps1"), Qt::CaseInsensitive)) {
             stagedScriptDigests().remove(canonicalScriptKey(d_stagedScriptPath));
@@ -2113,6 +2192,11 @@ bool AutoUpdater::parseGitHubReleaseJson(const QByteArray &jsonBytes,
 
     if (bestAssetScore > 0) {
         info.assetName = bestAssetObj.value(QStringLiteral("name")).toString().trimmed();
+        if (!info.assetName.isEmpty() && !isSafeLeafFileName(info.assetName)) {
+            if (errOut)
+                *errOut = tr("Blocked invalid update asset file name: %1").arg(info.assetName);
+            return false;
+        }
         const QString dlUrl = extractAssetDownloadUrl(bestAssetObj);
         if (!dlUrl.isEmpty()) {
             const QUrl candAssetUrl = parseFlexibleUrl(dlUrl);
@@ -2137,8 +2221,19 @@ bool AutoUpdater::parseGitHubReleaseJson(const QByteArray &jsonBytes,
             info.assetUrl = candAssetUrl;
         }
         info.assetName = selectedRel.value(QStringLiteral("asset_name")).toString().trimmed();
-        if (info.assetName.isEmpty())
-            info.assetName = QFileInfo(info.assetUrl.path()).fileName();
+        if (!info.assetName.isEmpty() && !isSafeLeafFileName(info.assetName)) {
+            if (errOut)
+                *errOut = tr("Blocked invalid update asset file name: %1").arg(info.assetName);
+            return false;
+        }
+        if (info.assetName.isEmpty()) {
+            info.assetName = QFileInfo(info.assetUrl.path()).fileName().trimmed();
+            if (!info.assetName.isEmpty() && !isSafeLeafFileName(info.assetName)) {
+                if (errOut)
+                    *errOut = tr("Blocked invalid update asset file name: %1").arg(info.assetName);
+                return false;
+            }
+        }
         info.assetSize = selectedRel.value(QStringLiteral("asset_size")).toVariant().toLongLong();
     }
 
@@ -2565,9 +2660,14 @@ QString AutoUpdater::writeWindowsStagingUpdaterScript(const QString &downloadedF
 {
     const QString pkgPath = QDir::toNativeSeparators(downloadedFilePath.trimmed());
     const QString installDir = QDir::toNativeSeparators(targetInstallDir.trimmed());
-    const QString binaryName = exeName.trimmed().isEmpty()
-            ? QStringLiteral("ToriGraph.exe")
-            : QFileInfo(exeName.trimmed()).fileName();
+    const QString trimmedExeName = exeName.trimmed();
+    if (!trimmedExeName.isEmpty() && !isSafeLeafFileName(trimmedExeName)) {
+        if (errOut)
+            *errOut = tr("Invalid executable name supplied for Windows staging updater script.");
+        return QString();
+    }
+    const QString binaryName =
+            trimmedExeName.isEmpty() ? QStringLiteral("ToriGraph.exe") : trimmedExeName;
     const QString normalizedSha = expectedSha256.trimmed().isEmpty()
             ? QString()
             : normalizeSha256Token(expectedSha256);
@@ -3031,7 +3131,17 @@ QString AutoUpdater::writeWindowsStagingUpdaterScript(const QString &downloadedF
             "    for ($idx = $CreatedDirs.Count - 1; $idx -ge 0; $idx--) {\r\n"
             "        $cd = $CreatedDirs[$idx]\r\n"
             "        if (Test-Path -LiteralPath $cd -PathType Container) {\r\n"
-            "            try { Remove-Item -LiteralPath $cd -Force -ErrorAction Stop } catch { }\r\n"
+            "            try {\r\n"
+            "                if ((Get-ChildItem -LiteralPath $cd -Force -ErrorAction Stop | Measure-Object).Count -eq 0) {\r\n"
+            "                    Remove-Item -LiteralPath $cd -Force -Confirm:$false -ErrorAction Stop\r\n"
+            "                } else {\r\n"
+            "                    $rollbackOk = $false\r\n"
+            "                    $rollbackErrors.Add(\"directory not empty: ${cd}\")\r\n"
+            "                }\r\n"
+            "            } catch {\r\n"
+            "                $rollbackOk = $false\r\n"
+            "                $rollbackErrors.Add(\"remove dir ${cd}: $($_.Exception.Message)\")\r\n"
+            "            }\r\n"
             "        }\r\n"
             "    }\r\n"
             "    if (Test-Path -LiteralPath $BackupExe) {\r\n"
@@ -3173,7 +3283,16 @@ QList<QNetworkProxy> AutoUpdater::proxiesForUrl(const QUrl &url)
         // lookup finishes in the background and fills the cache for the next one.
         auto prom = std::make_shared<std::promise<QList<QNetworkProxy>>>();
         std::future<QList<QNetworkProxy>> fut = prom->get_future();
-        std::thread([prom, lookupAndCache]() { prom->set_value(lookupAndCache()); }).detach();
+        std::thread([prom, lookupAndCache]() {
+            try {
+                prom->set_value(lookupAndCache());
+            } catch (...) {
+                try {
+                    prom->set_value(QList<QNetworkProxy>() << QNetworkProxy(QNetworkProxy::NoProxy));
+                } catch (...) {
+                }
+            }
+        }).detach();
         if (fut.wait_for(std::chrono::milliseconds(1500)) == std::future_status::ready)
             return fut.get();
         proxies << QNetworkProxy(QNetworkProxy::NoProxy);
@@ -3253,11 +3372,16 @@ bool AutoUpdater::showFailureWithReleasePage(QWidget *parent, const QString &tit
         qWarning("%s: %s", qPrintable(title), qPrintable(text));
         return false;
     }
-    QMessageBox box(QMessageBox::Warning, title, text, QMessageBox::Ok, parent);
-    QPushButton *openBtn = box.addButton(tr("Open Release Page"), QMessageBox::ActionRole);
-    box.setDefaultButton(QMessageBox::Ok);
-    box.exec();
-    if (box.clickedButton() == openBtn) {
+    SafeWidgetGuard<QMessageBox> g{ QPointer<QMessageBox>(
+            new QMessageBox(QMessageBox::Warning, title, text, QMessageBox::Ok, parent)) };
+    if (!g.ptr)
+        return false;
+    QPushButton *openBtn = g.ptr->addButton(tr("Open Release Page"), QMessageBox::ActionRole);
+    g.ptr->setDefaultButton(QMessageBox::Ok);
+    g.ptr->exec();
+    if (!g.ptr)
+        return false;
+    if (g.ptr->clickedButton() == openBtn) {
         QDesktopServices::openUrl(releasesPageUrl(releasePage));
         return true;
     }
@@ -3268,6 +3392,7 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
                                            const QUrl &releasePage)
 {
     registerAutoUpdaterExtraTranslations();
+    QPointer<ApplicationWindow> primaryGuard(app);
 
     // 0) Check everything that can fail while ToriGraph is still open. Once close() has
     //    succeeded the main window (WA_DeleteOnClose) is gone and main.cpp's
@@ -3276,7 +3401,7 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
     const QString psExe = resolvePowerShellExecutable();
     if (psExe.isEmpty() || scriptPath.trimmed().isEmpty() || !QFileInfo::exists(scriptPath)) {
         showFailureWithReleasePage(
-                app, tr("Installer Launch Failed"),
+                primaryGuard.data(), tr("Installer Launch Failed"),
                 psExe.isEmpty()
                         ? tr("Could not find Windows PowerShell (powershell.exe), so the "
                              "downloaded update cannot be applied automatically. ToriGraph "
@@ -3296,7 +3421,7 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
     // user-writable folder, so it must never be executed elevated straight from disk.
     QByteArray scriptRawBytes;
     const QString canonKey = canonicalScriptKey(scriptPath);
-    const QByteArray expectedDigest = stagedScriptDigests().take(canonKey);
+    const QByteArray expectedDigest = stagedScriptDigests().value(canonKey);
     {
         QFile sf(scriptPath);
         QString scriptText;
@@ -3310,7 +3435,7 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
         }
         if (scriptRawBytes.isEmpty()) {
             showFailureWithReleasePage(
-                    app, tr("Installer Launch Failed"),
+                    primaryGuard.data(), tr("Installer Launch Failed"),
                     tr("The staged update script could not be read, so the update was not "
                        "started. ToriGraph stays open; run \"Check for Updates\" again."),
                     releasePage);
@@ -3320,9 +3445,10 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
             const QByteArray actualDigest =
                     QCryptographicHash::hash(scriptRawBytes, QCryptographicHash::Sha256);
             if (actualDigest != expectedDigest) {
-                QFile::remove(scriptPath);
+                if (QFile::remove(scriptPath))
+                    stagedScriptDigests().remove(canonKey);
                 showFailureWithReleasePage(
-                        app, tr("Security Verification Failed"),
+                        primaryGuard.data(), tr("Security Verification Failed"),
                         tr("The staged update script was modified after it was generated, so "
                            "installation was blocked."),
                         releasePage);
@@ -3338,17 +3464,17 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
         if (scriptSha.isEmpty()) {
             const bool preConfirmed =
                     explicitlyConfirmedUnverifiedScripts().remove(canonKey);
-            if (!isInteractiveGuiContext(app) || !allowUnverifiedInstall()) {
+            if (!isInteractiveGuiContext(primaryGuard.data()) || !allowUnverifiedInstall()) {
                 showFailureWithReleasePage(
-                        app, tr("Security Verification Failed"),
+                        primaryGuard.data(), tr("Security Verification Failed"),
                         tr("This release does not publish a SHA-256 checksum, so automatic "
                            "installation is blocked."),
                         releasePage);
                 return false;
             }
             if (!preConfirmed) {
-                const QMessageBox::StandardButton ans = QMessageBox::warning(
-                        app, tr("Install Unverified Update?"),
+                const QMessageBox::StandardButton ans = SafeModal::warning(
+                        primaryGuard.data(), tr("Install Unverified Update?"),
                         tr("The staged update package has no verified SHA-256 checksum.\n\n"
                            "Install this unverified update anyway?"),
                         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
@@ -3377,7 +3503,7 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
                     || (sigStatus == CodeSignatureStatus::Unsigned && requireCodeSignature())) {
                     if (sigStatus == CodeSignatureStatus::InvalidSignature)
                         QFile::remove(stagedPkg);
-                    showFailureWithReleasePage(app, tr("Security Verification Failed"),
+                    showFailureWithReleasePage(primaryGuard.data(), tr("Security Verification Failed"),
                                                sigErr.isEmpty()
                                                        ? tr("Digital signature verification failed.")
                                                        : sigErr,
@@ -3391,15 +3517,15 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
     const bool elevate = !isDirectoryWritable(installDir);
     if (elevate && expectedDigest.isEmpty()) {
         showFailureWithReleasePage(
-                app, tr("Security Verification Failed"),
+                primaryGuard.data(), tr("Security Verification Failed"),
                 tr("The staged update script was not verified in memory, so elevated "
                    "installation was blocked."),
                 releasePage);
         return false;
     }
-    if (elevate && !isHeadlessOrEmbeddedProcess(app)) {
-        const QMessageBox::StandardButton ans = QMessageBox::question(
-                app, tr("Administrator Rights Needed"),
+    if (elevate && !isHeadlessOrEmbeddedProcess(primaryGuard.data())) {
+        const QMessageBox::StandardButton ans = SafeModal::question(
+                primaryGuard.data(), tr("Administrator Rights Needed"),
                 tr("ToriGraph is installed in a folder you cannot write to:\n%1\n\nWindows "
                    "will ask for administrator permission (User Account Control) after "
                    "ToriGraph has closed. If you cannot give that permission, choose No and "
@@ -3418,12 +3544,11 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
     // 1) Close all open ToriGraph windows first so unsaved-changes prompts run cleanly and no
     //    extra window keeps ToriGraph.exe open during installation.
     QList<QPointer<ApplicationWindow>> windowsToClose;
-    QPointer<ApplicationWindow> primaryGuard(app);
-    if (app)
+    if (primaryGuard)
         windowsToClose.append(primaryGuard);
     for (QWidget *tlw : QApplication::topLevelWidgets()) {
         if (ApplicationWindow *w = qobject_cast<ApplicationWindow *>(tlw)) {
-            if (w != app && w->isVisible())
+            if (w != primaryGuard.data() && w->isVisible())
                 windowsToClose.append(QPointer<ApplicationWindow>(w));
         }
     }
@@ -3439,7 +3564,7 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
             guiApp->setQuitOnLastWindowClosed(quitOnLast);
         QWidget *msgParent = primaryGuard ? static_cast<QWidget *>(primaryGuard.data())
                                           : QApplication::activeWindow();
-        QMessageBox::information(
+        SafeModal::information(
                 msgParent, tr("Update Not Installed"),
                 tr("ToriGraph is still open, so the update was not installed. The downloaded "
                    "package is kept; run \"Check for Updates\" again when you are ready to "
@@ -3449,6 +3574,7 @@ bool AutoUpdater::closeAppAndLaunchUpdater(ApplicationWindow *app, const QString
 
     // 2) Only now start the script; it waits for this process to exit and aborts if it
     //    does not. When the install folder is not writable the script runs elevated.
+    stagedScriptDigests().remove(canonKey);
     const QString nativeScript = QDir::toNativeSeparators(scriptPath);
     bool started = false;
 #ifdef Q_OS_WIN
@@ -3705,8 +3831,8 @@ void AutoUpdater::handleCheckResult(bool ok,
 
     if (!hasUpdate) {
         if (!silentIfUpToDate && !isHeadlessOrEmbeddedProcess(d_app)) {
-            QMessageBox::information(
-                    d_app, tr("ToriGraph is Up to Date"),
+            SafeModal::information(
+                    d_app.data(), tr("ToriGraph is Up to Date"),
                     tr("You are already running the latest version of ToriGraph (v%1).")
                             .arg(curVer));
         }
@@ -3720,8 +3846,13 @@ void AutoUpdater::handleCheckResult(bool ok,
     }
 
     if (!isHeadlessOrEmbeddedProcess(d_app)) {
-        UpdateAvailableDialog dlg(info, curVer, d_app, d_app);
-        dlg.exec();
+        const QPointer<ApplicationWindow> appGuard(d_app);
+        SafeWidgetGuard<UpdateAvailableDialog> dlgGuard{
+            QPointer<UpdateAvailableDialog>(
+                    new UpdateAvailableDialog(info, curVer, appGuard.data(), appGuard.data()))
+        };
+        if (dlgGuard.ptr)
+            dlgGuard.ptr->exec();
     }
 }
 
@@ -3953,7 +4084,8 @@ bool AutoUpdater::downloadAndVerifyBlocking(const QUrl &assetUrl,
             if (partFile.write(tail) != tail.size())
                 writeFailed = true;
         }
-        partFile.flush();
+        if (!partFile.flush())
+            writeFailed = true;
         partFile.close();
 
         const QUrl finalUrl = reply->url();

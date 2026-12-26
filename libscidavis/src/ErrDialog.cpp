@@ -35,6 +35,7 @@
 #include "PlotCurve.h"
 #include "future/table/future_Table.h"
 #include "core/column/Column.h"
+#include "SafeModalDialog.h"
 
 #include <QHBoxLayout>
 #include <QVBoxLayout>
@@ -47,7 +48,6 @@
 #include <QPushButton>
 #include <QGroupBox>
 #include <QButtonGroup>
-#include <QMessageBox>
 #include <QPointer>
 #include <QSet>
 #include <QSignalBlocker>
@@ -425,7 +425,7 @@ void ErrDialog::add()
     if (columnBox->isChecked()) {
         if (colNamesBox->currentIndex() < 0 || colNamesBox->currentText().isEmpty()) {
             if (!ApplicationWindow::isNonInteractiveContext(this))
-                QMessageBox::warning(this, tr("Error"), tr("Please select an error column."));
+                SafeModal::warning(this, tr("Error"), tr("Please select an error column."));
             return;
         }
         const QString colShort = colNamesBox->currentData().toString().isEmpty()
@@ -442,7 +442,7 @@ void ErrDialog::add()
                 ? qobject_cast<Table *>(srcTables->at(tabIdx))
                 : nullptr;
         if (!t) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Error"),
                     tr("This feature is not available for user defined function curves!"));
             return;
@@ -457,7 +457,7 @@ void ErrDialog::add()
         }
         const int adjIdx = (baseColIdx >= 0) ? (baseColIdx + 1) : -1;
         if (adjIdx < 0 || adjIdx >= t->numCols()) {
-            QMessageBox::warning(
+            SafeModal::warning(
                     this, tr("Error"),
                     tr("No adjacent column exists to the right of the selected curve column."));
             return;
@@ -472,7 +472,7 @@ void ErrDialog::add()
                 ? qobject_cast<Table *>(srcTables->at(tabIdx))
                 : nullptr;
         if (!t || !t->d_future_table) {
-            QMessageBox::critical(
+            SafeModal::critical(
                     this, tr("Error"),
                     tr("This feature is not available for user defined function curves!"));
             return;
@@ -501,8 +501,8 @@ void ErrDialog::add()
         }
 
         if (!dataCol || dataCol->dataType() != SciDAVis::TypeDouble) {
-            QMessageBox::critical(this, tr("Error"),
-                                  tr("You can only define error bars for numeric columns."));
+            SafeModal::critical(this, tr("Error"),
+                                tr("You can only define error bars for numeric columns."));
             return;
         }
 

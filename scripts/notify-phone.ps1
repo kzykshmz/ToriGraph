@@ -58,4 +58,4 @@ $jsonBytes = [System.Text.Encoding]::UTF8.GetBytes(($payloadObj | ConvertTo-Json
 $endpoint = $ServerUrl.TrimEnd('/')
 
 $resp = Invoke-RestMethod -Method Post -Uri $endpoint -Body $jsonBytes -ContentType "application/json; charset=utf-8" -TimeoutSec 15
-Write-Host ("[OK] Sent ntfy notification (id={0}, topic={1})" -f $resp.id, $resp.topic)
+Write-Host ("[OK] Sent ntfy notification (id={0})" -f $resp.id)
