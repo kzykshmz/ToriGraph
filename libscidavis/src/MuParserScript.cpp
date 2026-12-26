@@ -247,48 +247,78 @@ bool MuParserScript::setDouble(double value, const char *name)
     return true;
 }
 
-namespace {
-//! A cell of `column` as the number col(), cell() and their variants hand to a formula, converted
-//! like the column type conversion to Numeric: a date/time as its offset from the column's numeric
-//! base (days since 1970-01-01 00:00 by default), a month as its number (January = 1), a day of
-//! the week as its number (Monday = 1), a text as the number it spells. A cell that is empty, or a
-//! text that is not a number, makes the formula's result empty (EmptySourceError) instead of 0.
-double formulaCellValue(const Column *column, int row)
+const MuParserScript::OwnColumnReader *MuParserScript::s_ownColumn = nullptr;
+
+MuParserScript::OwnColumnReader::OwnColumnReader(const Column *column, const Read &read)
+    : d_column(column), d_read(read), d_previous(s_ownColumn)
+{
+    s_ownColumn = this;
+}
+
+MuParserScript::OwnColumnReader::~OwnColumnReader()
+{
+    s_ownColumn = d_previous;
+}
+
+bool MuParserScript::dateTimeNumber(const Column *column, const QDateTime &cell, double &value)
+{
+    if (!cell.isValid())
+        return false;
+    switch (column->columnMode()) {
+    case SciDAVis::ColumnMode::Month:
+        value = cell.date().month();
+        return true;
+    case SciDAVis::ColumnMode::Day:
+        value = cell.date().dayOfWeek();
+        return true;
+    default:
+        break;
+    }
+    const NumericDateTimeBaseFilter *base = column->numericDateTimeBaseFilter();
+    if (!base)
+        return false;
+    value = base->offsetToDouble(cell);
+    return true;
+}
+
+bool MuParserScript::textNumber(const QString &cell, double &value)
+{
+    return String2DoubleFilter().toDouble(cell.trimmed(), value);
+}
+
+//! The number is converted like the column type conversion to Numeric: a date/time as its offset
+//! from the column's numeric base (days since 1970-01-01 00:00 by default), a month as its number
+//! (January = 1), a day of the week as its number (Monday = 1), a text as the number it spells.
+bool MuParserScript::cellNumber(const Column *column, int row, double &value)
 {
     if (column->isInvalid(row))
-        throw new EmptySourceError();
+        return false;
     switch (column->columnMode()) {
+    case SciDAVis::ColumnMode::DateTime:
+    case SciDAVis::ColumnMode::Month:
+    case SciDAVis::ColumnMode::Day:
+        return dateTimeNumber(column, column->dateTimeAt(row), value);
+    case SciDAVis::ColumnMode::Text:
+        return textNumber(column->textAt(row), value);
     case SciDAVis::ColumnMode::Numeric:
-        return column->valueAt(row);
-    case SciDAVis::ColumnMode::DateTime: {
-        const QDateTime dt = column->dateTimeAt(row);
-        const NumericDateTimeBaseFilter *base = column->numericDateTimeBaseFilter();
-        if (!dt.isValid() || !base)
-            throw new EmptySourceError();
-        return base->offsetToDouble(dt);
+        break;
     }
-    case SciDAVis::ColumnMode::Month: {
-        const QDate d = column->dateAt(row);
-        if (!d.isValid())
-            throw new EmptySourceError();
-        return double(d.month());
-    }
-    case SciDAVis::ColumnMode::Day: {
-        const QDate d = column->dateAt(row);
-        if (!d.isValid())
-            throw new EmptySourceError();
-        return double(d.dayOfWeek());
-    }
-    case SciDAVis::ColumnMode::Text: {
-        double value = 0.0;
-        if (!String2DoubleFilter().toDouble(column->textAt(row).trimmed(), value))
-            throw new EmptySourceError();
-        return value;
-    }
-    }
-    return column->valueAt(row);
+    value = column->valueAt(row);
+    return true;
 }
-} // namespace
+
+//! cellNumber() for the formula functions: a cell without a number makes the formula's result empty
+//! (EmptySourceError) instead of 0.
+double MuParserScript::formulaCellValue(const Column *column, int row)
+{
+    double value = 0.0;
+    const bool filled = (s_ownColumn && s_ownColumn->d_column == column)
+            ? s_ownColumn->d_read(row, value)
+            : cellNumber(column, row, value);
+    if (!filled)
+        throw new EmptySourceError();
+    return value;
+}
 
 /**
  * \brief Implements column() function for tables.

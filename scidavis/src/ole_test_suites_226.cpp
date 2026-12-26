@@ -246,6 +246,35 @@ void restoredProjectGuard226()
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 }
 
+//! A formula reads the rows above it in its own column, as calculated, in any column type.
+void ownColumnFormula226(ApplicationWindow *mw)
+{
+    Table *t = mw->newTable(QStringLiteral("T226g"), 4, 2);
+    for (int r = 0; r < 4; ++r) {
+        t->setCell(r, 0, double(r + 1));
+        t->setCell(r, 1, 7.0);
+    }
+    const QString own = t->colLabel(1), a = t->colLabel(0);
+    t->setCommand(1, QStringLiteral("if(i==1,%1,%2[i-1]+%1)").arg(a, own));
+    for (int pass = 0; pass < 3; ++pass) {
+        t->recalculate(1, false);
+        for (int r = 0; r < 4; ++r)
+            check226(t->cell(r, 1) == (r + 1) * (r + 2) / 2.0, "226g: running sum");
+    }
+    check226(t->column(1)->formulaError().isEmpty(), "226g: running sum reports an error");
+    t->setCell(1, 1, 100.0);
+    t->setCommand(1, QStringLiteral("if(i==1,%1,%2[i-1]+%1)").arg(a, own));
+    t->recalculate(1, false);
+    check226(t->cell(3, 1) == 10.0, "226g: running sum after an edit");
+
+    t->setCommand(1, QStringLiteral("%1[i+1]+1").arg(own));
+    t->recalculate(1, false);
+    check226(!t->column(1)->formulaError().isEmpty(), "226g: forward reference without error");
+    check226(t->cell(3, 1) == 10.0 && t->cell(0, 1) == 1.0,
+             "226g: a circular formula changed the values");
+    close226(t);
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -258,6 +287,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     titleLineBreaks226(mw);
     rightAxisColor226(mw);
     restoredProjectGuard226();
+    ownColumnFormula226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;

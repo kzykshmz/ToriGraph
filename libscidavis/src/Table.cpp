@@ -84,6 +84,7 @@
 #include <QTextCursor>
 #include <QUndoStack>
 #include <QRegularExpression>
+#include "MuParserScript.h"
 #include "Script.h"
 #include "I18nJapanese.h"
 #include <mutex>
@@ -1437,6 +1438,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
     if (!col_ptr || !scriptEnv)
         return false;
     QList<Interval<int>> evalIntervals;
+    bool keepOldValues = false;
     const bool ok = [&]() -> bool {
 
     if (only_selected_rows && selectedRowCount(false) < 2)
@@ -1458,7 +1460,56 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                 Interval<int>::subtractIntervalFromList(&formula_intervals, i);
         }
     }
+    // from top to bottom, as a formula may refer to the rows above it
+    std::sort(formula_intervals.begin(), formula_intervals.end(),
+              [](const Interval<int> &a, const Interval<int> &b) { return a.start() < b.start(); });
     evalIntervals = formula_intervals;
+
+    // The rows calculated so far are not in the column yet: a formula that refers to its own column
+    // (D[i-1] + A) reads them from the results. A row that is still to be calculated is read as
+    // it was before; that is only right if the calculation then leaves it as it is.
+    struct EarlyRead
+    {
+        bool filled;
+        double value;
+    };
+    QHash<int, EarlyRead> earlyReads;
+    std::function<bool(int, double &)> computed; // result of a row of start_row..eval_row - 1
+    int start_row = 0;
+    int end_row = -1;
+    int eval_row = 0;
+    const MuParserScript::OwnColumnReader ownColumn(col_ptr, [&](int row, double &value) {
+        if (row >= start_row && row < eval_row)
+            return computed(row, value);
+        const bool filled = MuParserScript::cellNumber(col_ptr, row, value);
+        if (row >= eval_row && !earlyReads.contains(row))
+            earlyReads.insert(row, { filled, filled ? value : 0.0 });
+        return filled;
+    });
+    auto sameAsRead = [&earlyReads](int row, bool filled, double value) {
+        const EarlyRead was = earlyReads.value(row);
+        return was.filled == filled
+                && (!filled || was.value == value || (std::isnan(was.value) && std::isnan(value)));
+    };
+    auto circular = [&]() {
+        keepOldValues = true;
+        if (errorOut)
+            *errorOut = tr("Circular reference: the formula depends on its own result. "
+                           "The values were not updated.");
+        return false;
+    };
+    // after the last row of an interval: were its rows read before they changed?
+    auto readTooEarly = [&]() {
+        for (auto it = earlyReads.cbegin(); it != earlyReads.cend(); ++it) {
+            double value = 0.0;
+            if (it.key() >= start_row && it.key() <= end_row) {
+                const bool filled = computed(it.key(), value);
+                if (!sameAsRead(it.key(), filled, value))
+                    return true;
+            }
+        }
+        return false;
+    };
 
     foreach (Interval<int> interval, formula_intervals) {
         if (interval.start() > interval.end() || interval.end() < 0)
@@ -1491,8 +1542,8 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
 
         colscript->setInt(col + 1, "j");
         QVariant ret;
-        int start_row = qMax(0, interval.start());
-        int end_row = interval.end();
+        start_row = eval_row = qMax(0, interval.start());
+        end_row = interval.end();
         if (!only_selected_rows && formula_intervals.size() == 1 && start_row == 0
             && end_row < tableRows - 1 && end_row >= qMax(0, col_ptr->rowCount() - 1)) {
             end_row = tableRows - 1;
@@ -1516,7 +1567,12 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
         case SciDAVis::ColumnMode::Numeric: {
             QVector<qreal> results(span, 0.0);
             QVector<bool> emptyRows(span, false);
+            computed = [&](int row, double &value) {
+                value = results.at(row - start_row);
+                return !emptyRows.at(row - start_row);
+            };
             for (int i = start_row; i <= end_row; i++) {
+                eval_row = i;
                 colscript->setInt(i + 1, "i");
                 ret = colscript->eval();
                 if (!ret.isValid()) {
@@ -1531,6 +1587,10 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                 } else {
                     results[i - start_row] = NAN;
                 }
+            }
+            if (readTooEarly()) {
+                delete colscript;
+                return circular();
             }
             bool anyChanged = (col_ptr->rowCount() <= end_row);
             if (!anyChanged) {
@@ -1585,7 +1645,21 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             QStringList texts;
             bool anyNumber = false;
             bool anyText = false;
+            computed = [&](int row, double &value) {
+                const int k = row - start_row;
+                QDateTime cell = dates.at(k);
+                if (isText.at(k)) {
+                    // read as asStringColumn()->replaceTexts() does below
+                    AbstractSimpleFilter *in = col_ptr->inputFilter();
+                    const Column text(QStringLiteral("text"), QStringList(texts.at(k)));
+                    in->input(0, &text);
+                    cell = in->output(0)->dateTimeAt(0);
+                    in->input(0, col_ptr->asStringColumn());
+                }
+                return MuParserScript::dateTimeNumber(col_ptr, cell, value);
+            };
             for (int i = start_row; i <= end_row; i++) {
+                eval_row = i;
                 colscript->setInt(i + 1, "i");
                 ret = colscript->eval();
                 if (!ret.isValid()) {
@@ -1606,6 +1680,10 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     }
                 }
                 texts << text;
+            }
+            if (readTooEarly()) {
+                delete colscript;
+                return circular();
             }
             if (!anyNumber) {
                 // only texts or empty results: the text path as before
@@ -1652,7 +1730,11 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
         }
         default: {
             QStringList results;
+            computed = [&](int row, double &value) {
+                return MuParserScript::textNumber(results.at(row - start_row), value);
+            };
             for (int i = start_row; i <= end_row; i++) {
+                eval_row = i;
                 colscript->setInt(i + 1, "i");
                 ret = colscript->eval();
                 if (!ret.isValid()) {
@@ -1665,6 +1747,10 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     results << ret.toString();
                 else
                     results << QString();
+            }
+            if (readTooEarly()) {
+                delete colscript;
+                return circular();
             }
             bool anyChanged = (col_ptr->rowCount() <= end_row);
             if (!anyChanged) {
@@ -1682,9 +1768,17 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
         }
         delete colscript;
     }
+    // rows of an interval further down that were read before they were calculated
+    for (auto it = earlyReads.cbegin(); !s_validateFormulaErrorsOnly && it != earlyReads.cend();
+         ++it) {
+        double value = 0.0;
+        const bool filled = MuParserScript::cellNumber(col_ptr, it.key(), value);
+        if (!sameAsRead(it.key(), filled, value))
+            return circular();
+    }
     return true;
     }();
-    if (!ok && !s_validateFormulaErrorsOnly) {
+    if (!ok && !keepOldValues && !s_validateFormulaErrorsOnly) {
         const int tableRows = numRows();
         for (const Interval<int> &iv : evalIntervals) {
             int startRow = qMax(0, iv.start());

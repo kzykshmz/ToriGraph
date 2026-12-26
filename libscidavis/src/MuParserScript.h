@@ -36,8 +36,10 @@
 #include <QtCore/QMap>
 #include <QtCore/QVector>
 #include <muParser.h>
+#include <functional>
 
 class QByteArray;
+class QDateTime;
 class Column;
 
 class MuParserScript : public Script
@@ -52,6 +54,31 @@ class MuParserScript : public Script
 public:
     MuParserScript(ScriptingEnv *environment, const QString &code, QObject *context = 0,
                    const QString &name = "<input>");
+
+    //! While an object of this class exists, formulas read the cells of `column` through `read`
+    //! (false = empty cell). The calculation of a column writes its results after the last row
+    //! only, so a formula that refers to the rows above it must get them from there.
+    class OwnColumnReader
+    {
+    public:
+        using Read = std::function<bool(int row, double &value)>;
+        OwnColumnReader(const Column *column, const Read &read);
+        ~OwnColumnReader();
+
+    private:
+        friend class MuParserScript;
+        Q_DISABLE_COPY(OwnColumnReader)
+        const Column *d_column;
+        Read d_read;
+        const OwnColumnReader *d_previous;
+    };
+
+    //! A cell as the number col(), cell() and their variants hand to a formula; false if the cell
+    //! is empty or a text that is not a number.
+    static bool cellNumber(const Column *column, int row, double &value);
+    //! The same for a date/time, month or day that is not in the column yet, and for a text.
+    static bool dateTimeNumber(const Column *column, const QDateTime &cell, double &value);
+    static bool textNumber(const QString &cell, double &value);
 
 public slots:
     bool compile(bool asFunction = true) override;
@@ -70,6 +97,7 @@ public slots:
     }
 
 private:
+    static double formulaCellValue(const Column *column, int row);
     static double *variableFactory(const mu::string_type::value_type *name, void *self);
     static double tableColumnFunction(const mu::string_type::value_type *columnPath);
     static double tableColumn_Function(double columnIndex);
@@ -128,6 +156,7 @@ private:
     QHash<const Column *, CachedColumnStats> m_columnStatsCache;
 
     static MuParserScript *s_currentInstance;
+    static const OwnColumnReader *s_ownColumn;
 };
 
 #endif // ifndef MU_PARSER_SCRIPT_H
