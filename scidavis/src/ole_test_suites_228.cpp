@@ -1006,6 +1006,66 @@ void untranslated228()
                  qPrintable(QStringLiteral("228s: no Japanese text: ") + en));
     }
 }
+
+// 228t: a fit chosen in the menu whose dialog is followed by an error message. The menu bar is
+// rebuilt while the dialog is open (window activation does that); the menu that runs the
+// command must stay alive until the command has returned, and must go away afterwards.
+void menuOutlivesCommand228(ApplicationWindow *w)
+{
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Fail228"));
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    QPointer<QMenu> running;
+    int boxes = 0, deleted = 0;
+    QTimer driver;
+    driver.setInterval(30);
+    QPointer<QWidget> seen;
+    QObject::connect(&driver, &QTimer::timeout, [&]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        const bool same = modal && modal == seen.data();
+        seen = modal;
+        if (auto *box = qobject_cast<QMessageBox *>(modal)) {
+            if (!same)
+                return;
+            ++boxes;
+            if (!running)
+                ++deleted;
+            box->button(QMessageBox::Ok)->click();
+        } else if (auto *dlg = qobject_cast<QDialog *>(modal)) {
+            if (!same) {
+                w->customMenu(ml);
+                return;
+            }
+            const QList<QLineEdit *> edits = dlg->findChildren<QLineEdit *>();
+            if (edits.size() > 1)
+                edits.at(1)->setText(QStringLiteral("  ")); // no parameters: the fit fails
+            if (auto *buttons = dlg->findChild<QDialogButtonBox *>())
+                buttons->button(QDialogButtonBox::Ok)->click();
+        }
+    });
+    driver.start();
+    const int rounds = 3;
+    for (int i = 0; i < rounds; ++i) {
+        w->activateSubWindow(ml);
+        pump228();
+        running = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Analysis_Fitting"));
+        auto *action = w->findChild<QAction *>(QStringLiteral("actionImplicitODRFit"));
+        check228(running && action && running->actions().contains(action), "228t: no menu entry");
+        if (!running || !action)
+            break;
+        running->popup(w->geometry().center());
+        running->setActiveAction(action);
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(running.data(), &enter);
+        pump228(300);
+        check228(!running, "228t: a replaced menu was never deleted");
+    }
+    driver.stop();
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+    check228(boxes == rounds, "228t: a failed fit showed no message");
+    check228(deleted == 0, "228t: the menu was deleted while its command was running");
+    ml->askOnCloseEvent(false);
+}
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -1044,6 +1104,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         presetUndoZoom228(w);
         textIsNotTex228(w);
         peakFitUndo228(w);
+        menuOutlivesCommand228(w);
         resultSheetBehind228(w);
         tallDialogs228(w);
         if (lang == QLatin1String("en"))
