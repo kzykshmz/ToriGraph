@@ -841,6 +841,11 @@ bool hasFallbackUnitSyntaxAscii(const QString &raw)
     const QString s = raw.trimmed();
     if (s.isEmpty() || s.size() > 24)
         return false;
+    // "N/A", "#DIV/0!", "-nan": missing values of the first data row, not units ("--" can be the
+    // unit of a dimensionless column)
+    static const QRegularExpression dashes(QStringLiteral("^[-\u2013\u2014]+$"));
+    if (isMissingNumericToken(s, false) && !dashes.match(s).hasMatch())
+        return false;
     if ((s.startsWith(QLatin1Char('(')) && s.endsWith(QLatin1Char(')')))
         || (s.startsWith(QLatin1Char('[')) && s.endsWith(QLatin1Char(']')))) {
         return true;
@@ -3466,6 +3471,51 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                     && (up < 0
                         || ((isPureTextRowWithFields(up) || isHeaderCandidateWithFields(up))
                             && nonEmptyCellCount(up) >= bestFields))) {
+                    bestStart = top;
+                    hdrStart = top;
+                }
+            }
+
+            // Rows without a single value right above the block ("disp,load / nan,nan / 1,2",
+            // written by pandas rolling() / diff()) are its first data rows (or a unit row "-,-")
+            // when the header is above them, or the file start and they hold "nan" only ("Na", "NA"
+            // or "null" on the first line can be a name). A row of separators only may as well
+            // divide a metadata block from the table: it belongs to the data only under a header
+            // at the top of the file.
+            {
+                static const QRegularExpression nanWord(
+                        QStringLiteral("^[+-]?(nan|inf|infinity)$"),
+                        QRegularExpression::CaseInsensitiveOption);
+                int top = bestStart;
+                bool separatorsOnly = false;
+                bool nanOnly = true;
+                int up = prevNonCommentIdx(bestStart - 1);
+                while (up >= 0 && matchesBestWidth(up)) {
+                    int num = 0, txt = 0;
+                    const QStringList cells = splitLineEx(up, bestSep).parts;
+                    rowStats(cells, num, txt);
+                    if (num + txt > 0)
+                        break;
+                    for (const QString &cell : cells) {
+                        const QString tok = cell.trimmed();
+                        nanOnly = nanOnly && (tok.isEmpty() || nanWord.match(tok).hasMatch());
+                    }
+                    separatorsOnly = separatorsOnly || nonEmptyCellCount(up) == 0;
+                    top = up;
+                    up = prevNonCommentIdx(up - 1);
+                }
+                const bool headerAbove = up >= 0
+                        && (isPureTextRowWithFields(up) || isHeaderCandidateWithFields(up));
+                if (headerAbove && separatorsOnly) {
+                    int above = prevNonCommentIdx(up - 1);
+                    int named = 0;
+                    bool allEmpty = false;
+                    if (above >= 0 && analyzePreUnitRow(up, false, named, allEmpty))
+                        above = prevNonCommentIdx(above - 1);
+                    if (above >= 0)
+                        top = bestStart;
+                }
+                if (top < bestStart && (up < 0 ? nanOnly && !separatorsOnly : headerAbove)) {
                     bestStart = top;
                     hdrStart = top;
                 }

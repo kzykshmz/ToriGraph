@@ -267,6 +267,53 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.savedProject();
     }
 
+    // 225e: rows without a value between the header and the numbers are data rows
+    {
+        struct Case
+        {
+            const char *text;
+            const char *names; // short names, '|' separated
+            const char *firstCol; // '-' = empty
+            const char *units; // of the first column
+        };
+        const Case cases[] = {
+            { "disp,load\nnan,nan\n1.0,2.0\n", "disp|load", "- 1", "" },
+            { "a,b,c\nNaN,NaN,NaN\nNaN,NaN,1\n1,2,3\n4,5,6\n", "a|b|c", "- - 1 4", "" },
+            { "a,b\n,\n2,3\n4,5\n", "a|b", "- 2 4", "" },
+            { "a,b\nN/A,N/A\n2,3\n4,5\n", "a|b", "- 2 4", "" },
+            { "Time,Load\ns,N\nNaN,NaN\n1,2\n2,3\n", "Time|Load", "- 1 2", "s" },
+            { "Operator: X\nDate: Y\n\nTime,Load\nNaN,NaN\n1,2\n2,3\n", "Time|Load", "- 1 2", "" },
+            { "Ratio,Eff\n-,-\n1,2\n2,3\n", "Ratio|Eff", "1 2", "-" },
+        };
+        for (const Case &c : cases) {
+            std::unique_ptr<future::Table> t(AsciiTableImportFilter::importLabTextData(
+                    QByteArray(c.text), QStringLiteral("Miss"), QStringLiteral("miss.csv"),
+                    QString(), QString(), -1, 0));
+            QStringList names, vals;
+            for (int i = 0; t && i < t->columnCount(); ++i)
+                names << t->column(i)->name();
+            for (int r = 0; t && t->columnCount() && r < t->rowCount(); ++r)
+                vals << (t->column(0)->isInvalid(r) ? QStringLiteral("-")
+                                                    : QString::number(t->column(0)->valueAt(r)));
+            const bool ok = names.join('|') == QLatin1String(c.names)
+                    && vals.join(' ') == QLatin1String(c.firstCol)
+                    && t->column(0)->units() == QLatin1String(c.units);
+            if (!ok)
+                std::cerr << "  [225e] " << c.text << " -> " << names.join('|').toStdString()
+                          << " : " << vals.join(' ').toStdString() << " units "
+                          << (t && t->columnCount() ? t->column(0)->units().toStdString() : "")
+                          << std::endl;
+            check225(ok, "225e: header and rows without a value must be kept");
+        }
+        check225(!AsciiTableImportFilter::hasDataPreamble("disp,load\nnan,nan\n1.0,2.0\n",
+                                                          QStringLiteral("a.csv")),
+                 "225e: a header above an all-missing row is no preamble");
+        check225(AsciiTableImportFilter::hasDataPreamble(
+                         "Operator,Tanaka\nSite,Tottori\n,\nTime,Load\n0,1\n1,2\n",
+                         QStringLiteral("a.csv")),
+                 "225e: metadata above the header stay a preamble");
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;

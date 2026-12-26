@@ -2200,7 +2200,11 @@ bool looksLikeSecondRowUnits(const QVector<ParsedCsvCell> &candUnitRow,
         if (!uTxt.isEmpty()) {
             if (uTxt.size() > 28)
                 return false;
-            ++nonEmptyUnitTokens;
+            // "NaN", "N/A" ...: a missing value of the first data row ("-" and "--" can be the
+            // unit of a dimensionless column)
+            static const QRegularExpression dashes(QStringLiteral("^[-\u2013\u2014]+$"));
+            if (dashes.match(uTxt).hasMatch() || !isImportMissingNumericCell(uTxt, false))
+                ++nonEmptyUnitTokens;
         }
     }
     return (numericColsInDataRow >= 1 && nonEmptyUnitTokens >= 1);
@@ -2261,8 +2265,18 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
             if (unitsRowHint >= 1 && dataStartIdx < records.size()) {
                 useRowAsUnits = true;
             } else if (unitsRowHint < 0 && records.size() >= 3) {
-                useRowAsUnits =
-                        looksLikeSecondRowUnits(records[1], records[2], maxCols, decimalComma);
+                // the first row with a value: the data may start with rows of missing values
+                int firstData = 2;
+                auto allMissing = [](const QVector<ParsedCsvCell> &row) {
+                    return std::all_of(row.begin(), row.end(), [](const ParsedCsvCell &c) {
+                        const QString tok = c.value.trimmed();
+                        return tok.isEmpty() || isImportMissingNumericCell(tok, false);
+                    });
+                };
+                while (firstData + 1 < records.size() && allMissing(records[firstData]))
+                    ++firstData;
+                useRowAsUnits = looksLikeSecondRowUnits(records[1], records[firstData], maxCols,
+                                                        decimalComma);
             }
             if (useRowAsUnits && dataStartIdx < records.size()) {
                 unitsRowCells = records[dataStartIdx];
@@ -4485,20 +4499,35 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             hasHeader = optionalJsonBool(params, QStringLiteral("header"), true);
         } else if (!records.isEmpty()) {
             // Auto-detect headerless numeric files (.xy, .xye, .dat, etc.): if every non-empty cell in row 0 is numeric, row 0 is data!
+            // Rows of "nan" only leave the decision to the row below them ("Na", "NA" or "null"
+            // on the first line can be a name).
+            static const QRegularExpression nanWord(
+                    QStringLiteral("^[+-]?(nan|inf|infinity)$"),
+                    QRegularExpression::CaseInsensitiveOption);
             int numTokens = 0;
             bool allRow0Numeric = true;
-            for (const ParsedCsvCell &cell : records[0]) {
-                const QString tok = cell.value.trimmed();
-                // missing values ("NaN 1") are data cells like the empty ones
-                if (tok.isEmpty() || (!cell.quoted && isImportMissingNumericCell(tok, false)))
-                    continue;
-                double dv = 0.0;
-                if (!cell.quoted && parseImportNumber(tok, decimalComma, dv)) {
-                    ++numTokens;
-                } else {
-                    allRow0Numeric = false;
-                    break;
+            bool nanOnly = true;
+            for (int r = 0; r < records.size() && nanOnly && numTokens == 0 && allRow0Numeric;
+                 ++r) {
+                int nanTokens = 0;
+                for (const ParsedCsvCell &cell : records[r]) {
+                    const QString tok = cell.value.trimmed();
+                    if (!cell.quoted && nanWord.match(tok).hasMatch())
+                        ++nanTokens;
+                    else if (!tok.isEmpty())
+                        nanOnly = false;
+                    // missing values ("NaN 1") are data cells like the empty ones
+                    if (tok.isEmpty() || (!cell.quoted && isImportMissingNumericCell(tok, false)))
+                        continue;
+                    double dv = 0.0;
+                    if (!cell.quoted && parseImportNumber(tok, decimalComma, dv)) {
+                        ++numTokens;
+                    } else {
+                        allRow0Numeric = false;
+                        break;
+                    }
                 }
+                nanOnly = nanOnly && nanTokens > 0;
             }
             if (allRow0Numeric && numTokens >= 1)
                 hasHeader = false;
