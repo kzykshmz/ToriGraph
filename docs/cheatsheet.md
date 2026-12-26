@@ -149,7 +149,7 @@ EPS and PS cannot be written. If you ask Python for `.eps` you get a PDF named `
 
 | Item (GUI) | Meaning | Python argument | Default / range |
 |---|---|---|---|
-| Export DPI | resolution of the image | `dpi` | 600 in the GUI, 300 in Python; Python accepts 36 to 2400 |
+| Export DPI | resolution of the image | `dpi` | 600 in the GUI; in Python the page DPI of the graph (usually 300, but 600 after a 600 dpi preset such as `isij_85mm`); Python accepts 36 to 2400 |
 | Transparent background | drop the white background | `transparent` | off |
 
 **Image size in pixels** is width in mm ÷ 25.4 × dpi. 85 mm at 600 dpi gives about 2008 px, 175 mm at 600 dpi about 4134 px.
@@ -169,7 +169,7 @@ Options of `to_pptx` (in Python you need `pip install python-pptx`):
 |---|---|---|---|---|
 | Graphs per slide | graphs on one slide | `per_slide` | `1`; also `2`, `3`, `4`, `6` | `per_slide=2` |
 | Slide size | 16:9 or 4:3 | `widescreen` | `True` (16:9) | `widescreen=False` |
-| Paste at | size relative to the graph's own size | `scale` | none (fit the cell); graphs with `lab_slide_83mm` use 140 % | `scale=1.4` |
+| Paste at | size relative to the graph's own size | `scale` | none (fit the cell); graphs with `lab_slide_83mm` use 140 % (3 or more graphs per slide are shrunk to fit) | `scale=1.4` |
 | — | preset applied before export | `preset` | none | `preset="lab_slide_83mm"` |
 | — | position and width in cm | `box` | none; `(left, top, width)` or `(left, top, width, height)` | `box=(2.5, 3.0, 14.0)` |
 | — | existing file to start from | `deck` | none (new file) | `deck="template.pptx"` |

@@ -43,7 +43,7 @@ In the ribbon interface the key is `Ctrl+Shift+O`. To paste a picture instead, c
 3. Choose the graphs per slide (1, 2, 3, 4, 6), the slide size and the scale.
 4. Choose where to save. If you pick an existing file, you can add slides at the end or replace the file.
 
-Graphs with `lab_slide_83mm` get 140 % automatically. When you add to an existing file, its slide size is kept.
+Graphs with `lab_slide_83mm` get 140 % automatically. With 3 or more graphs on one 16:9 slide they do not fit at that size and are shrunk to about 118 % (3 graphs) or 95 % (4 or 6 graphs), so the text is smaller than 18 pt. When you add to an existing file, its slide size is kept.
 
 ## 4. Make a pptx from Python
 
