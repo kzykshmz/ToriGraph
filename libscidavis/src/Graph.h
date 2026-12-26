@@ -360,8 +360,13 @@ public slots:
     int curveIndex(long key) const { return c_keys.indexOf(key); }
     //! Map curve pointer to index.
     int curveIndex(QwtPlotCurve *c) const;
-    //! map curve title to index
-    int curveIndex(const QString &title) const { return plotItemsList().indexOf(title); }
+    //! Map a curve title or a curveName() to its index. A title that several curves have gives
+    //! the first of them.
+    int curveIndex(const QString &title) const;
+    //! The title of the curve (its Y column), or "title [X column]" when an earlier curve has the
+    //! same title: two curves of one Y column against different X columns are told apart by it in
+    //! the curve lists. curveIndex() accepts both.
+    QString curveName(int index) const;
     //! get curve by index
     QwtPlotCurve *curve(int index) const;
     //! get curve by name
@@ -377,6 +382,8 @@ public slots:
     QStringList curvesList();
     //! Returns the names of all plot items, including spectrograms, as a string list
     QStringList plotItemsList() const;
+    //! "title [X column]", with a number for a later curve of the same two columns
+    QString curveNameWithX(int index) const;
     //! get plotted item by index
     QwtPlotItem *plotItem(int index);
     //! get plot item by index

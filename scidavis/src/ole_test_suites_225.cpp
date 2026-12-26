@@ -11,8 +11,12 @@
 #include "ApplicationWindow.h"
 #include "future/table/AsciiTableImportFilter.h"
 #include "XlsxImport.h"
+#include "DataSetDialog.h"
+#include "IntDialog.h"
 
+#include <QComboBox>
 #include <QDialog>
+#include <QLineEdit>
 #include <QMenu>
 #include <QTimer>
 
@@ -520,6 +524,102 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
             check225(got == QString::fromUtf8(c.want), "225h: units and rows of a paste");
             t->askOnCloseEvent(false);
             app.closeWindow(t);
+        }
+        app.saved = true;
+    }
+
+    // 225i: two curves of the same Y column with different X columns stay apart in the analysis
+    // dialogs, in recalculation and in "Add Error Bars"
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Dup225", { "X1", "Y", "X2", "Err" }, { 0, 1, 2, 3, 4 });
+        t->column(2)->setPlotDesignation(SciDAVis::X);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 1, 2.0 * r);
+            t->setCell(r, 2, 10.0 * r);
+            t->setCell(r, 3, 0.5);
+        }
+        MultiLayer *ml = app.multilayerPlot(t, QStringList() << QStringLiteral("Dup225_Y"),
+                                            Graph::Scatter, 0, -1, QStringLiteral("Dup225_X1"));
+        Graph *g = ml->activeGraph();
+        g->insertCurve(t, QStringLiteral("Dup225_X2"), QStringLiteral("Dup225_Y"), Graph::Scatter);
+        app.activateSubWindow(ml);
+        check225(g->curves() == 2, "225i: two curves on the graph");
+        auto comboWithTwo = [](QWidget *dlg) -> QComboBox * {
+            for (QComboBox *b : dlg->findChildren<QComboBox *>()) {
+                if (b->count() == 2 && b->itemText(0) == QLatin1String("Dup225_Y"))
+                    return b;
+            }
+            return nullptr;
+        };
+        auto lastSlope = [g]() {
+            const QwtPlotCurve *f = g->curve(g->curves() - 1);
+            const int n = f ? int(f->dataSize()) : 0;
+            return n < 2 ? 0.0 : (f->y(n - 1) - f->y(0)) / (f->x(n - 1) - f->x(0));
+        };
+        auto isClose = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+
+        { // the integration limits follow the chosen curve
+            IntDialog dlg(&app);
+            dlg.setGraph(g);
+            QComboBox *box = comboWithTwo(&dlg);
+            check225(box && box->itemText(0) != box->itemText(1),
+                     "225i: the two curves have different names in the dialog");
+            if (box) {
+                box->setCurrentIndex(1);
+                emit box->activated(box->currentText());
+                const QList<QLineEdit *> edits = dlg.findChildren<QLineEdit *>();
+                bool found = false;
+                for (QLineEdit *e : edits)
+                    found = found || isClose(QLocale().toDouble(e->text()), 40.0);
+                check225(found, "225i: the upper limit is that of the second curve");
+            }
+        }
+        { // the fit runs on the chosen curve and its link recalculates the same curve
+            DataSetDialog dlg(QStringLiteral("Curve"), &app);
+            dlg.setGraph(g);
+            dlg.setOperationType(QStringLiteral("fitLinear"));
+            QComboBox *box = comboWithTwo(&dlg);
+            if (box)
+                box->setCurrentIndex(1);
+            dlg.accept();
+            check225(g->curves() == 3 && isClose(lastSlope(), 0.2),
+                     "225i: the linear fit must use the second curve");
+            RecalcManager *mgr = RecalcManager::instance(&app);
+            t->setColName(2, QStringLiteral("X9"));
+            for (int r = 0; r < 5; ++r)
+                t->setCell(r, 1, 4.0 * r);
+            g->updateCurvesData(t, QStringLiteral("Dup225_Y"));
+            mgr->recalculateAll(g);
+            check225(isClose(lastSlope(), 0.4),
+                     "225i: the recalculation must stay on the second curve");
+            const QString xml = mgr->saveLinksXmlForGraph(g);
+            check225(xml.contains(QLatin1String("Dup225_X9")),
+                     "225i: the link names the second curve after a rename");
+        }
+        { // Filter::setInterval() keeps the curve
+            LinearFit fit(&app, g, g->analysableCurvesList().value(1));
+            fit.setInterval(0.0, 20.0);
+            fit.fit();
+            check225(fit.results().size() == 2 && isClose(fit.results()[1], 0.4),
+                     "225i: a new interval must not switch the curve");
+        }
+        { // the error bars go to the chosen curve
+            const int before = g->curves();
+            app.defineErrorBars(g->analysableCurvesList().value(1), QStringLiteral("Dup225_Err"),
+                                QwtErrorPlotCurve::Vertical);
+            auto *er = dynamic_cast<QwtErrorPlotCurve *>(g->curve(g->curves() - 1));
+            check225(g->curves() == before + 1 && er && er->masterCurve() == g->curve(1),
+                     "225i: error bars must belong to the second curve");
+        }
+        { // one curve per Y column: the name is the column, as before
+            check225(g->analysableCurvesList().value(0) == QLatin1String("Dup225_Y"),
+                     "225i: the first curve keeps its plain name");
+            g->removeCurve(0);
+            check225(g->analysableCurvesList().value(0) == QLatin1String("Dup225_Y"),
+                     "225i: a single curve has its plain name");
         }
         app.saved = true;
     }

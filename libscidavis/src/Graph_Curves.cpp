@@ -222,13 +222,62 @@ void resetLinearColorAxisIfNeeded(Plot *plot, const Spectrogram *owner, int axis
 }
 } // namespace
 
+int Graph::curveIndex(const QString &title) const
+{
+    const int index = plotItemsList().indexOf(title);
+    if (index >= 0 || !title.endsWith(QLatin1Char(']')))
+        return index;
+    for (int i = 0; i < n_curves && i < c_keys.size(); i++) {
+        const QwtPlotItem *it = d_plot->plotItem(c_keys[i]);
+        if (it && title.startsWith(it->title().text()) && curveNameWithX(i) == title)
+            return i;
+    }
+    return -1;
+}
+
+QString Graph::curveNameWithX(int index) const
+{
+    auto xColumn = [this](int i) {
+        const auto *c = dynamic_cast<const DataCurve *>(d_plot->curve(c_keys[i]));
+        return c ? c->xColumnName() : QString();
+    };
+    const QString title = d_plot->plotItem(c_keys[index])->title().text();
+    const QString x = xColumn(index);
+    int count = 1;
+    for (int i = 0; i < index; i++) {
+        const QwtPlotItem *it = d_plot->plotItem(c_keys[i]);
+        if (it && it->title().text() == title && xColumn(i) == x)
+            ++count;
+    }
+    QStringList parts;
+    if (!x.isEmpty())
+        parts << x;
+    if (count > 1 || x.isEmpty())
+        parts << QString::number(count);
+    return title + QStringLiteral(" [") + parts.join(QStringLiteral(", ")) + QLatin1Char(']');
+}
+
+QString Graph::curveName(int index) const
+{
+    if (index < 0 || index >= n_curves || index >= c_keys.size()
+        || !d_plot->plotItem(c_keys[index]))
+        return QString();
+    const QString title = d_plot->plotItem(c_keys[index])->title().text();
+    for (int i = 0; i < index; i++) {
+        const QwtPlotItem *it = d_plot->plotItem(c_keys[i]);
+        if (it && it->title().text() == title)
+            return curveNameWithX(index);
+    }
+    return title;
+}
+
 QStringList Graph::analysableCurvesList()
 {
     QStringList cList;
     for (int i = 0; i < n_curves && i < c_keys.size(); i++) {
         QwtPlotCurve *c = d_plot->curve(c_keys[i]);
         if (c && c_type[i] != ErrorBars)
-            cList << c->title().text();
+            cList << curveName(i);
     }
     return cList;
 }
@@ -242,9 +291,9 @@ QStringList Graph::dataCurvesList()
         if (!c || c_type[i] == ErrorBars || isAuxiliaryOrFitCurve(c, false))
             continue;
         if (dynamic_cast<FunctionCurve *>(c))
-            functions << c->title().text();
+            functions << curveName(i);
         else
-            data << c->title().text();
+            data << curveName(i);
     }
     if (!data.isEmpty())
         return data;
@@ -288,12 +337,12 @@ int Graph::selectedCurveID()
 QString Graph::selectedCurveTitle()
 {
     if (d_range_selector && d_range_selector->selectedCurve())
-        return d_range_selector->selectedCurve()->title().text();
+        return curveName(curveIndex(d_range_selector->selectedCurve()));
     if ((d_selection.kind == GraphSelection::Curve
          || d_selection.kind == GraphSelection::ErrorBars)
         && d_selection.primaryId >= 0 && d_selection.primaryId < n_curves) {
-        if (const QwtPlotCurve *c = curve(d_selection.primaryId))
-            return c->title().text();
+        if (curve(d_selection.primaryId))
+            return curveName(d_selection.primaryId);
     }
     return {};
 }

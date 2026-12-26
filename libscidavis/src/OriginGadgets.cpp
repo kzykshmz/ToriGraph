@@ -4782,7 +4782,7 @@ QVector<QPair<QString, double>> VerticalCursorTool::interpolatedValuesForGraph(G
         QwtPlotCurve *c = g->curve(i);
         if (!c || !c->isVisible())
             continue;
-        if (!analysable.isEmpty() && !analysable.contains(c->title().text())
+        if (!analysable.isEmpty() && !analysable.contains(g->curveName(i))
             && ctype != Graph::Function)
             continue;
         double yVal = 0.0;

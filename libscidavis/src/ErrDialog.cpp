@@ -181,8 +181,14 @@ ErrDialog::ErrDialog(QWidget *parent, Qt::WindowFlags fl)
     connect(yErrBox, SIGNAL(toggled(bool)), this, SLOT(onCurveOrDirectionChanged()));
 }
 
-int ErrDialog::findMatchingTableIndex(const QString &curveName, QString *outShortColName) const
+int ErrDialog::findMatchingTableIndex(const QString &name, QString *outShortColName) const
 {
+    // "Table_Y [Table_X2]": a second curve of the column (Graph::curveName())
+    QString curveName = name;
+    const int bracket = name.lastIndexOf(QLatin1String(" ["));
+    if (bracket > 0 && name.endsWith(QLatin1Char(']')))
+        curveName.truncate(bracket);
+
     if (outShortColName)
         outShortColName->clear();
     if (curveName.isEmpty() || curveName.contains(QLatin1Char('=')))

@@ -2469,7 +2469,8 @@ void ApplicationWindow::defineErrorBars(const QString &name, int type, const QSt
     if (xColName.isEmpty())
         return;
 
-    const QString srcColName = (direction == QwtErrorPlotCurve::Horizontal) ? xColName : name;
+    const QString yColName = master_curve->title().text();
+    const QString srcColName = (direction == QwtErrorPlotCurve::Horizontal) ? xColName : yColName;
     const int srcColIdx = w->colIndex(srcColName);
     Column *data = (srcColIdx >= 0) ? w->column(srcColIdx) : nullptr;
     if (!data)
@@ -2544,7 +2545,7 @@ void ApplicationWindow::defineErrorBars(const QString &name, int type, const QSt
     const QString beforeSnap = ml->captureUndoSnapshot();
     w->d_future_table->addChild(errors);
     const QString fullErrColName = QString(w->name()) + QStringLiteral("_") + errors->name();
-    g->addErrorBars(xColName, name, w, fullErrColName, direction);
+    g->addErrorBars(xColName, yColName, w, fullErrColName, direction);
     g->updatePlot();
     ml->pushUndoSnapshot(tr("Add Error Bars"), beforeSnap);
     if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == ml)
@@ -2614,9 +2615,11 @@ void ApplicationWindow::defineErrorBars(const QString &curveName, const QString 
 
     const int validErrRows = countValidNumeric(errColPtr);
     int validDataRows = 0;
-    if (DataCurve *mc = dynamic_cast<DataCurve *>(g->curve(curveName))) {
-        const QString dataColName =
-                (direction == QwtErrorPlotCurve::Horizontal) ? mc->xColumnName() : curveName;
+    DataCurve *mc = dynamic_cast<DataCurve *>(g->curve(curveName));
+    if (mc) {
+        const QString dataColName = (direction == QwtErrorPlotCurve::Horizontal)
+                ? mc->xColumnName()
+                : mc->title().text();
         const int dataColIdx = w->colIndex(dataColName);
         Column *dataColPtr = (dataColIdx >= 0 && w->d_future_table)
                 ? w->d_future_table->column(dataColIdx)
@@ -2635,7 +2638,10 @@ void ApplicationWindow::defineErrorBars(const QString &curveName, const QString 
     }
 
     const QString beforeSnap = ml->captureUndoSnapshot();
-    g->addErrorBars(curveName, errTable, errColumnName, direction);
+    if (mc)
+        g->addErrorBars(mc->xColumnName(), mc->title().text(), errTable, errColumnName, direction);
+    else
+        g->addErrorBars(curveName, errTable, errColumnName, direction);
     g->updatePlot();
     ml->pushUndoSnapshot(tr("Add Error Bars"), beforeSnap);
     if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == ml)
