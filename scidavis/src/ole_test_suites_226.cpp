@@ -9,7 +9,9 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Note.h"
 #include "SettingsTransfer.h"
+#include "future/lib/IntervalAttribute.h"
 
 #include <QJsonObject>
 #include <QSettings>
@@ -246,6 +248,108 @@ void restoredProjectGuard226()
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 }
 
+//! IntervalAttribute<bool> (empty and masked rows) against a plain list of flags.
+void intervalAttribute226()
+{
+    const int rows = 60;
+    quint32 seed = 226;
+    auto rnd = [&seed](int n) {
+        seed = seed * 1664525u + 1013904223u;
+        return int((seed >> 8) % quint32(n));
+    };
+    IntervalAttribute<bool> attr;
+    QVector<bool> model(rows, false);
+    for (int step = 0; step < 4000; ++step) {
+        const int first = rnd(rows);
+        const int last = qMin(rows - 1, first + rnd(6));
+        const int op = rnd(10);
+        if (op < 7) {
+            const bool on = op < 4;
+            attr.setValue(Interval<int>(first, last), on);
+            for (int r = first; r <= last; ++r)
+                model[r] = on;
+        } else if (op == 7) {
+            attr.insertRows(first, last - first + 1);
+            model.insert(first, last - first + 1, false);
+            model.resize(rows);
+            attr.removeRows(rows, 6);
+        } else if (op == 8) {
+            attr.removeRows(first, last - first + 1);
+            model.remove(first, last - first + 1);
+            model.resize(rows);
+        } else {
+            const int extra = rnd(rows);
+            attr.setValues({ Interval<int>(first, last), Interval<int>(extra, extra) });
+            for (int r = first; r <= last; ++r)
+                model[r] = true;
+            model[extra] = true;
+        }
+        bool same = true;
+        for (int r = 0; r < rows; ++r)
+            same = same && attr.isSet(r) == model.at(r);
+        const QList<Interval<int>> runs = attr.intervals();
+        for (int k = 1; k < runs.size(); ++k)
+            same = same && runs.at(k).start() > runs.at(k - 1).end();
+        if (!same) {
+            std::cerr << "226e: step " << step << " op " << op << std::endl;
+            check226(false, "226e: IntervalAttribute differs from the plain flags");
+            return;
+        }
+    }
+}
+
+//! A note comes back with its indentation and blank lines, however often it is saved.
+void noteText226(ApplicationWindow *mw)
+{
+    for (const QString &text : { QStringLiteral("    a\tb\n    c  \n\n"),
+                                 QStringLiteral("\n\n  x"), QString(), QStringLiteral("one") }) {
+        QString now = text;
+        for (int pass = 0; pass < 2; ++pass) {
+            Note *a = mw->newNote();
+            a->setText(now);
+            const QStringList lines = a->saveToString(QStringLiteral("geometry\n"))
+                                              .split(QLatin1Char('\n'));
+            Note *b = mw->newNote();
+            // as the project reader passes them: from AutoExec to </content>
+            const int from = lines.indexOf(QStringLiteral("AutoExec\t0"));
+            b->restore(lines.mid(from, lines.indexOf(QStringLiteral("</note>")) - from));
+            now = b->text();
+            close226(a);
+            close226(b);
+        }
+        check226(now == text, "226f: note text changed by save and restore");
+    }
+}
+
+//! A formula reads the rows above it in its own column, as calculated, in any column type.
+void ownColumnFormula226(ApplicationWindow *mw)
+{
+    Table *t = mw->newTable(QStringLiteral("T226g"), 4, 2);
+    for (int r = 0; r < 4; ++r) {
+        t->setCell(r, 0, double(r + 1));
+        t->setCell(r, 1, 7.0);
+    }
+    const QString own = t->colLabel(1), a = t->colLabel(0);
+    t->setCommand(1, QStringLiteral("if(i==1,%1,%2[i-1]+%1)").arg(a, own));
+    for (int pass = 0; pass < 3; ++pass) {
+        t->recalculate(1, false);
+        for (int r = 0; r < 4; ++r)
+            check226(t->cell(r, 1) == (r + 1) * (r + 2) / 2.0, "226g: running sum");
+    }
+    check226(t->column(1)->formulaError().isEmpty(), "226g: running sum reports an error");
+    t->setCell(1, 1, 100.0);
+    t->setCommand(1, QStringLiteral("if(i==1,%1,%2[i-1]+%1)").arg(a, own));
+    t->recalculate(1, false);
+    check226(t->cell(3, 1) == 10.0, "226g: running sum after an edit");
+
+    t->setCommand(1, QStringLiteral("%1[i+1]+1").arg(own));
+    t->recalculate(1, false);
+    check226(!t->column(1)->formulaError().isEmpty(), "226g: forward reference without error");
+    check226(t->cell(3, 1) == 10.0 && t->cell(0, 1) == 1.0,
+             "226g: a circular formula changed the values");
+    close226(t);
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -258,6 +362,9 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     titleLineBreaks226(mw);
     rightAxisColor226(mw);
     restoredProjectGuard226();
+    intervalAttribute226();
+    noteText226(mw);
+    ownColumnFormula226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;

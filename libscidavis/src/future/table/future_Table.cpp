@@ -4836,7 +4836,7 @@ void Table::convertColumnToTextKeepingMixed(Column *col, bool exactNumbers)
         const int rows = col->rowCount();
         QStringList texts;
         texts.reserve(rows);
-        QVector<Interval<int>> invalid;
+        QList<Interval<int>> invalid;
         for (int r = 0; r < rows; ++r) {
             if (col->isInvalid(r)) {
                 texts << QString();
@@ -4851,8 +4851,7 @@ void Table::convertColumnToTextKeepingMixed(Column *col, bool exactNumbers)
         col->setColumnMode(SciDAVis::ColumnMode::Text);
         if (rows > 0) {
             col->replaceTexts(0, texts);
-            for (const Interval<int> &iv : invalid)
-                col->setInvalid(iv, true);
+            col->setInvalid(invalid);
         }
     } else {
         col->setColumnMode(SciDAVis::ColumnMode::Text);

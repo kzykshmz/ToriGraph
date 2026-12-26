@@ -118,7 +118,7 @@ QString Note::saveToString(const QString &info)
     s += info;
     s += "WindowLabel\t" + windowLabel() + "\t" + QString::number(captionPolicy()) + "\n";
     s += "AutoExec\t" + QString(autoExec ? "1" : "0") + "\n";
-    s += "<content>\n" + escapeNoteClosingTags(te->toPlainText().trimmed()) + "\n</content>";
+    s += "<content>\n" + escapeNoteClosingTags(te->toPlainText()) + "\n</content>";
     s += "\n</note>\n";
     return s;
 }
@@ -139,8 +139,10 @@ void Note::restore(const QStringList &data)
 
     if (line != data.end() && *line == "<content>")
         line++;
+    QStringList text;
     while (line != data.end() && *line != "</content>")
-        te->insertPlainText(unescapeNoteClosingTags(*line++) + "\n");
+        text << unescapeNoteClosingTags(*line++);
+    te->insertPlainText(text.join(QLatin1Char('\n')));
 }
 
 void Note::setAutoexec(bool exec)

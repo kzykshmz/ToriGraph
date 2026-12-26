@@ -41,8 +41,10 @@ public:
 
     //! Import an .opju file and optionally report imported object counts. `codePage` is the
     //! Windows code page (e.g. 932) for 8-bit text of CPYUA files; 0 = automatic detection.
+    //! `codecName` is the encoding (e.g. "windows-1252") of texts that are not valid UTF-8.
     static bool importFile(ApplicationWindow *app, const QString &fileName,
-                           QString *outError, ImportStats *outStats, int codePage = 0);
+                           QString *outError, ImportStats *outStats, int codePage = 0,
+                           const QString &codecName = QString());
 
     //! The plot coordinate of an Origin date value (astronomical Julian day - 0.5, days starting at
     //! midnight): where a curve puts the DateTime cell holding that date, i.e. the astronomical

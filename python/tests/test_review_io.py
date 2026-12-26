@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import time
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterator
 
@@ -84,3 +86,208 @@ def test_append_into_untitled_project_does_not_adopt_the_file(
     with pytest.raises(tg.ToriGraphError):
         app.save_project()  # still untitled: a path is required
     assert library.read_bytes() == content
+
+
+# --- review round 2 ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "ref", ['cell("D",i-1)', 'col("D",i-1)', "D[i-1]", 'cell(i-1,"D")', "col(4)[i-1]"]
+)
+def test_formula_reads_the_rows_above_it(fresh_app: tg.Session, ref: str) -> None:
+    n = [1.0, 2, 3, 4]
+    t = fresh_app.create_table({"A": n, "B": n, "C": n, "D": [0.0] * 4}, name="T")
+    result = t.set_formula("D", f"if(i==1,A,{ref}+A)")
+    assert result["formula_error"] == ""
+    assert t.get_column("D") == [1, 3, 6, 10]
+    fresh_app.call("table.recalculate", table="T")
+    assert t.get_column("D") == [1, 3, 6, 10]
+    t.set_column("A", [2.0, 2, 2, 2])
+    assert t.get_column("D") == [2, 4, 6, 8]
+
+
+def test_formula_reading_rows_not_calculated_yet_is_circular(fresh_app: tg.Session) -> None:
+    t = fresh_app.create_table({"A": [1.0, 2, 3, 4], "D": [5.0, 6, 7, 8]}, name="T")
+    for formula in ("D[i]*2", "if(i==4,A,D[i+1]+A)"):
+        for _ in range(2):
+            assert "Circular reference" in t.set_formula("D", formula)["formula_error"]
+            assert t.get_column("D") == [5, 6, 7, 8]
+    # a start value typed into the column itself stays as it is
+    assert t.set_formula("D", "if(i==1,D[1],D[i-1]*2)")["formula_error"] == ""
+    assert t.get_column("D") == [5, 10, 20, 40]
+
+
+def test_formula_may_continue_on_the_next_line(fresh_app: tg.Session) -> None:
+    t = fresh_app.create_table({"A": [1.0, 2], "B": [10.0, 20], "C": [0.0, 0]}, name="T")
+    for formula, expected in (
+        ("if(A>1,\n A,\n B)", [10, 2]),
+        ("if(\n  A>1, # condition\n  A,\n  B\n)", [10, 2]),
+        ("A +\n B", [11, 22]),
+        ("(A\n + B)", [11, 22]),
+        ("max(B\n -A, 1)", [9, 18]),
+        ("x=A*2\nx+B", [12, 24]),
+        ("x=A*2;\n-x", [-2, -4]),
+    ):
+        assert t.set_formula("C", formula)["formula_error"] == "", formula
+        assert t.get_column("C") == expected, formula
+
+
+def test_scattered_empty_cells_take_linear_time(fresh_app: tg.Session, tmp_path: Path) -> None:
+    n = 40000  # took 20 to 30 s for each of the steps
+    y = [float(i) if i % 2 else None for i in range(n)]
+    csv = tmp_path / "gaps.csv"
+    rows = "".join(f"{i},{'' if v is None else v}\n" for i, v in enumerate(y))
+    csv.write_text("x,y\n" + rows, encoding="utf-8")
+    start = time.monotonic()
+    t = fresh_app.import_csv(csv)
+    assert t.get_column("y") == y
+    u = fresh_app.create_table({"x": list(range(n)), "y": y, "z": y}, name="U")
+    u.set_formula("z", "y*2")
+    assert u.get_column("z") == [None if v is None else 2 * v for v in y]
+    elapsed = time.monotonic() - start
+    assert elapsed < 15, f"{elapsed:.1f} s"
+
+
+TEST_DATA = Path(__file__).resolve().parents[2] / "test"
+
+
+def test_opj_columns_with_a_few_texts_stay_numeric(
+    fresh_app: tg.Session, tmp_path: Path
+) -> None:
+    app = fresh_app
+    app.import_opj(TEST_DATA / "USstates.opj")
+    t = app.table("USstates")
+    assert [c["mode"] for c in t.info()["columns"]] == ["numeric", "numeric"]
+    assert sum(v is not None for v in t.get_column("A")) == 8827
+    t.export_csv(tmp_path / "us.csv")  # the texts are kept in the empty cells
+    lines = (tmp_path / "us.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert lines.count("--,--") == 484
+    curve = app.call("graph.get_info", graph="Graph1")["layers"][0]["curves"][0]
+    assert -180 < curve["x_min"] < curve["x_max"] < -60
+    assert 15 < curve["y_min"] < curve["y_max"] < 75
+
+
+def _write_opju(path: Path, xml: str, encoding: str = "utf-8") -> Path:
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Project.xml", xml.encode(encoding))
+    return path
+
+
+def test_missing_cells_of_origin_matrices_are_empty(fresh_app: tg.Session, tmp_path: Path) -> None:
+    app = fresh_app
+    app.import_opj(TEST_DATA / "Histo.opj")
+    cells = app.matrix("Sdp900001a").get_data()
+    flat = [v for row in cells for v in row]
+    assert sum(v is None or v != v for v in flat) == 34 and 0.0 not in flat
+    app.new_project(force=True)
+    app.import_opj(
+        _write_opju(
+            tmp_path / "m.opju",
+            '<OriginProject><Matrix name="M1" rows="2" cols="3">'
+            "<Data>1 -- 3\n-1.23456789e-300 5 0</Data></Matrix></OriginProject>",
+        )
+    )
+    rows = app.matrix("M1").get_data()
+    assert [[None if v is None or v != v else v for v in r] for r in rows] == [
+        [1, None, 3],
+        [None, 5, 0],
+    ]
+
+
+def test_codec_of_import_opj(fresh_app: tg.Session, tmp_path: Path) -> None:
+    app = fresh_app
+    xml = (
+        '<OriginProject><Spreadsheet name="Zb"><Column name="A" type="X"><Data>1,2</Data></Column>'
+        '<Column name="Größe" type="Y"><Data>3,4</Data></Column></Spreadsheet></OriginProject>'
+    )
+    old = _write_opju(tmp_path / "cp1252.opju", xml, "cp1252")
+    utf8 = _write_opju(tmp_path / "utf8.opju", xml)
+    for path, codec in ((old, "windows-1252"), (old, "ISO-8859-1"), (utf8, "Shift-JIS")):
+        app.new_project(force=True)
+        app.import_opj(path, codec=codec)
+        assert app.table("Zb").info()["columns"][1]["name"] == "Größe"
+    for path in (old, TEST_DATA / "Histo.opj"):
+        with pytest.raises(tg.ToriGraphError, match="no-such-codec"):
+            app.import_opj(path, codec="no-such-codec")
+
+
+def test_note_text_is_saved_unchanged(fresh_app: tg.Session, tmp_path: Path) -> None:
+    app = fresh_app
+    app.create_table({"x": [1.0]}, name="A")
+    prj = tmp_path / "note.sciprj"
+    app.save_project(prj)
+    text = prj.read_text(encoding="utf-8")
+    geometry = next(line for line in text.splitlines() if line.startswith("geometry\t"))
+    body = "\n    Al 5.5\tZn 2.5\n    Al 6.0\tZn 2.0  \n\n"
+    note = (
+        f"<note>\nNotes1\t2026-01-01 00:00:00\n{geometry}\nWindowLabel\t\t2\nAutoExec\t0\n"
+        f"<content>\n{body}\n</content>\n</note>\n"
+    )
+    at = text.rindex("</folder>") if "</folder>" in text else text.index("<log>")
+    prj.write_text(
+        text[:at].replace("<windows>\t1", "<windows>\t2") + note + text[at:], encoding="utf-8"
+    )
+    for _ in range(2):
+        app.open_project(prj, force=True)
+        app.save_project(prj)
+        saved = prj.read_text(encoding="utf-8")
+        assert saved.split("<content>\n")[1].split("\n</content>")[0] == body
+
+
+def _write_xlsx(path: Path, cells: str, style_format: str) -> Path:
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg = "http://schemas.openxmlformats.org/package/2006"
+    ct = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    parts = {
+        "[Content_Types].xml": f'<Types xmlns="{pkg}/content-types">'
+        '<Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" '
+        'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        f'<Override PartName="/xl/workbook.xml" ContentType="{ct}.sheet.main+xml"/>'
+        f'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="{ct}.worksheet+xml"/>'
+        f'<Override PartName="/xl/styles.xml" ContentType="{ct}.styles+xml"/></Types>',
+        "_rels/.rels": f'<Relationships xmlns="{pkg}/relationships"><Relationship Id="r1" '
+        f'Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets>'
+        '<sheet name="S" sheetId="1" r:id="r1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{pkg}/relationships">'
+        f'<Relationship Id="r1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/>'
+        f'<Relationship Id="r2" Type="{rel}/styles" Target="styles.xml"/></Relationships>',
+        "xl/styles.xml": f'<styleSheet xmlns="{main}"><numFmts count="1"><numFmt numFmtId="164" '
+        f'formatCode="{style_format}"/></numFmts><cellXfs count="2"><xf numFmtId="0"/>'
+        '<xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>',
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{main}"><sheetData>{cells}</sheetData>'
+        "</worksheet>",
+    }
+    with zipfile.ZipFile(path, "w") as z:
+        for name, text in parts.items():
+            z.writestr(name, text)
+    return path
+
+
+def test_excel_times_keep_their_milliseconds(fresh_app: tg.Session, tmp_path: Path) -> None:
+    def rows(values: list, extra: str = "") -> str:
+        out = '<row r="1"><c r="A1" t="inlineStr"><is><t>t</t></is></c></row>'
+        for i, v in enumerate(values, 2):
+            out += f'<row r="{i}"><c r="A{i}" s="1"><v>{v!r}</v></c></row>'
+        return out + extra
+
+    day = 45296.5  # 2024-01-05 12:00
+    ms = [day + k * 0.125 / 86400 for k in range(4)]
+    expected = [f"2024-01-05 12:00:00.{k * 125:03d}" for k in range(4)]
+    book = _write_xlsx(tmp_path / "ms.xlsx", rows(ms), "yyyy/mm/dd hh:mm:ss.000")
+    t = fresh_app.import_xlsx(book)[0]
+    assert t.get_column("t") == expected
+    t.export_csv(tmp_path / "ms.csv")
+    assert (tmp_path / "ms.csv").read_text(encoding="utf-8-sig").split("\n")[1:5] == expected
+    # in a column of texts, too
+    words = "".join(
+        f'<row r="{r}"><c r="A{r}" t="inlineStr"><is><t>start</t></is></c></row>' for r in (6, 7, 8)
+    )
+    book = _write_xlsx(tmp_path / "mixed.xlsx", rows(ms, words), "yyyy/mm/dd hh:mm:ss.000")
+    values = fresh_app.import_xlsx(book)[0].get_column("t")
+    assert values == ["2024-01-05 12:00:00"] + expected[1:] + ["start"] * 3
+    # whole seconds are shown as before
+    book = _write_xlsx(tmp_path / "s.xlsx", rows([day, day + 1 / 86400]), "yyyy/mm/dd hh:mm:ss")
+    values = fresh_app.import_xlsx(book)[0].get_column("t")
+    assert values == ["2024-01-05 12:00:00", "2024-01-05 12:00:01"]

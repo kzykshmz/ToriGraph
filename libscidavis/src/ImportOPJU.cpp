@@ -41,6 +41,7 @@
 #include <QMessageBox>
 #include <QPen>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QStatusBar>
@@ -228,6 +229,11 @@ inline bool isOriginMissingNumericText(const QString &s)
     return false;
 }
 
+// The text encoding the user chose for the file being imported (ImportOPJU::importFile), or null.
+// Origin writes .opju texts as UTF-8; the choice is for 8-bit texts that are not valid UTF-8, so a
+// choice remembered from an older .opj cannot garble them.
+QTextCodec *g_opjuChosenCodec = nullptr;
+
 QString decodeTextBytes(const QByteArray &bytes, const QString &encodingHint = QString())
 {
     if (bytes.isEmpty())
@@ -290,6 +296,8 @@ QString decodeTextBytes(const QByteArray &bytes, const QString &encodingHint = Q
         if (state.invalidChars == 0)
             return s;
     }
+    if (g_opjuChosenCodec)
+        return g_opjuChosenCodec->toUnicode(bytes);
     if (QTextCodec *sjis = QTextCodec::codecForName("Shift-JIS")) {
         QTextCodec::ConverterState state;
         const QString s = sjis->toUnicode(bytes.constData(), bytes.size(), &state);
@@ -1276,7 +1284,7 @@ bool decodeBinaryIntoMatrix(const QByteArray &rawBytes, OpjuMatrix &mat, QString
             readF64LE(payload, p, v);
             break;
         }
-        mat.values.append(isOriginMissingDouble(v) ? 0.0 : v);
+        mat.values.append(isOriginMissingDouble(v) ? std::numeric_limits<double>::quiet_NaN() : v);
     }
     return true;
 }
@@ -2125,7 +2133,9 @@ private:
                                 bool ok = false;
                                 const double v =
                                         txt.midRef(tokStart, p - tokStart).toDouble(&ok);
-                                mat.values.append((ok && !isOriginMissingDouble(v)) ? v : 0.0);
+                                mat.values.append((ok && !isOriginMissingDouble(v))
+                                                   ? v
+                                                   : std::numeric_limits<double>::quiet_NaN());
                                 ++colsInRow;
                             }
                             if (invalidDims)
@@ -2169,7 +2179,9 @@ private:
                             }
                             bool ok = false;
                             const double v = xr.readElementText().trimmed().toDouble(&ok);
-                            mat.values.append((ok && !isOriginMissingDouble(v)) ? v : 0.0);
+                            mat.values.append((ok && !isOriginMissingDouble(v))
+                                               ? v
+                                               : std::numeric_limits<double>::quiet_NaN());
                             ++c;
                         } else {
                             xr.skipCurrentElement();
@@ -2999,6 +3011,16 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                     ? QStringLiteral("yyyy-MM-dd")
                     : ((src.dataType == OpjuDataType::Time) ? QStringLiteral("hh:mm:ss")
                                                             : QStringLiteral("yyyy-MM-dd hh:mm:ss"));
+            // the milliseconds are shown when there are any (the exports write the shown text)
+            auto setDateFormat = [&src, &dateFmt](Column *c) {
+                bool anyMs = false;
+                for (int r = 0; !anyMs && r < c->rowCount(); ++r)
+                    anyMs = !c->isInvalid(r) && c->timeAt(r).msec() != 0;
+                if (auto *dt2s = qobject_cast<DateTime2StringFilter *>(c->outputFilter()))
+                    dt2s->setFormat(anyMs && src.dataType != OpjuDataType::Date
+                                            ? dateFmt + QStringLiteral(".zzz")
+                                            : dateFmt);
+            };
             bool populatedDate = false;
             if (src.dataType == OpjuDataType::Date)
                 originDateCols.insert(col, ImportOPJU::OriginAxisValueKind::Date);
@@ -3019,8 +3041,7 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                         col->setValueAt(r, v - dayOffset);
                 }
                 col->setColumnMode(SciDAVis::ColumnMode::DateTime);
-                if (auto *dt2s = qobject_cast<DateTime2StringFilter *>(col->outputFilter()))
-                    dt2s->setFormat(dateFmt);
+                setDateFormat(col);
                 populatedDate = true;
             } else if (isDateLike && src.hasText && !src.textValues.isEmpty()) {
                 const int nRows = std::min(src.textValues.size(), maxRows);
@@ -3057,12 +3078,11 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                 }
                 if (anyValidDate) {
                     col->setColumnMode(SciDAVis::ColumnMode::DateTime);
-                    if (auto *dt2s = qobject_cast<DateTime2StringFilter *>(col->outputFilter()))
-                        dt2s->setFormat(dateFmt);
                     for (int r = 0; r < nRows; ++r) {
                         if (parsedDates[r].isValid())
                             col->setDateTimeAt(r, parsedDates[r]);
                     }
+                    setDateFormat(col);
                     populatedDate = true;
                 }
             }
@@ -3149,7 +3169,9 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
         if (m.hasCoords)
             mat->setCoordinates(m.xStart, m.xEnd, m.yStart, m.yEnd);
 
-        QVector<qreal> cells(static_cast<int>(totalCells), 0.0);
+        // cells missing in the file are empty cells (NaN), not zeros
+        const double missing = std::numeric_limits<double>::quiet_NaN();
+        QVector<qreal> cells(static_cast<int>(totalCells), missing);
         const qint64 srcSize = static_cast<qint64>(m.values.size());
         for (int r = 0; r < m.rows; ++r) {
             const qint64 rowBase = static_cast<qint64>(r) * static_cast<qint64>(m.cols);
@@ -3159,7 +3181,7 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                     const double v = m.values[static_cast<int>(srcIdx)];
                     const qint64 dstIdx = static_cast<qint64>(c) * static_cast<qint64>(m.rows)
                             + static_cast<qint64>(r);
-                    cells[static_cast<int>(dstIdx)] = std::isfinite(v) ? v : 0.0;
+                    cells[static_cast<int>(dstIdx)] = isOriginMissingDouble(v) ? missing : v;
                 }
             }
         }
@@ -4574,9 +4596,13 @@ bool ImportOPJU::importFile(ApplicationWindow *app, const QString &fileName, QSt
 }
 
 bool ImportOPJU::importFile(ApplicationWindow *app, const QString &fileName, QString *outError,
-                            ImportStats *outStats, int codePage)
+                            ImportStats *outStats, int codePage, const QString &codecName)
 {
     registerOpjuTranslations();
+    const QScopedValueRollback<QTextCodec *> chosenCodec(
+            g_opjuChosenCodec,
+            codecName.trimmed().isEmpty() ? nullptr
+                                          : QTextCodec::codecForName(codecName.trimmed().toUtf8()));
     if (!app) {
         if (outError)
             *outError = QStringLiteral("ApplicationWindow is null.");

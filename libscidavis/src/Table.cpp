@@ -84,6 +84,7 @@
 #include <QTextCursor>
 #include <QUndoStack>
 #include <QRegularExpression>
+#include "MuParserScript.h"
 #include "Script.h"
 #include "I18nJapanese.h"
 #include <mutex>
@@ -1437,6 +1438,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
     if (!col_ptr || !scriptEnv)
         return false;
     QList<Interval<int>> evalIntervals;
+    bool keepOldValues = false;
     const bool ok = [&]() -> bool {
 
     if (only_selected_rows && selectedRowCount(false) < 2)
@@ -1458,7 +1460,56 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                 Interval<int>::subtractIntervalFromList(&formula_intervals, i);
         }
     }
+    // from top to bottom, as a formula may refer to the rows above it
+    std::sort(formula_intervals.begin(), formula_intervals.end(),
+              [](const Interval<int> &a, const Interval<int> &b) { return a.start() < b.start(); });
     evalIntervals = formula_intervals;
+
+    // The rows calculated so far are not in the column yet: a formula that refers to its own column
+    // (D[i-1] + A) reads them from the results. A row that is still to be calculated is read as
+    // it was before; that is only right if the calculation then leaves it as it is.
+    struct EarlyRead
+    {
+        bool filled;
+        double value;
+    };
+    QHash<int, EarlyRead> earlyReads;
+    std::function<bool(int, double &)> computed; // result of a row of start_row..eval_row - 1
+    int start_row = 0;
+    int end_row = -1;
+    int eval_row = 0;
+    const MuParserScript::OwnColumnReader ownColumn(col_ptr, [&](int row, double &value) {
+        if (row >= start_row && row < eval_row)
+            return computed(row, value);
+        const bool filled = MuParserScript::cellNumber(col_ptr, row, value);
+        if (row >= eval_row && !earlyReads.contains(row))
+            earlyReads.insert(row, { filled, filled ? value : 0.0 });
+        return filled;
+    });
+    auto sameAsRead = [&earlyReads](int row, bool filled, double value) {
+        const EarlyRead was = earlyReads.value(row);
+        return was.filled == filled
+                && (!filled || was.value == value || (std::isnan(was.value) && std::isnan(value)));
+    };
+    auto circular = [&]() {
+        keepOldValues = true;
+        if (errorOut)
+            *errorOut = tr("Circular reference: the formula depends on its own result. "
+                           "The values were not updated.");
+        return false;
+    };
+    // after the last row of an interval: were its rows read before they changed?
+    auto readTooEarly = [&]() {
+        for (auto it = earlyReads.cbegin(); it != earlyReads.cend(); ++it) {
+            double value = 0.0;
+            if (it.key() >= start_row && it.key() <= end_row) {
+                const bool filled = computed(it.key(), value);
+                if (!sameAsRead(it.key(), filled, value))
+                    return true;
+            }
+        }
+        return false;
+    };
 
     foreach (Interval<int> interval, formula_intervals) {
         if (interval.start() > interval.end() || interval.end() < 0)
@@ -1491,8 +1542,8 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
 
         colscript->setInt(col + 1, "j");
         QVariant ret;
-        int start_row = qMax(0, interval.start());
-        int end_row = interval.end();
+        start_row = eval_row = qMax(0, interval.start());
+        end_row = interval.end();
         if (!only_selected_rows && formula_intervals.size() == 1 && start_row == 0
             && end_row < tableRows - 1 && end_row >= qMax(0, col_ptr->rowCount() - 1)) {
             end_row = tableRows - 1;
@@ -1516,7 +1567,12 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
         case SciDAVis::ColumnMode::Numeric: {
             QVector<qreal> results(span, 0.0);
             QVector<bool> emptyRows(span, false);
+            computed = [&](int row, double &value) {
+                value = results.at(row - start_row);
+                return !emptyRows.at(row - start_row);
+            };
             for (int i = start_row; i <= end_row; i++) {
+                eval_row = i;
                 colscript->setInt(i + 1, "i");
                 ret = colscript->eval();
                 if (!ret.isValid()) {
@@ -1531,6 +1587,10 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                 } else {
                     results[i - start_row] = NAN;
                 }
+            }
+            if (readTooEarly()) {
+                delete colscript;
+                return circular();
             }
             bool anyChanged = (col_ptr->rowCount() <= end_row);
             if (!anyChanged) {
@@ -1553,18 +1613,12 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             }
             if (!s_validateFormulaErrorsOnly && anyChanged) {
                 col_ptr->replaceValues(start_row, results);
-                int k = 0;
-                while (k < span) {
-                    if (emptyRows[k]) {
-                        int kEnd = k;
-                        while (kEnd + 1 < span && emptyRows[kEnd + 1])
-                            ++kEnd;
-                        col_ptr->setInvalid(Interval<int>(start_row + k, start_row + kEnd), true);
-                        k = kEnd + 1;
-                    } else {
-                        ++k;
-                    }
+                QList<Interval<int>> empty;
+                for (int k = 0; k < span; ++k) {
+                    if (emptyRows[k])
+                        empty.append(Interval<int>(start_row + k, start_row + k));
                 }
+                col_ptr->setInvalid(empty);
             }
             // The formula owns the rows start_row..end_row: a value computed over a text left in
             // the cell replaces the text (D1-01), and so does an empty result (R2A-02), or the
@@ -1585,7 +1639,21 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             QStringList texts;
             bool anyNumber = false;
             bool anyText = false;
+            computed = [&](int row, double &value) {
+                const int k = row - start_row;
+                QDateTime cell = dates.at(k);
+                if (isText.at(k)) {
+                    // read as asStringColumn()->replaceTexts() does below
+                    AbstractSimpleFilter *in = col_ptr->inputFilter();
+                    const Column text(QStringLiteral("text"), QStringList(texts.at(k)));
+                    in->input(0, &text);
+                    cell = in->output(0)->dateTimeAt(0);
+                    in->input(0, col_ptr->asStringColumn());
+                }
+                return MuParserScript::dateTimeNumber(col_ptr, cell, value);
+            };
             for (int i = start_row; i <= end_row; i++) {
+                eval_row = i;
                 colscript->setInt(i + 1, "i");
                 ret = colscript->eval();
                 if (!ret.isValid()) {
@@ -1606,6 +1674,10 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     }
                 }
                 texts << text;
+            }
+            if (readTooEarly()) {
+                delete colscript;
+                return circular();
             }
             if (!anyNumber) {
                 // only texts or empty results: the text path as before
@@ -1652,7 +1724,11 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
         }
         default: {
             QStringList results;
+            computed = [&](int row, double &value) {
+                return MuParserScript::textNumber(results.at(row - start_row), value);
+            };
             for (int i = start_row; i <= end_row; i++) {
+                eval_row = i;
                 colscript->setInt(i + 1, "i");
                 ret = colscript->eval();
                 if (!ret.isValid()) {
@@ -1665,6 +1741,10 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     results << ret.toString();
                 else
                     results << QString();
+            }
+            if (readTooEarly()) {
+                delete colscript;
+                return circular();
             }
             bool anyChanged = (col_ptr->rowCount() <= end_row);
             if (!anyChanged) {
@@ -1682,9 +1762,17 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
         }
         delete colscript;
     }
+    // rows of an interval further down that were read before they were calculated
+    for (auto it = earlyReads.cbegin(); !s_validateFormulaErrorsOnly && it != earlyReads.cend();
+         ++it) {
+        double value = 0.0;
+        const bool filled = MuParserScript::cellNumber(col_ptr, it.key(), value);
+        if (!sameAsRead(it.key(), filled, value))
+            return circular();
+    }
     return true;
     }();
-    if (!ok && !s_validateFormulaErrorsOnly) {
+    if (!ok && !keepOldValues && !s_validateFormulaErrorsOnly) {
         const int tableRows = numRows();
         for (const Interval<int> &iv : evalIntervals) {
             int startRow = qMax(0, iv.start());
@@ -1694,18 +1782,9 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             if (startRow > endRow)
                 continue;
             if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric) {
-                int r = startRow;
-                while (r <= endRow) {
-                    if (col_ptr->isInvalid(r)) {
-                        ++r;
-                        continue;
-                    }
-                    int rEnd = r;
-                    while (rEnd + 1 <= endRow && !col_ptr->isInvalid(rEnd + 1))
-                        ++rEnd;
-                    col_ptr->setInvalid(Interval<int>(r, rEnd), true);
-                    r = rEnd + 1;
-                }
+                const Interval<int> rows(startRow, endRow);
+                if (!col_ptr->isInvalid(rows))
+                    col_ptr->setInvalid(rows, true);
             } else if (auto *strCol = col_ptr->asStringColumn()) {
                 bool anyNonEmpty = false;
                 for (int r = startRow; r <= endRow; ++r) {
@@ -4416,22 +4495,15 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         setNumRows(neededRows);
 
     // Column-wise bulk writes: one replaceValues()/replaceTexts() per column plus one
-    // setInvalid() per run of empty cells, instead of one Undo command per cell (a 10,000-row
+    // setInvalid() for its empty cells, instead of one Undo command per cell (a 10,000-row
     // paste used to push tens of thousands of commands). Everything stays in this one macro.
-    auto markInvalidRuns = [](Column *colPtr, int firstRow, const QVector<bool> &invalid) {
-        int k = 0;
-        const int n = invalid.size();
-        while (k < n) {
-            if (!invalid[k]) {
-                ++k;
-                continue;
-            }
-            int kEnd = k;
-            while (kEnd + 1 < n && invalid[kEnd + 1])
-                ++kEnd;
-            colPtr->setInvalid(Interval<int>(firstRow + k, firstRow + kEnd), true);
-            k = kEnd + 1;
+    auto markInvalidRows = [](Column *colPtr, int firstRow, const QVector<bool> &invalid) {
+        QList<Interval<int>> rows;
+        for (int k = 0; k < invalid.size(); ++k) {
+            if (invalid[k])
+                rows.append(Interval<int>(firstRow + k, firstRow + k));
         }
+        colPtr->setInvalid(rows);
     };
     // Pasted values replace the row formulas of the cells they land in, as typing a value into a
     // cell does (TableModel::setData); otherwise the next recalculation of the column silently
@@ -4484,7 +4556,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
 
         auto writeNumericAndMixedCells = [&](const QVector<qreal> &values) {
             colPtr->replaceValues(startRow, values);
-            markInvalidRuns(colPtr, startRow, invalid);
+            markInvalidRows(colPtr, startRow, invalid);
             for (int r = 0; r < dataRowCount; ++r) {
                 const QString &cellStr = cells.at(r);
                 const QString nextMixed =
@@ -4581,7 +4653,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 }
             }
             colPtr->asStringColumn()->replaceTexts(startRow, cells);
-            markInvalidRuns(colPtr, startRow, invalid);
+            markInvalidRows(colPtr, startRow, invalid);
         }
         clearPastedRowFormulas(colPtr);
     }
