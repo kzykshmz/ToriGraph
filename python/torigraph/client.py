@@ -18,6 +18,8 @@ import threading
 import time
 import warnings
 import weakref
+from decimal import Decimal
+from numbers import Real
 from pathlib import Path
 from typing import (
     Any,
@@ -206,7 +208,7 @@ def _is_missing_scalar(value: Any) -> bool:
     if isinstance(value, float) and not math.isfinite(value):
         return True
     tname = type(value).__name__
-    if tname in ("NAType", "NaTType"):
+    if tname in ("NAType", "NaTType", "MaskedConstant"):
         return True
     tmod = getattr(type(value), "__module__", "")
     if tmod.startswith(("pandas", "numpy")) and str(value) in ("NaT", "<NA>"):
@@ -214,8 +216,42 @@ def _is_missing_scalar(value: Any) -> bool:
     return False
 
 
+def _plain_time_values(value: Any) -> Any:
+    """Prepare a NumPy scalar or array for ``item()`` / ``tolist()``; other values are returned as is.
+
+    For dates finer than a microsecond (``datetime64[ns]``, the unit of pandas < 3) and for
+    some durations these return bare integers, so the meaning of the values would be lost.
+    """
+    dtype = getattr(value, "dtype", None)
+    kind = getattr(dtype, "kind", None)
+    if kind == "m" and hasattr(value, "astype"):
+        raise TypeError(
+            "timedelta64 values have no fixed unit in ToriGraph; convert them to numbers first, "
+            "e.g. values / np.timedelta64(1, 's') for seconds."
+        )
+    if kind == "M" and getattr(dtype, "str", "").endswith(("ns]", "ps]", "fs]", "as]")):
+        return value.astype("datetime64[us]")
+    return value
+
+
+def _numpy_scalar_item(value: Any) -> Any:
+    """``value.item()`` of a NumPy scalar / 0-D array, else ``value`` itself."""
+    if not (hasattr(value, "item") and callable(value.item)) or int(getattr(value, "ndim", 0)) != 0:
+        return value
+    value = _plain_time_values(value)
+    try:
+        item = value.item()
+    except Exception:
+        return value
+    # np.longdouble has no Python counterpart: item() gives np.longdouble again
+    return value if type(item) is type(value) else item
+
+
 def _coerce_scalar(value: Any) -> Any:
-    """Convert scalar values (including numpy scalars, NA/NaN/Inf, Path, dates) to JSON-safe Python types."""
+    """Convert scalar values (including numpy scalars, NA/NaN/Inf, Path, dates) to JSON-safe Python types.
+
+    Raises :class:`TypeError` for a value that a worksheet cell cannot hold.
+    """
     if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, float):
@@ -224,19 +260,24 @@ def _coerce_scalar(value: Any) -> Any:
         return os.fspath(value)
     if _is_missing_scalar(value):
         return None
-    if hasattr(value, "item") and callable(value.item) and not isinstance(value, (bytes, bytearray)):
-        try:
-            # 0-D or scalar numpy/generic objects
-            if not hasattr(value, "ndim") or int(getattr(value, "ndim", 0)) == 0:
-                return _coerce_scalar(value.item())
-        except Exception:
-            pass
+    if isinstance(value, (BatchStepRef, TableProxy, MatrixProxy, GraphProxy, WorkbookProxy)):
+        return value  # replaced by its name / token in _sanitize_for_json
+    item = _numpy_scalar_item(value)
+    if item is not value:
+        return _coerce_scalar(item)
+    if isinstance(value, (Real, Decimal)):  # np.longdouble, Fraction, Decimal
+        number = float(value)
+        return number if math.isfinite(number) else None
     if hasattr(value, "isoformat") and callable(value.isoformat):
         try:
             return value.isoformat()
         except Exception:
             pass
-    return value
+    raise TypeError(
+        f"A cell value must be a number, text, date or None, got {type(value).__name__}: "
+        f"{str(value)[:80]}. Convert it first (complex -> .real / abs(), duration -> seconds, "
+        "bytes -> .decode(), others -> str())."
+    )
 
 
 def _is_ndarray_like(obj: Any) -> bool:
@@ -304,6 +345,7 @@ def _coerce_1d_sequence(seq: Any) -> List[Any]:
         raw = seq.to_list()
     elif _is_ndarray_like(seq):
         ndim = int(seq.ndim)
+        seq = _plain_time_values(seq)
         if ndim == 1:
             raw = seq.tolist()
         elif ndim == 2 and int(seq.shape[1]) == 1:
@@ -501,7 +543,7 @@ def _coerce_tabular_input(
                         f"col_names ({[str(c) for c in col_names]!r}) must be empty for a 0-column 2D array."
                     )
                 return {}, [], units, long_names, comments, designations
-            raw_2d = data.tolist()
+            raw_2d = _plain_time_values(data).tolist()
             if n_cols == 1:
                 raw_cols = ["Y"]
             elif n_cols == 2:
@@ -528,10 +570,10 @@ def _coerce_tabular_input(
 def _coerce_2d_matrix(data: Any) -> List[List[Optional[float]]]:
     """Coerce a 2D nested sequence, numpy.ndarray, or DataFrame into row-major ``List[List[Optional[float]]]``."""
     def _to_cell(v: Any) -> Optional[float]:
-        sv = _coerce_scalar(v)
-        if sv is None:
-            return None
         try:
+            sv = _coerce_scalar(v)
+            if sv is None:
+                return None
             fv = float(sv)
             return fv if math.isfinite(fv) else None
         except (TypeError, ValueError) as exc:
@@ -545,14 +587,14 @@ def _coerce_2d_matrix(data: Any) -> List[List[Optional[float]]]:
         return [[_to_cell(cols[c][r]) for c in range(len(cols))] for r in range(n_r)]
 
     if _is_pandas_dataframe(data):
-        raw_vals = data.to_numpy().tolist() if hasattr(data, "to_numpy") else [list(row) for _, row in data.iterrows()]
+        raw_vals = _plain_time_values(data.to_numpy()).tolist() if hasattr(data, "to_numpy") else [list(row) for _, row in data.iterrows()]
         return [[_to_cell(v) for v in row] for row in raw_vals]
 
     if _is_ndarray_like(data):
         ndim = int(data.ndim)
         if ndim != 2:
             raise ValueError(f"Matrix expects a 2D array, got shape {tuple(data.shape)}.")
-        return [[_to_cell(v) for v in row] for row in data.tolist()]
+        return [[_to_cell(v) for v in row] for row in _plain_time_values(data).tolist()]
 
     rows_list = list(data)
     return [[_to_cell(v) for v in row] for row in rows_list]
@@ -897,12 +939,12 @@ def _sanitize_for_json(value: Any) -> Any:
         return None
     if isinstance(value, (TableProxy, MatrixProxy, GraphProxy, WorkbookProxy)):
         return value.name
-    if hasattr(value, "item") and callable(value.item) and not isinstance(value, (bytes, bytearray)):
-        if not hasattr(value, "ndim") or int(getattr(value, "ndim", 0)) == 0:
-            try:
-                return _sanitize_for_json(value.item())
-            except Exception:
-                pass
+    item = _numpy_scalar_item(value)
+    if item is not value:
+        return _sanitize_for_json(item)
+    if isinstance(value, (Real, Decimal)):  # np.longdouble, Fraction, Decimal
+        number = float(value)
+        return number if math.isfinite(number) else None
     if hasattr(value, "isoformat") and callable(value.isoformat):
         try:
             return value.isoformat()
@@ -915,7 +957,8 @@ def _sanitize_for_json(value: Any) -> Any:
     if hasattr(value, "to_list") and callable(value.to_list) and not _is_dataframe_like(value):
         return _sanitize_for_json(value.to_list())
     if hasattr(value, "tolist") and callable(value.tolist) and not _is_dataframe_like(value):
-        return _sanitize_for_json(value.tolist())
+        plain = _plain_time_values(value).tolist()
+        return plain if type(plain) is type(value) else _sanitize_for_json(plain)
     if isinstance(value, Iterable) and not isinstance(value, (bytes, bytearray)):
         return [_sanitize_for_json(v) for v in value]
     return value
@@ -3791,6 +3834,9 @@ class Session:
     path absolute against the current directory of this Python process before sending
     it, so ``save_project("p.sciprj")`` and ``open_project("p.sciprj")`` refer to the same
     file no matter which folder ToriGraph itself runs in.
+
+    Threads: several threads may share a session; their calls run one after another. Use
+    ``with app.batch():`` from one thread only, because it records the calls of all threads.
     """
 
     def __init__(
@@ -3805,6 +3851,8 @@ class Session:
         self._cleanup_files = list(cleanup_files or [])
         self._next_id = 1
         self._closed = False
+        # one request and its answer at a time, so that threads can share a session
+        self._call_lock = threading.RLock()
         #: Seconds to wait for each RPC answer (``None`` -> DEFAULT_RPC_TIMEOUT).
         self._rpc_timeout: float = _validate_timeout(
             DEFAULT_RPC_TIMEOUT if rpc_timeout is None else rpc_timeout,
@@ -3995,16 +4043,17 @@ class Session:
             return self._active_batch._record_raw(_method, merged)
 
         for attempt in range(4):
-            req_id = self._next_id
-            self._next_id += 1
-            req_obj = {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "method": str(_method),
-                "params": merged,
-            }
-            raw_req = json.dumps(req_obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            resp = self._exchange(raw_req, req_id, str(_method), rpc_timeout)
+            with self._call_lock:
+                req_id = self._next_id
+                self._next_id += 1
+                req_obj = {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "method": str(_method),
+                    "params": merged,
+                }
+                raw_req = json.dumps(req_obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                resp = self._exchange(raw_req, req_id, str(_method), rpc_timeout)
 
             if "error" in resp and resp["error"] is not None:
                 err = resp["error"]

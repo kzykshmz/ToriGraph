@@ -6,10 +6,14 @@ import ast
 import inspect
 import re
 import socket
+import subprocess
 import sys
 import threading
 import types
 import warnings
+from datetime import timedelta
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 from unittest import mock
@@ -17,7 +21,13 @@ from unittest import mock
 import pytest
 
 import torigraph as tg
-from torigraph.client import _coerce_1d_sequence, _coerce_tabular_input, _TcpTransport
+from torigraph.client import (
+    _coerce_1d_sequence,
+    _coerce_2d_matrix,
+    _coerce_tabular_input,
+    _sanitize_for_json,
+    _TcpTransport,
+)
 
 FAILING_STEP = {"method": "table.get_info", "params": {"table": "no such table"}}
 
@@ -478,3 +488,145 @@ def test_documented_sdk_defaults_are_the_real_ones(tg_app: tg.Session) -> None:
                 wrong.append((spec["method"], arg.arg, ast.literal_eval(node), p.default))
     assert checked > 100
     assert not wrong
+
+
+# --------------------------------------------------------------------------- input value types
+
+
+def test_longdouble_does_not_hang_the_sdk() -> None:
+    """np.longdouble.item() is np.longdouble again; the conversion recursed without end."""
+    pytest.importorskip("numpy")
+    code = (
+        "import numpy as np\n"
+        "from torigraph.client import _coerce_1d_sequence, _coerce_2d_matrix, _sanitize_for_json\n"
+        "a = np.array([.1, 2, np.nan], np.longdouble)\n"
+        "assert _coerce_1d_sequence(a) == [.1, 2.0, None]\n"
+        "assert _coerce_2d_matrix(a.reshape(1, 3)) == [[.1, 2.0, None]]\n"
+        "assert _sanitize_for_json({'a': [a[0]], 'b': a, 'c': a[1]}) =="
+        " {'a': [.1], 'b': [.1, 2.0, None], 'c': 2.0}\n"
+        "try: _sanitize_for_json(np.clongdouble(1j))\n"
+        "except TypeError: pass\n"
+    )
+    subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        timeout=60,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+
+def test_numpy_dates_of_every_unit_arrive_as_dates() -> None:
+    np = pytest.importorskip("numpy")
+    want = ["1970-03-01T09:00:00", "1970-03-05T12:00:00", None]
+    for unit in ("ps", "ns", "us", "ms", "s", "m", "h"):
+        a = np.array(["1970-03-01T09:00", "1970-03-05T12:00", "NaT"], f"datetime64[{unit}]")
+        rec = np.zeros(3, [("t", a.dtype), ("y", float)])
+        rec["t"] = a
+        assert _coerce_1d_sequence(a) == want, unit
+        assert _coerce_1d_sequence(list(a)) == want, unit
+        assert _coerce_1d_sequence(a.reshape(3, 1)) == want, unit
+        assert _coerce_tabular_input(rec)[0]["t"] == want, unit
+        assert _coerce_tabular_input(np.column_stack([a, a]))[0]["X"] == want, unit
+        assert _sanitize_for_json({"data": a, "one": a[0]}) == {"data": want, "one": want[0]}, unit
+        with pytest.raises(ValueError, match="numeric"):
+            _coerce_2d_matrix(a[:2].reshape(1, 2))
+    assert _coerce_1d_sequence(np.array(["2026-03-01"], "M8[D]")) == ["2026-03-01"]
+
+
+def test_numbers_without_a_json_form_are_sent_as_doubles() -> None:
+    values = [Decimal("1.25"), Decimal("NaN"), Fraction(1, 4), 10**20, True]
+    assert _coerce_1d_sequence(values) == [1.25, None, 0.25, 10**20, True]
+    assert _sanitize_for_json({"lim": values[:3]}) == {"lim": [1.25, None, 0.25]}
+
+
+def test_masked_constant_is_an_empty_cell() -> None:
+    np = pytest.importorskip("numpy")
+    assert _coerce_1d_sequence([1.0, np.ma.masked]) == [1.0, None]
+    assert _coerce_2d_matrix([[1.0, np.ma.masked]]) == [[1.0, None]]
+
+
+def _unsupported_values() -> List[Any]:
+    out: List[Any] = [[1 + 2j], [timedelta(seconds=90)], [b"a"], [[1, 2], [3, 4]], [{"a": 1}], [object()]]
+    try:
+        import numpy as np
+    except ImportError:
+        return out
+    out += [np.array([1 + 2j]), np.array([b"a"]), np.zeros(2, [("a", float), ("b", int)])]
+    # the bare count of a duration has lost its unit
+    out += [np.array([5], f"timedelta64[{u}]") for u in ("ns", "us", "s", "D", "M")]
+    out += [[np.timedelta64(5, "ns")]]
+    return out
+
+
+def test_unsupported_values_are_refused_before_anything_is_created(tg_app: tg.Session) -> None:
+    def names() -> Set[str]:
+        return {str(w["name"]) for w in tg_app.list_windows()}
+
+    before = names()
+    for bad in _unsupported_values():
+        if isinstance(bad[0], list):  # valid 2-D data for plot_xy
+            with pytest.raises(TypeError):
+                tg_app.create_table({"x": [1.0, 2.0], "c": bad})
+            assert names() == before
+            continue
+        for create, args, kwargs in (
+            (tg_app.create_table, ({"x": [1.0], "c": bad},), {}),
+            (tg_app.plot_xy, (), {"x": [1.0] * len(bad), "y": bad}),
+            (tg_app.create_matrix, ([[1.0, bad[0]]],), {}),
+        ):
+            with pytest.raises((TypeError, ValueError)) as info:
+                create(*args, **kwargs)
+            assert "JSON serializable" not in str(info.value), repr(bad)
+            assert names() == before, repr(bad)
+
+
+def test_ns_dates_reach_a_datetime_column(tg_app: tg.Session) -> None:
+    np = pytest.importorskip("numpy")
+    a = np.array(["2026-03-01T09:00", "2026-03-05T12:00"], "datetime64[ns]")
+    tb = tg_app.create_table({"t": a, "y": [1, 2]})
+    try:
+        assert tb.get_column("t") == ["2026-03-01T09:00:00", "2026-03-05T12:00:00"]
+        tb.set_column("t", a, mode="datetime")
+        assert [str(v)[:16].replace(" ", "T") for v in tb.get_column("t")] == ["2026-03-01T09:00", "2026-03-05T12:00"]
+    finally:
+        tg_app.call("app.close_window", name=tb.name)
+
+
+# --------------------------------------------------------------------------- shared session, files
+
+
+def test_session_can_be_shared_by_threads(tg_app: tg.Session) -> None:
+    tables = [tg_app.create_table({"x": [i, i + 0.5]}).name for i in range(4)]
+    errors: List[BaseException] = []
+
+    def work(i: int) -> None:
+        try:
+            for _ in range(25):
+                got = tg_app.call("table.get_column_data", table=tables[i], col=0, rpc_timeout=20)
+                assert got["data"] == [i, i + 0.5]
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, args=(i,), daemon=True) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    if not tg_app.usable:
+        tg_app.reconnect()
+    for name in tables:
+        tg_app.call("app.close_window", name=name)
+    assert not errors
+
+
+@pytest.mark.parametrize("name", ["fig.pdf", "fig.png", "fig"])
+def test_to_pptx_refuses_another_file_type(name: str, tmp_path: Path) -> None:
+    pytest.importorskip("pptx")
+    from torigraph.pptx import export_graphs_to_pptx
+
+    with pytest.raises(ValueError, match=r"\.pptx"):
+        export_graphs_to_pptx(mock.Mock(), tmp_path / name, ["Graph1"])
+    assert not list(tmp_path.iterdir())
+
+
+# --------------------------------------------------------------------------- command line
