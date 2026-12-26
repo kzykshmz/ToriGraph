@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -355,6 +356,16 @@ def test_3d_range_with_a_constant_column(tg_app: tg.Session, tmp_path: Path) -> 
     assert (info["x_min"], info["x_max"]) == pytest.approx((2.0, 6.0))
     assert info["y_min"] < 2.0 < info["y_max"]
     assert _count(_data_mask(_export3d(g, tmp_path))) > 40
+
+
+def test_3d_ribbon_says_that_y_is_not_used(tg_app: tg.Session) -> None:
+    t = tg_app.create_table({"x": [1, 2, 3], "y": [1, 5, 2], "c": [4, 4, 4], "z": [1, 2, 3]})
+    with pytest.warns(UserWarning, match="y_col 'y' is not used"):
+        tg_app.plot_3d_xyz(t, "x", "y", "z", style="ribbon")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tg_app.plot_3d_xyz(t, "x", "c", "z", style="ribbon")
+        tg_app.plot_3d_xyz(t, "x", "y", "z", style="trajectory")
 
 
 # --------------------------------------------------------------------------- command line
