@@ -1595,6 +1595,28 @@ void expDecay228(ApplicationWindow *w)
              "228x: a typed start value is not used");
 }
 
+// 228z: Global Curve Fit. The formula and the parameter list belong to <Custom Formula>; with a
+// built-in model they only show it.
+void globalFitFields228(ApplicationWindow *w)
+{
+    Graph *g = samplePlot228(w, QStringLiteral("Global228"))->activeGraph();
+    g->multiLayerParent()->askOnCloseEvent(false);
+    bool builtIn = true, custom = false, back = true;
+    runDialog228([&]() { NonLinearFit::showGlobalFitDialog(w, g); }, [&](QDialog *dlg) {
+        QComboBox *model = dlg->findChild<QComboBox *>();
+        const QList<QLineEdit *> e = dlg->findChildren<QLineEdit *>();
+        auto editable = [&]() { return e[0]->isEnabled() || e[1]->isEnabled(); };
+        builtIn = editable();
+        model->setCurrentIndex(0);
+        custom = e[0]->isEnabled() && e[1]->isEnabled();
+        model->setCurrentIndex(2);
+        back = editable();
+        dlg->reject();
+    });
+    check228(!builtIn && custom && !back,
+             "228z: the formula of a built-in model looks editable but is ignored");
+}
+
 // 228y: a dialog whose graph or worksheet disappears (a script closes the window) closes too.
 void dialogLosesWindow228(ApplicationWindow *w)
 {
@@ -1697,6 +1719,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         errorBars228(w);
         commaLists228(w);
         expDecay228(w);
+        globalFitFields228(w);
         resultSheetBehind228(w);
         tallDialogs228(w);
         if (lang == QLatin1String("en")) { // no texts in these
