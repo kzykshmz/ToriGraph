@@ -8242,16 +8242,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                                                        QStringLiteral("zoom"), 100000.0);
             if (reqZ <= 0.0)
                 throwInvalidParams(QStringLiteral("3D 'zoom' must be > 0."));
-            double baseHullZoom = 1.0;
-            if (g3d->sp) {
-                const Qwt3D::ParallelEpiped hull = g3d->sp->hull();
-                const double d = (hull.maxVertex - hull.minVertex).length();
-                if (std::isfinite(d) && d > 1e-12)
-                    baseHullZoom = d / std::sqrt(3.0);
-            }
-            const double effZoom =
-                    (reqZ <= 10.0 && baseHullZoom > 10.0) ? (reqZ * baseHullZoom) : reqZ;
-            g3d->setZoom(effZoom);
+            g3d->setRelativeZoom(reqZ); // 1 = the whole box, whatever the size of the data
         }
         if (params.contains(QStringLiteral("orthogonal"))
             && !params.value(QStringLiteral("orthogonal")).isNull())
@@ -8331,18 +8322,19 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                         lo = fLo;
                         hi = fHi;
                     } else {
-                        lo -= 0.5;
-                        hi += 0.5;
+                        const double pad = (lo != 0.0) ? 0.1 * std::fabs(lo) : 0.5;
+                        lo -= pad;
+                        hi += pad;
                     }
                 }
             };
             Matrix *m3d = g3d->matrix();
             if (!hasXRange)
-                normalizeUnsetRange(xl, xr, m3d ? m3d->xStart() : 0.0, m3d ? m3d->xEnd() : 1.0);
+                normalizeUnsetRange(xl, xr, m3d ? m3d->xStart() : xl, m3d ? m3d->xEnd() : xl);
             if (!hasYRange)
-                normalizeUnsetRange(yl, yr, m3d ? m3d->yStart() : 0.0, m3d ? m3d->yEnd() : 1.0);
+                normalizeUnsetRange(yl, yr, m3d ? m3d->yStart() : yl, m3d ? m3d->yEnd() : yl);
             if (!hasZRange)
-                normalizeUnsetRange(zl, zr, 0.0, 1.0);
+                normalizeUnsetRange(zl, zr, zl, zl);
 
             auto applyDirect3DCoordLimits = [&]() {
                 if (g3d->sp) {

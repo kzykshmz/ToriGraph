@@ -141,12 +141,12 @@ void SurfaceDialog::setFunction(const QString &s)
 
 void SurfaceDialog::setLimits(double xs, double xe, double ys, double ye, double zs, double ze)
 {
-    boxXFrom->setText(QString::number(xs));
-    boxXTo->setText(QString::number(xe));
-    boxYFrom->setText(QString::number(ys));
-    boxYTo->setText(QString::number(ye));
-    boxZFrom->setText(QString::number(zs));
-    boxZTo->setText(QString::number(ze));
+    boxXFrom->setText(QString::number(xs, 'g', QLocale::FloatingPointShortest));
+    boxXTo->setText(QString::number(xe, 'g', QLocale::FloatingPointShortest));
+    boxYFrom->setText(QString::number(ys, 'g', QLocale::FloatingPointShortest));
+    boxYTo->setText(QString::number(ye, 'g', QLocale::FloatingPointShortest));
+    boxZFrom->setText(QString::number(zs, 'g', QLocale::FloatingPointShortest));
+    boxZTo->setText(QString::number(ze, 'g', QLocale::FloatingPointShortest));
 }
 
 void SurfaceDialog::accept()

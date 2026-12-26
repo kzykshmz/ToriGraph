@@ -5287,7 +5287,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 fLo = -5.0; // no finite value on the grid: the former fixed range
                 fHi = 5.0;
             } else {
-                const double mag = std::max(1.0, std::max(std::fabs(fLo), std::fabs(fHi)));
+                const double mag = std::max(std::fabs(fLo), std::fabs(fHi));
                 if (!(fHi - fLo > 1e-12 * mag)) {
                     const double pad = (fLo != 0.0) ? 0.1 * std::fabs(fLo) : 1.0; // flat surface
                     fLo -= pad;

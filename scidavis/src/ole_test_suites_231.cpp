@@ -9,8 +9,11 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Graph3D.h"
 #include "GraphInspectorDock.h"
+#include "Plot3DDialog.h"
 #include "Spectrogram.h"
+#include "SurfaceDialog.h"
 
 #include <QGroupBox>
 
@@ -211,6 +214,87 @@ void colorBarOnCurveAxis231(ApplicationWindow *w)
     check231(!sp->hasColorScale() && std::fabs(rightMax231(g) - 10) < 1e-6,
              "231b: showing the heatmap again rescaled the axis of a curve");
 }
+Graph3D *surface231(ApplicationWindow *w, double x0, double step, double z0, double dz)
+{
+    Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("Mat231")), 5, 5);
+    m->setCoordinates(x0, x0 + 4 * step, x0, x0 + 4 * step);
+    for (int r = 0; r < 5; ++r)
+        for (int c = 0; c < 5; ++c)
+            m->setCell(r, c, z0 + dz * (r + c));
+    auto *g = new Graph3D(QString(), &w->d_workspace, nullptr);
+    g->setAttribute(Qt::WA_DeleteOnClose);
+    g->addMatrixData(m);
+    g->setFilledMesh();
+    w->customPlot3D(g);
+    g->resize(520, 420);
+    g->setName(w->generateUniqueName(QStringLiteral("Graph3D")));
+    w->initPlot3D(g);
+    pump231();
+    return g;
+}
+
+QStringList axisLimits231(Graph3D *g, int axis)
+{
+    return g->scaleLimits().mid(5 * axis, 5);
+}
+
+// 231c: 3D plots: limits, zoom and colours.
+void graph3D231(ApplicationWindow *w)
+{
+    // A limit keeps all of its digits on the way through the dialogs.
+    Graph3D *g = surface231(w, 1234567.25, 0.5, 100.0, 1.0);
+    check231(axisLimits231(g, 0).value(0).toDouble() == 1234567.25
+                     && axisLimits231(g, 0).value(1).toDouble() == 1234569.25,
+             "231c: scaleLimits() rounded a limit");
+    auto *pd = new Plot3DDialog(w);
+    pd->setScales(g->scaleLimits());
+    const QStringList opts = pd->scaleOptions(0, 1234567.25, 1234569.25, QStringLiteral("5"),
+                                              QStringLiteral("5"));
+    check231(opts.value(0).toDouble() == 1234567.25 && opts.value(1).toDouble() == 1234569.25,
+             "231c: scaleOptions() rounded a limit");
+    delete pd;
+    auto *sd = new SurfaceDialog(w);
+    sd->setLimits(1234567.25, 1234569.25, -1e-9, 1.0 / 3.0, 0.0, 1e12);
+    QList<double> shown;
+    for (QLineEdit *e : sd->findChildren<QLineEdit *>())
+        shown << e->text().toDouble();
+    check231(shown.contains(1234567.25) && shown.contains(1234569.25) && shown.contains(1.0 / 3.0),
+             "231c: SurfaceDialog rounded a limit");
+    delete sd;
+
+    // The zoom of the dialog is relative to the whole box, whatever the size of the data.
+    for (double size : { 1e-15, 1.0, 12.0, 20.0, 1e6 }) {
+        Graph3D *z = surface231(w, 0.0, size / 4, 0.0, size / 8);
+        for (double zoom : { 0.5, 1.0, 5.0 }) {
+            z->updateZoom(zoom);
+            check231(std::fabs(z->zoom() - zoom) < 1e-6 * zoom, "231c: zoom of the dialog");
+        }
+        z->setAttribute(Qt::WA_DeleteOnClose);
+        z->askOnCloseEvent(false);
+        z->close();
+    }
+
+    // With a Z range the colours run over the Z axis, as the colour bar shows.
+    Graph3D *c = surface231(w, 0.0, 1.0, 100.0, 1.0); // Z 100..108
+    QStringList limits = axisLimits231(c, 2);
+    limits[0] = QStringLiteral("0");
+    limits[1] = QStringLiteral("1000");
+    c->updateScale(2, limits);
+    const Qwt3D::Color *map = c->sp->dataColor();
+    const Qwt3D::RGBA low = (*map)(0, 0, 0.0), data = (*map)(0, 0, 108.0), top = (*map)(0, 0, 1000.0);
+    check231(std::fabs(data.r - low.r) + std::fabs(data.g - low.g) + std::fabs(data.b - low.b)
+                     < 0.5 * (std::fabs(top.r - low.r) + std::fabs(top.g - low.g)
+                              + std::fabs(top.b - low.b)),
+             "231c: 108 of 0..1000 has the colour of the top of the colour bar");
+
+    // An X range wider than the matrix adds no values.
+    limits = axisLimits231(g, 0);
+    limits[0] = QStringLiteral("1234560");
+    limits[1] = QStringLiteral("1234580");
+    g->updateScale(0, limits);
+    check231(g->zStart() == 100.0 && g->zStop() == 108.0 && g->sp->hull().minVertex.z >= 100.0,
+             "231c: cells outside the matrix were given the value 0");
+}
 } // namespace
 
 int runSuite231ReviewColorMaps(ApplicationWindow *mw)
@@ -228,6 +312,7 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         pump231();
         curveToColorBarAxis231(w);
         colorBarOnCurveAxis231(w);
+        graph3D231(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

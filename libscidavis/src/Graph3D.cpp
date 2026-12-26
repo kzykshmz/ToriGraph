@@ -233,6 +233,29 @@ bool parsePlotAssociationColumns(Table *table, const QString &assoc, int &xCol, 
     return false;
 }
 
+//! True when lo..hi has no width to draw. Relative to the values, so that data of any
+//! magnitude (1e-15 as well as 1e15) is treated alike.
+bool isFlatRange(double lo, double hi)
+{
+    return !(hi - lo > 1e-12 * qMax(std::fabs(lo), std::fabs(hi)));
+}
+
+//! Makes lo..hi drawable: a flat range is widened around its value.
+void widenFlatRange(double &lo, double &hi)
+{
+    if (!std::isfinite(lo) || !std::isfinite(hi) || hi < lo) {
+        lo = 0.0;
+        hi = 1.0;
+    } else if (isFlatRange(lo, hi)) {
+        const double pad = (lo != 0.0) ? 0.1 * std::fabs(lo) : 0.5;
+        const double low = lo - pad, high = hi + pad;
+        if (std::isfinite(low))
+            lo = low;
+        if (std::isfinite(high))
+            hi = high;
+    }
+}
+
 struct UserFunctionErrorState
 {
     QString lastReportedKey;
@@ -572,22 +595,7 @@ void Graph3D::addData(Table *table, int xcol, int ycol)
         minx = 0.0;
         maxx = 1.0;
     } else if (maxx <= minx) {
-        if (std::isfinite(minx + 1e-6) && minx + 1e-6 > minx) {
-            maxx = minx + 1e-6;
-        } else {
-            const double pad = std::max(0.5, 0.5 * std::fabs(minx));
-            if (std::isfinite(minx - pad) && std::isfinite(maxx + pad)) {
-                minx -= pad;
-                maxx += pad;
-            } else if (minx > 0.0) {
-                minx *= 0.5;
-            } else if (minx < 0.0) {
-                maxx *= 0.5;
-            } else {
-                minx = -0.5;
-                maxx = 0.5;
-            }
-        }
+        widenFlatRange(minx, maxx);
     } else if (!std::isfinite(maxx - minx)) {
         minx = std::max(minx, -quarterMax);
         maxx = std::min(maxx, quarterMax);
@@ -599,10 +607,13 @@ void Graph3D::addData(Table *table, int xcol, int ycol)
     const double ySpan = std::fabs(maxy - miny);
     const double scaledSpan =
             std::isfinite(ySpan) ? (0.6 * ySpan) : std::fabs(0.6 * maxy - 0.6 * miny);
-    const double maxz = std::isfinite(scaledSpan) ? qMax(1e-6, scaledSpan) : quarterMax;
-    const double legMin = std::isfinite(ySpan) ? miny : std::max(miny, -quarterMax);
-    const double legMax =
-            std::isfinite(ySpan) ? qMax(miny + 1e-9, maxy) : std::min(maxy, quarterMax);
+    // The ribbon is 0.6 times as wide as its values span (or are, when they are all equal).
+    const double maxz = !std::isfinite(scaledSpan)
+            ? quarterMax
+            : (scaledSpan > 0.0 ? scaledSpan : (maxy != 0.0 ? 0.6 * std::fabs(maxy) : 0.6));
+    double legMin = std::isfinite(ySpan) ? miny : std::max(miny, -quarterMax);
+    double legMax = std::isfinite(ySpan) ? maxy : std::min(maxy, quarterMax);
+    widenFlatRange(legMin, legMax);
     sp->makeCurrent();
     sp->legend()->setLimits(legMin, legMax);
     sp->loadFromData(data, xmesh, ymesh, minx, maxx, 0.0, maxz);
@@ -1106,18 +1117,7 @@ void Graph3D::updateDataXY(Table *table, int xCol, int yCol)
         minx = 0.0;
         maxx = 1.0;
     } else if (minx == maxx) {
-        const double pad = std::max(0.5, 0.5 * std::fabs(minx));
-        if (std::isfinite(minx - pad) && std::isfinite(maxx + pad)) {
-            minx -= pad;
-            maxx += pad;
-        } else if (minx > 0.0) {
-            minx *= 0.5;
-        } else if (minx < 0.0) {
-            maxx *= 0.5;
-        } else {
-            minx = -0.5;
-            maxx = 0.5;
-        }
+        widenFlatRange(minx, maxx);
     } else if (!std::isfinite(maxx - minx)) {
         minx = std::max(minx, -quarterMax);
         maxx = std::min(maxx, quarterMax);
@@ -1728,8 +1728,8 @@ QStringList Graph3D::scaleLimits()
     majors = sp->coordinates()->axes[X1].majors();
     minors = sp->coordinates()->axes[X1].minors();
 
-    limits << QString::number(start);
-    limits << QString::number(stop);
+    limits << QString::number(start, 'g', QLocale::FloatingPointShortest);
+    limits << QString::number(stop, 'g', QLocale::FloatingPointShortest);
     limits << QString::number(majors);
     limits << QString::number(minors);
     limits << QString::number(scaleType[0]);
@@ -1738,8 +1738,8 @@ QStringList Graph3D::scaleLimits()
     majors = sp->coordinates()->axes[Y1].majors();
     minors = sp->coordinates()->axes[Y1].minors();
 
-    limits << QString::number(start);
-    limits << QString::number(stop);
+    limits << QString::number(start, 'g', QLocale::FloatingPointShortest);
+    limits << QString::number(stop, 'g', QLocale::FloatingPointShortest);
     limits << QString::number(majors);
     limits << QString::number(minors);
     limits << QString::number(scaleType[1]);
@@ -1748,8 +1748,8 @@ QStringList Graph3D::scaleLimits()
     majors = sp->coordinates()->axes[Z1].majors();
     minors = sp->coordinates()->axes[Z1].minors();
 
-    limits << QString::number(start);
-    limits << QString::number(stop);
+    limits << QString::number(start, 'g', QLocale::FloatingPointShortest);
+    limits << QString::number(stop, 'g', QLocale::FloatingPointShortest);
     limits << QString::number(majors);
     limits << QString::number(minors);
     limits << QString::number(scaleType[2]);
@@ -1993,7 +1993,7 @@ void Graph3D::updateScalesFromMatrix(double xl, double xr, double yl, double yr,
                 else
                     data_matrix[i][j] = val;
             } else
-                data_matrix[i][j] = 0.0;
+                data_matrix[i][j] = kNaN; // no data outside the matrix
         }
     }
     sp->makeCurrent();
@@ -2864,6 +2864,106 @@ bool hasRendered3DForeground(const QImage &im, const QColor &bgCol)
     return false;
 }
 
+//! Every n-th point of a series longer than \a limit and, between two of them, the points that
+//! stick out of their x, y or z range: a peak is never dropped.
+QVector<Qwt3D::Triple> thinOutSeries(const QVector<Qwt3D::Triple> &pts, int limit)
+{
+    const int n = pts.size();
+    const int step = n / limit;
+    if (step <= 1)
+        return pts;
+    auto coord = [](const Qwt3D::Triple &t, int axis) {
+        return axis == 0 ? t.x : (axis == 1 ? t.y : t.z);
+    };
+    QVector<Qwt3D::Triple> out;
+    for (int i = 0; i < n; i += step) {
+        out.append(pts[i]);
+        const int end = qMin(i + step, n - 1);
+        QVector<int> peaks;
+        for (int axis = 0; axis < 3; ++axis) {
+            double lo = qMin(coord(pts[i], axis), coord(pts[end], axis));
+            double hi = qMax(coord(pts[i], axis), coord(pts[end], axis));
+            int loRow = -1, hiRow = -1;
+            for (int j = i + 1; j < end; ++j) {
+                const double v = coord(pts[j], axis);
+                if (v < lo) {
+                    lo = v;
+                    loRow = j;
+                } else if (v > hi) {
+                    hi = v;
+                    hiRow = j;
+                }
+            }
+            for (int row : { loRow, hiRow }) {
+                if (row >= 0 && !peaks.contains(row))
+                    peaks.append(row);
+            }
+        }
+        std::sort(peaks.begin(), peaks.end());
+        for (int row : peaks)
+            out.append(pts[row]);
+    }
+    if ((n - 1) % step != 0)
+        out.append(pts.last());
+    return out;
+}
+
+//! Positions (in cells) of the grid lines along a matrix axis of \a n cells from \a start to
+//! \a end that are inside the axis range lo..hi: every cell, or evenly spaced ones when there are
+//! many. With \a cut a range limit between two cells is a grid line, too.
+QVector<double> gridLinePositions(int n, double start, double end, double lo, double hi,
+                                  int resolution, bool cut)
+{
+    double first = 0.0, last = n - 1.0;
+    if (end != start) {
+        const double a = (lo - start) / (end - start) * (n - 1);
+        const double b = (hi - start) / (end - start) * (n - 1);
+        first = qMax(first, qMin(a, b));
+        last = qMin(last, qMax(a, b));
+    }
+    QVector<double> out;
+    if (!(first <= last))
+        return out;
+    const double eps = 1e-6; // of a cell
+    const int c0 = int(std::ceil(first - eps));
+    const int c1 = int(std::floor(last + eps));
+    if (cut && c0 - first > eps)
+        out.append(first);
+    if (c1 > c0) {
+        const int count = qBound(2, (c1 - c0) / qMax(1, resolution) + 1, 60);
+        for (int i = 0; i < count; ++i)
+            out.append(c0 + qRound(double(i) * double(c1 - c0) / double(count - 1)));
+    } else if (c1 == c0) {
+        out.append(c0);
+    }
+    if (cut && last - c1 > eps)
+        out.append(last);
+    return out;
+}
+
+//! The part t0..t1 of the segment a-b inside the box lo..hi; false when there is none.
+bool clipSegment(const Qwt3D::Triple &a, const Qwt3D::Triple &b, const Qwt3D::Triple &lo,
+                 const Qwt3D::Triple &hi, double &t0, double &t1)
+{
+    t0 = 0.0;
+    t1 = 1.0;
+    const double from[3] = { a.x, a.y, a.z }, to[3] = { b.x, b.y, b.z };
+    const double low[3] = { lo.x, lo.y, lo.z }, high[3] = { hi.x, hi.y, hi.z };
+    for (int i = 0; i < 3; ++i) {
+        const double d = to[i] - from[i];
+        if (d == 0.0) {
+            if (from[i] < low[i] || from[i] > high[i])
+                return false;
+            continue;
+        }
+        const double u = (low[i] - from[i]) / d;
+        const double v = (high[i] - from[i]) / d;
+        t0 = qMax(t0, qMin(u, v));
+        t1 = qMin(t1, qMax(u, v));
+    }
+    return t0 <= t1;
+}
+
 QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                              Qwt3D::SurfacePlot *sp, Qwt3D::StandardColor *colMap,
                              Matrix *mat, UserFunction *func, Table *tbl,
@@ -2889,163 +2989,200 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     const int w = fbSize.width();
     const int h = fbSize.height();
 
-    // Determine bounding hull
-    Qwt3D::ParallelEpiped hull = sp->hull();
-    double xLo = hull.minVertex.x, xHi = hull.maxVertex.x;
-    double yLo = hull.minVertex.y, yHi = hull.maxVertex.y;
-    double zLo = hull.minVertex.z, zHi = hull.maxVertex.z;
+    // The box is the range of the axes: that of the data, or the one set by the user.
+    Qwt3D::Triple boxMin = sp->coordinates()->first(), boxMax = sp->coordinates()->second();
+    if (!(boxMin != boxMax)) {
+        boxMin = sp->hull().minVertex;
+        boxMax = sp->hull().maxVertex;
+    }
+    double xLo = qMin(boxMin.x, boxMax.x), xHi = qMax(boxMin.x, boxMax.x);
+    double yLo = qMin(boxMin.y, boxMax.y), yHi = qMax(boxMin.y, boxMax.y);
+    double zLo = qMin(boxMin.z, boxMax.z), zHi = qMax(boxMin.z, boxMax.z);
+    const bool xFlat = isFlatRange(xLo, xHi), yFlat = isFlatRange(yLo, yHi),
+               zFlat = isFlatRange(zLo, zHi);
 
-    auto validateBounds = [](double &lo, double &hi) {
-        if (!std::isfinite(lo) || !std::isfinite(hi) || hi < lo) {
-            lo = 0.0;
-            hi = 1.0;
-        } else if (hi - lo <= 1e-12) {
-            const double pad = qMax(0.5, std::fabs(lo) * 0.1);
-            lo -= pad;
-            hi += pad;
-        }
-    };
-
-    // Extract raw 3D sample data
+    // Extract raw 3D sample data. Only what is inside the box is kept: surfaces are clamped to its
+    // Z range (as the OpenGL plot does), points outside are left out.
+    const double kNaN = std::numeric_limits<double>::quiet_NaN();
+    const bool pointGrid = (style_ == Qwt3D::USER && pointStyle != Graph3D::None);
+    const bool bars = (pointStyle == Graph3D::VerticalBars);
     struct GridSample {
         int cols = 0;
         int rows = 0;
-        QVector<Qwt3D::Triple> pts; // row-major [r * cols + c]
+        QVector<Qwt3D::Triple> pts; // row-major [r * cols + c]; z is NaN where nothing is drawn
     } grid;
     QVector<Qwt3D::Triple> scatterPts;
     bool isTrajectory = false;
+    auto zInBox = [&](double z) {
+        const double eps = 1e-9 * (zHi - zLo);
+        if (!std::isfinite(z) || (pointGrid && (z < zLo - eps || (!bars && z > zHi + eps))))
+            return kNaN;
+        return qBound(zLo, z, zHi);
+    };
 
     if (mat && mat->numCols() > 1 && mat->numRows() > 1) {
         const int mc = mat->numCols();
         const int mr = mat->numRows();
-        const int sc = qMin(mc, 60);
-        const int sr = qMin(mr, 60);
-        const double mx0 = qMin(mat->xStart(), mat->xEnd());
-        const double mx1 = qMax(mat->xStart(), mat->xEnd());
-        const double my0 = qMin(mat->yStart(), mat->yEnd());
-        const double my1 = qMax(mat->yStart(), mat->yEnd());
-        grid.cols = sc;
-        grid.rows = sr;
-        grid.pts.reserve(sc * sr);
-        double gz0 = std::numeric_limits<double>::infinity();
-        double gz1 = -std::numeric_limits<double>::infinity();
-        for (int r = 0; r < sr; ++r) {
-            const int srcR = (sr > 1) ? qRound(double(r) * double(mr - 1) / double(sr - 1)) : 0;
-            const double yv = (sr > 1) ? (my0 + (my1 - my0) * double(srcR) / double(mr - 1)) : my0;
-            for (int c = 0; c < sc; ++c) {
-                const int srcC =
-                        (sc > 1) ? qRound(double(c) * double(mc - 1) / double(sc - 1)) : 0;
-                const double xv =
-                        (sc > 1) ? (mx0 + (mx1 - mx0) * double(srcC) / double(mc - 1)) : mx0;
-                double zv = mat->cell(srcR, srcC);
-                if (!std::isfinite(zv))
-                    zv = 0.0;
-                gz0 = qMin(gz0, zv);
-                gz1 = qMax(gz1, zv);
-                grid.pts.append(Qwt3D::Triple(xv, yv, zv));
+        // Column 0 is at xStart() and row 0 at yStart(), whichever end is larger.
+        const double mxs = mat->xStart(), mxe = mat->xEnd();
+        const double mys = mat->yStart(), mye = mat->yEnd();
+        if (isFlatRange(xLo, xHi)) {
+            xLo = qMin(mxs, mxe);
+            xHi = qMax(mxs, mxe);
+        }
+        if (isFlatRange(yLo, yHi)) {
+            yLo = qMin(mys, mye);
+            yHi = qMax(mys, mye);
+        }
+        widenFlatRange(xLo, xHi);
+        widenFlatRange(yLo, yHi);
+        widenFlatRange(zLo, zHi);
+        const QVector<double> colPos = gridLinePositions(mc, mxs, mxe, xLo, xHi, sp->resolution(),
+                                                         !pointGrid);
+        const QVector<double> rowPos = gridLinePositions(mr, mys, mye, yLo, yHi, sp->resolution(),
+                                                         !pointGrid);
+        grid.cols = colPos.size();
+        grid.rows = rowPos.size();
+        grid.pts.reserve(grid.cols * grid.rows);
+        auto nodeAt = [&](double row, double col) {
+            const int r0 = int(row), c0 = int(col);
+            const double tr = row - r0, tc = col - c0;
+            double z = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                const double weight = ((k & 1) ? tr : 1.0 - tr) * ((k & 2) ? tc : 1.0 - tc);
+                if (weight > 0.0)
+                    z += weight * mat->cell(r0 + (k & 1), c0 + ((k & 2) ? 1 : 0));
             }
+            return Qwt3D::Triple(mxs + (mxe - mxs) * col / double(mc - 1),
+                                 mys + (mye - mys) * row / double(mr - 1), zInBox(z));
+        };
+        for (double row : rowPos) {
+            for (double col : colPos)
+                grid.pts.append(nodeAt(row, col));
         }
-        if (!(xHi > xLo + 1e-12)) {
-            xLo = mx0;
-            xHi = mx1;
-        }
-        if (!(yHi > yLo + 1e-12)) {
-            yLo = my0;
-            yHi = my1;
-        }
-        if (!(zHi > zLo + 1e-12) && std::isfinite(gz0) && std::isfinite(gz1)) {
-            zLo = gz0;
-            zHi = gz1;
+        // The cells between the grid lines of a large matrix: one that is higher or lower than
+        // all grid points around it takes the place of the nearest one, so no peak is lost.
+        const QVector<Qwt3D::Triple> sampled = grid.pts;
+        auto cellsAround = [](const QVector<double> &pos, int i, int &from, int &to) {
+            from = i > 0 ? int(std::floor(0.5 * (pos[i - 1] + pos[i]))) + 1
+                         : int(std::ceil(pos[i]));
+            to = int(std::floor(i + 1 < pos.size() ? 0.5 * (pos[i] + pos[i + 1]) : pos[i]));
+        };
+        for (int r = 0; r < grid.rows; ++r) {
+            int r0 = 0, r1 = 0;
+            cellsAround(rowPos, r, r0, r1);
+            for (int c = 0; c < grid.cols; ++c) {
+                int c0 = 0, c1 = 0;
+                cellsAround(colPos, c, c0, c1);
+                if (r0 >= r1 && c0 >= c1)
+                    continue; // no cell but the grid point itself
+                double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+                for (int nr = qMax(0, r - 1); nr <= qMin(grid.rows - 1, r + 1); ++nr) {
+                    for (int nc = qMax(0, c - 1); nc <= qMin(grid.cols - 1, c + 1); ++nc) {
+                        const double z = sampled[nr * grid.cols + nc].z;
+                        if (std::isfinite(z)) {
+                            lo = qMin(lo, z);
+                            hi = qMax(hi, z);
+                        }
+                    }
+                }
+                double excess = 0.0;
+                for (int mrow = r0; mrow <= r1; ++mrow) {
+                    for (int mcol = c0; mcol <= c1; ++mcol) {
+                        const double z = zInBox(mat->cell(mrow, mcol));
+                        const double e = qMax(z - hi, lo - z);
+                        if (std::isfinite(z) && e > excess) {
+                            excess = e;
+                            // The outline of the surface stays where it is.
+                            const bool edgeRow = (r == 0 || r == grid.rows - 1);
+                            const bool edgeCol = (c == 0 || c == grid.cols - 1);
+                            grid.pts[r * grid.cols + c] = nodeAt(mrow, mcol);
+                            if (edgeRow)
+                                grid.pts[r * grid.cols + c].y = sampled[r * grid.cols + c].y;
+                            if (edgeCol)
+                                grid.pts[r * grid.cols + c].x = sampled[r * grid.cols + c].x;
+                        }
+                    }
+                }
+            }
         }
     } else if (func) {
-        const unsigned meshC = qBound(8u, 36u, 48u);
-        const unsigned meshR = qBound(8u, 36u, 48u);
-        validateBounds(xLo, xHi);
-        validateBounds(yLo, yHi);
-        grid.cols = int(meshC);
-        grid.rows = int(meshR);
-        grid.pts.reserve(int(meshC * meshR));
-        double fz0 = std::numeric_limits<double>::infinity();
-        double fz1 = -std::numeric_limits<double>::infinity();
-        for (unsigned r = 0; r < meshR; ++r) {
-            const double yv = yLo + (yHi - yLo) * double(r) / double(meshR - 1);
-            for (unsigned c = 0; c < meshC; ++c) {
-                const double xv = xLo + (xHi - xLo) * double(c) / double(meshC - 1);
-                double zv = (*func)(xv, yv);
-                if (!std::isfinite(zv))
-                    zv = 0.0;
-                fz0 = qMin(fz0, zv);
-                fz1 = qMax(fz1, zv);
-                grid.pts.append(Qwt3D::Triple(xv, yv, zv));
+        widenFlatRange(xLo, xHi);
+        widenFlatRange(yLo, yHi);
+        widenFlatRange(zLo, zHi);
+        // The mesh of addFunction(), from which an automatic Z range is taken as well.
+        grid.cols = qMax(2, 40 / qMax(1, sp->resolution()) + 1);
+        grid.rows = qMax(2, 30 / qMax(1, sp->resolution()) + 1);
+        grid.pts.reserve(grid.cols * grid.rows);
+        for (int r = 0; r < grid.rows; ++r) {
+            const double yv = yLo + (yHi - yLo) * double(r) / double(grid.rows - 1);
+            for (int c = 0; c < grid.cols; ++c) {
+                const double xv = xLo + (xHi - xLo) * double(c) / double(grid.cols - 1);
+                grid.pts.append(Qwt3D::Triple(xv, yv, zInBox((*func)(xv, yv))));
             }
-        }
-        if (!(zHi > zLo + 1e-12) && std::isfinite(fz0) && std::isfinite(fz1)) {
-            zLo = fz0;
-            zHi = fz1;
         }
     } else if (tbl) {
         int xc = -1, yc = -1, zc = -1;
         bool isXYZ = false;
         if (parsePlotAssociationColumns(tbl, plotAssoc, xc, yc, zc, isXYZ)) {
+            // A ribbon has X and one value column (its Z); its width is the Y range.
             Column *cX = tbl->column(xc);
-            Column *cY = tbl->column(yc);
-            Column *cZ = isXYZ ? tbl->column(zc) : nullptr;
-            if (isXYZ && cX && cY && cZ) {
-                const int n = tbl->numRows();
-                const int step = qMax(1, n / 1500);
-                double px0 = std::numeric_limits<double>::infinity();
-                double px1 = -std::numeric_limits<double>::infinity();
-                double py0 = std::numeric_limits<double>::infinity();
-                double py1 = -std::numeric_limits<double>::infinity();
-                double pz0 = std::numeric_limits<double>::infinity();
-                double pz1 = -std::numeric_limits<double>::infinity();
-                for (int r = 0; r < n; r += step) {
-                    if (cX->isInvalid(r) || cX->isMasked(r) || cY->isInvalid(r) || cY->isMasked(r)
-                        || cZ->isInvalid(r) || cZ->isMasked(r)) {
-                        continue;
-                    }
-                    const double vx = tbl->cell(r, xc);
-                    const double vy = tbl->cell(r, yc);
-                    const double vz = tbl->cell(r, zc);
-                    if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(vz))
-                        continue;
-                    px0 = qMin(px0, vx);
-                    px1 = qMax(px1, vx);
-                    py0 = qMin(py0, vy);
-                    py1 = qMax(py1, vy);
-                    pz0 = qMin(pz0, vz);
-                    pz1 = qMax(pz1, vz);
-                    scatterPts.append(Qwt3D::Triple(vx, vy, vz));
+            Column *cY = isXYZ ? tbl->column(yc) : nullptr;
+            Column *cZ = tbl->column(isXYZ ? zc : yc);
+            QVector<Qwt3D::Triple> pts;
+            const int n = (cX && cZ && (cY || !isXYZ)) ? tbl->numRows() : 0;
+            for (int r = 0; r < n; ++r) {
+                if (cX->isInvalid(r) || cX->isMasked(r) || cZ->isInvalid(r) || cZ->isMasked(r)
+                    || (cY && (cY->isInvalid(r) || cY->isMasked(r)))) {
+                    continue;
                 }
-                if (!(xHi > xLo + 1e-12) && px1 >= px0) {
-                    xLo = px0;
-                    xHi = px1;
-                }
-                if (!(yHi > yLo + 1e-12) && py1 >= py0) {
-                    yLo = py0;
-                    yHi = py1;
-                }
-                if (!(zHi > zLo + 1e-12) && pz1 >= pz0) {
-                    zLo = pz0;
-                    zHi = pz1;
-                }
+                const Qwt3D::Triple t(tbl->cell(r, xc), cY ? tbl->cell(r, yc) : 0.0,
+                                      tbl->cell(r, isXYZ ? zc : yc));
+                if (std::isfinite(t.x) && std::isfinite(t.y) && std::isfinite(t.z))
+                    pts.append(t);
+            }
+            widenFlatRange(xLo, xHi);
+            widenFlatRange(yLo, yHi);
+            widenFlatRange(zLo, zHi);
+            const Qwt3D::Triple eps(1e-9 * (xHi - xLo), 1e-9 * (yHi - yLo), 1e-9 * (zHi - zLo));
+            if (isXYZ) {
                 isTrajectory = (pointStyle == Graph3D::None);
-            } else if (!isXYZ && cX && cY) {
-                // Ribbon from 2 columns: extrapolate thickness in Y
-                const int n = tbl->numRows();
-                const int step = qMax(1, n / 120);
-                QVector<Qwt3D::Triple> rowA, rowB;
-                for (int r = 0; r < n; r += step) {
-                    if (cX->isInvalid(r) || cX->isMasked(r) || cY->isInvalid(r)
-                        || cY->isMasked(r)) {
+                for (const Qwt3D::Triple &t : thinOutSeries(pts, 20000)) {
+                    if (isTrajectory) { // its lines are cut at the box when they are drawn
+                        scatterPts.append(t);
                         continue;
                     }
-                    const double vx = tbl->cell(r, xc);
-                    const double vy = tbl->cell(r, yc);
-                    if (!std::isfinite(vx) || !std::isfinite(vy))
+                    if (t.x < xLo - eps.x || t.x > xHi + eps.x || t.y < yLo - eps.y
+                        || t.y > yHi + eps.y || t.z < zLo - eps.z || (!bars && t.z > zHi + eps.z))
                         continue;
-                    rowA.append(Qwt3D::Triple(vx, 0.0, vy));
-                    rowB.append(Qwt3D::Triple(vx, 1.0, vy));
+                    scatterPts.append(Qwt3D::Triple(t.x, t.y, qMin(t.z, zHi)));
+                }
+            } else {
+                const double inf = std::numeric_limits<double>::infinity();
+                const Qwt3D::Triple lo(xLo - eps.x, -inf, -inf), hi(xHi + eps.x, inf, inf);
+                double t0 = 0.0, t1 = 0.0;
+                QVector<Qwt3D::Triple> inRange;
+                for (int i = 0; i < pts.size(); ++i) {
+                    if ((i > 0 && clipSegment(pts[i - 1], pts[i], lo, hi, t0, t1))
+                        || (i + 1 < pts.size() && clipSegment(pts[i], pts[i + 1], lo, hi, t0, t1)))
+                        inRange.append(pts[i]);
+                }
+                inRange = thinOutSeries(inRange, 120);
+                QVector<Qwt3D::Triple> rowA, rowB;
+                auto addColumn = [&](double x, double z) {
+                    rowA.append(Qwt3D::Triple(x, yLo, z));
+                    rowB.append(Qwt3D::Triple(x, yHi, z));
+                };
+                for (int i = 0; i + 1 < inRange.size(); ++i) {
+                    const Qwt3D::Triple &a = inRange[i], &b = inRange[i + 1];
+                    if (!clipSegment(a, b, lo, hi, t0, t1))
+                        continue;
+                    if (rowA.isEmpty() || t0 > 0.0) {
+                        if (!rowA.isEmpty())
+                            addColumn(rowA.last().x, kNaN); // the ribbon left the box in between
+                        addColumn(a.x + t0 * (b.x - a.x), qBound(zLo, a.z + t0 * (b.z - a.z), zHi));
+                    }
+                    addColumn(a.x + t1 * (b.x - a.x), qBound(zLo, a.z + t1 * (b.z - a.z), zHi));
                 }
                 if (rowA.size() >= 2) {
                     grid.cols = rowA.size();
@@ -3056,9 +3193,9 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         }
     }
 
-    validateBounds(xLo, xHi);
-    validateBounds(yLo, yHi);
-    validateBounds(zLo, zHi);
+    widenFlatRange(xLo, xHi);
+    widenFlatRange(yLo, yHi);
+    widenFlatRange(zLo, zHi);
 
     const double rxDeg = (sp->xRotation() - 90.0) * M_PI / 180.0;
     const double ryDeg = sp->yRotation() * M_PI / 180.0;
@@ -3067,18 +3204,64 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     const double cyR = std::cos(ryDeg), syR = std::sin(ryDeg);
     const double czR = std::cos(rzDeg), szR = std::sin(rzDeg);
 
-    const double sxSpan = (xHi - xLo) * qMax(1e-9, std::fabs(sp->xScale()));
-    const double sySpan = (yHi - yLo) * qMax(1e-9, std::fabs(sp->yScale()));
-    const double szSpan = (zHi - zLo) * qMax(1e-9, std::fabs(sp->zScale()));
-    const double maxSpan = qMax(1e-9, qMax(sxSpan, qMax(sySpan, szSpan)));
+    // findBestLayout() scales every axis to a length of 1; it leaves the scale of a flat one at 1.
+    const double sxSpan = (xFlat ? 1.0 : xHi - xLo) * std::fabs(sp->xScale());
+    const double sySpan = (yFlat ? 1.0 : yHi - yLo) * std::fabs(sp->yScale());
+    const double szSpan = (zFlat ? 1.0 : zHi - zLo) * std::fabs(sp->zScale());
+    double maxSpan = qMax(sxSpan, qMax(sySpan, szSpan));
+    if (!(maxSpan > 0.0))
+        maxSpan = 1.0;
     const double axRatio = qBound(0.45, sxSpan / maxSpan, 1.25);
     const double ayRatio = qBound(0.45, sySpan / maxSpan, 1.25);
     const double azRatio = qBound(0.45, szSpan / maxSpan, 1.25);
 
-    auto fmtNum = [](double v) {
-        if (std::fabs(v) < 1e-12)
+    struct ProjPt {
+        QPointF pt;
+        double depth = 0.0;
+    };
+    auto projNorm = [&](double wx, double wy, double wz) -> ProjPt {
+        const double nx = ((wx - xLo) / (xHi - xLo) - 0.5) * 2.0 * axRatio;
+        const double ny = ((wy - yLo) / (yHi - yLo) - 0.5) * 2.0 * ayRatio;
+        const double nz = ((wz - zLo) / (zHi - zLo) - 0.5) * 2.0 * azRatio;
+        const double x1 = nx * czR - ny * szR;
+        const double y1 = nx * szR + ny * czR;
+        const double z1 = nz;
+        const double x2 = x1 * cyR + z1 * syR;
+        const double y2 = y1;
+        const double z2 = -x1 * syR + z1 * cyR;
+        const double x3 = x2;
+        const double y3 = y2 * cxR - z2 * sxR;
+        const double z3 = y2 * sxR + z2 * cxR;
+        const double persp = sp->ortho() ? 1.0 : (1.0 / qMax(0.45, 1.0 - 0.14 * z3));
+        return { QPointF(x3 * persp, -y3 * persp), z3 };
+    };
+
+    // The numbers of the floor go along its front edge (below the box) and the edge to the right of
+    // it: X and Y, or Y and X when the box is turned.
+    const QPointF floorXY[4] = { { xLo, yLo }, { xHi, yLo }, { xHi, yHi }, { xLo, yHi } };
+    int front = 0;
+    double frontY = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        const QPointF &a = floorXY[i], &b = floorXY[(i + 1) % 4];
+        const double midY = 0.5 * (projNorm(a.x(), a.y(), zLo).pt.y()
+                                   + projNorm(b.x(), b.y(), zLo).pt.y());
+        if (i == 0 || midY > frontY + 1e-3) {
+            front = i;
+            frontY = midY;
+        }
+    }
+    const QPointF cFrontL = floorXY[front], cFrontR = floorXY[(front + 1) % 4];
+    const QPointF cRight = floorXY[(front + 2) % 4], cLeft = floorXY[(front + 3) % 4];
+    const bool turned = (front % 2) != 0; // the front edge is a Y edge
+
+    // Four digits, or as many as it takes to read an end of the range to about 0.1 % of its width
+    // (1000.1 .. 1000.4 is not "1000" .. "1000").
+    auto fmtNum = [](double v, double lo, double hi) {
+        const double span = hi - lo;
+        if (std::fabs(v) < 1e-12 * span)
             v = 0.0;
-        return QString::number(v, 'g', 4);
+        const double ratio = qMax(std::fabs(lo), std::fabs(hi)) / span;
+        return QString::number(v, 'g', qBound(4, int(std::ceil(std::log10(ratio))) + 3, 15));
     };
     QFont numF = labelFont;
     numF.setPointSizeF(qMax(8.0, 9.5 * renderScale));
@@ -3087,14 +3270,20 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     lblF.setPointSizeF(qMax(9.5, 11.0 * renderScale));
     const QFontMetricsF lblFm(lblF);
 
-    const QString xLoText = fmtNum(xLo);
-    const QString xHiText = fmtNum(xHi);
-    const QString yLoText = fmtNum(yLo);
-    const QString yHiText = fmtNum(yHi);
-    const QString zLoText = fmtNum(zLo);
-    const QString zHiText = fmtNum(zHi);
-    const QString xTitle = labels.size() > 0 ? labels.at(0) : QStringLiteral("X");
-    const QString yTitle = labels.size() > 1 ? labels.at(1) : QStringLiteral("Y");
+    // From here on "x" is the axis along the front edge and "y" the one along the right edge.
+    auto cornerNum = [&](const QPointF &c, bool alongY) {
+        return alongY ? fmtNum(c.y(), yLo, yHi) : fmtNum(c.x(), xLo, xHi);
+    };
+    const QString xLoText = cornerNum(cFrontL, turned);
+    const QString xHiText = cornerNum(cFrontR, turned);
+    const QString yLoText = cornerNum(cFrontR, !turned);
+    const QString yHiText = cornerNum(cRight, !turned);
+    const QString zLoText = fmtNum(zLo, zLo, zHi);
+    const QString zHiText = fmtNum(zHi, zLo, zHi);
+    QString xTitle = labels.size() > 0 ? labels.at(0) : QStringLiteral("X");
+    QString yTitle = labels.size() > 1 ? labels.at(1) : QStringLiteral("Y");
+    if (turned)
+        std::swap(xTitle, yTitle);
     const QString zTitle = labels.size() > 2 ? labels.at(2) : QStringLiteral("Z");
 
     const double xTickW0 = qMax(80.0 * renderScale,
@@ -3133,30 +3322,9 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                                      cbReserve + qMin(double(w) * 0.34, yOutReserve));
     const double availW = qMax(120.0, double(w) - leftMarginW - rightMarginW);
 
-    const double zoomRel = (baseZoom > 1e-12 && std::isfinite(sp->zoom() / baseZoom))
+    const double zoomRel = (baseZoom > 0.0 && std::isfinite(sp->zoom() / baseZoom))
             ? qBound(0.35, sp->zoom() / baseZoom, 2.5)
             : 1.0;
-
-    struct ProjPt {
-        QPointF pt;
-        double depth = 0.0;
-    };
-    auto projNorm = [&](double wx, double wy, double wz) -> ProjPt {
-        const double nx = ((wx - xLo) / (xHi - xLo) - 0.5) * 2.0 * axRatio;
-        const double ny = ((wy - yLo) / (yHi - yLo) - 0.5) * 2.0 * ayRatio;
-        const double nz = ((wz - zLo) / (zHi - zLo) - 0.5) * 2.0 * azRatio;
-        const double x1 = nx * czR - ny * szR;
-        const double y1 = nx * szR + ny * czR;
-        const double z1 = nz;
-        const double x2 = x1 * cyR + z1 * syR;
-        const double y2 = y1;
-        const double z2 = -x1 * syR + z1 * cyR;
-        const double x3 = x2;
-        const double y3 = y2 * cxR - z2 * sxR;
-        const double z3 = y2 * sxR + z2 * cxR;
-        const double persp = sp->ortho() ? 1.0 : (1.0 / qMax(0.45, 1.0 - 0.14 * z3));
-        return { QPointF(x3 * persp, -y3 * persp), z3 };
-    };
 
     // Fit the full 8-corner 3D bounding envelope plus tick/title margins inside [0, w) x [0, h).
     double uMinX = std::numeric_limits<double>::infinity();
@@ -3170,8 +3338,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         uMinY = qMin(uMinY, up.pt.y());
         uMaxY = qMax(uMaxY, up.pt.y());
     }
-    const ProjPt uX0 = projNorm(xLo, yLo, zLo);
-    const ProjPt uX1 = projNorm(xHi, yLo, zLo);
+    const ProjPt uX0 = projNorm(cFrontL.x(), cFrontL.y(), zLo);
+    const ProjPt uX1 = projNorm(cFrontR.x(), cFrontR.y(), zLo);
     const double uXMidY = 0.5 * (uX0.pt.y() + uX1.pt.y());
     // Reserve top space for title (even when exportVectorImpl clears `title` for vector overlay).
     const double topPadBox =
@@ -3212,16 +3380,19 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         return { QPointF(centerX + up.pt.x() * viewR, centerY + up.pt.y() * viewR), up.depth };
     };
 
+    // The colours span the Z axis, as the colour bar says.
+    Qwt3D::ColorVector colors;
+    if (Qwt3D::Color *map = colMap ? colMap : const_cast<Qwt3D::Color *>(sp->dataColor()))
+        map->createVector(colors);
     auto mapZColor = [&](double wz) -> QColor {
-        const Qwt3D::Color *activeColor = colMap ? colMap : (sp ? sp->dataColor() : nullptr);
-        if (activeColor && (hull.maxVertex.z > hull.minVertex.z + 1e-12)) {
-            const Qwt3D::RGBA rgba = (*activeColor)(0.5 * (xLo + xHi), 0.5 * (yLo + yHi), wz);
+        const double t = qBound(0.0, (wz - zLo) / (zHi - zLo), 1.0);
+        if (!colors.empty()) {
+            const Qwt3D::RGBA rgba = colors[size_t((colors.size() - 1) * t)];
             if (std::isfinite(rgba.r) && std::isfinite(rgba.g) && std::isfinite(rgba.b)) {
                 return QColor::fromRgbF(qBound(0.0, rgba.r, 1.0), qBound(0.0, rgba.g, 1.0),
                                         qBound(0.0, rgba.b, 1.0), qBound(0.15, alphaVal, 1.0));
             }
         }
-        const double t = qBound(0.0, (wz - zLo) / (zHi - zLo), 1.0);
         // Match Qwt3D::StandardColor default polarity: low Z = blue, high Z = red
         return QColor::fromRgbF(t, 0.25 * t, 1.0 - t, qBound(0.15, alphaVal, 1.0));
     };
@@ -3249,6 +3420,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         if (boxCorners[i].depth < boxCorners[backIdx].depth)
             backIdx = i;
     }
+    const Qwt3D::COORDSTYLE coordStyle = sp->coordinates()->style();
+    p.setOpacity(coordStyle == Qwt3D::NOCOORD ? 0.0 : 1.0);
     p.setPen(QPen(effGrid, qMax(0.7, 0.7 * renderScale), Qt::DotLine));
     for (int g = 1; g <= 3; ++g) {
         const double f = 0.25 * double(g);
@@ -3266,11 +3439,22 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     for (int e = 0; e < 12; ++e) {
         const int a = kBoxEdges[e][0];
         const int b = kBoxEdges[e][1];
+        if (coordStyle == Qwt3D::FRAME) { // only the edges with the numbers
+            static const int kCorner[4] = { 0, 1, 3, 2 }; // floorXY[i] as a corner of the box
+            const int c0 = kCorner[front], c1 = kCorner[(front + 1) % 4];
+            const int c2 = kCorner[(front + 2) % 4], c3 = kCorner[(front + 3) % 4];
+            auto isEdge = [a, b](int from, int to) {
+                return (a == from && b == to) || (a == to && b == from);
+            };
+            if (!isEdge(c0, c1) && !isEdge(c1, c2) && !isEdge(c3, c3 + 4))
+                continue;
+        }
         if (a != (backIdx ^ 7) && b != (backIdx ^ 7)) // skip front-most corner edges that occlude view
             p.drawLine(boxCorners[a].pt, boxCorners[b].pt);
     }
 
     // Draw actual 3D geometry with depth sorting
+    p.setOpacity(1.0);
     QVector<QRectF> silhouetteRects;
     QVector<QLineF> silhouetteSegs;
     silhouetteSegs.reserve(12);
@@ -3283,8 +3467,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         double depth = 0.0;
         QColor fill;
     };
-    if (grid.cols >= 2 && grid.rows >= 2 && grid.pts.size() == grid.cols * grid.rows) {
-        if (style_ == Qwt3D::USER && pointStyle != Graph3D::None) {
+    if (!grid.pts.isEmpty()) {
+        if (pointGrid) {
             struct PtPrim {
                 ProjPt p;
                 ProjPt base;
@@ -3293,15 +3477,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
             QVector<PtPrim> prims;
             prims.reserve(grid.pts.size());
             for (const Qwt3D::Triple &t : grid.pts) {
-                if (pointStyle == Graph3D::VerticalBars) {
-                    if (!std::isfinite(t.z) || t.z < zLo)
-                        continue;
-                    const double drawZ = qMin(t.z, zHi);
-                    prims.append({ projectWorld(t.x, t.y, drawZ), projectWorld(t.x, t.y, zLo),
-                                   drawZ });
-                } else {
+                if (std::isfinite(t.z))
                     prims.append({ projectWorld(t.x, t.y, t.z), projectWorld(t.x, t.y, zLo), t.z });
-                }
             }
             std::sort(prims.begin(), prims.end(),
                       [](const PtPrim &a, const PtPrim &b) { return a.p.depth < b.p.depth; });
@@ -3335,6 +3512,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                     const Qwt3D::Triple &t10 = grid.pts[r * grid.cols + c + 1];
                     const Qwt3D::Triple &t11 = grid.pts[(r + 1) * grid.cols + c + 1];
                     const Qwt3D::Triple &t01 = grid.pts[(r + 1) * grid.cols + c];
+                    if (!std::isfinite(t00.z + t10.z + t11.z + t01.z))
+                        continue; // a missing cell is a hole
                     const ProjPt p00 = projectWorld(t00.x, t00.y, t00.z);
                     const ProjPt p10 = projectWorld(t10.x, t10.y, t10.z);
                     const ProjPt p11 = projectWorld(t11.x, t11.y, t11.z);
@@ -3354,7 +3533,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                 return a.depth < b.depth;
             });
             const bool drawMesh = (style_ != Qwt3D::FILLED);
-            const QPen meshPen(effMesh, qMax(0.6, 0.7 * renderScale));
+            const QPen meshPen(effMesh,
+                               qMax(0.6, 0.7 * renderScale) * qMax(1.0, sp->meshLineWidth()));
             for (const QuadPrimitive &q : quads) {
                 p.setPen(drawMesh ? meshPen : QPen(q.fill, 0.5));
                 p.setBrush(q.fill == Qt::transparent ? Qt::NoBrush : QBrush(q.fill));
@@ -3363,11 +3543,18 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         }
     } else if (!scatterPts.isEmpty()) {
         if (isTrajectory && scatterPts.size() >= 2) {
+            const Qwt3D::Triple eps(1e-9 * (xHi - xLo), 1e-9 * (yHi - yLo), 1e-9 * (zHi - zLo));
+            const Qwt3D::Triple lo(xLo - eps.x, yLo - eps.y, zLo - eps.z);
+            const Qwt3D::Triple hi(xHi + eps.x, yHi + eps.y, zHi + eps.z);
             for (int i = 0; i + 1 < scatterPts.size(); ++i) {
-                const ProjPt p0 = projectWorld(scatterPts[i].x, scatterPts[i].y, scatterPts[i].z);
-                const ProjPt p1 = projectWorld(scatterPts[i + 1].x, scatterPts[i + 1].y,
-                                               scatterPts[i + 1].z);
-                const QColor c = mapZColor(0.5 * (scatterPts[i].z + scatterPts[i + 1].z));
+                const Qwt3D::Triple &a = scatterPts[i], &b = scatterPts[i + 1];
+                double t0 = 0.0, t1 = 0.0;
+                if (!clipSegment(a, b, lo, hi, t0, t1))
+                    continue;
+                const Qwt3D::Triple from = a + (b - a) * t0, to = a + (b - a) * t1;
+                const ProjPt p0 = projectWorld(from.x, from.y, from.z);
+                const ProjPt p1 = projectWorld(to.x, to.y, to.z);
+                const QColor c = mapZColor(0.5 * (from.z + to.z));
                 p.setPen(QPen(c, qMax(1.5, 1.5 * renderScale)));
                 p.drawLine(p0.pt, p1.pt);
                 silhouetteSegs.append(QLineF(p0.pt, p1.pt));
@@ -3380,17 +3567,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
             };
             QVector<ScatterPrim> prims;
             prims.reserve(scatterPts.size());
-            for (const Qwt3D::Triple &t : scatterPts) {
-                if (pointStyle == Graph3D::VerticalBars) {
-                    if (!std::isfinite(t.z) || t.z < zLo)
-                        continue;
-                    const double drawZ = qMin(t.z, zHi);
-                    prims.append({ projectWorld(t.x, t.y, drawZ), projectWorld(t.x, t.y, zLo),
-                                   drawZ });
-                } else {
-                    prims.append({ projectWorld(t.x, t.y, t.z), projectWorld(t.x, t.y, zLo), t.z });
-                }
-            }
+            for (const Qwt3D::Triple &t : scatterPts)
+                prims.append({ projectWorld(t.x, t.y, t.z), projectWorld(t.x, t.y, zLo), t.z });
             std::sort(prims.begin(), prims.end(), [](const ScatterPrim &a, const ScatterPrim &b) {
                 return a.p.depth < b.p.depth;
             });
@@ -3439,26 +3617,14 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
             const Qwt3D::Triple &pt3 = grid.pts.at(gi);
             if (!std::isfinite(pt3.x) || !std::isfinite(pt3.y) || !std::isfinite(pt3.z))
                 continue;
-            if (style_ == Qwt3D::USER && pointStyle == Graph3D::VerticalBars) {
-                if (pt3.z < zLo)
-                    continue;
-                silhouettePts.append(projectWorld(pt3.x, pt3.y, qMin(pt3.z, zHi)).pt);
-            } else {
-                silhouettePts.append(projectWorld(pt3.x, pt3.y, pt3.z).pt);
-            }
+            silhouettePts.append(projectWorld(pt3.x, pt3.y, pt3.z).pt);
         }
     }
-    if (!scatterPts.isEmpty()) {
+    if (!scatterPts.isEmpty() && !isTrajectory) {
         const int sStep = qMax(1, scatterPts.size() / 1000);
         for (int si = 0; si < scatterPts.size(); si += sStep) {
             const Qwt3D::Triple &pt3 = scatterPts.at(si);
-            if (pointStyle == Graph3D::VerticalBars) {
-                if (pt3.z < zLo)
-                    continue;
-                silhouettePts.append(projectWorld(pt3.x, pt3.y, qMin(pt3.z, zHi)).pt);
-            } else {
-                silhouettePts.append(projectWorld(pt3.x, pt3.y, pt3.z).pt);
-            }
+            silhouettePts.append(projectWorld(pt3.x, pt3.y, pt3.z).pt);
         }
     }
     auto bandSilhouetteBoundX = [&](double yTop, double yBot, bool findMax) -> double {
@@ -3494,10 +3660,11 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     };
 
     // Draw axis numeric ticks and labels cleanly
+    p.setOpacity(coordStyle == Qwt3D::NOCOORD ? 0.0 : 1.0);
     p.setFont(numF);
     p.setPen(effNum);
-    const ProjPt pX0 = projectWorld(xLo, yLo, zLo);
-    const ProjPt pX1 = projectWorld(xHi, yLo, zLo);
+    const ProjPt pX0 = projectWorld(cFrontL.x(), cFrontL.y(), zLo);
+    const ProjPt pX1 = projectWorld(cFrontR.x(), cFrontR.y(), zLo);
     const double x0Left = qBound(2.0, pX0.pt.x() - 0.5 * xTickW0,
                                  qMax(2.0, double(w) - 2.0 - xTickW0));
     const double x0Top = qBound(4.0, pX0.pt.y() + xTickYOff,
@@ -3514,8 +3681,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                           rX0.top(), numFm.horizontalAdvance(xLoText) + 4.0 * renderScale, rX0.height());
     const QRectF rX1Tight(rX1.center().x() - 0.5 * (numFm.horizontalAdvance(xHiText) + 4.0 * renderScale),
                           rX1.top(), numFm.horizontalAdvance(xHiText) + 4.0 * renderScale, rX1.height());
-    const ProjPt pZ0 = projectWorld(xLo, yHi, zLo);
-    const ProjPt pZ1 = projectWorld(xLo, yHi, zHi);
+    const ProjPt pZ0 = projectWorld(cLeft.x(), cLeft.y(), zLo);
+    const ProjPt pZ1 = projectWorld(cLeft.x(), cLeft.y(), zHi);
     auto drawLeftZTick = [&](const QPointF &anchor, const QString &txt, double &outTop,
                              double &outRight) {
         outTop = qBound(4.0, anchor.y() - 10.0 * renderScale,
@@ -3540,8 +3707,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     const QPointF floorCenter = 0.25
             * (projectWorld(xLo, yLo, zLo).pt + projectWorld(xHi, yLo, zLo).pt
                + projectWorld(xHi, yHi, zLo).pt + projectWorld(xLo, yHi, zLo).pt);
-    const ProjPt pY0 = projectWorld(xHi, yLo, zLo);
-    const ProjPt pY1 = projectWorld(xHi, yHi, zLo);
+    const ProjPt pY0 = projectWorld(cFrontR.x(), cFrontR.y(), zLo);
+    const ProjPt pY1 = projectWorld(cRight.x(), cRight.y(), zLo);
     const QPointF yEdge = pY1.pt - pY0.pt;
     const double yEdgeLen = std::hypot(yEdge.x(), yEdge.y());
     QPointF yOutN = (yEdgeLen >= 1.0) ? QPointF(-yEdge.y() / yEdgeLen, yEdge.x() / yEdgeLen)
@@ -3667,11 +3834,12 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     p.drawText(QRectF(zTitleX, zTitleY, qMax(10.0, zTitleRight - zTitleX), 22.0 * renderScale),
                Qt::AlignRight | Qt::AlignVCenter, zTitle);
 
+    p.setOpacity(1.0);
     if (legendOn) {
         p.setFont(numF);
         p.setPen(effNum);
-        const QString hiText = fmtNum(zHi);
-        const QString loText = fmtNum(zLo);
+        const QString hiText = zHiText;
+        const QString loText = zLoText;
         const QFontMetricsF cbFm(numF);
         const double textW = qMax(
                 54.0 * renderScale,
@@ -3684,9 +3852,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         const int barY = (h - barH) / 2;
         for (int py = 0; py < barH; ++py) {
             const double frac = 1.0 - double(py) / double(qMax(1, barH - 1));
-            const QColor c = mapZColor(zLo + frac * (zHi - zLo));
-            p.setPen(c);
-            p.drawLine(barX, barY + py, barX + barW, barY + py);
+            // An antialiased line would mix the colours of the bar with the background.
+            p.fillRect(barX, barY + py, barW, 1, mapZColor(zLo + frac * (zHi - zLo)));
         }
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(effAxes, qMax(1.0, renderScale)));
@@ -4267,10 +4434,10 @@ bool Graph3D::eventFilter(QObject *object, QEvent *e)
                     deltaSteps = we->pixelDelta().y() / 40.0;
                 if (!qFuzzyIsNull(deltaSteps)) {
                     const double curZoom = sp->zoom();
-                    const double base = (d_base_zoom > 1e-12 && std::isfinite(d_base_zoom))
+                    const double base = (d_base_zoom > 0.0 && std::isfinite(d_base_zoom))
                             ? d_base_zoom
                             : 1.0;
-                    const double minZoom = qMax(1e-9, base * 0.02);
+                    const double minZoom = base * 0.02;
                     const double maxZoom = base * 50.0;
                     const double factor = std::exp(0.10 * deltaSteps);
                     sp->setZoom(qBound(minZoom, curZoom * factor, maxZoom));
@@ -4580,7 +4747,7 @@ void Graph3D::setZoom(double val)
     if (!sp || !std::isfinite(val) || val <= 0.0)
         return;
     double base = d_base_zoom;
-    if (!(base > 1e-12) || !std::isfinite(base)) {
+    if (!(base > 0.0) || !std::isfinite(base)) {
         const double d = (sp->hull().maxVertex - sp->hull().minVertex).length();
         base = (d > 0.0 && std::isfinite(d)) ? (d / sqrt(3.0)) : 1.0;
         d_base_zoom = base;
@@ -4593,7 +4760,7 @@ void Graph3D::setRelativeZoom(double val)
 {
     if (!sp || !std::isfinite(val) || val <= 0.0)
         return;
-    if (!(d_base_zoom > 1e-12) || !std::isfinite(d_base_zoom))
+    if (!(d_base_zoom > 0.0) || !std::isfinite(d_base_zoom))
         updateBaseZoom();
     sp->setZoom(val * d_base_zoom);
 }
@@ -4602,14 +4769,11 @@ void Graph3D::updateZoom(double val)
 {
     if (!sp || !std::isfinite(val) || val <= 0.0)
         return;
-    double base = d_base_zoom;
-    if (!(base > 1e-12) || !std::isfinite(base)) {
-        const double d = (sp->hull().maxVertex - sp->hull().minVertex).length();
-        base = (d > 0.0 && std::isfinite(d)) ? (d / sqrt(3.0)) : 1.0;
-        d_base_zoom = base;
-    }
-    const double rawZoom = (base > 10.0 && val > 0.35 * base) ? val : (val * base);
-    if (std::fabs(sp->zoom() - rawZoom) <= 1e-9 * qMax(1.0, rawZoom))
+    // The dialog shows and sends the zoom relative to the base zoom (zoom()), whatever its size.
+    if (!(d_base_zoom > 0.0) || !std::isfinite(d_base_zoom))
+        updateBaseZoom();
+    const double rawZoom = val * d_base_zoom;
+    if (std::fabs(sp->zoom() - rawZoom) <= 1e-9 * rawZoom)
         return;
 
     const bool nonInteractive = isGraph3DNonInteractive(this);
@@ -5380,7 +5544,7 @@ void Graph3D::copy(Graph3D *g)
     setRotation(g->xRotation(), g->yRotation(), g->zRotation());
     // Take the source's base zoom and drawn zoom as they are: zoom() is relative to the base,
     // and setZoom() may read a large relative value as an absolute one.
-    if (g->d_base_zoom > 1e-12 && std::isfinite(g->d_base_zoom))
+    if (g->d_base_zoom > 0.0 && std::isfinite(g->d_base_zoom))
         d_base_zoom = g->d_base_zoom;
     if (g->sp && std::isfinite(g->sp->zoom()) && g->sp->zoom() > 0.0)
         sp->setZoom(g->sp->zoom());
