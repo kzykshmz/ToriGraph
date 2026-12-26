@@ -1310,6 +1310,9 @@ public:
     }
     bool applyTemplateCurveStyle(int curveIndex, int styleIndex = -1);
     void applyTemplateCurveStylesToAll();
+    //! On while the curves of a table are drawn on a template: they start on the default axes and
+    //! get those of the template from applyTemplateCurveStylesToAll().
+    void setDrawingOnTemplate(bool on) { d_drawing_on_template = on; }
 
     bool isAxisColorAuto(int axis) const
     {
@@ -1628,6 +1631,7 @@ private:
     AxisBreakSpec d_axis_breaks[4];
     AxisBreakSpec d_suspended_axis_breaks[4];
     QVector<TemplateCurveStyle> d_template_curve_styles;
+    bool d_drawing_on_template = false;
     double d_tick_divide_factor[4] = { 1.0, 1.0, 1.0, 1.0 };
     QString d_tick_prefix[4];
     QString d_tick_suffix[4];

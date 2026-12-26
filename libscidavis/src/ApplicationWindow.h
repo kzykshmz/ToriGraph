@@ -2093,6 +2093,10 @@ private:
     void updateEmptyGraphPanePlaceholder();
     void rebuildStylePresetsMenu();
     MultiLayer *openMultiLayerFromTemplateFile(const QString &fn, QString *errOut = nullptr);
+    //! Draws the columns \a yCols of \a t in the active layer of \a ml, a window opened from a
+    //! .qpt (it has no curves, only their styles). Returns false if no curve could be drawn.
+    bool plotTableOnTemplate(MultiLayer *ml, Table *t, const QStringList &yCols, int startRow,
+                             int endRow, bool autoScale);
 
 private slots:
     void removeDependentTableStatistics(const AbstractAspect *aspect);

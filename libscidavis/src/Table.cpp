@@ -1226,6 +1226,26 @@ QString Table::saveColumnTypes()
     return s + "\n";
 }
 
+QString Table::saveColumnFormats()
+{
+    QString formats = QStringLiteral("ColFormat");
+    QString labels = QStringLiteral("LabelColumns");
+    for (int i = 0; i < numCols(); i++) {
+        QString f = columnFormat(i);
+        if (const auto *d2s = qobject_cast<Double2StringFilter *>(column(i)->outputFilter()))
+            f = QStringLiteral("%1;%2;%3;%4;%5")
+                        .arg(QChar(d2s->numericFormat()))
+                        .arg(d2s->numDigits())
+                        .arg(d2s->isDefaultFormat() ? 1 : 0)
+                        .arg(d2s->isEngineeringNotation() ? 1 : 0)
+                        .arg(d2s->thousandsSeparator() ? 1 : 0);
+        formats += "\t" + f.replace('\t', ' ').replace('\n', ' ');
+        const QVariant label = column(i)->property("_tg_label_role");
+        labels += "\t" + (label.isValid() ? QString::number(label.toBool() ? 1 : 0) : QString());
+    }
+    return formats + "\n" + labels + "\n";
+}
+
 void Table::setCommands(const QStringList &com)
 {
     if (!d_future_table)
@@ -5608,6 +5628,7 @@ QString Table::saveAsTemplate(const QString &geometryInfo)
     }
     s += lnLine + "\n";
     s += unLine + "\n";
+    s += saveColumnFormats();
     s += QStringLiteral("AutoRecalc\t%1\n").arg(d_auto_recalc_formulas ? 1 : 0);
     s += QStringLiteral("FormulaLogBase\t10\n");
     s += "</table>\n";
@@ -5715,6 +5736,30 @@ void Table::restore(const QStringList &list_in)
                 setColUnits(i - 1, parts[i]);
                 if (!parts[i].trimmed().isEmpty())
                     anyMetadata = true;
+            }
+        } else if (line.startsWith("ColFormat\t")) {
+            const QStringList parts = line.split("\t");
+            for (int i = 1; i < parts.size() && (i - 1) < numCols(); ++i) {
+                const QString f = parts[i];
+                AbstractSimpleFilter *filter = column(i - 1)->outputFilter();
+                if (f.isEmpty())
+                    continue;
+                if (auto *d2s = qobject_cast<Double2StringFilter *>(filter)) {
+                    const QStringList v = f.split(QLatin1Char(';'));
+                    if (v.size() < 5 || v[0].isEmpty())
+                        continue;
+                    d2s->setNumericFormat(v[0].at(0).toLatin1());
+                    d2s->setNumDigits(v[1].toInt());
+                    d2s->setDisplayOptions(v[2] == "1", v[3] == "1", v[4] == "1");
+                } else if (auto *dt = qobject_cast<DateTime2StringFilter *>(filter)) {
+                    dt->setFormat(f);
+                }
+            }
+        } else if (line.startsWith("LabelColumns\t")) {
+            const QStringList parts = line.split("\t");
+            for (int i = 1; i < parts.size() && (i - 1) < numCols(); ++i) {
+                if (!parts[i].isEmpty())
+                    column(i - 1)->setProperty("_tg_label_role", parts[i] == QLatin1String("1"));
             }
         } else if (line.startsWith("AutoRecalc\t")) {
             const QStringList parts = line.split("\t");

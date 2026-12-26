@@ -454,6 +454,8 @@ public slots:
     QString saveCommands();
     QString saveColumnWidths();
     QString saveColumnTypes();
+    //! Number / date formats and label columns for a template file
+    QString saveColumnFormats();
     //@}
 
     void setBackgroundColor(const QColor &col);

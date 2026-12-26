@@ -9,12 +9,20 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Matrix.h"
+#include "MultiLayer.h"
 #include "Note.h"
 #include "SettingsTransfer.h"
+#include "future/core/datatypes/DateTime2StringFilter.h"
+#include "future/core/datatypes/Double2StringFilter.h"
 #include "future/lib/IntervalAttribute.h"
 
+#include <QFileDialog>
 #include <QJsonObject>
+#include <QListWidget>
 #include <QSettings>
+
+#include <functional>
 
 namespace {
 int g226Failures = 0;
@@ -350,6 +358,330 @@ void ownColumnFormula226(ApplicationWindow *mw)
     close226(t);
 }
 
+//! An interactive main window with settings of its own; the test process is non-interactive.
+struct InteractiveHost226
+{
+    QTemporaryDir dir;
+    QByteArray prevIni = qgetenv("TORIGRAPH_SETTINGS_INI");
+    QVariant prevFlag = qApp->property("torigraph_noninteractive");
+    bool prevNoNative = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    ApplicationWindow *w = nullptr;
+    InteractiveHost226()
+    {
+        qputenv("TORIGRAPH_SETTINGS_INI", dir.filePath("user.ini").toLocal8Bit());
+        qApp->setProperty("torigraph_noninteractive", QVariant());
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
+        w = new ApplicationWindow();
+        w->applyUserSettings();
+    }
+    ~InteractiveHost226()
+    {
+        w->savedProject();
+        w->setOleEmbeddedMode(true);
+        delete w;
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, prevNoNative);
+        qApp->setProperty("torigraph_noninteractive", prevFlag);
+        qputenv("TORIGRAPH_SETTINGS_INI", prevIni);
+    }
+};
+
+//! Runs \a action and passes every modal dialog that is open to \a answer once. A message box is
+//! closed; it is a failure, or its text goes to \a messages.
+void drive226(const char *what, const std::function<void()> &action,
+              const std::function<void(QDialog *)> &answer, QStringList *messages = nullptr)
+{
+    QList<QPointer<QWidget>> seen;
+    QTimer timer;
+    timer.setInterval(20);
+    QObject::connect(&timer, &QTimer::timeout, [&]() {
+        auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dlg || seen.contains(dlg))
+            return;
+        seen << dlg;
+        if (auto *box = qobject_cast<QMessageBox *>(dlg)) {
+            if (messages) {
+                messages->append(box->text());
+            } else {
+                std::cerr << what << ": message '" << box->text().toStdString() << "'\n";
+                check226(false, what);
+            }
+            box->reject();
+            return;
+        }
+        answer(dlg);
+    });
+    timer.start();
+    action();
+}
+
+void chooseFile226(QDialog *dlg, const QString &path)
+{
+    auto *edit = dlg->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+    check226(edit != nullptr, "file dialog without a name field");
+    if (edit)
+        edit->setText(QDir::toNativeSeparators(path));
+    dlg->accept();
+    if (dlg->isVisible())
+        dlg->reject();
+}
+
+bool writeTemplate226(ApplicationWindow *app, MyWidget *w, const QString &path)
+{
+    return writeAll226(path, (SciDAVis::schemaVersion()
+                              + " template file formula_log_base=\"10\"\n"
+                              + w->saveAsTemplate(app->windowGeometryInfo(w)))
+                                     .toUtf8());
+}
+
+QList<MultiLayer *> graphs226(ApplicationWindow *app)
+{
+    QList<MultiLayer *> out;
+    for (MyWidget *w : app->windowsList()) {
+        if (auto *ml = qobject_cast<MultiLayer *>(w))
+            out << ml;
+    }
+    return out;
+}
+
+MultiLayer *page226(Graph *g)
+{
+    for (QWidget *p = g ? g->parentWidget() : nullptr; p; p = p->parentWidget()) {
+        if (auto *ml = qobject_cast<MultiLayer *>(p))
+            return ml;
+    }
+    return nullptr;
+}
+
+//! Batch plotting with a .qpt draws the data of every checked table / column in its styles.
+void batchPlotTemplate226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226h: window is non-interactive, check skipped\n";
+        return;
+    }
+    Table *t1 = nullptr, *t2 = nullptr;
+    Graph *g = twoCurves226(host.w, QStringLiteral("B226a"), &t1);
+    close226(page226(twoCurves226(host.w, QStringLiteral("B226b"), &t2)));
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const QColor colors[2] = { QColor(200, 10, 20), QColor(10, 150, 30) };
+    for (int i = 0; i < 2; ++i) {
+        g->curve(i)->setPen(QPen(colors[i], 3 + i));
+        g->curve(i)->setSymbol(QwtSymbol(QwtSymbol::Diamond, QBrush(colors[i]), QPen(colors[i]),
+                                         QSize(12, 12)));
+    }
+    const QString qpt = host.dir.filePath("batch226.qpt");
+    check226(writeTemplate226(host.w, page226(g), qpt), "226h: write the template");
+
+    for (int tab = 0; tab < 2; ++tab) {
+        const QList<MultiLayer *> before = graphs226(host.w);
+        drive226("226h: batch plotting", [&]() { host.w->showBatchPlotDialog(); },
+                 [&](QDialog *dlg) {
+                     if (qobject_cast<QFileDialog *>(dlg)) {
+                         chooseFile226(dlg, qpt);
+                         return;
+                     }
+                     auto *tabs = dlg->findChild<QTabWidget *>();
+                     tabs->setCurrentIndex(tab);
+                     auto *list = tabs->widget(tab)->findChild<QListWidget *>();
+                     for (int i = 0; i < list->count(); ++i)
+                         list->item(i)->setCheckState(Qt::Checked);
+                     for (QPushButton *b : dlg->findChildren<QPushButton *>()) {
+                         if (b->text() == ApplicationWindow::tr("Browse .qpt...")) {
+                             // The click returns when the file dialog is closed.
+                             QTimer::singleShot(0, dlg, [b, dlg]() {
+                                 b->click();
+                                 dlg->accept();
+                             });
+                         }
+                     }
+                 });
+        QStringList drawn;
+        int made = 0;
+        for (MultiLayer *ml : graphs226(host.w)) {
+            if (before.contains(ml))
+                continue;
+            ++made;
+            Graph *ng = ml->activeGraph();
+            const int expected = (tab == 0) ? 2 : 1;
+            check226(ng && ng->curves() == expected, "226h: number of curves");
+            for (int i = 0; ng && i < ng->curves(); ++i) {
+                auto *dc = dynamic_cast<DataCurve *>(ng->curve(i));
+                check226(dc && dc->pen().color() == colors[i] && dc->pen().widthF() == 3 + i
+                                 && dc->symbol().style() == QwtSymbol::Diamond
+                                 && dc->symbol().size().width() == 12,
+                         "226h: the curve has not the style of the template");
+                if (dc)
+                    drawn << dc->title().text();
+            }
+        }
+        drawn.sort();
+        const QStringList ofOne { t1->colName(1), t1->colName(2) };
+        const QStringList ofBoth = ofOne + QStringList { t2->colName(1), t2->colName(2) };
+        // Tab 1 lists the columns of one table: the one of the graph that was active.
+        const QStringList ofOther = ofBoth.mid(2);
+        const bool right = (tab == 0) ? (made == 2 && drawn == ofBoth)
+                                      : (made == 2 && (drawn == ofOne || drawn == ofOther));
+        if (!right)
+            std::cerr << "226h: tab " << tab << " made " << made << " graphs with "
+                      << drawn.join(", ").toStdString() << "\n";
+        check226(right, "226h: a checked table or column is missing");
+    }
+}
+
+//! A matrix made from a .qmt has the formula, coordinates, format and width of the original.
+void matrixTemplate226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226i: window is non-interactive, check skipped\n";
+        return;
+    }
+    Matrix *m = host.w->newMatrix(QStringLiteral("M226"), 3, 4);
+    m->setCoordinates(0, 3, -1, 1);
+    m->setTextFormat(QChar('e'), 3);
+    m->setColumnsWidth(77);
+    m->setFormula(QStringLiteral("x*\ny"));
+    check226(m->recalculate(), "226i: formula of the original");
+    auto openedFrom = [&](const QString &path) -> Matrix * {
+        const QList<MyWidget *> before = host.w->windowsList();
+        drive226("226i: open template", [&]() { host.w->openTemplate(); },
+                 [&](QDialog *dlg) { chooseFile226(dlg, path); });
+        for (MyWidget *w : host.w->windowsList()) {
+            if (!before.contains(w))
+                return qobject_cast<Matrix *>(w);
+        }
+        return nullptr;
+    };
+    const QString qmt = host.dir.filePath("m226.qmt");
+    check226(writeTemplate226(host.w, m, qmt), "226i: write the template");
+    Matrix *n = openedFrom(qmt);
+    check226(n != nullptr, "226i: no matrix opened");
+    if (n) {
+        check226(n->numRows() == 3 && n->numCols() == 4, "226i: size");
+        check226(n->formula() == m->formula(), "226i: formula lost");
+        check226(n->xStart() == 0 && n->xEnd() == 3 && n->yStart() == -1 && n->yEnd() == 1,
+                 "226i: coordinates lost");
+        check226(n->textFormat() == QChar('e') && n->precision() == 3, "226i: number format lost");
+        check226(n->columnWidth(0) == 77 && n->columnWidth(3) == 77, "226i: column width lost");
+        bool same = true;
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 4; ++c)
+                same = same && n->cell(r, c) == m->cell(r, c);
+        }
+        check226(same && n->cell(0, 3) == -3.0, "226i: the formula was not calculated");
+    }
+    // Before 1.0 log() was the natural logarithm; the header says which one is meant.
+    QByteArray old = readAll226(qmt);
+    old.replace(" formula_log_base=\"10\"", "").replace("x*\ny", "log(x+1)");
+    const QString oldQmt = host.dir.filePath("old226.qmt");
+    check226(writeAll226(oldQmt, old), "226i: write the old template");
+    n = openedFrom(oldQmt);
+    check226(n && n->formula() == QLatin1String("ln(x+1)")
+                     && qAbs(n->cell(0, 1) - std::log(2.0)) < 1e-12,
+             "226i: log() of an old template");
+    // A matrix without a formula stays empty.
+    m->setFormula(QString());
+    check226(writeTemplate226(host.w, m, qmt), "226i: write the template without a formula");
+    n = openedFrom(qmt);
+    check226(n && n->formula().isEmpty() && n->xEnd() == 3, "226i: template without a formula");
+}
+
+//! A template of a double-Y graph puts the second curve on the right axis again.
+void doubleYTemplate226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226j: window is non-interactive, check skipped\n";
+        return;
+    }
+    Table *t = nullptr;
+    Graph *g = twoCurves226(host.w, QStringLiteral("D226"), &t);
+    g->setCurveAxes(1, QwtPlot::xBottom, QwtPlot::yRight);
+    g->setScale(QwtPlot::yLeft, 1, 100, 0, 5, 9, 1);
+    check226(Plot::isLog10ScaleEngine(g->plotWidget()->axisScaleEngine(QwtPlot::yLeft))
+                     && !Plot::isLog10ScaleEngine(g->plotWidget()->axisScaleEngine(QwtPlot::yRight)),
+             "226j: scales of the original");
+    const QString qpt = host.dir.filePath("dy226.qpt");
+    check226(writeTemplate226(host.w, page226(g), qpt), "226j: write the template");
+    const QList<MultiLayer *> before = graphs226(host.w);
+    host.w->activateSubWindow(t);
+    drive226("226j: apply template", [&]() { host.w->applyTemplateToActiveTable(); },
+             [&](QDialog *dlg) { chooseFile226(dlg, qpt); });
+    Graph *n = nullptr;
+    for (MultiLayer *ml : graphs226(host.w)) {
+        if (!before.contains(ml))
+            n = ml->activeGraph();
+    }
+    check226(n && n->curves() == 2, "226j: no graph with two curves");
+    if (!n || n->curves() != 2)
+        return;
+    check226(n->curve(0)->yAxis() == QwtPlot::yLeft && n->curve(1)->yAxis() == QwtPlot::yRight,
+             "226j: the second curve is not on the right axis");
+    for (int a : { int(QwtPlot::yLeft), int(QwtPlot::yRight), int(QwtPlot::xBottom) }) {
+        if (n->axisTitle(a) != g->axisTitle(a))
+            std::cerr << "226j: axis " << a << " '" << n->axisTitle(a).toStdString()
+                      << "' instead of '" << g->axisTitle(a).toStdString() << "'\n";
+        check226(n->axisTitle(a) == g->axisTitle(a), "226j: axis title");
+    }
+    const QwtDoubleInterval right = n->plotWidget()->axisScaleDiv(QwtPlot::yRight)->interval();
+    const QwtDoubleInterval left = n->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->interval();
+    check226(right.maxValue() >= 500 && left.maxValue() < 50, "226j: axis ranges");
+    check226(Plot::isLog10ScaleEngine(n->plotWidget()->axisScaleEngine(QwtPlot::yLeft))
+                     && !Plot::isLog10ScaleEngine(n->plotWidget()->axisScaleEngine(QwtPlot::yRight)),
+             "226j: the logarithmic scale of the left axis went to the right one");
+}
+
+//! A table made from a .qtt shows its numbers and dates like the original.
+void tableTemplate226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226p: window is non-interactive, check skipped\n";
+        return;
+    }
+    Table *t = host.w->newTable(QStringLiteral("Q226"), 3, 5);
+    auto *num = qobject_cast<Double2StringFilter *>(t->column(0)->outputFilter());
+    num->setNumericFormat('e');
+    num->setNumDigits(3);
+    num->setDisplayOptions(false, true, false);
+    t->column(1)->setColumnMode(SciDAVis::ColumnMode::DateTime);
+    qobject_cast<DateTime2StringFilter *>(t->column(1)->outputFilter())->setFormat("dd.MM.yyyy hh:mm");
+    t->column(2)->setColumnMode(SciDAVis::ColumnMode::Text);
+    t->column(2)->setProperty("_tg_label_role", true);
+    t->column(3)->setColumnMode(SciDAVis::ColumnMode::Month);
+    t->setColUnits(4, "mm");
+    const QString qtt = host.dir.filePath("t226.qtt");
+    check226(writeTemplate226(host.w, t, qtt), "226p: write the template");
+    const QList<MyWidget *> before = host.w->windowsList();
+    drive226("226p: open template", [&]() { host.w->openTemplate(); },
+             [&](QDialog *dlg) { chooseFile226(dlg, qtt); });
+    Table *n = nullptr;
+    for (MyWidget *w : host.w->windowsList()) {
+        if (!before.contains(w))
+            n = qobject_cast<Table *>(w);
+    }
+    check226(n && n->numCols() == 5 && n->numRows() == 3, "226p: no table opened");
+    if (!n || n->numCols() != 5)
+        return;
+    for (int c = 0; c < 5; ++c) {
+        check226(n->column(c)->columnMode() == t->column(c)->columnMode()
+                         && n->colUnits(c) == t->colUnits(c),
+                 "226p: column type or unit");
+        const auto *a = qobject_cast<Double2StringFilter *>(t->column(c)->outputFilter());
+        const auto *b = qobject_cast<Double2StringFilter *>(n->column(c)->outputFilter());
+        check226(!a == !b
+                         && (!a
+                             || (a->numericFormat() == b->numericFormat()
+                                 && a->numDigits() == b->numDigits()
+                                 && a->isEngineeringNotation() == b->isEngineeringNotation()
+                                 && a->isDefaultFormat() == b->isDefaultFormat())),
+                 "226p: number format lost");
+        check226(n->columnFormat(c) == t->columnFormat(c), "226p: date format lost");
+    }
+    check226(n->column(2)->property("_tg_label_role").toBool(), "226p: label column lost");
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -365,6 +697,10 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     intervalAttribute226();
     noteText226(mw);
     ownColumnFormula226(mw);
+    batchPlotTemplate226();
+    matrixTemplate226();
+    doubleYTemplate226();
+    tableTemplate226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;
