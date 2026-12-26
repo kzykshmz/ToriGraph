@@ -2345,7 +2345,14 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         }
                         const int maxIntervals =
                                 std::max(2, int(std::floor(axisLenPx / double(maxLblPx + 12))));
-                        const double curStep = g->axisStep(ax);
+                        // Automatic day ticks of a date axis stay automatic (local midnight, see
+                        // Graph::ticksOnLocalDays()): they are thinned by the number of ticks.
+                        const QwtValueList curTicks = sdiv->ticks(QwtScaleDiv::MajorTick);
+                        const bool dayTicks = g->ticksOnLocalDays(ax) && curTicks.size() >= 2
+                                && std::abs(curTicks[1] - curTicks[0]) >= 0.9;
+                        const double curStep = dayTicks
+                                ? std::round(std::abs(curTicks[1] - curTicks[0]))
+                                : g->axisStep(ax);
                         const double minStep = span / double(maxIntervals);
                         const double nextStep = niceCeilAxisStep(
                                 (curStep > 0.0 && minStep <= curStep) ? (curStep * 1.6) : minStep);
@@ -2384,8 +2391,13 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                 }
                             }
                             if (chosenStep > 0.0 && countMajorTicksForStep(chosenStep) >= 2) {
-                                g->setScale(ax, lo, hi, chosenStep, std::max(2, maxIntervals), 1,
-                                            0, inv);
+                                if (dayTicks)
+                                    g->setScale(ax, lo, hi, 0.0,
+                                                std::max(1, int(std::ceil(span / chosenStep - 1e-6))),
+                                                1, 0, inv);
+                                else
+                                    g->setScale(ax, lo, hi, chosenStep, std::max(2, maxIntervals),
+                                                1, 0, inv);
                                 g->replot();
                                 sdiv = plt->axisScaleDiv(ax);
                                 actionsTaken.append(

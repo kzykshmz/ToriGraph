@@ -3327,6 +3327,25 @@ void Graph::setAutoScale()
     emit modifiedGraph();
 }
 
+bool Graph::hasAutomaticTicks(int axis) const
+{
+    return axis >= 0 && axis < d_user_step.size() && d_user_step[axis] == 0.0
+            && d_custom_tick_positions[axis].isEmpty() && !d_weibull_prob_axis[axis];
+}
+
+bool Graph::ticksOnLocalDays(int axis) const
+{
+    if (!d_plot || axis < 0 || axis >= QwtPlot::axisCnt)
+        return false;
+    auto *sd = dynamic_cast<DateTimeScaleDraw *>(d_plot->axisScaleDraw(axis));
+    if (!sd || !(hasAutomaticTicks(axis) || d_plot->axisAutoScale(axis)))
+        return false;
+    QString format = sd->format();
+    format.remove(QRegularExpression(QStringLiteral("'[^']*'")));
+    return !format.isEmpty()
+            && !format.contains(QRegularExpression(QStringLiteral("[hHmsz]")));
+}
+
 double Graph::effectiveMajorStep(int axis) const
 {
     if (axis < 0 || axis >= QwtPlot::axisCnt || axis >= d_user_step.size())
@@ -3422,6 +3441,7 @@ void Graph::setScale(int axis, double start, double end, double step, int majorT
     minorTicks = qBound(0, minorTicks, 50);
 
     const MarkerAxisState axesBefore = markerAxisState();
+    d_user_step[axis] = step; // before any replot below: see ticksOnLocalDays()
     setToriAxisUserLocked(d_plot, axis, true);
     d_plot->setAxisScale(axis, inverted ? qMax(start, end) : qMin(start, end),
                          inverted ? qMin(start, end) : qMax(start, end), step);
@@ -3531,7 +3551,6 @@ void Graph::setScale(int axis, double start, double end, double step, int majorT
     d_zoomer[0]->setZoomBase();
     d_zoomer[1]->setZoomBase();
 
-    d_user_step[axis] = step;
     syncCustomAndWeibullAxes();
 
     if (axis == QwtPlot::xBottom || axis == QwtPlot::yLeft) {

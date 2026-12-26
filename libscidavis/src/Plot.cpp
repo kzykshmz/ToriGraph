@@ -29,6 +29,7 @@
 #include "Plot.h"
 #include "CanvasInlineTextEditor.h"
 #include "Graph.h"
+#include "Graph_Internal.h"
 #include "GraphMiniToolbar.h"
 #include "Grid.h"
 #include "Legend.h"
@@ -57,6 +58,7 @@
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QBuffer>
+#include <QDateTime>
 #include <QFile>
 #include <QHash>
 #include <QLineEdit>
@@ -151,6 +153,16 @@ public:
     void autoScale(int maxNumSteps, double &x1, double &x2, double &stepSize) const override
     {
         const bool inv = testAttribute(QwtScaleEngine::Inverted);
+        if (d_local_days && isDateRange(x1, x2)) {
+            double d1 = toLocalDay(x1), d2 = toLocalDay(x2), step = stepSize;
+            QwtLinearScaleEngine::autoScale(maxNumSteps, d1, d2, step);
+            if (step >= 1.0) {
+                x1 = fromLocalDay(d1);
+                x2 = fromLocalDay(d2);
+                stepSize = step;
+                return;
+            }
+        }
         if (!std::isfinite(x1) || !std::isfinite(x2)) {
             x1 = 0.0;
             x2 = 1.0;
@@ -178,12 +190,72 @@ public:
     {
         if (x1 == x2 && std::isfinite(x1))
             return QwtScaleDiv();
+        if (d_local_days && isDateRange(x1, x2)) {
+            const QwtScaleDiv div =
+                    divideLocalDays(x1, x2, maxMajSteps, maxMinSteps, stepSize);
+            if (div.isValid())
+                return div;
+        }
         const bool inv = (std::isfinite(x1) && std::isfinite(x2))
                 ? (x1 > x2)
                 : (x1 > x2 || testAttribute(QwtScaleEngine::Inverted));
         sanitizeBounds(x1, x2, stepSize, inv);
         return QwtLinearScaleEngine::divideScale(x1, x2, maxMajSteps, maxMinSteps, stepSize);
     }
+
+    //! Date/time axis whose labels show the date only: automatic ticks of one day or longer are
+    //! put on local midnight. The axis counts Julian days, whose whole numbers are 12:00 UTC
+    //! (21:00 in Japan), so a tick labelled "12-26" would stand almost a day off.
+    void setLocalDays(bool on) { d_local_days = on; }
+    bool localDays() const { return d_local_days; }
+
+private:
+    static constexpr double kUnixEpochJd = 2440587.5;
+    static constexpr double kMsPerDay = 86400000.0;
+
+    static bool isDateRange(double x1, double x2)
+    {
+        // years 1..9999; smaller values count the days from the origin of the axis
+        return qMin(x1, x2) >= 1721425.5 && qMax(x1, x2) <= 5373484.0;
+    }
+    //! Julian day number of the local date + the part of the local day that has passed
+    static double toLocalDay(double x)
+    {
+        const QDateTime t = QDateTime::fromMSecsSinceEpoch(
+                std::llround((x - kUnixEpochJd) * kMsPerDay));
+        return double(t.date().toJulianDay()) + t.time().msecsSinceStartOfDay() / kMsPerDay;
+    }
+    static double fromLocalDay(double d)
+    {
+        const double day = std::floor(d + 1e-7);
+        const int ms = qBound(0, int(std::lround((d - day) * kMsPerDay)), 86399999);
+        const QDate date = QDate::fromJulianDay(qint64(day));
+        QDateTime t(date, QTime::fromMSecsSinceStartOfDay(ms));
+        if (!t.isValid()) // the hour skipped when daylight saving time starts
+            t = QDateTime(date, QTime::fromMSecsSinceStartOfDay(ms).addSecs(3600));
+        return kUnixEpochJd + t.toMSecsSinceEpoch() / kMsPerDay;
+    }
+    //! An invalid division if the automatic step is shorter than a day.
+    QwtScaleDiv divideLocalDays(double x1, double x2, int maxMajSteps, int maxMinSteps,
+                                double stepSize) const
+    {
+        const QwtScaleDiv days = QwtLinearScaleEngine::divideScale(
+                toLocalDay(x1), toLocalDay(x2), maxMajSteps, maxMinSteps, stepSize);
+        const QwtValueList major = days.ticks(QwtScaleDiv::MajorTick);
+        if (major.size() < 2 || std::fabs(major[1] - major[0]) < 1.0 - 1e-6)
+            return QwtScaleDiv();
+        QwtValueList ticks[QwtScaleDiv::NTickTypes];
+        for (int type = 0; type < QwtScaleDiv::NTickTypes; ++type) {
+            for (double d : days.ticks(type)) {
+                const double x = fromLocalDay(d);
+                // keep a tick on the bound exactly there (rounding to milliseconds)
+                ticks[type] += std::fabs(x - x1) < 1e-7 ? x1 : (std::fabs(x - x2) < 1e-7 ? x2 : x);
+            }
+        }
+        return QwtScaleDiv(x1, x2, ticks);
+    }
+
+    bool d_local_days = false;
 };
 
 class PlotAxisTitleOverlay : public QWidget
@@ -2613,6 +2685,26 @@ void Plot::replot()
                             eng->divideScale(curDiv->lowerBound(), curDiv->upperBound(),
                                              axisMaxMajor(a), axisMaxMinor(a), 0.0));
             setAutoReplot(prevAutoReplot);
+        }
+        auto *safe = dynamic_cast<SafeLinearScaleEngine *>(axisScaleEngine(a));
+        Graph *owner = qobject_cast<Graph *>(parent());
+        if (safe && owner && safe->localDays() != owner->ticksOnLocalDays(a)) {
+            safe->setLocalDays(!safe->localDays());
+            const QwtScaleDiv *div = axisScaleDiv(a);
+            if (!autoScale && div && div->isValid() && owner->hasAutomaticTicks(a)) {
+                const double b1 = div->lowerBound(), b2 = div->upperBound();
+                const int minor = axisMaxMinor(a);
+                QwtScaleDiv newDiv = safe->divideScale(qMin(b1, b2), qMax(b1, b2), axisMaxMajor(a),
+                                                       minor >= 1 ? minor + 1 : minor, 0.0);
+                if (minor == 1)
+                    GraphInternal::ensureLinearHalfStepMinorTicks(newDiv);
+                if (b1 > b2)
+                    newDiv.invert();
+                const bool prevAutoReplot = autoReplot();
+                setAutoReplot(false);
+                setAxisScaleDiv(a, newDiv);
+                setAutoReplot(prevAutoReplot);
+            }
         }
     }
     updateAxes();

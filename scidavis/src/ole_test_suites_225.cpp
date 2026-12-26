@@ -685,6 +685,125 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         }
     }
 
+    // 225k: automatic ticks of a date axis stand on local midnight when its labels hide the time
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const int n = 12;
+        Table *t = app.newTable(QStringLiteral("Dates225"), n, 2);
+        const QDate first(2026, 12, 20);
+        auto *days = new Column(QStringLiteral("day"), SciDAVis::ColumnMode::DateTime);
+        for (int r = 0; r < n; ++r)
+            days->setDateTimeAt(r, QDateTime(first.addDays(r), QTime(0, 0)));
+        days->setPlotDesignation(SciDAVis::X);
+        t->d_future_table->removeColumns(0, 1);
+        t->d_future_table->insertColumns(0, QList<Column *>() << days);
+        t->setColName(1, QStringLiteral("y"));
+        for (int r = 0; r < n; ++r)
+            t->setCell(r, 1, r);
+        MultiLayer *ml = app.multilayerPlot(t, QStringList() << QStringLiteral("Dates225_y"),
+                                            Graph::Line);
+        Graph *g = ml->activeGraph();
+        const int ax = QwtPlot::xBottom;
+        auto setFormat = [&](const char *format) {
+            g->setLabelsDateTimeFormat(ax, Graph::AxisType::DateTime,
+                                       QStringLiteral("2026-12-20T00:00:00;")
+                                               + QLatin1String(format));
+            g->replot();
+        };
+        auto ticks = [&]() { return g->plotWidget()->axisScaleDiv(ax)->ticks(QwtScaleDiv::MajorTick); };
+        auto localTime = [](double jd) {
+            return QDateTime::fromMSecsSinceEpoch(std::llround((jd - 2440587.5) * 86400000.0));
+        };
+        auto allAtMidnight = [&]() {
+            const QwtValueList v = ticks();
+            bool ok = v.size() >= 2;
+            for (double x : v)
+                ok = ok && localTime(x).time() == QTime(0, 0);
+            if (!ok) {
+                std::cerr << "  [225k]";
+                for (double x : v)
+                    std::cerr << ' ' << localTime(x).toString(Qt::ISODate).toStdString();
+                std::cerr << std::endl;
+            }
+            return ok;
+        };
+        const double lo = 2440587.5
+                + QDateTime(first.addDays(1), QTime(6, 0)).toMSecsSinceEpoch() / 86400000.0;
+
+        setFormat("yyyy-MM-dd");
+        check225(allAtMidnight(), "225k: ticks of an autoscaled axis");
+        check225(g->plotWidget()->axisScaleDraw(ax)->label(g->curve(0)->x(5)).text()
+                         == QLatin1String("2026-12-25"),
+                 "225k: labels");
+        const QwtValueList top = g->plotWidget()->axisScaleDiv(QwtPlot::xTop)->ticks(
+                QwtScaleDiv::MajorTick);
+        check225(top == ticks(), "225k: the opposite axis has the same ticks");
+        g->setScale(ax, lo, lo + 7.0, 0.0, 8, 1);
+        const QwtScaleDiv fixedDiv = *g->plotWidget()->axisScaleDiv(ax);
+        check225(allAtMidnight() && ticks().size() == 7, "225k: automatic ticks in a fixed range");
+        check225(fixedDiv.lowerBound() == lo && fixedDiv.upperBound() == lo + 7.0,
+                 "225k: the range stays as set");
+        check225(g->effectiveMajorStep(ax) == 0.0, "225k: automatic ticks are not saved as a step");
+        MultiLayer *copy = qobject_cast<MultiLayer *>(app.clone(ml));
+        check225(copy && copy->activeGraph()
+                         && copy->activeGraph()->plotWidget()->axisScaleDiv(ax)->ticks(
+                                    QwtScaleDiv::MajorTick) == ticks(),
+                 "225k: a copy of the graph has the same ticks");
+        g->setScale(ax, lo + 7.0, lo, 0.0, 8, 1, 0, true);
+        check225(allAtMidnight(), "225k: reversed axis");
+        // the coarser ticks of auto_layout, and the project read back
+        g->setScale(ax, lo, lo + 60.0, 0.0, 30, 1);
+        const int fine = ticks().size();
+        auto rpc = [&app](const char *method, const QJsonObject &params) {
+            QJsonObject request;
+            request[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            request[QStringLiteral("id")] = 1;
+            request[QStringLiteral("method")] = QLatin1String(method);
+            request[QStringLiteral("params")] = params;
+            const QJsonObject reply = app.pythonAutomationServer()->handleRpcRequest(request);
+            QCoreApplication::processEvents();
+            check225(!reply.contains(QStringLiteral("error")), method);
+        };
+        rpc("graph.auto_layout",
+            QJsonObject{ { QStringLiteral("graph"), ml->name() },
+                         { QStringLiteral("allow_page_resize"), false } });
+        check225(ticks().size() < fine && allAtMidnight(), "225k: ticks after auto_layout");
+        g->setScale(ax, lo, lo + 0.5, 0.0, 8, 1);
+        const QwtValueList hours = ticks();
+        check225(hours.size() >= 3 && std::abs(hours[1] - hours[0]) < 0.2,
+                 "225k: ticks shorter than a day are unchanged");
+        // a step the user has set and labels with the time stay as they are
+        g->setScale(ax, lo, lo + 7.0, 1.0, 8, 1);
+        g->replot();
+        check225(ticks().value(0) == std::ceil(lo), "225k: ticks with a step of the user");
+        setFormat("yyyy-MM-dd hh:mm");
+        g->setScale(ax, lo, lo + 7.0, 0.0, 8, 1);
+        g->replot();
+        check225(ticks().value(0) == std::ceil(lo), "225k: ticks with the time in the labels");
+        setFormat("yyyy-MM-dd");
+        check225(allAtMidnight(), "225k: ticks after the time is taken out of the labels");
+        const QwtValueList saved = ticks();
+        QTemporaryDir dir;
+        const QJsonObject path{ { QStringLiteral("path"),
+                                  dir.filePath(QStringLiteral("dates.sciprj")) },
+                                { QStringLiteral("force"), true } };
+        rpc("app.save_project", path);
+        rpc("app.open_project", path); // deletes ml and g
+        ml = nullptr;
+        for (MyWidget *w : app.windowsList()) {
+            if (auto *plot = qobject_cast<MultiLayer *>(w); plot && plot->activeGraph()
+                && plot->activeGraph()->curves() > 0)
+                ml = plot;
+        }
+        g = ml ? ml->activeGraph() : nullptr;
+        if (g)
+            g->replot();
+        check225(g && ticks() == saved, "225k: the same ticks after reopening");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;

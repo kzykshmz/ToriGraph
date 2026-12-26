@@ -483,6 +483,12 @@ public slots:
     void setScale(int axis, double start, double end, double step = 0.0, int majorTicks = 5,
                   int minorTicks = 5, int type = 0, bool inverted = false);
     double axisStep(int axis) { return d_user_step[axis]; };
+    //! The major ticks follow from the range and the max-major count (no step set, no ticks of
+    //! their own).
+    bool hasAutomaticTicks(int axis) const;
+    //! A date/time axis with automatic ticks whose labels hide the time: ticks of one day or
+    //! longer belong on local midnight (see SafeLinearScaleEngine::setLocalDays()).
+    bool ticksOnLocalDays(int axis) const;
     //! The step that re-divides the axis to its current major ticks when saving (the
     //! <ToriAxisTickStep> tag) or cloning: the user step if re-dividing the range with it and
     //! the max-major count gives them back, otherwise the spacing of those ticks when that
