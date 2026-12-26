@@ -1516,6 +1516,85 @@ void commaLists228(ApplicationWindow *w)
     }
 }
 
+// 228x: exponential fits start from the data, whatever the time scale, and say so when the start
+// values or the result are unusable.
+void expDecay228(ApplicationWindow *w)
+{
+    auto edits = [](ExpDecayDialog *d) { return d->findChildren<QLineEdit *>(); };
+    for (int terms : { 1, -1, 2, 3 }) {
+        for (double tau : { 1e-13, 1.0, 1e3 }) {
+            QVector<double> x, y;
+            for (int i = 0; i <= 200; ++i) {
+                x << i * tau / 40;
+                const double u = x.last() / tau;
+                double v = 1.0 + 1e-6 * std::sin(37.0 * i);
+                if (terms == -1)
+                    v += 0.01 * std::exp(u);
+                else
+                    v += 5.0 * std::exp(-u) + (terms > 1 ? 3.0 * std::exp(-8.0 * u) : 0.0);
+                if (terms == 3)
+                    v += 2.0 * std::exp(-60.0 * u);
+                y << v;
+            }
+            Table *t = table228(w, QStringLiteral("Decay228"), { x, y });
+            Graph *g = plot228(w, t);
+            ExpDecayDialog d(terms, w);
+            d.setGraph(g);
+            const QStringList messages = runDialog228([&]() { d.fit(); });
+            const QList<QLineEdit *> e = edits(&d);
+            QVector<double> times;
+            for (int i = 0; i < qMax(1, terms); ++i)
+                times << e[i]->text().toDouble() / tau;
+            std::sort(times.begin(), times.end());
+            const QVector<double> want = terms == 2 ? QVector<double>{ 0.125, 1.0 }
+                    : terms == 3 ? QVector<double>{ 1.0 / 60, 0.125, 1.0 }
+                                 : QVector<double>{ 1.0 };
+            bool ok = messages.isEmpty();
+            for (int i = 0; i < want.size(); ++i)
+                ok = ok && std::fabs(times[i] / want[i] - 1.0) < 0.02;
+            QStringList got;
+            for (QLineEdit *f : e)
+                got << f->text();
+            check228(ok, qPrintable(QStringLiteral("228x: %1 term(s), time scale %2: %3 %4")
+                                            .arg(terms).arg(tau).arg(joined228(got))
+                                            .arg(joined228(messages))));
+        }
+    }
+
+    QVector<double> x, y;
+    for (int i = 0; i <= 100; ++i) {
+        x << i * 50.0;
+        y << 1.0 + 5.0 * std::exp(-x.last() / 1000.0);
+    }
+    Graph *g = plot228(w, table228(w, QStringLiteral("Decay228"), { x, y }));
+    ExpDecayDialog d(1, w);
+    d.setGraph(g);
+    const int curves = g->curves();
+    for (int field = 0; field < 4; ++field) {
+        const QString good = edits(&d)[field]->text();
+        for (const char *bad : { "abc", "", "2,5", "0" }) {
+            if (field > 0 && QLatin1String(bad) == QLatin1String("0"))
+                continue; // only the time cannot be zero
+            edits(&d)[field]->setText(QString::fromLatin1(bad));
+            const QStringList messages = runDialog228([&]() { d.fit(); });
+            check228(messages.size() == 1 && g->curves() == curves
+                             && edits(&d)[field]->text() == QLatin1String(bad),
+                     qPrintable(QStringLiteral("228x: field %1 '%2': %3 message(s), now '%4'")
+                                        .arg(field).arg(QLatin1String(bad)).arg(messages.size())
+                                        .arg(edits(&d)[field]->text())));
+        }
+        edits(&d)[field]->setText(good);
+    }
+    // A start value the solver cannot leave (every exp(-x/t) is 0): no "result".
+    edits(&d)[0]->setText(QStringLiteral("0.001"));
+    const QStringList messages = runDialog228([&]() { d.fit(); });
+    check228(messages.size() == 1, "228x: a fit without a usable decay time gave no message");
+    edits(&d)[0]->setText(QStringLiteral("500"));
+    check228(runDialog228([&]() { d.fit(); }).isEmpty()
+                     && std::fabs(edits(&d)[0]->text().toDouble() - 1000.0) < 1.0,
+             "228x: a typed start value is not used");
+}
+
 // 228y: a dialog whose graph or worksheet disappears (a script closes the window) closes too.
 void dialogLosesWindow228(ApplicationWindow *w)
 {
@@ -1539,6 +1618,8 @@ void dialogLosesWindow228(ApplicationWindow *w)
              d->setGraph(g); d->setOperationType(QStringLiteral("fitLinear")); return d; }, false },
         { "integration", [w](Graph *g, Table *) {
              auto *d = new IntDialog(w); d->setGraph(g); return d; }, false },
+        { "exponential fit", [w](Graph *g, Table *) {
+             auto *d = new ExpDecayDialog(1, w); d->setGraph(g); return d; }, false },
         { "function", [w](Graph *g, Table *) {
              auto *d = new FunctionDialog(w); d->setGraph(g); return d; }, false },
         { "rename", [w](Graph *g, Table *) {
@@ -1615,6 +1696,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         dataValueBoxes228(w);
         errorBars228(w);
         commaLists228(w);
+        expDecay228(w);
         resultSheetBehind228(w);
         tallDialogs228(w);
         if (lang == QLatin1String("en")) { // no texts in these

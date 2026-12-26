@@ -8897,3 +8897,4 @@ Journal 2-Col (175 mm)	論文 2段組 (175 mm)
 t-Test	t検定
 One-Way ANOVA	一元配置分散分析
 The percentage cannot be negative.	割合に負の値は指定できません。
+The fit gave no usable result. Please check the start values and the range of the data.	フィットから使える結果が得られませんでした。初期値とデータの範囲を確認してください。

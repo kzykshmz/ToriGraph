@@ -87,7 +87,62 @@ inline void scaleCovarianceMatrix(gsl_matrix *covar, unsigned d_p, const std::ve
     }
 }
 
+// Start values {A1, 1/t1, A2, 1/t2, ..., y0}: the drop of the data shared out over lifetimes of
+// different length. A lifetime the caller has given (user units) sets the scale of its amplitude.
+std::vector<double> guessDecaySum(const std::vector<double> &x, const std::vector<double> &y,
+                                  const QMap<int, double> &given, int terms)
+{
+    size_t first = 0, last = 0;
+    double yMin = y[0], yMax = y[0];
+    for (size_t i = 1; i < x.size(); ++i) {
+        if (x[i] < x[first])
+            first = i;
+        if (x[i] > x[last])
+            last = i;
+        yMin = std::min(yMin, y[i]);
+        yMax = std::max(yMax, y[i]);
+    }
+    double drop = y[first] - y[last];
+    if (drop == 0.0)
+        drop = yMax > yMin ? yMax - yMin : 1.0;
+
+    std::vector<double> par;
+    const std::vector<double> times = guessLifetimes(x, terms);
+    for (int i = 0; i < terms; ++i) {
+        double t = given.value(2 * i + 1, times[size_t(i)]);
+        if (!std::isfinite(t) || t == 0.0)
+            t = times[size_t(i)];
+        const double share = 2.0 * (terms - i) / (terms * (terms + 1)); // 2:1 or 3:2:1
+        par.push_back(share * drop * std::exp(std::max(-300.0, std::min(300.0, x[first] / t))));
+        par.push_back(1.0 / t);
+    }
+    par.push_back(y[last]);
+    return par;
+}
+
 } // namespace
+
+std::vector<double> guessLifetimes(const std::vector<double> &x, int terms)
+{
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -std::numeric_limits<double>::infinity();
+    for (double v : x) {
+        if (std::isfinite(v)) {
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+    }
+    if (!(hi > lo))
+        return std::vector<double>(size_t(terms), 1.0);
+    // At least 1/20 of the largest |x|: beyond that exp(-x/t) leaves the range the solver handles.
+    const double least = std::max(std::fabs(lo), std::fabs(hi)) / 20.0;
+    if (terms == 1)
+        return { std::max(hi - lo, least) };
+    std::vector<double> t;
+    for (int i = 0; i < terms; ++i)
+        t.push_back(std::max(0.2 * (hi - lo), least) * (i == 0 ? 1.0 : 3.0 * i)); // 1 : 3 : 6
+    return t;
+}
 
 /*****************************************************************************
  *
@@ -180,7 +235,7 @@ void ExponentialFit::guessInitialValues()
 
     const double xSpan = xMax - xMin;
     const double maxAbsX = std::max(std::abs(xMin), std::abs(xMax));
-    double rate = (xSpan > 1e-12) ? (1.0 / xSpan) : 1.0;
+    double rate = (xSpan > 0.0) ? (1.0 / xSpan) : 1.0;
     if (maxAbsX > 0.0 && rate * maxAbsX > 20.0)
         rate = 20.0 / maxAbsX;
     if (!std::isfinite(rate) || !(rate > 0.0))
@@ -322,6 +377,16 @@ void TwoExpFit::init()
                     << tr("(second lifetime)") << tr("(offset)");
 }
 
+void TwoExpFit::guessInitialValues()
+{
+    if (!d_param_init || d_x.size() < 2 || d_y.size() != d_x.size())
+        return;
+    const std::vector<double> par = guessDecaySum(d_x, d_y, d_explicit_init_vals, 2);
+    for (size_t i = 0; i < par.size(); ++i)
+        gsl_vector_set(d_param_init, i, par[i]);
+    d_initial_guesses_set = true;
+}
+
 double TwoExpFit::toInternalParameter(int index, double userVal) const
 {
     if (index == 1 || index == 3)
@@ -439,6 +504,16 @@ void ThreeExpFit::init()
     d_param_explain << tr("(first amplitude)") << tr("(first lifetime)") << tr("(second amplitude)")
                     << tr("(second lifetime)") << tr("(third amplitude)") << tr("(third lifetime)")
                     << tr("(offset)");
+}
+
+void ThreeExpFit::guessInitialValues()
+{
+    if (!d_param_init || d_x.size() < 2 || d_y.size() != d_x.size())
+        return;
+    const std::vector<double> par = guessDecaySum(d_x, d_y, d_explicit_init_vals, 3);
+    for (size_t i = 0; i < par.size(); ++i)
+        gsl_vector_set(d_param_init, i, par[i]);
+    d_initial_guesses_set = true;
 }
 
 double ThreeExpFit::toInternalParameter(int index, double userVal) const

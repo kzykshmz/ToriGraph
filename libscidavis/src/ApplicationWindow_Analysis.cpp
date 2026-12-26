@@ -800,7 +800,6 @@ void ApplicationWindow::showExpDecayDialog(int type)
     ExpDecayDialog *edd = new ExpDecayDialog(type, this);
     edd->setAttribute(Qt::WA_DeleteOnClose);
     edd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
-    connect(g, SIGNAL(destroyed()), edd, SLOT(close()));
     if (createdTemp)
         attachTempGraphCancelCleanup(edd, snap);
 
