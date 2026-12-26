@@ -893,10 +893,9 @@ int runSuite222SwarmDeepAuditRegressions(ApplicationWindow *mw)
         t1->column(0)->setFormula(Interval<int>(0, 0), QStringLiteral("tablecol(\"A\\\\B\", \"Y\")+1"));
         tBs->column(0)->setFormula(Interval<int>(0, 0), QStringLiteral("tablecol(\"CycT1\", \"X\")+1"));
         t1->recalculate(0, false);
-        CHECK222(t1->column(0)->formulaError().contains(QLatin1String("Circular"),
-                                                        Qt::CaseInsensitive)
-                         || tBs->column(0)->formulaError().contains(QLatin1String("Circular"),
-                                                                    Qt::CaseInsensitive),
+        const QString cycErr = t1->column(0)->formulaError() + tBs->column(0)->formulaError();
+        CHECK222(cycErr.contains(QLatin1String("Circular"), Qt::CaseInsensitive)
+                         || cycErr.contains(QStringLiteral("循環")),
                  "222ae: backslash table name cycle must be detected by collectCrossTableRefs");
     }
 
