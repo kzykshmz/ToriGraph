@@ -810,6 +810,84 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225m: Fill Down writes the selected cells only
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        auto make = [&]() {
+            Table *t = table225(app, "Fill", { "A", "B", "C" }, { 10, 11, 12, 13 });
+            for (int r = 0; r < 4; ++r) {
+                t->setCell(r, 1, 20 + r);
+                t->setCell(r, 2, 30 + r);
+            }
+            t->deselectAll();
+            return t;
+        };
+        auto select = [](Table *t, int col, const QVector<int> &rows) {
+            for (int r : rows)
+                t->setCellSelected(r, col, true);
+        };
+        Table *t = make();
+        select(t, 0, { 0, 1, 2, 3 });
+        select(t, 2, { 0, 1, 2, 3 });
+        t->fillSelectionDown();
+        check225(equals225(t, 0, { 10, 10, 10, 10 }, "fill A") && equals225(t, 1, { 20, 21, 22, 23 }, "fill B")
+                         && equals225(t, 2, { 30, 30, 30, 30 }, "fill C"),
+                 "225m: a column between the selected ones keeps its values");
+        t = make();
+        select(t, 0, { 0, 1, 3 });
+        select(t, 1, { 1, 2 });
+        t->fillSelectionDown();
+        check225(equals225(t, 0, { 10, 10, 12, 10 }, "gap A") && equals225(t, 1, { 20, 21, 21, 23 }, "gap B"),
+                 "225m: rows that are not selected keep their values");
+        t = make();
+        setFormula225(t, 2, QStringLiteral("A*2"));
+        t->column(1)->setFormula(Interval<int>(0, 0), QStringLiteral("A+1"));
+        t->column(1)->setInvalid(1, true);
+        future::Table::setMixedCellText(t->column(1), 1, QStringLiteral("x"));
+        t->deselectAll();
+        select(t, 1, { 0, 2, 3 });
+        t->fillSelectionDown();
+        check225(t->column(1)->formula(1).isEmpty() && t->text(1, 1) == QLatin1String("x")
+                         && t->column(1)->formula(2) == QLatin1String("A+1") && t->cell(2, 1) == 13
+                         && t->cell(3, 1) == 14,
+                 "225m: a formula goes to the selected rows only");
+        // one row: the row above, one selected cell, no selection
+        t = make();
+        select(t, 0, { 2 });
+        select(t, 2, { 2 });
+        t->fillSelectionDown();
+        check225(equals225(t, 0, { 10, 11, 11, 13 }, "row A") && equals225(t, 1, { 20, 21, 22, 23 }, "row B")
+                         && equals225(t, 2, { 30, 31, 31, 33 }, "row C"),
+                 "225m: a single row takes the row above");
+        t = make();
+        t->goToCell(3, 1);
+        t->deselectAll();
+        t->fillSelectionDown();
+        check225(equals225(t, 1, { 20, 21, 22, 22 }, "current cell"),
+                 "225m: without a selection the current cell is filled");
+        // the formula box: Apply on columns A and C
+        for (const QString &formula : { QStringLiteral("i*2"), QString() }) {
+            t = make();
+            setFormula225(t, 1, QStringLiteral("i+100"));
+            t->deselectAll();
+            select(t, 0, { 0, 1, 2, 3 });
+            select(t, 2, { 0, 1, 2, 3 });
+            auto *box = t->findChild<QTextEdit *>(QStringLiteral("formula_box"));
+            check225(box != nullptr, "225m: formula box");
+            if (!box)
+                continue;
+            box->setPlainText(formula);
+            QMetaObject::invokeMethod(t, "applyFormula");
+            check225(t->column(0)->formula(1) == formula && t->column(2)->formula(1) == formula
+                             && t->column(1)->formula(1) == QLatin1String("i+100")
+                             && equals225(t, 1, { 101, 102, 103, 104 }, "formula B"),
+                     "225m: Apply leaves the column between the selected ones alone");
+        }
+        app.saved = true;
+    }
+
     // 225n: worksheet <-> matrix and the ternary plot use the values, not the displayed text
     {
         ApplicationWindow app;

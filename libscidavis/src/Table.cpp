@@ -1295,7 +1295,7 @@ bool Table::recalculate()
     if (firstCol >= 0 && lastCol >= firstCol) {
         for (int col = firstCol; col <= lastCol; ++col) {
             Column *c = column(col);
-            if (c && !c->formulaIntervals().isEmpty()) {
+            if (c && !c->formulaIntervals().isEmpty() && isColumnSelected(col)) {
                 anySelectedHasFormula = true;
                 break;
             }
@@ -1308,7 +1308,8 @@ bool Table::recalculate()
     QVector<int> targetCols;
     for (int col = firstCol; col <= lastCol; ++col) {
         Column *c = column(col);
-        if (c && !c->formulaIntervals().isEmpty())
+        if (c && !c->formulaIntervals().isEmpty()
+            && (!anySelectedHasFormula || isColumnSelected(col)))
             targetCols.push_back(col);
     }
     if (targetCols.isEmpty())
@@ -4702,7 +4703,8 @@ void Table::fillSelectionDown()
     int lastRow = lastSelectedRow(false);
     int firstCol = firstSelectedColumn(false);
     int lastCol = lastSelectedColumn(false);
-    if (firstRow < 0 || firstCol < 0) {
+    const bool anySelected = (firstRow >= 0 && firstCol >= 0);
+    if (!anySelected) {
         int r = -1, c = -1;
         getCurrentCell(&r, &c);
         firstRow = lastRow = r;
@@ -4711,63 +4713,92 @@ void Table::fillSelectionDown()
     if (firstRow < 0 || firstCol < 0)
         return;
     // Like Excel: with a single row selected, copy the row above into it.
-    int srcRow = firstRow;
-    int fillFrom = firstRow + 1;
-    if (lastRow == firstRow) {
-        if (firstRow == 0)
-            return;
-        srcRow = firstRow - 1;
-        fillFrom = firstRow;
+    const bool rowAbove = (lastRow == firstRow);
+    if (rowAbove && firstRow == 0)
+        return;
+    // The cells to fill: the selected ones only (a Ctrl selection has gaps). Each column takes
+    // its own first selected cell.
+    struct ColumnFill
+    {
+        int col;
+        int srcRow;
+        QList<Interval<int>> runs;
+    };
+    QVector<ColumnFill> fills;
+    for (int c = firstCol; c <= lastCol && c < numCols(); ++c) {
+        ColumnFill fill{ c, rowAbove ? firstRow - 1 : -1, {} };
+        for (int r = firstRow; r <= lastRow; ++r) {
+            if (anySelected && !isCellSelected(r, c))
+                continue;
+            if (fill.srcRow < 0)
+                fill.srcRow = r;
+            else if (!fill.runs.isEmpty() && fill.runs.last().end() == r - 1)
+                fill.runs.last().setEnd(r);
+            else
+                fill.runs << Interval<int>(r, r);
+        }
+        if (!fill.runs.isEmpty() && column(c))
+            fills << fill;
     }
-    const int count = lastRow - fillFrom + 1;
-    if (count <= 0)
+    if (fills.isEmpty())
         return;
 
     d_future_table->beginMacro(tr("%1: fill down").arg(name()));
-    for (int c = firstCol; c <= lastCol && c < numCols(); ++c) {
+    for (const ColumnFill &fill : fills) {
+        const int c = fill.col;
+        const int srcRow = fill.srcRow;
         Column *col = column(c);
-        if (!col)
-            continue;
+        auto setFormulas = [&](const QString &formula) {
+            for (const Interval<int> &iv : fill.runs)
+                col->setFormula(iv, formula);
+        };
+        const QString srcFormula = col->formula(srcRow);
         if (formulaModeActive()) {
-            col->setFormula(Interval<int>(fillFrom, lastRow), col->formula(srcRow));
+            setFormulas(srcFormula);
             continue;
         }
-        const QString srcFormula = col->formula(srcRow);
         if (!srcFormula.isEmpty()) {
-            col->setFormula(Interval<int>(fillFrom, lastRow), srcFormula);
+            setFormulas(srcFormula);
             if (recalculateColumnInternal(c, false, true))
                 continue;
         } else if (!col->formulaIntervals().isEmpty()) {
-            col->setFormula(Interval<int>(fillFrom, lastRow), QString());
+            setFormulas(QString());
         }
         const bool srcInvalid = col->isInvalid(srcRow);
-        if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
-            col->replaceValues(fillFrom, QVector<qreal>(count, srcInvalid ? 0.0 : col->valueAt(srcRow)));
-        } else {
-            QStringList texts;
-            const QString t = srcInvalid ? QString() : col->asStringColumn()->textAt(srcRow);
-            for (int k = 0; k < count; ++k)
-                texts << t;
-            if (col->columnMode() == SciDAVis::ColumnMode::Text)
-                col->replaceTexts(fillFrom, texts);
-            else
-                col->asStringColumn()->replaceTexts(fillFrom, texts);
+        const bool numeric = col->columnMode() == SciDAVis::ColumnMode::Numeric;
+        const double value = (numeric && !srcInvalid) ? col->valueAt(srcRow) : 0.0;
+        const QString text =
+                (numeric || srcInvalid) ? QString() : col->asStringColumn()->textAt(srcRow);
+        for (const Interval<int> &iv : fill.runs) {
+            if (numeric) {
+                col->replaceValues(iv.start(), QVector<qreal>(iv.size(), value));
+            } else {
+                QStringList texts;
+                for (int k = 0; k < iv.size(); ++k)
+                    texts << text;
+                if (col->columnMode() == SciDAVis::ColumnMode::Text)
+                    col->replaceTexts(iv.start(), texts);
+                else
+                    col->asStringColumn()->replaceTexts(iv.start(), texts);
+            }
+            if (srcInvalid)
+                col->setInvalid(iv, true);
         }
-        if (srcInvalid)
-            col->setInvalid(Interval<int>(fillFrom, lastRow), true);
         // the filled cells take the source cell as it is shown: its number replaces a text left
         // in them, an empty source with a text left in it fills that text (D1-01)
-        if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
+        if (numeric) {
             const QVariantMap oldMixed = future::Table::mixedCellTextsMap(col);
             const QString srcMixed =
                     srcInvalid ? future::Table::mixedCellText(col, srcRow) : QString();
             if (!oldMixed.isEmpty() || !srcMixed.isEmpty()) {
                 QVariantMap nextMixed = oldMixed;
-                for (int r = fillFrom; r <= lastRow; ++r) {
-                    if (srcMixed.isEmpty())
-                        nextMixed.remove(QString::number(r));
-                    else
-                        nextMixed.insert(QString::number(r), srcMixed);
+                for (const Interval<int> &iv : fill.runs) {
+                    for (int r = iv.start(); r <= iv.end(); ++r) {
+                        if (srcMixed.isEmpty())
+                            nextMixed.remove(QString::number(r));
+                        else
+                            nextMixed.insert(QString::number(r), srcMixed);
+                    }
                 }
                 d_future_table->setMixedCellTextsMapWithUndo(col, nextMixed);
             }
@@ -6687,7 +6718,7 @@ void Table::applyFormula()
         d_in_auto_recalc = true;
         for (int col = firstCol; col <= lastCol; col++) {
             Column *col_ptr = column(col);
-            if (!col_ptr)
+            if (!col_ptr || !isColumnSelected(col)) // a Ctrl selection has gaps
                 continue;
             if (formula.isEmpty()) {
                 col_ptr->clearFormulas();
