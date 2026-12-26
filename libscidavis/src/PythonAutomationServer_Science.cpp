@@ -3825,6 +3825,13 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             }
             ml = resolveMultiLayer(d_app, params);
             targetG = resolveGraphLayer(ml, params);
+            if (reqShowColorBar && targetG->hasCurveOnAxis(QwtPlot::yRight)) {
+                throwInvalidParams(
+                        QStringLiteral("The right axis of '%1' is used by a curve, so the color bar "
+                                       "cannot be shown there. Pass show_colorbar=false or move the "
+                                       "curve to the left axis first.")
+                                .arg(ml->name()));
+            }
             undoGuard = std::make_unique<ScopedGraphUndoGuard>(
                     ml, QObject::tr("Add Color-Mapped Scatter"));
             if (!targetG->insertCurve(t, xc, yc, Graph::Scatter))
@@ -3854,6 +3861,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                 pm.preset = int(preset);
                 pm.reverse = rev;
                 pm.autoRange = true;
+                pm.showColorBar = reqShowColorBar;
                 pm.colorBarTitle = cz->longName().trimmed().isEmpty() ? cz->name()
                                                                       : cz->longName().trimmed();
                 if (!cz->units().trimmed().isEmpty())

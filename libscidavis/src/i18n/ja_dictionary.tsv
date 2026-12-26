@@ -8792,3 +8792,5 @@ Workspace Window Tabs	ワークスペースウィンドウタブ	ApplicationWind
 Docked Panel Tabs	ドックパネルタブ	ApplicationWindow
 Workbook Sheet Tabs	ワークブックシートタブ	WorkbookManager
 Matrix Control Tabs	行列コントロールタブ	MatrixView
+This axis is used by the color bar. Turn off the color bar before assigning a curve to it.	この軸はカラーバーが使っています。曲線を割り当てる前にカラーバーを非表示にしてください。
+A curve already uses this axis. Move the curve to the other axis before showing the color bar here.	この軸は曲線が使っています。カラーバーを表示する前に曲線を反対側の軸へ移してください。

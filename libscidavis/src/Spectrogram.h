@@ -80,6 +80,9 @@ public:
     void setColorBarTitle(const QString &title);
     QString colorBarTitle() const { return d_colorbar_title; }
     void enforceColorBarArialFont();
+    //! Frame, gradient, outward ticks and distances of the colour bar on \a axis. Also used for
+    //! the colour bar of a colour-mapped scatter (Graph::syncPointColorBar()).
+    static void styleColorBarAxis(QwtPlot *plot, int axis, const QwtColorMap &cm);
     void syncColorScale();
 
     void setGrayScale();

@@ -2760,7 +2760,8 @@ void Graph::refreshAutoAxisTitlesFromColumns()
             t.setText(wrappedNext);
             d_plot->setAxisTitle(a, t);
             if (a == QwtPlot::yRight && !nextTitle.trimmed().isEmpty()) {
-                if (QwtScaleWidget *sw = d_plot->axisWidget(QwtPlot::yRight))
+                QwtScaleWidget *sw = d_plot->axisWidget(QwtPlot::yRight);
+                if (sw && !sw->isColorBarEnabled())
                     sw->setSpacing(6);
             }
             anyChanged = true;
@@ -2857,6 +2858,28 @@ void Graph::refreshAutoAxisTitlesFromColumns()
     }
 }
 
+void Graph::storeColorBarTitle(int axis, const QString &title)
+{
+    // A colour bar keeps its own title and writes it to the axis whenever it is refreshed, so
+    // without this a title typed on the axis was replaced by the old one after a preset or reopen.
+    for (QwtPlotItem *it : d_plot->itemList()) {
+        if (!it || !it->isVisible() || it->rtti() != QwtPlotItem::Rtti_PlotSpectrogram)
+            continue;
+        Spectrogram *sp = static_cast<Spectrogram *>(it);
+        if (sp->hasColorScale() && sp->colorScaleAxis() == axis) {
+            if (!sp->colorBarTitle().isEmpty() && sp->colorBarTitle() != title)
+                sp->setColorBarTitle(title);
+            return;
+        }
+    }
+    DataCurve *dc = (axis == QwtPlot::yRight) ? pointColorMapCurve() : nullptr;
+    if (dc && dc->pointColorMap().colorBarTitle != title) {
+        DataCurve::PointColorMap pm = dc->pointColorMap();
+        pm.colorBarTitle = title;
+        dc->setPointColorMap(pm);
+    }
+}
+
 void Graph::setAxisTitle(int axis, const QString &text)
 {
     QString unesc = text;
@@ -2893,9 +2916,13 @@ void Graph::setAxisTitle(int axis, const QString &text)
     t.setText(wrapRichAxisTitleNoWrap(finalText));
     d_plot->setAxisTitle(axis, t);
     if (axis == QwtPlot::yRight && !finalText.trimmed().isEmpty()) {
-        if (QwtScaleWidget *sw = d_plot->axisWidget(QwtPlot::yRight))
+        // the frame of a colour bar is drawn next to the scale, so a gap would shift it
+        QwtScaleWidget *sw = d_plot->axisWidget(QwtPlot::yRight);
+        if (sw && !sw->isColorBarEnabled())
             sw->setSpacing(6);
     }
+    if (hasColorScaleOnAxis(axis))
+        storeColorBarTitle(axis, finalText);
     if (d_linked_parent)
         alignLinkedChildCanvasToParent(this);
     else
@@ -4292,6 +4319,63 @@ bool Graph::hasColorScaleOnAxis(int axis) const
     if (axis == QwtPlot::yRight && d_point_colorbar_active && pointColorMapCurve())
         return true;
     return false;
+}
+
+bool Graph::hasCurveOnAxis(int axis) const
+{
+    if (!d_plot)
+        return false;
+    for (int i = 0; i < n_curves && i < c_keys.size(); ++i) {
+        const QwtPlotItem *it = d_plot->plotItem(c_keys[i]);
+        if (it && it->rtti() == QwtPlotItem::Rtti_PlotCurve
+            && (it->xAxis() == axis || it->yAxis() == axis))
+            return true;
+    }
+    return false;
+}
+
+static void showGraphStatusMessage(const Graph *g, const QString &text)
+{
+    if (QMainWindow *mw = qobject_cast<QMainWindow *>(g->window())) {
+        if (mw->statusBar())
+            mw->statusBar()->showMessage(text, 6000);
+    }
+}
+
+bool Graph::refuseCurveOnColorBarAxis(int axis)
+{
+    if (!hasColorScaleOnAxis(axis))
+        return false;
+    showGraphStatusMessage(this, tr("This axis is used by the color bar. Turn off the color bar "
+                                    "before assigning a curve to it."));
+    return true;
+}
+
+bool Graph::refuseColorBarOnCurveAxis(int axis)
+{
+    if (!hasCurveOnAxis(axis))
+        return false;
+    showGraphStatusMessage(this, tr("A curve already uses this axis. Move the curve to the other "
+                                    "axis before showing the color bar here."));
+    return true;
+}
+
+void Graph::hideColorBarAxes(const QVector<bool> &axesOn)
+{
+    if (!d_plot)
+        return;
+    for (int a = 0; a < QwtPlot::axisCnt && a < axesOn.size(); ++a) {
+        if (axesOn[a] || !d_plot->axisEnabled(a) || !hasColorScaleOnAxis(a))
+            continue;
+        // A disabled axis is stored with inward ticks (Plot::getMajorTicksType()): give the
+        // colour bar its own ticks back for when the axis is switched on again.
+        for (QwtPlotItem *it : d_plot->itemList()) {
+            if (it && it->rtti() == QwtPlotItem::Rtti_PlotSpectrogram
+                && static_cast<Spectrogram *>(it)->colorScaleAxis() == a)
+                static_cast<Spectrogram *>(it)->enforceColorBarArialFont();
+        }
+        enableAxis(a, false);
+    }
 }
 
 QFont Graph::axisNumbersFont(int axis) const

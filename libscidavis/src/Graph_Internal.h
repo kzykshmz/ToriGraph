@@ -126,6 +126,14 @@ inline QString unwrapNoWrapAxisTitle(const QString &s)
            && out.length() >= kPrefix.length() + kSuffix.length()) {
         out = out.mid(kPrefix.length(), out.length() - kPrefix.length() - kSuffix.length());
     }
+    // A plain text is escaped when it is wrapped (colour bar titles, wrapColorBarTitleNoWrap()),
+    // rich text (which always has a tag) is not. Without undoing this, "t & u" gained another
+    // "amp;" with every save, undo and clone.
+    if (out.length() != s.length() && !out.contains(QLatin1Char('<'))) {
+        out.replace(QLatin1String("&lt;"), QLatin1String("<"));
+        out.replace(QLatin1String("&gt;"), QLatin1String(">"));
+        out.replace(QLatin1String("&amp;"), QLatin1String("&"));
+    }
     return out;
 }
 

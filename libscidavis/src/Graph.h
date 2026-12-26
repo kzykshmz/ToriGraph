@@ -791,6 +791,8 @@ public slots:
     QStringList enabledTickLabels();
     void setEnabledTickLabels(const QStringList &list);
     void setTickLabelsOnAxis(int axis, bool on);
+    //! Keep the title of the colour bar on \a axis in step with a title typed on the axis.
+    void storeColorBarTitle(int axis, const QString &title);
     bool hasTickLabelsOnAxis(int axis) const;
 
     void setAxesLinewidth(int width);
@@ -1134,6 +1136,15 @@ public:
     void setAxisBackboneVisible(int axis, bool visible);
     bool isAxisBackboneVisible(int axis) const;
     bool hasColorScaleOnAxis(int axis) const;
+    //! A curve, shown or hidden, is drawn against \a axis.
+    bool hasCurveOnAxis(int axis) const;
+    //! The axis under a colour bar has the Z scale, so it cannot also be the axis of a curve.
+    //! Both return true, with a note in the status bar, when the request has to be refused.
+    bool refuseCurveOnColorBarAxis(int axis);
+    bool refuseColorBarOnCurveAxis(int axis);
+    //! Switch off again the axes whose colour bar was hidden (false in \a axesOn) but which
+    //! restoring the colour scale has switched on.
+    void hideColorBarAxes(const QVector<bool> &axesOn);
     void addReferenceLine(const ReferenceLineSpec &spec);
     void setReferenceLines(const QVector<ReferenceLineSpec> &specs);
     QVector<ReferenceLineSpec> referenceLines() const;

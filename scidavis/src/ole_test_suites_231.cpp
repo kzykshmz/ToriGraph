@@ -9,16 +9,207 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "GraphInspectorDock.h"
+#include "Spectrogram.h"
+
+#include <QGroupBox>
 
 namespace {
 int g231Failures = 0;
 
-[[maybe_unused]] void check231(bool ok, const char *what)
+void check231(bool ok, const char *what)
 {
     if (ok)
         return;
     ++g231Failures;
     std::cerr << "Suite 231 FAIL: " << what << std::endl;
+}
+
+void pump231(int ms = 60)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < ms)
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+}
+
+double rightMax231(Graph *g)
+{
+    const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(QwtPlot::yRight);
+    return qMax(sd->lowerBound(), sd->upperBound());
+}
+
+Table *table231(ApplicationWindow *w)
+{
+    Table *t = w->newTable(w->generateUniqueName(QStringLiteral("Data231")), 5, 3);
+    for (int r = 0; r < 5; ++r) {
+        t->setCell(r, 0, r + 1);
+        t->setCell(r, 1, 2 * r + 1); // 1..9
+        t->setCell(r, 2, 100 + 25 * r); // 100..200
+    }
+    return t;
+}
+
+//! \a item: text of the object to select in the object tree first (may be empty)
+QCheckBox *inspectorCheck231(ApplicationWindow *w, MultiLayer *ml, const char *text,
+                             const QString &item = QString())
+{
+    GraphInspectorDock *dock = w->graphInspectorDock();
+    if (!dock)
+        return nullptr;
+    dock->show();
+    dock->setCollapsedRail(false);
+    dock->setTargetMultiLayer(ml, true);
+    dock->switchToInspectorPage(GraphInspectorDock::PageTabCurve);
+    pump231();
+    for (QTreeWidget *tree : dock->findChildren<QTreeWidget *>()) {
+        const auto hits = item.isEmpty() ? QList<QTreeWidgetItem *>()
+                                         : tree->findItems(item, Qt::MatchContains | Qt::MatchRecursive);
+        if (!hits.isEmpty()) {
+            tree->setCurrentItem(hits.first());
+            emit tree->itemClicked(hits.first(), 0);
+            pump231();
+            break;
+        }
+    }
+    for (QCheckBox *cb : dock->findChildren<QCheckBox *>()) {
+        if (cb->text() == GraphInspectorDock::tr(text) && cb->isVisibleTo(dock))
+            return cb;
+    }
+    return nullptr;
+}
+
+// 231a: the axis of a colour bar has the Z scale, so a curve cannot be moved to it.
+void curveToColorBarAxis231(ApplicationWindow *w)
+{
+    Table *t = table231(w);
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::Scatter);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    DataCurve *mapped = g ? dynamic_cast<DataCurve *>(g->curve(1)) : nullptr;
+    check231(mapped != nullptr, "231a: setup");
+    if (!mapped)
+        return;
+    w->activateSubWindow(ml);
+    DataCurve::PointColorMap pcm;
+    pcm.enabled = true;
+    pcm.zColumn = t->colName(2);
+    pcm.showColorBar = true;
+    mapped->setPointColorMap(pcm);
+    g->syncPointColorBar();
+    check231(g->hasColorScaleOnAxis(QwtPlot::yRight) && std::fabs(rightMax231(g) - 200.0) < 1e-6,
+             "231a: colour bar");
+
+    g->setCurveAxes(0, QwtPlot::xBottom, QwtPlot::yRight);
+    check231(g->curve(0)->yAxis() == QwtPlot::yLeft && std::fabs(rightMax231(g) - 200.0) < 1e-6,
+             "231a: a curve was moved to the axis of the colour bar");
+
+    QCheckBox *rightY = inspectorCheck231(w, ml, "Plot on Right-Y");
+    check231(rightY && !rightY->isChecked(), "231a: inspector check box");
+    if (rightY) {
+        rightY->click();
+        pump231();
+        check231(!rightY->isChecked() && g->curve(0)->yAxis() == QwtPlot::yLeft
+                         && g->curve(1)->yAxis() == QwtPlot::yLeft
+                         && std::fabs(rightMax231(g) - 200.0) < 1e-6,
+                 "231a: the inspector moved a curve to the axis of the colour bar");
+    }
+
+    // Without the colour bar the right axis is free again.
+    pcm.showColorBar = false;
+    mapped->setPointColorMap(pcm);
+    g->syncPointColorBar();
+    g->setCurveAxes(0, QwtPlot::xBottom, QwtPlot::yRight);
+    check231(g->curve(0)->yAxis() == QwtPlot::yRight, "231a: right axis without a colour bar");
+    // ... and the colour bar does not take it back from the curve.
+    pcm.showColorBar = true;
+    mapped->setPointColorMap(pcm);
+    g->syncPointColorBar();
+    check231(!g->hasColorScaleOnAxis(QwtPlot::yRight) && rightMax231(g) < 20.0,
+             "231a: the colour bar rescaled the axis of a curve");
+}
+
+// 231b: the colour bar of a heatmap is not shown on an axis that a curve uses.
+void colorBarOnCurveAxis231(ApplicationWindow *w)
+{
+    Table *t = table231(w);
+    Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("Mat231")), 5, 5);
+    for (int r = 0; r < 5; ++r)
+        for (int c = 0; c < 5; ++c)
+            m->setCell(r, c, 100.0 + r * 5 + c);
+    MultiLayer *ml = w->plotSpectrogram(m, Graph::ColorMap);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    auto *sp = g ? dynamic_cast<Spectrogram *>(g->plotItem(0)) : nullptr;
+    check231(sp != nullptr, "231b: setup");
+    if (!sp)
+        return;
+    w->activateSubWindow(ml);
+    sp->showColorScale(QwtPlot::yRight, false);
+    g->insertCurve(t, t->colName(1), Graph::Line);
+    const int ci = g->curves() - 1;
+    g->setCurveAxes(ci, QwtPlot::xBottom, QwtPlot::yRight);
+    g->enableAxis(QwtPlot::yRight, true);
+    g->setScale(QwtPlot::yRight, 0, 10);
+    check231(g->plotItem(ci)->yAxis() == QwtPlot::yRight, "231b: curve on the right axis");
+
+    QCheckBox *bar = inspectorCheck231(w, ml, "Show Colorbar", m->name());
+    check231(bar && !bar->isChecked(), "231b: inspector check box");
+    if (bar) {
+        bar->click();
+        pump231();
+        check231(!bar->isChecked() && !sp->hasColorScale() && std::fabs(rightMax231(g) - 10) < 1e-6,
+                 "231b: the inspector showed the colour bar on the axis of a curve");
+        sp->showColorScale(QwtPlot::yRight, false); // each path is checked on its own
+        g->enableAxis(QwtPlot::yRight, true);
+        g->setScale(QwtPlot::yRight, 0, 10);
+    }
+
+    QPointer<PlotDialog> pd = new PlotDialog(true, w);
+    pd->setAttribute(Qt::WA_DeleteOnClose);
+    pd->setMultiLayer(ml);
+    pd->show();
+    pump231();
+    QTreeWidget *tree = pd->findChild<QTreeWidget *>();
+    QTreeWidgetItem *page = tree ? tree->topLevelItem(0) : nullptr;
+    QTreeWidgetItem *layer = page && page->childCount() > 0 ? page->child(0) : nullptr;
+    if (layer && layer->childCount() > 0) {
+        layer->setExpanded(true);
+        tree->setCurrentItem(layer->child(0));
+        pump231();
+    }
+    QGroupBox *box = nullptr;
+    for (QGroupBox *b : pd->findChildren<QGroupBox *>()) {
+        if (b->title() == PlotDialog::tr("Color Bar Scale"))
+            box = b;
+    }
+    check231(box && !box->isChecked(), "231b: group box of the dialog");
+    if (box) {
+        box->setChecked(true);
+        for (QPushButton *b : pd->findChildren<QPushButton *>()) {
+            if (b->text() == PlotDialog::tr("&Apply") || b->text() == PlotDialog::tr("Apply"))
+                b->click();
+        }
+        pump231(450);
+        check231(!box->isChecked() && !sp->hasColorScale() && std::fabs(rightMax231(g) - 10) < 1e-6,
+                 "231b: the dialog showed the colour bar on the axis of a curve");
+        sp->showColorScale(QwtPlot::yRight, false); // each path is checked on its own
+        g->enableAxis(QwtPlot::yRight, true);
+        g->setScale(QwtPlot::yRight, 0, 10);
+    }
+    if (pd)
+        pd->close();
+    pump231();
+
+    // Hiding and showing the heatmap does not bring the colour bar back over the curve either.
+    // (the axis is given to the curve while the heatmap with its colour bar is hidden).
+    g->setCurveAxes(ci, QwtPlot::xBottom, QwtPlot::yLeft);
+    sp->showColorScale(QwtPlot::yRight, true);
+    g->showCurve(0, false);
+    g->setCurveAxes(ci, QwtPlot::xBottom, QwtPlot::yRight);
+    g->setScale(QwtPlot::yRight, 0, 10);
+    check231(g->plotItem(ci)->yAxis() == QwtPlot::yRight, "231b: hidden heatmap keeps the axis");
+    g->showCurve(0, true);
+    check231(!sp->hasColorScale() && std::fabs(rightMax231(g) - 10) < 1e-6,
+             "231b: showing the heatmap again rescaled the axis of a curve");
 }
 } // namespace
 
@@ -27,6 +218,22 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
     g231Failures = 0;
     if (!mw)
         return 1;
+
+    for (const QString &lang : { QStringLiteral("en"), QStringLiteral("ja") }) {
+        auto *w = new ApplicationWindow();
+        w->applyUserSettings();
+        w->switchToLanguage(lang);
+        w->resize(1280, 900);
+        w->show();
+        pump231();
+        curveToColorBarAxis231(w);
+        colorBarOnCurveAxis231(w);
+        w->savedProject();
+        w->setOleEmbeddedMode(true);
+        delete w;
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
 
     if (g231Failures == 0)
         std::cout << "[PASS] Suite 231 passed.\n";

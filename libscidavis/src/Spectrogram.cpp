@@ -29,6 +29,7 @@
 #include "Spectrogram.h"
 #include "ColorButton.h"
 #include "Graph.h"
+#include "Graph_Internal.h"
 #include "Plot.h"
 #include "ScaleDraw.h"
 #include <algorithm>
@@ -93,19 +94,9 @@ double spectrogramScreenZoomScale(const QwtPlot *qwtPlot)
     return qBound(0.25, s, 4.0);
 }
 
-QString unwrapColorBarTitleNoWrap(const QString &s)
-{
-    QString out = s;
-    const QString pre = QStringLiteral("<span style=\"white-space:nowrap;\">");
-    const QString suf = QStringLiteral("</span>");
-    while (out.startsWith(pre) && out.endsWith(suf) && out.size() >= pre.size() + suf.size())
-        out = out.mid(pre.size(), out.size() - pre.size() - suf.size());
-    return out;
-}
-
 QString wrapColorBarTitleNoWrap(const QString &raw)
 {
-    const QString clean = unwrapColorBarTitleNoWrap(raw);
+    const QString clean = GraphInternal::unwrapNoWrapAxisTitle(raw);
     if (clean.trimmed().isEmpty() || clean.contains(QLatin1Char('\n'))
         || clean.contains(QLatin1String("<br"), Qt::CaseInsensitive)) {
         return clean;
@@ -281,7 +272,7 @@ void Spectrogram::enforceColorBarArialFont()
     QwtText t = colorAxis->title();
     const QString rawTitle = !d_colorbar_title.isEmpty()
             ? d_colorbar_title
-            : unwrapColorBarTitleNoWrap(t.text());
+            : GraphInternal::unwrapNoWrapAxisTitle(t.text());
     if (!rawTitle.isEmpty())
         t.setText(wrapColorBarTitleNoWrap(rawTitle));
     QFont tf = t.font();
@@ -293,7 +284,15 @@ void Spectrogram::enforceColorBarArialFont()
     t.setFont(tf);
     colorAxis->setTitle(t);
 
-    if (colorAxis->isColorBarEnabled()) {
+    if (colorAxis->isColorBarEnabled())
+        styleColorBarAxis(plot, color_axis, colorMap());
+    else if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(plot->axisScaleDraw(color_axis)))
+        sd->setColorBarBorder(false, 0, 1);
+}
+
+void Spectrogram::styleColorBarAxis(QwtPlot *plot, int axis, const QwtColorMap &cm)
+{
+    if (QwtScaleWidget *colorAxis = plot ? plot->axisWidget(axis) : nullptr) {
         colorAxis->setMargin(4);
         colorAxis->setSpacing(0);
         colorAxis->setMinBorderDist(0, 0);
@@ -304,7 +303,7 @@ void Spectrogram::enforceColorBarArialFont()
             plot->plotLayout()->setAlignCanvasToScales(true);
             plot->plotLayout()->setCanvasMargin(0);
         }
-        if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(plot->axisScaleDraw(color_axis))) {
+        if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(plot->axisScaleDraw(axis))) {
             sd->enableComponent(QwtAbstractScaleDraw::Backbone, true);
             sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
             sd->enableComponent(QwtAbstractScaleDraw::Ticks, true);
@@ -314,8 +313,8 @@ void Spectrogram::enforceColorBarArialFont()
                 // since a disabled axis counts as having inward ticks), so a new heatmap's colour
                 // bar axis was 4 px narrower, and its plot area wider, than after save -> reopen
                 // or clone_window, where the saved outward style brings the major length (9 px).
-                pp->setMajorTicksType(color_axis, ScaleDraw::Out);
-                pp->setMinorTicksType(color_axis, ScaleDraw::None);
+                pp->setMajorTicksType(axis, ScaleDraw::Out);
+                pp->setMinorTicksType(axis, ScaleDraw::None);
             } else {
                 sd->setMajorTicksStyle(ScaleDraw::Out);
                 sd->setMinorTicksStyle(ScaleDraw::None);
@@ -324,7 +323,6 @@ void Spectrogram::enforceColorBarArialFont()
                                   qMax(1, colorAxis->penWidth()));
             QGradientStops stops;
             const QwtDoubleInterval unitIv(0.0, 1.0);
-            const QwtColorMap &cm = colorMap();
             constexpr int kGradSamples = 32;
             stops.reserve(kGradSamples + 1);
             for (int k = 0; k <= kGradSamples; ++k) {
@@ -333,8 +331,6 @@ void Spectrogram::enforceColorBarArialFont()
             }
             sd->setColorBarGradient(stops);
         }
-    } else if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(plot->axisScaleDraw(color_axis))) {
-        sd->setColorBarBorder(false, 0, 1);
     }
 }
 
@@ -363,7 +359,7 @@ void Spectrogram::syncColorScale()
 
 void Spectrogram::setColorBarTitle(const QString &title)
 {
-    d_colorbar_title = unwrapColorBarTitleNoWrap(title);
+    d_colorbar_title = GraphInternal::unwrapNoWrapAxisTitle(title);
     QwtPlot *plot = this->plot();
     if (!plot || plot->property("_tg_spec_title_data_only").toBool() || color_axis < 0
         || color_axis >= QwtPlot::axisCnt)

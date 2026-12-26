@@ -562,7 +562,7 @@ void ApplicationWindow::plotDoubleY()
             rightCurveIdx = selIdx;
     }
     QwtPlotCurve *rightCurve = g->curve(rightCurveIdx);
-    if (!rightCurve)
+    if (!rightCurve || g->refuseCurveOnColorBarAxis(QwtPlot::yRight))
         return;
 
     const QString beforeSnap = createdNewMl ? QString() : ml->captureUndoSnapshot();
@@ -5961,6 +5961,8 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
     Graph *ag = targetMl->activeGraph();
     if (ag->linkedParentLayer())
         ag = ag->linkedParentLayer();
+    if (useRightY && ag->refuseCurveOnColorBarAxis(QwtPlot::yRight))
+        return nullptr;
 
     const QString before = targetMl->captureUndoSnapshot();
     invalidateModelessGraphDialogs(targetMl);
@@ -6913,6 +6915,8 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
 
     if (targetGraph->linkedParentLayer())
         targetGraph = targetGraph->linkedParentLayer();
+    if (useRightY && !replaceExisting && targetGraph->refuseCurveOnColorBarAxis(QwtPlot::yRight))
+        return false;
 
     const QString beforeSnap = createdNewGraph ? QString() : targetMl->captureUndoSnapshot();
 

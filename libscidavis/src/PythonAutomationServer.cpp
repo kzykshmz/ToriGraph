@@ -869,6 +869,18 @@ int resolveColumnIndex(Table *t, const QJsonValue &colSpec, bool required)
     return -1;
 }
 
+void requireRightAxisFreeOfColorBar(const Graph *g, const QString &graphName)
+{
+    if (g && g->hasColorScaleOnAxis(QwtPlot::yRight)) {
+        throwInvalidParams(
+                QStringLiteral("The right axis of '%1' shows the color bar (Z scale), so a curve "
+                               "cannot use it. Use the left axis, or create the graph without a "
+                               "color bar (show_colorbar=false, or graph.set_colorbar visible=false "
+                               "for a heatmap).")
+                        .arg(graphName));
+    }
+}
+
 void enforceArialGraphFonts(Graph *g)
 {
     if (!g)

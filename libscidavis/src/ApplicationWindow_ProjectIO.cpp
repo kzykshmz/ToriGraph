@@ -4328,6 +4328,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
     Graph *ag = 0;
     int curveID = 0;
     bool hasToriAutoscaleFonts = false;
+    QVector<bool> axesOn; // EnabledAxes line, empty when the file has none
     for (int j = 0; j < (int)list.count() - 1; j++) {
         QString s = list[j];
         const QString trimmedLine = s.trimmed();
@@ -4380,6 +4381,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
         } else if (s.startsWith(QLatin1String("EnabledAxes\t"))) {
             QStringList fList = s.split("\t");
             ag->enableAxes(fList);
+            axesOn = ag->enabledAxes();
         } else if (s.startsWith(QLatin1String("AxesBaseline\t"))) {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
             QStringList fList = s.split("\t", Qt::SkipEmptyParts);
@@ -5147,6 +5149,10 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
         if (c)
             c->updateBoundingRect();
     }
+
+    // A colour bar restored with its heatmap or scatter switches its axis on; it stays hidden when
+    // the project says so.
+    ag->hideColorBarAxes(axesOn);
 
     ag->blockSignals(false);
     ag->setIgnoreResizeEvents(!app->autoResizeLayers);

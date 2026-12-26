@@ -50,6 +50,135 @@ def _y_tick_labels(g: tg.GraphProxy, path: Path) -> List[str]:
     return re.findall(r">([-\d.e+]+)</text>", path.read_text(encoding="utf-8"))
 
 
+# --- R2-roundtrip-2: the colour bar owns its axis -------------------------------------------
+
+
+@pytest.mark.parametrize("make", [_heatmap, _scatter])
+def test_right_axis_of_color_bar_refuses_curves(tg_app: tg.Session, make: Any) -> None:
+    g = make(tg_app)
+    if make is _heatmap:
+        tg_app.create_table(XYZ, name="T")
+    before = _range(g, "right")
+    n = len(g.info()["layers"][0]["curves"])
+    with pytest.raises(tg.ToriGraphError, match="color bar"):
+        g.add_curve("T", "y3", x_col="x", right_axis=True)
+    assert _range(g, "right") == before
+    assert len(g.info()["layers"][0]["curves"]) == n
+
+    g.add_curve("T", "y3", x_col="x")
+    with pytest.raises(tg.ToriGraphError, match="color bar"):
+        g.set_curve_style(curve="T_y3", y_axis="right")
+    assert _range(g, "right") == before
+    assert g.info()["layers"][0]["curves"][n]["y_axis"] != "right"
+
+
+def test_color_bar_refuses_axis_used_by_curve(tg_app: tg.Session) -> None:
+    app = tg_app
+    g = _heatmap(app)
+    app.create_table(XYZ, name="T")
+    g.set_colorbar(visible=False)
+    g.add_curve("T", "y3", x_col="x", right_axis=True)
+    before = _range(g, "right")
+    # other colour settings stay possible without bringing the bar back
+    g.set_colorbar(palette="viridis")
+    assert _range(g, "right") == before
+    with pytest.raises(tg.ToriGraphError, match="color bar"):
+        g.set_colorbar(visible=True)
+    assert _range(g, "right") == before
+
+    d = app.plot_xy(app.table("T"), "x", ["y"])
+    d.add_curve("T", "y3", x_col="x", right_axis=True)
+    before = _range(d, "right")
+    with pytest.raises(tg.ToriGraphError, match="show_colorbar"):
+        app.call("plot.color_scatter", graph=d.name, table="T", x="x", y="y", z="z")
+    assert _range(d, "right") == before
+    app.call(
+        "plot.color_scatter", graph=d.name, table="T", x="x", y="y", z="z", show_colorbar=False
+    )
+    assert _range(d, "right") == before
+
+
+def test_older_project_with_curve_on_color_bar_axis_keeps_the_bar(
+    tg_app: tg.Session, tmp_path: Path
+) -> None:
+    """Earlier versions could save such a graph: opening or cloning it does not drop the bar."""
+    app = tg_app
+    app.new_project(force=True)
+    t = app.create_table(XYZ, name="T")
+    g = app.plot_color_scatter(t, "x", "y", "z", show_colorbar=False)
+    g.add_curve("T", "y3", x_col="x", right_axis=True)
+    path = tmp_path / "old.sciprj"
+    app.save_project(path)
+    text = path.read_text(encoding="utf-8")
+    assert text.count('cb="0"') == 1
+    path.write_text(text.replace('cb="0"', 'cb="1"'), encoding="utf-8")
+    app.open_project(path, force=True)
+    g = app.graph(g.name)
+    for graph in (g, app.graph(app.clone_window(g)["name"])):
+        assert _range(graph, "right") == [min(XYZ["z"]), max(XYZ["z"])]
+
+
+# --- R2-roundtrip-3: colour bar titles ------------------------------------------------------
+
+
+@pytest.mark.parametrize("title", ["t & u", "I (a.u.) > 0", "a &amp; b", "x < 5 & y"])
+def test_color_bar_title_survives_undo_clone_and_reopen(
+    tg_app: tg.Session, tmp_path: Path, title: str
+) -> None:
+    g = _heatmap(tg_app)
+    g.set_axis(axis="right", title=title)
+    g.set_axis(axis="x", title="q")
+    assert _axes(g)["right"]["title"] == title
+    tg_app.undo(graph=g)
+    assert _axes(g)["right"]["title"] == title
+    clone = tg_app.graph(tg_app.clone_window(g)["name"])
+    assert _axes(clone)["right"]["title"] == title
+    for k in range(2):
+        g = _reopen(tg_app, g, tmp_path / f"t{k}.sciprj")
+        assert _axes(g)["right"]["title"] == title
+
+
+@pytest.mark.parametrize("make", [_heatmap, _scatter])
+def test_color_bar_title_set_on_axis_replaces_stored_title(
+    tg_app: tg.Session, tmp_path: Path, make: Any
+) -> None:
+    """The stored colour bar title came back over a title typed on the axis."""
+    g = make(tg_app)
+    if make is _heatmap:
+        g.set_colorbar(title="old")
+    g.set_axis(axis="right", title="new & better")
+    g = _reopen(tg_app, g, tmp_path / "t.sciprj")
+    assert _axes(g)["right"]["title"] == "new & better"
+
+
+# --- R2-roundtrip-8: hidden colour bar ------------------------------------------------------
+
+
+@pytest.mark.parametrize("make", [_heatmap, _scatter])
+def test_hidden_color_bar_stays_hidden(tg_app: tg.Session, tmp_path: Path, make: Any) -> None:
+    g = make(tg_app)
+    ticks = _axes(g)["right"]["ticks_style"]
+    g.set_axis(axis="right", enabled=False)
+    g.set_axis(axis="x", title="q")
+    tg_app.undo(graph=g)
+    assert _axes(g)["right"]["enabled"] is False
+    clone = tg_app.graph(tg_app.clone_window(g)["name"])
+    assert _axes(clone)["right"]["enabled"] is False
+    g = _reopen(tg_app, g, tmp_path / "h.sciprj")
+    assert _axes(g)["right"]["enabled"] is False
+    # switched on again it is the same colour bar as before
+    g.set_axis(axis="right", enabled=True)
+    assert _axes(g)["right"]["enabled"] is True
+    assert _axes(g)["right"]["ticks_style"] == ticks
+
+
+def test_set_colorbar_visible_shows_bar_hidden_by_axis(tg_app: tg.Session) -> None:
+    g = _heatmap(tg_app)
+    g.set_axis(axis="right", enabled=False)
+    g.set_colorbar(visible=True)
+    assert _axes(g)["right"]["enabled"] is True
+
+
 # --- R2-render-2: tick labels of a narrow range ---------------------------------------------
 
 
@@ -67,6 +196,35 @@ def test_tick_labels_of_narrow_range_are_correct(
     gap = min(b - a for a, b in zip(ticks, ticks[1:]))
     for t in ticks:
         assert min((abs(s - t) for s in shown), default=9e9) < 0.01 * gap, (t, texts)
+
+
+# --- R2-render-3: colour bar of the colour-mapped scatter -----------------------------------
+
+
+@pytest.mark.parametrize("preset", ["", "isij_85mm"])
+@pytest.mark.parametrize("make", [_heatmap, _scatter])
+def test_color_bar_frame_encloses_gradient(
+    tg_app: tg.Session, tmp_path: Path, make: Any, preset: str
+) -> None:
+    g = make(tg_app)
+    g.set_colorbar(palette="viridis") if make is _heatmap else None
+    if preset:
+        g.apply_style_preset(preset)
+    g.export(tmp_path / "c.png", dpi=300)
+    im = np.asarray(Image.open(tmp_path / "c.png").convert("RGB")).astype(int)
+    sat = im.max(axis=2) - im.min(axis=2)
+    dark = im.max(axis=2) < 90
+    rows = np.where(dark.mean(axis=1) > 0.4)[0]
+    mid = slice(rows[0] + 20, rows[-1] - 20)
+    lines = np.where((dark & (sat < 20))[mid].mean(axis=0) > 0.9)[0]
+    groups = np.split(lines, np.where(np.diff(lines) > 1)[0] + 1)
+    assert len(groups) == 4, [list(q) for q in groups]  # plot frame and colour bar frame
+    left, right = groups[2][-1], groups[3][0]
+    coloured = np.where((sat[mid] > 50).mean(axis=0) > 0.9)[0]
+    coloured = coloured[coloured > groups[1][-1]]
+    assert coloured.min() > left - 1 and coloured.max() < right + 1
+    # no white strip inside the frame
+    assert coloured.min() - left <= 3 and right - coloured.max() <= 3
 
 
 # --- R2-render-10: heatmap position ---------------------------------------------------------

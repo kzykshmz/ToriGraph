@@ -1933,8 +1933,11 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
         if (band && bs.item)
             band->setAxis(bs.item->xAxis(), bs.item->yAxis());
     }
-    if (g->d_point_colorbar_active)
+    if (g->d_point_colorbar_active) {
+        d_point_colorbar_active = true;
         syncPointColorBar();
+    }
+    hideColorBarAxes(g->enabledAxes());
 
     d_is_ternary = g->d_is_ternary;
     for (int k = 0; k < 3; ++k)
@@ -2707,6 +2710,10 @@ bool Graph::restorePhase5Tag(const QString &line)
             dc->setPointColorMap(pm);
             break;
         }
+        // Older projects may have a curve on the axis of the colour bar: they keep the bar.
+        const DataCurve *mapped = pointColorMapCurve();
+        if (mapped && mapped->pointColorMap().showColorBar && hasCurveOnAxis(QwtPlot::yRight))
+            d_point_colorbar_active = true;
         syncPointColorBar();
         return true;
     }
@@ -3061,7 +3068,8 @@ bool Graph::restorePhase5Tag(const QString &line)
         bool okSp = false;
         const int sp = attrs.value("spacing").toInt(&okSp);
         if (a >= 0 && a < QwtPlot::axisCnt && okSp && sp >= 0 && sp <= 200 && d_plot) {
-            if (QwtScaleWidget *sw = d_plot->axisWidget(a))
+            QwtScaleWidget *sw = d_plot->axisWidget(a);
+            if (sw && !sw->isColorBarEnabled()) // projects saved the wrong gap of a colour bar
                 sw->setSpacing(sp);
         }
         return true;

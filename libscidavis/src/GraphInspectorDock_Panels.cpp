@@ -2723,6 +2723,10 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         QwtPlotCurve *cv = (ci >= 0 && ci < g->curves()) ? g->curve(ci) : nullptr;
         if (!cv)
             return;
+        if (g->refuseCurveOnColorBarAxis(rightY ? QwtPlot::yRight : QwtPlot::yLeft)) {
+            syncCurveControls();
+            return;
+        }
 
         // B1-5: guard against duplicating right-Y axis ticks when a linked overlay layer
         // already owns the right-Y axis for this primary layer.
@@ -3118,7 +3122,12 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         if (d_combo_pcm_cmap && d_combo_pcm_cmap->currentIndex() >= 0)
             pcm.preset = d_combo_pcm_cmap->currentData().toInt();
         pcm.reverse = d_chk_pcm_reverse && d_chk_pcm_reverse->isChecked();
+        const bool hadColorBar = pcm.showColorBar;
         pcm.showColorBar = !d_chk_pcm_colorbar || d_chk_pcm_colorbar->isChecked();
+        if (pcm.showColorBar && !hadColorBar && g->refuseColorBarOnCurveAxis(QwtPlot::yRight)) {
+            syncCurveControls();
+            return;
+        }
         if (d_edit_pcm_cb_title) {
             const QString nextCbTitle =
                     CanvasInlineTextEditor::normalizeOriginRichText(d_edit_pcm_cb_title->text());
@@ -3372,10 +3381,14 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         Spectrogram *sp = effectiveSelectedSpectrogram(g);
         if (d_syncing_props || !d_target_ml || !g || !sp)
             return;
-        const QString before = d_target_ml->captureUndoSnapshot();
         const int axis = (sp->colorScaleAxis() >= 0 && sp->colorScaleAxis() < 4)
                 ? sp->colorScaleAxis()
                 : int(QwtPlot::yRight);
+        if (on && g->refuseColorBarOnCurveAxis(axis)) {
+            syncCurveControls();
+            return;
+        }
+        const QString before = d_target_ml->captureUndoSnapshot();
         sp->showColorScale(axis, on);
         if (on)
             sp->enforceColorBarArialFont();
