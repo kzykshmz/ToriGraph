@@ -3850,6 +3850,38 @@ Matrix *Fit::covarianceMatrix(const QString &matrixName)
     return m;
 }
 
+namespace {
+
+// Fills yPlus / yMinus with the model at p + h and p - h (evalPair) and returns h: 1e-5 of the
+// parameter, or of its standard error when it is 0. The step grows while the change of the model
+// drowns in the rounding of y (an offset fitted as 1e-17 next to y of order 1). h = 0: failed.
+template<typename EvalPair>
+double symmetricDifference(double p, double stdErr, const std::vector<double> &yPlus,
+                           const std::vector<double> &yMinus, EvalPair evalPair)
+{
+    double h = 1e-5 * std::abs(p);
+    if (!(h > 0.0))
+        h = (std::isfinite(stdErr) && stdErr > 0.0) ? 1e-5 * stdErr : 1e-12;
+    double lastGood = 0.0;
+    for (int i = 0;; ++i) {
+        if (!evalPair(h))
+            return (lastGood > 0.0 && evalPair(lastGood)) ? lastGood : 0.0;
+        double yMax = 0.0, change = 0.0;
+        for (size_t k = 0; k < yPlus.size(); ++k) {
+            if (!std::isfinite(yPlus[k]) || !std::isfinite(yMinus[k]))
+                continue;
+            yMax = std::max({ yMax, std::abs(yPlus[k]), std::abs(yMinus[k]) });
+            change = std::max(change, std::abs(yPlus[k] - yMinus[k]));
+        }
+        if (change >= 1e-12 * yMax || i >= 12)
+            return h;
+        lastGood = h;
+        h *= (change > 1e-14 * yMax) ? 1e-10 * yMax / change : 1e4;
+    }
+}
+
+} // namespace
+
 Table *Fit::createResidualsTable(const QString &tableName)
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
@@ -3935,28 +3967,34 @@ Table *Fit::createResidualsTable(const QString &tableName)
                     Y_plus(static_cast<size_t>(rows)),
                     Y_minus(static_cast<size_t>(rows));
             bool jacOk = true;
+            const double covScale = effectiveCovarScale();
             for (size_t k = 0; k < pFree; ++k) {
                 const int j = freeCols[k];
                 const double pj = d_results[size_t(j)];
-                const double h = std::max(1e-12, 1e-5 * std::abs(pj));
-                std::vector<double> pPlus = d_results;
-                std::vector<double> pMinus = d_results;
-                pPlus[size_t(j)] = pj + h;
-                pMinus[size_t(j)] = pj - h;
-                if (lcUser.valid && !lcUser.dep_indices.empty()) {
-                    for (size_t m = 0; m < lcUser.dep_indices.size(); ++m) {
-                        double vp = lcUser.dep_const[m];
-                        double vm = lcUser.dep_const[m];
-                        for (int fj : freeCols) {
-                            vp += lcUser.dep_full_coeffs[m][size_t(fj)] * pPlus[size_t(fj)];
-                            vm += lcUser.dep_full_coeffs[m][size_t(fj)] * pMinus[size_t(fj)];
-                        }
-                        pPlus[size_t(lcUser.dep_indices[m])] = vp;
-                        pMinus[size_t(lcUser.dep_indices[m])] = vm;
-                    }
-                }
-                if (calculateFitCurveData(pPlus, X_tmp, Y_plus)
-                    && calculateFitCurveData(pMinus, X_tmp, Y_minus)) {
+                const double h = symmetricDifference(
+                        pj, covar ? std::sqrt(covScale * gsl_matrix_get(covar, size_t(j), size_t(j))) : 0.0,
+                        Y_plus, Y_minus, [&](double step) {
+                            std::vector<double> pPlus = d_results;
+                            std::vector<double> pMinus = d_results;
+                            pPlus[size_t(j)] = pj + step;
+                            pMinus[size_t(j)] = pj - step;
+                            if (lcUser.valid) {
+                                for (size_t m = 0; m < lcUser.dep_indices.size(); ++m) {
+                                    double vp = lcUser.dep_const[m];
+                                    double vm = lcUser.dep_const[m];
+                                    for (int fj : freeCols) {
+                                        const double c = lcUser.dep_full_coeffs[m][size_t(fj)];
+                                        vp += c * pPlus[size_t(fj)];
+                                        vm += c * pMinus[size_t(fj)];
+                                    }
+                                    pPlus[size_t(lcUser.dep_indices[m])] = vp;
+                                    pMinus[size_t(lcUser.dep_indices[m])] = vm;
+                                }
+                            }
+                            return calculateFitCurveData(pPlus, X_tmp, Y_plus)
+                                    && calculateFitCurveData(pMinus, X_tmp, Y_minus);
+                        });
+                if (h > 0.0) {
                     for (int i = 0; i < rows; ++i) {
                         if (!isActiveRow[size_t(i)]) {
                             gsl_matrix_set(Jw, size_t(i), k, 0.0);
@@ -5281,13 +5319,17 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
         if (isParameterFixed(int(j)))
             continue;
         double pj = solverPar[j];
-        double h = std::max(1e-12, 1e-5 * std::abs(pj));
-        std::vector<double> p_plus = solverPar;
-        std::vector<double> p_minus = solverPar;
-        p_plus[j] = pj + h;
-        p_minus[j] = pj - h;
-        if (evaluateModelCurve(p_plus, X_tmp, Y_plus)
-            && evaluateModelCurve(p_minus, X_tmp, Y_minus)) {
+        const double h = symmetricDifference(
+                pj, std::sqrt(covScale * gsl_matrix_get(covar, j, j)), Y_plus, Y_minus,
+                [&](double step) {
+                    std::vector<double> p_plus = solverPar;
+                    std::vector<double> p_minus = solverPar;
+                    p_plus[j] = pj + step;
+                    p_minus[j] = pj - step;
+                    return evaluateModelCurve(p_plus, X_tmp, Y_plus)
+                            && evaluateModelCurve(p_minus, X_tmp, Y_minus);
+                });
+        if (h > 0.0) {
             const double scale = covarSolverToStoredScale(int(j), pj);
             if (std::isfinite(scale)) {
                 const double denom = 2.0 * h * ((std::abs(scale) > 1e-300) ? scale : 1.0);

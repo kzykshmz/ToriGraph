@@ -2959,8 +2959,12 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         const double rawYSpan =
                 (std::isfinite(rawYMax - rawYMin) && rawYMax >= rawYMin) ? (rawYMax - rawYMin) : 0.0;
 
-        if (rawYSpan <= 1e-12) {
+        // Flat: constant, or variation at the rounding of the values.
+        if (!(rawYSpan > 1e-14 * std::max(std::abs(rawYMin), std::abs(rawYMax)))) {
             outResult[QStringLiteral("ok")] = false;
+            outResult[QStringLiteral("converged")] = false;
+            outResult[QStringLiteral("convergence_message")] =
+                    QStringLiteral("No peak fit: the Y values of '%1' are constant.").arg(curveTitle);
             outResult[QStringLiteral("graph")] = ml->name();
             outResult[QStringLiteral("curve")] = curveTitle;
             outResult[QStringLiteral("peak_count")] = 0;
@@ -3002,7 +3006,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         else
             shapeParamVal = mpf.asymmetryFactor();
 
-        const double ampEps = std::max(1e-12, 1e-6 * rawYSpan);
+        const double ampEps = 1e-6 * rawYSpan;
         const double r2 = mpf.rSquare();
         QJsonArray peaksArr;
         int validIdx = 0;

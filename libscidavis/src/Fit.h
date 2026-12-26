@@ -516,8 +516,10 @@ protected:
     //! Asymmetry parameter alpha for BiGaussian / LogNormal / Asym2Sig / DoniachSunjic
     double d_asym_alpha = 1.5;
 
-    //! Exponential tail parameter tau for EMG profile (default 1.2)
+    //! Exponential tail parameter tau for EMG profile, in X units. Until one is given,
+    //! MultiPeakFit takes half the typical width of the detected peaks.
     double d_tail_tau = 1.2;
+    bool d_tail_tau_given = false;
 
     //! Optional worksheet source column names when fitting without a Graph (A-05)
     QString d_source_x_col;

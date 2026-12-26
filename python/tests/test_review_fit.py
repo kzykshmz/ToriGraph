@@ -489,3 +489,10 @@ def test_fft_of_a_curve_with_blank_rows_and_explicit_interval(tg_app, descending
     by_curve = freqs(tg_app.fft(graph=g, curve=0, sampling=0.01, normalize=False, shift=False))
     assert len(by_table) == 57
     assert by_curve == pytest.approx(by_table, rel=1e-9)
+
+
+def test_constant_data_is_reported_as_no_peak_fit(tg_app):
+    t = _table(tg_app, X=range(20), Y=[3.0] * 20)
+    res = tg_app.analyze_peaks(graph=tg_app.plot_xy(t, "X", ["Y"]).name, curve=0)
+    assert res["converged"] is False
+    assert "constant" in res["convergence_message"]
