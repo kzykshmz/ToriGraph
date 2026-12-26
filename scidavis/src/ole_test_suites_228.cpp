@@ -740,6 +740,42 @@ void usageTabs228(ApplicationWindow *w, const QString &lang)
                  qPrintable(QStringLiteral("228m (%1): cut off: %2").arg(lang, bar->tabText(i))));
 }
 
+// 228n: messages and labels that were English or misleading in the Japanese UI.
+void japaneseMessages228(ApplicationWindow *w)
+{
+    check228(ErrDialog::tr("Please select an error column.")
+                     == QString::fromUtf8("誤差の列を選択してください。"),
+             "228n: Add Error Bars message is English");
+    LayerDialog d(w);
+    QStringList titles;
+    for (QGroupBox *b : d.findChildren<QGroupBox *>())
+        titles << b->title();
+    check228(titles.contains(QString::fromUtf8("揃え"))
+                     && !titles.contains(QString::fromUtf8("文字揃え")),
+             qPrintable(QStringLiteral("228n: Arrange Layers groups: ") + joined228(titles)));
+
+    // The reason why a typed limit is refused.
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    FilterDialog filter(FFTFilter::LowPass, w);
+    filter.show();
+    pump228();
+    QString reason;
+    QTimer::singleShot(150, &filter, [&]() {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+            reason = box->text();
+            box->reject();
+        }
+    });
+    if (auto *start = filter.findChild<QLineEdit *>())
+        start->setText(QStringLiteral("abc"));
+    for (QPushButton *b : filter.findChildren<QPushButton *>())
+        if (b->isDefault())
+            b->click();
+    check228(reason == QString::fromUtf8("不明な記述または構文エラー \"abc\" です。"),
+             qPrintable(QStringLiteral("228n: message for a limit that is no number: ") + reason));
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+}
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -758,6 +794,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         ApplicationWindow *w = window228(lang);
         if (lang == QLatin1String("ja")) {
             japaneseTexts228(w);
+            japaneseMessages228(w);
         } else {
             FilterDialog d(FFTFilter::BandBlock, w);
             check228(labels228(&d).contains(QStringLiteral("Subtract DC Offset")),
