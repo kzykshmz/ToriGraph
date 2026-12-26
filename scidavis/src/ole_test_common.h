@@ -801,6 +801,14 @@ int runSuite219FitLegendLangAndUiFixes(ApplicationWindow *mw);
 int runSuite220AxisTitlesNoWordWrap(ApplicationWindow *mw);
 int runSuite221DirectClickGuiAndWorkspace(ApplicationWindow *mw);
 int runSuite222SwarmDeepAuditRegressions(ApplicationWindow *mw);
+int runSuite223ReviewFitting(ApplicationWindow *mw);
+int runSuite224ReviewSignalMath(ApplicationWindow *mw);
+int runSuite225ReviewTableFormula(ApplicationWindow *mw);
+int runSuite226ReviewProjectIo(ApplicationWindow *mw);
+int runSuite227ReviewGraphRender(ApplicationWindow *mw);
+int runSuite228ReviewGuiWidgets(ApplicationWindow *mw);
+int runSuite229ReviewOleRpc(ApplicationWindow *mw);
+int runSuite230ReviewAppStartup(ApplicationWindow *mw);
 
 //! For a failed keyboard check: which window Qt treats as active, where the focus is, and
 //! which other top-level windows are still shown (a window left by an earlier suite takes the
