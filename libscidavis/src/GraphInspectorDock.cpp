@@ -57,6 +57,7 @@
 #include "XlsxImport.h"
 #include "SafeModalDialog.h"
 
+#include <QAbstractSpinBox>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -678,6 +679,26 @@ void wirePendingEditCue(QLineEdit *ed)
     });
 }
 
+void dropTextUndoOnceApplied(QLineEdit *ed)
+{
+    if (!ed)
+        return;
+    // Queued: the slots that apply the text (connected after this one) run first.
+    QObject::connect(
+            ed, &QLineEdit::editingFinished, ed,
+            [ed]() {
+                // An entry that was not accepted ("abc" as a number) is still only text.
+                const bool applied = !ed->isModified()
+                        || ed->text().trimmed() == ed->property("_syncedText").toString();
+                if (!applied || (!ed->isUndoAvailable() && !ed->isRedoAvailable()))
+                    return;
+                const int cursor = ed->cursorPosition();
+                ed->setText(ed->text()); // the same text, without its history
+                ed->setCursorPosition(cursor);
+            },
+            Qt::QueuedConnection);
+}
+
 bool isUsableInspectorTable(ApplicationWindow *app, MyWidget *w)
 {
     Table *tbl = qobject_cast<Table *>(w);
@@ -1207,6 +1228,24 @@ bool GraphInspectorDock::eventFilter(QObject *obj, QEvent *event)
                 } else if (d_annot_commit_timer && d_annot_commit_timer->isActive()) {
                     flushPendingAnnotationEdit();
                 }
+                return true;
+            }
+        }
+        if (event->type() == QEvent::ShortcutOverride) {
+            // Text fields claim Ctrl+Z / Ctrl+Y even with nothing to undo or redo in them; the
+            // keys then belong to the graph.
+            auto *ke = static_cast<QKeyEvent *>(event);
+            const bool undoKey = ke->matches(QKeySequence::Undo);
+            const bool redoKey = ke->matches(QKeySequence::Redo);
+            QLineEdit *field = qobject_cast<QLineEdit *>(obj);
+            if (auto *combo = qobject_cast<QComboBox *>(obj))
+                field = combo->lineEdit();
+            else if (qobject_cast<QAbstractSpinBox *>(obj))
+                field = obj->findChild<QLineEdit *>();
+            if (field
+                && ((undoKey && !field->isUndoAvailable())
+                    || (redoKey && !field->isRedoAvailable()))) {
+                ke->ignore();
                 return true;
             }
         }
@@ -2191,6 +2230,13 @@ void GraphInspectorDock::buildUi()
     d_mode_stack->addWidget(d_rail_panel);
 
     setWidget(d_root_container);
+
+    // Rows made later (legend entries) install the filter themselves.
+    for (QWidget *field : d_root_container->findChildren<QWidget *>()) {
+        if (qobject_cast<QLineEdit *>(field) || qobject_cast<QAbstractSpinBox *>(field)
+            || qobject_cast<QComboBox *>(field))
+            field->installEventFilter(this);
+    }
 }
 
 QWidget *GraphInspectorDock::buildQuickStartEmptyState()

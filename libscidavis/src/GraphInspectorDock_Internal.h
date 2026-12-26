@@ -84,6 +84,9 @@ QString stripHtmlToCleanUnicode(const QString &raw);
 
 void setLineEditPendingCue(QLineEdit *ed, bool pending);
 void wirePendingEditCue(QLineEdit *ed);
+//! Once Enter or leaving the field has applied the text, Ctrl+Z / Undo belongs to the graph: the
+//! field drops its own text history then. Not for fields that apply while the user types.
+void dropTextUndoOnceApplied(QLineEdit *ed);
 bool isUsableInspectorTable(ApplicationWindow *app, MyWidget *w);
 void syncLinkedChildrenOf(MultiLayer *ml, Graph *parentG);
 Spectrogram *effectiveSelectedSpectrogram(Graph *g, int *outIdx = nullptr);

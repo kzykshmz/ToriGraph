@@ -1236,6 +1236,7 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
         edit->installEventFilter(this);
         syncLineEditClean(edit, spec.label);
         wirePendingEditCue(edit);
+        dropTextUndoOnceApplied(edit);
 
         QLabel *previewLbl = new QLabel(rowW);
         previewLbl->setObjectName(QStringLiteral("InspectorRichPreviewLabel"));

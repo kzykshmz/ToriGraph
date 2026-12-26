@@ -543,6 +543,97 @@ void pageSize228(ApplicationWindow *w)
     ml->askOnCloseEvent(false);
 }
 
+// 228i: once an inspector field has applied its text, Undo reverts the graph, not the text only.
+void inspectorUndo228(ApplicationWindow *w)
+{
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Undo228"));
+    // Undo rebuilds the layers, so the graph is looked up each time.
+    auto graph = [ml]() { return ml->activeGraph(); };
+    GraphInspectorDock *dock = w->graphInspectorDock();
+    dock->show();
+    dock->setCollapsedRail(false);
+    dock->setTargetMultiLayer(ml, true);
+    dock->switchToInspectorPage(GraphInspectorDock::PageTabAxis);
+    pump228();
+    auto axisMax = [graph]() { return graph()->plotWidget()->axisScaleDiv(QwtPlot::xBottom)->upperBound(); };
+    const double max0 = axisMax();
+    const QString text0 = QString::number(max0);
+    QLineEdit *field = nullptr;
+    for (QLineEdit *e : dock->findChildren<QLineEdit *>())
+        if (e->isVisible() && e->text() == text0)
+            field = e;
+    check228(field != nullptr, "228i: no field with the axis maximum");
+    if (field) {
+        QApplication::setActiveWindow(w);
+        field->setFocus();
+        auto key = [&](int k, Qt::KeyboardModifiers m, const QString &text) {
+            QKeyEvent press(QEvent::KeyPress, k, m, text);
+            QApplication::sendEvent(QApplication::focusWidget(), &press);
+            pump228(30);
+        };
+        // As Qt does it: a key that the focused widget does not claim goes to the menu shortcut.
+        auto shortcut = [&](int k, QAction *action) {
+            QKeyEvent over(QEvent::ShortcutOverride, k, Qt::ControlModifier);
+            over.ignore();
+            QApplication::sendEvent(QApplication::focusWidget(), &over);
+            if (over.isAccepted())
+                key(k, Qt::ControlModifier, QString());
+            else
+                action->trigger();
+            pump228();
+        };
+        check228(QApplication::focusWidget() == field, "228i: setup (focus)");
+        auto *undo = w->findChild<QAction *>(QStringLiteral("actionUndo"));
+        auto *redo = w->findChild<QAction *>(QStringLiteral("actionRedo"));
+        auto type15 = [&]() {
+            field->setFocus();
+            field->selectAll();
+            key(Qt::Key_1, Qt::NoModifier, QStringLiteral("1"));
+            key(Qt::Key_5, Qt::NoModifier, QStringLiteral("5"));
+        };
+        // Text that was not applied yet is undone in the field.
+        type15();
+        shortcut(Qt::Key_Z, undo);
+        check228(axisMax() == max0 && field->text() != QLatin1String("15"),
+                 "228i: Ctrl+Z while typing must undo the typing");
+        dock->setTargetMultiLayer(ml, true);
+        for (int viaToolbar = 0; viaToolbar < 2; ++viaToolbar) {
+            type15();
+            key(Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
+            check228(axisMax() == 15.0, "228i: setup (typed maximum)");
+            if (viaToolbar) {
+                undo->trigger();
+                pump228();
+            } else {
+                shortcut(Qt::Key_Z, undo);
+            }
+            check228(axisMax() == max0 && field->text() == text0,
+                     viaToolbar ? "228i: the first toolbar Undo did not revert the graph"
+                                : "228i: the first Ctrl+Z did not revert the graph");
+            shortcut(Qt::Key_Y, redo);
+            check228(axisMax() == 15.0, "228i: Ctrl+Y did not redo the graph change");
+            shortcut(Qt::Key_Z, undo);
+        }
+        // A spin box has no text to undo after a step: the key goes to the graph.
+        auto *size = dock->findChild<QDoubleSpinBox *>(QStringLiteral("InspectorAxisTitleSize"));
+        check228(size != nullptr, "228i: no axis title size box");
+        if (size) {
+            const double pt0 = graph()->axisTitleFont(QwtPlot::xBottom).pointSizeF();
+            size->setFocus();
+            size->stepUp();
+            pump228();
+            check228(graph()->axisTitleFont(QwtPlot::xBottom).pointSizeF() != pt0, "228i: setup (step)");
+            shortcut(Qt::Key_Z, undo);
+            check228(graph()->axisTitleFont(QwtPlot::xBottom).pointSizeF() == pt0,
+                     "228i: Ctrl+Z in a spin box did not revert the graph");
+        }
+    }
+    ml->askOnCloseEvent(false);
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -571,6 +662,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         digitizer228(w, lang);
         guideCheckBox228(w);
         pageSize228(w);
+        inspectorUndo228(w);
         tallDialogs228(w);
         if (lang == QLatin1String("en"))
             colorAlpha228(w);
