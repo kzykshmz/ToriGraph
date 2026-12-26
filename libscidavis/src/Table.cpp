@@ -1876,12 +1876,146 @@ static int resolveFormulaColIndex(Table *tbl, const QString &name)
     return c ? tbl->d_future_table->columnIndex(c) : -1;
 }
 
+// A column-reference function with its top-level arguments: parentheses, commas and quotes
+// inside an argument belong to it, as in cell(max(i-1,1), "C").
+struct FormulaRefCall
+{
+    QString fn;
+    QStringList args; // trimmed
+    QVector<QPair<int, int>> spans; // [start, end) of each argument in the formula
+    bool hasRowBracket = false; // col(A)[i]
+    // cell(row, col) / Cell(row, col), as opposed to cell("col", row)
+    bool rowFirst() const
+    {
+        return fn == QLatin1String("Cell")
+                || (fn == QLatin1String("cell") && !args.at(0).startsWith(QLatin1Char('"')));
+    }
+    bool isTableColumn() const
+    {
+        return fn == QLatin1String("tablecol") || fn == QLatin1String("column__");
+    }
+};
+
+static bool isFormulaRefFunction(const QString &ident)
+{
+    static const QSet<QString> names{ QStringLiteral("col"),      QStringLiteral("column"),
+                                      QStringLiteral("column_"),  QStringLiteral("column__"),
+                                      QStringLiteral("cell"),     QStringLiteral("cell_"),
+                                      QStringLiteral("Cell"),     QStringLiteral("wcol"),
+                                      QStringLiteral("tablecol") };
+    return names.contains(ident);
+}
+
+static int skipFormulaString(const QString &formula, int quotePos)
+{
+    int i = quotePos + 1;
+    while (i < formula.size()) {
+        if (formula.at(i) == QLatin1Char('\\') && i + 1 < formula.size()) {
+            i += 2;
+            continue;
+        }
+        if (formula.at(i++) == QLatin1Char('"'))
+            break;
+    }
+    return i;
+}
+
+// Splits the arguments of the call whose '(' is at openPos; false without a closing ')'.
+static bool parseFormulaRefCall(const QString &formula, const QString &fn, int openPos,
+                                FormulaRefCall &call)
+{
+    call = FormulaRefCall();
+    call.fn = fn;
+    const int n = formula.size();
+    int depth = 1;
+    int argStart = openPos + 1;
+    int i = argStart;
+    while (i < n) {
+        const QChar c = formula.at(i);
+        if (c == QLatin1Char('"')) {
+            i = skipFormulaString(formula, i);
+            continue;
+        }
+        if (c == QLatin1Char('('))
+            ++depth;
+        else if (c == QLatin1Char(')'))
+            --depth;
+        if (depth == 0 || (depth == 1 && c == QLatin1Char(','))) {
+            call.spans.append(qMakePair(argStart, i));
+            call.args.append(formula.mid(argStart, i - argStart).trimmed());
+            argStart = i + 1;
+        }
+        ++i;
+        if (depth == 0) {
+            while (i < n && formula.at(i).isSpace())
+                ++i;
+            call.hasRowBracket = i < n && formula.at(i) == QLatin1Char('[');
+            return true;
+        }
+    }
+    return false;
+}
+
+// Calls fn for every column-reference function, also those nested in the arguments of another
+// one; strings and '#' comments are skipped (the script engine ignores comments, too).
 template<typename Fn>
-static void forEachBareFormulaIdent(const QString &formula, Fn &&fn)
+static void forEachFormulaRefCall(const QString &formula, Fn &&fn)
 {
     const int n = formula.size();
     int i = 0;
     while (i < n) {
+        const QChar c = formula.at(i);
+        if (c == QLatin1Char('"')) {
+            i = skipFormulaString(formula, i);
+            continue;
+        }
+        if (c == QLatin1Char('#')) {
+            while (i < n && formula.at(i) != QLatin1Char('\n'))
+                ++i;
+            continue;
+        }
+        if (!c.isLetterOrNumber() && c != QLatin1Char('_')) {
+            ++i;
+            continue;
+        }
+        const int start = i++;
+        while (i < n && (formula.at(i).isLetterOrNumber() || formula.at(i) == QLatin1Char('_')))
+            ++i;
+        int open = i;
+        while (open < n && formula.at(open).isSpace())
+            ++open;
+        if (open >= n || formula.at(open) != QLatin1Char('('))
+            continue;
+        const QString ident = formula.mid(start, i - start);
+        FormulaRefCall call;
+        if (isFormulaRefFunction(ident) && parseFormulaRefCall(formula, ident, open, call))
+            fn(call);
+        i = open + 1;
+    }
+}
+
+// The text between the quotes when the whole argument is one string literal.
+static bool quotedFormulaArgument(const QString &arg, QString &inner)
+{
+    if (arg.size() < 2 || !arg.startsWith(QLatin1Char('"'))
+        || skipFormulaString(arg, 0) != arg.size() || !arg.endsWith(QLatin1Char('"')))
+        return false;
+    inner = arg.mid(1, arg.size() - 2);
+    return true;
+}
+
+template<typename Fn>
+static void forEachBareFormulaIdent(const QString &formula, Fn &&fn)
+{
+    const int n = formula.size();
+    QHash<int, int> columnArgs; // start -> end of the column / table arguments of col(), cell() ...
+    int i = 0;
+    while (i < n) {
+        const auto skip = columnArgs.constFind(i);
+        if (skip != columnArgs.cend() && *skip > i) {
+            i = *skip;
+            continue;
+        }
         const QChar c = formula.at(i);
         if (c == QLatin1Char('"')) {
             ++i;
@@ -1924,35 +2058,18 @@ static void forEachBareFormulaIdent(const QString &formula, Fn &&fn)
             while (nextNonWs < n && formula.at(nextNonWs).isSpace())
                 ++nextNonWs;
             if (nextNonWs < n && formula.at(nextNonWs) == QLatin1Char('(')) {
-                // Skip arguments of col/column/column_/cell/cell_/Cell/wcol/tablecol/column__
-                // since those are already handled by dedicated regex matchers.
-                if (ident == QLatin1String("col") || ident == QLatin1String("column")
-                    || ident == QLatin1String("column_") || ident == QLatin1String("column__")
-                    || ident == QLatin1String("cell") || ident == QLatin1String("cell_")
-                    || ident == QLatin1String("Cell") || ident == QLatin1String("wcol")
-                    || ident == QLatin1String("tablecol")) {
-                    int depth = 1;
-                    i = nextNonWs + 1;
-                    while (i < n && depth > 0) {
-                        const QChar ch = formula.at(i);
-                        if (ch == QLatin1Char('"')) {
-                            ++i;
-                            while (i < n) {
-                                if (formula.at(i) == QLatin1Char('\\') && i + 1 < n) {
-                                    i += 2;
-                                    continue;
-                                }
-                                if (formula.at(i++) == QLatin1Char('"'))
-                                    break;
-                            }
-                            continue;
-                        }
-                        if (ch == QLatin1Char('('))
-                            ++depth;
-                        else if (ch == QLatin1Char(')'))
-                            --depth;
-                        ++i;
+                // The column (and table) argument of col/column/cell/tablecol/... is read by
+                // forEachFormulaRefCall(); the row argument is an expression like any other.
+                if (isFormulaRefFunction(ident)) {
+                    FormulaRefCall call;
+                    if (!parseFormulaRefCall(formula, ident, nextNonWs, call))
+                        return;
+                    const int colArg = (call.rowFirst() || call.isTableColumn()) ? 1 : 0;
+                    for (int k = 0; k < call.spans.size(); ++k) {
+                        if (k == colArg || (k == 0 && call.isTableColumn()))
+                            columnArgs.insert(call.spans.at(k).first, call.spans.at(k).second);
                     }
+                    i = nextNonWs + 1;
                 }
                 continue;
             }
@@ -1974,104 +2091,70 @@ static void forEachBareFormulaIdent(const QString &formula, Fn &&fn)
     }
 }
 
+// Column of an argument written without quotes: its name (as the script engine tries first), or
+// its 1-based number, the only reading for the index functions column_(), cell_(), wcol().
+static int resolveBareColumnArgument(Table *tbl, const QString &fn, const QString &arg)
+{
+    bool isNum = false;
+    const int n = arg.toInt(&isNum);
+    if (isNum
+        && (fn == QLatin1String("column_") || fn == QLatin1String("cell_")
+            || fn == QLatin1String("wcol") || fn == QLatin1String("column__")
+            || fn == QLatin1String("tablecol")))
+        return n - 1;
+    const int byName = resolveFormulaColIndex(tbl, arg);
+    return (byName < 0 && isNum) ? n - 1 : byName;
+}
+
 static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
                                  QSet<int> &refs, bool &selfWithoutRow)
 {
-    static const QRegularExpression kRef(QStringLiteral(
-            "(?<![A-Za-z0-9_])(col|column|column_|cell|cell_|wcol)\\s*\\(\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
-    static const QRegularExpression kTwoArgCell(QStringLiteral(
-            "(?<![A-Za-z0-9_])(cell|Cell)\\s*\\(\\s*([^,()]+)\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*\\)"));
     bool allResolved = true;
     selfWithoutRow = false;
-    QRegularExpressionMatchIterator it = kRef.globalMatch(formula);
-    while (it.hasNext()) {
-        const QRegularExpressionMatch m = it.next();
-        const QString fn = m.captured(1);
-        if (fn == QLatin1String("cell") && m.capturedStart(3) < 0)
-            continue; // cell(row, col) with unquoted row arg is handled by kTwoArgCell
-        const bool hasRowArg = (m.captured(4) == QLatin1String(","));
-        int afterClose = m.capturedEnd(0);
-        while (afterClose < formula.size() && formula.at(afterClose).isSpace())
-            ++afterClose;
-        const bool hasRowBracket =
-                (afterClose < formula.size() && formula.at(afterClose) == QLatin1Char('['));
-        const bool rowForm = fn.startsWith(QLatin1String("cell")) || hasRowArg || hasRowBracket;
-        int idx = -1;
-        if (m.capturedStart(3) >= 0) {
-            const QString raw = m.captured(3);
-            if (fn == QLatin1String("col")) {
-                idx = resolveFormulaColIndex(tbl, decodeLegacyOrPathToken(raw));
-            } else {
-                const QStringList parts = splitUnescapedFormulaPath(raw);
-                if (parts.size() == 1) {
-                    idx = resolveFormulaColIndex(tbl, parts.at(0));
-                } else {
-                    const QString &tablePart = parts.at(parts.size() - 2);
-                    if (tablePart != tbl->name())
-                        continue; // another table: handled by the cross-table passes
-                    idx = resolveFormulaColIndex(tbl, parts.last());
-                }
+    forEachFormulaRefCall(formula, [&](const FormulaRefCall &call) {
+        const QString &fn = call.fn;
+        const bool tableColumn = call.isTableColumn();
+        const bool rowFirst = call.rowFirst();
+        if ((tableColumn || rowFirst) && call.args.size() != 2) {
+            allResolved = false;
+            return;
+        }
+        QString raw;
+        if (tableColumn) {
+            if (!quotedFormulaArgument(call.args.at(0), raw)) {
+                allResolved = false;
+                return;
             }
+            if (decodeLegacyOrPathToken(raw) != tbl->name())
+                return; // another table: handled by the cross-table passes
+        }
+        const QString &arg = call.args.at(tableColumn || rowFirst ? 1 : 0);
+        const bool rowForm = rowFirst || fn.startsWith(QLatin1String("cell"))
+                || (!tableColumn && call.args.size() > 1) || call.hasRowBracket;
+        int idx = -1;
+        if (!quotedFormulaArgument(arg, raw)) {
+            idx = resolveBareColumnArgument(tbl, fn, arg);
         } else {
-            const QString arg = m.captured(2).trimmed();
-            bool isNum = false;
-            const int n = arg.toInt(&isNum);
-            if (isNum)
-                idx = n - 1; // 1-based column number
-            else {
-                const int resolved = resolveFormulaColIndex(tbl, arg);
-                if (resolved >= 0)
-                    idx = resolved;
+            if (tableColumn || rowFirst || fn == QLatin1String("col"))
+                idx = resolveFormulaColIndex(tbl, decodeLegacyOrPathToken(raw));
+            if (idx < 0 && !tableColumn) {
+                const QStringList parts = splitUnescapedFormulaPath(raw);
+                if (parts.size() >= 2 && parts.at(parts.size() - 2) != tbl->name())
+                    return; // another table: handled by the cross-table passes
+                idx = resolveFormulaColIndex(tbl, parts.last());
             }
         }
         if (idx < 0 || idx >= tbl->numCols()) {
             allResolved = false;
-            continue;
+            return;
         }
         if (idx == ownCol) {
             if (!rowForm)
                 selfWithoutRow = true;
-            continue;
+            return;
         }
         refs.insert(idx);
-    }
-    QRegularExpressionMatchIterator itCell = kTwoArgCell.globalMatch(formula);
-    while (itCell.hasNext()) {
-        const QRegularExpressionMatch m = itCell.next();
-        if (m.captured(1) == QLatin1String("cell")
-            && m.captured(2).trimmed().startsWith(QLatin1Char('"')))
-            continue;
-        int idx = -1;
-        if (m.capturedStart(4) >= 0) {
-            const QString raw = m.captured(4);
-            idx = resolveFormulaColIndex(tbl, decodeLegacyOrPathToken(raw));
-            if (idx < 0 && raw.contains(QLatin1Char('/'))) {
-                const QStringList parts = splitUnescapedFormulaPath(raw);
-                if (parts.size() == 1) {
-                    idx = resolveFormulaColIndex(tbl, parts.at(0));
-                } else if (parts.size() >= 2) {
-                    const QString &tablePart = parts.at(parts.size() - 2);
-                    if (tablePart != tbl->name())
-                        continue; // another table: handled by the cross-table passes
-                    idx = resolveFormulaColIndex(tbl, parts.last());
-                }
-            }
-        } else {
-            const QString arg = m.captured(3).trimmed();
-            bool isNum = false;
-            const int n = arg.toInt(&isNum);
-            if (isNum)
-                idx = n - 1;
-            else
-                idx = resolveFormulaColIndex(tbl, arg);
-        }
-        if (idx < 0 || idx >= tbl->numCols()) {
-            allResolved = false;
-            continue;
-        }
-        if (idx != ownCol)
-            refs.insert(idx);
-    }
+    });
     forEachBareFormulaIdent(formula, [&](const QString &ident, int, int, bool hasBracket) {
         const int idx = resolveFormulaColIndex(tbl, ident);
         if (idx < 0 || idx >= tbl->numCols())
@@ -2090,129 +2173,58 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
                                   QSet<QPair<Table *, int>> &refs, bool &selfWithoutRow,
                                   bool &allResolved)
 {
-    static const QRegularExpression kColRef(QStringLiteral(
-            "(?<![A-Za-z0-9_])(col|column|column_|cell|cell_|wcol)\\s*\\(\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
-    static const QRegularExpression kTwoArgCell(QStringLiteral(
-            "(?<![A-Za-z0-9_])(cell|Cell)\\s*\\(\\s*([^,()]+)\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*\\)"));
-    static const QRegularExpression kTableColRef(QStringLiteral(
-            "(?<![A-Za-z0-9_])(tablecol|column__)\\s*\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
-
     selfWithoutRow = false;
-    QRegularExpressionMatchIterator it = kColRef.globalMatch(formula);
-    while (it.hasNext()) {
-        const QRegularExpressionMatch m = it.next();
-        const QString fn = m.captured(1);
-        if (fn == QLatin1String("cell") && m.capturedStart(3) < 0)
-            continue; // cell(row, col) with unquoted row arg is handled by kTwoArgCell
-        const bool hasRowArg = (m.captured(4) == QLatin1String(","));
-        int afterClose = m.capturedEnd(0);
-        while (afterClose < formula.size() && formula.at(afterClose).isSpace())
-            ++afterClose;
-        const bool hasRowBracket =
-                (afterClose < formula.size() && formula.at(afterClose) == QLatin1Char('['));
-        const bool rowForm = fn.startsWith(QLatin1String("cell")) || hasRowArg || hasRowBracket;
+    forEachFormulaRefCall(formula, [&](const FormulaRefCall &call) {
+        const QString &fn = call.fn;
+        const bool tableColumn = call.isTableColumn();
+        const bool rowFirst = call.rowFirst();
+        if ((tableColumn || rowFirst) && call.args.size() != 2) {
+            allResolved = false;
+            return;
+        }
         Table *targetTbl = ownerTbl;
-        int idx = -1;
-        if (m.capturedStart(3) >= 0) {
-            const QString raw = m.captured(3);
-            if (fn == QLatin1String("col")) {
-                idx = resolveFormulaColIndex(ownerTbl, decodeLegacyOrPathToken(raw));
-                if (idx < 0 && raw.contains(QLatin1Char('/'))) {
-                    const QStringList parts = splitUnescapedFormulaPath(raw);
-                    if (parts.size() >= 2) {
-                        const QString &tablePart = parts.at(parts.size() - 2);
-                        if (tablePart != ownerTbl->name()) {
-                            targetTbl = tablesByName.value(tablePart, nullptr);
-                            if (!targetTbl) {
-                                allResolved = false;
-                                continue;
-                            }
-                        }
-                        idx = resolveFormulaColIndex(targetTbl, parts.last());
-                    }
-                }
-            } else {
-                const QStringList parts = splitUnescapedFormulaPath(raw);
-                if (parts.size() == 1) {
-                    idx = resolveFormulaColIndex(ownerTbl, parts.at(0));
-                } else {
-                    const QString &tablePart = parts.at(parts.size() - 2);
-                    targetTbl = tablesByName.value(tablePart, nullptr);
-                    if (!targetTbl) {
-                        allResolved = false;
-                        continue;
-                    }
-                    idx = resolveFormulaColIndex(targetTbl, parts.last());
-                }
-            }
-        } else {
-            const QString arg = m.captured(2).trimmed();
-            bool isNum = false;
-            const int n = arg.toInt(&isNum);
-            if (isNum)
-                idx = n - 1;
-            else {
-                const int resolved = resolveFormulaColIndex(ownerTbl, arg);
-                if (resolved >= 0)
-                    idx = resolved;
+        QString raw;
+        if (tableColumn) {
+            targetTbl = quotedFormulaArgument(call.args.at(0), raw)
+                    ? tablesByName.value(decodeLegacyOrPathToken(raw), nullptr)
+                    : nullptr;
+            if (!targetTbl) {
+                allResolved = false;
+                return;
             }
         }
-        if (!targetTbl || idx < 0 || idx >= targetTbl->numCols()) {
+        const QString &arg = call.args.at(tableColumn || rowFirst ? 1 : 0);
+        const bool rowForm = rowFirst || fn.startsWith(QLatin1String("cell"))
+                || (!tableColumn && call.args.size() > 1) || call.hasRowBracket;
+        int idx = -1;
+        if (!quotedFormulaArgument(arg, raw)) {
+            idx = resolveBareColumnArgument(targetTbl, fn, arg);
+        } else {
+            if (tableColumn || rowFirst || fn == QLatin1String("col"))
+                idx = resolveFormulaColIndex(targetTbl, decodeLegacyOrPathToken(raw));
+            if (idx < 0 && !tableColumn) {
+                const QStringList parts = splitUnescapedFormulaPath(raw);
+                if (parts.size() >= 2 && parts.at(parts.size() - 2) != ownerTbl->name()) {
+                    targetTbl = tablesByName.value(parts.at(parts.size() - 2), nullptr);
+                    if (!targetTbl) {
+                        allResolved = false;
+                        return;
+                    }
+                }
+                idx = resolveFormulaColIndex(targetTbl, parts.last());
+            }
+        }
+        if (idx < 0 || idx >= targetTbl->numCols()) {
             allResolved = false;
-            continue;
+            return;
         }
         if (targetTbl == ownerTbl && idx == ownCol) {
             if (!rowForm)
                 selfWithoutRow = true;
-            continue;
+            return;
         }
         refs.insert(qMakePair(targetTbl, idx));
-    }
-
-    QRegularExpressionMatchIterator itCell = kTwoArgCell.globalMatch(formula);
-    while (itCell.hasNext()) {
-        const QRegularExpressionMatch m = itCell.next();
-        if (m.captured(1) == QLatin1String("cell")
-            && m.captured(2).trimmed().startsWith(QLatin1Char('"')))
-            continue;
-        Table *targetTbl = ownerTbl;
-        int idx = -1;
-        if (m.capturedStart(4) >= 0) {
-            const QString raw = m.captured(4);
-            idx = resolveFormulaColIndex(ownerTbl, decodeLegacyOrPathToken(raw));
-            if (idx < 0 && raw.contains(QLatin1Char('/'))) {
-                const QStringList parts = splitUnescapedFormulaPath(raw);
-                if (parts.size() == 1) {
-                    idx = resolveFormulaColIndex(ownerTbl, parts.at(0));
-                } else if (parts.size() >= 2) {
-                    const QString &tablePart = parts.at(parts.size() - 2);
-                    if (tablePart != ownerTbl->name()) {
-                        targetTbl = tablesByName.value(tablePart, nullptr);
-                        if (!targetTbl) {
-                            allResolved = false;
-                            continue;
-                        }
-                    }
-                    idx = resolveFormulaColIndex(targetTbl, parts.last());
-                }
-            }
-        } else {
-            const QString arg = m.captured(3).trimmed();
-            bool isNum = false;
-            const int n = arg.toInt(&isNum);
-            if (isNum)
-                idx = n - 1;
-            else
-                idx = resolveFormulaColIndex(ownerTbl, arg);
-        }
-        if (!targetTbl || idx < 0 || idx >= targetTbl->numCols()) {
-            allResolved = false;
-            continue;
-        }
-        if (targetTbl == ownerTbl && idx == ownCol)
-            continue;
-        refs.insert(qMakePair(targetTbl, idx));
-    }
+    });
 
     forEachBareFormulaIdent(formula, [&](const QString &ident, int, int, bool hasBracket) {
         const int idx = resolveFormulaColIndex(ownerTbl, ident);
@@ -2225,38 +2237,6 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
         }
         refs.insert(qMakePair(ownerTbl, idx));
     });
-
-    QRegularExpressionMatchIterator itTbl = kTableColRef.globalMatch(formula);
-    while (itTbl.hasNext()) {
-        const QRegularExpressionMatch m = itTbl.next();
-        const QString tblName = decodeLegacyOrPathToken(m.captured(2));
-        Table *targetTbl = tablesByName.value(tblName, nullptr);
-        if (!targetTbl) {
-            allResolved = false;
-            continue;
-        }
-        int idx = -1;
-        if (m.capturedStart(4) >= 0) {
-            idx = resolveFormulaColIndex(targetTbl, decodeLegacyOrPathToken(m.captured(4)));
-        } else {
-            const QString arg = m.captured(3).trimmed();
-            bool isNum = false;
-            const int n = arg.toInt(&isNum);
-            if (isNum)
-                idx = n - 1;
-            else
-                idx = resolveFormulaColIndex(targetTbl, arg);
-        }
-        if (idx < 0 || idx >= targetTbl->numCols()) {
-            allResolved = false;
-            continue;
-        }
-        if (targetTbl == ownerTbl && idx == ownCol) {
-            selfWithoutRow = true;
-            continue;
-        }
-        refs.insert(qMakePair(targetTbl, idx));
-    }
 }
 } // namespace
 
@@ -7012,29 +6992,22 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
         if (style == RefArgStyle::Legacy) {
             // col("A") names a column of the formula's table; col("T/A") is read as column A of
             // table T (the dependency analysis), unless the whole text is the column's name.
-            QString lit;
-            if (!legacyEncode(newCol, lit))
+            if (formulaTable == targetTable
+                && (legacyDecode(raw) == oldCol || decodeLegacyOrPathToken(raw) == oldCol)) {
+                QString lit;
+                if (legacyEncode(newCol, lit))
+                    edits.push_back({ rawStart, int(raw.size()), lit });
                 continue;
-            int slash = -1;
-            for (int si = 0; si < raw.size(); ++si) {
-                if (raw.at(si) != QLatin1Char('/'))
-                    continue;
-                int bs = 0;
-                for (int bi = si - 1; bi >= 0 && raw.at(bi) == QLatin1Char('\\'); --bi)
-                    ++bs;
-                if ((bs % 2) == 0) {
-                    slash = si;
-                    break;
-                }
             }
-            if (formulaTable == targetTable && legacyDecode(raw) == oldCol) {
-                edits.push_back({ rawStart, int(raw.size()), lit });
-            } else if (slash > 0
-                       && (legacyDecode(raw.left(slash)) == targetTable
-                           || decodeLegacyOrPathToken(raw.left(slash)) == targetTable)
-                       && legacyDecode(raw.mid(slash + 1)) == oldCol) {
-                edits.push_back({ rawStart + slash + 1, int(raw.size()) - slash - 1, lit });
-            }
+            // col("T/A") is passed on as a path: '/' and '\' of the new name must be escaped.
+            // (The script engine cannot read a string that ends in '\'.)
+            const QVector<PathComponent> parts = splitPathArgument(raw);
+            if (parts.size() < 2 || newCol.endsWith(QLatin1Char('\\')))
+                continue;
+            const PathComponent &colPart = parts.last();
+            if (parts.at(parts.size() - 2).text == targetTable && colPart.text == oldCol)
+                edits.push_back({ rawStart + colPart.start, colPart.end - colPart.start,
+                                  pathEscape(newCol) });
             continue;
         }
         // path argument: the last component is the column, the one before it the table
@@ -7091,7 +7064,9 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
                                   pathEscape(newCol) });
             } else {
                 QString lit;
-                if (legacyDecode(m.captured(4)) != oldCol || !legacyEncode(newCol, lit))
+                if ((legacyDecode(m.captured(4)) != oldCol
+                     && decodeLegacyOrPathToken(m.captured(4)) != oldCol)
+                    || !legacyEncode(newCol, lit))
                     continue;
                 edits.push_back({ m.capturedStart(4), int(m.captured(4).size()), lit });
             }

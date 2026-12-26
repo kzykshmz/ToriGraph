@@ -867,8 +867,8 @@ int runSuite222SwarmDeepAuditRegressions(ApplicationWindow *mw)
                 QStringLiteral("col(\"T/A\")"), QStringLiteral("U"), QStringLiteral("T"),
                 QStringLiteral("A"), QStringLiteral("X/Y"));
         CHECK222(rw1Path == QStringLiteral("column(\"T/X\\/Y\")")
-                         && rw1Legacy == QStringLiteral("col(\"T/X/Y\")"),
-                 "222ae: rewriteColumnRefsInFormula must escape '/' in Path column() and keep literal '/' in Legacy col()");
+                         && rw1Legacy == QStringLiteral("col(\"T/X\\/Y\")"),
+                 "222ae: rewriteColumnRefsInFormula must escape '/' of the new name in column(\"T/A\") and col(\"T/A\")");
 
         const QString rw2 = Table::rewriteColumnRefsInFormula(
                 QStringLiteral("col(\"A\\/B/Y\")"), QStringLiteral("U"), QStringLiteral("A/B"),
