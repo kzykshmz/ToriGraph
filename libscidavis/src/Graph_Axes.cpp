@@ -3358,8 +3358,7 @@ double Graph::effectiveMajorStep(int axis) const
         return userStep;
     const QwtScaleEngine *se = d_plot->axisScaleEngine(axis);
     const QwtScaleDiv *sd = d_plot->axisScaleDiv(axis);
-    // An autoscaled axis gets its ticks from autoscaling again after reopening.
-    if (!se || !sd || Plot::isLog10ScaleEngine(se) || d_plot->axisAutoScale(axis))
+    if (!se || !sd || Plot::isLog10ScaleEngine(se))
         return userStep;
     QwtValueList cur = sd->ticks(QwtScaleDiv::MajorTick);
     if (cur.size() < 2)

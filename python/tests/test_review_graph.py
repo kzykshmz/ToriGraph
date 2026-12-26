@@ -632,3 +632,18 @@ def test_axes_shown_on_a_polar_or_ternary_plot_survive_a_curve_change(
     chosen = shown()
     assert chosen[:2] == [[True, True]] * 2
     assert add_and_remove() == [chosen] * 3
+
+
+@pytest.mark.parametrize("kind", ["xy", "color_scatter"])
+def test_a_clone_has_the_same_automatic_ticks(rt: RoundTrip, kind: str) -> None:
+    """R3 lead-3: ticks 0, 1, 2 ... 9 came back as 0, 2, 4, 6, 8 in a clone."""
+    if kind == "xy":
+        rt.app.plot_xy(rt.table, "x", "y", graph_name="tk")
+    else:
+        rt.app.plot_color_scatter(rt.table, "x", "y", "y3", graph_name="tk")
+
+    def ticks(name: str) -> List[Any]:
+        return [rt.axis(name, a)["major_ticks"] for a in ("x", "y", "right", "top")]
+
+    assert rt.axis("tk", "y")["major_ticks"] == list(range(10))
+    _assert_all(rt.after_each_way("tk", ticks), ticks("tk"))

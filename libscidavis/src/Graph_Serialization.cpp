@@ -1107,7 +1107,9 @@ QString Graph::saveToString(bool saveAsTemplate)
         // saved range with the user step; their spacing is stored here and applied after the
         // axis locks, without becoming the axis' user step (see effectiveMajorStep).
         for (int a = 0; a < QwtPlot::axisCnt; ++a) {
-            const double effStep = effectiveMajorStep(a);
+            // An autoscaled axis gets its ticks from autoscaling again after reopening.
+            const double effStep = (d_plot && d_plot->axisAutoScale(a)) ? d_user_step[a]
+                                                                        : effectiveMajorStep(a);
             if (effStep != d_user_step[a])
                 s += QString("<ToriAxisTickStep axis=\"%1\" step=\"%2\"/>\n")
                              .arg(a)
@@ -1879,8 +1881,8 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
         QwtValueList lst = sd->ticks(QwtScaleDiv::MajorTick);
 
         d_user_step[i] = g->axisStep(i);
-        // Ticks set directly with a division (style preset, legend headroom) are re-divided
-        // with their own spacing, so the copy shows the same ticks (see effectiveMajorStep).
+        // Ticks set directly with a division (style preset, legend headroom) or by autoscaling
+        // are re-divided with their own spacing, so the copy shows the same ticks.
         const double divStep = g->effectiveMajorStep(i);
 
         QwtScaleDiv div;
