@@ -198,3 +198,294 @@ def test_compare_models_never_drops_a_requested_model(tg_app):
     for models in (["Linear"], ["Linear", "Poly2"]):
         res = tg_app.compare_models(models=models, **kw)
         assert sorted(r["Model"] for r in res["comparison"]["data"]) == sorted(models)
+
+
+@pytest.mark.parametrize("width", [10, 100, 1000])
+@pytest.mark.parametrize("a0", [1e-9, 1e-8, 1e-7, 1e-6, 1e-5])
+def test_bounded_fit_started_next_to_the_bound(tg_app, width, a0):
+    # The step of the numerical derivative followed the start value 1e-8 and drowned in the
+    # rounding of y, so the fit "converged" at the bound a = 0.
+    x = [0.25 * i for i in range(41)]
+    kw = dict(x_col="X", y_col="Y", plot_curve=False)
+    line = _table(tg_app, X=x, Y=[2 + 3 * v for v in x])
+    quad = _table(tg_app, X=x, Y=[4 + 1.5 * v + 0.75 * v * v for v in x])
+    box = [0, width]
+    for b0 in (1, 2, 5):
+        res = tg_app.fit_nonlinear(
+            formula="a+b*x",
+            param_names=["a", "b"],
+            bounds={"a": box, "b": box},
+            init_params={"a": a0, "b": b0},
+            table=line,
+            **kw,
+        )
+        assert res["converged"], res
+        assert [res["params"][p] for p in "ab"] == pytest.approx([2, 3], abs=1e-4)
+        res = tg_app.fit_nonlinear(
+            formula="a+b*x+c*x^2",
+            param_names=["a", "b", "c"],
+            bounds={p: box for p in "abc"},
+            init_params={"a": a0, "b": b0, "c": 1},
+            table=quad,
+            **kw,
+        )
+        assert res["converged"], res
+        assert [res["params"][p] for p in "abc"] == pytest.approx([4, 1.5, 0.75], abs=1e-3)
+
+
+@pytest.mark.parametrize("bounds", [[0, 1e14], [0, 1e15], [0, 1e18], [0, 1e30], [-1e16, 1e16], [-1e30, 1e30]])
+@pytest.mark.parametrize("algorithm", ["", "simplex"])
+def test_practically_unbounded_box(tg_app, bounds, algorithm):
+    x, y = _line()
+    t = _table(tg_app, X=x, Y=y)
+    free = tg_app.fit_linear(table=t, x_col="X", y_col="Y", plot_curve=False)
+    res = _fit_line(tg_app, t, bounds, 1, algorithm=algorithm, max_iter=2000)
+    assert res["converged"], res
+    assert res["params"]["b"] == pytest.approx(free["slope"], abs=1e-4)
+    assert res["params"]["a"] == pytest.approx(free["intercept"], abs=1e-3)
+
+
+@pytest.mark.parametrize("bounds", [[0, 1e-15], [1e-16, 9e-16]])
+def test_box_of_a_small_parameter_is_not_a_fixed_value(tg_app, bounds):
+    # A diffusion coefficient in m^2/s: the width 1e-15 was taken for "lower = upper".
+    x = [float(i) for i in range(20)]
+    t = _table(tg_app, X=x, Y=[1e16 * 3e-16 * v for v in x])
+    res = tg_app.fit_nonlinear(
+        formula="1e16*D*x",
+        param_names=["D"],
+        bounds={"D": bounds},
+        init_params={"D": 5e-16},
+        table=t,
+        x_col="X",
+        y_col="Y",
+        plot_curve=False,
+    )
+    assert res["converged"], res
+    assert res["params"]["D"] == pytest.approx(3e-16, rel=1e-6, abs=0)
+
+
+def test_one_sided_bound_of_a_large_parameter(tg_app):
+    x = [float(i) for i in range(20)]
+    t = _table(tg_app, X=x, Y=[3 * v for v in x])
+    res = tg_app.fit_nonlinear(
+        formula="N*x*1e-20",
+        param_names=["N"],
+        bounds={"N": [0, None]},
+        init_params={"N": 1e20},
+        table=t,
+        x_col="X",
+        y_col="Y",
+        plot_curve=False,
+    )
+    assert res["converged"], res
+    assert res["params"]["N"] == pytest.approx(3e20, rel=1e-6)
+
+
+def _decays(app):
+    rng = random.Random(11)
+    x = [0.2 * i for i in range(41)]
+    ys = {
+        c: [y0 + a * math.exp(-v / 2.5) + 0.02 * rng.gauss(0, 1) for v in x]
+        for c, y0, a in (("A", 1, 5), ("B", 2, 3), ("C", 0.5, 4))
+    }
+    t = _table(app, X=x, **ys)
+    return app.plot_xy(t, "X", ["A", "B", "C"]).name
+
+
+def _rows(res):
+    return [list(r.values()) for r in res["summary"]["data"]]
+
+
+def test_fit_curves_are_not_data_sets_by_default(tg_app):
+    g = _decays(tg_app)
+    kw = dict(graph=g, model="ExpDec1")
+    first = tg_app.fit_global(shared_params=["t"], **kw)
+    datasets = tg_app.compare_datasets(curves=[0, 1, 2], **kw)
+    tg_app.fit_nonlinear("ExpDec1", graph=g, curve=0)
+    again = tg_app.fit_global(shared_params=["t"], **kw)
+    assert len(_rows(first)) == 9
+    assert _rows(again) == _rows(first)
+    default = tg_app.compare_datasets(**kw)
+    assert default["df_separate"] == datasets["df_separate"]
+    assert default["f_statistic"] == pytest.approx(datasets["f_statistic"], rel=1e-9)
+    # a curve named explicitly is still accepted
+    named = tg_app.fit_global(shared_params=["t"], curves=[0, 1, 2, 3], **kw)
+    assert len(_rows(named)) == 12
+
+
+def test_batch_peaks_and_average_can_be_repeated(tg_app):
+    x = [0.05 * i for i in range(201)]
+    t = _table(
+        tg_app,
+        X=x,
+        A=[5 * math.exp(-((v - 3) ** 2)) for v in x],
+        B=[4 * math.exp(-((v - 6) ** 2)) for v in x],
+    )
+    g = tg_app.plot_xy(t, "X", ["A", "B"]).name
+    first = tg_app.batch_peaks(graph=g)["summary"]["data"]
+    assert len(tg_app.batch_peaks(graph=g)["summary"]["data"]) == len(first)
+
+    t = _table(tg_app, X=x, A=x, B=[v + 2 for v in x])
+    g = tg_app.plot_xy(t, "X", ["A", "B"]).name
+    for _ in range(3):
+        avg = tg_app.table(tg_app.average_curves(graph=g)["table"])
+        assert avg.get_column("SD")[:3] == pytest.approx([math.sqrt(2)] * 3)
+
+
+@pytest.mark.parametrize("shared", [{"shared_params": ["t", "tau"]}, {"shared": {"tau": True}}])
+def test_global_fit_refuses_unknown_shared_names(tg_app, shared):
+    with pytest.raises(tg.ToriGraphError, match=r"unknown parameter name\(s\).*tau"):
+        tg_app.fit_global(graph=_decays(tg_app), model="ExpDec1", **shared)
+
+
+def test_implicit_fit_refuses_unknown_initial_names(tg_app):
+    t = _table(tg_app, X=[1, 0, -1, 0, 0.6], Y=[0, 1, 0, -1, 0.8])
+    with pytest.raises(tg.ToriGraphError, match="'initial_values'"):
+        tg_app.fit_implicit_odr("circle", table=t, x_col="X", y_col="Y", initial_values={"r": 1})
+
+
+def test_index_of_a_curve_that_shares_its_y_column(tg_app):
+    x = [float(i) for i in range(11)]
+    t = _table(tg_app, x=x, y=x, x2=[2 * v for v in x])
+    g = tg_app.plot_xy(t, "x", ["y"])
+    g.add_curve(t, "y", x_col="x2")
+    kw = dict(graph=g.name)
+    assert tg_app.fit_linear(curve=0, **kw)["slope"] == pytest.approx(1)
+    for call in (
+        lambda: tg_app.fit_linear(curve=1, **kw),
+        lambda: tg_app.integrate_curve(curve=1, **kw),
+        lambda: tg_app.lookup_xy(curve=1, x=8, **kw),
+        lambda: tg_app.intersections(g.name, 0, 1),
+        lambda: tg_app.intersections(g.name),
+        lambda: tg_app.average_curves(**kw),
+        lambda: tg_app.fit_global(model="Linear", **kw),
+    ):
+        with pytest.raises(tg.ToriGraphError, match="same column"):
+            call()
+
+
+def test_same_data_plotted_twice_is_not_ambiguous(tg_app):
+    x = [float(i) for i in range(11)]
+    t = _table(tg_app, x=x, y=x)
+    g = tg_app.plot_xy(t, "x", ["y"])
+    g.add_curve(t, "y", x_col="x")
+    assert tg_app.fit_linear(graph=g.name, curve=1)["slope"] == pytest.approx(1)
+
+
+def test_binary_curve_methods_pick_two_different_curves(tg_app):
+    x = [float(i) for i in range(6)]
+    t = _table(tg_app, x=x, a=x, b=[5 - v for v in x])
+    g = tg_app.plot_xy(t, "x", ["a", "b"]).name
+    for args in ((), (0,), (1,), (None, 1), (None, 0)):
+        pts = tg_app.intersections(g, *args)["points"]
+        assert [(p["x"], p["y"]) for p in pts] == [pytest.approx((2.5, 2.5))], args
+    with pytest.raises(tg.ToriGraphError, match="two different curves"):
+        tg_app.intersections(g, 0, 0)
+    out = tg_app.call("curvemath.eval", graph=g, curve_a=0, op="add")
+    info = tg_app.lookup_xy(graph=g, curve=out["output_curve"], x=1)
+    assert info["y"] == pytest.approx(5)
+
+    single = tg_app.plot_xy(t, "x", ["a"]).name
+    with pytest.raises(tg.ToriGraphError, match="two curves"):
+        tg_app.intersections(single)
+
+
+def _tensile(unload_at=()):
+    """Strain in % and stress in MPa: E = 70 GPa, Ramberg-Osgood, unloads to 10 % of the load."""
+    e, s = [], []
+    pending = sorted(unload_at)
+    for i in range(1, 451):
+        sig = 1.0 * i
+        strain = 100 * (sig / 70e3 + 0.002 * (sig / 300.0) ** 10)
+        e.append(strain)
+        s.append(sig)
+        if pending and strain >= pending[0]:
+            pending.pop(0)
+            down = [sig * (1 - 0.9 * k / 39) for k in range(40)]
+            for v in down + down[::-1]:
+                e.append(strain - 100 * (sig - v) / 70e3)
+                s.append(v)
+    return e, s
+
+
+@pytest.mark.parametrize("loops", [(0.3,), (0.4,), (0.5,), (0.6,), (0.8,), (1,), (2,), (1, 2, 3, 5)])
+def test_tensile_unloading_loops_do_not_change_the_result(tg_app, loops):
+    def analyse(unload_at):
+        e, s = _tensile(unload_at)
+        t = tg_app.create_table(data={"e": e, "s": s}, units={"e": "%", "s": "MPa"}).name
+        g = tg_app.plot_xy(t, "e", ["s"]).name
+        return tg_app.analyze_tensile(graph=g), tg_app.analyze_work_hardening(graph=g)
+
+    ref, ref_wh = analyse(())
+    res, wh = analyse(loops)
+    assert ref["warnings"] == []
+    assert ref["youngs_modulus_gpa"] == pytest.approx(70, rel=0.02)
+    for key in ("youngs_modulus_gpa", "proof_stress", "uts", "fracture_strain"):
+        assert res[key] == pytest.approx(ref[key], rel=0.02), key
+    for key in ("hollomon_n", "hollomon_k", "voce_sigma_s"):
+        assert wh[key] == pytest.approx(ref_wh[key], rel=0.01), key
+    if loops[0] >= 0.4:  # the loop at 0.3 % follows the elastic line and stays in
+        assert len(res["warnings"]) == 1
+
+
+def test_tensile_strain_noise_and_reversed_rows_are_still_sorted(tg_app):
+    rng = random.Random(2)
+    e, s = _tensile()
+    ref = None
+    for strain, stress in (
+        (e, s),
+        (e[::-1], s[::-1]),
+        ([v + 0.002 * rng.gauss(0, 1) for v in e], s),
+    ):
+        t = tg_app.create_table(data={"e": strain, "s": stress}, units={"e": "%", "s": "MPa"}).name
+        res = tg_app.analyze_tensile(graph=tg_app.plot_xy(t, "e", ["s"]).name)
+        ref = ref or res
+        assert res["warnings"] == []
+        assert res["proof_stress"] == pytest.approx(ref["proof_stress"], rel=0.01)
+
+
+@pytest.mark.parametrize(
+    "unit, per_mpa",
+    [
+        ("MPa", 1),
+        ("GPa", 1e-3),
+        ("Pa", 1e6),
+        ("ksi", 1 / 6.894757),
+        ("psi", 1000 / 6.894757),
+        ("kN/mm^2", 1e-3),
+        ("kgf/mm^2", 1 / 9.80665),
+        ("N/mm^2", 1),
+    ],
+)
+def test_youngs_modulus_in_gpa_for_every_stress_unit(tg_app, unit, per_mpa):
+    e, s = _tensile()
+    t = tg_app.create_table(data={"e": e, "s": [v * per_mpa for v in s]}, units={"e": "%", "s": unit}).name
+    res = tg_app.analyze_tensile(graph=tg_app.plot_xy(t, "e", ["s"]).name)
+    assert res["youngs_modulus_gpa"] == pytest.approx(70, rel=0.02)
+    assert res["warnings"] == []
+
+
+def test_unknown_stress_unit_is_reported(tg_app):
+    e, s = _tensile()
+    t = tg_app.create_table(data={"e": e, "s": s}, units={"e": "%", "s": "bar"}).name
+    res = tg_app.analyze_tensile(graph=tg_app.plot_xy(t, "e", ["s"]).name)
+    assert any("bar" in w for w in res["warnings"])
+
+
+@pytest.mark.parametrize("descending", [False, True])
+def test_fft_of_a_curve_with_blank_rows_and_explicit_interval(tg_app, descending):
+    x = [0.01 * i for i in range(60)]
+    y = [None if i in (5, 17, 40) else math.sin(2 * math.pi * 10 * v) + 0.3 for i, v in enumerate(x)]
+    if descending:
+        x, y = x[::-1], y[::-1]
+    t = tg_app.create_table(data={"X": x, "Y": y}).name
+    g = tg_app.plot_xy(t, "X", ["Y"]).name
+
+    def freqs(res):
+        tab = tg_app.table(res["table"])
+        return tab.get_column(0)
+
+    by_table = freqs(tg_app.fft(table=t, real_col="Y", sampling=0.01, normalize=False, shift=False))
+    by_curve = freqs(tg_app.fft(graph=g, curve=0, sampling=0.01, normalize=False, shift=False))
+    assert len(by_table) == 57
+    assert by_curve == pytest.approx(by_table, rel=1e-9)

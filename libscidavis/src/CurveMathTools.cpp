@@ -641,6 +641,21 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
     return resCurve;
 }
 
+QStringList CurveMathTools::curvesToAverage(Graph *g)
+{
+    QStringList names;
+    if (!g)
+        return names;
+    const QStringList data = g->dataCurvesList();
+    for (const QString &name : data) {
+        const auto *dc = dynamic_cast<const DataCurve *>(g->curve(name));
+        if (dc && dc->table() && dc->table()->name().startsWith(QStringLiteral("AvgCurves")))
+            continue;
+        names << name;
+    }
+    return names.isEmpty() ? data : names;
+}
+
 QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Graph *g,
                                                     const QStringList &curveTitles,
                                                     int numPoints, bool addSdBand,
@@ -651,7 +666,7 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
     if (!app || !g)
         return nullptr;
 
-    const QStringList names = curveTitles.isEmpty() ? g->analysableCurvesList() : curveTitles;
+    const QStringList names = curveTitles.isEmpty() ? curvesToAverage(g) : curveTitles;
     if (names.isEmpty())
         return nullptr;
 
@@ -1439,9 +1454,10 @@ void CurveMathTools::showAverageCurvesDialog(ApplicationWindow *app, Graph *g)
 
     QListWidget *listWidget = new QListWidget(dlgGuard.ptr.data());
     listWidget->setSelectionMode(QAbstractItemView::MultiSelection);
+    const QStringList preselected = curvesToAverage(g);
     for (const QString &c : curves) {
         QListWidgetItem *item = new QListWidgetItem(c, listWidget);
-        item->setSelected(true);
+        item->setSelected(preselected.contains(c));
     }
     vbox->addWidget(listWidget);
 
@@ -4949,12 +4965,95 @@ void registerTensileExtraTranslations()
     reg("%1 point(s) before the toe-corrected strain origin were skipped.",
         "トウ補正後のひずみ原点より前の %1 点を除きました。");
     reg("Tensile settings", "引張解析の設定");
+    reg("%1 point(s) of %2 unloading/reloading loop(s) were left out; the loading curve is analyzed.",
+        "除荷・再負荷 %2 回分の %1 点を除き、負荷曲線を解析しました。");
+    reg("The stress unit '%1' is not recognized; E in GPa and the strain unit check treat the stress as MPa.",
+        "応力の単位「%1」を判別できません。GPa 単位の E とひずみ単位の判定では、応力を MPa とみなしています。");
+}
+
+// Stress, or hardening coefficient, for the result box, the reference line and the log:
+// the usual fixed decimals from 10 upwards, four significant digits below (data in GPa).
+QString fmtTensileStress(double v, int decimals)
+{
+    return (std::fabs(v) >= 10.0) ? QString::number(v, 'f', decimals) : QString::number(v, 'g', 4);
+}
+
+// Marks the rows of unload / reload loops (and of a final unloading). A loop runs from the point
+// where the strain turns back until it passes its earlier maximum again. It is taken for an
+// unloading when the strain goes back and forth about once and the stress falls clearly (5 % of
+// the maximum) below both the turning point and the loading curve at the same strain. Strain
+// noise, data in descending order and shuffled rows are not marked; sorting handles them.
+std::vector<bool> tensileUnloadRows(const std::vector<double> &x, const std::vector<double> &y,
+                                    int *loops)
+{
+    const size_t n = std::min(x.size(), y.size());
+    std::vector<bool> drop(n, false);
+    if (loops)
+        *loops = 0;
+    if (n < 4)
+        return drop;
+    const double margin = 0.05 * *std::max_element(y.begin(), y.end());
+    if (!(margin > 0.0))
+        return drop;
+    std::vector<double> envX, envY; // points at which the strain reaches a new maximum
+    for (size_t i = 0; i < n;) {
+        if (envX.empty() || x[i] > envX.back()) {
+            envX.push_back(x[i]);
+            envY.push_back(y[i]);
+            ++i;
+            continue;
+        }
+        size_t end = i;
+        double xMin = envX.back();
+        bool below = false;
+        while (end < n && x[end] <= envX.back()) {
+            xMin = std::min(xMin, x[end]);
+            if (!below && x[end] >= envX.front() && y[end] <= envY.back() - margin) {
+                const size_t k = std::lower_bound(envX.begin(), envX.end(), x[end]) - envX.begin();
+                double loading = envY[k];
+                if (k > 0)
+                    loading = envY[k - 1]
+                            + (envY[k] - envY[k - 1]) * (x[end] - envX[k - 1])
+                                    / (envX[k] - envX[k - 1]);
+                below = y[end] <= loading - margin;
+            }
+            ++end;
+        }
+        const double depth = envX.back() - xMin;
+        if (below && end - i >= 2 && depth > 0.0) {
+            // Path length of the strain over at most 20 points, so that noise does not count.
+            const size_t stride = std::max<size_t>(1, (end - i) / 20);
+            double path = 0.0;
+            double last = envX.back();
+            for (size_t k = i; k < end; k += stride) {
+                path += std::fabs(x[k] - last);
+                last = x[k];
+            }
+            if (path <= 3.0 * depth) {
+                std::fill(drop.begin() + i, drop.begin() + end, true);
+                if (loops)
+                    ++*loops;
+            }
+        }
+        i = end;
+    }
+    if (std::count(drop.begin(), drop.end(), false) < 4) { // nothing left to analyze
+        drop.assign(n, false);
+        if (loops)
+            *loops = 0;
+    }
+    return drop;
 }
 
 // Stress unit -> factor that converts a modulus in that unit to GPa.
-double tensileStressUnitToGPa(const QString &unitIn)
+double tensileStressUnitToGPa(const QString &unitIn, bool *known = nullptr)
 {
+    if (known)
+        *known = true;
     const QString u = unitIn.trimmed();
+    if (u.contains(QLatin1String("kgf/mm"), Qt::CaseInsensitive)
+        || u.contains(QLatin1String("kg/mm"), Qt::CaseInsensitive))
+        return 9.80665e-3;
     if (u.contains(QLatin1String("GPa"), Qt::CaseInsensitive)
         || u.contains(QLatin1String("kN/mm"), Qt::CaseInsensitive))
         return 1.0;
@@ -4975,8 +5074,11 @@ double tensileStressUnitToGPa(const QString &unitIn)
         return 6.894757e-6;
     if (u.compare(QLatin1String("Pa"), Qt::CaseInsensitive) == 0
         || u.compare(QLatin1String("N/m^2"), Qt::CaseInsensitive) == 0
-        || u.compare(QLatin1String("N/m2"), Qt::CaseInsensitive) == 0)
+        || u.compare(QLatin1String("N/m2"), Qt::CaseInsensitive) == 0
+        || u.compare(QStringLiteral("N/m²"), Qt::CaseInsensitive) == 0)
         return 1.0e-9;
+    if (known)
+        *known = u.isEmpty();
     return 1.0e-3; // unlabelled stress is assumed to be MPa
 }
 
@@ -5122,22 +5224,9 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
             return res;
         }
     } else {
-        const QList<QwtPlotCurve *> fitList = targetGraph->fitCurvesList();
-        const QStringList cands = targetGraph->analysableCurvesList();
-        for (const QString &cn : cands) {
-            QwtPlotCurve *cand = targetGraph->curve(cn);
-            if (!cand || fitList.contains(cand))
-                continue;
-            if (auto *dc = dynamic_cast<DataCurve *>(cand)) {
-                if (dc->table()
-                    && (dc->table()->objectName().startsWith(QStringLiteral("GadgetFit_"))
-                        || dc->table()->objectName().startsWith(QStringLiteral("RpcFitCurve")))) {
-                    continue;
-                }
-            }
-            srcCurve = cand;
-            break;
-        }
+        const QStringList cands = targetGraph->dataCurvesList();
+        if (!cands.isEmpty())
+            srcCurve = targetGraph->curve(cands.first());
         if (!srcCurve && targetGraph->curves() > 0)
             srcCurve = targetGraph->curve(0);
         if (!srcCurve) {
@@ -5208,6 +5297,27 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
         return res;
     }
 
+    {
+        std::vector<double> xs, ys;
+        for (const TensilePt &p : pts) {
+            xs.push_back(p.x);
+            ys.push_back(p.y);
+        }
+        int loops = 0;
+        const std::vector<bool> drop = tensileUnloadRows(xs, ys, &loops);
+        if (loops > 0) {
+            std::vector<TensilePt> kept;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                if (!drop[i])
+                    kept.push_back(pts[i]);
+            }
+            res.warnings << QObject::tr("%1 point(s) of %2 unloading/reloading loop(s) were left out; the loading curve is analyzed.")
+                                    .arg(pts.size() - kept.size())
+                                    .arg(loops);
+            pts = std::move(kept);
+        }
+    }
+
     // Order points by ascending strain without discarding noisy jitter points (matches
     // analyzeWorkHardening); stable_sort preserves relative order of equal-strain points.
     bool strainUnsorted = false;
@@ -5254,6 +5364,11 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
     auto parseStressUnitText = [](const QString &txt) -> QString {
         if (txt.isEmpty())
             return QString();
+        if (txt.contains(QLatin1String("kgf/mm"), Qt::CaseInsensitive)
+            || txt.contains(QLatin1String("kg/mm"), Qt::CaseInsensitive))
+            return QStringLiteral("kgf/mm²");
+        if (txt.contains(QLatin1String("kN/mm"), Qt::CaseInsensitive))
+            return QStringLiteral("kN/mm²");
         if (txt.contains(QLatin1String("GPa")))
             return QStringLiteral("GPa");
         if (txt.contains(QLatin1String("kPa")))
@@ -5466,7 +5581,11 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
 
     // Strain unit (F2): explicit choice > column unit/long name > axis title >
     // plausibility of E (5-1000 GPa) > maximum strain heuristic (flagged ambiguous).
-    const double toGPa = tensileStressUnitToGPa(stressUnit);
+    bool stressUnitKnown = true;
+    const double toGPa = tensileStressUnitToGPa(stressUnit, &stressUnitKnown);
+    if (!stressUnitKnown)
+        res.warnings << QObject::tr("The stress unit '%1' is not recognized; E in GPa and the strain unit check treat the stress as MPa.")
+                                .arg(stressUnit);
     res.youngsModulusIfPercentGPa = res.elasticSlopeRaw * 100.0 * toGPa;
     res.youngsModulusIfFractionGPa = res.elasticSlopeRaw * toGPa;
     auto plausibleE = [](double eGPa) { return std::isfinite(eGPa) && eGPa >= 5.0 && eGPa <= 1000.0; };
@@ -5758,7 +5877,7 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
                 ? QString()
                 : QStringLiteral("<i>σ</i><sub>%1</sub> = %2 %3")
                           .arg(offsetPctStr)
-                          .arg(res.offsetYieldY, 0, 'f', 1)
+                          .arg(fmtTensileStress(res.offsetYieldY, 1))
                           .arg(stressUnit);
         targetGraph->addReferenceLine(refSpec);
         nextItems[QStringLiteral("refValue")] = res.offsetYieldY;
@@ -5780,10 +5899,10 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
                 "<i>e</i><sub>u</sub> = %7% (%8 %9%)\n"
                 "<i>e</i><sub>f</sub> = %10% (%8 %11%)")
                 .arg(offsetPctStr)
-                .arg(res.offsetYieldY, 0, 'f', 1)
+                .arg(fmtTensileStress(res.offsetYieldY, 1))
                 .arg(stressUnit, eDisplay)
                 .arg(res.elasticR2, 0, 'f', 4)
-                .arg(res.utsY, 0, 'f', 1)
+                .arg(fmtTensileStress(res.utsY, 1))
                 .arg(fmtElongPct(res.uniformElongationPct), plasticWord,
                      fmtElongPct(res.uniformPlasticElongationPct),
                      fmtElongPct(res.fractureElongationPct),
@@ -5821,10 +5940,10 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
                 .arg(stressUnit)
                 .arg(res.elasticR2, 0, 'f', 5)
                 .arg(offsetPctStr)
-                .arg(res.offsetYieldY, 0, 'f', 2)
+                .arg(fmtTensileStress(res.offsetYieldY, 2))
                 .arg(res.offsetYieldX, 0, 'g', 4)
                 .arg(strainSuffix)
-                .arg(res.utsY, 0, 'f', 2);
+                .arg(fmtTensileStress(res.utsY, 2));
         logText += QStringLiteral("    ")
                 + QObject::tr("Uniform elongation e_u = %1% (plastic %2%), elongation at fracture e_f = %3% (plastic %4%), measured from the toe-corrected origin %5.")
                           .arg(fmtElongPct(res.uniformElongationPct),
@@ -9638,7 +9757,7 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
             ? nullptr
             : resolveCurve(targetGraph, curveTitle.trimmed());
     if (!srcCurve) {
-        const QStringList cList = targetGraph->analysableCurvesList();
+        const QStringList cList = targetGraph->dataCurvesList(); // the curve analyzeTensile took
         if (!cList.isEmpty())
             srcCurve = resolveCurve(targetGraph, cList.first());
     }
@@ -9661,10 +9780,9 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
     };
     const int nRaw = srcCurve->dataSize();
 
-    double maxEngY = -1e300;
-    size_t utsRawIdx = 0;
-    std::vector<std::pair<double, double>> engPts;
-    engPts.reserve(static_cast<size_t>(nRaw));
+    std::vector<double> engX, engY;
+    engX.reserve(static_cast<size_t>(nRaw));
+    engY.reserve(static_cast<size_t>(nRaw));
     for (int i = 0; i < nRaw; ++i) {
         if (dc && srcTbl) {
             int row = dc->tableRow(i);
@@ -9677,11 +9795,24 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
         const double yv = srcCurve->y(i);
         if (!std::isfinite(xv) || !std::isfinite(yv))
             continue;
-        if (yv > maxEngY) {
-            maxEngY = yv;
+        engX.push_back(xv);
+        engY.push_back(yv);
+    }
+
+    // The loading curve without unload / reload loops, as in analyzeTensile (which warns).
+    const std::vector<bool> unloadRow = tensileUnloadRows(engX, engY, nullptr);
+    double maxEngY = -1e300;
+    size_t utsRawIdx = 0;
+    std::vector<std::pair<double, double>> engPts;
+    engPts.reserve(engX.size());
+    for (size_t i = 0; i < engX.size(); ++i) {
+        if (unloadRow[i])
+            continue;
+        if (engY[i] > maxEngY) {
+            maxEngY = engY[i];
             utsRawIdx = engPts.size();
         }
-        engPts.emplace_back(xv, yv);
+        engPts.emplace_back(engX[i], engY[i]);
     }
     bool engUnsorted = false;
     for (size_t i = 1; i < engPts.size(); ++i) {
@@ -10091,12 +10222,12 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
                      srcCurve->title().text())
                 .arg(res.considereTrueStrain, 0, 'f', 4)
                 .arg(res.considereEngStrainPct, 0, 'f', 2)
-                .arg(res.considereTrueStress, 0, 'f', 1)
+                .arg(fmtTensileStress(res.considereTrueStress, 1))
                 .arg(tr.stressUnit)
                 .arg(res.hollomonN, 0, 'f', 4)
-                .arg(res.hollomonK, 0, 'f', 1)
+                .arg(fmtTensileStress(res.hollomonK, 1))
                 .arg(std::isfinite(res.voceSigmaS)
-                             ? QString::number(res.voceSigmaS, 'f', 1) + QLatin1Char(' ')
+                             ? fmtTensileStress(res.voceSigmaS, 1) + QLatin1Char(' ')
                                      + tr.stressUnit
                              : QStringLiteral("n/a"));
         QString full = logText;
@@ -10281,7 +10412,7 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
         gp->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
 
         const QString sigmaSText = std::isfinite(res.voceSigmaS)
-                ? QStringLiteral("%1 %2").arg(res.voceSigmaS, 0, 'f', 1).arg(tr.stressUnit)
+                ? QStringLiteral("%1 %2").arg(fmtTensileStress(res.voceSigmaS, 1), tr.stressUnit)
                 : QStringLiteral("n/a");
         const QString summary = QStringLiteral(
                 "<i>\u03B5</i><sub>u</sub> = %1 (%2%)%8\n"
@@ -10290,10 +10421,10 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
                 "<i>\u03C3</i><sub>s</sub> = %7")
                 .arg(res.considereTrueStrain, 0, 'f', 3)
                 .arg(res.considereEngStrainPct, 0, 'f', 1)
-                .arg(res.considereTrueStress, 0, 'f', 1)
+                .arg(fmtTensileStress(res.considereTrueStress, 1))
                 .arg(tr.stressUnit)
                 .arg(res.hollomonN, 0, 'f', 3)
-                .arg(res.hollomonK, 0, 'f', 0)
+                .arg(fmtTensileStress(res.hollomonK, 0))
                 .arg(sigmaSText)
                 .arg(res.considereFromUts ? QStringLiteral(" [max load]") : QString());
         const double hintX = kocksMeckingPlot

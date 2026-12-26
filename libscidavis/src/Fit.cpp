@@ -567,16 +567,14 @@ struct ConstrainedFitContext
         switch (modes[k]) {
         case BoundNone:
             return u;
-        case BoundBoth: {
-            double uc = std::max(-16.0, std::min(16.0, u));
-            return lo[k] + 0.5 * (hi[k] - lo[k]) * (std::tanh(uc) + 1.0);
-        }
+        case BoundBoth:
+            return Fit::boxedParameter(u, lo[k], hi[k]);
         case BoundLower: {
-            double uc = std::max(-1e8, std::min(1e8, u));
+            double uc = std::max(-1e150, std::min(1e150, u));
             return lo[k] + uc * uc;
         }
         case BoundUpper: {
-            double uc = std::max(-1e8, std::min(1e8, u));
+            double uc = std::max(-1e150, std::min(1e150, u));
             return hi[k] - uc * uc;
         }
         }
@@ -588,12 +586,8 @@ struct ConstrainedFitContext
         switch (modes[k]) {
         case BoundNone:
             return 1.0;
-        case BoundBoth: {
-            double uc = std::max(-16.0, std::min(16.0, u));
-            double ch = std::cosh(uc);
-            double sech2 = 1.0 / (ch * ch);
-            return 0.5 * (hi[k] - lo[k]) * std::max(1e-13, sech2);
-        }
+        case BoundBoth:
+            return Fit::boxedParameterSlope(u, lo[k], hi[k]);
         case BoundLower: {
             double deriv = 2.0 * u;
             return (std::abs(deriv) < 1e-10) ? (u >= 0.0 ? 1e-10 : -1e-10) : deriv;
@@ -885,8 +879,7 @@ static void enforceDependentParameterBounds(unsigned d_p, CompiledLinearConstrai
                     ctx.base_p[jf] = std::max(ctx.base_p[jf], newLo);
                 if (std::isfinite(newHi))
                     ctx.base_p[jf] = std::min(ctx.base_p[jf], newHi);
-                if (std::isfinite(newLo) && std::isfinite(newHi)
-                    && std::abs(newHi - newLo) <= 1e-15) {
+                if (Fit::isDegenerateBox(newLo, newHi)) {
                     const double fixedVal = 0.5 * (newLo + newHi);
                     ctx.base_p[jf] = fixedVal;
                     fixedMask[jf] = true;
@@ -1353,19 +1346,50 @@ int Fit::kktSignForBound(int side, double dPdU)
 }
 
 namespace {
-// u with tanh(u) = 2 t - 1, limited to the range in which the bounded fits evaluate tanh.
-double boxToSolver(double t)
+// Range of the solver variable u of a box [lo, hi]: e^(-2 u) stays a normal number, so values
+// down to 1e-304 of the width from a bound can be reached.
+const double kMaxBoxSolver = 350.0;
+
+// Inverse of Fit::boxedParameter.
+double boxToSolver(double p, double lo, double hi)
 {
-    return std::max(-16.0, std::min(16.0, 0.5 * std::log(t / (1.0 - t))));
+    const double half = 0.5 * hi - 0.5 * lo;
+    const double fromMid = (p - 0.5 * (lo + hi)) / half;
+    const double u = (std::abs(fromMid) < 0.5) ? std::atanh(fromMid)
+                                               : 0.5 * std::log((p - lo) / (hi - p));
+    return std::max(-kMaxBoxSolver, std::min(kMaxBoxSolver, u));
 }
 } // namespace
 
+double Fit::boxedParameter(double u, double lo, double hi)
+{
+    const double uc = std::max(-kMaxBoxSolver, std::min(kMaxBoxSolver, u));
+    const double half = 0.5 * hi - 0.5 * lo;
+    if (std::abs(uc) < 0.5493) // tanh(u) < 0.5
+        return 0.5 * (lo + hi) + half * std::tanh(uc);
+    return (uc < 0.0) ? lo + half * (2.0 / (1.0 + std::exp(-2.0 * uc)))
+                      : hi - half * (2.0 / (1.0 + std::exp(2.0 * uc)));
+}
+
+double Fit::boxedParameterSlope(double u, double lo, double hi)
+{
+    const double uc = std::max(-kMaxBoxSolver, std::min(kMaxBoxSolver, u));
+    const double t = 1.0 / (1.0 + std::exp(2.0 * std::abs(uc))); // distance from the bound / width
+    return std::max(1e-290, (0.5 * hi - 0.5 * lo) * (4.0 * t * (1.0 - t)));
+}
+
+bool Fit::isDegenerateBox(double lo, double hi)
+{
+    return std::isfinite(lo) && std::isfinite(hi)
+            && std::abs(hi - lo) <= 1e-15 * std::max(std::abs(lo), std::abs(hi));
+}
+
 double Fit::boxedStartValue(double p, double lo, double hi)
 {
-    const double t = (p - lo) / (hi - lo);
     if (p > lo && p < hi)
-        return boxToSolver(t);
-    return boxToSolver(std::max(1e-4, std::min(1.0 - 1e-4, t)));
+        return boxToSolver(p, lo, hi);
+    const double margin = 1e-4 * (hi - lo);
+    return boxToSolver((p <= lo) ? lo + margin : hi - margin, lo, hi);
 }
 
 std::vector<int> Fit::settleAtBounds(gsl_multifit_fdfsolver *s, gsl_multifit_function_fdf *fdf,
@@ -1380,7 +1404,11 @@ std::vector<int> Fit::settleAtBounds(gsl_multifit_fdfsolver *s, gsl_multifit_fun
     for (size_t k = 0; k < p; ++k) {
         par[k] = box[k].toParameter(gsl_vector_get(s->x, k));
         sides[k] = boundSide(par[k], box[k].lo, box[k].hi, box[k].refScale);
-        nearBound = nearBound || sides[k] != 0;
+        // An LM that stopped short may be stuck where the transform is almost flat (started at
+        // 1e-12 with the bound 0).
+        nearBound = nearBound || sides[k] != 0
+                || (d_convergence == NoProgress
+                    && (std::isfinite(box[k].lo) || std::isfinite(box[k].hi)));
     }
     if (!nearBound)
         return sides;
@@ -1401,7 +1429,7 @@ std::vector<int> Fit::settleAtBounds(gsl_multifit_fdfsolver *s, gsl_multifit_fun
         const bool hasLo = std::isfinite(box[k].lo);
         const bool hasHi = std::isfinite(box[k].hi);
         if (hasLo && hasHi)
-            return boxToSolver((val - box[k].lo) / (box[k].hi - box[k].lo));
+            return boxToSolver(val, box[k].lo, box[k].hi);
         if (hasLo)
             return std::sqrt(std::max(0.0, val - box[k].lo));
         if (hasHi)
@@ -1609,7 +1637,9 @@ std::vector<int> Fit::settleAtBounds(gsl_multifit_fdfsolver *s, gsl_multifit_fun
             break;
         }
     }
-    if (refine && moved)
+    // Without a single accepted step an earlier "converged" does not hold either, except at the
+    // rounding of an exact fit.
+    if (refine && (moved || (!settled && ss > 1e-20 * modelSq)))
         d_convergence = settled ? Converged : NoProgress;
     snapNearBounds();
 
@@ -1845,7 +1875,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             hiInternal[j] = hi;
 
             if (isParameterFixed(int(j))
-                || (bounded && std::isfinite(lo) && std::isfinite(hi) && std::abs(hi - lo) <= 1e-15)) {
+                || (bounded && isDegenerateBox(lo, hi))) {
                 if (!isParameterFixed(int(j)) && bounded)
                     p0 = 0.5 * (lo + hi);
                 fixedMask[j] = true;
@@ -2454,7 +2484,7 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
             hiInternal[j] = hi;
 
             if (isParameterFixed(int(j))
-                || (bounded && std::isfinite(lo) && std::isfinite(hi) && std::abs(hi - lo) <= 1e-15)) {
+                || (bounded && isDegenerateBox(lo, hi))) {
                 if (!isParameterFixed(int(j)) && bounded)
                     p0 = 0.5 * (lo + hi);
                 fixedMask[j] = true;
@@ -4417,6 +4447,32 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
         return data.success && std::isfinite(res);
     };
 
+    // derivative at xj from the steps given by the x and y range, the more accurate one
+    auto rangeDeriv = [&](double xj, const QByteArray &name, double &res, double &err) {
+        const double hx = 1e-6 * std::max(std::abs(xj), xStepScale);
+        const double hy = 1e-6 * std::max(std::abs(xj), yStepScale);
+        bool ok = derivAt(xj, hx, res, err);
+        if (self && hy != hx) {
+            d_script->setDouble(xj, name);
+            double resY = 0.0, errY = 0.0;
+            if (derivAt(xj, hy, resY, errY) && (!ok || errY < err)) {
+                res = resY;
+                err = errY;
+                ok = true;
+            }
+        }
+        return ok;
+    };
+
+    // Column sums of the squared derivatives and of their squared errors.
+    std::vector<double> derivSq(d_p, 0.0), errorSq(d_p, 0.0);
+    // One-sided differences come without an error estimate: use the rounding of y.
+    auto errorOf = [&](unsigned i, double err, double h) {
+        return (err < std::numeric_limits<double>::max())
+                ? err
+                : std::numeric_limits<double>::epsilon() * std::abs(d_y[i]) / h;
+    };
+
     for (unsigned i = 0; i < d_x.size(); i++) {
         if (i >= d_y_errors.size() || !std::isfinite(d_y_errors[i]) || !(d_y_errors[i] > 0.0)) {
             for (unsigned j = 0; j < d_p; j++)
@@ -4435,32 +4491,57 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
             data.param = d_param_names[j];
             bool ok = false;
             if (stepScale[j] > 0.0) {
-                ok = derivAt(xj, 1e-6 * std::max(std::abs(xj), stepScale[j]), result, abserr);
-                if (!self)
-                    return GSL_EINVAL;
-            } else {
-                const double hx = 1e-6 * std::max(std::abs(xj), xStepScale);
-                const double hy = 1e-6 * std::max(std::abs(xj), yStepScale);
-                ok = derivAt(xj, hx, result, abserr);
-                if (!self)
-                    return GSL_EINVAL;
-                if (hy != hx) {
-                    d_script->setDouble(xj, d_param_names[j].toUtf8());
-                    double resultY = 0.0, abserrY = 0.0;
-                    if (derivAt(xj, hy, resultY, abserrY) && (!ok || abserrY < abserr)) {
-                        result = resultY;
-                        abserr = abserrY;
-                        ok = true;
-                    }
-                    if (!self)
-                        return GSL_EINVAL;
+                const double h = 1e-6 * std::max(std::abs(xj), stepScale[j]);
+                ok = derivAt(xj, h, result, abserr);
+                if (ok) {
+                    derivSq[j] += (result / s) * (result / s);
+                    const double e = errorOf(i, abserr, h) / s;
+                    errorSq[j] += e * e;
                 }
+            } else {
+                ok = rangeDeriv(xj, d_param_names[j].toUtf8(), result, abserr);
             }
+            if (!self)
+                return GSL_EINVAL;
             d_script->setDouble(xj, d_param_names[j].toUtf8());
             if (!ok)
                 return GSL_EDOM;
             gsl_matrix_set(J, i, j, result / s);
         }
+    }
+
+    // An initial value far below the scale of the parameter (an offset started at 1e-8 with
+    // y = 2..90) gives a step that drowns in the rounding of y: the column is noise, and the
+    // tests for a minimum or an active bound that use it are chance. Such a column is computed
+    // again with the x / y range steps and replaced when those are more accurate.
+    for (unsigned j = 0; j < d_p; j++) {
+        if (!(errorSq[j] > 1e-8 * derivSq[j]))
+            continue;
+        const double xj = gsl_vector_get(x, j);
+        const QByteArray name = d_param_names[j].toUtf8();
+        const double h = 1e-6 * std::max(std::abs(xj), std::min(xStepScale, yStepScale));
+        data.param = d_param_names[j];
+        std::vector<double> column(d_x.size(), 0.0);
+        double newErrorSq = 0.0;
+        bool ok = true;
+        for (unsigned i = 0; i < d_x.size() && ok; i++) {
+            const double s = (i < d_y_errors.size()) ? d_y_errors[i] : 0.0;
+            if (!std::isfinite(s) || !(s > 0.0))
+                continue;
+            if (!d_script->setDouble(d_x[i], "x"))
+                return GSL_EINVAL;
+            ok = rangeDeriv(xj, name, result, abserr);
+            if (!self)
+                return GSL_EINVAL;
+            d_script->setDouble(xj, name);
+            column[i] = result / s;
+            const double e = errorOf(i, abserr, h) / s;
+            newErrorSq += e * e;
+        }
+        if (!ok || !(newErrorSq < errorSq[j]))
+            continue;
+        for (unsigned i = 0; i < d_x.size(); i++)
+            gsl_matrix_set(J, i, j, column[i]);
     }
     return GSL_SUCCESS;
 }

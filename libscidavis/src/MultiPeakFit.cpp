@@ -3885,10 +3885,11 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
     mainLayout->addWidget(new QLabel(tr("Select curves to analyze:")));
 
     QListWidget *curveList = new QListWidget(dlg);
+    const QStringList dataCurves = g->dataCurvesList(); // earlier fit curves are not data
     for (const QString &cName : curves) {
         QListWidgetItem *item = new QListWidgetItem(cName, curveList);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(Qt::Checked);
+        item->setCheckState(dataCurves.contains(cName) ? Qt::Checked : Qt::Unchecked);
     }
     if (curveList->count() > 0)
         curveList->setCurrentRow(0);

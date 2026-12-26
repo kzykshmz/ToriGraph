@@ -458,6 +458,14 @@ void replotGraphOrDefer(Graph *g);
 void enforceArialGraph3DFonts(Graph3D *g3d);
 QString resolveCurveTitle(Graph *g, const QJsonObject &params,
                           const QString &key = QStringLiteral("curve"), bool required = true);
+//! Titles of the data curves (Graph::dataCurvesList()) for a method called without 'curves'.
+//! Throws when two of them plot the same Y column against different X data: the title does not
+//! tell them apart.
+QStringList defaultDataCurveTitles(Graph *g);
+//! Titles of the two curves of a binary method. A missing one is the first (A) / second (B) curve
+//! that is not an error bar, or the other of these two when that is the curve named explicitly.
+void resolveCurvePairTitles(Graph *g, const QJsonObject &params, const QString &keyA,
+                            const QString &keyB, QString &titleA, QString &titleB);
 //! Same lookup as resolveCurveTitle(), but returns the curve index, so a curve picked by its
 //! label (or position) is not confused with an earlier curve plotting the same Y column.
 //! Returns -1 when nothing matched and \a required is false.

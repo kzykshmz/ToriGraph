@@ -1368,22 +1368,21 @@ struct GlobalFitSlot
     double lo = -std::numeric_limits<double>::infinity();
     double hi = std::numeric_limits<double>::infinity();
     double refScale = 0.0;
+    double stepScale = 0.0; // |initial value|: size of the parameter for the difference step
 
     double mapUtoP(double u) const
     {
         switch (mode) {
         case GBoundNone:
             return u;
-        case GBoundBoth: {
-            double uc = std::max(-16.0, std::min(16.0, u));
-            return lo + 0.5 * (hi - lo) * (std::tanh(uc) + 1.0);
-        }
+        case GBoundBoth:
+            return Fit::boxedParameter(u, lo, hi);
         case GBoundLower: {
-            double uc = std::max(-1e8, std::min(1e8, u));
+            double uc = std::max(-1e150, std::min(1e150, u));
             return lo + uc * uc;
         }
         case GBoundUpper: {
-            double uc = std::max(-1e8, std::min(1e8, u));
+            double uc = std::max(-1e150, std::min(1e150, u));
             return hi - uc * uc;
         }
         }
@@ -1395,11 +1394,8 @@ struct GlobalFitSlot
         switch (mode) {
         case GBoundNone:
             return 1.0;
-        case GBoundBoth: {
-            double uc = std::max(-16.0, std::min(16.0, u));
-            double ch = std::cosh(uc);
-            return 0.5 * (hi - lo) * std::max(1e-13, 1.0 / (ch * ch));
-        }
+        case GBoundBoth:
+            return Fit::boxedParameterSlope(u, lo, hi);
         case GBoundLower: {
             double d = 2.0 * u;
             return (std::abs(d) < 1e-10) ? (u >= 0.0 ? 1e-10 : -1e-10) : d;
@@ -1506,6 +1502,30 @@ struct GlobalFitContext
         return true;
     }
 
+    //! True when the change of the model over pk -+ h stands clear of the rounding of its values.
+    bool stepResolved(const std::vector<std::vector<double>> &params, const GlobalFitSlot &sl,
+                      double pk, double h) const
+    {
+        if (!(h > 0.0))
+            return false;
+        double change = 0.0, size = 0.0;
+        std::vector<double> yPlus, yMinus;
+        for (int m = std::max(0, sl.curveIdx); m <= (sl.curveIdx < 0 ? M - 1 : sl.curveIdx); ++m) {
+            std::vector<double> p = params[size_t(m)];
+            p[size_t(sl.paramIdx)] = pk + h;
+            if (!evalCurveY(p, curvesX[size_t(m)], yPlus))
+                return false;
+            p[size_t(sl.paramIdx)] = pk - h;
+            if (!evalCurveY(p, curvesX[size_t(m)], yMinus))
+                return false;
+            for (size_t i = 0; i < yPlus.size(); ++i) {
+                change = std::max(change, std::abs(yPlus[i] - yMinus[i]));
+                size = std::max(size, std::abs(yPlus[i]) + std::abs(yMinus[i]));
+            }
+        }
+        return change > 1e4 * std::numeric_limits<double>::epsilon() * size;
+    }
+
     static int gsl_f(const gsl_vector *u, void *data, gsl_vector *f)
     {
         GlobalFitContext *ctx = static_cast<GlobalFitContext *>(data);
@@ -1545,7 +1565,12 @@ struct GlobalFitContext
             double uk = gsl_vector_get(u, k);
             double pk = sl.mapUtoP(uk);
             double dpdu = sl.dPdU(uk);
-            double h = std::max(1e-12, 1e-6 * std::abs(pk));
+            // Step relative to the size of the parameter, as in Fit::evaluate_df; the absolute
+            // step 1e-12 (longer than a decay time of 2.5 fs in seconds) only when the relative
+            // one is lost in the rounding of y.
+            double h = 1e-6 * std::max(std::abs(pk), 0.01 * sl.stepScale);
+            if (h < 1e-12 && !ctx->stepResolved(params, sl, pk, h))
+                h = 1e-12;
 
             int mStart = (sl.curveIdx < 0) ? 0 : sl.curveIdx;
             int mEnd = (sl.curveIdx < 0) ? (ctx->M - 1) : sl.curveIdx;
@@ -1867,11 +1892,12 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
         GlobalFitSlot sl;
         sl.paramIdx = paramIdx;
         sl.curveIdx = curveIdx;
+        sl.stepScale = std::abs(pInit);
         double lo = -std::numeric_limits<double>::infinity();
         double hi = std::numeric_limits<double>::infinity();
         bool bounded = hasParameterBounds(paramIdx, &lo, &hi);
         if (bounded && std::isfinite(lo) && std::isfinite(hi)) {
-            if (std::abs(hi - lo) <= 1e-15) {
+            if (isDegenerateBox(lo, hi)) {
                 double mid = 0.5 * (lo + hi);
                 if (curveIdx < 0) {
                     for (int m = 0; m < M; ++m)
@@ -2436,7 +2462,7 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
         double hi = std::numeric_limits<double>::infinity();
         bool bounded = hasParameterBounds(j, &lo, &hi);
         if (bounded && std::isfinite(lo) && std::isfinite(hi)) {
-            if (std::abs(hi - lo) <= 1e-15) {
+            if (isDegenerateBox(lo, hi)) {
                 ctx.baseP[size_t(j)] = 0.5 * (lo + hi);
                 continue;
             }
@@ -2955,10 +2981,11 @@ void NonLinearFit::showGlobalFitDialog(ApplicationWindow *app, Graph *g)
     QGroupBox *gbCurves = new QGroupBox(tr("1. Datasets to Fit Simultaneously"));
     QVBoxLayout *cl = new QVBoxLayout(gbCurves);
     QListWidget *curveList = new QListWidget();
+    const QStringList dataCurves = g->dataCurvesList(); // earlier fit curves are not data
     for (const QString &c : curves) {
         QListWidgetItem *it = new QListWidgetItem(c, curveList);
         it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
-        it->setCheckState(Qt::Checked);
+        it->setCheckState(dataCurves.contains(c) ? Qt::Checked : Qt::Unchecked);
     }
     cl->addWidget(curveList);
     mainLayout->addWidget(gbCurves);

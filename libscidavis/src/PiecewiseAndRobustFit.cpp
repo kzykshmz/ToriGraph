@@ -3238,10 +3238,11 @@ void PiecewiseAndRobustFit::showCompareDatasetsDialog(ApplicationWindow *app, Gr
                 curves << c->title().text();
         }
     }
+    const QStringList dataCurves = g->dataCurvesList(); // earlier fit curves are not data
     for (const QString &cn : curves) {
         auto *item = new QListWidgetItem(cn, listWidget);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(Qt::Checked);
+        item->setCheckState(dataCurves.contains(cn) ? Qt::Checked : Qt::Unchecked);
     }
     grpLay->addWidget(listWidget);
     mainLay->addWidget(grp);

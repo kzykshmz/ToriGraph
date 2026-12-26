@@ -30,6 +30,7 @@
 #include "MultiLayer.h"
 #include "Plot.h"
 #include "ColorButton.h"
+#include "PlotCurve.h"
 #include "core/column/Column.h"
 
 #include <QApplication>
@@ -204,15 +205,41 @@ FFT::FFT(ApplicationWindow *parent, Graph *g, const QString &curveTitle) : Filte
     for (size_t i = 0; i < d_x.size(); ++i)
         tmp[2 * i] = d_y[i];
     d_y = std::move(tmp);
-    std::vector<double> allX; // d_x lacks the masked points
-    for (int i = 0; d_curve && i < static_cast<int>(d_curve->dataSize()); ++i) {
-        if (std::isfinite(d_curve->y(i)))
-            allX.push_back(d_curve->x(i));
-    }
-    const double sourceStep = meanSpacing(allX);
+    const double sourceStep = sourceInterval(d_curve); // d_x lacks the masked points
     ensureUniformGridAndSampling(d_x, d_y, d_sampling);
     if (sourceStep > 0.0)
         d_grid_ratio = gridRatio(d_sampling, sourceStep);
+}
+
+double FFT::sourceInterval(const QwtPlotCurve *c)
+{
+    if (!c)
+        return 0.0;
+    std::vector<double> xs;
+    for (int i = 0; i < static_cast<int>(c->dataSize()); ++i) {
+        if (std::isfinite(c->y(i))) // FFT drops points with a non-finite Y as well
+            xs.push_back(c->x(i));
+    }
+    const double step = meanSpacing(xs);
+
+    // The curve has no point for a row with a blank Y: count the rows of its X column instead.
+    const DataCurve *dc = dynamic_cast<const DataCurve *>(c);
+    if (!dc || !dc->table() || xs.size() < 2)
+        return step;
+    Column *xCol = dc->table()->column(
+            dc->type() == Graph::HorizontalBars ? dc->yColumnName() : dc->xColumnName());
+    const int row0 = dc->tableRow(0);
+    const int row1 = dc->tableRow(static_cast<int>(dc->dataSize()) - 1);
+    if (!xCol || row0 < 0 || row1 < 0)
+        return step;
+    int rows = 0;
+    for (int r = std::min(row0, row1); r <= std::max(row0, row1); ++r) {
+        if (!xCol->isInvalid(r))
+            ++rows;
+    }
+    if (rows <= static_cast<int>(xs.size()))
+        return step;
+    return step * static_cast<double>(xs.size() - 1) / static_cast<double>(rows - 1);
 }
 
 void FFT::init()

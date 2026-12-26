@@ -233,6 +233,24 @@ QStringList Graph::analysableCurvesList()
     return cList;
 }
 
+QStringList Graph::dataCurvesList()
+{
+    QStringList data;
+    QStringList functions;
+    for (int i = 0; i < n_curves && i < c_keys.size(); i++) {
+        QwtPlotCurve *c = d_plot->curve(c_keys[i]);
+        if (!c || c_type[i] == ErrorBars || isAuxiliaryOrFitCurve(c, false))
+            continue;
+        if (dynamic_cast<FunctionCurve *>(c))
+            functions << c->title().text();
+        else
+            data << c->title().text();
+    }
+    if (!data.isEmpty())
+        return data;
+    return functions.isEmpty() ? analysableCurvesList() : functions;
+}
+
 QStringList Graph::curvesList()
 {
     QStringList cList;

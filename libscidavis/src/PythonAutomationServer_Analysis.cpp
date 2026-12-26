@@ -858,6 +858,59 @@ int resolveCurveIndex(Graph *g, const QJsonObject &params, const QString &key, b
     return -1;
 }
 
+namespace {
+// Two curves of the same Y column that also show the same X column and rows.
+bool plotsSameData(const QwtPlotCurve *a, const QwtPlotCurve *b)
+{
+    const auto *da = dynamic_cast<const DataCurve *>(a);
+    const auto *db = dynamic_cast<const DataCurve *>(b);
+    return da && db && da->table() && da->table() == db->table()
+            && da->xColumnName() == db->xColumnName() && da->startRow() == db->startRow()
+            && da->endRow() == db->endRow();
+}
+
+// A parameter name the model does not have must not be dropped silently.
+void requireKnownParamNames(const QStringList &names, const QStringList &pNames,
+                            const QString &method, const QString &key)
+{
+    QStringList unknown;
+    for (const QString &n : names) {
+        if (!pNames.contains(n))
+            unknown << n;
+    }
+    if (!unknown.isEmpty()) {
+        throwInvalidParamsWithAvailable(
+                QStringLiteral("%1: unknown parameter name(s) in '%2': %3 (names are "
+                               "case-sensitive).")
+                        .arg(method, key, unknown.join(QStringLiteral(", "))),
+                pNames);
+    }
+}
+} // namespace
+
+QStringList defaultDataCurveTitles(Graph *g)
+{
+    QStringList titles = g ? g->dataCurvesList() : QStringList();
+    for (int i = 0; g && i < g->curves(); ++i) {
+        QwtPlotCurve *c = g->curve(i);
+        if (!c || !titles.contains(c->title().text()))
+            continue;
+        const int first = g->curveIndex(c->title().text());
+        if (first != i && !plotsSameData(c, g->curve(first))) {
+            throwInvalidParams(
+                    QStringLiteral("Curves %1 and %2 plot the same column '%3' against different X "
+                                   "data and this method selects curves by column, so it cannot "
+                                   "tell them apart. Plot the data in a separate layer or graph, "
+                                   "or name the curves in 'curves'.")
+                            .arg(first)
+                            .arg(i)
+                            .arg(c->title().text()));
+        }
+    }
+    titles.removeDuplicates();
+    return titles;
+}
+
 QString resolveCurveTitle(Graph *g, const QJsonObject &params,
                           const QString &key, bool required)
 {
@@ -881,7 +934,45 @@ QString resolveCurveTitle(Graph *g, const QJsonObject &params,
                         .arg(g->curveIndex(title))
                         .arg(title));
     }
+    if (g->curveIndex(title) != idx && !plotsSameData(c, g->curve(g->curveIndex(title)))) {
+        throwInvalidParams(
+                QStringLiteral("Curve %1 plots the same column '%2' as curve %3 against different X "
+                               "data and this method selects curves by column, so it cannot tell "
+                               "them apart. Plot the data in a separate layer or graph to use it "
+                               "here.")
+                        .arg(idx)
+                        .arg(title)
+                        .arg(g->curveIndex(title)));
+    }
     return title;
+}
+
+void resolveCurvePairTitles(Graph *g, const QJsonObject &params, const QString &keyA,
+                            const QString &keyB, QString &titleA, QString &titleB)
+{
+    auto given = [&](const QString &key) {
+        return params.contains(key) && !params.value(key).isNull();
+    };
+    const int idxA = given(keyA) ? resolveCurveIndex(g, params, keyA, true) : -1;
+    const int idxB = given(keyB) ? resolveCurveIndex(g, params, keyB, true) : -1;
+    QList<int> defaults;
+    for (int ci = 0; g && ci < g->curves() && defaults.size() < 2; ++ci) {
+        if (g->curve(ci) && g->curveType(ci) != Graph::ErrorBars)
+            defaults << ci;
+    }
+    if ((idxA < 0 || idxB < 0) && defaults.size() < 2)
+        throwInvalidParams(QStringLiteral("This method needs two curves, but the graph layer has "
+                                          "fewer. Name them in '%1' and '%2'.")
+                                   .arg(keyA, keyB));
+    auto titleOf = [&](const QString &key, int idx, int defaultIdx, int otherDefault, int other) {
+        if (idx >= 0)
+            return resolveCurveTitle(g, params, key, true);
+        QJsonObject tmp;
+        tmp[key] = (defaultIdx == other) ? otherDefault : defaultIdx;
+        return resolveCurveTitle(g, tmp, key, true);
+    };
+    titleA = titleOf(keyA, idxA, defaults.value(0), defaults.value(1), idxB);
+    titleB = titleOf(keyB, idxB, defaults.value(1), defaults.value(0), idxA);
 }
 
 // Resolves either an existing (MultiLayer*, Graph*, curveTitle) OR auto-plots from (table, x_col, y_col)
@@ -1415,18 +1506,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         // A name that is not a parameter of the model (e.g. "Y0" for "y0") must not be dropped
         // silently: the fit would run without the fixed value / bound / initial value.
         auto requireKnownNames = [&](const QStringList &names, const QString &key) {
-            QStringList unknown;
-            for (const QString &n : names) {
-                if (!pNames.contains(n))
-                    unknown << n;
-            }
-            if (!unknown.isEmpty()) {
-                throwInvalidParamsWithAvailable(
-                        QStringLiteral("analysis.fit_nonlinear: unknown parameter name(s) in '%1': "
-                                       "%2 (names are case-sensitive).")
-                                .arg(key, unknown.join(QStringLiteral(", "))),
-                        pNames);
-            }
+            requireKnownParamNames(names, pNames, QStringLiteral("analysis.fit_nonlinear"), key);
         };
         auto requireAtMostParams = [&](int count, const QString &key) {
             if (count > pNames.size()) {
@@ -1675,7 +1755,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 }
             }
         } else {
-            curveTitles = g->analysableCurvesList();
+            curveTitles = defaultDataCurveTitles(g);
             if (curveTitles.size() > 200) {
                 throwInvalidParams(
                         QStringLiteral("analysis.fit_global supports at most 200 curves (got %1).")
@@ -1765,22 +1845,23 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
 
         const QStringList pNames = nlf.parameterNames();
         QVector<bool> sharedFlags(pNames.size(), false);
-        const QJsonValue sv = params.contains(QStringLiteral("shared"))
-                ? params.value(QStringLiteral("shared"))
-                : params.value(QStringLiteral("shared_params"));
+        const QString sharedKey = params.contains(QStringLiteral("shared"))
+                ? QStringLiteral("shared")
+                : QStringLiteral("shared_params");
+        const QJsonValue sv = params.value(sharedKey);
         if (sv.isArray()) {
             const QJsonArray sa = sv.toArray();
             for (int i = 0; i < sa.size(); ++i) {
                 if (sa[i].isBool() && i < sharedFlags.size()) {
                     sharedFlags[i] = sa[i].toBool();
                 } else if (sa[i].isString()) {
-                    const int idx = pNames.indexOf(sa[i].toString());
-                    if (idx >= 0)
-                        sharedFlags[idx] = true;
+                    requireKnownParamNames({ sa[i].toString() }, pNames, method, sharedKey);
+                    sharedFlags[pNames.indexOf(sa[i].toString())] = true;
                 }
             }
         } else if (sv.isObject()) {
             const QJsonObject so = sv.toObject();
+            requireKnownParamNames(so.keys(), pNames, method, sharedKey);
             for (int i = 0; i < pNames.size(); ++i)
                 sharedFlags[i] = so.value(pNames[i]).toBool(false);
         } else {
@@ -2371,6 +2452,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                     initVals[i] = ia[i].toDouble();
             } else if (iv.isObject()) {
                 const QJsonObject io = iv.toObject();
+                requireKnownParamNames(io.keys(), pNames, method, QStringLiteral("initial_values"));
                 for (int i = 0; i < pNames.size(); ++i) {
                     if (io.contains(pNames[i]))
                         initVals[i] = io.value(pNames[i]).toDouble();
@@ -2606,7 +2688,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 curveTitles << resolveCurveTitle(g, tmp, QStringLiteral("curve"), true);
             }
         } else {
-            curveTitles = g->analysableCurvesList();
+            curveTitles = defaultDataCurveTitles(g);
         }
         const QString modelName = params.contains(QStringLiteral("model"))
                 ? params.value(QStringLiteral("model")).toString()
@@ -3011,7 +3093,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         } else {
             ml = resolveMultiLayer(d_app, params);
             g = resolveGraphLayer(ml, params);
-            curveTitles = g->analysableCurvesList();
+            curveTitles = defaultDataCurveTitles(g);
         }
         Table *batchTbl = MultiPeakFit::batchAnalyzeCurves(d_app, g, curveTitles, profile, baseMode,
                                                            allowNeg);
@@ -4061,27 +4143,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             const QString keyB = params.contains(QStringLiteral("curve_b"))
                     ? QStringLiteral("curve_b")
                     : QStringLiteral("curve2");
-            const bool hasA = params.contains(keyA) && !params.value(keyA).isNull();
-            const bool hasB = params.contains(keyB) && !params.value(keyB).isNull();
-            bool pickedDefaults = false;
-            if (!hasA && !hasB) {
-                QStringList defaultCurves;
-                for (int ci = 0; ci < g->curves() && defaultCurves.size() < 2; ++ci) {
-                    if (QwtPlotCurve *pc = g->curve(ci)) {
-                        if (g->curveType(ci) != Graph::ErrorBars)
-                            defaultCurves.append(pc->title().text());
-                    }
-                }
-                if (defaultCurves.size() >= 2) {
-                    cA = defaultCurves[0];
-                    cB = defaultCurves[1];
-                    pickedDefaults = true;
-                }
-            }
-            if (!pickedDefaults) {
-                cA = resolveCurveTitle(g, params, keyA, true);
-                cB = resolveCurveTitle(g, params, keyB, true);
-            }
+            resolveCurvePairTitles(g, params, keyA, keyB, cA, cB);
         }
         requireCurveMinPoints(g, cA, 8, QStringLiteral("signal.coherence"));
         requireCurveMinPoints(g, cB, 8, QStringLiteral("signal.coherence"));

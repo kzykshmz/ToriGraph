@@ -603,7 +603,7 @@ def run_workflow_3_nonlinear_and_regression(runner: E2ERunner, app: tg.Session) 
         t_gl = app.create_table(rows=len(rows_gl), cols=3, name="GlobalExpTbl")
         populate_table_rows(t_gl, rows_gl, ["Time", "DecayA", "DecayB"])
         g_gl = app.plot_xy(t_gl, x_col=0, y_cols=[1, 2], style="line_symbol")
-        gl_res = app.fit_global(graph=g_gl.name, model="ExpDec1", shared=["t1"])
+        gl_res = app.fit_global(graph=g_gl.name, model="ExpDec1", shared=["t"])
         assert gl_res.get("converged") is True and "summary" in gl_res, f"Global fit failed: {gl_res}"
 
         # Dataset comparison F-test on the same 2-curve graph
