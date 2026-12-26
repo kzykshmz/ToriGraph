@@ -50,6 +50,8 @@
 //        as it was: modified state, project file lock and read-only state (opened while another
 //        process holds the lock).
 //   229b Every message of the PowerPoint export has a Japanese translation.
+//   229c "Violin Plot" on a box plot is one undo step; on a line graph it says what it needs.
+//   229d Ribbon and menu commands that do not suit the active window leave a message.
 //   229e Ribbon "Savitzky-Golay Smooth" opens the smoothing dialog, "Savitzky-Golay Derivative"
 //        the derivative dialog.
 //   229f The row numbers of a matrix fit into its rows in both interface styles.
@@ -351,6 +353,120 @@ Table *data229(ApplicationWindow *app)
     return t;
 }
 
+int violins229(Graph *g)
+{
+    int n = 0;
+    for (int i = 0; i < g->curves(); ++i) {
+        if (auto *bc = dynamic_cast<BoxCurve *>(g->curve(i)))
+            n += bc->violinMode() ? 1 : 0;
+    }
+    return n;
+}
+
+void violinUndo229()
+{
+    AppWinGuard229 app;
+    Table *t = data229(app.win);
+    const QStringList cols { t->colName(1), t->colName(2) };
+    MultiLayer *box = app.win->multilayerPlot(t, cols, Graph::Box);
+    check229(box && box->activeGraph() && box->activeGraph()->curves() == 2, "229c: box plot");
+    if (!box)
+        return;
+    app.win->d_workspace.setActiveSubWindow(box);
+    const int before = box->undoStack()->count();
+    app.win->plotViolin();
+    check229(violins229(box->activeGraph()) == 2, "229c: both boxes became violins");
+    check229(box->undoStack()->count() == before + 1, "229c: one undo step");
+    box->undoStack()->undo();
+    check229(violins229(box->activeGraph()) == 0, "229c: undo restores the box plot");
+    box->undoStack()->redo();
+    check229(violins229(box->activeGraph()) == 2, "229c: redo");
+
+    MultiLayer *line = app.win->multilayerPlot(t, cols, Graph::Line);
+    app.win->d_workspace.setActiveSubWindow(line);
+    app.win->statusBar()->clearMessage();
+    const int lineBefore = line->undoStack()->count();
+    app.win->plotViolin();
+    check229(!app.win->statusBar()->currentMessage().isEmpty(), "229c: line graph: message");
+    check229(line->undoStack()->count() == lineBefore, "229c: line graph: no undo step");
+}
+
+void commandsLeaveMessage229()
+{
+    InteractiveApp229 app("torigraph");
+    ApplicationWindow *w = app.win;
+    w->switchToEnglish();
+    QStringList dialogs;
+    QTimer closer;
+    QObject::connect(&closer, &QTimer::timeout, [&dialogs]() {
+        if (QWidget *m = QApplication::activeModalWidget()) {
+            dialogs << m->windowTitle();
+            m->close();
+        }
+    });
+    closer.start(20);
+    const auto expectMessage = [&](const char *context, const std::vector<const char *> &commands) {
+        for (const char *cmd : commands) {
+            const std::string what = std::string("229d: ") + context + ": " + cmd;
+            w->statusBar()->clearMessage();
+            dialogs.clear();
+            const int windows = w->windowsList().size();
+            check229(app.ribbon(cmd), (what + " (command not found)").c_str());
+            check229(!w->statusBar()->currentMessage().isEmpty(), what.c_str());
+            check229(dialogs.isEmpty() && w->windowsList().size() == windows,
+                     (what + " (only a message)").c_str());
+        }
+    };
+    const std::vector<const char *> graphTools {
+        "Pointer", "Zoom", "Text", "Arrow", "Legend", "Add/Remove Curve", "Add Image",
+        "Add Error Bars...", "Polar / Function Plot..."
+    };
+    expectMessage("no window", graphTools);
+    expectMessage("no window",
+                  { "Savitzky-Golay Smooth", "FFT Spectrum", "Group ANOVA (Parametric)",
+                    "Nonparametric (Mann-Whitney / Kruskal-Wallis)", "Two-Way ANOVA",
+                    "Normality Test", "Outlier Test", "Paired Plot", "PCA Biplot", "Correlation",
+                    "Clustering", "Set Z", "Clear Role", "Weibull", "Pole Figure", "Violin Plot",
+                    "Histogram + Cumulative %", "Color-Mapped Scatter (Z)", "Waterfall / Y-Stack",
+                    "Vector Field (XYXY)", "2D Density (2D Histogram)", "Vertical 2 Layers",
+                    "4 Layers", "Export PDF" });
+    Table *t = data229(w);
+    app.activate(t);
+    expectMessage("worksheet", graphTools);
+    expectMessage("worksheet", { "Fill Down" });
+
+    // commands of the GUI 1.0.0 menus
+    const auto expectSlotMessage = [&](QObject *target, const std::vector<const char *> &slots_) {
+        for (const char *slot : slots_) {
+            w->statusBar()->clearMessage();
+            dialogs.clear();
+            check229(QMetaObject::invokeMethod(target, slot, Qt::DirectConnection), slot);
+            check229(!w->statusBar()->currentMessage().isEmpty() && dialogs.isEmpty(),
+                     (std::string("229d: slot ") + slot).c_str());
+        }
+    };
+    const int columns = t->numCols();
+    const int undoCount = t->d_future_table->undoStack()->count();
+    expectSlotMessage(t->d_future_table,
+                      { "setSelectedColumnsAsY", "addColumns", "insertEmptyColumns",
+                        "removeSelectedColumns", "clearSelectedColumns", "normalizeSelectedColumns",
+                        "sortSelectedColumns", "fillSelectedCellsWithRowNumbers" });
+    check229(t->numCols() == columns && t->d_future_table->undoStack()->count() == undoCount,
+             "229d: no undo step without a selected column");
+    expectSlotMessage(w, { "translateCurveVert", "translateCurveHor", "fitAutoPeakGauss" });
+
+    MultiLayer *line = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    app.activate(line);
+    expectSlotMessage(w, { "alignObjectsLeft", "bringSelectedObjectToFront" });
+    expectMessage("line graph", { "Violin Plot", "Vector Field (XYXY)", "Vertical 2 Layers",
+                                  "4 Layers", "Set Z", "Clear Role" });
+
+    app.activate(w->newMatrix(QStringLiteral("M229"), 5, 5));
+    expectMessage("matrix", graphTools);
+    expectMessage("matrix", { "Violin Plot", "Vector Field (XYXY)", "Double-Y", "FFT Spectrum",
+                              "Waterfall / Y-Stack", "4 Layers" });
+}
+
 void savGolEntries229()
 {
     InteractiveApp229 app("torigraph");
@@ -514,6 +630,8 @@ int runSuite229ReviewOleRpc(ApplicationWindow *mw)
 
     rollbackKeepsProjectState229();
     pptxMessagesTranslated229();
+    violinUndo229();
+    commandsLeaveMessage229();
     savGolEntries229();
     matrixRowHeader229("torigraph");
     matrixRowHeader229("originpro");

@@ -4708,14 +4708,22 @@ void Table::fillSelectionDown()
         firstRow = lastRow = r;
         firstCol = lastCol = c;
     }
-    if (firstRow < 0 || firstCol < 0)
+    const auto hintSelection = [this]() {
+        if (ApplicationWindow *app = owningApplicationWindowForTable(this))
+            app->showUxHint(app->tr("Select the cell to copy and the cells below it first."));
+    };
+    if (firstRow < 0 || firstCol < 0) {
+        hintSelection();
         return;
+    }
     // Like Excel: with a single row selected, copy the row above into it.
     int srcRow = firstRow;
     int fillFrom = firstRow + 1;
     if (lastRow == firstRow) {
-        if (firstRow == 0)
+        if (firstRow == 0) {
+            hintSelection();
             return;
+        }
         srcRow = firstRow - 1;
         fillFrom = firstRow;
     }

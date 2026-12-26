@@ -238,6 +238,8 @@ public:
     //! Return the text displayed in the given cell
     QString text(int row, int col);
     void setSelectionAs(SciDAVis::PlotDesignation pd);
+    //! True if a column is selected; otherwise tells the user to select one first
+    bool hasColumnSelection();
     using AbstractPart::copy;
     void copy(Table *other);
 

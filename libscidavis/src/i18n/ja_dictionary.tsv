@@ -8879,6 +8879,11 @@ Please activate a graph or worksheet with data to run %1.	%1 を実行するに�
 The active graph "%1" has no valid curve data for %2.	アクティブなグラフ「%1」には、%2 に使える曲線データがありません。
 Select at least one Y column (with an X column) in "%1" to run %2.	「%1」で Y 列を 1 列以上選択してから %2 を実行してください (X 列も必要です)。
 Please open or select a worksheet before creating a plot.	作図の前に、ワークシートを開くか選択してください。
+Please open or select a worksheet first.	先にワークシートを開くか選択してください。
+Click a worksheet or a graph window first.	先にワークシートまたはグラフウィンドウをクリックしてください。
+A violin plot is made from worksheet columns or an existing box plot. Click a worksheet or a box plot first.	バイオリン図はワークシートの列か、作成済みの箱ひげ図から作ります。先にワークシートまたは箱ひげ図をクリックしてください。
+Select the cell to copy and the cells below it first.	先にコピー元のセルとその下のセルを選択してください。
+Select the layers, texts or images to arrange first (two or more to match sizes, three or more to distribute).	先に配置するレイヤ・テキスト・画像を選択してください (大きさを揃えるには2つ以上、等間隔には3つ以上)。
 Polynomial Fit (Order %1)	多項式フィット (%1 次)
 The number of smoothing points is too large!	平滑化の点数が多すぎます。
 The polynomial order must be non-negative!	多項式の次数は 0 以上にしてください。

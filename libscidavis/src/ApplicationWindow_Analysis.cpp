@@ -903,8 +903,10 @@ void ApplicationWindow::showFFTDialog()
     if (isNonInteractiveContext(this))
         return;
     QWidget *w = d_workspace.activeSubWindow();
-    if (!w)
+    if (!w) {
+        showUxHint(tr("Click a worksheet or a graph window first."));
         return;
+    }
 
     FFTDialog *sd = 0;
     if (w->inherits("MultiLayer")) {
@@ -926,6 +928,8 @@ void ApplicationWindow::showFFTDialog()
 
     if (sd)
         sd->exec();
+    else
+        showUxHint(tr("Click a worksheet or a graph window first."));
 }
 
 void ApplicationWindow::showSmoothDialog(int m)
@@ -950,8 +954,10 @@ void ApplicationWindow::showSmoothDialog(int m)
             }
         }
     }
-    if (!g && !srcTable)
+    if (!g && !srcTable) {
+        showUxHint(tr("Please open or select a worksheet first."));
         return;
+    }
 
     SmoothCurveDialog *sd = new SmoothCurveDialog(m, this);
     sd->setAttribute(Qt::WA_DeleteOnClose);
@@ -1000,8 +1006,10 @@ void ApplicationWindow::showInterpolationDialog()
             }
         }
     }
-    if (!g && !srcTable)
+    if (!g && !srcTable) {
+        showUxHint(tr("Please open or select a worksheet first."));
         return;
+    }
 
     InterpolationDialog *id = new InterpolationDialog(this);
     id->setAttribute(Qt::WA_DeleteOnClose);
@@ -1353,8 +1361,10 @@ void ApplicationWindow::translateCurveHor()
         return;
 
     QWidget *w = d_workspace.activeSubWindow();
-    if (!w || !w->inherits("MultiLayer"))
+    if (!w || !w->inherits("MultiLayer")) {
+        showUxHint(tr("Click or activate a 2D graph window first."));
         return;
+    }
 
     MultiLayer *plot = (MultiLayer *)w;
     QPointer<ApplicationWindow> self(this);
@@ -1390,8 +1400,10 @@ void ApplicationWindow::translateCurveVert()
         return;
 
     QWidget *w = d_workspace.activeSubWindow();
-    if (!w || !w->inherits("MultiLayer"))
+    if (!w || !w->inherits("MultiLayer")) {
+        showUxHint(tr("Click or activate a 2D graph window first."));
         return;
+    }
 
     MultiLayer *plot = (MultiLayer *)w;
     QPointer<ApplicationWindow> self(this);
@@ -1469,8 +1481,10 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
                                        bool plotBaseline, bool integratePeaks)
 {
     QWidget *w = d_workspace.activeSubWindow();
-    if (!w || !w->inherits("MultiLayer"))
+    if (!w || !w->inherits("MultiLayer")) {
+        showUxHint(tr("Click or activate a 2D graph window first."));
         return;
+    }
 
     MultiLayer *plot = static_cast<MultiLayer *>(w);
     if (plot->isEmpty())
@@ -4058,8 +4072,10 @@ void ApplicationWindow::attachClusterGadget()
 void ApplicationWindow::clearActiveGadget()
 {
     QWidget *w = d_workspace.activeSubWindow();
-    if (!w || !w->inherits("MultiLayer"))
+    if (!w || !w->inherits("MultiLayer")) {
+        showUxHint(tr("Click or activate a 2D graph window first."));
         return;
+    }
 
     MultiLayer *ml = static_cast<MultiLayer *>(w);
     for (QWidget *gw : ml->graphPtrs()) {
