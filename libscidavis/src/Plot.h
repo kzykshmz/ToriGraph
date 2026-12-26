@@ -125,6 +125,11 @@ public:
     void printFrame(QPainter *painter, const QRect &rect) const;
 
     QColor frameColor();
+    //! Sets the line (WindowText) or number (Text) colour of the plot frame or an axis. The colour
+    //! is also remembered on the widget: a style sheet set on any parent (theme change, page
+    //! backdrop when the zoom changes for an export) polishes the widget again and resets its
+    //! palette, and eventFilter() then puts the remembered colours back.
+    static void setInkColor(QWidget *w, QPalette::ColorRole role, const QColor &c);
     const QColor &paletteBackgroundColor() const;
 
     void print(QPainter *, const QRect &rect,

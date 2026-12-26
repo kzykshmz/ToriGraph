@@ -4328,12 +4328,63 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
     Graph *ag = 0;
     int curveID = 0;
     bool hasToriAutoscaleFonts = false;
+    // Axes whose range the user chose. The flags are stored after the category labels, but the
+    // labels and every replot of the plot in between already need them to keep the range.
+    int userRangeMask = 0;
+    QStringList axesOn, tickLabelsOn;
+    QFont numbersFonts[QwtPlot::axisCnt], titleFonts[QwtPlot::axisCnt];
+    bool fontsRead[QwtPlot::axisCnt][2] = {};
+    for (const QString &line : list) {
+        if (!line.startsWith(QLatin1String("<ToriAxisLocks")))
+            continue;
+        static const QRegularExpression rxMask(QStringLiteral(" mask=\"(\\d+)\""));
+        static const QRegularExpression rxUserRange(QStringLiteral(" userRange=\"(\\d+)\""));
+        userRangeMask = rxMask.match(line).captured(1).toInt()
+                & rxUserRange.match(line).captured(1).toInt();
+        break;
+    }
+    const auto flagUserRanges = [&ag, userRangeMask]() {
+        for (int a = 0; a < QwtPlot::axisCnt; ++a)
+            if ((userRangeMask & (1 << a)) != 0)
+                ag->setAxisRangeUserFixed(a, true);
+    };
+    // Gap and offset of the grouped bars: inserting a bar curve lays out the group again in curve
+    // order, so the values of the bars read before it have to be set again.
+    struct BarLayout
+    {
+        int curve;
+        int gap;
+        int offset;
+    };
+    QVector<BarLayout> barLayouts;
+    // The curves of the polar series are inserted before the first tag that names a curve by its
+    // number (<ToriBackbones>, <ToriCurveAlpha>).
+    const auto isPolarTag = [](const QString &line) {
+        return line.startsWith(QLatin1String("<ToriPolarPlot"))
+                || line.startsWith(QLatin1String("<ToriPolarSeries"));
+    };
+    const bool legendPlaceSaved =
+            list.indexOf(QRegularExpression(QStringLiteral("<ToriBackbones .* legendRelX=.*"))) >= 0;
+    bool polarSeriesRead = false;
     for (int j = 0; j < (int)list.count() - 1; j++) {
         QString s = list[j];
         const QString trimmedLine = s.trimmed();
         if (ag && trimmedLine.startsWith(QLatin1String("<Tori"))) {
             if (trimmedLine.startsWith(QLatin1String("<ToriAutoscaleFonts")))
                 hasToriAutoscaleFonts = true;
+            if (!polarSeriesRead) {
+                polarSeriesRead = true;
+                const Legend *leg = ag->legend();
+                const QPointF legendPos = leg ? QPointF(leg->xValue(), leg->yValue()) : QPointF();
+                for (const QString &line : list)
+                    if (isPolarTag(line))
+                        ag->restorePhase5Tag(line);
+                // the series put the legend at the top right
+                if (leg && legendPlaceSaved)
+                    ag->legend()->setOriginCoord(legendPos.x(), legendPos.y());
+            }
+            if (isPolarTag(trimmedLine))
+                continue;
             const QString tag = isModernFormulaLogBase10(app)
                     ? trimmedLine
                     : migrateLegacyRecalcLinksTag(trimmedLine);
@@ -4380,6 +4431,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
         } else if (s.startsWith(QLatin1String("EnabledAxes\t"))) {
             QStringList fList = s.split("\t");
             ag->enableAxes(fList);
+            axesOn = fList.mid(1);
         } else if (s.startsWith(QLatin1String("AxesBaseline\t"))) {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
             QStringList fList = s.split("\t", Qt::SkipEmptyParts);
@@ -4409,6 +4461,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             QStringList fList = s.split("\t");
             fList.pop_front();
             ag->setEnabledTickLabels(fList);
+            tickLabelsOn = fList;
         } else if (s.startsWith(QLatin1String("AxesColors\t"))) {
             QStringList fList = s.split("\t");
             fList.pop_front();
@@ -4630,6 +4683,13 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                         else if (curve.count() > (16 + s_offset))
                             ag->setBarsGap(curveID, curve[15 + s_offset].toInt(),
                                            curve[16 + s_offset].toInt());
+                        if (d_file_version >= 0x030000 && plotType != Graph::Histogram
+                            && curve.count() > (16 + s_offset)) {
+                            barLayouts.append({ curveID, curve[15 + s_offset].toInt(),
+                                                curve[16 + s_offset].toInt() });
+                            for (const BarLayout &bar : barLayouts)
+                                ag->setBarsGap(bar.curve, bar.gap, bar.offset);
+                        }
                     }
                     if (curve_loaded)
                         ag->updateCurveLayout(curveID, &cl);
@@ -4904,6 +4964,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                 ag->setScale(scl[0].toInt(), scl[1].toDouble(), scl[2].toDouble(),
                              scl[3].toDouble(), scl[4].toInt(), scl[5].toInt(), scl[6].toInt(),
                              bool(scl[7].toInt()));
+                flagUserRanges();
             }
         } else if (s.startsWith(QLatin1String("PlotTitle\t"))) {
             QStringList fList = s.split("\t");
@@ -4955,6 +5016,10 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
 
                 int axis = (fList[0].right(1)).toInt();
                 ag->setAxisTitleFont(axis, fnt);
+                if (axis < QwtPlot::axisCnt) {
+                    titleFonts[axis] = fnt;
+                    fontsRead[axis][1] = true;
+                }
             }
         } else if (s.startsWith(QLatin1String("AxisFont")) && s.indexOf('\t') == 9) {
             QStringList fList = s.split("\t");
@@ -4967,6 +5032,10 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
 
                 int axis = (fList[0].right(1)).toInt();
                 ag->setAxisFont(axis, fnt);
+                if (axis < QwtPlot::axisCnt) {
+                    numbersFonts[axis] = fnt;
+                    fontsRead[axis][0] = true;
+                }
             }
         } else if (s.startsWith(QLatin1String("AxesFormulas\t"))) {
             QStringList fList = s.split("\t");
@@ -5001,6 +5070,10 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             if (fList.size() >= 3) {
                 ag->setAxisLabelRotation(QwtPlot::xBottom, fList[1].toInt());
                 ag->setAxisLabelRotation(QwtPlot::xTop, fList[2].toInt());
+            }
+            if (fList.size() >= 5) {
+                ag->setAxisLabelRotation(QwtPlot::yLeft, fList[3].toInt());
+                ag->setAxisLabelRotation(QwtPlot::yRight, fList[4].toInt());
             }
         } else if (s.startsWith(QLatin1String("DrawAxesBackbone\t"))) {
             QStringList fList = s.split("\t");
@@ -5110,6 +5183,11 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                         break;
                     }
                 }
+            flagUserRanges(); // setting text labels cleared the flag
+            for (int i = 0; i < 4 && i < tickLabelsOn.size(); ++i) {
+                if (tickLabelsOn[i] == QLatin1String("0") && ag->hasTickLabelsOnAxis(i))
+                    ag->setTickLabelsOnAxis(i, false); // setting text labels shows them
+            }
         } else if (d_file_version < 69 && s.startsWith(QLatin1String("AxesTickLabelsCol\t"))) {
             QStringList fList = s.split("\t");
             if (fList.size() >= 5) {
@@ -5141,6 +5219,12 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
     }
     if (!ag)
         return nullptr;
+    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+        if (fontsRead[a][0] && fontsRead[a][1])
+            ag->restoreColorBarAxis(a, axesOn.value(a) != QLatin1String("0"),
+                                    tickLabelsOn.value(a) != QLatin1String("0"), numbersFonts[a],
+                                    titleFonts[a]);
+    }
     ag->replot();
     if (ag->isPiePlot()) {
         QwtPieCurve *c = (QwtPieCurve *)ag->curve(0);

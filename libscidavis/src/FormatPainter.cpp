@@ -560,6 +560,7 @@ bool FormatPainter::putText(Graph *g, const Graph::GraphSelection &sel, const Te
         if (!validAxis(sel.primaryId))
             return false;
         g->setAxisTitleFont(sel.primaryId, merged(g->axisTitleFont(sel.primaryId)));
+        g->setAxisColorManual(sel.primaryId, true);
         g->setAxisTitleColor(sel.primaryId, fmt.color);
         return true;
     case Graph::GraphSelection::Axis: {
@@ -569,6 +570,7 @@ bool FormatPainter::putText(Graph *g, const Graph::GraphSelection &sel, const Te
         QStringList colors = g->axesNumColors();
         if (colors.size() == QwtPlot::axisCnt) {
             colors[sel.primaryId] = fmt.color.name(QColor::HexArgb);
+            g->setAxisColorManual(sel.primaryId, true);
             g->setAxesNumColors(colors);
         }
         return true;

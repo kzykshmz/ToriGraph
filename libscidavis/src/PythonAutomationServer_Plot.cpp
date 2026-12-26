@@ -3232,6 +3232,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             }
             if (!g->isAxisColorManual(QwtPlot::yRight) && !g->hasColorScaleOnAxis(QwtPlot::yRight))
                 g->setAxisColorAuto(QwtPlot::yRight, true);
+            // The curve was on the left axis while it was inserted, which cleared the title taken
+            // from the one curve there.
+            g->refreshAutoAxisTitlesFromColumns();
         }
         if (g->plotWidget()) {
             bool anyLocked = false;
@@ -3271,6 +3274,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         if (d_app)
             d_app->invalidateModelessGraphDialogs(ml);
         g->removeCurve(curveIdx);
+        g->updatePlot(); // autoscale to the remaining curves, as the GUI commands and undo do
         g->replot();
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);
@@ -5687,6 +5691,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                            : QStringLiteral("right"));
         if (optionalJsonBool(params, QStringLiteral("reset"), false)) {
             ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Reset Axis Color"));
+            g->setAxisColorManual(ax, true); // stop following the curve colour
             const QColor blk(Qt::black);
             if (ax == QwtPlot::yRight)
                 g->setRightAxisTitleColor(blk);
@@ -5741,7 +5746,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             throwInvalidParams(QStringLiteral("Valid curve index required for graph.sync_axis_color."));
 
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Sync Axis Color to Curve"));
-        g->syncAxisColorToCurve(ax, cIdx);
+        g->syncAxisColorToCurve(ax, cIdx, true);
         for (Graph *cand : ml->layersList()) {
             if (cand && cand->linkedParentLayer() == g && cand->plotWidget()
                 && cand->plotWidget()->axisEnabled(ax)) {

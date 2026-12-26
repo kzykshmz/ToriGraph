@@ -5560,6 +5560,13 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             || params.contains(QStringLiteral("axis_color"))
             || params.contains(QStringLiteral("title_color"))
             || params.contains(QStringLiteral("numbers_color"))) {
+            // An axis that follows the colour of its curve (the right axis of a double-Y graph)
+            // would take the curve colour back at the next replot.
+            for (const char *key : { "color", "axis_color", "title_color", "numbers_color" }) {
+                const QJsonValue v = params.value(QLatin1String(key));
+                if (!v.isUndefined() && !v.isNull())
+                    g->setAxisColorManual(ax, true);
+            }
             const QJsonValue baseColV = params.contains(QStringLiteral("color"))
                     ? params.value(QStringLiteral("color"))
                     : params.value(QStringLiteral("axis_color"));
@@ -5604,8 +5611,10 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             QStringList catList;
             for (const QJsonValue &cv : params.value(QStringLiteral("categories")).toArray())
                 catList << sanitizeUtf16Surrogates(cv.toString());
-            if (!catList.isEmpty())
-                invokeGraphSetCategoryLabels(d_app, g, ax, catList);
+            if (!catList.isEmpty()) {
+                invokeGraphSetCategoryLabels(d_app, g, ax, catList, hasLim || hasMin || hasMax);
+                g->refreshAutoAxisTitlesFromColumns();
+            }
         }
         if (params.contains(QStringLiteral("divide_by"))
             || params.contains(QStringLiteral("prefix"))
@@ -5685,6 +5694,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
 
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Set Category Labels"));
         invokeGraphSetCategoryLabels(d_app, g, ax, labels);
+        // Categories name themselves: the automatic title (a bare column name) goes now, not
+        // only when the project is opened again.
+        g->refreshAutoAxisTitlesFromColumns();
         if (params.contains(QStringLiteral("rotation"))
             || params.contains(QStringLiteral("label_rotation"))) {
             const int rot = params.contains(QStringLiteral("rotation"))
@@ -6722,7 +6734,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         double overlapScore = 0.0;
         if (hasPosition) {
             const int marginPx = parseBoundedInt(params, QStringLiteral("margin_px"), 12, 0, 256);
-            chosenAnchor = g->placeLegendAnchor(anchor, &overlapScore, marginPx);
+            chosenAnchor = g->placeLegendAnchorWidenPage(anchor, &overlapScore, marginPx);
         }
 
         if (hasVisible && !vis)
@@ -6769,7 +6781,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             }
         }
         double score = 0.0;
-        const QString chosenAnchor = g->placeLegendAnchor(anchor, &score, marginPx);
+        const QString chosenAnchor = g->placeLegendAnchorWidenPage(anchor, &score, marginPx);
         g->replot();
         undoGuard.commit();
         outResult[QStringLiteral("ok")] = true;

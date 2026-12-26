@@ -2775,6 +2775,45 @@ bool Graph::repositionAnchoredOutsideRightLegend()
     return true;
 }
 
+QString Graph::placeLegendAnchorWidenPage(LegendAnchor anchor, double *outOverlapScore,
+                                          int marginPx)
+{
+    const auto plotWidth = [this]() {
+        d_plot->updateLayout();
+        return d_plot->plotLayout() ? d_plot->plotLayout()->canvasRect().width() : 0;
+    };
+    const int before = d_plot ? plotWidth() : 0;
+    QString placed = placeLegendAnchor(anchor, outOverlapScore, marginPx);
+    MultiLayer *ml = multiLayerParent();
+    if (anchor != LegendOutsideRight || placed.isEmpty() || !ml
+        || (!ml->pageViewMode() && ml->pageUnit() == MultiLayer::UnitPx))
+        return placed;
+    for (Graph *other : ml->layersList()) {
+        if (other && other != this && !other->linkedParentLayer() && !ml->isInsetLayer(other))
+            return placed; // several panels: the page belongs to all of them
+    }
+    if (linkedParentLayer() || ml->isInsetLayer(this) || 2 * plotWidth() >= before)
+        return placed;
+
+    const MultiLayer::PageUnit unit = ml->pageUnit();
+    const double unitsPerMm = (unit == MultiLayer::UnitInch) ? 1.0 / 25.4
+            : (unit == MultiLayer::UnitCm)                   ? 0.1
+            : (unit == MultiLayer::UnitPx)                   ? 96.0 / 25.4
+                                                             : 1.0;
+    const double pxPerMm = qMax(0.25, ml->pageZoom()) * MultiLayer::screenPxPerMm();
+    // The legend and the axis labels settle at the new width, so the first pass can fall short.
+    for (int pass = 0; pass < 3 && plotWidth() < before; ++pass) {
+        const double curMm = ml->pageWidthPhysical() / unitsPerMm;
+        const double nextMm = qMin(250.0, curMm + (before - plotWidth()) / pxPerMm + 0.5);
+        if (nextMm <= curMm)
+            break;
+        ml->setPageSizePhysical(nextMm * unitsPerMm, ml->pageHeightPhysical(), unit, ml->pageDpi());
+        ml->fitLayersToPage();
+        placed = placeLegendAnchor(anchor, outOverlapScore, marginPx);
+    }
+    return placed;
+}
+
 QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, int marginPx)
 {
     if (outOverlapScore)

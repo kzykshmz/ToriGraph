@@ -422,9 +422,7 @@ Plot::Plot(QWidget *parent, QString) : QwtPlot(parent)
             scale->setTitle(title);
 
             //...same for axis color
-            QPalette pal = scale->palette();
-            pal.setColor(QPalette::WindowText, QColor(Qt::black));
-            scale->setPalette(pal);
+            setInkColor(scale, QPalette::WindowText, QColor(Qt::black));
 
             ScaleDraw *sd = new ScaleDraw();
             sd->setAxisFontHint(defaultTickFont);
@@ -502,6 +500,38 @@ Plot::Plot(QWidget *parent, QString) : QwtPlot(parent)
     setMargin(14);
     updateAxes();
     updateLayout();
+}
+
+namespace {
+const char kInkLineProp[] = "_toriInkLine";
+const char kInkNumbersProp[] = "_toriInkNumbers";
+
+void restoreInkColors(QWidget *w)
+{
+    QPalette pal = w->palette();
+    bool changed = false;
+    const auto restore = [&](const char *prop, QPalette::ColorRole role) {
+        const QColor c = w->property(prop).value<QColor>();
+        if (c.isValid() && pal.color(QPalette::Active, role) != c) {
+            pal.setColor(role, c);
+            changed = true;
+        }
+    };
+    restore(kInkLineProp, QPalette::WindowText);
+    restore(kInkNumbersProp, QPalette::Text);
+    if (changed)
+        w->setPalette(pal);
+}
+} // namespace
+
+void Plot::setInkColor(QWidget *w, QPalette::ColorRole role, const QColor &c)
+{
+    if (!w)
+        return;
+    QPalette pal = w->palette();
+    pal.setColor(role, c);
+    w->setPalette(pal);
+    w->setProperty(role == QPalette::Text ? kInkNumbersProp : kInkLineProp, c);
 }
 
 QColor Plot::frameColor()
@@ -3670,6 +3700,12 @@ void Plot::panAxisByPixels(int axis, int startPixel, int endPixel)
 bool Plot::eventFilter(QObject *object, QEvent *e)
 {
     Graph *g = qobject_cast<Graph *>(parent());
+
+    if (e->type() == QEvent::StyleChange || e->type() == QEvent::Polish) {
+        QWidget *w = qobject_cast<QWidget *>(object);
+        if (w && (w == this || qobject_cast<QwtScaleWidget *>(w)))
+            restoreInkColors(w);
+    }
 
     if (e->type() == QEvent::Paint) {
         syncTickPenWidths();

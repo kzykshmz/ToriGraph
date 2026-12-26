@@ -754,7 +754,9 @@ public slots:
     QFont axisFont(int axis);
     QFont axisNumbersFont(int axis) const;
     QFont legendFont() const;
-    void syncAxisColorToCurve(int qwtAxis, int curveIndex);
+    //! \param userChoice the user picked the curve: keep its colour also when the axis follows
+    //! the colour of its first curve and this is another one.
+    void syncAxisColorToCurve(int qwtAxis, int curveIndex, bool userChoice = false);
     void initFonts(const QFont &scaleTitleFnt, const QFont &numbersFnt);
 
     QColor axisTitleColor(int axis);
@@ -1138,6 +1140,10 @@ public:
     void setAxisBackboneVisible(int axis, bool visible);
     bool isAxisBackboneVisible(int axis) const;
     bool hasColorScaleOnAxis(int axis) const;
+    //! Showing a colour bar shows its axis and its labels and sets them in Arial. Puts back what
+    //! the user had chosen for the axis after a project or a copy has built the colour bar.
+    void restoreColorBarAxis(int axis, bool axisOn, bool labelsOn, const QFont &numbersFont,
+                             const QFont &titleFont);
     void addReferenceLine(const ReferenceLineSpec &spec);
     void setReferenceLines(const QVector<ReferenceLineSpec> &specs);
     QVector<ReferenceLineSpec> referenceLines() const;
@@ -1287,10 +1293,14 @@ public:
     {
         return (axis >= 0 && axis < 4) ? d_axis_color_manual[axis] : false;
     }
+    //! The user chose a colour for this axis: it no longer follows the colour of its curve.
     void setAxisColorManual(int axis, bool on)
     {
-        if (axis >= 0 && axis < 4)
+        if (axis >= 0 && axis < 4) {
             d_axis_color_manual[axis] = on;
+            if (on)
+                d_axis_color_auto[axis] = false;
+        }
     }
     //! Let the right axis follow the colour of its curve (for commands that move a curve there),
     //! unless the user chose a colour for the axis or it shows a colour bar.
@@ -1369,6 +1379,11 @@ public:
 
     QString placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore = nullptr,
                               int marginPx = 12);
+    //! placeLegendAnchor() for a command of the user. A legend outside the frame can leave next to
+    //! nothing of the plot on a narrow page: when the plot would lose more than half of its width,
+    //! the page of a single graph is widened by the space of the legend instead.
+    QString placeLegendAnchorWidenPage(LegendAnchor anchor, double *outOverlapScore = nullptr,
+                                       int marginPx = 12);
     int countRectCurveOverlapSamples(const QRect &rectLocal, int padPx = 0);
     //! Re-anchors an OutsideRight legend relative to the right canvas edge (D1-2).
     bool repositionAnchoredOutsideRightLegend();
@@ -1383,7 +1398,9 @@ public:
     int pendingLinkedParentIndex() const { return d_pending_linked_parent_idx; }
     void clearPendingLinkedParentIndex() { d_pending_linked_parent_idx = -1; }
 
-    void setCategoryLabels(int axis, const QStringList &labels);
+    //! \param keepUserRange keep the range the user chose for this axis as it is; otherwise the
+    //! axis shows all the categories.
+    void setCategoryLabels(int axis, const QStringList &labels, bool keepUserRange = false);
     QStringList categoryLabels(int axis) const;
     void setCustomTickLabels(int axis, const QVector<double> &positions,
                              const QStringList &labels, double rotationDeg = 0.0);
@@ -1663,6 +1680,11 @@ private:
     //! 抜けたのが軸題の元になるデータ曲線（\a removedDataCurve）なら空の層の軸題に戻す。
     void refreshAutoAxisTitlesAfterRemoval(bool removedDataCurve);
     void applyZeroSnapOnAutoAxes();
+    //! Range and ticks of the axes with text categories.
+    void layOutCategoryAxes();
+    //! Widens the range of a category axis so that it shows all points of the curves (lines,
+    //! symbols, areas) that were added to a bar or box plot.
+    void widenToNumericCurves(int axis, double *lo, double *hi);
     void applyLogAutoScalePositiveRange();
 };
 #endif // GRAPH_H

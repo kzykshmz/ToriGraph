@@ -1744,7 +1744,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "g.set_colorbar(palette='viridis', title='Intensity (a.u.)')" },
     { "graph.set_legend", "graph",
       "GraphProxy.set_legend(*, visible=None, position=None, columns=None, font_size=None, frame=None, framed=None, text=None, layer=None)",
-      "Configure legend visibility, anchor ('auto', 'top_right', 'top_left', 'bottom_right', 'bottom_left', 'outside_right'), columns, font size, and frame.",
+      "Configure legend visibility, anchor ('auto', 'top_right', 'top_left', 'bottom_right', 'bottom_left', 'outside_right'), columns, font size, and frame. On a narrow page 'outside_right' widens the page of a single graph instead of squeezing the plot.",
       "graph:str=''; visible:bool=null; position:str=null[auto|avoid_data|top_right|top_left|bottom_right|bottom_left|top_center|bottom_center|outside_right]; columns:int=null; font_size:float=null; frame:bool|int=null; framed:bool|int=null; x:float=null; y:float=null; text:str=null; layer:int=null",
       "g.set_legend(position='auto', frame=False)" },
     { "graph.auto_place_legend", "graph", "GraphProxy.auto_place_legend(layer=None)",

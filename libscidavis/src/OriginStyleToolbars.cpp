@@ -359,6 +359,7 @@ void setAxisTitleColorById(Graph *g, int axisId, const QColor &c)
 {
     if (!g)
         return;
+    g->setAxisColorManual(axisId, true);
     switch (axisId) {
     case QwtPlot::xBottom:
         g->setXAxisTitleColor(c);
@@ -381,6 +382,7 @@ void setAxisLineAndTickColorById(Graph *g, int axisId, const QColor &c)
 {
     if (!g || axisId < 0 || axisId >= 4)
         return;
+    g->setAxisColorManual(axisId, true);
     QStringList axisCols = g->axesColors();
     while (axisCols.size() < 4)
         axisCols.append(QStringLiteral("#000000"));
