@@ -1412,11 +1412,6 @@ struct GlobalFitSlot
         return 1.0;
     }
 
-    //! Reported value: on the bound when within the tolerance the single-curve fit uses.
-    double snapP(double p) const
-    {
-        return (mode == GBoundNone) ? p : Fit::snapToBound(p, lo, hi, refScale);
-    }
     //! -1 / +1 when the slot (solver value u) is held at its lower / upper bound, else 0.
     int boundSide(double u) const
     {
@@ -1434,6 +1429,17 @@ std::vector<int> slotKktSigns(const std::vector<GlobalFitSlot> &slotList, const 
         signs[k] = Fit::kktSignForBound(slotList[k].boundSide(uk), slotList[k].dPdU(uk));
     }
     return signs;
+}
+
+//! Description of the slots for Fit::settleAtBounds; slotList must outlive the result.
+std::vector<Fit::BoxedVariable> slotBox(const std::vector<GlobalFitSlot> &slotList)
+{
+    std::vector<Fit::BoxedVariable> box;
+    for (const GlobalFitSlot &sl : slotList) {
+        box.push_back({ sl.lo, sl.hi, sl.refScale, [&sl](double u) { return sl.mapUtoP(u); },
+                        [&sl](double u) { return sl.dPdU(u); } });
+    }
+    return box;
 }
 
 struct GlobalFitContext
@@ -1879,8 +1885,7 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
             sl.lo = lo;
             sl.hi = hi;
             sl.refScale = std::abs(hi - lo);
-            double t = std::max(1e-4, std::min(1.0 - 1e-4, (pInit - lo) / (hi - lo)));
-            u0.push_back(std::atanh(2.0 * t - 1.0));
+            u0.push_back(boxedStartValue(pInit, lo, hi));
         } else if (bounded && std::isfinite(lo)) {
             sl.mode = GBoundLower;
             sl.lo = lo;
@@ -2024,6 +2029,12 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
                 break;
             }
         }
+        if (!deltaConverged && d_convergence == Converged)
+            d_convergence = MaxIterationsReached;
+
+        std::vector<int> sides(n_free, 0);
+        if (!ctx.timedOut && hardErrorStatus == GSL_SUCCESS)
+            sides = settleAtBounds(s, &fdf, slotBox(ctx.freeSlots), maxIter - iter, &iter);
         d_last_iterations = iter;
 
         if (ctx.timedOut || hardErrorStatus != GSL_SUCCESS) {
@@ -2035,17 +2046,14 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
             gsl_vector_free(u_init);
             return false;
         }
-        if (!deltaConverged && d_convergence == Converged)
-            d_convergence = MaxIterationsReached;
 
         ctx.unpack(s->x, fittedParams);
         // A parameter on its bound reports the bound and a note, as in the single-curve fit.
         for (size_t k = 0; k < n_free; ++k) {
             const GlobalFitSlot &sl = ctx.freeSlots[k];
-            const double uk = gsl_vector_get(s->x, k);
-            if (sl.boundSide(uk) == 0)
+            if (sides[k] == 0)
                 continue;
-            const double pv = sl.snapP(sl.mapUtoP(uk));
+            const double pv = (sides[k] < 0) ? sl.lo : sl.hi;
             if (sl.curveIdx < 0) {
                 for (int m = 0; m < M; ++m)
                     fittedParams[size_t(m)][size_t(sl.paramIdx)] = pv;
@@ -2090,7 +2098,7 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
         std::vector<bool> slotPinned(n_free, false);
         for (size_t k = 0; k < n_free; ++k) {
             double dpdu = ctx.freeSlots[k].dPdU(gsl_vector_get(s->x, k));
-            if (std::abs(dpdu) > 1e-15) {
+            if (dpdu != 0.0) {
                 for (size_t i = 0; i < n_total; ++i)
                     gsl_matrix_set(J_u, i, k, gsl_matrix_get(J_u, i, k) / dpdu);
             } else {
@@ -2436,8 +2444,7 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
             sl.lo = lo;
             sl.hi = hi;
             sl.refScale = std::abs(hi - lo);
-            double t = std::max(1e-4, std::min(1.0 - 1e-4, (pInit - lo) / (hi - lo)));
-            u0.push_back(std::atanh(2.0 * t - 1.0));
+            u0.push_back(boxedStartValue(pInit, lo, hi));
         } else if (bounded && std::isfinite(lo)) {
             sl.mode = GBoundLower;
             sl.lo = lo;
@@ -2583,6 +2590,12 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
                 break;
             }
         }
+        if (!deltaConverged && d_convergence == Converged)
+            d_convergence = MaxIterationsReached;
+
+        std::vector<int> sides(n_free, 0);
+        if (!ctx.timedOut && hardErrorStatus == GSL_SUCCESS)
+            sides = settleAtBounds(s, &fdf, slotBox(ctx.freeSlots), effMaxIter - iter, &iter);
         d_last_iterations = iter;
 
         if (ctx.timedOut || hardErrorStatus != GSL_SUCCESS) {
@@ -2594,16 +2607,13 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
             gsl_vector_free(u_init);
             return false;
         }
-        if (!deltaConverged && d_convergence == Converged)
-            d_convergence = MaxIterationsReached;
 
         ctx.unpack(s->x, pOpt);
         for (size_t k = 0; k < n_free; ++k) {
             const GlobalFitSlot &sl = ctx.freeSlots[k];
-            const double uk = gsl_vector_get(s->x, k);
-            if (sl.boundSide(uk) == 0)
+            if (sides[k] == 0)
                 continue;
-            pOpt[size_t(sl.paramIdx)] = sl.snapP(sl.mapUtoP(uk));
+            pOpt[size_t(sl.paramIdx)] = (sides[k] < 0) ? sl.lo : sl.hi;
             addBoundNote(d_param_names[sl.paramIdx], pOpt[size_t(sl.paramIdx)]);
         }
         gsl_blas_ddot(s->f, s->f, &ssr);
@@ -2640,7 +2650,7 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
         std::vector<bool> slotPinned(n_free, false);
         for (size_t k = 0; k < n_free; ++k) {
             double dpdu = ctx.freeSlots[k].dPdU(gsl_vector_get(s->x, k));
-            if (std::abs(dpdu) > 1e-15) {
+            if (dpdu != 0.0) {
                 for (size_t i = 0; i < n; ++i)
                     gsl_matrix_set(J_u, i, k, gsl_matrix_get(J_u, i, k) / dpdu);
             } else {
