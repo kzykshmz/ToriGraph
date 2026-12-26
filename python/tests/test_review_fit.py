@@ -36,3 +36,18 @@ def test_piecewise_three_segments_refines_close_and_edge_knots(tg_app, knots):
 def test_piecewise_three_segments_refines_noisy_close_knots(tg_app):
     res = _piecewise(tg_app, (4.9, 5.2), noise=0.01)
     assert res["breakpoints_x"] == pytest.approx([4.9, 5.2], abs=0.03)
+
+
+@pytest.mark.parametrize("tau", [0.005, 0.01, 0.5, 0.995])
+def test_quantile_fit_uses_the_requested_tau(tg_app, tau):
+    rng = random.Random(4)
+    x = [0.0125 * i for i in range(800)]
+    y = [1 + 0.5 * v + rng.gauss(0, 1) for v in x]
+    t = _table(tg_app, X=x, Y=y)
+    res = tg_app.fit_quantile(tau=tau, table=t, x_col="X", y_col="Y")
+    below = sum(b < res["intercept"] + res["slope"] * a - 1e-3 for a, b in zip(x, y))
+    # Optimum of the check loss: (points below) <= n * tau <= (points below + on the line).
+    assert below <= 800 * tau + 1e-9
+    assert 800 * tau - below <= 2 + 1e-9
+    report = tg_app.table(res["table"]).get_data_dict()
+    assert any(isinstance(v, float) and v == pytest.approx(tau) for col in report.values() for v in col)

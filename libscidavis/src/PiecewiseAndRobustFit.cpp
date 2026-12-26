@@ -951,6 +951,18 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
     return true;
 }
 
+// Any tau in (0, 1) is a valid quantile; only the ends themselves are kept out.
+static double clampedQuantileTau(double tau)
+{
+    return std::clamp(tau, 1e-9, 1.0 - 1e-9);
+}
+
+static QString quantileTauText(double tau)
+{
+    const bool twoDecimals = std::fabs(100.0 * tau - std::round(100.0 * tau)) < 1e-9;
+    return twoDecimals ? QString::number(tau, 'f', 2) : QString::number(tau, 'g', 6);
+}
+
 static bool computeRobustOrQuantileCore(const std::vector<double> &xv,
                                         const std::vector<double> &yv,
                                         PiecewiseAndRobustFit::RobustMethod method,
@@ -1017,7 +1029,7 @@ static bool computeRobustOrQuantileCore(const std::vector<double> &xv,
     for (size_t i = 0; i < n; ++i)
         candIntercepts[i] = yv[i] - curSlope * xv[i];
 
-    const double tau = std::clamp(quantileTau, 0.01, 0.99);
+    const double tau = clampedQuantileTau(quantileTau);
     double curIntercept = (method == PiecewiseAndRobustFit::QuantileReg)
             ? computeVectorQuantile(std::move(candIntercepts), tau)
             : computeVectorMedian(std::move(candIntercepts));
@@ -1464,7 +1476,7 @@ PiecewiseAndRobustFit::fitRobustOrQuantileLinear(ApplicationWindow *app, Graph *
     case QuantileReg:
         methodTag = QStringLiteral("QuantileReg");
         methodDisplay = QObject::tr("Quantile Regression (tau=%1)")
-                                .arg(std::clamp(quantileTau, 0.01, 0.99), 0, 'f', 2);
+                                .arg(quantileTauText(clampedQuantileTau(quantileTau)));
         break;
     }
 
@@ -1528,7 +1540,7 @@ PiecewiseAndRobustFit::fitRobustOrQuantileLinear(ApplicationWindow *app, Graph *
         tbl->column(2)->setValueAt(3, 0.0);
 
         tbl->column(0)->setTextAt(4, QStringLiteral("Quantile_Tau"));
-        tbl->column(1)->setValueAt(4, (method == QuantileReg) ? std::clamp(quantileTau, 0.01, 0.99)
+        tbl->column(1)->setValueAt(4, (method == QuantileReg) ? clampedQuantileTau(quantileTau)
                                                               : 0.5);
         tbl->column(2)->setValueAt(4, 0.0);
 
