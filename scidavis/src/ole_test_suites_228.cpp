@@ -666,6 +666,48 @@ void presetUndoZoom228(ApplicationWindow *w)
     ml->askOnCloseEvent(false);
 }
 
+// 228k: the recalculation badge keeps off the notes of the graph and is translated.
+void recalcBadge228(ApplicationWindow *w, const QString &lang)
+{
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Badge228"));
+    Graph *g = ml->activeGraph();
+    Table *t = w->table(QStringLiteral("Badge228"));
+    RecalcManager *mgr = RecalcManager::instance(w);
+    mgr->registerLink(w, g, t, g->analysableCurvesList().value(0), QStringLiteral("BadgeFit228"),
+                      RecalcManager::OpLinearFit);
+    pump228();
+    QWidget *canvas = g->plotWidget()->canvas();
+    auto *badge = canvas->findChild<QPushButton *>(QStringLiteral("ToriGraphRecalcLockBadge"));
+    check228(badge && badge->isVisible(), "228k: no badge");
+    if (!badge)
+        return;
+    const QString want = lang == QLatin1String("ja") ? QString::fromUtf8("[自動 ✓]")
+                                                     : QString::fromUtf8("[Auto ✓]");
+    check228(badge->text() == want,
+             qPrintable(QStringLiteral("228k (%1): badge text %2").arg(lang, badge->text())));
+    Legend *note = g->newLegend(QStringLiteral("Gauss (Condition A)\nR = 0.99"));
+    auto covered = [&]() {
+        for (int id : g->textMarkerKeys())
+            if (Legend *l = g->textMarker(id))
+                if (l->isVisible() && l->rect().intersects(badge->geometry()))
+                    return true;
+        return false;
+    };
+    for (const QPoint &p : { QPoint(10, 10), QPoint(canvas->width() - 150, 10), QPoint(10, 10) }) {
+        note->setOrigin(p);
+        g->replot();
+        canvas->grab(); // the test desktop is hidden: nothing is painted by itself there
+        pump228();
+        check228(!covered() && canvas->rect().contains(badge->geometry()),
+                 "228k: the badge covers a note");
+    }
+    mgr->setGraphRecalcMode(g, RecalcManager::Disabled);
+    check228(badge->text() == (lang == QLatin1String("ja") ? QString::fromUtf8("[再計算オフ]")
+                                                           : QStringLiteral("[Recalc Off]")),
+             "228k: text of the switched-off badge");
+    ml->askOnCloseEvent(false);
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -693,6 +735,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         dataMenu228(w);
         digitizer228(w, lang);
         guideCheckBox228(w);
+        recalcBadge228(w, lang);
         pageSize228(w);
         inspectorUndo228(w);
         presetUndoZoom228(w);

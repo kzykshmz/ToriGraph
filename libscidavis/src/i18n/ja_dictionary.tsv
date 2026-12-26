@@ -8792,4 +8792,9 @@ Workspace Window Tabs	ワークスペースウィンドウタブ	ApplicationWind
 Docked Panel Tabs	ドックパネルタブ	ApplicationWindow
 Workbook Sheet Tabs	ワークブックシートタブ	WorkbookManager
 Matrix Control Tabs	行列コントロールタブ	MatrixView
+[Auto ✓]	[自動 ✓]
+[Manual ✓]	[手動 ✓]
+[Recalc Off]	[再計算オフ]
+[Recalc Error !]	[再計算エラー !]
+[Recalc Pending !]	[再計算待ち !]
 A page in px follows its window and is now %1 x %2 px. Turn on Page View Mode or use mm to set the size exactly.	px 単位のページはウィンドウの大きさに従うため、現在 %1 x %2 px です。大きさを正確に決めるには、ページ表示モードをオンにするか、mm で指定してください。

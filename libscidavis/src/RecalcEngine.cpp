@@ -66,6 +66,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTimer>
 #include <QScopedValueRollback>
 #include <QSet>
 #include <QSettings>
@@ -2615,6 +2616,63 @@ bool RecalcManager::executeLink(RecalcLink &link)
     return true;
 }
 
+namespace {
+//! Keep the badge in a corner of the plot area that no legend or note occupies (the upper left
+//! one if all are taken).
+void placeLockBadge(Graph *g, QWidget *badge)
+{
+    const QWidget *canvas = badge->parentWidget();
+    const int right = canvas->width() - badge->width() - 8;
+    const int bottom = canvas->height() - badge->height() - 8;
+    QPoint pos(8, 8);
+    for (const QPoint &corner :
+         { QPoint(8, 8), QPoint(right, 8), QPoint(8, bottom), QPoint(right, bottom) }) {
+        const QRect r(corner, badge->size());
+        if (!canvas->rect().contains(r))
+            continue;
+        bool taken = false;
+        for (int id : g->textMarkerKeys()) {
+            const Legend *note = g->textMarker(id);
+            if (note && note->isVisible() && note->rect().intersects(r))
+                taken = true;
+        }
+        if (!taken) {
+            pos = corner;
+            break;
+        }
+    }
+    if (badge->pos() != pos)
+        badge->move(pos);
+}
+
+//! Looks at the badge's place again after the canvas was drawn, when the notes have their place.
+class LockBadgePlacer : public QObject
+{
+public:
+    LockBadgePlacer(Graph *g, QWidget *badge) : QObject(badge), d_graph(g), d_badge(badge)
+    {
+        d_timer.setSingleShot(true);
+        connect(&d_timer, &QTimer::timeout, this, [this]() {
+            if (d_graph && !d_badge->isHidden())
+                placeLockBadge(d_graph, d_badge);
+        });
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Paint && !d_timer.isActive())
+            d_timer.start(0);
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QPointer<Graph> d_graph;
+    QWidget *d_badge;
+    QTimer d_timer;
+};
+} // namespace
+
 void RecalcManager::updateLockBadge(Graph *g)
 {
     if (!g || !g->plotWidget() || !g->plotWidget()->canvas())
@@ -2650,6 +2708,7 @@ void RecalcManager::updateLockBadge(Graph *g)
         badge->setObjectName(QStringLiteral("ToriGraphRecalcLockBadge"));
         badge->setFocusPolicy(Qt::NoFocus);
         badge->setCursor(Qt::PointingHandCursor);
+        canvas->installEventFilter(new LockBadgePlacer(g, badge));
         QPointer<Graph> safeG(g);
         QObject::connect(badge, &QPushButton::clicked, this, [this, safeG]() {
             if (!safeG)
@@ -2728,42 +2787,42 @@ void RecalcManager::updateLockBadge(Graph *g)
     }
 
     const bool dirty = hasDirtyLinks(g);
-    QString text;
+    const char *text = nullptr;
     QString style;
     QString state;
 
     const QString errText = lastError(g);
 
     if (!anyEnabled) {
-        text = QStringLiteral("[Recalc Off]");
+        text = QT_TR_NOOP("[Recalc Off]");
         state = QStringLiteral("Disabled");
         style = QStringLiteral(
                 "QPushButton { background-color: rgba(120, 120, 120, 210); color: #ffffff; "
                 "font-weight: bold; font-size: 9pt; border: 1px solid #505050; "
                 "border-radius: 4px; padding: 2px 6px; }");
     } else if (!errText.isEmpty()) {
-        text = QStringLiteral("[Recalc Error !]");
+        text = QT_TR_NOOP("[Recalc Error !]");
         state = QStringLiteral("Error");
         style = QStringLiteral(
                 "QPushButton { background-color: rgba(190, 40, 40, 235); color: #ffffff; "
                 "font-weight: bold; font-size: 9pt; border: 1px solid #701818; "
                 "border-radius: 4px; padding: 2px 6px; }");
     } else if (dirty) {
-        text = QStringLiteral("[Recalc Pending !]");
+        text = QT_TR_NOOP("[Recalc Pending !]");
         state = QStringLiteral("Pending");
         style = QStringLiteral(
                 "QPushButton { background-color: rgba(230, 175, 25, 235); color: #181818; "
                 "font-weight: bold; font-size: 9pt; border: 1px solid #8a6400; "
                 "border-radius: 4px; padding: 2px 6px; }");
     } else if (anyAuto) {
-        text = QStringLiteral("[Auto \xE2\x9C\x93]");
+        text = QT_TR_NOOP("[Auto \xE2\x9C\x93]");
         state = QStringLiteral("Auto");
         style = QStringLiteral(
                 "QPushButton { background-color: rgba(34, 139, 34, 225); color: #ffffff; "
                 "font-weight: bold; font-size: 9pt; border: 1px solid #145a14; "
                 "border-radius: 4px; padding: 2px 6px; }");
     } else {
-        text = QStringLiteral("[Manual \xE2\x9C\x93]");
+        text = QT_TR_NOOP("[Manual \xE2\x9C\x93]");
         state = QStringLiteral("Manual");
         style = QStringLiteral(
                 "QPushButton { background-color: rgba(65, 105, 155, 220); color: #ffffff; "
@@ -2771,7 +2830,7 @@ void RecalcManager::updateLockBadge(Graph *g)
                 "border-radius: 4px; padding: 2px 6px; }");
     }
 
-    badge->setText(text);
+    badge->setText(QObject::tr(text));
     badge->setToolTip(errText.isEmpty()
                               ? QObject::tr("Dynamic Recalculation (%1 active link(s))").arg(nActive)
                               : QObject::tr("Dynamic Recalculation (%1 active link(s))\n%2")
@@ -2779,11 +2838,11 @@ void RecalcManager::updateLockBadge(Graph *g)
                                         .arg(errText));
     badge->setStyleSheet(style);
     badge->adjustSize();
-    badge->move(8, 8);
+    placeLockBadge(g, badge);
     badge->show();
     badge->raise();
 
-    g->setProperty("recalcLockBadgeText", text);
+    g->setProperty("recalcLockBadgeText", QString::fromUtf8(text));
     g->setProperty("recalcLockState", state);
 }
 
