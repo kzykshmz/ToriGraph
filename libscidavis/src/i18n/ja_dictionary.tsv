@@ -255,6 +255,7 @@ Global Curve Fit (S&hared Parameters)...	グローバルフィット (共有パ�
 &Go to Cell	指定セルへ移動(&G)
 &Graph	グラフ(&G)
 Graph Inspector Dock (&Z)	オブジェクトマネージャ(&Z)
+Object Manager (&Z)	オブジェクトマネージャ(&Z)
 &Graph Toolbar	グラフツールバー(&G)
 &Gray Scale	グレースケール(&G)
 &Gray Scale Map	グレースケールマップ(&G)
@@ -7961,8 +7962,10 @@ Drag a frame handle	枠のハンドルをドラッグ
 Resize the plot frame	描画枠の大きさを変更
 Ctrl+Drag a handle	Ctrl+ハンドルをドラッグ
 Scale all text in proportion	全文字を比例して拡大・縮小
-Ctrl+Wheel	Ctrl+ホイール
+Ctrl+Wheel outside the frame	枠の外で Ctrl+ホイール
 Zoom the page in fixed steps (Ctrl+0: 100%)	ページを決まった倍率で拡大・縮小 (Ctrl+0: 100%)
+Ctrl+Wheel inside the frame	枠の中で Ctrl+ホイール
+Zoom the X and Y axes; Ctrl+R shows all data (ribbon interface: zoom the page)	X・Y軸の範囲を拡大・縮小。Ctrl+R で全データ表示 (リボン UI ではページを拡大・縮小)
 Alt+Wheel over an axis	軸の上で Alt+ホイール
 Zoom the axis range (Shift+Wheel also works)	軸範囲を拡大・縮小 (Shift+ホイールでも可)
 Arrow keys	矢印キー
@@ -7996,6 +7999,7 @@ Tips for this graph	グラフの操作のヒント
 <b>Double-click</b> a title, axis or text to edit it in place (F2).	タイトル・軸・テキストを<b>ダブルクリック</b>するとその場で編集できます (F2)。
 <b>Drag</b> to move; drag the frame handles to resize (Ctrl+drag scales all text).	<b>ドラッグ</b>で移動、枠のハンドルのドラッグで大きさを変更できます (Ctrl+ドラッグで全文字を拡大・縮小)。
 <b>Ctrl+Wheel</b> zooms the page; Ctrl+0 returns to 100%.	<b>Ctrl+ホイール</b>で表示を拡大・縮小、Ctrl+0 で 100% に戻ります。
+<b>Ctrl+Wheel</b> inside the frame zooms the axes (Ctrl+R shows all data); outside the frame it zooms the page (Ctrl+0: 100%).	枠の中での<b>Ctrl+ホイール</b>は軸範囲を拡大・縮小し (Ctrl+R で全データ表示)、枠の外ではページを拡大・縮小します (Ctrl+0 で 100%)。
 <b>Right-click</b> a curve to change its color, line width or style.	曲線を<b>右クリック</b>すると色・線幅・線種を変えられます。
 <b>[</b> and <b>]</b> select the previous / next curve.	<b>[</b> と <b>]</b> で前 / 次の曲線を選びます。
 Don't show again	次回から表示しない

@@ -55,6 +55,8 @@
 //   229f The row numbers of a matrix fit into its rows in both interface styles.
 //   229g The tabs of the Welch PSD dialog are not cut off.
 //   229h graph.set_axis unit_format also rewrites an axis title that was typed in.
+//   229i The in-app texts about Ctrl+Wheel, and the name of the Object Manager in the View menu,
+//        follow the interface style.
 // =============================================================================
 
 namespace {
@@ -470,6 +472,38 @@ void unitFormatOfTypedTitle229()
              "229h: a title without a unit stays");
 }
 
+void wheelTextsFollowStyle229()
+{
+    for (const char *style : { "originpro", "torigraph" }) {
+        const bool origin = qstrcmp(style, "originpro") == 0;
+        InteractiveApp229 app(style);
+        ApplicationWindow *w = app.win;
+        w->switchToEnglish();
+        Table *t = data229(w);
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        app.activate(ml);
+        FirstRunGuideCard card(ml);
+        QString text;
+        for (QLabel *l : card.findChildren<QLabel *>())
+            text += l->text();
+        check229(text.contains(QLatin1String("Ctrl+Wheel")), "229i: tip about Ctrl+Wheel");
+        check229(text.contains(QLatin1String("zooms the axes")) == origin,
+                 "229i: Ctrl+Wheel inside the frame zooms the axes only in GUI 1.0.0");
+        const QString action = w->findChild<QAction *>(QStringLiteral("actionToggleGraphInspector"))->text().remove(QLatin1Char('&'));
+        check229(action.startsWith(QLatin1String("Object Manager")) == origin,
+                 "229i: View menu names the panel like its title");
+    }
+    AppWinGuard229 app;
+    int wheelRows = 0;
+    for (const ToriShortcuts::Entry &e : ToriShortcuts::collectEntries(app.win)) {
+        wheelRows += e.shortcut.contains(QLatin1String("Ctrl+Wheel"))
+                        || e.shortcut.contains(QStringLiteral("Ctrl+\u30db\u30a4\u30fc\u30eb"))
+                ? 1
+                : 0;
+    }
+    check229(wheelRows == 2, "229i: shortcut list: Ctrl+Wheel outside and inside the frame");
+}
+
 } // namespace
 
 int runSuite229ReviewOleRpc(ApplicationWindow *mw)
@@ -486,6 +520,7 @@ int runSuite229ReviewOleRpc(ApplicationWindow *mw)
     welchTabs229(true);
     welchTabs229(false);
     unitFormatOfTypedTitle229();
+    wheelTextsFollowStyle229();
 
     if (g229Failures == 0)
         std::cout << "[PASS] Suite 229 passed.\n";
