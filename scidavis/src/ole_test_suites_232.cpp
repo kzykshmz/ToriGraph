@@ -255,6 +255,28 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
                  "c: panels without tick labels have another range than the outer one");
     }
 
+    // --- 232d: S(t) of a Kaplan-Meier graph is a step curve that drops at the event times ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Km232"), 5, 2);
+        const double times[] = { 0.2, 0.3, 0.3, 0.5, 0.8 };
+        const double events[] = { 1, 1, 0, 1, 1 };
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, times[r]);
+            t->setCell(r, 1, events[r]);
+        }
+        MultiLayer *ml = GraphStatsAndSurfaceFit::plotKaplanMeier(mw, t, t->colName(0), t->colName(1));
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        QwtPlotCurve *c = g ? g->curve(0) : nullptr;
+        check232(c != nullptr, "d: no Kaplan-Meier graph");
+        if (c) {
+            check232(c->style() == QwtPlotCurve::Steps && c->testCurveAttribute(QwtPlotCurve::Inverted),
+                     "d: survival drawn with slanted lines or with the value of the next event");
+            check232(g->curveType(0) == Graph::VerticalSteps, "d: curve type is not vertical steps");
+            check232(std::fabs(axisHigh(g, QwtPlot::xBottom) - 0.84) < 1e-9,
+                     "d: time axis does not follow times below 1");
+        }
+    }
+
     if (g232Failures == 0)
         std::cout << "[PASS] Suite 232 passed.\n";
     return g232Failures == 0 ? 0 : 1;

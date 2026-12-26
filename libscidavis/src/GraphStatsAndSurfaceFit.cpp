@@ -3905,8 +3905,11 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
         for (int gIdx = 0; gIdx < G; ++gIdx) {
             int baseC = 3 * gIdx;
             if (g->insertCurve(kmTbl, kmTbl->colName(baseC), kmTbl->colName(baseC + 1),
-                               Graph::HorizontalSteps)) {
+                               Graph::VerticalSteps)) {
                 int cIdx = g->curves() - 1;
+                // S(t) keeps its value until the next event and drops there. insertCurve() alone
+                // stores the type but leaves straight lines between the points.
+                g->setCurveStyle(cIdx, 6);
                 g->setCurvePen(cIdx, QPen(kColors[gIdx % 6], 2, Qt::SolidLine));
             }
         }
@@ -3918,7 +3921,8 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
         } else {
             g->setTitle(QObject::tr("Kaplan-Meier Survival Curve"));
         }
-        g->setScale(QwtPlot::xBottom, 0.0, std::max(1.0, maxTimeAll * 1.05));
+        const double timeSpan = (maxTimeAll > 0.0) ? maxTimeAll : 1.0;
+        g->setScale(QwtPlot::xBottom, 0.0, 1.05 * timeSpan);
         g->setScale(QwtPlot::yLeft, 0.0, 1.05);
         if (g->legend())
             g->legend()->setText(g->legendText());
@@ -3931,7 +3935,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
                                     .arg(logRankDf)
                                     .arg(logRankP, 0, 'g', 4)
                                     .arg(starRatingForP(logRankP));
-            addTextLabelOnGraph(g, 0.52 * std::max(1.0, maxTimeAll), 0.25, lrBox,
+            addTextLabelOnGraph(g, 0.52 * timeSpan, 0.25, lrBox,
                                 QColor(25, 25, 25), false, -1);
             g->replot();
         }
