@@ -86,6 +86,9 @@ QVector<TextElement> collectElements(MultiLayer *ml, QRect *pageOut = nullptr);
 //! Checks every text element of the page. Cheap enough for a debounced run after each edit,
 //! but not for every repaint.
 Report check(MultiLayer *ml);
+//! True when the two elements of \a p sit on a layer and on the parent it is linked to
+//! (Graph::linkedParentLayer), i.e. on axes drawn around the same frame.
+bool isLinkedLayerPair(MultiLayer *ml, const Problem &p);
 
 QString elementName(ElementKind kind);
 QString elementNameEnglish(ElementKind kind);
