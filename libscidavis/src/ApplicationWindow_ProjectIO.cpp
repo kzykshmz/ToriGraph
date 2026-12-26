@@ -1606,6 +1606,24 @@ void ApplicationWindow::untrackOpenedProjectFile()
     d_external_change_notified = false;
 }
 
+void ApplicationWindow::restoreProjectFileTracking(const QString &fn, bool readOnly)
+{
+    releaseProjectFileLock();
+    untrackOpenedProjectFile();
+    if (!QFileInfo::exists(fn)
+        || !(fn.endsWith(QLatin1String(".sciprj"), Qt::CaseInsensitive)
+             || fn.endsWith(QLatin1String(".sciprj.gz"), Qt::CaseInsensitive)
+             || fn.endsWith(QLatin1String(".qti"), Qt::CaseInsensitive)
+             || fn.endsWith(QLatin1String(".qti.gz"), Qt::CaseInsensitive))) {
+        return;
+    }
+    if (readOnly)
+        d_project_read_only_lock = true;
+    else
+        (void)acquireProjectFileLock(fn, false);
+    trackOpenedProjectFile(fn);
+}
+
 void ApplicationWindow::trackOpenedProjectFile(const QString &fn)
 {
     untrackOpenedProjectFile();

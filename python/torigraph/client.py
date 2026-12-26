@@ -155,7 +155,9 @@ def _cleanup_spawned_session(
             pass
 
 
-_MAX_RPC_FRAME_BYTES = 64 * 1024 * 1024
+# Guards only against an endless line. The 64 MiB frame limit of the server is for requests:
+# its answers (a 2000 x 2000 matrix, a column with millions of rows) may be much larger.
+_MAX_RPC_RESPONSE_BYTES = 2 * 1024 * 1024 * 1024
 
 
 def _is_ascii_digits(value: str) -> bool:
@@ -295,9 +297,10 @@ def _extract_series_attrs(seq: Any) -> Dict[str, str]:
 
 def _coerce_1d_sequence(seq: Any) -> List[Any]:
     """Convert any 1D iterable, numpy ndarray, pandas Series, or polars Series to a sanitized Python list."""
-    if isinstance(seq, (str, bytes, bytearray)):
+    # (iterating over a DataFrame would give its column labels, not values)
+    if isinstance(seq, (str, bytes, bytearray)) or _is_dataframe_like(seq):
         raise TypeError(f"Expected 1D sequence of column values, got {type(seq).__name__}.")
-    if hasattr(seq, "to_list") and callable(seq.to_list) and not _is_dataframe_like(seq):
+    if hasattr(seq, "to_list") and callable(seq.to_list):
         raw = seq.to_list()
     elif _is_ndarray_like(seq):
         ndim = int(seq.ndim)
@@ -307,13 +310,27 @@ def _coerce_1d_sequence(seq: Any) -> List[Any]:
             raw = [row[0] for row in seq.tolist()]
         else:
             raise ValueError(f"Column values expect a 1D array, got shape {tuple(seq.shape)}.")
-    elif hasattr(seq, "tolist") and callable(seq.tolist) and not _is_dataframe_like(seq):
+    elif hasattr(seq, "tolist") and callable(seq.tolist):
         raw = seq.tolist()
     elif isinstance(seq, (list, tuple)):
         raw = seq
     else:
         raw = list(seq)
     return [_coerce_scalar(v) for v in raw]
+
+
+def _unique_column_names(names: Sequence[str]) -> List[str]:
+    """Rename repeated names to ``"A 1"``, ``"A 2"``, ... without taking a name that is in use."""
+    seen = set()
+    out: List[str] = []
+    for name in names:
+        unique, n = name, 0
+        while unique in seen or (n > 0 and unique in names):
+            n += 1
+            unique = f"{name} {n}"
+        seen.add(unique)
+        out.append(unique)
+    return out
 
 
 def _coerce_tabular_input(
@@ -399,15 +416,20 @@ def _coerce_tabular_input(
             if include_index is not None
             else (idx is not None and idx_name is not None and bool(str(idx_name).strip()))
         )
+        col_labels = list(data.columns)
+        names = [str(c) for c in col_labels]
         if use_index and idx is not None:
             iname = str(idx_name).strip() if (idx_name is not None and str(idx_name).strip()) else "Index"
+            names = [iname, *names]
             ordered.append(iname)
             cols_dict[iname] = _coerce_1d_sequence(idx)
             designations[iname] = "X"
 
-        for col in data.columns:
-            cname = str(col)
+        names = _unique_column_names(names)[len(ordered):]
+        for i, (col, cname) in enumerate(zip(col_labels, names)):
             ser = data[col]
+            if _is_dataframe_like(ser):  # repeated label: data[col] is every column named so
+                ser = data.iloc[:, i]
             ordered.append(cname)
             cols_dict[cname] = _coerce_1d_sequence(ser)
             s_attrs = _extract_series_attrs(ser)
@@ -443,8 +465,7 @@ def _coerce_tabular_input(
     if isinstance(data, Mapping):
         cols_dict = {}
         raw_cols = []
-        for k, val in data.items():
-            ck = str(k)
+        for ck, val in zip(_unique_column_names([str(k) for k in data]), data.values()):
             raw_cols.append(ck)
             cols_dict[ck] = _coerce_1d_sequence(val)
             s_attrs = _extract_series_attrs(val)
@@ -1219,15 +1240,15 @@ class _TcpTransport:
                         f"Timed out after {t:.1f}s waiting for a response from {self.endpoint}."
                     )
                 self._sock.settimeout(max(0.01, rem))
-                line = self._reader.readline(_MAX_RPC_FRAME_BYTES + 2)
+                line = self._reader.readline(_MAX_RPC_RESPONSE_BYTES + 2)
                 if not line:
                     raise TransportError(f"Connection closed by ToriGraph ({self.endpoint}).")
-                if len(line) > _MAX_RPC_FRAME_BYTES and (
-                    not line.endswith(b"\n") or len(line.rstrip(b"\r\n")) > _MAX_RPC_FRAME_BYTES
+                if len(line) > _MAX_RPC_RESPONSE_BYTES and (
+                    not line.endswith(b"\n") or len(line.rstrip(b"\r\n")) > _MAX_RPC_RESPONSE_BYTES
                 ):
                     self.close()
                     raise TransportError(
-                        f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self.endpoint}."
+                        f"RPC response frame exceeded {_MAX_RPC_RESPONSE_BYTES} bytes on {self.endpoint}."
                     )
                 stripped = line.strip()
                 if stripped:
@@ -1486,30 +1507,33 @@ class _LocalPipeTransport:
         """
         t = self._effective_timeout(timeout)
         deadline = time.monotonic() + t
+        searched = 0  # bytes of the buffer known to hold no line end
         try:
             if self._win_handle is not None:
                 peek_fn = ctypes.windll.kernel32.PeekNamedPipe
                 avail = ctypes.c_uint32(0)
                 sleep_step = 0.001
                 while True:
-                    nl = self._buf.find(b"\n")
+                    nl = self._buf.find(b"\n", searched)
                     if nl >= 0:
-                        if nl > _MAX_RPC_FRAME_BYTES:
+                        searched = 0
+                        if nl > _MAX_RPC_RESPONSE_BYTES:
                             self._abort_win_handle_nonblocking()
                             self._buf.clear()
                             raise TransportError(
-                                f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                                f"RPC response frame exceeded {_MAX_RPC_RESPONSE_BYTES} bytes on {self._endpoint}."
                             )
                         raw = bytes(self._buf[:nl]).strip()
                         del self._buf[: nl + 1]
                         if raw:
                             return raw
                         continue
-                    if len(self._buf) > _MAX_RPC_FRAME_BYTES:
+                    searched = len(self._buf)
+                    if searched > _MAX_RPC_RESPONSE_BYTES:
                         self._abort_win_handle_nonblocking()
                         self._buf.clear()
                         raise TransportError(
-                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                            f"RPC response frame exceeded {_MAX_RPC_RESPONSE_BYTES} bytes on {self._endpoint}."
                         )
                     rem = deadline - time.monotonic()
                     if rem <= 0:
@@ -1543,35 +1567,28 @@ class _LocalPipeTransport:
                     if not chunk:
                         raise TransportError(f"Named pipe closed ({self._endpoint}).")
                     self._buf.extend(chunk)
-                    first_nl = self._buf.find(b"\n")
-                    if first_nl > _MAX_RPC_FRAME_BYTES or (
-                        first_nl < 0 and len(self._buf) > _MAX_RPC_FRAME_BYTES
-                    ):
-                        self._abort_win_handle_nonblocking()
-                        self._buf.clear()
-                        raise TransportError(
-                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
-                        )
             elif self._unix_sock is not None:
                 while True:
-                    nl = self._buf.find(b"\n")
+                    nl = self._buf.find(b"\n", searched)
                     if nl >= 0:
-                        if nl > _MAX_RPC_FRAME_BYTES:
+                        searched = 0
+                        if nl > _MAX_RPC_RESPONSE_BYTES:
                             self.close()
                             self._buf.clear()
                             raise TransportError(
-                                f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                                f"RPC response frame exceeded {_MAX_RPC_RESPONSE_BYTES} bytes on {self._endpoint}."
                             )
                         raw = bytes(self._buf[:nl]).strip()
                         del self._buf[: nl + 1]
                         if raw:
                             return raw
                         continue
-                    if len(self._buf) > _MAX_RPC_FRAME_BYTES:
+                    searched = len(self._buf)
+                    if searched > _MAX_RPC_RESPONSE_BYTES:
                         self.close()
                         self._buf.clear()
                         raise TransportError(
-                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                            f"RPC response frame exceeded {_MAX_RPC_RESPONSE_BYTES} bytes on {self._endpoint}."
                         )
                     rem = deadline - time.monotonic()
                     if rem <= 0:
@@ -1584,15 +1601,6 @@ class _LocalPipeTransport:
                     if not chunk:
                         raise TransportError(f"Unix socket closed ({self._endpoint}).")
                     self._buf.extend(chunk)
-                    first_nl = self._buf.find(b"\n")
-                    if first_nl > _MAX_RPC_FRAME_BYTES or (
-                        first_nl < 0 and len(self._buf) > _MAX_RPC_FRAME_BYTES
-                    ):
-                        self.close()
-                        self._buf.clear()
-                        raise TransportError(
-                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
-                        )
             raise TransportError("Transport is closed.")
         except TransportError:
             raise

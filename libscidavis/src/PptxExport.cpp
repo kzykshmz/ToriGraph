@@ -1147,6 +1147,17 @@ void registerTranslations()
         "「PowerPoint プレゼンテーション (.pptx)」として保存し直してください。");
     reg("The 3D graph could not be captured. Restore its window (not minimized) and try again.",
         "3D グラフを取り込めませんでした。ウィンドウを最小化から戻して、もう一度試してください。");
+    reg("The existing PowerPoint file contains too many archive entries.",
+        "既存の PowerPoint ファイルに含まれる項目が多すぎます。");
+    reg("The existing PowerPoint file exceeds the maximum allowed decompressed size "
+        "(256 MB).",
+        "既存の PowerPoint ファイルは、展開後の大きさが上限 (256 MB) を超えています。");
+    reg("The graph window was closed during export.",
+        "書き出しの途中でグラフのウィンドウが閉じられました。");
+    reg("The graph window was closed or deleted.",
+        "グラフのウィンドウが閉じられたか、削除されました。");
+    reg("Application window was closed during PowerPoint export.",
+        "PowerPoint への書き出しの途中で ToriGraph のウィンドウが閉じられました。");
     // dialog
     reg("Graphs to send", "送るグラフ");
     reg("Active graph (%1)", "作業中のグラフ (%1)");

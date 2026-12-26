@@ -302,6 +302,10 @@ public slots:
     void releaseProjectFileLock();
     void trackOpenedProjectFile(const QString &fn);
     void untrackOpenedProjectFile();
+    //! True when the project was opened read-only because another process holds its lock
+    bool isProjectReadOnlyLocked() const { return d_project_read_only_lock; }
+    //! After a rollback: lock and watch \a fn, the project that is open again
+    void restoreProjectFileTracking(const QString &fn, bool readOnly);
     ApplicationWindow *importOPJ(const QString &filename);
     void showHistory();
 

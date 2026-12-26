@@ -1556,7 +1556,7 @@ void restoreProjectSnapshotOnError(ApplicationWindow *app, const QByteArray &sna
                                    const QString &savedProjName, bool savedWasSaved,
                                    const QStringList &savedRecentProjects,
                                    const QString &savedRootFolderName,
-                                   bool reacquireProjectTracking)
+                                   bool reacquireProjectTracking, bool savedReadOnly)
 {
     if (!app)
         return;
@@ -1640,14 +1640,8 @@ void restoreProjectSnapshotOnError(ApplicationWindow *app, const QByteArray &sna
         app->untrackOpenedProjectFile();
         app->setWindowTitle(ApplicationWindow::tr("ToriGraph - untitled"));
     } else {
-        if (reacquireProjectTracking && QFileInfo::exists(app->projectname)
-            && (app->projectname.endsWith(QLatin1String(".sciprj"), Qt::CaseInsensitive)
-                || app->projectname.endsWith(QLatin1String(".sciprj.gz"), Qt::CaseInsensitive)
-                || app->projectname.endsWith(QLatin1String(".qti"), Qt::CaseInsensitive)
-                || app->projectname.endsWith(QLatin1String(".qti.gz"), Qt::CaseInsensitive))) {
-            (void)app->acquireProjectFileLock(app->projectname, false);
-            app->trackOpenedProjectFile(app->projectname);
-        }
+        if (reacquireProjectTracking)
+            app->restoreProjectFileTracking(app->projectname, savedReadOnly);
         app->setWindowTitle(ApplicationWindow::tr("ToriGraph") + QStringLiteral(" - ")
                             + app->projectname);
     }
@@ -3479,6 +3473,9 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         int untouchedTblRows = 30;
         int untouchedTblCols = 2;
         const QString savedProjName = d_app->projectname;
+        const bool savedWasSaved = d_app->saved;
+        const QDateTime savedFileTime = QFileInfo(savedProjName).lastModified();
+        const bool savedReadOnly = d_app->isProjectReadOnlyLocked();
         const QStringList savedRecent = d_app->recentProjects;
         // loadProject() of the staged snapshot renames the root folder after the temporary file
         const QString savedRootFolderName =
@@ -3802,6 +3799,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 // fails before that (snapshot not staged) leaves the windows and their Undo
                 // history untouched
                 bool workspaceReset = false;
+                // a step opened, saved under another name or closed the project
+                const bool projectSwitched = d_app->projectname != savedProjName;
                 if (hadUntouchedSingleTable) {
                     resetProjectInPlaceHeadless(d_app);
                     workspaceReset = true;
@@ -3811,8 +3810,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     // Stage the snapshot on disk first and only clear the workspace once it is
                     // known to be readable back; otherwise the batch's partial changes are left in
                     // place (rolled_back:false) instead of silently losing the whole project.
+                    // The "~" suffix makes loadProject() leave the lock and the change tracking
+                    // of the open project alone, as in restoreProjectSnapshotOnError().
                     QTemporaryFile tmpProj(
-                            QDir::temp().filePath(QStringLiteral("torigraph_batch_rb_XXXXXX.sciprj")));
+                            QDir::temp().filePath(QStringLiteral("torigraph_batch_rb_XXXXXX.sciprj~")));
                     bool staged = false;
                     QString tmpPath;
                     if (fullWorkspaceSnapshot.isEmpty()) {
@@ -3886,6 +3887,15 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 }
                 if (restoreOk)
                     restorePreBatchGadgets();
+                if (projectSwitched || !restoreOk)
+                    d_app->restoreProjectFileTracking(savedProjName, savedReadOnly);
+                // (a step may have saved over the project file, which now differs from the
+                // restored project)
+                if (restoreOk && savedWasSaved
+                    && QFileInfo(savedProjName).lastModified() == savedFileTime)
+                    d_app->savedProject();
+                else
+                    d_app->modifiedProject();
                 rolledBack = restoreOk;
             }
         } else if (bctx.recursionDepth == 1) {
@@ -3993,6 +4003,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             }
         };
 
+        const bool savedReadOnly = d_app->isProjectReadOnlyLocked();
         const bool isOpjuExt = hasAnyExt({ ".opju" });
         if (isOpjuExt || ImportOPJU::isSupportedOpjuFile(absPath)) {
             if (!ImportOPJU::isSupportedOpjuFile(absPath)) {
@@ -4016,7 +4027,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             if (!ImportOPJU::importFile(d_app, absPath, &opjuErr, &stats)) {
                 if (!append)
                     restoreProjectSnapshotOnError(d_app, rollbackSnap, savedProjName, savedWasSaved,
-                                                  savedRecent, savedRootFolder, false);
+                                                  savedRecent, savedRootFolder, false, savedReadOnly);
                 throwRpcRuntime(opjuErr.isEmpty()
                                         ? QStringLiteral("Failed to import OPJU file: %1").arg(path)
                                         : opjuErr);
@@ -4121,7 +4132,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const bool ok = d_app->loadProject(absPath);
         if (!ok) {
             restoreProjectSnapshotOnError(d_app, rollbackSnap, savedProjName, savedWasSaved,
-                                          savedRecent, savedRootFolder, true);
+                                          savedRecent, savedRootFolder, true, savedReadOnly);
             throwRpcRuntime(QStringLiteral("Failed to load project: %1").arg(path));
         }
         d_app->projectname = absPath;
