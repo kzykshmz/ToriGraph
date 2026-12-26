@@ -890,6 +890,15 @@ QStringList splitTopLevelArgs(const QString &inner)
     return out;
 }
 
+//! Whether `expr` ends where an operand must follow: after an operator, a comma or a bracket.
+bool endsWithinExpression(const QString &expr)
+{
+    int end = expr.size();
+    while (end > 0 && expr.at(end - 1).isSpace())
+        --end;
+    return end > 0 && QStringLiteral("+-*/^=<>&|?:!,([").contains(expr.at(end - 1));
+}
+
 QString stripCommentsAndSimplify(const QString &raw)
 {
     QString out;
@@ -899,10 +908,19 @@ QString stripCommentsAndSimplify(const QString &raw)
     // Set by a line end or ';' and written before the next expression only: a comment after it
     // ("A*2\n# note") must not leave a separator with nothing behind it.
     bool separatorPending = false;
+    bool semicolonPending = false;
+    int openBrackets = 0;
     auto writeSeparator = [&]() {
-        if (separatorPending)
-            out.append(QStringLiteral(", "));
-        separatorPending = false;
+        if (!separatorPending)
+            return;
+        // A line end inside an expression, "if(A>1,\n A,\n B\n)", "A +\n B" or "(A\n + B)",
+        // continues it.
+        const bool continued = !semicolonPending
+                && (endsWithinExpression(out) || QStringLiteral("),]").contains(raw.at(i))
+                    || (openBrackets > 0
+                        && QStringLiteral("+-*/^=<>&|?:").contains(raw.at(i))));
+        out.append(continued ? QStringLiteral(" ") : QStringLiteral(", "));
+        separatorPending = semicolonPending = false;
     };
     while (i < n) {
         const QChar c = raw.at(i);
@@ -921,6 +939,7 @@ QString stripCommentsAndSimplify(const QString &raw)
         if (c == QLatin1Char(';') || c == QLatin1Char('\n')) {
             while (i < n && (raw.at(i) == QLatin1Char(';') || raw.at(i) == QLatin1Char('\n')
                              || raw.at(i).isSpace())) {
+                semicolonPending = semicolonPending || raw.at(i) == QLatin1Char(';');
                 ++i;
             }
             separatorPending = !out.isEmpty();
@@ -932,6 +951,10 @@ QString stripCommentsAndSimplify(const QString &raw)
             i += 2;
             continue;
         }
+        if (c == QLatin1Char('('))
+            ++openBrackets;
+        else if (c == QLatin1Char(')'))
+            --openBrackets;
         out.append(c);
         ++i;
     }
