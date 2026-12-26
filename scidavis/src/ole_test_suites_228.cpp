@@ -15,6 +15,7 @@
 #include "FirstRunGuide.h"
 #include "GraphInspectorDock.h"
 #include "GraphMiniToolbar.h"
+#include "I18nJapanese.h"
 #include "InterpolationDialog.h"
 #include "LayerDialog.h"
 #include "Legend.h"
@@ -948,6 +949,27 @@ void pageZoomFollowsWindow228(ApplicationWindow *w)
              text("fit page", canvas->size(), fitted).constData());
     ml->askOnCloseEvent(false);
 }
+
+// 228s: texts (error bar dialog, Inspector presets, t-test and ANOVA results, Undo label, update
+// error) that had no Japanese entry.
+void untranslated228()
+{
+    const QStringList sources = {
+        QStringLiteral("Unbiased Standard Deviation of entire Y column (uniform)"),
+        QStringLiteral("set numeric display options"),
+        QStringLiteral("Invalid executable name supplied for Windows staging updater script."),
+        QStringLiteral("ISIJ 1-Col (85 mm)"),
+        QStringLiteral("Large Slide (185 mm)"),
+        QStringLiteral("Journal 2-Col (175 mm)"),
+        QStringLiteral("t-Test"),
+        QStringLiteral("One-Way ANOVA")
+    };
+    for (const QString &en : sources) {
+        const QString ja = ToriGraphFullJapaneseTranslator::lookupJapanese(en);
+        check228(!ja.isEmpty() && ja != en,
+                 qPrintable(QStringLiteral("228s: no Japanese text: ") + en));
+    }
+}
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -967,6 +989,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         if (lang == QLatin1String("ja")) {
             japaneseTexts228(w);
             japaneseMessages228(w);
+            untranslated228();
         } else {
             FilterDialog d(FFTFilter::BandBlock, w);
             check228(labels228(&d).contains(QStringLiteral("Subtract DC Offset")),

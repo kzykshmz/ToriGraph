@@ -8888,3 +8888,11 @@ int(x):\n Truncate x toward zero.	int(x):\n x の小数部分を切り捨てま�
 nint(x):\n Round to nearest integer.	nint(x):\n 最も近い整数に丸めます。
 prec(x, p):\n Round x to p significant digits.	prec(x, p):\n x を有効数字 p 桁に丸めます。
 round(x[, n]):\n Round x to n decimal places (default n=0).	round(x[, n]):\n x を小数点以下 n 桁に丸めます (既定は n=0)。
+Unbiased Standard Deviation of entire Y column (uniform)	Y列全体の不偏標準偏差 (全点に同じ値)
+set numeric display options	数値の表示オプションを設定
+Invalid executable name supplied for Windows staging updater script.	Windows 更新ステージングスクリプトに無効な実行ファイル名が指定されました。
+ISIJ 1-Col (85 mm)	ISIJ 1段組 (85 mm)
+Large Slide (185 mm)	大判スライド (185 mm)
+Journal 2-Col (175 mm)	論文 2段組 (175 mm)
+t-Test	t検定
+One-Way ANOVA	一元配置分散分析
