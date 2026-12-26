@@ -1487,7 +1487,7 @@ int runSuite107PlotFixesRound3(ApplicationWindow *mw)
                     QStringLiteral("^g\\.set_curve_style\\((\\d+), color='(#[0-9a-fA-F]{6})'"));
             static const QRegularExpression rxBars(QStringLiteral(
                     "^g\\.add_error_bars\\('([^']*)', curve=(\\d+), table=(\\w+)\\.name, "
-                    "direction='([xy])'\\)"));
+                    "direction='([xy])'[,)]")); // the look of the bars follows
             QMap<QString, QString> varName;
             QString gReplay;
             QStringList replayErrors;

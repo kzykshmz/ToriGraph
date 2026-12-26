@@ -129,6 +129,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QImage>
+#include <QImageWriter>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -5856,8 +5857,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 : optionalJsonFiniteDouble(params, QStringLiteral("line_width"), 1.5, 50.0);
         spec.label = optionalJsonString(params, QStringLiteral("label"));
         spec.fillToAxis = optionalJsonBool(params, QStringLiteral("fill_to_axis"), false);
-        spec.fillColor = parseColorValue(params.value(QStringLiteral("fill_color")),
-                                         QColor(30, 102, 184, 32));
+        spec.fillColor = parseFillColorValue(params.value(QStringLiteral("fill_color")),
+                                             QColor(30, 102, 184, 32));
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Add Reference Line"));
         g->addReferenceLine(spec);
         replotGraphOrDefer(g);
@@ -5962,8 +5963,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             throwInvalidParams(
                     QStringLiteral("Provide ('x', 'y_low', 'y_high') arrays or ('y_min', 'y_max')."));
         }
-        QColor fillCol = parseColorValue(params.value(QStringLiteral("color")),
-                                         QColor(30, 102, 184, 55));
+        QColor fillCol = parseFillColorValue(params.value(QStringLiteral("color")),
+                                             QColor(30, 102, 184, 55));
         if (params.contains(QStringLiteral("alpha"))) {
             // A string such as "0.5" used to fall back to toDouble(55.0) silently; reject it.
             // [0, 1] is a fraction, anything else is a 0..255 level clamped as a double first
@@ -6333,7 +6334,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                                 .arg(dir));
             }
         } else {
-            throwInvalidParams(QStringLiteral("to_index, direction, or delta is required."));
+            toIdx = stepGroups(1); // direction = 'up'
         }
 
         if (toIdx < 0 || toIdx >= g->curves()) {
@@ -7320,6 +7321,20 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         const QString fmtParam =
                 optionalJsonString(params, QStringLiteral("format")).trimmed().toLower();
         const QString effExt = !fmtParam.isEmpty() ? fmtParam : ext;
+        static const QStringList writable = {
+            QStringLiteral("pdf"), QStringLiteral("svg"), QStringLiteral("emf"),
+            QStringLiteral("png"), QStringLiteral("tif"), QStringLiteral("tiff"),
+            QStringLiteral("jpg"), QStringLiteral("jpeg"), QStringLiteral("bmp")
+        };
+        if (!writable.contains(effExt) && effExt != QStringLiteral("eps")
+            && effExt != QStringLiteral("ps")
+            && !QImageWriter::supportedImageFormats().contains(effExt.toLatin1())) {
+            throwInvalidParamsWithAvailable(
+                    effExt.isEmpty()
+                            ? QStringLiteral("Export 'path' has no extension and no 'format' is given.")
+                            : QStringLiteral("Cannot export a graph as '%1'.").arg(effExt),
+                    writable);
+        }
         const auto withEffectiveSuffix = [&effExt](const QString &leaf) {
             if (effExt.isEmpty() || leaf.endsWith(QLatin1Char('.') + effExt, Qt::CaseInsensitive))
                 return leaf;

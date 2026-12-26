@@ -115,7 +115,7 @@ GUI はインスペクタの **曲線** タブ、Python は `g.set_curve_style(0
 | 文字を置く | **挿入 → テキスト追加**（`6`） | `g.add_text("annealed", x=1.0, y=300)` | `font_size=11`, `angle=0`, `frame=0`。`x`, `y` は軸の値 |
 | 矢印を描く | **挿入 → 矢印を描画** | `g.add_arrow(1, 100, 2, 300)` | `width=1.0`, `end_arrow=True`, `start_arrow=False` |
 | 参照線 | インスペクタ **軸** の「参照線」 | `g.add_reference_line(235, orientation="horizontal", label="YS")` | `style` は `solid`, `dash`（既定）, `dot`, `dashdot` |
-| 帯を塗る | — | `g.add_shaded_band([0, 4], [200, 200], [260, 260])` | `color="#4C78A8"`, `alpha=55`（0〜255） |
+| 帯を塗る | — | `g.add_shaded_band([0, 4], [200, 200], [260, 260])` | `color="#1E66B8"`, `alpha=55`（0〜255） |
 | エラーバー | **挿入 → エラーバー追加...** | `g.add_error_bars("SD")` | `direction="y"`（または `"x"`） |
 | エラーバンド | **挿入 → エラーバンドを追加...** | `g.add_error_band(0, "SD")` | `alpha=64`（0〜255） |
 | (a), (b) の記号 | インスペクタ **全体** の「パネルラベル」 | `g.set_panel_labels()` | `placement` は `outside_top_left`（既定）か `inside_top_left` |

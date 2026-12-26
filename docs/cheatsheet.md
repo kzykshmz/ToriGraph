@@ -115,7 +115,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 | Add text | **Insert → Add Text** (`6`) | `g.add_text("annealed", x=1.0, y=300)` | `font_size=11`, `angle=0`, `frame=0`; `x`, `y` are axis values |
 | Draw an arrow | **Insert → Draw Arrow** | `g.add_arrow(1, 100, 2, 300)` | `width=1.0`, `end_arrow=True`, `start_arrow=False` |
 | Reference line | Inspector **Axis**, "Reference Lines" | `g.add_reference_line(235, orientation="horizontal", label="YS")` | `style` is `solid`, `dash` (default), `dot` or `dashdot` |
-| Shade a band | — | `g.add_shaded_band([0, 4], [200, 200], [260, 260])` | `color="#4C78A8"`, `alpha=55` (0 to 255) |
+| Shade a band | — | `g.add_shaded_band([0, 4], [200, 200], [260, 260])` | `color="#1E66B8"`, `alpha=55` (0 to 255) |
 | Error bars | **Insert → Add Error Bars...** | `g.add_error_bars("SD")` | `direction="y"` (or `"x"`) |
 | Error band | **Insert → Add Error Band...** | `g.add_error_band(0, "SD")` | `alpha=64` (0 to 255) |
 | (a), (b) labels | Inspector **Overall**, "Panel Labels" | `g.set_panel_labels()` | `placement` is `outside_top_left` (default) or `inside_top_left` |

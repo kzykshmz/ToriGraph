@@ -1197,8 +1197,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         QString cA, cB;
         resolveCurvePairTitles(g, params, QStringLiteral("curve_a"), QStringLiteral("curve_b"), cA,
                                cB);
-        QColor fillCol = parseColorValue(params.value(QStringLiteral("color")),
-                                         QColor(30, 102, 184, 55));
+        QColor fillCol = parseFillColorValue(params.value(QStringLiteral("color")),
+                                             QColor(30, 102, 184, 55));
         if (params.contains(QStringLiteral("alpha")) && !params.value(QStringLiteral("alpha")).isNull()) {
             const double rawA = optionalJsonFiniteDouble(params, QStringLiteral("alpha"), 55.0, 255.0);
             const int a255 = (rawA >= 0.0 && rawA <= 1.0) ? int(std::round(rawA * 255.0))

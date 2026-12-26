@@ -338,6 +338,8 @@ QJsonArray parseCompactParamsSignature(const char *sigCstr)
                 pObj[QStringLiteral("default")] = true;
             else if (defStr == QStringLiteral("false"))
                 pObj[QStringLiteral("default")] = false;
+            else if (defStr == QStringLiteral("[]"))
+                pObj[QStringLiteral("default")] = QJsonArray();
             else {
                 bool okInt = false;
                 const int iv = defStr.toInt(&okInt);
@@ -510,6 +512,18 @@ QColor parseColorValue(const QJsonValue &val, const QColor &fallback)
     }
     throwInvalidParams(
             QStringLiteral("Color parameter must be a color string or [r, g, b] array."));
+}
+
+QColor parseFillColorValue(const QJsonValue &val, const QColor &fallback)
+{
+    QColor c = parseColorValue(val, fallback);
+    const bool ownAlpha = (val.isArray() && val.toArray().size() == 4)
+            || (val.isString() && val.toString().trimmed().startsWith(QLatin1Char('#'))
+                && val.toString().trimmed().size() == 9) // #AARRGGBB
+            || c.alpha() < 255; // "transparent"
+    if (!ownAlpha)
+        c.setAlpha(fallback.alpha());
+    return c;
 }
 
 Qt::PenStyle parsePenStyleValue(const QJsonValue &val, Qt::PenStyle fallback)
@@ -1184,7 +1198,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Import CSV/TSV/ASCII, headerless .xy/.xye, or Rigaku .ras data with UTF-8/UTF-16/Shift-JIS auto-decoding, RFC 4180 quotes, 2-row [Name, Units] auto-promotion, and 'Name (Unit)' header parsing.",
       "path:str*; separator:str=''; encoding:str='auto'[auto|utf-8|shift_jis|utf-16]; header:bool=true; units_row:int|bool|null=null; skip_lines:int=0; strip_spaces:bool=true; simplify_spaces:bool=false; numeric:bool=true; with_comments:bool=false; name:str=''",
       "t = app.import_csv('tensile_sjis.csv', encoding='auto')" },
-    { "app.import_opj", "app", "Session.import_opj(path, *, codec=None)",
+    { "app.import_opj", "app", "Session.import_opj(path, *, codec='')",
       "Import an Origin .opj or Origin 2018+ .opju (ZIP or CPYUA) project file into the workspace.",
       "path:str*; codec:str=''", "app.import_opj('project.opju')" },
     { "app.import_xlsx", "app", "Session.import_xlsx(path, *, sheet=None, workbook=True)",
@@ -1194,9 +1208,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "List built-in curated Materials Science & physics sample datasets (Arrhenius, DP980 tensile, FCC Cu XRD, TiO2 Tauc, LiFePO4 EIS, DSC Kissinger, Si bands).",
       "category:str=''", "app.list_sample_datasets()" },
     { "app.load_sample_dataset", "app",
-      "Session.load_sample_dataset(dataset_id='arrhenius_diffusion', *, auto_plot=True, preset=None)",
+      "Session.load_sample_dataset(dataset_id, *, auto_plot=True, preset=None)",
       "Load a built-in curated scientific sample dataset into a worksheet/matrix and optionally create a publication-styled plot.",
-      "id:str='arrhenius_diffusion'; auto_plot:bool=true; preset:str=''",
+      "id:str='tensile_alznmg'; auto_plot:bool=true; preset:str=''",
       "res = app.load_sample_dataset('tensile_alznmg', auto_plot=True)" },
     { "app.list_windows", "app", "Session.list_windows(window_type=None)",
       "List open workspace windows (optionally filtered by Table, Matrix, MultiLayer, Graph3D, Note).",
@@ -1231,7 +1245,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "app.redo", "app", "Session.redo(window=None, *, graph=None, table=None, matrix=None)",
       "Redo the last undone operation on the given graph/table/matrix window. Without a window: redo the steps undone since the last new change, forward in the reverse order of the undos (as app.undo); when none is left, the stack the last RPC changed or undid, then the active window or the most recently modified stack is used.",
       "window:str=''; graph:str=''; table:str=''; matrix:str=''", "app.redo(table=tbl)" },
-    { "app.set_focus_hud", "app", "Session.set_focus_hud(enabled=None)",
+    { "app.set_focus_hud", "app", "Session.set_focus_hud(enabled=True)",
       "Enable, disable, or toggle the floating canvas Focus HUD.", "enabled:bool=true",
       "app.set_focus_hud(False)" },
     { "app.get_focus_hud", "app", "Session.get_focus_hud()",
@@ -1450,7 +1464,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
 
     // 3. Matrix (matrix.*)
     { "matrix.create", "matrix",
-      "Session.create_matrix(rows=32, cols=32, *, name=None, x_min=None, x_max=None, y_min=None, y_max=None)",
+      "Session.create_matrix(rows=32, cols=32, *, name=None, x_min=0.0, x_max=1.0, y_min=0.0, y_max=1.0)",
       "Create a 2D numeric Matrix window with optional physical X/Y coordinate bounds.",
       "rows:int=32; cols:int=32; name:str=''; x_min:float=null; x_max:float=null; y_min:float=null; y_max:float=null",
       "m = app.create_matrix(64, 64, name='Field', x_min=-1, x_max=1, y_min=-1, y_max=1)" },
@@ -1485,8 +1499,8 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Compute 2D FFT (or inverse 2D FFT) returning a new Matrix.",
       "matrix:str=''; inverse:bool=false; shift_center:bool=true", "spec = m.fft2d()" },
     { "matrix.filter2d", "matrix",
-      "MatrixProxy.filter2d(method='gaussian', *, sigma=1.5, radius=1, in_place=False, plot_heatmap=False)",
-      "Apply 2D image/surface filter ('gaussian', 'median', 'laplacian', 'sobel', 'planar_tilt').",
+      "MatrixProxy.filter2d(method='gaussian', *, sigma=1.2, radius=1, in_place=True, plot_heatmap=False)",
+      "Apply 2D image/surface filter ('gaussian', 'median', 'laplacian', 'sobel', 'planar_tilt'). The SDK method overwrites the matrix unless in_place=False; the RPC makes a new matrix unless in_place is true.",
       "matrix:str=''; method:str='gaussian'[gaussian|median|laplacian|sobel|planar_tilt]; sigma:float=1.5; radius:int=1; in_place:bool=false; plot_heatmap:bool=false",
       "m.filter2d('gaussian', sigma=1.2, in_place=True)" },
     { "matrix.analyze_2d_peaks", "matrix",
@@ -1543,9 +1557,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "table:str=''; cols:list=null; notched:bool=false; whisker_mode:str='1.5iqr'[1.5iqr|sd|se|minmax|p5_95|p10_90|p1_99]; show_points:bool=false; graph_name:str=''",
       "g = app.plot_box(tbl, ['BatchA', 'BatchB'])" },
     { "plot.violin", "plot",
-      "Session.plot_violin(table=None, cols=None, *, show_points=False, graph_name=None)",
+      "Session.plot_violin(table=None, cols=None, *, show_points=True, graph_name=None)",
       "Create a kernel-density violin plot across numeric columns.",
-      "table:str=''; cols:list=null; show_points:bool=false; graph_name:str=''",
+      "table:str=''; cols:list=null; show_points:bool=true; graph_name:str=''",
       "g = app.plot_violin(tbl, ['BatchA', 'BatchB'])" },
     { "plot.pareto", "plot",
       "Session.plot_pareto(table=None, category_col=None, value_col=None, *, graph_name=None)",
@@ -1565,7 +1579,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "table:str=''; x_col:int|str=null; y_col:int|str=null; u_col:int|str=null; v_col:int|str=null; mode:str='xyxy'[xyxy|xyam]; color:str=''; lw:float=null; head_length:int=null; head_angle:int=null; graph_name:str=''",
       "g = app.plot_vectors(tbl, 'X', 'Y', 'X2', 'Y2', mode='xyxy')" },
     { "plot.ternary", "plot",
-      "Session.plot_ternary(table=None, a_col=None, b_col=None, c_col=None, *, graph_name=None)",
+      "Session.plot_ternary(table, a_col=0, b_col=1, c_col=2, *, graph_name=None)",
       "Create a ternary composition plot from three columns (A + B + C).",
       "table:str=''; a_col:int|str=null; b_col:int|str=null; c_col:int|str=null; graph_name:str=''",
       "g = app.plot_ternary(tbl, 'Fe', 'Cr', 'Ni')" },
@@ -1589,7 +1603,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "matrix:str=''; style:str='surface'[surface|wireframe|hidden_line|bars|scatter]",
       "g3 = app.plot_3d_matrix(m, style='surface')" },
     { "plot.3d_xyz", "plot",
-      "Session.plot_3d_xyz(table=None, x_col=None, y_col=None, z_col=None, *, style='scatter')",
+      "Session.plot_3d_xyz(table, x_col=0, y_col=1, z_col=2, *, style='scatter')",
       "Create a 3D XYZ scatter, trajectory, bar, or ribbon plot from worksheet columns.",
       "table:str=''; x_col:int|str=null; y_col:int|str=null; z_col:int|str=null; style:str='scatter'[scatter|trajectory|bars|ribbon]",
       "g3 = app.plot_3d_xyz(tbl, 'X', 'Y', 'Z')" },
@@ -1599,7 +1613,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "on the surface grid (widened a little when f is constant), so the surface is not clipped; "
       "a given bound clips the surface there.",
       "formula:str*; x_min:float=-5; x_max:float=5; y_min:float=-5; y_max:float=5; "
-      "z_min:float=null(auto); z_max:float=null(auto)",
+      "z_min:float=null; z_max:float=null",
       "g3 = app.plot_3d_function('sin(x)*cos(y)')" },
 
     // 5. Graph Layout, Inspection, Styling & Export (graph.*)
@@ -1622,9 +1636,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graph:str=''; parent_layer:int=0; link_x:bool=true; link_y:bool=false; x_formula:str='x'; y_formula:str='y'",
       "g.add_linked_layer(link_x=True, x_formula='1000/x - 273.15')" },
     { "graph.add_inset_layer", "graph",
-      "GraphProxy.add_inset(*, source_layer=0, x_min=None, x_max=None, y_min=None, y_max=None, rel_x=0.55, rel_y=0.10, rel_w=0.38, rel_h=0.38, show_connectors=True)",
-      "Add a zoomed inset layer over a parent ROI while keeping parent active_layer intact.",
-      "graph:str=''; source_layer:int=0; x_min:float=null; x_max:float=null; y_min:float=null; y_max:float=null; rel_x:float=0.55; rel_y:float=0.10; rel_w:float=0.38; rel_h:float=0.38; show_connectors:bool=true",
+      "GraphProxy.add_inset(*, source_layer=0, x_min=None, x_max=None, y_min=None, y_max=None, rel_x=None, rel_y=None, rel_w=None, rel_h=None, show_connectors=True)",
+      "Add a zoomed inset layer over a parent ROI while keeping parent active_layer intact. Without rel_x .. rel_h (fractions of the parent frame) a free place is looked for; when only some are given the others are 0.54, 0.08, 0.38 and 0.38.",
+      "graph:str=''; source_layer:int=0; x_min:float=null; x_max:float=null; y_min:float=null; y_max:float=null; rel_x:float=null; rel_y:float=null; rel_w:float=null; rel_h:float=null; show_connectors:bool=true",
       "g.add_inset(x_min=0.0, x_max=0.5, y_min=0.0, y_max=450.0, show_connectors=True)" },
     { "graph.add_inset", "graph",
       "GraphProxy.add_inset(*, source_layer=0, x_min=None, x_max=None, y_min=None, y_max=None, show_connectors=True)",
@@ -1632,9 +1646,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graph:str=''; source_layer:int=0; x_min:float=null; x_max:float=null; y_min:float=null; y_max:float=null; show_connectors:bool=true",
       "g.add_inset(x_min=0.0, x_max=0.5)" },
     { "graph.arrange_layers", "graph",
-      "GraphProxy.arrange_layers(rows=1, cols=1, *, row_spacing=None, col_spacing=None, share_x=False, share_y=False)",
-      "Arrange primary layers into a rows x cols multi-panel grid.",
-      "graph:str=''; rows:int=1; cols:int=1; row_spacing:int=null; col_spacing:int=null; left_margin:int=null; right_margin:int=null; top_margin:int=null; bottom_margin:int=null; share_x:bool=false; share_y:bool=false; fit:bool=false",
+      "GraphProxy.arrange_layers(rows=None, cols=None, *, row_spacing=None, col_spacing=None, share_x=False, share_y=False)",
+      "Arrange primary layers into a rows x cols multi-panel grid (rows and cols keep their current value when left out).",
+      "graph:str=''; rows:int=null; cols:int=null; row_spacing:int=null; col_spacing:int=null; left_margin:int=null; right_margin:int=null; top_margin:int=null; bottom_margin:int=null; share_x:bool=false; share_y:bool=false; fit:bool=false",
       "g.arrange_layers(rows=2, cols=2)" },
     { "graph.merge_graphs", "graph",
       "Session.merge_graphs(graphs, *, rows=0, cols=0, name=None, panel_labels=True)",
@@ -1642,9 +1656,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graphs:list[str]*; rows:int=0; cols:int=0; name:str=''; panel_labels:bool=true; close_sources:bool=false",
       "merged = app.merge_graphs([g1, g2], rows=1, cols=2)" },
     { "graph.set_page_size", "graph",
-      "GraphProxy.set_page_size(width, height, *, unit='mm', dpi=300, page_view=True, zoom=1.0)",
-      "Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI.",
-      "graph:str=''; width:float*; height:float*; unit:str='mm'[mm|cm|inch|px]; dpi:int=300; page_view:bool=true; zoom:float=1.0",
+      "GraphProxy.set_page_size(width, height, unit='mm', dpi=300, *, page_view=None, zoom=None)",
+      "Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI. Settings that are left out in the RPC keep their current value.",
+      "graph:str=''; width:float*; height:float*; unit:str=null[mm|cm|inch|px]; dpi:int=null; page_view:bool=null; zoom:float=null",
       "g.set_page_size(85, 65, unit='mm', dpi=600)" },
     { "graph.fit_page_to_layers", "graph", "GraphProxy.fit_page_to_layers(margin_px=14)",
       "Resize the page to tightly wrap all layers.", "graph:str=''; margin_px:int=14",
@@ -1652,7 +1666,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "graph.fit_layers_to_page", "graph", "GraphProxy.fit_layers_to_page()",
       "Refit all primary layers into the current physical page dimensions.", "graph:str=''",
       "g.fit_layers_to_page()" },
-    { "graph.apply_style_preset", "graph", "GraphProxy.apply_style_preset(preset='isij_85mm')",
+    { "graph.apply_style_preset", "graph", "GraphProxy.apply_style_preset(preset)",
       "Apply one-click journal/slide typography & sizing preset ('isij_85mm', 'lab_slide_83mm', 'slide_28pt', 'journal_2col_175mm', or custom user preset).",
       "graph:str=''; preset:str='isij_85mm'[isij_85mm|lab_slide_83mm|slide_28pt|journal_2col_175mm]",
       "g.apply_style_preset('isij_85mm')" },
@@ -1692,18 +1706,18 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graph:str=''; axis:str='right'[x|y|top|right]; curve:int|str=null; reset:bool=false; layer:int=null",
       "g.sync_axis_color('right', curve=1)" },
     { "graph.set_axis_break", "graph",
-      "GraphProxy.set_axis_break(axis='x', *, enabled=True, start=None, end=None, position_pct=50.0, log_before=None, log_after=None, layer=None)",
+      "GraphProxy.set_axis_break(axis='x', *, enabled=True, start=None, end=None, position_pct=0.5, log_before=None, log_after=None, layer=None)",
       "Enable or disable a discontinuous scale break on an axis.",
-      "graph:str=''; axis:str='x'[x|y|top|right]; enabled:bool=true; start:float=null; end:float=null; position_pct:float=50.0; log_before:bool=null; log_after:bool=null; layer:int=null",
+      "graph:str=''; axis:str='x'[x|y|top|right]; enabled:bool=true; start:float=null; end:float=null; position_pct:float=0.5; log_before:bool=null; log_after:bool=null; layer:int=null",
       "g.set_axis_break('x', start=5.0, end=45.0)" },
     { "graph.step_zoom_history", "graph", "GraphProxy.step_zoom_history(direction='back', *, layer=None)",
       "Step backward or forward through interactive/RPC axis zoom history.",
       "graph:str=''; direction:str='back'[back|forward]; layer:int=null",
       "g.step_zoom_history('back')" },
     { "graph.add_reference_line", "graph",
-      "GraphProxy.add_reference_line(*, orientation='horizontal', value=0.0, label='', color='#444444', style='dash', width=1.2, layer=None)",
+      "GraphProxy.add_reference_line(*, orientation='horizontal', value=0.0, label='', color='#1E66B8', style='dash', width=1.5, layer=None)",
       "Add a horizontal or vertical constant/statistical reference line.",
-      "graph:str=''; orientation:str='horizontal'[horizontal|vertical]; value:float=0.0; stat_mode:str=''; label:str=''; color:str='#444444'; style:str='dash'[solid|dash|dot|dashdot]; width:float=1.2; layer:int=null",
+      "graph:str=''; orientation:str='horizontal'[horizontal|vertical]; value:float=0.0; stat_mode:str=''; label:str=''; color:str='#1E66B8'; style:str='dash'[solid|dash|dot|dashdot]; width:float=1.5; layer:int=null",
       "g.add_reference_line(orientation='horizontal', value=410.0, label='0.2% Proof Stress')" },
     { "graph.remove_reference_line", "graph", "GraphProxy.remove_reference_line(index, *, layer=None)",
       "Remove a single reference line by 0-based index from a layer.",
@@ -1712,9 +1726,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Clear all reference lines on a graph layer.", "graph:str=''; layer:int=null",
       "g.clear_reference_lines()" },
     { "graph.add_shaded_band", "graph",
-      "GraphProxy.add_shaded_band(x, y_low, y_high, *, color='#4C78A8', alpha=55, label='', layer=None)",
+      "GraphProxy.add_shaded_band(x, y_low, y_high, *, color='#1E66B8', alpha=55, label='', layer=None)",
       "Add a translucent shaded confidence/tolerance band polygon.",
-      "graph:str=''; x:list[float]*; y_low:list[float]*; y_high:list[float]*; color:str='#4C78A8'; alpha:float=55; label:str=''; layer:int=null",
+      "graph:str=''; x:list[float]*; y_low:list[float]*; y_high:list[float]*; color:str='#1E66B8'; alpha:float=55; label:str=''; layer:int=null",
       "g.add_shaded_band([0, 10], [95, 95], [105, 105], label='95% CI')" },
     { "graph.set_grid", "graph", "GraphProxy.set_grid(*, x_major=False, y_major=False, x_minor=False, y_minor=False, layer=None)",
       "Configure major and minor X/Y grid lines.",
@@ -1740,9 +1754,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "x_offset moves curve k right by k x x_offset % of the widest x span. normalize scales each curve to 0..1 first; reset=true (or mode 'none') removes the offsets.",
       "graph:str=''; mode:int|str=1; y_offset:float=15.0; x_offset:float=0.0; auto_waterfall:bool=true; normalize:bool=false; reset:bool=false; layer:int=null",
       "g.set_stack_offsets(y_offset_pct=10)" },
-    { "graph.apply_series_scheme", "graph", "GraphProxy.apply_series_scheme(scheme='okabe_ito', *, group_size=2, layer=None)",
+    { "graph.apply_series_scheme", "graph", "GraphProxy.apply_series_scheme(scheme='bw_hollow_filled', layer=None, *, group_size=None)",
       "Apply multi-curve publication styling scheme ('okabe_ito', 'bw_hollow_filled', 'blue_red_hollow', 'muted_categorical', 'cool_to_warm', 'viridis', 'origin_classic').",
-      "graph:str=''; scheme:str='okabe_ito'[okabe_ito|bw_hollow_filled|blue_red_hollow|muted_categorical|cool_to_warm|viridis|origin_classic]; group_size:int=2; layer:int=null",
+      "graph:str=''; scheme:str='bw_hollow_filled'[okabe_ito|bw_hollow_filled|blue_red_hollow|muted_categorical|cool_to_warm|viridis|origin_classic]; group_size:int=null; layer:int=null",
       "g.apply_series_scheme('okabe_ito')" },
     { "graph.apply_palette", "graph",
       "GraphProxy.apply_palette(palette='okabe_ito', *, sequential=False, apply_to_symbols=True, layer=None)",
@@ -1797,9 +1811,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "graph.clear_masks", "graph", "GraphProxy.clear_masks(curve=None, *, layer=None)",
       "Clear all masked points on one curve or all curves on a layer.",
       "graph:str=''; curve:int|str=null; layer:int=null", "g.clear_masks()" },
-    { "graph.export", "graph", "GraphProxy.export(path, *, dpi=300, transparent=False)",
-      "Export 2D or 3D graph to PDF, SVG, EPS, EMF, PNG, or TIFF.",
-      "graph:str=''; path:str*; dpi:int=300; transparent:bool=false; format:str=''",
+    { "graph.export", "graph", "GraphProxy.export(path, dpi=None, transparent=False, *, format=None, quality=None)",
+      "Export 2D or 3D graph to PDF, SVG, EMF, PNG, TIFF, JPEG or BMP. The format follows the extension of path unless format is given; dpi is the page dpi of the graph when left out. EPS / PS cannot be written: such a request gives a PDF at path + '.pdf' and a warning.",
+      "graph:str=''; path:str*; dpi:int=null; transparent:bool=false; format:str=''[pdf|svg|emf|png|tif|tiff|jpg|jpeg|bmp]; quality:int=100",
       "g.export('figure1.pdf', dpi=600)" },
     { "graph.copy_image", "graph", "GraphProxy.copy_image(dpi=300)",
       "Copy rendered graph raster image to the system clipboard.", "graph:str=''; dpi:int=300",
@@ -1855,7 +1869,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "analysis.fit_nonlinear", "analysis",
       "Session.fit_nonlinear(*, model=None, formula=None, graph=None, curve=None, init_params=None, bounds=None, fixed=None, max_iter=1000, plot_curve=True, fit_label=None)",
       "Fit a built-in nonlinear model ('Gauss'/'Gaussian', 'GaussAmp', 'Lorentz'/'Lorentzian', 'PseudoVoigt1', 'Boltzmann', 'Arrhenius', 'Hollomon', 'Voce') or custom muParser formula. Weighting defaults as in analysis.fit_linear; 'weighting' and 'errors_scaled' in the result tell which was used.",
-      "model:str=''; formula:str=''; param_names:list=null; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; init_params:dict=null; bounds:dict=null; fixed:list|dict=null; max_iter:int=1000; tolerance:float=1e-7; points:int=200; plot_curve:bool=true; fit_label:str=''; weighting:str=null[none|instrumental|direct|statistical|proportional|variance|dataset]; weight_col:int|str=null; scale_errors:bool=null",
+      "model:str=''; formula:str=''; param_names:list=null; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; init_params:dict=null; bounds:dict=null; fixed:list|dict=null; max_iter:int=1000; tolerance:float=1e-7; points:int=100; plot_curve:bool=true; fit_label:str=''; weighting:str=null[none|instrumental|direct|statistical|proportional|variance|dataset]; weight_col:int|str=null; scale_errors:bool=null",
       "res = app.fit_nonlinear(graph=g, model='Gaussian')" },
     { "analysis.fit_global", "analysis",
       "Session.fit_global(*, graph=None, curves=None, model=None, formula=None, shared_params=None, max_iter=200)",
@@ -1996,7 +2010,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "curvemath.interpolate", "curvemath",
       "Session.interpolate_curve(*, method='linear', points=200, x_min=None, x_max=None, graph=None, curve=None)",
       "Interpolate curve onto a uniform grid ('linear' >=2 pts, 'spline'/'cubic' >=4 pts, 'akima' >=5 pts).",
-      "method:str='linear'[linear|spline|akima]; points:int=200; x_min:float=null; x_max:float=null; graph:str=''; curve:int|str=null",
+      "method:str='linear'[linear|cubic|spline|akima]; points:int=200; x_min:float=null; x_max:float=null; graph:str=''; curve:int|str=null",
       "app.interpolate_curve(graph=g, method='akima', points=300)" },
     { "curvemath.subtract_line", "curvemath",
       "Session.subtract_line(*, x1=0.0, y1=0.0, x2=1.0, y2=0.0, graph=None)",
@@ -2015,9 +2029,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Compute enclosed hysteresis/cyclic loop polygon area via Shoelace theorem.",
       "graph:str=''; curve:int|str=null", "app.polygon_area(graph=g)" },
     { "curvemath.fill_between", "curvemath",
-      "Session.fill_between(graph=None, curve_a=0, curve_b=1, *, color='#4C78A8', alpha=55)",
+      "Session.fill_between(graph=None, curve_a=0, curve_b=1, *, color='#1E66B8', alpha=55)",
       "Shade the region between two curves on a graph layer.",
-      "graph:str=''; curve_a:int|str=0; curve_b:int|str=1; color:str='#4C78A8'; alpha:float=55",
+      "graph:str=''; curve_a:int|str=0; curve_b:int|str=1; color:str='#1E66B8'; alpha:float=55",
       "app.fill_between(g, 0, 1)" },
     { "curvemath.offset_yield", "curvemath",
       "Session.analyze_tensile(graph=None, curve=None, *, offset=0.002, strain_in_percent=None, elastic_min=None, elastic_max=None, plot_construction=True, add_callout=True, create_true_stress_table=False)",
@@ -2055,7 +2069,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; wavelength:float=1.540598; xray_energy_kev:float=null; radiation:str=''; instr_fwhm:float=0.05; scherrer_k:float=0.90; crystal_system:str='fcc'[fcc|bcc|sc|hcp|none]; c_over_a:float=1.633; strip_kalpha2:bool=false; add_top_d_axis:bool=true; create_wh_plot:bool=true",
       "res = app.analyze_xrd(graph=g, crystal_system='fcc')" },
     { "curvemath.bragg_convert", "curvemath",
-      "Session.bragg_convert(*, mode='2theta_to_d', wavelength=1.540598, values=None, table=None, col=0, graph=None)",
+      "Session.bragg_convert(*, mode='d_spacing', wavelength=1.540598, values=None, table=None, col=0, graph=None)",
       "Convert diffraction coordinates between 2theta (deg), d-spacing (Angstrom), and scattering vector q (Angstrom^-1) on arrays, worksheet columns, or linked top axes.",
       "mode:str='2theta_to_d'[2theta_to_d|d_to_2theta|2theta_to_q|q_to_2theta|d_to_q|q_to_d]; wavelength:float=1.540598; xray_energy_kev:float=null; radiation:str=''; values:list[float]=null; table:str=''; col:int|str=0; out_col:str=''; graph:str=''; add_top_axis:bool=false",
       "res = app.bragg_convert(mode='2theta_to_d', values=[43.32, 50.45, 74.13])" },
@@ -2182,7 +2196,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "digitizer.extract", "digitizer",
       "Session.digitize(image_path, *, cal_points=None, color='#DC1E1E', tolerance=50, mode='auto_curve')",
       "Calibrate axes on a bitmap figure image (4 axis points, 3 L-axis points [Origin, X2, Y2], or 2 corners) and extract calibrated (X, Y) curve data.",
-      "image_path:str*; cal_points:list=null; color:str='#DC1E1E'; tolerance:int=50; samples:int=100; mode:str='auto_curve'[auto_curve]; plot:bool=false; table_name:str=''",
+      "image_path:str*; cal_points:list=null; color:str='#DC1E1E'; tolerance:int=50; samples:int=100; mode:str='auto_curve'; plot:bool=false; table_name:str=''",
       "app.digitize('paper_fig.png', cal_points=[[50, 350, 0.0], [450, 350, 10.0], [50, 350, 0.0], [50, 50, 100.0]])" }
 };
 
@@ -3012,9 +3026,19 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             return QStringLiteral("--");
         if (ps == Qt::DotLine)
             return QStringLiteral(":");
-        if (ps == Qt::DashDotLine || ps == Qt::DashDotDotLine)
+        if (ps == Qt::DashDotLine)
             return QStringLiteral("-.");
+        if (ps == Qt::DashDotDotLine)
+            return QStringLiteral("-..");
         return QStringLiteral("-");
+    };
+
+    auto pyBool = [](bool on) -> QString {
+        return on ? QStringLiteral("True") : QStringLiteral("False");
+    };
+    // '#RRGGBB', or '#AARRGGBB' when the color is not opaque
+    auto pyColor = [](const QColor &c) -> QString {
+        return pyEscapeStr(c.name(c.alpha() < 255 ? QColor::HexArgb : QColor::HexRgb));
     };
 
     auto symStyleStr = [](QwtSymbol::Style st) -> QString {
@@ -3634,6 +3658,11 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             if (g0->curveType(ci) == Graph::ErrorBars)
                 continue;
             if (auto *dc = dynamic_cast<DataCurve *>(g0->curve(ci))) {
+                if (emitColorScatterCurve(dc, 0, true)) { // a hidden one is not found above
+                    emittedBasePlot = true;
+                    firstEmittedCurveOnL0 = ci;
+                    break;
+                }
                 Table *ct = dc->table();
                 const int xIdx = ct ? ct->colIndex(dc->xColumnName()) : -1;
                 const int yIdx = ct ? ct->colIndex(dc->yColumnName()) : -1;
@@ -3712,18 +3741,52 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
     }
 
     QString pageSizeLine;
-    if (ml->pageViewMode() || ml->pageUnit() != MultiLayer::UnitPx) {
-        pageSizeLine = QStringLiteral("g.set_page_size(%1, %2, unit=%3, dpi=%4, page_view=%5)")
+    const QColor pageBg = ml->pageBackgroundColor();
+    const bool hasPageBg = pageBg.isValid() && pageBg.alpha() > 0;
+    if (ml->pageViewMode() || ml->pageUnit() != MultiLayer::UnitPx || hasPageBg) {
+        pageSizeLine = QStringLiteral("g.set_page_size(%1, %2, unit=%3, dpi=%4, page_view=%5%6)")
                                .arg(pyFormatNum(ml->pageWidthPhysical()),
                                     pyFormatNum(ml->pageHeightPhysical()),
                                     pyEscapeStr(pageUnitToString(ml->pageUnit())))
                                .arg(ml->pageDpi())
-                               .arg(ml->pageViewMode() ? QStringLiteral("True")
-                                                       : QStringLiteral("False"));
+                               .arg(pyBool(ml->pageViewMode()),
+                                    hasPageBg ? QStringLiteral(", background_color=%1")
+                                                        .arg(pyColor(pageBg))
+                                              : QString());
         lines << pageSizeLine;
     }
     if (wantStackedHistSquareFrame)
         lines << QStringLiteral("g.apply_square_frame()");
+
+    auto emitInsetLayer = [&](Graph *lg) {
+        const int srcIdx = std::max(0, layers.indexOf(ml->insetSourceLayer(lg)));
+        const QRectF nr = ml->insetNormGeo(lg);
+        const QRectF zr = ml->insetZoomDataRect(lg);
+        if (zr.isValid() && zr.width() > 0.0 && zr.height() > 0.0) {
+            lines << QStringLiteral(
+                             "g.add_inset(source_layer=%1, x_min=%2, x_max=%3, y_min=%4, y_max=%5, rel_x=%6, rel_y=%7, rel_w=%8, rel_h=%9, show_connectors=%10)")
+                             .arg(srcIdx)
+                             .arg(pyFormatNum(zr.left()), pyFormatNum(zr.right()),
+                                  pyFormatNum(zr.top()), pyFormatNum(zr.bottom()),
+                                  pyFormatNum(nr.x()), pyFormatNum(nr.y()),
+                                  pyFormatNum(nr.width()), pyFormatNum(nr.height()),
+                                  pyBool(ml->insetShowConnectors(lg)));
+        } else {
+            lines << QStringLiteral(
+                             "g.add_inset(source_layer=%1, rel_x=%2, rel_y=%3, rel_w=%4, rel_h=%5, show_connectors=%6)")
+                             .arg(srcIdx)
+                             .arg(pyFormatNum(nr.x()), pyFormatNum(nr.y()),
+                                  pyFormatNum(nr.width()), pyFormatNum(nr.height()),
+                                  pyBool(ml->insetShowConnectors(lg)));
+        }
+    };
+    // add_inset copies the curves its source layer has at that moment. Trailing insets are
+    // therefore made after their source layer is complete (in the per-layer pass below); an inset
+    // followed by another layer has to be made here to keep the layer numbers.
+    int firstLateInset = layers.size();
+    while (firstLateInset > 1 && layers[firstLateInset - 1]
+           && ml->isInsetLayer(layers[firstLateInset - 1]))
+        --firstLateInset;
 
     // Create additional layers (primary, linked, inset)
     int nPrimaryLayers = 0;
@@ -3748,47 +3811,68 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                                        : QStringLiteral("False"))
                              .arg(pyEscapeStr(lg->xLinkExpr()), pyEscapeStr(lg->yLinkExpr()));
         } else if (isInset) {
-            const int srcIdx = std::max(0, layers.indexOf(ml->insetSourceLayer(lg)));
-            const QRectF nr = ml->insetNormGeo(lg);
-            const QRectF zr = ml->insetZoomDataRect(lg);
-            if (zr.isValid() && zr.width() > 0.0 && zr.height() > 0.0) {
-                lines << QStringLiteral(
-                                 "g.add_inset(source_layer=%1, x_min=%2, x_max=%3, y_min=%4, y_max=%5, rel_x=%6, rel_y=%7, rel_w=%8, rel_h=%9, show_connectors=%10)")
-                                 .arg(srcIdx)
-                                 .arg(pyFormatNum(zr.left()), pyFormatNum(zr.right()),
-                                      pyFormatNum(zr.top()), pyFormatNum(zr.bottom()),
-                                      pyFormatNum(nr.x()), pyFormatNum(nr.y()),
-                                      pyFormatNum(nr.width()), pyFormatNum(nr.height()),
-                                      ml->insetShowConnectors(lg) ? QStringLiteral("True")
-                                                                  : QStringLiteral("False"));
-            } else {
-                lines << QStringLiteral(
-                                 "g.add_inset(source_layer=%1, rel_x=%2, rel_y=%3, rel_w=%4, rel_h=%5, show_connectors=%6)")
-                                 .arg(srcIdx)
-                                 .arg(pyFormatNum(nr.x()), pyFormatNum(nr.y()),
-                                      pyFormatNum(nr.width()), pyFormatNum(nr.height()),
-                                      ml->insetShowConnectors(lg) ? QStringLiteral("True")
-                                                                  : QStringLiteral("False"));
-            }
+            if (li < firstLateInset)
+                emitInsetLayer(lg);
         } else if (!preCreatedPrimaryLayers.contains(li)) {
             lines << QStringLiteral("g.add_layer()");
         }
     }
 
-    if (nPrimaryLayers >= 2) {
-        if (preCreatedPrimaryLayers.size() < nPrimaryLayers) {
-            lines << QStringLiteral("g.arrange_layers(rows=%1, cols=%2, fit=False)")
-                             .arg(std::max(1, ml->getRows()))
-                             .arg(std::max(1, ml->getCols()));
+    // Panels placed by hand: a script can only leave them where new layers are made (panels on top
+    // of each other) or line them up in a grid.
+    bool panelsOverlap = false;
+    bool panelsOffGrid = false;
+    {
+        QList<QRect> frames;
+        for (Graph *lg : layers) {
+            if (!lg || ml->isInsetLayer(lg) || lg->linkedParentLayer() || !lg->plotWidget())
+                continue;
+            lg->plotWidget()->updateLayout();
+            frames << lg->plotWidget()->plotLayout()->canvasRect().translated(lg->pos());
         }
-        if (ml->hasPanelLabels()) {
-            const QString plStr =
-                    (ml->panelLabelPlacement() == MultiLayer::PanelInsideTopLeft)
-                    ? QStringLiteral("inside_top_left")
-                    : QStringLiteral("outside_top_left");
-            lines << QStringLiteral("g.set_panel_labels(True, placement=%1, pattern=%2)")
-                             .arg(pyEscapeStr(plStr), pyEscapeStr(ml->panelLabelPattern()));
+        const int nCols = std::max(1, ml->getCols());
+        for (int i = 0; i < frames.size(); ++i) {
+            for (int k = 0; k < i; ++k)
+                panelsOverlap = panelsOverlap || frames[i].intersects(frames[k]);
+            const int row0 = i - i % nCols, col0 = i % nCols; // first panels of the row and column
+            if (std::abs(frames[i].top() - frames[row0].top()) > 4
+                || std::abs(frames[i].left() - frames[col0].left()) > 4)
+                panelsOffGrid = true;
         }
+        if (panelsOverlap || panelsOffGrid)
+            noteUnreproduced(pyTr("positions of the panels set by hand"));
+    }
+    // Margins and spacing between the panels (5 px each unless changed)
+    QString arrangeExtra;
+    if (ml->rowsSpacing() != 5 || ml->colsSpacing() != 5)
+        arrangeExtra += QStringLiteral(", row_spacing=%1, col_spacing=%2")
+                                .arg(ml->rowsSpacing())
+                                .arg(ml->colsSpacing());
+    if (ml->leftMargin() != 5 || ml->rightMargin() != 5 || ml->topMargin() != 5
+        || ml->bottomMargin() != 5) {
+        arrangeExtra += QStringLiteral(
+                                ", left_margin=%1, right_margin=%2, top_margin=%3, bottom_margin=%4")
+                                .arg(ml->leftMargin())
+                                .arg(ml->rightMargin())
+                                .arg(ml->topMargin())
+                                .arg(ml->bottomMargin());
+    }
+    if ((nPrimaryLayers >= 2 && preCreatedPrimaryLayers.size() < nPrimaryLayers && !panelsOverlap)
+        || !arrangeExtra.isEmpty()) {
+        lines << QStringLiteral("g.arrange_layers(rows=%1, cols=%2, fit=False%3)")
+                         .arg(std::max(1, ml->getRows()))
+                         .arg(std::max(1, ml->getCols()))
+                         .arg(arrangeExtra);
+    }
+    if (ml->hasPanelLabels()) {
+        const QString plStr = (ml->panelLabelPlacement() == MultiLayer::PanelInsideTopLeft)
+                ? QStringLiteral("inside_top_left")
+                : QStringLiteral("outside_top_left");
+        const QString plPt = (ml->panelLabelFontPt() > 0)
+                ? QStringLiteral(", font_pt=%1").arg(ml->panelLabelFontPt())
+                : QString();
+        lines << QStringLiteral("g.set_panel_labels(True, placement=%1, pattern=%2%3)")
+                         .arg(pyEscapeStr(plStr), pyEscapeStr(ml->panelLabelPattern()), plPt);
     }
 
     // Style preset: applied once all layers exist, as the base look; the explicit page,
@@ -3842,8 +3926,6 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 if (bar->isStacked())
                     noteUnreproduced(pyTr(
                             "stacked bar stacking (bars overlap; recreate with app.plot_stacked_bars)"));
-                else if (bar->offset() != 0)
-                    noteUnreproduced(pyTr("grouped bar horizontal offset (bar offset amount)"));
             }
             if (auto *pc = dynamic_cast<PlotCurve *>(c)) {
                 if (pc->stackOffsetX() != 0.0 || pc->stackOffsetY() != 0.0 || pc->stackNormalize01())
@@ -3859,6 +3941,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
     }
 
     // Per-layer curves, styles, error bars, axes, reference lines, shaded bands, annotations
+    QHash<int, QList<const QwtPlotItem *>> layerReplayItems;
     for (int li = 0; li < layers.size(); ++li) {
         Graph *lg = layers[li];
         Plot *plt = lg ? lg->plotWidget() : nullptr;
@@ -3870,6 +3953,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         const QString layerKw =
                 (layers.size() > 1) ? QStringLiteral(", layer=%1").arg(li) : QString();
 
+        if (isInset && li >= firstLateInset)
+            emitInsetLayer(lg);
         const QwtPlotItem *emittedSpectrogram = (li == 0) ? l0EmittedSpectrogram : nullptr;
         // Non-L0 PoleFigure / Spectrogram / BoxCurve / Violin reproduction
         if (li >= 1 && !isInset) {
@@ -3939,7 +4024,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
         }
 
-        // Additional curves on this layer (skip inset auto-cloned curves)
+        // Additional curves on this layer
         //
         // The curve numbers of the emitted calls are the indices the curves have in the replayed
         // layer (graph.get_info's index, which the RPCs take): the heatmap made by the base plot
@@ -3948,11 +4033,58 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         // used to skip heatmaps and error bars, so on a heatmap layer or after a curve with error
         // bars the replayed script styled another curve or put the error bars on it.)
         QList<const QwtPlotItem *> replayItems;
-        if (emittedSpectrogram)
+        if (emittedSpectrogram) {
             replayItems << emittedSpectrogram;
+            if (!emittedSpectrogram->isVisible())
+                lines << QStringLiteral("g.set_curve_visible(0, False%1)").arg(layerKw);
+        }
+        auto madeByBasePlot = [&](int layerIdx, int ci) {
+            return (layerIdx == 0 && (ci == firstEmittedCurveOnL0 || l0HandledAllCurves))
+                    || preHandledLayerCurves.contains(qMakePair(layerIdx, ci));
+        };
+        // Items add_inset copied from the source layer (curves first, then the error bars whose
+        // curve was copied); a copy that has no counterpart on this inset any more is removed.
+        QSet<const QwtPlotItem *> clonedItems;
+        if (isInset) {
+            const int srcIdx = std::max(0, layers.indexOf(ml->insetSourceLayer(lg)));
+            Graph *srcG = layers[srcIdx];
+            QList<const QwtPlotItem *> clones;
+            for (int pass = 0; srcG && pass < 2; ++pass) {
+                for (int si = 0; si < srcG->curves(); ++si) {
+                    QwtPlotCurve *sc = srcG->curve(si);
+                    const int sType = srcG->curveType(si);
+                    const bool isErr = (sType == Graph::ErrorBars);
+                    if (!sc || isErr != (pass == 1) || sType == Graph::Pie || sType == Graph::Box
+                        || (li >= firstLateInset ? !layerReplayItems.value(srcIdx).contains(sc)
+                                                 : !madeByBasePlot(srcIdx, si)))
+                        continue;
+                    const QwtPlotItem *match = nullptr;
+                    for (int ci = 0; ci < lg->curves() && !match; ++ci) {
+                        QwtPlotCurve *c = lg->curve(ci);
+                        if (!c || clonedItems.contains(c)
+                            || (lg->curveType(ci) == Graph::ErrorBars) != isErr
+                            || c->title().text() != sc->title().text())
+                            continue;
+                        auto *a = dynamic_cast<DataCurve *>(c);
+                        auto *b = dynamic_cast<DataCurve *>(sc);
+                        if ((a ? a->xColumnName() : QString()) == (b ? b->xColumnName() : QString()))
+                            match = c;
+                    }
+                    if (match)
+                        clonedItems.insert(match);
+                    clones << match;
+                }
+            }
+            for (int k = clones.size() - 1; k >= 0; --k) {
+                if (!clones[k]) {
+                    lines << QStringLiteral("g.remove_curve(%1%2)").arg(k).arg(layerKw);
+                    clones.removeAt(k);
+                }
+            }
+            replayItems = clones;
+        }
         auto presentBeforeLoop = [&](int ci) {
-            return (li == 0 && (ci == firstEmittedCurveOnL0 || l0HandledAllCurves))
-                    || preHandledLayerCurves.contains(qMakePair(li, ci));
+            return madeByBasePlot(li, ci) || clonedItems.contains(lg->curve(ci));
         };
         for (int ci = 0; !isInset && ci < lg->curves(); ++ci) {
             QwtPlotCurve *c = lg->curve(ci);
@@ -3960,7 +4092,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 && !dynamic_cast<QwtErrorPlotCurve *>(c) && presentBeforeLoop(ci))
                 replayItems << c;
         }
-        if (!isInset) {
+        // Bars side by side: the offsets follow from the number of bars, so they are set last.
+        QStringList barSpacingLines;
+        {
             for (int ci = 0; ci < lg->curves(); ++ci) {
                 QwtPlotCurve *c = lg->curve(ci);
                 if (!c || lg->curveType(ci) == Graph::ErrorBars
@@ -3968,11 +4102,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     continue;
                 }
                 auto *boxC = dynamic_cast<BoxCurve *>(c);
-                const bool isPieOrHist = lg->isPiePlot()
-                        || lg->curveType(ci) == Graph::Pie
-                        || lg->curveType(ci) == Graph::Histogram
-                        || dynamic_cast<QwtPieCurve *>(c) != nullptr
-                        || dynamic_cast<QwtHistogram *>(c) != nullptr;
+                auto *barC = dynamic_cast<QwtBarCurve *>(c); // histograms as well
                 auto *dc = dynamic_cast<DataCurve *>(c);
                 auto *fc = dynamic_cast<FunctionCurve *>(c);
                 auto *pc = dynamic_cast<PlotCurve *>(c);
@@ -4030,49 +4160,98 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     replayItems << c;
                 // this curve's index in the replayed layer
                 const int replayIdx = std::max(0, int(replayItems.indexOf(c)));
-                if (isPieOrHist)
+                if (lg->isPiePlot() || lg->curveType(ci) == Graph::Pie
+                    || dynamic_cast<QwtPieCurve *>(c) != nullptr) {
+                    const QString pieLabel = lg->curveCustomLabel(ci);
+                    lines << QStringLiteral("g.set_curve_style(%1, color=%2, lw=%3, ls=%4%5%6)")
+                                     .arg(replayIdx)
+                                     .arg(pyColor(c->pen().color()), pyFormatNum(c->pen().widthF()),
+                                          pyEscapeStr(penStyleStr(c->pen().style())),
+                                          pieLabel.trimmed().isEmpty()
+                                                  ? QString()
+                                                  : QStringLiteral(", label=%1")
+                                                            .arg(pyEscapeStr(pieLabel)),
+                                          layerKw);
+                    if (!lg->isCurveVisible(ci))
+                        lines << QStringLiteral("g.set_curve_visible(%1, False%2)")
+                                         .arg(replayIdx)
+                                         .arg(layerKw);
                     continue;
+                }
+                if (lg->hasCurveLabelSpec(ci) && lg->curveLabelSpec(ci).enabled)
+                    noteUnreproduced(pyTr("data labels of the points of a curve"));
 
                 const double lw = c->pen().widthF() > 0.0 ? c->pen().widthF()
                                                           : double(std::max(1, c->pen().width()));
                 const int skip = pc ? std::max(1, pc->symbolSkip()) : 1;
-                if (boxC) {
-                    QString boxStyleExtra;
-                    if (c->brush().style() != Qt::NoBrush) {
-                        const QColor fillCol = c->brush().color();
-                        const QString fcHex = (fillCol.alpha() < 255)
-                                ? fillCol.name(QColor::HexArgb)
-                                : fillCol.name(QColor::HexRgb);
-                        boxStyleExtra = QStringLiteral(", fill_area=True, fill_color=%1")
-                                                .arg(pyEscapeStr(fcHex));
-                    } else {
-                        boxStyleExtra = QStringLiteral(", fill_area=False");
+                QString styleExtra;
+                if (c->pen().color().alpha() < 255)
+                    styleExtra += QStringLiteral(", alpha=%1")
+                                          .arg(QString::number(c->pen().color().alphaF(), 'f', 3));
+                if (c->brush().style() != Qt::NoBrush) {
+                    styleExtra += QStringLiteral(", fill_area=True, fill_color=%1")
+                                          .arg(pyColor(c->brush().color()));
+                    if (c->brush().style() != Qt::SolidPattern)
+                        noteUnreproduced(pyTr("fill pattern (drawn as a solid fill)"));
+                } else if (boxC || barC || lg->curveType(ci) == Graph::Area) {
+                    styleExtra += QStringLiteral(", fill_area=False");
+                }
+                // The user's own label; a function has no column and keeps it as its title.
+                const QString ownLabel = fc ? (addedHere ? QString() : c->title().text())
+                                            : lg->curveCustomLabel(ci);
+                const QString labelExtra = ownLabel.trimmed().isEmpty()
+                        ? QString()
+                        : QStringLiteral(", label=%1").arg(pyEscapeStr(ownLabel));
+                styleExtra += labelExtra;
+                if (barC
+                    && (barC->offset() != 0 || dynamic_cast<QwtHistogram *>(c) == nullptr)) {
+                    barSpacingLines << QStringLiteral(
+                                               "g.set_curve_style(%1, bar_gap=%2, bar_offset=%3%4)")
+                                               .arg(replayIdx)
+                                               .arg(barC->gap())
+                                               .arg(barC->offset())
+                                               .arg(layerKw);
+                }
+                if (!boxC && !barC && !(dc && dc->hasPointColorMap())
+                    && c->symbol().style() != QwtSymbol::NoSymbol
+                    && (c->symbol().pen().color() != c->pen().color()
+                        || (!Graph::isSymbolWhiteHollow(c->symbol())
+                            && (c->symbol().brush().style() == Qt::NoBrush
+                                || c->symbol().brush().color() != c->pen().color()))))
+                    noteUnreproduced(pyTr("symbol colors that differ from the line color"));
+                if (boxC || barC) {
+                    if (c->pen().style() != Qt::SolidLine)
+                        styleExtra += QStringLiteral(", ls=%1")
+                                              .arg(pyEscapeStr(penStyleStr(c->pen().style())));
+                    if (boxC && c->symbol().style() != QwtSymbol::NoSymbol) { // data points, outliers
+                        styleExtra += QStringLiteral(", marker=%1, ms=%2, symbol_hollow=%3")
+                                              .arg(pyEscapeStr(symStyleStr(c->symbol().style())))
+                                              .arg(std::max(1, c->symbol().size().width()))
+                                              .arg(pyBool(Graph::isSymbolWhiteHollow(c->symbol())));
                     }
                     lines << QStringLiteral("g.set_curve_style(%1, color=%2, lw=%3%4%5)")
                                      .arg(replayIdx)
                                      .arg(pyEscapeStr(c->pen().color().name(QColor::HexRgb)),
-                                          pyFormatNum(lw), boxStyleExtra, layerKw);
+                                          pyFormatNum(lw), styleExtra, layerKw);
                 } else if (dc && dc->hasPointColorMap()) {
                     lines << QStringLiteral(
-                                     "g.set_curve_style(%1, marker=%2, ms=%3, symbol_skip=%4%5)")
+                                     "g.set_curve_style(%1, marker=%2, ms=%3, symbol_skip=%4%5%6)")
                                      .arg(replayIdx)
                                      .arg(pyEscapeStr(symStyleStr(c->symbol().style())))
                                      .arg(std::max(1, c->symbol().size().width()))
                                      .arg(skip)
-                                     .arg(layerKw);
+                                     .arg(labelExtra, layerKw);
                 } else {
                     lines << QStringLiteral(
-                                     "g.set_curve_style(%1, color=%2, lw=%3, ls=%4, marker=%5, ms=%6, symbol_hollow=%7, symbol_skip=%8%9)")
+                                     "g.set_curve_style(%1, color=%2, lw=%3, ls=%4, marker=%5, ms=%6, symbol_hollow=%7, symbol_skip=%8%9%10)")
                                      .arg(replayIdx)
                                      .arg(pyEscapeStr(c->pen().color().name(QColor::HexRgb)),
                                           pyFormatNum(lw), pyEscapeStr(penStyleStr(c->pen().style())),
                                           pyEscapeStr(symStyleStr(c->symbol().style())))
                                      .arg(std::max(1, c->symbol().size().width()))
-                                     .arg(Graph::isSymbolWhiteHollow(c->symbol())
-                                                  ? QStringLiteral("True")
-                                                  : QStringLiteral("False"))
+                                     .arg(pyBool(Graph::isSymbolWhiteHollow(c->symbol())))
                                      .arg(skip)
-                                     .arg(layerKw);
+                                     .arg(styleExtra, layerKw);
                 }
                 if (!lg->isCurveVisible(ci)) {
                     lines << QStringLiteral("g.set_curve_visible(%1, False%2)")
@@ -4088,7 +4267,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     QList<const QwtPlotItem *> bandItems;
                     for (DataCurve *ebBase : dc->errorBarsList()) {
                         auto *ec = dynamic_cast<QwtErrorPlotCurve *>(ebBase);
-                        if (!ec || !ec->isBand() || !ec->table()
+                        if (!ec || clonedItems.contains(ec) || !ec->isBand() || !ec->table()
                             || !tblVarMap.contains(ec->table()))
                             continue;
                         const int eIdx = ec->table()->colIndex(ec->yColumnName());
@@ -4131,7 +4310,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     }
                     for (DataCurve *ebBase : dc->errorBarsList()) {
                         if (auto *ec = dynamic_cast<QwtErrorPlotCurve *>(ebBase)) {
-                            if (ec->isBand())
+                            if (ec->isBand() || clonedItems.contains(ec))
                                 continue;
                             if (ec->table() && tblVarMap.contains(ec->table())) {
                                 Table *et = ec->table();
@@ -4141,11 +4320,17 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                     const QString dir = ec->xErrors() ? QStringLiteral("x")
                                                                       : QStringLiteral("y");
                                     lines << QStringLiteral(
-                                                     "g.add_error_bars(%1, curve=%2, table=%3.name, direction=%4%5)")
+                                                     "g.add_error_bars(%1, curve=%2, table=%3.name, direction=%4, color=%5, width=%6, cap=%7%8)")
                                                      .arg(pyEscapeStr(eLbl))
                                                      .arg(replayIdx)
                                                      .arg(tblVarMap.value(et), pyEscapeStr(dir),
-                                                          layerKw);
+                                                          pyColor(ec->color()))
+                                                     .arg(std::max(1, ec->width()))
+                                                     .arg(ec->capLength())
+                                                     .arg(layerKw);
+                                    if (!ec->plusSide() || !ec->minusSide())
+                                        noteUnreproduced(pyTr(
+                                                "one-sided error bars (drawn on both sides)"));
                                     replayItems << ec;
                                 }
                             }
@@ -4155,11 +4340,33 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
         }
 
+        lines << barSpacingLines;
+        layerReplayItems.insert(li, replayItems);
+
+        if (lg->canvasFrameWidth() > 0
+            || (plt->canvasBackground().alpha() > 0 && plt->canvasBackground() != QColor(Qt::white))
+            || (plt->paletteBackgroundColor().alpha() > 0
+                && plt->paletteBackgroundColor() != QColor(Qt::white)))
+            noteUnreproduced(pyTr("background color or outer frame of the graph"));
+        // Fonts: the setters below take a family and a size only.
+        auto noteFontStyle = [&](const QFont &f) {
+            if (f.bold() || f.italic() || f.underline() || f.strikeOut())
+                noteUnreproduced(pyTr("bold, italic or underlined text"));
+        };
         if (!plt->title().text().trimmed().isEmpty()) {
-            lines << QStringLiteral("g.set_title(%1, font_size=%2%3)")
+            const QColor titleCol = plt->title().color();
+            lines << QStringLiteral("g.set_title(%1, font_size=%2%3%4)")
                              .arg(pyEscapeStr(plt->title().text()))
-                             .arg(fontPtPy(plt->title().font(), 8.0))
+                             .arg(fontPtPy(plt->title().font(), 4.0))
+                             .arg(titleCol == QColor(Qt::black)
+                                          ? QString()
+                                          : QStringLiteral(", color=%1").arg(pyColor(titleCol)))
                              .arg(layerKw);
+            noteFontStyle(plt->title().font());
+            if (!plt->property("_toriPlotTitleShift").toPointF().isNull())
+                noteUnreproduced(pyTr("titles or axes moved by hand"));
+            if (plt->title().font().family() != QLatin1String("Arial"))
+                noteUnreproduced(pyTr("font family of the graph title (Arial is used)"));
         }
 
         // Axes & category labels & breaks (skip hidden Cartesian scaffolding on Polar/Ternary/Pie)
@@ -4170,11 +4377,28 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                       QwtPlot::yRight };
         static const char *const kAxNames[4] = { "x", "y", "top", "right" };
         const QList<int> majTickStyles = plt->getMajorTicksType();
+        const QList<int> minTickStyles = plt->getMinorTicksType();
+        const QStringList axFormulas = lg->getAxesFormulas();
+        bool hasRightCurve = false;
+        for (int ci = 0; ci < lg->curves(); ++ci) {
+            if (const QwtPlotCurve *c = lg->curve(ci))
+                hasRightCurve = hasRightCurve || c->yAxis() == QwtPlot::yRight;
+        }
+        bool frameWidthEmitted = false;
         for (int ai = 0; !isNonCartesianLayer && ai < 4; ++ai) {
             const int ax = kAxes[ai];
             const bool enabled = plt->axisEnabled(ax);
-            if (!enabled && (ax == QwtPlot::xTop || ax == QwtPlot::yRight))
+            const bool isOpposite = (ax == QwtPlot::xTop || ax == QwtPlot::yRight);
+            if (!enabled && isOpposite) {
+                // a new graph has all four axes
+                lines << QStringLiteral("g.set_axis(%1, enabled=False%2%3)")
+                                 .arg(pyEscapeStr(QLatin1String(kAxNames[ai])),
+                                      lg->isAxisBackboneVisible(ax)
+                                              ? QString()
+                                              : QStringLiteral(", show_backbone=False"),
+                                      layerKw);
                 continue;
+            }
             const QwtScaleDiv *sdiv = plt->axisScaleDiv(ax);
             if (!sdiv)
                 continue;
@@ -4216,8 +4440,11 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
             if (effStep > 0.0)
                 axArgs += QStringLiteral(", step=%1").arg(pyFormatNum(effStep));
+            const int maxMinor = plt->axisMaxMinor(ax);
+            if (maxMinor >= 0 && maxMinor <= 32)
+                axArgs += QStringLiteral(", minor_ticks=%1").arg(maxMinor);
             const QString tTxt = lg->axisTitle(ax);
-            if (!tTxt.isEmpty())
+            if (!tTxt.isEmpty() || !isOpposite || hasRightCurve)
                 axArgs += QStringLiteral(", title=%1").arg(pyEscapeStr(tTxt));
             const QFont titleFnt = lg->axisTitleFont(ax);
             if (titleFnt.pointSizeF() >= 4.0)
@@ -4225,8 +4452,42 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             const QFont tickFnt = plt->axisFont(ax);
             if (tickFnt.pointSizeF() >= 4.0)
                 axArgs += QStringLiteral(", tick_font_size=%1").arg(fontPtPy(tickFnt, 4.0));
-            if (enabled && !lg->hasTickLabelsOnAxis(ax))
-                axArgs += QStringLiteral(", show_labels=False");
+            if (titleFnt.family() == tickFnt.family()) {
+                if (titleFnt.family() != QLatin1String("Arial"))
+                    axArgs += QStringLiteral(", font_family=%1").arg(pyEscapeStr(titleFnt.family()));
+            } else {
+                noteUnreproduced(pyTr("different fonts for the axis title and the tick labels"));
+            }
+            if (enabled) {
+                noteFontStyle(tickFnt);
+                if (!tTxt.isEmpty())
+                    noteFontStyle(titleFnt);
+            }
+            const int tickFmt = plt->axisLabelFormat(ax);
+            const int tickPrec = plt->axisLabelPrecision(ax);
+            if (tickFmt != 0 || tickPrec != 4) {
+                static const char *const kFmtNames[4] = { "auto", "f", "e", "superscript" };
+                axArgs += QStringLiteral(", tick_format=%1, precision=%2")
+                                  .arg(pyEscapeStr(QLatin1String(kFmtNames[std::clamp(tickFmt, 0, 3)])))
+                                  .arg(std::clamp(tickPrec, 0, 15));
+            }
+            if (lg->tickDivideFactor(ax) != 1.0 || !lg->tickPrefix(ax).isEmpty()
+                || !lg->tickSuffix(ax).isEmpty()) {
+                axArgs += QStringLiteral(", divide_by=%1, prefix=%2, suffix=%3")
+                                  .arg(pyFormatNum(lg->tickDivideFactor(ax)),
+                                       pyEscapeStr(lg->tickPrefix(ax)),
+                                       pyEscapeStr(lg->tickSuffix(ax)));
+            }
+            if (enabled && plt->axisWidget(ax)
+                && (!plt->axisWidget(ax)->property("_toriAxisTitleShift").toPointF().isNull()
+                    || plt->axisWidget(ax)->property("_toriAxisNormalShift").toDouble() != 0.0
+                    || plt->axisWidget(ax)->property("_toriAxisParallelShift").toDouble() != 0.0))
+                noteUnreproduced(pyTr("titles or axes moved by hand"));
+            if (!axFormulas.value(ax).trimmed().isEmpty())
+                noteUnreproduced(pyTr("formula of the tick labels"));
+            if (enabled && (isOpposite || !lg->hasTickLabelsOnAxis(ax)))
+                axArgs += QStringLiteral(", show_labels=%1")
+                                  .arg(pyBool(lg->hasTickLabelsOnAxis(ax)));
             const int majStyle = majTickStyles.value(ax, int(ScaleDraw::Out));
             if (majStyle == int(ScaleDraw::None)) {
                 axArgs += QStringLiteral(", show_ticks=False");
@@ -4235,8 +4496,38 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                   .arg(majStyle == int(ScaleDraw::In) ? QStringLiteral("True")
                                                                       : QStringLiteral("False"));
             }
+            // Categories and colour scales (that of a hidden map too) have no minor ticks here.
+            Spectrogram *axisMap = firstSpectrogramOn(lg);
+            const bool colorAxis = lg->hasColorScaleOnAxis(ax)
+                    || (axisMap && axisMap->colorScaleAxis() == ax);
+            if (enabled && cats.isEmpty() && !colorAxis
+                && (majStyle == int(ScaleDraw::Both)
+                    || minTickStyles.value(ax, majStyle) != majStyle))
+                noteUnreproduced(pyTr("ticks on both sides of an axis, or minor ticks drawn "
+                                      "differently from the major ticks"));
             if (lg->labelsRotation(ax) != 0)
                 axArgs += QStringLiteral(", label_rotation=%1").arg(lg->labelsRotation(ax));
+            if (!lg->isAxisBackboneVisible(ax) || !stylePresetId.isEmpty())
+                axArgs += QStringLiteral(", show_backbone=%1")
+                                  .arg(pyBool(lg->isAxisBackboneVisible(ax)));
+            const QColor axCol = lg->axisColor(ax);
+            const QColor numCol = lg->axisNumbersColor(ax);
+            const QColor axTitleCol = lg->axisTitleColor(ax);
+            const QColor black(Qt::black);
+            if (axCol != black || numCol != black || axTitleCol != black || hasRightCurve
+                || !stylePresetId.isEmpty()) {
+                axArgs += QStringLiteral(", axis_color=%1").arg(pyColor(axCol));
+                if (numCol != axCol)
+                    axArgs += QStringLiteral(", numbers_color=%1").arg(pyColor(numCol));
+                if (axTitleCol != axCol)
+                    axArgs += QStringLiteral(", title_color=%1").arg(pyColor(axTitleCol));
+            }
+            if (!frameWidthEmitted) { // one width for the whole frame
+                frameWidthEmitted = true;
+                axArgs += QStringLiteral(", axes_linewidth=%1").arg(plt->axesLinewidth());
+                if (lg->hasOwnTicksLinewidth())
+                    axArgs += QStringLiteral(", ticks_linewidth=%1").arg(lg->ticksLinewidth());
+            }
             lines << QStringLiteral("g.set_axis(%1, %2%3)")
                              .arg(pyEscapeStr(QLatin1String(kAxNames[ai])), axArgs, layerKw);
 
@@ -4268,20 +4559,48 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         }
 
         if (Grid *grid = lg->grid()) {
-            if (!isNonCartesianLayer
-                && (grid->xEnabled() || grid->yEnabled() || grid->xMinEnabled()
-                    || grid->yMinEnabled())) {
+            const bool major = grid->xEnabled() || grid->yEnabled();
+            const bool minor = grid->xMinEnabled() || grid->yMinEnabled();
+            const bool zero = grid->xZeroLineEnabled() || grid->yZeroLineEnabled();
+            if (!isNonCartesianLayer && (major || minor || zero)) {
+                QString gridExtra;
+                if (zero)
+                    gridExtra += QStringLiteral(", zero_x=%1, zero_y=%2")
+                                         .arg(pyBool(grid->xZeroLineEnabled()),
+                                              pyBool(grid->yZeroLineEnabled()));
+                // graph.set_grid gives the X and Y lines the same pen.
+                const Grid newGrid;
+                auto penArgs = [&](bool xOn, bool yOn, const QPen &xPen, const QPen &yPen,
+                                   const QString &prefix) {
+                    if (!xOn && !yOn)
+                        return;
+                    if (xOn && yOn
+                        && (xPen.color() != yPen.color() || xPen.style() != yPen.style()
+                            || xPen.widthF() != yPen.widthF()))
+                        noteUnreproduced(pyTr("grid lines that look different for X and Y "
+                                              "(both are drawn like those of X)"));
+                    const QPen &p = xOn ? xPen : yPen;
+                    const QPen unset = prefix.isEmpty() ? newGrid.majPenY() : newGrid.minPenY();
+                    if (stylePresetId.isEmpty() && p.color() == unset.color()
+                        && p.style() == unset.style() && p.widthF() == unset.widthF())
+                        return;
+                    gridExtra += QStringLiteral(", %1color=%2, %1style=%3")
+                                         .arg(prefix, pyColor(p.color()),
+                                              pyEscapeStr(penStyleStr(p.style())));
+                    // a new grid has hairlines (width 0), which set_grid cannot ask for
+                    if (!stylePresetId.isEmpty() || p.widthF() != unset.widthF())
+                        gridExtra += QStringLiteral(", %1width=%2")
+                                             .arg(prefix, pyFormatNum(p.widthF()));
+                };
+                penArgs(grid->xEnabled(), grid->yEnabled(), grid->majPenX(), grid->majPenY(),
+                        QString());
+                penArgs(grid->xMinEnabled(), grid->yMinEnabled(), grid->minPenX(),
+                        grid->minPenY(), QStringLiteral("minor_"));
                 lines << QStringLiteral(
-                                 "g.set_grid(x_major=%1, y_major=%2, x_minor=%3, y_minor=%4%5)")
-                                 .arg(grid->xEnabled() ? QStringLiteral("True")
-                                                       : QStringLiteral("False"),
-                                      grid->yEnabled() ? QStringLiteral("True")
-                                                       : QStringLiteral("False"),
-                                      grid->xMinEnabled() ? QStringLiteral("True")
-                                                          : QStringLiteral("False"),
-                                      grid->yMinEnabled() ? QStringLiteral("True")
-                                                          : QStringLiteral("False"),
-                                      layerKw);
+                                 "g.set_grid(x_major=%1, y_major=%2, x_minor=%3, y_minor=%4%5%6)")
+                                 .arg(pyBool(grid->xEnabled()), pyBool(grid->yEnabled()),
+                                      pyBool(grid->xMinEnabled()), pyBool(grid->yMinEnabled()),
+                                      gridExtra, layerKw);
             }
         }
 
@@ -4291,12 +4610,19 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 continue;
             const QString orient = (rs.orientation == 1) ? QStringLiteral("vertical")
                                                          : QStringLiteral("horizontal");
+            QString refExtra;
+            if (!rs.statMode.isEmpty())
+                refExtra += QStringLiteral(", stat_mode=%1").arg(pyEscapeStr(rs.statMode));
+            if (rs.fillToAxis)
+                refExtra += QStringLiteral(", fill_to_axis=True, fill_color=%1")
+                                    // always with its alpha: without one the fill is translucent
+                                    .arg(pyEscapeStr(rs.fillColor.name(QColor::HexArgb)));
             lines << QStringLiteral(
-                             "g.add_reference_line(orientation=%1, value=%2, label=%3, color=%4, width=%5%6)")
+                             "g.add_reference_line(orientation=%1, value=%2, label=%3, color=%4, width=%5, style=%6%7%8)")
                              .arg(pyEscapeStr(orient), pyFormatNum(rs.value),
-                                  pyEscapeStr(rs.label),
-                                  pyEscapeStr(rs.color.name(QColor::HexRgb)),
-                                  pyFormatNum(rs.width), layerKw);
+                                  pyEscapeStr(rs.label), pyColor(rs.color),
+                                  pyFormatNum(rs.width), pyEscapeStr(penStyleStr(rs.style)),
+                                  refExtra, layerKw);
         }
 
         // Shaded bands (parsed cleanly from Graph::saveToString line-anchored <ToriRefLine kind="band">)
@@ -4358,50 +4684,88 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
 
         // Legend visibility & styling
         Legend *leg = lg->legend();
-        if (!lg->isLegendVisible()) {
+        if (!lg->isLegendVisible() && (lg->curves() > 0 || lg->hasLegend())) {
             lines << QStringLiteral("g.set_legend(visible=False%1)").arg(layerKw);
         } else if (leg) {
             const QString legPt = fontPtPy(leg->font(), 6.0);
-            const bool legFramed = (leg->frameStyle() != 0);
             QString legExtra;
+            if (leg->font().family() != QLatin1String("Arial"))
+                legExtra += QStringLiteral(", font_family=%1")
+                                    .arg(pyEscapeStr(leg->font().family()));
+            noteFontStyle(leg->font());
+            const QColor legBg = leg->backgroundColor();
+            if (leg->textColor() != QColor(Qt::black)
+                || (legBg.alpha() > 0 && legBg != QColor(Qt::white) && legBg != QColor(Qt::black)))
+                noteUnreproduced(pyTr("text color or background color of the legend"));
             if (leg->numColumns() > 1)
                 legExtra += QStringLiteral(", columns=%1").arg(leg->numColumns());
-            if (lg->property("_outsideRightMargin").toInt() > 0) {
+            if (plt->property("_outsideRightMargin").toInt() > 0) {
                 legExtra += QStringLiteral(", position='outside_right'");
             } else if (lg->isPiePlot()) {
                 legExtra += QStringLiteral(", position='top_center'");
-                if (!leg->text().trimmed().isEmpty())
-                    legExtra += QStringLiteral(", text=%1").arg(pyEscapeStr(leg->text()));
             } else if (invokeGraphIsPolarPlot(lg)) {
                 legExtra += QStringLiteral(", position='top_right'");
             } else if (std::isfinite(leg->xValue()) && std::isfinite(leg->yValue())) {
                 legExtra += QStringLiteral(", x=%1, y=%2")
                                     .arg(pyFormatNum(leg->xValue()), pyFormatNum(leg->yValue()));
             }
-            if (!lg->isPiePlot() && preHandledLayerCurves.contains(qMakePair(li, 0))
-                && lg->curves() >= 2 && !leg->text().trimmed().isEmpty()) {
-                legExtra += QStringLiteral(", text=%1").arg(pyEscapeStr(leg->text()));
+            // The text as shown, with the curve numbers (\c{n}) of the replayed layer
+            QString legText;
+            {
+                static const QRegularExpression rxCurveRef(
+                        QStringLiteral("(\\\\c\\{|%\\()(\\d+)(?=[})])"));
+                const QString src = leg->text();
+                int done = 0;
+                auto it = rxCurveRef.globalMatch(src);
+                while (it.hasNext()) {
+                    const auto m = it.next();
+                    const int ci = m.captured(2).toInt() - 1;
+                    const int ri = (ci >= 0 && ci < lg->curves())
+                            ? int(replayItems.indexOf(lg->plotItem(ci)))
+                            : -1;
+                    legText += src.mid(done, m.capturedStart() - done) + m.captured(1)
+                            + (ri >= 0 ? QString::number(ri + 1) : m.captured(2));
+                    done = m.capturedEnd();
+                }
+                legText += src.mid(done);
             }
+            if (!legText.trimmed().isEmpty())
+                legExtra += QStringLiteral(", text=%1").arg(pyEscapeStr(legText));
+            const QString legFrame = (leg->frameStyle() <= 1) ? pyBool(leg->frameStyle() == 1)
+                                                              : QString::number(leg->frameStyle());
             lines << QStringLiteral("g.set_legend(visible=True, font_size=%1, framed=%2%3%4)")
-                             .arg(legPt)
-                             .arg(legFramed ? QStringLiteral("True") : QStringLiteral("False"))
-                             .arg(legExtra, layerKw);
+                             .arg(legPt, legFrame, legExtra, layerKw);
         }
+
+        if (!lg->imageMarkerKeys().isEmpty())
+            noteUnreproduced(pyTr("image pasted on the graph"));
 
         // Text callouts & arrows
         for (int tid : lg->textMarkerKeys()) {
             Legend *tm = lg->textMarker(tid);
             if (!tm || tm == leg || tm->text().trimmed().isEmpty())
                 continue;
+            QString txtExtra;
+            const QFont txtFont = tm->font();
+            if (txtFont.family() != QLatin1String("Arial"))
+                txtExtra += QStringLiteral(", font_family=%1").arg(pyEscapeStr(txtFont.family()));
+            if (txtFont.bold())
+                txtExtra += QStringLiteral(", bold=True");
+            if (txtFont.italic() || txtFont.underline() || txtFont.strikeOut())
+                noteUnreproduced(pyTr("bold, italic or underlined text"));
+            // A text without a background reports black, which Legend does not draw either.
+            if (tm->backgroundColor().alpha() > 0 && tm->backgroundColor() != QColor(Qt::black))
+                txtExtra += QStringLiteral(", background_color=%1")
+                                    .arg(pyColor(tm->backgroundColor()));
             lines << QStringLiteral(
-                             "g.add_text(%1, %2, %3, font_size=%4, color=%5, frame=%6, angle=%7%8)")
+                             "g.add_text(%1, %2, %3, font_size=%4, color=%5, frame=%6, angle=%7%8%9)")
                              .arg(pyEscapeStr(tm->text()), pyFormatNum(tm->xValue()),
                                   pyFormatNum(tm->yValue()))
                              .arg(fontPtPy(tm->font(), 6.0))
-                             .arg(pyEscapeStr(tm->textColor().name(QColor::HexRgb)))
+                             .arg(pyColor(tm->textColor()))
                              .arg(tm->frameStyle())
                              .arg(tm->angle())
-                             .arg(layerKw);
+                             .arg(txtExtra, layerKw);
         }
         for (int aid : lg->lineMarkerKeys()) {
             ArrowMarker *am = lg->arrow(aid);
@@ -4410,20 +4774,22 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             const QwtDoublePoint p1 = am->startPointCoord();
             const QwtDoublePoint p2 = am->endPointCoord();
             lines << QStringLiteral(
-                             "g.add_arrow(%1, %2, %3, %4, color=%5, width=%6, end_arrow=%7, start_arrow=%8%9)")
+                             "g.add_arrow(%1, %2, %3, %4, color=%5, width=%6, end_arrow=%7, start_arrow=%8, style=%9, head_length=%10, head_angle=%11, filled=%12%13)")
                              .arg(pyFormatNum(p1.x()), pyFormatNum(p1.y()), pyFormatNum(p2.x()),
-                                  pyFormatNum(p2.y()),
-                                  pyEscapeStr(am->color().name(QColor::HexRgb)))
+                                  pyFormatNum(p2.y()), pyColor(am->color()))
                              .arg(std::max(1, am->width()))
-                             .arg(am->hasEndArrow() ? QStringLiteral("True")
-                                                    : QStringLiteral("False"),
-                                  am->hasStartArrow() ? QStringLiteral("True")
-                                                      : QStringLiteral("False"),
-                                  layerKw);
+                             .arg(pyBool(am->hasEndArrow()), pyBool(am->hasStartArrow()),
+                                  pyEscapeStr(penStyleStr(am->style())))
+                             .arg(am->headLength())
+                             .arg(am->headAngle())
+                             .arg(pyBool(am->filledArrowHead()), layerKw);
         }
     }
     if (wantStackedHistSquareFrame)
         lines << QStringLiteral("g.apply_square_frame()");
+    if (!ml->keepAspectRatio() || std::abs(ml->targetAspectRatio() - 1.0) > 1e-9)
+        lines << QStringLiteral("g.set_aspect_ratio(%1, %2)")
+                         .arg(pyBool(ml->keepAspectRatio()), pyFormatNum(ml->targetAspectRatio()));
 
     return finishScript();
 }

@@ -7538,7 +7538,21 @@ value-mapped scatter coloring and colorbar	値で色を変える散布図の色�
 custom or probability tick labels (probability plots fall back to standard ticks)	確率目盛りなど目盛りの独自ラベル(確率プロットは軸が通常の目盛りになる)
 vector plot arrows (drawn as connected line segments instead)	ベクトル図の矢印(点を結んだ線として描かれる)
 stacked bar stacking (bars overlap; recreate with app.plot_stacked_bars)	積み上げ棒グラフの積み上げ(棒が重なって描かれる。app.plot_stacked_bars で作り直す)
-grouped bar horizontal offset (bar offset amount)	棒グラフの横並び(棒のずらし量 offset)
+positions of the panels set by hand	手で動かしたパネルの位置
+data labels of the points of a curve	曲線の点に付けたデータラベル
+fill pattern (drawn as a solid fill)	塗りの模様(べた塗りになる)
+symbol colors that differ from the line color	線と違う色のシンボル(線と同じ色になる)
+one-sided error bars (drawn on both sides)	片側だけのエラーバー(両側に描かれる)
+background color or outer frame of the graph	グラフの背景色・外枠
+bold, italic or underlined text	太字・斜体・下線の文字
+titles or axes moved by hand	手で動かした題や軸の位置
+font family of the graph title (Arial is used)	グラフの題のフォント(Arial になる)
+different fonts for the axis title and the tick labels	軸の題と目盛りの数字で違うフォント
+formula of the tick labels	目盛りの数字に使う数式
+ticks on both sides of an axis, or minor ticks drawn differently from the major ticks	軸の両側に出す目盛り、または主目盛りと向きの違う副目盛り
+grid lines that look different for X and Y (both are drawn like those of X)	X と Y で見た目の違うグリッド線(どちらも X と同じになる)
+text color or background color of the legend	凡例の文字色・背景色
+image pasted on the graph	グラフに貼った画像
 first curve assigned to right Y axis (drawn on left Y axis)	1 本目の曲線を右の Y 軸に割り当てる設定(左軸で描かれる)
 stack offset / waterfall curve offsets (re-apply with g.set_stack_offsets)	スタックオフセット・ウォーターフォールの曲線のずらし(g.set_stack_offsets で付け直す)
 shaded band numeric data (skipped because of non-numeric entries)	シェード帯の数値データ(非数値を含むためスキップ)
