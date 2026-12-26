@@ -55,6 +55,27 @@ def test_dataframe_columns_named_like_default_letters(tg_app):
     assert t.to_dataframe().to_dict("list") == df.to_dict("list")
 
 
+def test_booleans_are_stored_as_numbers(tg_app):
+    t = tg_app.create_table({"ok": [True, 1.5, False, None], "y": [1, 2, 3, 4]})
+    assert t.get_column("ok") == [1, 1.5, 0, None]
+    tg_app.call("table.set_column_data", table=t.name, col="y", data=[True, False, True, False])
+    assert t.get_column("y") == [1, 0, 1, 0]
+
+
+def test_booleans_in_a_text_column(tg_app):
+    t = tg_app.create_table({"note": ["x", True, "z"]})
+    assert t.get_column("note") == ["x", "true", "z"]
+
+
+def test_boolean_dataframe_and_matrix(tg_app):
+    pd = pytest.importorskip("pandas")
+    t = tg_app.create_table(pd.DataFrame({"x": [1, 2], "ok": [True, False]}))
+    assert t.get_column("ok") == [1, 0]
+    m = tg_app.call("matrix.create", rows=2, cols=2)
+    tg_app.call("matrix.set_data", matrix=m["name"], data=[[True, False], [False, True]])
+    assert tg_app.call("matrix.get_data", matrix=m["name"])["data"] == [[1, 0], [0, 1]]
+
+
 @pytest.mark.parametrize(
     "text, expected",
     [

@@ -124,6 +124,8 @@ inline double jsonToDoubleOrNaN(const QJsonValue &val)
         return std::numeric_limits<double>::quiet_NaN();
     if (val.isDouble())
         return val.toDouble();
+    if (val.isBool()) // a flag column of a DataFrame, a mask
+        return val.toBool() ? 1.0 : 0.0;
     if (val.isString()) {
         const QString s = val.toString().trimmed();
         if (s.isEmpty() || s.compare(QStringLiteral("nan"), Qt::CaseInsensitive) == 0
