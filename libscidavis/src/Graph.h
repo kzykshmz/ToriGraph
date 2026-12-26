@@ -1144,8 +1144,11 @@ public:
     bool hasColorScaleOnAxis(int axis) const;
     //! Showing a colour bar shows its axis and its labels and sets them in Arial. Puts back what
     //! the user had chosen for the axis after a project or a copy has built the colour bar.
-    void restoreColorBarAxis(int axis, bool axisOn, bool labelsOn, const QFont &numbersFont,
-                             const QFont &titleFont);
+    void restoreColorBarAxis(int axis, bool axisOn, bool labelsOn, int majorTicks, int minorTicks,
+                             const QFont &numbersFont, const QFont &titleFont);
+    //! The same for a range or step set by hand.
+    void restoreColorBarScale(int axis, const QwtScaleDiv &div, double step, bool log10,
+                              bool inverted);
     //! A curve, shown or hidden, is drawn against \a axis.
     bool hasCurveOnAxis(int axis) const;
     //! The axis under a colour bar has the Z scale, so it cannot also be the axis of a curve.

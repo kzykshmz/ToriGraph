@@ -332,7 +332,10 @@ void Spectrogram::styleColorBarAxis(QwtPlot *plot, int axis, const QwtColorMap &
                 const double t = double(k) / double(kGradSamples);
                 stops.append(qMakePair(qreal(t), QColor(cm.rgb(unitIv, t))));
             }
-            sd->setColorBarGradient(stops);
+            const QwtDoubleInterval range = colorAxis->colorBarInterval();
+            sd->setColorBarGradient(stops, range.minValue(), range.maxValue(),
+                                    dynamic_cast<const LogColorBarMap *>(&colorAxis->colorMap())
+                                            != nullptr);
         }
     }
 }

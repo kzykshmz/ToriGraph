@@ -5013,8 +5013,8 @@ void Graph::syncPointColorBar()
     d_plot->replot();
 }
 
-void Graph::restoreColorBarAxis(int axis, bool axisOn, bool labelsOn, const QFont &numbersFont,
-                                const QFont &titleFont)
+void Graph::restoreColorBarAxis(int axis, bool axisOn, bool labelsOn, int majorTicks,
+                                int minorTicks, const QFont &numbersFont, const QFont &titleFont)
 {
     if (!hasColorScaleOnAxis(axis))
         return;
@@ -5028,8 +5028,12 @@ void Graph::restoreColorBarAxis(int axis, bool axisOn, bool labelsOn, const QFon
     d_plot->setAxisTitle(axis, title);
     if (!labelsOn)
         d_plot->axisScaleDraw(axis)->enableComponent(QwtAbstractScaleDraw::Labels, false);
-    if (!axisOn)
+    if (axisOn) {
+        d_plot->setMajorTicksType(axis, majorTicks);
+        d_plot->setMinorTicksType(axis, minorTicks);
+    } else { // the ticks of a hidden axis are not known (see Plot::getMajorTicksType())
         d_plot->enableAxis(axis, false);
+    }
     d_plot->updateLayout();
 }
 

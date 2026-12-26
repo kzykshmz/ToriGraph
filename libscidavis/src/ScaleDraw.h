@@ -81,9 +81,14 @@ public:
             d_colorbar_stops.clear();
         invalidateCache();
     }
-    void setColorBarGradient(const QGradientStops &stops)
+    //! \a lo and \a hi are the axis values of the first and the last colour; \a log10 tells that
+    //! the colours between them follow the logarithm of the value.
+    void setColorBarGradient(const QGradientStops &stops, double lo, double hi, bool log10)
     {
         d_colorbar_stops = stops;
+        d_colorbar_lo = lo;
+        d_colorbar_hi = hi;
+        d_colorbar_log = log10;
         invalidateCache();
     }
     bool hasColorBarBorder() const { return d_colorbar_border; }
@@ -121,6 +126,8 @@ protected:
     void drawLabel(QPainter *p, double value) const override;
 
 private:
+    QGradientStops shownColorBarStops(double pLo, double pHi) const;
+
     QString formula_string;
     char d_fmt;
     int d_prec;
@@ -138,6 +145,9 @@ private:
     int d_colorbar_pen_width = 1;
     double d_tick_pen_scale = 1.0;
     QGradientStops d_colorbar_stops;
+    double d_colorbar_lo = 0.0;
+    double d_colorbar_hi = 0.0;
+    bool d_colorbar_log = false;
     mutable QFont d_axis_font;
     mutable bool d_has_axis_font = false;
     mutable int d_cached_layout_len = -1;

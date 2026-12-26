@@ -4332,7 +4332,9 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
     // Axes whose range the user chose. The flags are stored after the category labels, but the
     // labels and every replot of the plot in between already need them to keep the range.
     int userRangeMask = 0;
-    QStringList tickLabelsOn;
+    int lockedMask = 0; // axes with a range or step set by hand
+    QStringList tickLabelsOn, majorTicks, minorTicks;
+    QString gridLine, canvasFrameLine;
     QFont numbersFonts[QwtPlot::axisCnt], titleFonts[QwtPlot::axisCnt];
     bool fontsRead[QwtPlot::axisCnt][2] = {};
     for (const QString &line : list) {
@@ -4340,8 +4342,8 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             continue;
         static const QRegularExpression rxMask(QStringLiteral(" mask=\"(\\d+)\""));
         static const QRegularExpression rxUserRange(QStringLiteral(" userRange=\"(\\d+)\""));
-        userRangeMask = rxMask.match(line).captured(1).toInt()
-                & rxUserRange.match(line).captured(1).toInt();
+        lockedMask = rxMask.match(line).captured(1).toInt();
+        userRangeMask = lockedMask & rxUserRange.match(line).captured(1).toInt();
         break;
     }
     const auto flagUserRanges = [&ag, userRangeMask]() {
@@ -4358,33 +4360,53 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
         int offset;
     };
     QVector<BarLayout> barLayouts;
-    // The curves of the polar series are inserted before the first tag that names a curve by its
-    // number (<ToriBackbones>, <ToriCurveAlpha>).
-    const auto isPolarTag = [](const QString &line) {
-        return line.startsWith(QLatin1String("<ToriPolarPlot"))
-                || line.startsWith(QLatin1String("<ToriPolarSeries"));
+    // The curves of the polar series and the ones without a table are inserted before the first tag
+    // that names a curve by its number (<ToriBackbones>, <ToriCurveAlpha>).
+    const auto isEarlyTag = [](const QString &line) {
+        return line.startsWith(QLatin1String("<ToriPolar"))
+                || line.startsWith(QLatin1String("<ToriPlainCurve"));
     };
+    struct SavedScale
+    {
+        QwtScaleDiv div;
+        double step = 0.0;
+        bool log10 = false;
+        bool inverted = false;
+    };
+    SavedScale scales[QwtPlot::axisCnt];
     const bool legendPlaceSaved =
             list.indexOf(QRegularExpression(QStringLiteral("<ToriBackbones .* legendRelX=.*"))) >= 0;
-    bool polarSeriesRead = false;
+    bool earlyTagsRead = false;
     for (int j = 0; j < (int)list.count() - 1; j++) {
         QString s = list[j];
         const QString trimmedLine = s.trimmed();
         if (ag && trimmedLine.startsWith(QLatin1String("<Tori"))) {
             if (trimmedLine.startsWith(QLatin1String("<ToriAutoscaleFonts")))
                 hasToriAutoscaleFonts = true;
-            if (!polarSeriesRead) {
-                polarSeriesRead = true;
+            if (!earlyTagsRead) {
+                earlyTagsRead = true;
                 const Legend *leg = ag->legend();
                 const QPointF legendPos = leg ? QPointF(leg->xValue(), leg->yValue()) : QPointF();
                 for (const QString &line : list)
-                    if (isPolarTag(line))
+                    if (isEarlyTag(line))
                         ag->restorePhase5Tag(line);
                 // the series put the legend at the top right
                 if (leg && legendPlaceSaved)
                     ag->legend()->setOriginCoord(legendPos.x(), legendPos.y());
+                // setting up a polar plot switched these off, but the user can show them
+                if (ag->isPolarPlot()) {
+                    if (axesOn.size() == QwtPlot::axisCnt)
+                        ag->enableAxes(axesOn);
+                    if (!gridLine.isEmpty())
+                        ag->plotWidget()->grid()->load(gridLine.split("\t"));
+                    if (!canvasFrameLine.isEmpty())
+                        ag->drawCanvasFrame(canvasFrameLine.split("\t"));
+                    for (int a : { int(QwtPlot::yRight), int(QwtPlot::xTop) })
+                        if (scales[a].div.isValid())
+                            ag->plotWidget()->setAxisScaleDiv(a, scales[a].div);
+                }
             }
-            if (isPolarTag(trimmedLine))
+            if (isEarlyTag(trimmedLine))
                 continue;
             const QString tag = isModernFormulaLogBase10(app)
                     ? trimmedLine
@@ -4450,10 +4472,12 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             QStringList fList = s.split("\t");
             fList.pop_front();
             ag->setMajorTicksType(fList);
+            majorTicks = fList;
         } else if (s.startsWith(QLatin1String("MinorTicks\t"))) { // version >= 0.8.6
             QStringList fList = s.split("\t");
             fList.pop_front();
             ag->setMinorTicksType(fList);
+            minorTicks = fList;
         } else if (s.startsWith(QLatin1String("TicksLength\t"))) {
             QStringList fList = s.split("\t");
             if (fList.size() >= 3)
@@ -4477,6 +4501,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             ag->setAxesNumColors(fList);
         } else if (s.startsWith(QLatin1String("grid\t"))) {
             ag->plotWidget()->grid()->load(s.split("\t"));
+            gridLine = s;
         } else if (s.startsWith(QLatin1String("<Antialiasing>"))
                    && s.endsWith(QLatin1String("</Antialiasing>"))) {
             bool antialiasing = s.remove("<Antialiasing>").remove("</Antialiasing>").toInt();
@@ -4966,6 +4991,10 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                              scl[3].toDouble(), scl[4].toInt(), scl[5].toInt(), scl[6].toInt(),
                              bool(scl[7].toInt()));
                 flagUserRanges();
+                const int a = scl[0].toInt();
+                if (a >= 0 && a < QwtPlot::axisCnt)
+                    scales[a] = { *ag->plotWidget()->axisScaleDiv(a), ag->axisStep(a),
+                                  scl[6].toInt() != 0, scl[7].toInt() != 0 };
             }
         } else if (s.startsWith(QLatin1String("PlotTitle\t"))) {
             QStringList fList = s.split("\t");
@@ -5091,6 +5120,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
         } else if (s.startsWith(QLatin1String("CanvasFrame\t"))) {
             QStringList list = s.split("\t");
             ag->drawCanvasFrame(list);
+            canvasFrameLine = s;
         } else if (s.startsWith(QLatin1String("CanvasBackground\t"))) {
             QStringList list = s.split("\t");
             if (list.size() >= 2) {
@@ -5226,8 +5256,20 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
     for (int a = 0; a < QwtPlot::axisCnt; ++a) {
         if (fontsRead[a][0] && fontsRead[a][1])
             ag->restoreColorBarAxis(a, axesOn.value(a, true),
-                                    tickLabelsOn.value(a) != QLatin1String("0"), numbersFonts[a],
-                                    titleFonts[a]);
+                                    tickLabelsOn.value(a) != QLatin1String("0"),
+                                    majorTicks.value(a, QString::number(ScaleDraw::Out)).toInt(),
+                                    minorTicks.value(a, QString::number(ScaleDraw::None)).toInt(),
+                                    numbersFonts[a], titleFonts[a]);
+        // Building the bar gave its axis the whole range of the colours. The spacing of ticks set
+        // with a division comes after the scale (see saveToString()).
+        if ((lockedMask & (1 << a)) != 0 && scales[a].div.isValid() && ag->hasColorScaleOnAxis(a)) {
+            ag->restoreColorBarScale(a, scales[a].div, scales[a].step, scales[a].log10,
+                                     scales[a].inverted);
+            for (const QString &line : list)
+                if (line.startsWith(QStringLiteral("<ToriAxisTickStep axis=\"%1\"").arg(a))
+                    || line.startsWith(QStringLiteral("<ToriAxisMediumTicks axis=\"%1\"").arg(a)))
+                    ag->restorePhase5Tag(line);
+        }
     }
     ag->replot();
     if (ag->isPiePlot()) {

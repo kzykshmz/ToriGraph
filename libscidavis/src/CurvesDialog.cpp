@@ -952,9 +952,8 @@ void CurvesDialog::showCurveRange(bool on)
             if (!it)
                 continue;
 
-            if (it->rtti() == QwtPlotItem::Rtti_PlotCurve
-                && ((PlotCurve *)it)->type() != Graph::Function) {
-                DataCurve *c = (DataCurve *)it;
+            DataCurve *c = dynamic_cast<DataCurve *>(it);
+            if (c && c->type() != Graph::Function) {
                 lst << c->title().text() + "[" + QString::number(c->startRow() + 1) + ":"
                                 + QString::number(c->endRow() + 1) + "]";
             } else

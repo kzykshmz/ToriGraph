@@ -9,6 +9,8 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "AssociationsDialog.h"
+#include "CurvesDialog.h"
 #include "ExpDecayDialog.h"
 #include "IntDialog.h"
 #include "RangeSelectorTool.h"
@@ -390,6 +392,61 @@ void testLabelRotationFields227(ApplicationWindow *mw)
              "227g: rotations from an older project are " + rotations());
     close227(ml);
 }
+
+// 227h: the copy of a polar curve (no table, but not of type Function either) in the dialogs that
+// list the curves of a graph, and in a project
+void testPlainCurve227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Plain"), { 1, 2, 3 }, { 1, 4, 9 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227h: line plot created");
+    if (!g)
+        return;
+    const double x[] = { 1.0, 1.0 / 3.0, 2.5 }, y[] = { 0.1, -2.0, 3.0 };
+    PlotCurve *pc = new PlotCurve(QStringLiteral("100%1 <r> \"q\""));
+    pc->setType(Graph::Scatter);
+    pc->setData(x, y, 3);
+    pc->setPen(QPen(QColor(1, 2, 3), 2.5, Qt::DashLine));
+    pc->setBrush(QBrush(QColor(4, 5, 6, 70), Qt::DiagCrossPattern));
+    pc->setSymbol(QwtSymbol(QwtSymbol::Rect, QBrush(Qt::red), QPen(Qt::blue), QSize(9, 9)));
+    pc->setAxis(QwtPlot::xBottom, QwtPlot::yRight);
+    pc->setVisible(false);
+    g->insertPlotItem(pc, Graph::Scatter);
+    QStringList names { g->curve(0)->title().text(), pc->title().text() };
+    pc->setStackOffset(0.5, 0.25);
+
+    AssociationsDialog assoc(mw);
+    assoc.setGraph(g);
+    const QListWidget *shown = assoc.findChild<QListWidget *>();
+    check227(shown && shown->count() == 1, "227h: one curve with a table is listed");
+    CurvesDialog curves(mw);
+    curves.setGraph(g);
+    QMetaObject::invokeMethod(&curves, "showCurveRange", Q_ARG(bool, true));
+
+    const QString saved = ml->captureUndoSnapshot();
+    check227(ml->restoreSnapshotInPlace(mw, saved), "227h: snapshot restored");
+    g = ml->activeGraph();
+    PlotCurve *back = g && g->curves() == 2 ? dynamic_cast<PlotCurve *>(g->curve(1)) : nullptr;
+    check227(back != nullptr, "227h: the curve without a table comes back");
+    if (back) {
+        check227(back->title().text() == names[1] && g->curve(0)->title().text() == names[0],
+                 "227h: titles and order");
+        check227(back->dataSize() == 3 && back->x(1) == 1.0 / 3.0 + 0.5 && back->y(1) == -1.75,
+                 "227h: points and offset");
+        check227(back->type() == Graph::Scatter && g->curveType(1) == Graph::Scatter, "227h: type");
+        check227(back->yAxis() == QwtPlot::yRight && !back->isVisible(), "227h: axis, hidden");
+        check227(back->pen().widthF() == 2.5 && back->pen().style() == Qt::DashLine
+                         && back->pen().color() == QColor(1, 2, 3)
+                         && back->brush().color() == QColor(4, 5, 6, 70)
+                         && back->brush().style() == Qt::DiagCrossPattern,
+                 "227h: line and fill");
+        check227(back->symbol().style() == QwtSymbol::Rect && back->symbol().size() == QSize(9, 9)
+                         && back->symbol().brush().color() == QColor(Qt::red),
+                 "227h: symbol");
+    }
+    close227(ml);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -407,6 +464,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testLessThanInTitles227(mw);
     testAxisColorsAfterRepolish227(mw);
     testLabelRotationFields227(mw);
+    testPlainCurve227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

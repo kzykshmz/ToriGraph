@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Tuple
 
@@ -407,3 +408,129 @@ def test_legend_outside_a_narrow_page_leaves_the_plot_its_width(rt: RoundTrip) -
     rt.app.call("graph.set_page_size", graph="w3", width=170, height=85, unit="mm")
     wide.set_legend(position="outside_right")
     assert wide.info()["page_width"] == pytest.approx(170)
+
+
+def test_axis_of_a_colour_bar_keeps_ticks_and_range(rt: RoundTrip) -> None:
+    """R3a lead-1: the ticks and a range or step set by hand were reset by undo and open."""
+    rt.app.create_matrix(name="RC", data=[[i * j for j in range(5)] for i in range(6)])
+    rt.app.call("plot.matrix", matrix="RC", style="colormap", graph_name="b1")
+    rt.app.plot_color_scatter(rt.table, "x", "y", "y2", graph_name="b2")
+
+    def ticks(name: str) -> List[Any]:
+        a = rt.axis(name, "right")
+        return [a["show_ticks"], rt.layer(name)["axes"]["right"]["ticks_style"]]
+
+    def scale(name: str) -> List[Any]:
+        a = rt.layer(name)["axes"]["right"]
+        return [round(a["min"], 9), round(a["max"], 9), round(a["step"], 9)]
+
+    for name in ("b1", "b2"):
+        for style in ({"show_ticks": False}, {"show_ticks": True, "ticks_inward": True}):
+            rt.app.call("graph.set_axis", graph=name, axis="right", **style)
+            chosen = ticks(name)
+            assert chosen == [style["show_ticks"], 3 if style["show_ticks"] else 0]
+            _assert_all(rt.after_each_way(name, ticks), chosen)
+        full = scale(name)
+        rt.app.call("graph.set_axis", graph=name, axis="right", step=(full[1] - full[0]) / 2)
+        halves = scale(name)
+        assert halves[2] == (full[1] - full[0]) / 2
+        _assert_all(rt.after_each_way(name, scale), halves)
+        rt.app.call("graph.set_axis", graph=name, axis="right", min=1, max=4)
+        part = scale(name)
+        assert part[:2] == [1, 4]
+        _assert_all(rt.after_each_way(name, scale), part)
+        rt.app.call("graph.set_axis", graph=name, axis="right", scale="log", inverted=True)
+        kind = rt.layer(name)["axes"]["right"]
+        assert kind["scale"] == "log10" and kind["inverted"]
+        _assert_all(
+            rt.after_each_way(name, lambda n: (scale(n), rt.layer(n)["axes"]["right"]["scale"])),
+            (scale(name), "log10"),
+        )
+        _assert_all(
+            rt.after_each_way(name, lambda n: rt.layer(n)["axes"]["right"]["inverted"]), True
+        )
+
+
+def test_colour_bar_keeps_its_colours_when_only_part_of_it_is_shown(
+    rt: RoundTrip, tmp_path: Path
+) -> None:
+    """R3a lead-1: every colour was squeezed into the shown range, next to the wrong numbers."""
+    rt.app.create_matrix(name="RC", data=[[i * j for j in range(5)] for i in range(6)])
+    rt.app.call("plot.matrix", matrix="RC", style="colormap", graph_name="b1")
+    rt.app.plot_color_scatter(rt.table, "x", "y", "y2", graph_name="b2")
+
+    def bar(name: str) -> List[Tuple[float, str]]:
+        f = tmp_path / f"{name}.svg"
+        rt.app.call("graph.export", graph=name, path=str(f))
+        gradient = f.read_text(encoding="utf-8").split("<linearGradient")[1]
+        stops = re.findall(r'offset="([^"]+)"[^>]*stop-color="([^"]+)"', gradient)
+        return [(float(at), colour) for at, colour in stops]
+
+    for name in ("b1", "b2"):
+        full = bar(name)
+        axis = rt.layer(name)["axes"]["right"]
+        middle = (axis["min"] + axis["max"]) / 2
+        rt.app.call("graph.set_axis", graph=name, axis="right", min=axis["min"], max=middle)
+        half = bar(name)
+        assert half[0][1] == full[0][1]
+        assert half[-1][1] == dict(full)[0.5] != full[-1][1]
+
+
+def test_polar_axes_shown_by_the_user_are_kept(rt: RoundTrip) -> None:
+    """R3a lead-2: undo, a clone and open switched the axes and the grid of a polar plot off."""
+    rt.app.call("plot.polar", table="RT", theta_col="x", r_col="y", graph_name="pa")
+
+    def state(name: str) -> Dict[str, Any]:
+        axes = rt.layer(name)["axes"]
+        out: Dict[str, Any] = {
+            a: [
+                rt.axis(name, a)["enabled"],
+                rt.axis(name, a)["show_ticks"],
+                axes[a]["ticks_style"],
+                round(axes[a]["min"], 9),
+                round(axes[a]["max"], 9),
+            ]
+            for a in ("x", "y", "right", "top")
+        }
+        out["grid"] = rt.app.call("graph.inspect", graph=name)["layers"][0]["grid"]
+        return out
+
+    fresh = state("pa")
+    _assert_all(rt.after_each_way("pa", state), fresh)
+    rt.app.call("graph.set_axis", graph="pa", axis="x", enabled=True, min=-5, max=5)
+    rt.app.call("graph.set_axis", graph="pa", axis="y", enabled=True, show_ticks=False)
+    rt.app.call("graph.set_axis", graph="pa", axis="right", enabled=True, ticks_inward=False)
+    rt.app.call("graph.set_grid", graph="pa", x_major=True, y_major=True)
+    chosen = state("pa")
+    assert chosen["x"][0] and chosen["x"][3:] == [-5, 5]
+    assert chosen["y"][:2] == [True, False] and chosen["right"][0]
+    _assert_all(rt.after_each_way("pa", state), chosen)
+
+
+def test_polar_symbol_size_is_kept_before_the_symbol_is_chosen(rt: RoundTrip) -> None:
+    """R3a lead-2: the size of a symbol that is not drawn yet came back as 0."""
+    rt.app.call("plot.polar", table="RT", theta_col="x", r_col="y", graph_name="ps")
+    rt.app.call("graph.set_curve_style", graph="ps", curve=0, symbol_size=13)
+
+    def size(name: str) -> float:
+        return rt.layer(name)["curves"][0]["symbol_size"]
+
+    assert size("ps") == 13
+    _assert_all(rt.after_each_way("ps", size), 13)
+
+
+def test_inset_of_a_polar_plot_keeps_its_curve(rt: RoundTrip) -> None:
+    """R3a lead-2: the polar curve in the inset was not saved, so undo and open deleted it."""
+    rt.app.call("plot.polar", table="RT", theta_col="x", r_col="y", graph_name="pi")
+    rt.app.call("graph.set_curve_style", graph="pi", curve=0, color="#aa0055", line_width=3)
+    rt.app.call("plot.add_curve", graph="pi", table="RT", x_col="x", y_col="y3")
+    rt.app.call("graph.add_inset_layer", graph="pi")
+
+    def curves(name: str) -> List[Any]:
+        layers = rt.app.call("graph.get_info", graph=name)["layers"]
+        keys = ("title", "type", "color", "line_width", "line_style", "points", "x_min", "y_max")
+        return [[c.get(k) for k in keys] for c in layers[1]["curves"]]
+
+    before = curves("pi")
+    assert len(before) == 2 and before[0][2] == "#aa0055"
+    _assert_all(rt.after_each_way("pi", curves), before)

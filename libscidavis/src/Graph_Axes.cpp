@@ -4399,6 +4399,23 @@ void Graph::hideColorBarAxes(const QVector<bool> &axesOn)
     }
 }
 
+void Graph::restoreColorBarScale(int axis, const QwtScaleDiv &div, double step, bool log10,
+                                 bool inverted)
+{
+    if (!hasColorScaleOnAxis(axis))
+        return;
+    QwtScaleEngine *engine = nullptr;
+    if (log10)
+        engine = new QwtLog10ScaleEngine();
+    else
+        engine = createSafeLinearScaleEngine();
+    if (inverted)
+        engine->setAttribute(QwtScaleEngine::Inverted);
+    d_plot->setAxisScaleEngine(axis, engine);
+    d_plot->setAxisScaleDiv(axis, div);
+    d_user_step[axis] = step;
+}
+
 QFont Graph::axisNumbersFont(int axis) const
 {
     if (d_plot && axis >= 0 && axis < QwtPlot::axisCnt)

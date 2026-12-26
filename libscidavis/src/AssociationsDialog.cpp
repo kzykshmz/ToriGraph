@@ -679,14 +679,15 @@ void AssociationsDialog::setGraph(Graph *g)
         return;
 
     for (int i = 0; i < graphGuard->curves(); i++) {
-        const QwtPlotItem *it = (QwtPlotItem *)graphGuard->plotItem(i);
+        QwtPlotItem *it = (QwtPlotItem *)graphGuard->plotItem(i);
         if (!it)
             continue;
         if (it->rtti() != QwtPlotItem::Rtti_PlotCurve)
             continue;
 
-        if (((DataCurve *)it)->type() != Graph::Function) {
-            DataCurve *dc = (DataCurve *)it;
+        // the copy of a polar curve in an inset is no DataCurve, whatever its type
+        DataCurve *dc = dynamic_cast<DataCurve *>(it);
+        if (dc && dc->type() != Graph::Function) {
             if (!dc->table())
                 continue;
             QString s = dc->plotAssociation();

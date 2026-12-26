@@ -797,6 +797,38 @@ QString Graph::saveMarkers()
     return s;
 }
 
+namespace {
+//! Line, symbol and fill of a curve without a table, as attributes of its tag.
+QString plainCurveLook(const PlotCurve *pc)
+{
+    const QPen pen = pc->pen();
+    QString look =
+            QString(" style=\"%1\" curve=\"%2\"").arg(int(pen.style())).arg(int(pc->style()));
+    if (pen.style() == Qt::CustomDashLine) {
+        QStringList dash;
+        for (qreal v : pen.dashPattern())
+            dash << QString::number(v, 'g', 8);
+        look += QString(" dash=\"%1\"").arg(dash.join(' '));
+    }
+    const QwtSymbol sym = pc->symbol();
+    look += QString(" sym=\"%1\" symsize=\"%2\" sympen=\"%3\" symw=\"%4\" "
+                    "symbrush=\"%5\" visible=\"%6\"")
+                    .arg(QString::number(SymbolBox::symbolIndex(sym.style())),
+                         QString::number(sym.size().width()),
+                         sym.pen().color().name(QColor::HexArgb),
+                         QString::number(sym.pen().widthF(), 'g', 8),
+                         sym.brush().style() == Qt::NoBrush
+                                 ? QStringLiteral("none")
+                                 : sym.brush().color().name(QColor::HexArgb),
+                         QString::number(pc->isVisible() ? 1 : 0));
+    if (pc->brush().style() != Qt::NoBrush)
+        look += QString(" fill=\"%1\" pattern=\"%2\"")
+                        .arg(pc->brush().color().name(QColor::HexArgb))
+                        .arg(int(pc->brush().style()));
+    return look;
+}
+} // namespace
+
 QString Graph::saveToString(bool saveAsTemplate)
 {
     QString s = "<graph>\n";
@@ -1453,6 +1485,30 @@ QString Graph::saveToString(bool saveAsTemplate)
             }
         }
 
+        // Other curves without a table or a formula, which saveCurves() skips too: the copies of
+        // polar curves in an inset or an extracted layer.
+        for (int i = 0; i < n_curves && !saveAsTemplate; ++i) {
+            PlotCurve *pc = dynamic_cast<PlotCurve *>(plotItem(i));
+            if (!pc || dynamic_cast<DataCurve *>(pc) || dynamic_cast<FunctionCurve *>(pc)
+                || (d_is_polar && pc->type() == Function))
+                continue;
+            QStringList xs, ys;
+            for (int k = 0; k < pc->dataSize(); ++k) {
+                // <ToriBackbones stackOffsets> applies the offset again
+                double x = pc->x(k), y = pc->y(k);
+                pc->displayToRaw(x, y, &x, &y);
+                xs << QString::number(x, 'g', QLocale::FloatingPointShortest);
+                ys << QString::number(y, 'g', QLocale::FloatingPointShortest);
+            }
+            s += QString("<ToriPlainCurve label=\"%1\" color=\"%2\" width=\"%3\"%4 type=\"%5\" "
+                         "xaxis=\"%6\" yaxis=\"%7\" idx=\"%8\" x=\"%9\"")
+                         .arg(escAttr(pc->title().text()), pc->pen().color().name(QColor::HexArgb),
+                              QString::number(pc->pen().widthF(), 'g', 8), plainCurveLook(pc),
+                              QString::number(curveType(i)), QString::number(pc->xAxis()),
+                              QString::number(pc->yAxis()), QString::number(i), xs.join(","));
+            s += " y=\"" + ys.join(",") + "\"/>\n";
+        }
+
         if (d_is_polar) {
             s += QString("<ToriPolarPlot enabled=\"1\" rmax=\"%1\"/>\n")
                          .arg(QString::number(d_polar_rmax, 'g', 15));
@@ -1499,29 +1555,8 @@ QString Graph::saveToString(bool saveAsTemplate)
                         ys << QString::number(ps.y[k], 'g', 12);
                     }
                     QString look;
-                    if (pc) {
-                        const QPen pen = pc->pen();
-                        look = QString(" style=\"%1\" curve=\"%2\"")
-                                       .arg(int(pen.style()))
-                                       .arg(int(pc->style()));
-                        if (pen.style() == Qt::CustomDashLine) {
-                            QStringList dash;
-                            for (qreal v : pen.dashPattern())
-                                dash << QString::number(v, 'g', 8);
-                            look += QString(" dash=\"%1\"").arg(dash.join(' '));
-                        }
-                        const QwtSymbol sym = pc->symbol();
-                        look += QString(" sym=\"%1\" symsize=\"%2\" sympen=\"%3\" symw=\"%4\" "
-                                        "symbrush=\"%5\" visible=\"%6\"")
-                                        .arg(QString::number(SymbolBox::symbolIndex(sym.style())),
-                                             QString::number(sym.size().width()),
-                                             sym.pen().color().name(QColor::HexArgb),
-                                             QString::number(sym.pen().widthF(), 'g', 8),
-                                             sym.brush().style() == Qt::NoBrush
-                                                     ? QStringLiteral("none")
-                                                     : sym.brush().color().name(QColor::HexArgb),
-                                             QString::number(pc->isVisible() ? 1 : 0));
-                    }
+                    if (pc)
+                        look = plainCurveLook(pc);
                     if (needIndex && pc)
                         look += QString(" idx=\"%1\"").arg(plotItemIndex(pc));
                     s += QString("<ToriPolarSeries label=\"%1\" color=\"%2\" width=\"%3\"%4 "
@@ -1656,7 +1691,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                         static_cast<FunctionCurve *>(c)->copy(fcSrc);
                     } else {
                         c = new PlotCurve(srcPc->title().text());
-                        c->setType(Function);
+                        c->setType(style);
                     }
                 } else if (style == VerticalBars || style == HorizontalBars) {
                     c = new QwtBarCurve(((QwtBarCurve *)cv)->orientation(), cv->table(),
@@ -1703,7 +1738,9 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                 c_keys[dstIdx] = d_plot->insertCurve(c);
 
                 c_type.resize(n_curves);
-                c_type[dstIdx] = (!cv && style != Function) ? int(Function) : g->curveType(i);
+                c_type[dstIdx] = (dynamic_cast<FunctionCurve *>(c) && style != Function)
+                        ? int(Function)
+                        : g->curveType(i);
                 srcToDstIdx[i] = dstIdx;
 
                 if (c_type[dstIdx] != Box && c_type[dstIdx] != ErrorBars) {
@@ -2025,12 +2062,16 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
             d_legend_rel_pos = g->d_legend_rel_pos;
             d_legend_rel_pos_valid = g->d_legend_rel_pos_valid;
         }
-    }
-
-    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
-        if (g->hasColorScaleOnAxis(a))
-            restoreColorBarAxis(a, g->d_plot->axisEnabled(a), g->hasTickLabelsOnAxis(a),
-                                g->d_plot->axisFont(a), g->d_plot->axisTitle(a).font());
+        // what the user has shown or changed since the polar plot was set up
+        grid()->copy(g->grid());
+        drawCanvasFrame(g->framed(), g->canvasFrameWidth(), g->canvasFrameColor());
+        drawAxesBackbones(g->drawAxesBackbone);
+        for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+            if (g->drawAxesBackbone)
+                setAxisBackboneVisible(a, g->isAxisBackboneVisible(a));
+            d_plot->setAxisScaleDiv(a, *plot->axisScaleDiv(a));
+        }
+        enableAxes(g->enabledAxes());
     }
 
     d_axis_unit_format = g->axisUnitFormat();
@@ -2084,6 +2125,18 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     if (g->d_plot && g->d_plot->property("_toriExtraPlotTags").isValid()) {
         for (const QString &tag : ExtraPlotTypes::syncedGraphTagsForState(g))
             ExtraPlotTypes::restoreGraphTag(this, tag);
+    }
+
+    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+        if (!g->hasColorScaleOnAxis(a))
+            continue;
+        restoreColorBarAxis(a, plot->axisEnabled(a), g->hasTickLabelsOnAxis(a),
+                            plot->getMajorTicksType().value(a), plot->getMinorTicksType().value(a),
+                            plot->axisFont(a), plot->axisTitle(a).font());
+        if (g->isAxisUserLocked(a)) // building the bar gave the axis the range of the colours
+            restoreColorBarScale(a, *plot->axisScaleDiv(a), g->axisStep(a),
+                                 Plot::isLog10ScaleEngine(plot->axisScaleEngine(a)),
+                                 plot->axisScaleEngine(a)->testAttribute(QwtScaleEngine::Inverted));
     }
 
     if (!d_is_ternary && !d_is_polar && !isPoleFigurePlot() && !isPiePlot()) {
@@ -2981,7 +3034,8 @@ bool Graph::restorePhase5Tag(const QString &line)
         return true;
     }
 
-    if (s.startsWith("<ToriPolarSeries")) {
+    if (s.startsWith("<ToriPolarSeries") || s.startsWith("<ToriPlainCurve")) {
+        const bool polarSeries = s.startsWith("<ToriPolarSeries");
         const QStringList xs = attrs.value("x").split(',', Qt::SkipEmptyParts);
         const QStringList ys = attrs.value("y").split(',', Qt::SkipEmptyParts);
         const int m = qMin(xs.size(), ys.size());
@@ -3001,7 +3055,22 @@ bool Graph::restorePhase5Tag(const QString &line)
             ps.width = (std::isfinite(wAttr) && wAttr > 0.0) ? qMin(wAttr, 100.0) : 2.0;
 
             PlotCurve *pc = new PlotCurve(ps.label);
-            pc->setType(Function);
+            int type = polarSeries ? int(Function) : attrs.value("type").toInt();
+            switch (type) { // the other types have curve classes of their own
+            case Line:
+            case Scatter:
+            case LineSymbols:
+            case Area:
+            case VerticalDropLines:
+            case Spline:
+            case HorizontalSteps:
+            case VerticalSteps:
+            case Function:
+                break;
+            default:
+                type = Line;
+            }
+            pc->setType(type);
             pc->setData(ps.x.constData(), ps.y.constData(), m);
             // The look attributes (style, curve, dash, sym*, visible) are absent in files written
             // before they were saved: those curves keep the solid line they were drawn with.
@@ -3032,7 +3101,8 @@ bool Graph::restorePhase5Tag(const QString &line)
                 pc->setStyle(QwtPlotCurve::CurveStyle(curveAttr));
             bool okSym = false;
             const int symAttr = attrs.value("sym").toInt(&okSym);
-            if (okSym && symAttr > 0) {
+            // a size chosen before the symbol itself is kept too
+            if (okSym && (symAttr > 0 || attrs.value("symsize").toInt() > 0)) {
                 const int symSize = qBound(1, attrs.value("symsize", "7").toInt(), 200);
                 QColor symPen(attrs.value("sympen"));
                 if (!symPen.isValid())
@@ -3050,11 +3120,17 @@ bool Graph::restorePhase5Tag(const QString &line)
                 pc->setSymbol(
                         QwtSymbol(SymbolBox::style(symAttr), sb, sp, QSize(symSize, symSize)));
             }
+            const QColor fill(attrs.value("fill"));
+            if (fill.isValid())
+                pc->setBrush(QBrush(fill,
+                                    Qt::BrushStyle(qBound(int(Qt::SolidPattern),
+                                                          attrs.value("pattern", "1").toInt(),
+                                                          int(Qt::DiagCrossPattern)))));
             if (attrs.contains("visible"))
                 pc->setVisible(attrs.value("visible").toInt() != 0);
 
             c_type.resize(++n_curves);
-            c_type[n_curves - 1] = Function;
+            c_type[n_curves - 1] = type;
             c_keys.resize(n_curves);
             c_keys[n_curves - 1] = d_plot->insertCurve(pc);
             const int idx = attrs.value("idx", "-1").toInt();
@@ -3069,6 +3145,14 @@ bool Graph::restorePhase5Tag(const QString &line)
                 d_last_auto_curve_labels = shiftedLabels;
             }
             syncCurveZOrder();
+            if (!polarSeries) {
+                pc->setAxis(qBound(int(QwtPlot::xBottom),
+                                   attrs.value("xaxis", QString::number(QwtPlot::xBottom)).toInt(),
+                                   int(QwtPlot::xTop)),
+                            qBound(int(QwtPlot::yLeft), attrs.value("yaxis").toInt(),
+                                   int(QwtPlot::yRight)));
+                return true;
+            }
             d_polar_series.append(ps);
             d_polar_view_set = false;
 

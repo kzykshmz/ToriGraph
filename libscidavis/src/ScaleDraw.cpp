@@ -365,6 +365,9 @@ ScaleDraw::ScaleDraw(const ScaleDraw &other, const QString &s)
       d_colorbar_pen_width(other.d_colorbar_pen_width),
       d_tick_pen_scale(other.d_tick_pen_scale),
       d_colorbar_stops(other.d_colorbar_stops),
+      d_colorbar_lo(other.d_colorbar_lo),
+      d_colorbar_hi(other.d_colorbar_hi),
+      d_colorbar_log(other.d_colorbar_log),
       d_axis_font(other.d_axis_font),
       d_has_axis_font(other.d_has_axis_font)
 {
@@ -758,6 +761,44 @@ void setToriSuppressScaleBackboneInPrint(bool suppress)
         --s_suppressScaleBackboneDepth;
 }
 
+//! The colours between the positions \a pLo and \a pHi of the axis. They are the whole colour map
+//! unless the axis shows another range (or a log / linear scale) than the colours were made for.
+QGradientStops ScaleDraw::shownColorBarStops(double pLo, double pHi) const
+{
+    const auto pos01 = [this, pLo, pHi](double f) {
+        double v = map().invTransform(pLo + f * (pHi - pLo));
+        double lo = d_colorbar_lo, hi = d_colorbar_hi;
+        if (d_colorbar_log) {
+            v = std::log10(qMax(v, 1e-300));
+            lo = std::log10(qMax(lo, 1e-300));
+            hi = std::log10(qMax(hi, 1e-300));
+        }
+        return (v - lo) / (hi - lo);
+    };
+    if (!(d_colorbar_hi > d_colorbar_lo) || d_colorbar_stops.size() < 2
+        || (std::fabs(pos01(0.0)) < 1e-6 && std::fabs(pos01(0.5) - 0.5) < 1e-6
+            && std::fabs(pos01(1.0) - 1.0) < 1e-6))
+        return d_colorbar_stops;
+
+    constexpr int kSamples = 64;
+    const int last = d_colorbar_stops.size() - 1; // evenly spaced
+    QGradientStops shown;
+    shown.reserve(kSamples + 1);
+    for (int k = 0; k <= kSamples; ++k) {
+        const double f = double(k) / double(kSamples);
+        const double at = pos01(f);
+        const double t = std::isfinite(at) ? qBound(0.0, at, 1.0) * last : 0.0;
+        const int i = qMin(int(t), last - 1);
+        const double w = t - i;
+        const QColor a = d_colorbar_stops[i].second, b = d_colorbar_stops[i + 1].second;
+        shown.append(qMakePair(qreal(f),
+                               QColor(qRound(a.red() + w * (b.red() - a.red())),
+                                      qRound(a.green() + w * (b.green() - a.green())),
+                                      qRound(a.blue() + w * (b.blue() - a.blue())))));
+    }
+    return shown;
+}
+
 void ScaleDraw::drawBackbone(QPainter *painter) const
 {
     if (d_colorbar_border && d_colorbar_width > 0 && painter && length() > 1) {
@@ -804,7 +845,7 @@ void ScaleDraw::drawBackbone(QPainter *painter) const
                 grad.setStart(pLo, cbBase.top());
                 grad.setFinalStop(pHi, cbBase.top());
             }
-            grad.setStops(d_colorbar_stops);
+            grad.setStops(shownColorBarStops(pLo, pHi));
             painter->fillRect(cbBase, grad);
         }
         QPen cbPen(painter->pen().color(), pwF, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
