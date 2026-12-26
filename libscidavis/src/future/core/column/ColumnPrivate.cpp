@@ -1064,7 +1064,7 @@ void Column::Private::replaceDateTimes(int first, const QList<QDateTime> &new_va
     }
     if (num_rows > 0) {
         d_validity.setValue(Interval<int>(first, first + num_rows - 1), false);
-        d_validity.setDisjointValues(invalidRuns);
+        d_validity.setValues(invalidRuns);
     }
     emit d_owner->dataChanged(d_owner);
 }

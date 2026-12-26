@@ -372,6 +372,15 @@ void Column::setInvalid(int row, bool invalid)
     setInvalid(Interval<int>(row, row), invalid);
 }
 
+void Column::setInvalid(const QList<Interval<int>> &intervals)
+{
+    if (intervals.isEmpty())
+        return;
+    IntervalAttribute<bool> validity = d_column_private->validityAttribute();
+    validity.setValues(intervals);
+    exec(new ColumnReplaceValidityCmd(d_column_private, validity));
+}
+
 void Column::setMasked(Interval<int> i, bool mask)
 {
     exec(new ColumnSetMaskedCmd(d_column_private, i, mask));

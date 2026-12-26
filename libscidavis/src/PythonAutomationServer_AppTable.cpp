@@ -895,6 +895,16 @@ QJsonValue columnCellToJson(Column *col, int row)
     return col->asStringColumn()->textAt(row);
 }
 
+//! Marks the given rows, counted from `firstRow`, as empty cells in one step.
+void setRowsInvalid(Column *col, int firstRow, const QVector<int> &rows)
+{
+    QList<Interval<int>> cells;
+    cells.reserve(rows.size());
+    for (int r : rows)
+        cells.append(Interval<int>(firstRow + r, firstRow + r));
+    col->setInvalid(cells);
+}
+
 void writeBulkColumnArray(Table *t, int colIdx, const QJsonArray &arr, const QString &modeHint)
 {
     Column *col = t->column(colIdx);
@@ -990,18 +1000,7 @@ void writeBulkColumnArray(Table *t, int colIdx, const QJsonArray &arr, const QSt
         col->clearValidity();
         if (n > 0)
             col->replaceValues(0, vals);
-        // Compress contiguous invalid intervals for speed
-        int k = 0;
-        while (k < invalidRows.size()) {
-            int startR = invalidRows[k];
-            int endR = startR;
-            while (k + 1 < invalidRows.size() && invalidRows[k + 1] == endR + 1) {
-                ++k;
-                endR = invalidRows[k];
-            }
-            col->setInvalid(Interval<int>(startR, endR), true);
-            ++k;
-        }
+        setRowsInvalid(col, 0, invalidRows);
         if (n < t->numRows())
             col->setInvalid(Interval<int>(n, t->numRows() - 1), true);
     }
@@ -2396,8 +2395,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                                 Interval<int>(startRowOffset, startRowOffset + dataRowCount - 1),
                                 false);
                         col->replaceValues(startRowOffset, nums);
-                        for (int r : invalidRows)
-                            col->setInvalid(startRowOffset + r, true);
+                        setRowsInvalid(col, startRowOffset, invalidRows);
                         for (int r = 0; r < dataRowCount; ++r) {
                             const QString nextMixed = strayMixedRows[r] ? texts.at(r) : QString();
                             if (t->d_future_table)
@@ -2532,17 +2530,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                                                       startRowOffset + dataRowCount - 1),
                                         false);
                     col->replaceValues(startRowOffset, parsedNums);
-                    int k = 0;
-                    while (k < invalidRows.size()) {
-                        const int startR = startRowOffset + invalidRows[k];
-                        int endR = startR;
-                        while (k + 1 < invalidRows.size()
-                               && (startRowOffset + invalidRows[k + 1]) == endR + 1) {
-                            endR = startRowOffset + invalidRows[++k];
-                        }
-                        col->setInvalid(Interval<int>(startR, endR), true);
-                        ++k;
-                    }
+                    setRowsInvalid(col, startRowOffset, invalidRows);
                     // Overwritten rows drop any old mixed text (R4A-01), while stray non-numeric
                     // tokens kept under the 90% numeric rule are stored in _tg_mixed_texts with
                     // Undo, matching keepType=true and Table::pasteText.

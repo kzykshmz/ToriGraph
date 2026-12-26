@@ -211,6 +211,12 @@ public:
     void setInvalid(Interval<int> i, bool invalid = true);
     //! Overloaded function for convenience
     void setInvalid(int row, bool invalid = true);
+    //! Mark all rows of the given intervals invalid with one command
+    /**
+     * For scattered empty cells: setInvalid() per run copies the list of invalid intervals for
+     * each command, a time growing with the square of the rows.
+     */
+    void setInvalid(const QList<Interval<int>> &intervals);
     //! Set an interval masked
     /**
      * \param i the interval

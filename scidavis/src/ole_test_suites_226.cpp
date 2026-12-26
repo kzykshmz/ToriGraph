@@ -10,6 +10,7 @@
 
 #include "ApplicationWindow.h"
 #include "SettingsTransfer.h"
+#include "future/lib/IntervalAttribute.h"
 
 #include <QJsonObject>
 #include <QSettings>
@@ -246,6 +247,56 @@ void restoredProjectGuard226()
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 }
 
+//! IntervalAttribute<bool> (empty and masked rows) against a plain list of flags.
+void intervalAttribute226()
+{
+    const int rows = 60;
+    quint32 seed = 226;
+    auto rnd = [&seed](int n) {
+        seed = seed * 1664525u + 1013904223u;
+        return int((seed >> 8) % quint32(n));
+    };
+    IntervalAttribute<bool> attr;
+    QVector<bool> model(rows, false);
+    for (int step = 0; step < 4000; ++step) {
+        const int first = rnd(rows);
+        const int last = qMin(rows - 1, first + rnd(6));
+        const int op = rnd(10);
+        if (op < 7) {
+            const bool on = op < 4;
+            attr.setValue(Interval<int>(first, last), on);
+            for (int r = first; r <= last; ++r)
+                model[r] = on;
+        } else if (op == 7) {
+            attr.insertRows(first, last - first + 1);
+            model.insert(first, last - first + 1, false);
+            model.resize(rows);
+            attr.removeRows(rows, 6);
+        } else if (op == 8) {
+            attr.removeRows(first, last - first + 1);
+            model.remove(first, last - first + 1);
+            model.resize(rows);
+        } else {
+            const int extra = rnd(rows);
+            attr.setValues({ Interval<int>(first, last), Interval<int>(extra, extra) });
+            for (int r = first; r <= last; ++r)
+                model[r] = true;
+            model[extra] = true;
+        }
+        bool same = true;
+        for (int r = 0; r < rows; ++r)
+            same = same && attr.isSet(r) == model.at(r);
+        const QList<Interval<int>> runs = attr.intervals();
+        for (int k = 1; k < runs.size(); ++k)
+            same = same && runs.at(k).start() > runs.at(k - 1).end();
+        if (!same) {
+            std::cerr << "226e: step " << step << " op " << op << std::endl;
+            check226(false, "226e: IntervalAttribute differs from the plain flags");
+            return;
+        }
+    }
+}
+
 //! A formula reads the rows above it in its own column, as calculated, in any column type.
 void ownColumnFormula226(ApplicationWindow *mw)
 {
@@ -287,6 +338,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     titleLineBreaks226(mw);
     rightAxisColor226(mw);
     restoredProjectGuard226();
+    intervalAttribute226();
     ownColumnFormula226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";

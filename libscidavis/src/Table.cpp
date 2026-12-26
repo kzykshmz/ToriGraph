@@ -1613,18 +1613,12 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             }
             if (!s_validateFormulaErrorsOnly && anyChanged) {
                 col_ptr->replaceValues(start_row, results);
-                int k = 0;
-                while (k < span) {
-                    if (emptyRows[k]) {
-                        int kEnd = k;
-                        while (kEnd + 1 < span && emptyRows[kEnd + 1])
-                            ++kEnd;
-                        col_ptr->setInvalid(Interval<int>(start_row + k, start_row + kEnd), true);
-                        k = kEnd + 1;
-                    } else {
-                        ++k;
-                    }
+                QList<Interval<int>> empty;
+                for (int k = 0; k < span; ++k) {
+                    if (emptyRows[k])
+                        empty.append(Interval<int>(start_row + k, start_row + k));
                 }
+                col_ptr->setInvalid(empty);
             }
             // The formula owns the rows start_row..end_row: a value computed over a text left in
             // the cell replaces the text (D1-01), and so does an empty result (R2A-02), or the
@@ -1788,18 +1782,9 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             if (startRow > endRow)
                 continue;
             if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric) {
-                int r = startRow;
-                while (r <= endRow) {
-                    if (col_ptr->isInvalid(r)) {
-                        ++r;
-                        continue;
-                    }
-                    int rEnd = r;
-                    while (rEnd + 1 <= endRow && !col_ptr->isInvalid(rEnd + 1))
-                        ++rEnd;
-                    col_ptr->setInvalid(Interval<int>(r, rEnd), true);
-                    r = rEnd + 1;
-                }
+                const Interval<int> rows(startRow, endRow);
+                if (!col_ptr->isInvalid(rows))
+                    col_ptr->setInvalid(rows, true);
             } else if (auto *strCol = col_ptr->asStringColumn()) {
                 bool anyNonEmpty = false;
                 for (int r = startRow; r <= endRow; ++r) {
@@ -4476,22 +4461,15 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         setNumRows(neededRows);
 
     // Column-wise bulk writes: one replaceValues()/replaceTexts() per column plus one
-    // setInvalid() per run of empty cells, instead of one Undo command per cell (a 10,000-row
+    // setInvalid() for its empty cells, instead of one Undo command per cell (a 10,000-row
     // paste used to push tens of thousands of commands). Everything stays in this one macro.
-    auto markInvalidRuns = [](Column *colPtr, int firstRow, const QVector<bool> &invalid) {
-        int k = 0;
-        const int n = invalid.size();
-        while (k < n) {
-            if (!invalid[k]) {
-                ++k;
-                continue;
-            }
-            int kEnd = k;
-            while (kEnd + 1 < n && invalid[kEnd + 1])
-                ++kEnd;
-            colPtr->setInvalid(Interval<int>(firstRow + k, firstRow + kEnd), true);
-            k = kEnd + 1;
+    auto markInvalidRows = [](Column *colPtr, int firstRow, const QVector<bool> &invalid) {
+        QList<Interval<int>> rows;
+        for (int k = 0; k < invalid.size(); ++k) {
+            if (invalid[k])
+                rows.append(Interval<int>(firstRow + k, firstRow + k));
         }
+        colPtr->setInvalid(rows);
     };
     // Pasted values replace the row formulas of the cells they land in, as typing a value into a
     // cell does (TableModel::setData); otherwise the next recalculation of the column silently
@@ -4544,7 +4522,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
 
         auto writeNumericAndMixedCells = [&](const QVector<qreal> &values) {
             colPtr->replaceValues(startRow, values);
-            markInvalidRuns(colPtr, startRow, invalid);
+            markInvalidRows(colPtr, startRow, invalid);
             for (int r = 0; r < dataRowCount; ++r) {
                 const QString &cellStr = cells.at(r);
                 const QString nextMixed =
@@ -4641,7 +4619,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 }
             }
             colPtr->asStringColumn()->replaceTexts(startRow, cells);
-            markInvalidRuns(colPtr, startRow, invalid);
+            markInvalidRows(colPtr, startRow, invalid);
         }
         clearPastedRowFormulas(colPtr);
     }
