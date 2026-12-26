@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "IntDialog.h"
+#include "MuParserScript.h"
 #include "MyParser.h"
 #include "Graph.h"
 #include "ApplicationWindow.h"
@@ -171,7 +172,7 @@ void IntDialog::accept()
         } catch (mu::ParserError &e) {
             QPointer<IntDialog> self(this);
             SafeModal::critical((ApplicationWindow *)parent(), tr("Start limit error"),
-                                QStringFromString(e.GetMsg()));
+                                formatMuParserError(e));
             if (!self)
                 return;
             boxStart->clear();
@@ -219,7 +220,7 @@ void IntDialog::accept()
         } catch (mu::ParserError &e) {
             QPointer<IntDialog> self(this);
             SafeModal::critical((ApplicationWindow *)parent(), tr("End limit error"),
-                                QStringFromString(e.GetMsg()));
+                                formatMuParserError(e));
             if (!self)
                 return;
             boxEnd->clear();

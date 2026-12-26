@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "FFTDialog.h"
+#include "MuParserScript.h"
 #include "Graph.h"
 #include "MyParser.h"
 #include "ApplicationWindow.h"
@@ -189,7 +190,7 @@ void FFTDialog::accept()
         parser.SetExpr(boxSampling->text());
         sampling = parser.Eval();
     } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Sampling value error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("Sampling value error"), formatMuParserError(e));
         if (!self)
             return;
         boxSampling->setFocus();

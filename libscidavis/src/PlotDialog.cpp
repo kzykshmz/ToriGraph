@@ -28,6 +28,7 @@
  ***************************************************************************/
 #include "ApplicationWindow.h"
 #include "PlotDialog.h"
+#include "MuParserScript.h"
 #include "I18nJapanese.h"
 #include "IconLoader.h"
 #include "ColorButton.h"
@@ -4783,7 +4784,7 @@ bool PlotDialog::evaluateHistogramInputs(double *beginVal, double *endVal, doubl
                 return true;
             } catch (mu::ParserError &e) {
                 if (localErr)
-                    *localErr = QStringFromString(e.GetMsg());
+                    *localErr = formatMuParserError(e);
                 return false;
             }
         };

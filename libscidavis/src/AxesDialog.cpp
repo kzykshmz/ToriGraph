@@ -28,6 +28,7 @@
  ***************************************************************************/
 #include "ApplicationWindow.h"
 #include "AxesDialog.h"
+#include "MuParserScript.h"
 #include "CanvasInlineTextEditor.h"
 #include "I18nJapanese.h"
 #include "MultiLayer.h"
@@ -432,7 +433,7 @@ bool evalAxisScalarExpr(const QString &raw, double *out, QString *errMsg = nullp
             return true;
         } catch (mu::ParserError &e) {
             if (localErr)
-                *localErr = QStringFromString(e.GetMsg());
+                *localErr = formatMuParserError(e);
             return false;
         }
     };
@@ -2991,7 +2992,7 @@ bool AxesDialog::updatePlot()
                     generalDialog.setCurrentWidget(axesPage);
                     axesTitlesList->setCurrentRow(r);
                     SafeModal::critical(msgParent.data(), tr("Formula input error"),
-                                        QStringFromString(e.GetMsg()) + "\n"
+                                        formatMuParserError(e) + "\n"
                                                 + tr("Valid variables are 'x' for Top/Bottom "
                                                      "axes and 'y' for Left/Right axes!"));
                     if (!self)

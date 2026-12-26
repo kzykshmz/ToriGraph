@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "FilterDialog.h"
+#include "MuParserScript.h"
 #include "Graph.h"
 #include "MyParser.h"
 #include "ColorButton.h"
@@ -119,7 +120,7 @@ void FilterDialog::filter()
         parser.SetExpr(boxStart->text().replace(",", "."));
         from = parser.Eval();
     } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Frequency input error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("Frequency input error"), formatMuParserError(e));
         if (!self)
             return;
         boxStart->setFocus();
@@ -142,7 +143,7 @@ void FilterDialog::filter()
             to = parser.Eval();
         } catch (mu::ParserError &e) {
             SafeModal::critical(this, tr("High Frequency input error"),
-                                QStringFromString(e.GetMsg()));
+                                formatMuParserError(e));
             if (!self)
                 return;
             boxEnd->setFocus();

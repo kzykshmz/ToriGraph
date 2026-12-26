@@ -30,6 +30,7 @@
 #define NOMINMAX
 #endif
 #include "Plot3DDialog.h"
+#include "MuParserScript.h"
 #include "TextDialog.h"
 #include "MyParser.h"
 #include "SafeModalDialog.h"
@@ -913,7 +914,7 @@ bool Plot3DDialog::updatePlot()
             start = parser.Eval();
         } catch (mu::ParserError &e) {
             SafeModal::critical(msgParent.data(), tr("Start limit error"),
-                                QStringFromString(e.GetMsg()));
+                                formatMuParserError(e));
             if (!self)
                 return false;
             boxFrom->setFocus();
@@ -926,7 +927,7 @@ bool Plot3DDialog::updatePlot()
             end = parser.Eval();
         } catch (mu::ParserError &e) {
             SafeModal::critical(msgParent.data(), tr("End limit error"),
-                                QStringFromString(e.GetMsg()));
+                                formatMuParserError(e));
             if (!self)
                 return false;
             boxTo->setFocus();

@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "SurfaceDialog.h"
+#include "MuParserScript.h"
 #include "MyParser.h"
 #include "ApplicationWindow.h"
 #include "SafeModalDialog.h"
@@ -164,7 +165,7 @@ void SurfaceDialog::accept()
         parser.SetExpr(Xfrom);
         fromX = parser.Eval();
     } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("X Start limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("X Start limit error"), formatMuParserError(e));
         if (self)
             boxXFrom->setFocus();
         return;
@@ -174,7 +175,7 @@ void SurfaceDialog::accept()
         parser.SetExpr(Xto);
         toX = parser.Eval();
     } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("X End limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("X End limit error"), formatMuParserError(e));
         if (self)
             boxXTo->setFocus();
         return;
@@ -185,7 +186,7 @@ void SurfaceDialog::accept()
         parser.SetExpr(Yfrom);
         fromY = parser.Eval();
     } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Y Start limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("Y Start limit error"), formatMuParserError(e));
         if (self)
             boxYFrom->setFocus();
         return;
@@ -195,7 +196,7 @@ void SurfaceDialog::accept()
         parser.SetExpr(Yto);
         toY = parser.Eval();
     } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Y End limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("Y End limit error"), formatMuParserError(e));
         if (self)
             boxYTo->setFocus();
         return;
@@ -205,7 +206,7 @@ void SurfaceDialog::accept()
         parser.SetExpr(Zfrom);
         fromZ = parser.Eval();
     } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Z Start limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("Z Start limit error"), formatMuParserError(e));
         if (self)
             boxZFrom->setFocus();
         return;
@@ -215,7 +216,7 @@ void SurfaceDialog::accept()
         parser.SetExpr(Zto);
         toZ = parser.Eval();
     } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Z End limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("Z End limit error"), formatMuParserError(e));
         if (self)
             boxZTo->setFocus();
         return;
@@ -245,7 +246,7 @@ void SurfaceDialog::accept()
         y = toY;
         parser.Eval();
     } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Input function error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(this, tr("Input function error"), formatMuParserError(e));
         if (!self)
             return;
         boxFunction->setFocus();
