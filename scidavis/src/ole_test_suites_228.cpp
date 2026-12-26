@@ -15,14 +15,27 @@
 #include "FirstRunGuide.h"
 #include "GraphInspectorDock.h"
 #include "InterpolationDialog.h"
+#include "LayerDialog.h"
+#include "Legend.h"
 #include "ModernUiTheme.h"
+#include "MultiPeakFit.h"
 #include "OriginStyleUiManager.h"
+#include "PythonAutomationServer.h"
+#include "RecalcEngine.h"
 #include "SafeModalDialog.h"
 #include "SmoothCurveDialog.h"
+#include "UsageLog.h"
 
 #include <QColorDialog>
+#include <QDialogButtonBox>
+#include <QKeyEvent>
+#include <QJsonObject>
+#include <QMdiArea>
 #include <QMenu>
+#include <QScreen>
+#include <QScrollArea>
 #include <QStyleOptionButton>
+#include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
 
@@ -391,6 +404,65 @@ void japaneseTexts228(ApplicationWindow *w)
                  "228f: DC offset label not translated");
     }
 }
+
+MultiLayer *samplePlot228(ApplicationWindow *w, const QString &name)
+{
+    Table *t = w->newTable(name, 11, 2);
+    for (int r = 0; r < 11; ++r) {
+        t->setCell(r, 0, r);
+        t->setCell(r, 1, 3.0 * r + 5.0);
+    }
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::LineSymbols);
+    w->activateSubWindow(ml);
+    pump228();
+    return ml;
+}
+
+// 228g: a dialog taller than the screen opens in a scroll area. The fit used to replace the
+// dialog's layout while Qt was activating it, which crashed the application.
+void tallDialogs228(ApplicationWindow *w)
+{
+    auto check = [](QDialog *dlg, QDialogButtonBox *box, const char *how) {
+        const QRect screen = dlg->screen()->availableGeometry();
+        auto *scroll = dlg->findChild<QScrollArea *>(QStringLiteral("ToriScreenFitScrollArea"));
+        const bool ok = scroll && scroll->isVisible() && scroll->widget()->isVisible()
+                && dlg->height() <= screen.height() && box->isVisible()
+                && !scroll->isAncestorOf(box)
+                && dlg->rect().contains(QRect(box->mapTo(dlg, QPoint(0, 0)), box->size()));
+        check228(ok, qPrintable(QStringLiteral("228g: tall dialog, %1").arg(QLatin1String(how))));
+    };
+    for (bool grid : { false, true }) {
+        for (bool modal : { true, false }) {
+            QDialog dlg(w);
+            auto *content = new QWidget(&dlg);
+            auto *contentLayout = new QVBoxLayout(content);
+            for (int i = 0; i < 120; ++i)
+                contentLayout->addWidget(new QLabel(QString::number(i)));
+            auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+            if (grid) {
+                auto *l = new QGridLayout(&dlg);
+                l->addWidget(content, 0, 0, 1, 2);
+                l->addWidget(box, 1, 0, 1, 2);
+            } else {
+                auto *l = new QVBoxLayout(&dlg);
+                l->addWidget(content);
+                l->addWidget(box);
+            }
+            if (modal) {
+                QTimer::singleShot(150, &dlg, [&]() {
+                    check(&dlg, box, "exec");
+                    dlg.reject();
+                });
+                dlg.exec();
+            } else {
+                dlg.show();
+                pump228(120);
+                check(&dlg, box, "show");
+            }
+        }
+    }
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -418,6 +490,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         dataMenu228(w);
         digitizer228(w, lang);
         guideCheckBox228(w);
+        tallDialogs228(w);
         if (lang == QLatin1String("en"))
             colorAlpha228(w);
         close228(w);
