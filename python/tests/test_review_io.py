@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import time
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterator
 

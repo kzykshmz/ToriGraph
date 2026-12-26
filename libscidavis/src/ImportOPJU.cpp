@@ -1276,7 +1276,7 @@ bool decodeBinaryIntoMatrix(const QByteArray &rawBytes, OpjuMatrix &mat, QString
             readF64LE(payload, p, v);
             break;
         }
-        mat.values.append(isOriginMissingDouble(v) ? 0.0 : v);
+        mat.values.append(isOriginMissingDouble(v) ? std::numeric_limits<double>::quiet_NaN() : v);
     }
     return true;
 }
@@ -2125,7 +2125,9 @@ private:
                                 bool ok = false;
                                 const double v =
                                         txt.midRef(tokStart, p - tokStart).toDouble(&ok);
-                                mat.values.append((ok && !isOriginMissingDouble(v)) ? v : 0.0);
+                                mat.values.append((ok && !isOriginMissingDouble(v))
+                                                   ? v
+                                                   : std::numeric_limits<double>::quiet_NaN());
                                 ++colsInRow;
                             }
                             if (invalidDims)
@@ -2169,7 +2171,9 @@ private:
                             }
                             bool ok = false;
                             const double v = xr.readElementText().trimmed().toDouble(&ok);
-                            mat.values.append((ok && !isOriginMissingDouble(v)) ? v : 0.0);
+                            mat.values.append((ok && !isOriginMissingDouble(v))
+                                               ? v
+                                               : std::numeric_limits<double>::quiet_NaN());
                             ++c;
                         } else {
                             xr.skipCurrentElement();
@@ -3149,7 +3153,9 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
         if (m.hasCoords)
             mat->setCoordinates(m.xStart, m.xEnd, m.yStart, m.yEnd);
 
-        QVector<qreal> cells(static_cast<int>(totalCells), 0.0);
+        // cells missing in the file are empty cells (NaN), not zeros
+        const double missing = std::numeric_limits<double>::quiet_NaN();
+        QVector<qreal> cells(static_cast<int>(totalCells), missing);
         const qint64 srcSize = static_cast<qint64>(m.values.size());
         for (int r = 0; r < m.rows; ++r) {
             const qint64 rowBase = static_cast<qint64>(r) * static_cast<qint64>(m.cols);
@@ -3159,7 +3165,7 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                     const double v = m.values[static_cast<int>(srcIdx)];
                     const qint64 dstIdx = static_cast<qint64>(c) * static_cast<qint64>(m.rows)
                             + static_cast<qint64>(r);
-                    cells[static_cast<int>(dstIdx)] = std::isfinite(v) ? v : 0.0;
+                    cells[static_cast<int>(dstIdx)] = isOriginMissingDouble(v) ? missing : v;
                 }
             }
         }

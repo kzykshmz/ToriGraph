@@ -786,7 +786,9 @@ bool ImportOPJ::importTables(const OriginFile &opj)
 #if 0
 			Matrix->table()->blockSignals(true);
 #endif
-            QVector<qreal> values(static_cast<int>(totalCells), 0.0);
+            // cells missing in the file are empty cells (NaN), not zeros
+            const double missing = std::numeric_limits<double>::quiet_NaN();
+            QVector<qreal> values(static_cast<int>(totalCells), missing);
             const size_t srcSize = layer.data.size();
             for (int r = 0; r < rowCount; ++r) {
                 const size_t rowBase = static_cast<size_t>(r) * static_cast<size_t>(columnCount);
@@ -796,7 +798,8 @@ bool ImportOPJ::importTables(const OriginFile &opj)
                         const double v = layer.data[srcIdx];
                         const qint64 dstIdx = static_cast<qint64>(c) * rowCount64
                                 + static_cast<qint64>(r);
-                        values[static_cast<int>(dstIdx)] = (std::isfinite(v) && v != _ONAN) ? v : 0.0;
+                        values[static_cast<int>(dstIdx)] =
+                                (std::isfinite(v) && v != _ONAN) ? v : missing;
                     }
                 }
             }
