@@ -908,7 +908,12 @@ void ApplicationWindow::plotPareto()
         g->setRightAxisTitle(tr("Cumulative percentage / %"));
         g->setScale(QwtPlot::yLeft, 0.0, totalSum * 1.05);
         g->setScale(QwtPlot::yRight, 0.0, 105.0, 20.0);
-        g->newLegend();
+        if (g->hasLegend()) { // made by multilayerPlot(), before the second curve was there
+            g->reconstructLegend();
+            g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
+        } else {
+            g->newLegend();
+        }
         g->replot();
     }
     emit modified();
@@ -1021,7 +1026,12 @@ void ApplicationWindow::plotQQ()
         g->setXAxisTitle(tr("Theoretical normal quantiles, z"));
         g->setYAxisTitle(tr("Sample quantiles, %1").arg(srcTable->colLabel(yCol)));
         g->setAutoScale();
-        g->newLegend();
+        if (g->hasLegend()) { // made by multilayerPlot(), before the second curve was there
+            g->reconstructLegend();
+            g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
+        } else {
+            g->newLegend();
+        }
         g->replot();
     }
     emit modified();

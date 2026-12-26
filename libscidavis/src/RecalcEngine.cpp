@@ -4544,8 +4544,10 @@ void XFunctionDialogFrame::updateRangeFromCurrentSelection()
             bool wholeCurve = true;
             if (d_graph->rangeSelectorsEnabled()) {
                 if (QwtPlotCurve *c = d_graph->curve(ci)) {
-                    if (c->dataSize() > 0)
-                        wholeCurve = qMin(s, e) <= c->minXValue() && qMax(s, e) >= c->maxXValue();
+                    if (c->dataSize() > 0) {
+                        const PlotCurve::DataBounds data = PlotCurve::dataBounds(c);
+                        wholeCurve = qMin(s, e) <= data.minX && qMax(s, e) >= data.maxX;
+                    }
                 }
             }
             d_range_auto = wholeCurve;

@@ -222,7 +222,7 @@ static QString wrapRichAxisTitleNoWrap(const QString &s)
         || clean.contains(QLatin1String("<br"), Qt::CaseInsensitive))
         return clean;
     static const QRegularExpression kRichTagRx(
-            QStringLiteral("<\\s*(?:i|sub|sup|b|u|span|font)\\b"),
+            QStringLiteral("<\\s*(?:i|sub|sup|b|u|span|font)\\b[^<>]*>"),
             QRegularExpression::CaseInsensitiveOption);
     if (clean.contains(kRichTagRx)) {
         return QStringLiteral("<span style=\"white-space:nowrap;\">") + clean

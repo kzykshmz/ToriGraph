@@ -2336,7 +2336,7 @@ public:
         };
 
         static const QRegularExpression kRichTagRx(
-                QStringLiteral("<\\s*(?:i|sub|sup|b|u|span|font|br)\\b"),
+                QStringLiteral("<\\s*(?:i|sub|sup|b|u|span|font|br)\\b[^<>]*>"),
                 QRegularExpression::CaseInsensitiveOption);
         const bool logX = xMap.transformation()
                 && xMap.transformation()->type() == QwtScaleTransformation::Log10;

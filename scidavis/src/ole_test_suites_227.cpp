@@ -9,16 +9,310 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "ExpDecayDialog.h"
+#include "IntDialog.h"
+#include "RangeSelectorTool.h"
+
+#include <gsl/gsl_statistics.h>
 
 namespace {
 int g227Failures = 0;
 
-[[maybe_unused]] void check227(bool ok, const char *what)
+void check227(bool ok, const QString &what)
 {
     if (ok)
         return;
     ++g227Failures;
-    std::cerr << "Suite 227 FAIL: " << what << std::endl;
+    std::cerr << "Suite 227 FAIL: " << what.toStdString() << std::endl;
+}
+
+Table *table227(ApplicationWindow *mw, const QString &name, const QVector<double> &x,
+                const QVector<double> &y)
+{
+    Table *t = mw->newTable(name, x.size(), 2);
+    for (int r = 0; r < x.size(); ++r) {
+        t->setCell(r, 0, x[r]);
+        t->setCell(r, 1, y[r]);
+    }
+    return t;
+}
+
+void close227(MyWidget *w)
+{
+    if (!w)
+        return;
+    w->askOnCloseEvent(false);
+    w->close();
+}
+
+//! Legends that list curves (free text markers are not counted).
+QStringList curveLegends227(Graph *g)
+{
+    QStringList found;
+    for (int key : g->textMarkerKeys()) {
+        Legend *leg = g->textMarker(key);
+        if (leg && leg->text().contains(QStringLiteral("\\c{")))
+            found << leg->text();
+    }
+    return found;
+}
+
+// 227a: a box / whisker / notch bound <= 0 on a log axis must not drop the rest of the box
+void testBoxOnLogAxis227(ApplicationWindow *mw)
+{
+    QVector<double> x, y;
+    for (int i = 0; i < 20; ++i) {
+        x << i + 1;
+        y << std::exp(i / 3.0);
+    }
+    Table *t = table227(mw, QStringLiteral("S227Box"), x, y);
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Box);
+    BoxCurve *bc = ml ? dynamic_cast<BoxCurve *>(ml->activeGraph()->curve(0)) : nullptr;
+    check227(bc != nullptr, "227a: box plot created");
+    if (!bc)
+        return;
+
+    const double q25 = gsl_stats_quantile_from_sorted_data(y.constData(), 1, y.size(), 0.25);
+    const double q50 = gsl_stats_median_from_sorted_data(y.constData(), 1, y.size());
+    const double q75 = gsl_stats_quantile_from_sorted_data(y.constData(), 1, y.size(), 0.75);
+    const double mean = gsl_stats_mean(y.constData(), 1, y.size());
+    const double sd = gsl_stats_sd(y.constData(), 1, y.size());
+    check227(q50 - 1.57 * (q75 - q25) / std::sqrt(20.0) < 0.0 && mean - sd < 0.0,
+             "227a: the data must have a lower notch bound and mean - SD below 0");
+
+    QwtScaleMap xMap, yMap;
+    xMap.setScaleInterval(bc->x(0) - 1.0, bc->x(0) + 1.0);
+    xMap.setPaintInterval(0, 200);
+    yMap.setTransformation(new QwtScaleTransformation(QwtScaleTransformation::Log10));
+    yMap.setScaleInterval(0.5, 1000.0);
+    yMap.setPaintInterval(600, 0);
+    auto render = [&]() {
+        QImage img(200, 601, QImage::Format_RGB32);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        static_cast<QwtPlotItem *>(bc)->draw(&p, xMap, yMap, QRect(0, 0, 200, 601));
+        return img;
+    };
+    auto isFill = [&](const QImage &img, int px, double v) {
+        return img.pixelColor(px, yMap.transform(v)) == QColor(Qt::red);
+    };
+    auto hasInk = [&](const QImage &img, int px, double v) {
+        for (int d = -1; d <= 1; ++d) // the pen may land on a neighbouring row / column
+            if (img.pixelColor(px, yMap.transform(v) + d) != QColor(Qt::white)
+                || img.pixelColor(px + d, yMap.transform(v)) != QColor(Qt::white))
+                return true;
+        return false;
+    };
+
+    bc->setBrush(QBrush(Qt::red));
+    bc->setPen(QPen(Qt::black, 1.0));
+    bc->setBoxStyle(BoxCurve::Notch);
+    bc->setBoxRange(BoxCurve::r25_75, 75.0);
+    bc->setWhiskersRange(BoxCurve::Tukey15IQR, 1.5);
+    const QImage notch = render();
+    check227(isFill(notch, 70, q25 * 1.1), "227a: notched box is filled just above Q1");
+    check227(isFill(notch, 70, q75 / 1.1), "227a: notched box is filled just below Q3");
+    check227(!isFill(notch, 70, q50), "227a: the notch cuts in at the median");
+    check227(!isFill(notch, 70, q25 / 1.2) && !isFill(notch, 70, q75 * 1.2),
+             "227a: nothing is filled outside the notched box");
+
+    bc->setBoxStyle(BoxCurve::Rect);
+    bc->setWhiskersRange(BoxCurve::SD, 1.0);
+    const QImage sdWhisker = render();
+    check227(hasInk(sdWhisker, 92, mean + sd), "227a: the upper SD whisker keeps its cap");
+    check227(hasInk(sdWhisker, 100, 1.0), "227a: the lower SD whisker runs down to the axis end");
+    check227(isFill(sdWhisker, 70, q25 * 1.1), "227a: the box beside SD whiskers is drawn");
+
+    bc->setWhiskersRange(BoxCurve::None, 0.0);
+    bc->setBoxRange(BoxCurve::SD, 1.0);
+    const QImage sdBox = render();
+    check227(isFill(sdBox, 70, 100.0) && isFill(sdBox, 70, 1.0),
+             "227a: a mean +/- SD box is drawn from the axis end up to mean + SD");
+    check227(!isFill(sdBox, 70, (mean + sd) * 1.2), "227a: the SD box ends at mean + SD");
+    close227(ml);
+    close227(t);
+}
+
+// 227b: Pareto and Q-Q plots carry one legend that lists both curves
+void testOneLegend227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Legend"), { 1, 2, 3, 4, 5, 6 },
+                        { 15, 80, 35, 50, 20, 42 });
+    for (int kind = 0; kind < 2; ++kind) {
+        const QString what = kind == 0 ? QStringLiteral("Pareto") : QStringLiteral("Q-Q");
+        t->deselectAll();
+        t->setCellsSelected(0, 1, 5, 1, true);
+        mw->activateSubWindow(t);
+        if (kind == 0)
+            mw->plotPareto();
+        else
+            mw->plotQQ();
+        MultiLayer *ml = qobject_cast<MultiLayer *>(mw->windowsList().last());
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check227(g && g->curves() == 2, "227b: " + what + " plot has two curves");
+        if (!g)
+            continue;
+        const QStringList legends = curveLegends227(g);
+        check227(legends.size() == 1,
+                 QStringLiteral("227b: %1 plot has %2 legends").arg(what).arg(legends.size()));
+        check227(!legends.isEmpty() && legends.first().contains(QLatin1String("\\c{1}"))
+                         && legends.first().contains(QLatin1String("\\c{2}")),
+                 "227b: the " + what + " legend lists both curves");
+        close227(ml);
+    }
+}
+
+// 227c: analysis dialogs offer the range of the data, not of the drawn symbols
+void testAnalysisRange227(ApplicationWindow *mw)
+{
+    QVector<double> x, y;
+    for (int i = 0; i <= 10; ++i) {
+        x << i + 5;
+        y << 2.0 * i + 3.0;
+    }
+    Table *t = table227(mw, QStringLiteral("S227Range"), x, y);
+    for (int style : { int(Graph::LineSymbols), int(Graph::VerticalBars) }) {
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), style);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check227(g && g->curves() == 1, "227c: graph created");
+        if (!g)
+            continue;
+        g->replot();
+        double lo = 0.0, hi = 0.0;
+        g->range(0, lo, hi);
+        check227(lo == 5.0 && hi == 15.0,
+                 QStringLiteral("227c: style %1 range %2..%3, expected 5..15")
+                         .arg(style).arg(lo, 0, 'g', 12).arg(hi, 0, 'g', 12));
+
+        IntDialog dlg(mw);
+        dlg.setGraph(g);
+        const QList<QLineEdit *> edits = dlg.findChildren<QLineEdit *>();
+        check227(edits.size() == 2 && edits[0]->text() == QLatin1String("5")
+                         && edits[1]->text() == QLatin1String("15"),
+                 "227c: integration limits " + (edits.size() == 2 ? edits[0]->text() + ".."
+                                 + edits[1]->text() : QString()));
+        if (edits.size() == 2) { // "max" typed into the upper limit
+            edits[1]->setText(QStringLiteral("max"));
+            dlg.accept();
+            check227(edits[1]->text() == QLatin1String("15"),
+                     "227c: 'max' becomes " + edits[1]->text());
+        }
+
+        ExpDecayDialog decay(1, mw);
+        decay.setGraph(g);
+        QStringList shown;
+        for (QLineEdit *e : decay.findChildren<QLineEdit *>())
+            shown << e->text();
+        // amplitude 23 - 3, start 5, y offset 3
+        check227(shown.contains(QStringLiteral("20")) && shown.contains(QStringLiteral("5"))
+                         && shown.contains(QStringLiteral("3")),
+                 "227c: exponential fit fields " + shown.join(QStringLiteral(" | ")));
+        close227(ml);
+    }
+    close227(t);
+
+    // Limits shown rounded to the display digits still take in the first and the last point.
+    Table *t2 = table227(mw, QStringLiteral("S227Round"), { 5.0000567, 6, 7, 10.1234321 },
+                         { 1, 2, 3, 4 });
+    for (int style : { int(Graph::Line), int(Graph::LineSymbols) }) {
+        MultiLayer *ml = mw->multilayerPlot(t2, QStringList() << t2->colName(1), style);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        if (!g)
+            continue;
+        g->replot();
+        IntDialog dlg(mw);
+        dlg.setGraph(g);
+        dlg.accept();
+        QwtPlotCurve *res = g->curves() == 2 ? g->curve(1) : nullptr;
+        check227(res && res->dataSize() == 4,
+                 QStringLiteral("227c: style %1: integral over %2 of 4 points")
+                         .arg(style).arg(res ? int(res->dataSize()) : 0));
+
+        // a limit may be an expression
+        const QList<QLineEdit *> edits = dlg.findChildren<QLineEdit *>();
+        const int before = g->curves();
+        if (edits.size() == 2) {
+            edits[0]->setText(QStringLiteral("5+1"));
+            dlg.accept();
+        }
+        res = g->curves() == before + 1 ? g->curve(before) : nullptr;
+        check227(res && res->dataSize() == 3,
+                 QStringLiteral("227c: integral from 5+1 over %1 of 3 points")
+                         .arg(res ? int(res->dataSize()) : 0));
+        close227(ml);
+    }
+    close227(t2);
+
+    // The end of the range is the last point itself, not first + width (one rounding below it).
+    Table *t3 = table227(mw, QStringLiteral("S227Exact"), { 0.2, 0.5, 0.9 }, { 1, 2, 3 });
+    if (MultiLayer *ml = mw->multilayerPlot(t3, QStringList() << t3->colName(1), Graph::Line)) {
+        double lo = 0.0, hi = 0.0;
+        ml->activeGraph()->range(0, lo, hi);
+        check227(lo == 0.2 && hi == 0.9,
+                 QStringLiteral("227c: the range ends %1 off the last point").arg(hi - 0.9));
+        close227(ml);
+    }
+    close227(t3);
+}
+
+// 227d: data selectors left at the two ends of a curve with symbols are still "the whole curve"
+void testWholeCurveSelection227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Sel"), { 5, 6, 7, 8, 9, 10 },
+                        { 1, 4, 2, 5, 3, 6 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::LineSymbols);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g && g->enableRangeSelectors(), "227d: data selectors enabled");
+    if (g) {
+        QDialog host(mw);
+        XFunctionDialogFrame frame(QStringLiteral("S227"), mw, &host);
+        QVBoxLayout lay(&host);
+        frame.addToLayout(&lay, nullptr);
+        frame.initializeInput(g, nullptr);
+        check227(frame.isRangeAuto(), "227d: the whole curve stays an automatic range");
+        g->disableTools();
+    }
+    close227(ml);
+    close227(t);
+}
+
+// 227e: "a<b" is a comparison, not the start of a <b> tag
+void testLessThanInTitles227(ApplicationWindow *mw)
+{
+    MultiLayer *ml = mw->newGraph(QStringLiteral("S227Title"));
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227e: graph created");
+    if (!g)
+        return;
+    for (const QString &title : { QStringLiteral("a<b"), QStringLiteral("n (x<i)") }) {
+        g->setAxisTitle(QwtPlot::xBottom, title);
+        const QString drawn = g->plotWidget()->axisTitle(QwtPlot::xBottom).text();
+        check227(!Qt::mightBeRichText(drawn) && drawn == title,
+                 "227e: '" + title + "' is drawn from '" + drawn + "'");
+        check227(g->axisTitle(QwtPlot::xBottom) == title, "227e: title reads back");
+    }
+    const QString rich = QStringLiteral("<i>T</i> / K");
+    g->setAxisTitle(QwtPlot::xBottom, rich);
+    check227(Qt::mightBeRichText(g->plotWidget()->axisTitle(QwtPlot::xBottom).text())
+                     && g->axisTitle(QwtPlot::xBottom) == rich,
+             "227e: real markup is still rich text");
+    close227(ml);
+
+    Matrix *m = mw->newMatrix(QStringLiteral("S227Mat"), 4, 4);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            m->setCell(r, c, r + c);
+    MultiLayer *mlMap = mw->plotColorMap(m);
+    Graph *gMap = mlMap ? mlMap->activeGraph() : nullptr;
+    Spectrogram *sp = gMap ? dynamic_cast<Spectrogram *>(gMap->plotItem(0)) : nullptr;
+    check227(sp != nullptr, "227e: heat map created");
+    if (sp) {
+        sp->setColorBarTitle(QStringLiteral("a<b"));
+        const QString drawn = gMap->plotWidget()->axisTitle(sp->colorScaleAxis()).text();
+        check227(drawn == QLatin1String("a<b"), "227e: colour bar title is '" + drawn + "'");
+    }
+    close227(mlMap);
+    close227(m);
 }
 } // namespace
 
@@ -27,6 +321,15 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     g227Failures = 0;
     if (!mw)
         return 1;
+
+    const QVariant prevNonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", true);
+    testBoxOnLogAxis227(mw);
+    testOneLegend227(mw);
+    testAnalysisRange227(mw);
+    testWholeCurveSelection227(mw);
+    testLessThanInTitles227(mw);
+    qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)
         std::cout << "[PASS] Suite 227 passed.\n";

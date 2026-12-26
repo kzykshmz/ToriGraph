@@ -2044,7 +2044,43 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                 } else if (p.kind == LayoutLint::ProblemKind::Overlap
                            && p.element.kind == LayoutLint::ElementKind::TickLabel
                            && p.other.kind == LayoutLint::ElementKind::TickLabel
-                           && p.element.layer == p.other.layer) {
+                           && p.element.layer != p.other.layer) {
+                    // A linked layer (Arrhenius xTop, second Y axis) draws its axis on the frame of
+                    // its parent, so the labels at a shared corner can collide.
+                    if (LayoutLint::isLinkedLayerPair(ml, p)) {
+                        const int oLayer = p.other.layer - 1;
+                        const QString axKey = axisKeyFromQwt(p.element.axis);
+                        const QString oAxKey = axisKeyFromQwt(p.other.axis);
+                        const QString key = QStringLiteral("%1/%2/%3/%4")
+                                                    .arg(pLayer)
+                                                    .arg(axKey)
+                                                    .arg(oLayer)
+                                                    .arg(oAxKey);
+                        if (!existingTickCollisions.contains(key)) {
+                            existingTickCollisions.insert(key);
+                            QJsonObject det;
+                            det[QStringLiteral("axis")] = axKey;
+                            det[QStringLiteral("label_a")] = p.element.text;
+                            det[QStringLiteral("label_b")] = p.other.text;
+                            det[QStringLiteral("other_layer")] = oLayer;
+                            det[QStringLiteral("other_axis")] = oAxKey;
+                            det[QStringLiteral("overlap_px")] = safeJsonDouble(
+                                    std::max(1, std::min(p.area.width(), p.area.height())));
+                            pushWarning(
+                                    QStringLiteral("TICK_LABEL_COLLISION"),
+                                    QStringLiteral("warning"), pLayer,
+                                    QStringLiteral("Tick label '%1' on layer %2 axis '%3' collides with '%4' on linked layer %5 axis '%6'.")
+                                            .arg(p.element.text)
+                                            .arg(pLayer)
+                                            .arg(axKey, p.other.text)
+                                            .arg(oLayer)
+                                            .arg(oAxKey),
+                                    det);
+                        }
+                    }
+                } else if (p.kind == LayoutLint::ProblemKind::Overlap
+                           && p.element.kind == LayoutLint::ElementKind::TickLabel
+                           && p.other.kind == LayoutLint::ElementKind::TickLabel) {
                     const int prefAxis = (p.element.axis == QwtPlot::xBottom
                                           || p.element.axis == QwtPlot::xTop)
                             ? p.element.axis

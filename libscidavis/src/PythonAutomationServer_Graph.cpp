@@ -1153,6 +1153,85 @@ bool resolveCrossAxisTickOverlap(MultiLayer *ml, Graph *g, int layerIdx,
     return false;
 }
 
+//! Tick labels of a layer and of its linked parent that collide at a shared corner of the frame
+//! (e.g. the top yLeft label and the first label of an Arrhenius xTop drawn by the linked layer).
+//! Moves the labels apart with axis margin first, so that the tick fonts of a preset are kept.
+bool resolveLinkedLayerTickOverlap(MultiLayer *ml, QHash<int, QHash<int, double>> &axisPadTotals,
+                                   QStringList &actionsTaken)
+{
+    const QList<Graph *> layers = ml->layersList();
+    const LayoutLint::Report rep = LayoutLint::check(ml);
+    for (const LayoutLint::Problem &p : rep.problems) {
+        if (p.kind != LayoutLint::ProblemKind::Overlap
+            || p.element.kind != LayoutLint::ElementKind::TickLabel
+            || p.other.kind != LayoutLint::ElementKind::TickLabel
+            || !LayoutLint::isLinkedLayerPair(ml, p)) {
+            continue;
+        }
+        const bool elIsHoriz =
+                (p.element.axis == QwtPlot::xBottom || p.element.axis == QwtPlot::xTop);
+        const bool otherIsHoriz =
+                (p.other.axis == QwtPlot::xBottom || p.other.axis == QwtPlot::xTop);
+        if (elIsHoriz == otherIsHoriz)
+            continue;
+        const LayoutLint::TextElement &horizEl = elIsHoriz ? p.element : p.other;
+        const LayoutLint::TextElement &vertEl = elIsHoriz ? p.other : p.element;
+
+        // Adds margin at the end of the axis where the label sits. keepZero: not at a bound of 0.
+        auto padAtLabel = [&](const LayoutLint::TextElement &el, bool horiz, double frac,
+                              bool keepZero) {
+            Graph *g = layers[el.layer - 1];
+            int ax = el.axis;
+            const int linkMode = horiz ? g->xLinkMode() : g->yLinkMode();
+            if (g->linkedParentLayer() && (linkMode == 1 || linkMode == 2)) {
+                g = g->linkedParentLayer(); // the linked axis follows this one
+                ax = horiz ? int(QwtPlot::xBottom) : int(QwtPlot::yLeft);
+            }
+            Plot *plt = g->plotWidget();
+            const int li = layers.indexOf(g);
+            const QwtScaleDiv *sdiv = plt ? plt->axisScaleDiv(ax) : nullptr;
+            if (li < 0 || !sdiv || !plt->plotLayout()
+                || axisPadTotals[li].value(ax, 0.0) >= 0.24 - 1e-4)
+                return false;
+            plt->updateLayout();
+            const QPoint mid =
+                    plt->plotLayout()->canvasRect().translated(g->pos()).center();
+            const bool inv = sdiv->lowerBound() > sdiv->upperBound();
+            const bool atHighEnd = horiz ? (el.rect.center().x() > mid.x()) != inv
+                                         : (el.rect.center().y() < mid.y()) != inv;
+            const double bound = atHighEnd ? std::max(sdiv->lowerBound(), sdiv->upperBound())
+                                           : std::min(sdiv->lowerBound(), sdiv->upperBound());
+            if ((keepZero && std::abs(bound) <= 1e-12)
+                || !padAxisBoundKeepingStep(g, plt, ml, ax, atHighEnd, frac, actionsTaken, li,
+                                            QStringLiteral("linked layer tick clearance")))
+                return false;
+            axisPadTotals[li][ax] = axisPadTotals[li].value(ax, 0.0) + frac;
+            return true;
+        };
+        if (padAtLabel(vertEl, false, 0.08, true) || padAtLabel(horizEl, true, 0.10, false)
+            || padAtLabel(vertEl, false, 0.08, false))
+            return true;
+
+        Graph *gh = layers[horizEl.layer - 1];
+        Graph *gv = layers[vertEl.layer - 1];
+        const double ptH = axisPointSize(gh, horizEl.axis);
+        const double ptV = axisPointSize(gv, vertEl.axis);
+        if (std::max(ptH, ptV) <= 7.0 + 1e-4)
+            continue;
+        const bool shrinkV = (ptV >= ptH);
+        const LayoutLint::TextElement &el = shrinkV ? vertEl : horizEl;
+        const double nextPt = std::max(7.0, std::max(ptH, ptV) - 0.5);
+        setBalancedTickFont(shrinkV ? gv : gh, el.axis, nextPt, false);
+        actionsTaken.append(
+                QStringLiteral("Reduced tick font to %1 pt on layer %2 axis '%3' for corner clearance")
+                        .arg(nextPt, 0, 'f', 1)
+                        .arg(el.layer - 1)
+                        .arg(axisKeyName(el.axis)));
+        return true;
+    }
+    return false;
+}
+
 QString unwrapRichNoWrap(const QString &raw)
 {
     QString s = raw;
@@ -2045,6 +2124,14 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         wo.value(QStringLiteral("details")).toObject().value(QStringLiteral("axis")).toString();
                 if (li < 0 || li >= layers.size() || !layers[li])
                     continue;
+                if (wo.value(QStringLiteral("details")).toObject().contains(
+                            QStringLiteral("other_layer"))) {
+                    for (int cGuard = 0; cGuard < 4
+                         && resolveLinkedLayerTickOverlap(ml, axisPadTotals, actionsTaken);
+                         ++cGuard) {
+                    }
+                    continue;
+                }
                 Graph *g = layers[li];
                 Plot *plt = g->plotWidget();
                 if (!plt)
@@ -4028,6 +4115,12 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         } else if (p.kind == LayoutLint::ProblemKind::Overlap
                                    && p.element.kind == LayoutLint::ElementKind::TickLabel
                                    && p.other.kind == LayoutLint::ElementKind::TickLabel) {
+                            if (LayoutLint::isLinkedLayerPair(ml, p)
+                                && resolveLinkedLayerTickOverlap(ml, axisPadTotals,
+                                                                 actionsTaken)) {
+                                healedOne = true;
+                                break;
+                            }
                             if (p.element.axis != p.other.axis) {
                                 if (resolveCrossAxisTickOverlap(ml, g, li, axisPadTotals[li],
                                                                 actionsTaken)) {

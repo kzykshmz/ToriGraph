@@ -124,6 +124,14 @@ public:
 
     QwtDoubleRect boundingRect() const override;
 
+    struct DataBounds {
+        double minX, maxX, minY, maxY;
+    };
+    //! Exact extent of the finite data points of \a c. boundingRect() (and so minXValue(),
+    //! maxXValue() ...) is wider, it leaves room for the drawn symbols, bars or boxes; and a
+    //! QRectF keeps a width, so even its right() can round to just below the last point.
+    static DataBounds dataBounds(const QwtPlotCurve *c);
+
     //! Axis-break geometry for this curve's axes: data-space break interval plus the
     //! device-pixel gap band [xLo, xHi] / [yLo, yHi] that drawing must not bridge.
     struct AxisBreakBands {

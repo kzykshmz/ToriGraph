@@ -682,6 +682,14 @@ QVector<TextElement> collectElements(MultiLayer *ml, QRect *pageOut)
     return out;
 }
 
+bool isLinkedLayerPair(MultiLayer *ml, const Problem &p)
+{
+    const QList<Graph *> layers = ml ? ml->layersList() : QList<Graph *>();
+    const Graph *a = layers.value(p.element.layer - 1, nullptr);
+    const Graph *b = layers.value(p.other.layer - 1, nullptr);
+    return a && b && a != b && (a->linkedParentLayer() == b || b->linkedParentLayer() == a);
+}
+
 Report check(MultiLayer *ml)
 {
     Report rep;
