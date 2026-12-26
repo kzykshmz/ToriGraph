@@ -50,6 +50,8 @@
 //        as it was: modified state, project file lock and read-only state (opened while another
 //        process holds the lock).
 //   229b Every message of the PowerPoint export has a Japanese translation.
+//   229e Ribbon "Savitzky-Golay Smooth" opens the smoothing dialog, "Savitzky-Golay Derivative"
+//        the derivative dialog.
 //   229h graph.set_axis unit_format also rewrites an axis title that was typed in.
 // =============================================================================
 
@@ -345,6 +347,31 @@ Table *data229(ApplicationWindow *app)
     return t;
 }
 
+void savGolEntries229()
+{
+    InteractiveApp229 app("torigraph");
+    ApplicationWindow *w = app.win;
+    w->switchToEnglish();
+    Table *t = data229(w);
+    app.activate(w->multilayerPlot(t, { t->colName(1) }, Graph::Line));
+    bool smooth = false;
+    QString title;
+    QTimer closer;
+    QObject::connect(&closer, &QTimer::timeout, [&]() {
+        if (QWidget *m = QApplication::activeModalWidget()) {
+            smooth = qobject_cast<SmoothCurveDialog *>(m) != nullptr;
+            title = m->windowTitle();
+            m->close();
+        }
+    });
+    closer.start(20);
+    check229(app.ribbon("Savitzky-Golay Smooth") && smooth, "229e: smoothing dialog");
+    title.clear();
+    check229(app.ribbon("Savitzky-Golay Derivative")
+                     && title == QLatin1String("Savitzky-Golay Derivative"),
+             "229e: derivative dialog");
+}
+
 void unitFormatOfTypedTitle229()
 {
     AppWinGuard229 app;
@@ -382,6 +409,7 @@ int runSuite229ReviewOleRpc(ApplicationWindow *mw)
 
     rollbackKeepsProjectState229();
     pptxMessagesTranslated229();
+    savGolEntries229();
     unitFormatOfTypedTitle229();
 
     if (g229Failures == 0)

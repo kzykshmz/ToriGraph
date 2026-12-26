@@ -4100,6 +4100,8 @@ Save project as	名前を付けてプロジェクトを保存
 Save window as template	ウィンドウをテンプレートとして保存
 Savitzky-Golay	サビツキー・ゴーレイ法 (Savitzky-Golay)
 Savitzky-Golay Derivative	Savitzky-Golay 微分
+Savitzky-Golay Derivative (1st to 4th order)	Savitzky-Golay 微分 (1〜4次)
+Savitzky-Golay Smoothing	Savitzky-Golay 平滑化
 Savitzky-Golay Derivative...	Savitzky-Golay 平滑化微分...
 Savitzky-Golay Smooth	SG平滑化
 Savitzky-&Golay Smooth Derivative...	Savitzky-Golay平滑化微分(&G)...

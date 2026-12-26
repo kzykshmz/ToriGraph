@@ -2086,7 +2086,15 @@ void ModernRibbonBar::buildAllTabs()
         addRibbonMenuAction(
                 filterMenu, QStringLiteral("signal-savgol"),
                 [this]() { return tr("Savitzky-Golay Smooth"); },
-                [this]() { return tr("Savitzky-Golay Smoothing & Derivative"); },
+                [this]() { return tr("Savitzky-Golay Smoothing"); },
+                [this]() {
+                    if (d_app)
+                        d_app->showSmoothSavGolDialog();
+                });
+        addRibbonMenuAction(
+                filterMenu, QStringLiteral("signal-savgol"),
+                [this]() { return tr("Savitzky-Golay Derivative"); },
+                [this]() { return tr("Savitzky-Golay Derivative (1st to 4th order)"); },
                 [this]() {
                     if (d_app)
                         d_app->showSavGolSmoothDerivativeDialog();
