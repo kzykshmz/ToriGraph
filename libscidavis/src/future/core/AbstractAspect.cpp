@@ -323,6 +323,8 @@ void AbstractAspect::setName(const QString &value)
     if (sanitized_value != value)
         info(tr("Tabs and line breaks in object names are currently not supported. They have been "
                 "removed."));
+    if (sanitized_value == d_aspect_private->name())
+        return; // its own name is not a collision
     if (d_aspect_private->parent()) {
         QString new_name = d_aspect_private->parent()->uniqueNameFor(sanitized_value);
         if (new_name != sanitized_value)

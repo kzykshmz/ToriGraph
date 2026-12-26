@@ -431,6 +431,15 @@ namespace rpc_internal {
     throw RpcDispatchException(-32602, fullMsg, dataObj);
 }
 
+QString cleanColumnName(const QString &requested)
+{
+    QString name = sanitizeUtf16Surrogates(requested);
+    name.remove(QLatin1Char('\n'));
+    name.remove(QLatin1Char('\r'));
+    name.remove(QLatin1Char('\t'));
+    return name;
+}
+
 QString sanitizeUtf16Surrogates(const QString &in)
 {
     bool needsFix = false;
@@ -827,7 +836,13 @@ int resolveColumnIndex(Table *t, const QJsonValue &colSpec, bool required)
         return -1;
     }
     if (colSpec.isString()) {
-        const QString raw = colSpec.toString().trimmed();
+        // 0. The name as given: spaces at its ends may be part of the label
+        const QString given = cleanColumnName(colSpec.toString());
+        for (int c = 0; !given.isEmpty() && c < t->numCols(); ++c) {
+            if (t->colLabel(c) == given)
+                return c;
+        }
+        const QString raw = given.trimmed();
         if (raw.isEmpty()) {
             if (required) {
                 throwInvalidParamsWithAvailable(
@@ -852,9 +867,15 @@ int resolveColumnIndex(Table *t, const QJsonValue &colSpec, bool required)
                 return c;
         }
         // 4. Case-insensitive full name or long name match
+        const QString longName = colSpec.toString().trimmed();
         for (int c = 0; c < t->numCols(); ++c) {
-            if (t->colName(c).compare(raw, Qt::CaseInsensitive) == 0
-                || t->colLongName(c).compare(raw, Qt::CaseInsensitive) == 0)
+            if (t->colName(c).trimmed().compare(raw, Qt::CaseInsensitive) == 0
+                || t->colLongName(c).compare(longName, Qt::CaseInsensitive) == 0)
+                return c;
+        }
+        // 5. A label with spaces at its ends, asked for without them
+        for (int c = 0; c < t->numCols(); ++c) {
+            if (t->colLabel(c).trimmed().compare(raw, Qt::CaseInsensitive) == 0)
                 return c;
         }
         int idx = t->colIndex(raw);

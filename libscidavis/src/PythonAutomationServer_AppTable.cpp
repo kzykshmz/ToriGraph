@@ -1086,7 +1086,7 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
     bool hasNewName = false;
     QString newName;
     if (meta.contains(QStringLiteral("name")) && !meta.value(QStringLiteral("name")).isNull()) {
-        newName = optionalJsonString(meta, QStringLiteral("name")).trimmed();
+        newName = cleanColumnName(optionalJsonString(meta, QStringLiteral("name"))).trimmed();
         hasNewName = !newName.isEmpty() && (newName != t->colLabel(colIdx));
     }
 
@@ -2710,6 +2710,16 @@ void nameNewColumns(Table *t, int first, const QStringList &wanted)
         if (wanted.at(c).isEmpty())
             t->setColName(first + c, oldNames.at(c));
     }
+}
+
+bool columnHasData(Table *t, int c)
+{
+    const Column *col = t->column(c);
+    for (int r = 0; col && r < col->rowCount(); ++r) {
+        if (!col->isInvalid(r))
+            return true;
+    }
+    return false;
 }
 
 //! New worksheet holding the columns of `src` (a table read by AsciiTableImportFilter), named
@@ -6400,9 +6410,9 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             QStringList wanted;
             for (int c = 0; c < cols; ++c) {
                 const QJsonValue cv = c < cArr.size() ? cArr[c] : QJsonValue();
-                wanted << (cv.isObject()
-                                   ? optionalJsonString(cv.toObject(), QStringLiteral("name")).trimmed()
-                                   : sanitizeUtf16Surrogates(cv.toString()));
+                wanted << cleanColumnName(
+                        cv.isObject() ? optionalJsonString(cv.toObject(), QStringLiteral("name"))
+                                      : cv.toString());
             }
             nameNewColumns(t, 0, wanted);
             for (int c = 0; c < std::min(cols, cArr.size()); ++c) {
@@ -6418,8 +6428,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             const QJsonArray nArr = params.value(QStringLiteral("col_names")).toArray();
             QStringList wanted;
             for (int c = 0; c < cols; ++c)
-                wanted << sanitizeUtf16Surrogates(c < nArr.size() ? nArr[c].toString() : QString())
-                                  .trimmed();
+                wanted << cleanColumnName(c < nArr.size() ? nArr[c].toString() : QString());
             nameNewColumns(t, 0, wanted);
         }
         if (params.contains(QStringLiteral("designations"))
@@ -6695,11 +6704,14 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         // (renaming them), as for a freshly created table.
         QVector<int> targetCol(keys.size(), -1);
         int appendedCols = 0;
+        bool anyNameMatch = false;
+        QStringList names; // the keys as column names
+        for (const QString &k : keys)
+            names << cleanColumnName(k);
         if (!tableWasCreated) {
-            bool anyNameMatch = false;
             for (int k = 0; k < keys.size(); ++k) {
                 for (int c = 0; c < t->numCols(); ++c) {
-                    if (t->colLabel(c) == keys[k]) {
+                    if (t->colLabel(c) == names[k] && !targetCol.contains(c)) {
                         targetCol[k] = c;
                         anyNameMatch = true;
                         break;
@@ -6707,6 +6719,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 }
             }
             if (anyNameMatch) {
+                // An empty key, or one whose name another key has as well: table.create gave the
+                // column at that place a name of its own.
+                for (int k = 0; k < keys.size() && k < t->numCols(); ++k) {
+                    if (targetCol[k] < 0 && (names[k].isEmpty() || names.count(names[k]) > 1)
+                        && !targetCol.contains(k) && !columnHasData(t, k))
+                        targetCol[k] = k;
+                }
                 for (int k = 0; k < keys.size(); ++k) {
                     if (targetCol[k] < 0)
                         targetCol[k] = t->numCols() + appendedCols++;
@@ -6752,15 +6771,15 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         QStringList newColumnKeys;
         for (int k = 0; k < keys.size(); ++k) {
             if (targetCol[k] >= preexistingCols) // in the order of the new columns
-                newColumnKeys << keys[k];
+                newColumnKeys << names[k];
         }
         nameNewColumns(t, preexistingCols, newColumnKeys);
 
         for (int k = 0; k < keys.size(); ++k) {
             const QString colKey = keys[k];
             const int c = targetCol[k];
-            if (c < preexistingCols && t->colLabel(c) != colKey)
-                t->setColName(c, colKey);
+            if (c < preexistingCols && !anyNameMatch && t->colLabel(c) != names[k])
+                t->setColName(c, names[k]);
             // Default X,Y,Y,... roles only for a freshly created table or newly appended columns;
             // an existing table keeps the roles the user (or table.create) already assigned.
             if (tableWasCreated || c >= preexistingCols)
