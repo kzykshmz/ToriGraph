@@ -37,6 +37,7 @@
 #include "core/column/Column.h"
 
 #include <gsl/gsl_fft_halfcomplex.h>
+#include <algorithm>
 #include <vector>
 
 Correlation::Correlation(ApplicationWindow *parent, Table *t, const QString &colName1,
@@ -111,10 +112,10 @@ void Correlation::setDataFromTable(Table *t, const QString &colName1, const QStr
         return;
     }
 
-    for (unsigned i = 0; i < rows; i++) {
-        d_x[i] = d_table->cell(i, col1);
-        d_y[i] = d_table->cell(i, col2);
-    }
+    const std::vector<double> sig1 = tableSignal(d_table, col1);
+    const std::vector<double> sig2 = tableSignal(d_table, col2);
+    std::copy(sig1.begin(), sig1.end(), d_x.begin());
+    std::copy(sig2.begin(), sig2.end(), d_y.begin());
     std::fill(d_x.begin() + rows, d_x.end(), 0.0);
     std::fill(d_y.begin() + rows, d_y.end(), 0.0);
 }

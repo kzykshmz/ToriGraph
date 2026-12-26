@@ -100,6 +100,14 @@ private:
 protected:
     bool isSilentOrNonInteractive() const;
 
+    //! A table cell as a sample: NaN when it is blank, masked or not a number (Table::cell()
+    //! returns 0 for a blank cell and does not look at the mask).
+    static double tableSample(Table *t, int row, int col);
+
+    //! Column @a col as an equally spaced signal, one value per row: blank and masked cells
+    //! between samples are bridged linearly, the rows before and after the data are 0.
+    static std::vector<double> tableSignal(Table *t, int col);
+
     //! returns either sorted or unsorted indices for data in range [start;end]
     template <typename T>
     std::vector<size_t> static getIndices(const std::vector<T>& data, const T start, const T end, const bool sorted);

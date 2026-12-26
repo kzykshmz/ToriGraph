@@ -162,6 +162,29 @@ void ensureUniformGridAndSampling(std::vector<double> &x, std::vector<double> &y
     yInterleaved = std::move(newY);
 }
 
+// Mean spacing of the finite values of x (0 when there is none): FFTDialog's default interval.
+double meanSpacing(const std::vector<double> &x)
+{
+    size_t n = 0;
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -std::numeric_limits<double>::infinity();
+    for (double v : x) {
+        if (!std::isfinite(v))
+            continue;
+        ++n;
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+    }
+    return (n >= 2) ? (hi - lo) / static_cast<double>(n - 1) : 0.0;
+}
+
+// How much wider the grid is than the spacing of the source points it was made from.
+double gridRatio(double gridStep, double sourceStep)
+{
+    const double r = gridStep / sourceStep;
+    return (sourceStep > 0.0 && std::isfinite(r) && r > 0.0) ? r : 1.0;
+}
+
 } // namespace
 
 FFT::FFT(ApplicationWindow *parent, Table *t, const QString &realColName,
@@ -181,7 +204,15 @@ FFT::FFT(ApplicationWindow *parent, Graph *g, const QString &curveTitle) : Filte
     for (size_t i = 0; i < d_x.size(); ++i)
         tmp[2 * i] = d_y[i];
     d_y = std::move(tmp);
+    std::vector<double> allX; // d_x lacks the masked points
+    for (int i = 0; d_curve && i < static_cast<int>(d_curve->dataSize()); ++i) {
+        if (std::isfinite(d_curve->y(i)))
+            allX.push_back(d_curve->x(i));
+    }
+    const double sourceStep = meanSpacing(allX);
     ensureUniformGridAndSampling(d_x, d_y, d_sampling);
+    if (sourceStep > 0.0)
+        d_grid_ratio = gridRatio(d_sampling, sourceStep);
 }
 
 void FFT::init()
@@ -193,6 +224,7 @@ void FFT::init()
     d_real_col = -1;
     d_imag_col = -1;
     d_sampling = 1.0;
+    d_grid_ratio = 1.0;
 }
 
 QList<Column *> FFT::fftTable()
@@ -392,19 +424,32 @@ void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &
         return;
     }
 
+    // An imaginary column without any value is that of a real signal.
+    bool hasImag = false;
+    for (int r = 0; d_imag_col >= 0 && r < static_cast<int>(rows) && !hasImag; ++r)
+        hasImag = std::isfinite(tableSample(d_table, r, d_imag_col));
+
+    // Rows with a blank or masked sample are left out (NaN: see ensureUniformGridAndSampling), as
+    // for a plotted curve; they are not zeros, and masked values do not take part.
     for (size_t i = 0; i < d_x.size(); i++) {
         size_t i2 = 2 * i;
+        bool xMasked = false;
         if (xc) {
             const int r = static_cast<int>(i);
             d_x[i] = xc->isInvalid(r) ? std::numeric_limits<double>::quiet_NaN() : xc->valueAt(r);
+            xMasked = xc->isMasked(r);
         } else {
             d_x[i] = static_cast<double>(i);
         }
-        d_y[i2] = d_table->cell(static_cast<int>(i), d_real_col);
-        d_y[i2 + 1] = (d_imag_col >= 0) ? d_table->cell(static_cast<int>(i), d_imag_col) : 0.0;
+        d_y[i2] = xMasked ? std::numeric_limits<double>::quiet_NaN()
+                          : tableSample(d_table, static_cast<int>(i), d_real_col);
+        d_y[i2 + 1] = hasImag ? tableSample(d_table, static_cast<int>(i), d_imag_col) : 0.0;
     }
 
+    const double sourceStep = meanSpacing(d_x);
     ensureUniformGridAndSampling(d_x, d_y, d_sampling);
+    if (sourceStep > 0.0)
+        d_grid_ratio = gridRatio(d_sampling, sourceStep);
     for (size_t i = 0; i < d_x.size(); ++i) {
         if (!std::isfinite(d_x[i]) || !std::isfinite(d_y[2 * i]) || !std::isfinite(d_y[2 * i + 1])) {
             d_init_err = true;

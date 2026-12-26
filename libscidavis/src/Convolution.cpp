@@ -90,8 +90,9 @@ void Convolution::setDataFromTable(Table *t, const QString &signalColName,
     std::vector<double> responseVals;
     int rows = d_table->numRows();
     for (int i = 0; i < rows; i++) {
-        if (!d_table->text(i, response_col).isEmpty())
-            responseVals.push_back(d_table->cell(i, response_col));
+        const double v = tableSample(d_table, i, response_col);
+        if (std::isfinite(v))
+            responseVals.push_back(v);
     }
     const size_t d_n_response = responseVals.size();
     if (rows <= 0 || d_n_response == 0 || d_n_response >= static_cast<size_t>(rows / 2)) {
@@ -144,8 +145,8 @@ void Convolution::setDataFromTable(Table *t, const QString &signalColName,
         return;
     }
 
-    for (int i = 0; i < rows; i++)
-        d_x[static_cast<size_t>(i)] = d_table->cell(i, signal_col);
+    const std::vector<double> signal = tableSignal(d_table, signal_col);
+    std::copy(signal.begin(), signal.end(), d_x.begin());
     std::fill(d_x.begin() + rows, d_x.end(), 0.0);
     for (size_t i = 0; i < d_n_response; i++)
         d_y[i] = responseVals[i];
