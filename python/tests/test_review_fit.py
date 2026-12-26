@@ -534,3 +534,26 @@ def test_fsd_refuses_parameters_it_would_change(tg_app):
     for bad in ({"gamma": 0.4, "k": 8}, {"gamma": 0.4, "k": 0.5}, {"gamma": -1}, {"gamma": 0}):
         with pytest.raises(tg.ToriGraphError):
             tg_app.fsd(graph=g, curve=0, **bad)
+
+
+@pytest.mark.parametrize("sy", [1, 1e6, 1e8, 1e-12])
+def test_piecewise_breakpoint_error_is_the_delta_method_value(tg_app, sy):
+    # reference: Muggeo's delta method, i.e. the regression on 1, x, (x-t)+, -(x>t)
+    rng = random.Random(7)
+    x = [0.25 * i for i in range(81)]
+    y = [v + 2 * max(0.0, v - 9) + 0.3 * rng.gauss(0, 1) for v in x]
+    t = _table(tg_app, X=x, Y=[v * sy for v in y])
+    res = tg_app.fit_piecewise(segments=2, table=t, x_col="X", y_col="Y", annotate=False)
+    knot, (s0, s1) = res["breakpoints_x"][0], res["slopes"]
+    a = res["intercept0"] / sy
+    s0, s1 = s0 / sy, s1 / sy
+    rows = [[1.0, v, max(0.0, v - knot), -(s1 - s0) * (v > knot)] for v in x]
+    rss = sum((w - (a + s0 * v + (s1 - s0) * max(0.0, v - knot))) ** 2 for v, w in zip(x, y))
+    # solve (J^T J) c = e4 by Gauss-Jordan: c[3] is the variance factor of the knot
+    m = [[sum(r[i] * r[j] for r in rows) for j in range(4)] + [float(i == 3)] for i in range(4)]
+    for i in range(4):
+        m[i] = [v / m[i][i] for v in m[i]]
+        for j in range(4):
+            if j != i:
+                m[j] = [v - m[j][i] * w for v, w in zip(m[j], m[i])]
+    assert res["breakpoints_x_se"][0] == pytest.approx(math.sqrt(rss / (len(x) - 4) * m[3][4]), rel=0.02)
