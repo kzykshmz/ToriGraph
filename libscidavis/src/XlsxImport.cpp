@@ -1342,27 +1342,36 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
         }
     }
 
-    // Rows of missing values only ("NaN", "N/A", #N/A) between the header and the first number
-    // are data rows, not the names or units ("-" can be the unit of a dimensionless column).
-    auto isMissingDataRow = [&](int r) {
-        static const QRegularExpression dashes(QStringLiteral("^[-\u2013\u2014]+$"));
-        bool any = false;
-        for (int c : targetCols) {
-            const Cell &cell = cellAt(sheet, r, c);
-            if (isBlank(cell))
-                continue;
-            if (!isMissingOrErrorCell(cell)
-                || dashes.match(cellDisplayText(cell, date1904).trimmed()).hasMatch())
-                return false;
-            any = true;
-        }
-        return any;
-    };
+    // Rows between the names and the first number that are records without a value ("N/A" words,
+    // #N/A, or a label only) are data rows by the rule all imports share
+    // (AsciiTableImportFilter::classifyRowBelowNames).
     if (detectedDataStart > firstRow) {
+        using Filter = AsciiTableImportFilter;
+        QVector<Filter::ColumnContent> below;
+        for (int c : targetCols)
+            below << (columnMostlyNumericFrom(c, detectedDataStart)
+                              ? Filter::ColumnContent::Numbers
+                              : Filter::ColumnContent::Texts);
+        auto classifyRow = [&](int r) {
+            QStringList cells;
+            QVector<bool> isNumber;
+            for (int c : targetCols) {
+                const Cell &cell = cellAt(sheet, r, c);
+                cells << (isBlank(cell) ? QString() : cellDisplayText(cell, date1904));
+                isNumber << isNumericCell(cell);
+            }
+            return Filter::classifyRowBelowNames(cells, isNumber, below);
+        };
         int top = detectedDataStart;
-        while (top > firstRow && isMissingDataRow(top - 1))
-            --top;
-        if (top > firstRow && rowHasNonMissingText(top - 1))
+        int r = detectedDataStart - 1;
+        for (; r >= firstRow; --r) {
+            const auto kind = classifyRow(r).kind;
+            if (kind == Filter::RowBelowNames::Data)
+                top = r;
+            else if (kind != Filter::RowBelowNames::Blank)
+                break;
+        }
+        if (r >= firstRow && rowHasNonMissingText(r))
             detectedDataStart = top;
     }
 
@@ -1383,7 +1392,8 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
         };
         auto hasFallbackUnitSyntax = [](const QString &raw) {
             const QString s = raw.trimmed();
-            if (s.isEmpty() || s.size() > 16)
+            static const QRegularExpression date(QStringLiteral("^\\d+[-/]\\d+[-/]\\d+"));
+            if (s.isEmpty() || s.size() > 16 || date.match(s).hasMatch())
                 return false;
             if ((s.startsWith(QLatin1Char('(')) && s.endsWith(QLatin1Char(')')))
                 || (s.startsWith(QLatin1Char('[')) && s.endsWith(QLatin1Char(']')))) {
@@ -1448,8 +1458,9 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
             const bool fallbackUnitsOk = res.nonEmptyUnits >= 1 && shortCells
                     && allFallbackUnitLike && nonBlankPrev >= nonBlankLast
                     && !(nonBlankPrev == 1 && targetCols.size() >= 2);
-            res.strictRecognized =
-                    !hasInlineHeaderUnit && res.numericCols >= 1 && allRecognized && res.recognized >= 1;
+            // (a title in one cell is not the names row of the units below it)
+            res.strictRecognized = !hasInlineHeaderUnit && res.numericCols >= 1 && allRecognized
+                    && res.recognized >= 1 && !(nonBlankPrev == 1 && nonBlankLast >= 2);
             res.isUnits = !hasInlineHeaderUnit && res.numericCols >= 1
                     && (res.strictRecognized || fallbackUnitsOk);
             return res;

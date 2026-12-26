@@ -2173,35 +2173,83 @@ QVector<QVector<ParsedCsvCell>> parseDelimitedRecordsRfc4180(const QString &text
     return records;
 }
 
-bool looksLikeSecondRowUnits(const QVector<ParsedCsvCell> &candUnitRow,
-                             const QVector<ParsedCsvCell> &firstDataRow, int maxCols,
-                             bool decimalComma)
+//! What the rows below the names (records[0]) hold: 0, 1 (a unit row) or 2 (units and comments,
+//! `fileImport` only: pasted text keeps such a third row as data) rows above the data, by the
+//! rule all imports share (AsciiTableImportFilter::classifyRowBelowNames).
+int unitAndCommentRows(const QVector<QVector<ParsedCsvCell>> &records, int maxCols,
+                       bool decimalComma, bool fileImport)
 {
-    int numericColsInDataRow = 0;
-    int nonEmptyUnitTokens = 0;
-    for (int c = 0; c < maxCols; ++c) {
-        const QString uTxt = (c < candUnitRow.size()) ? candUnitRow[c].value.trimmed() : QString();
-        const QString dTxt =
-                (c < firstDataRow.size()) ? firstDataRow[c].value.trimmed() : QString();
-        // A row holding a number in any column is data, not units (as for xlsx): also when the
-        // next row fills other columns ("1,10,," above ",,1.5,20").
-        double uv = 0.0;
-        if (!uTxt.isEmpty() && parseImportNumber(uTxt, decimalComma, uv))
-            return false;
-        double dv = 0.0;
-        if (parseImportNumber(dTxt, decimalComma, dv))
-            ++numericColsInDataRow;
-        if (!uTxt.isEmpty()) {
-            if (uTxt.size() > 28)
-                return false;
-            // "NaN", "N/A" ...: a missing value of the first data row ("-" and "--" can be the
-            // unit of a dimensionless column)
-            static const QRegularExpression dashes(QStringLiteral("^[-\u2013\u2014]+$"));
-            if (dashes.match(uTxt).hasMatch() || !isImportMissingNumericCell(uTxt, false))
-                ++nonEmptyUnitTokens;
+    using Filter = AsciiTableImportFilter;
+    using Row = Filter::RowBelowNames;
+    if (records.size() < 3)
+        return 0;
+    auto cellAt = [&records](int r, int c) {
+        return c < records[r].size() ? records[r][c].value.trimmed() : QString();
+    };
+    // what the columns hold from the row `dataStart` on (its first 200 rows with a value)
+    auto contentFrom = [&](int dataStart) {
+        QVector<int> nums(maxCols, 0), texts(maxCols, 0);
+        int scanned = 0;
+        for (int r = dataStart; r < records.size() && scanned < 200; ++r) {
+            bool anyValue = false;
+            for (int c = 0; c < maxCols; ++c) {
+                const QString cell = cellAt(r, c);
+                double v = 0.0;
+                if (cell.isEmpty() || isImportMissingNumericCell(cell, false))
+                    continue;
+                anyValue = true;
+                ++(parseImportNumber(cell, decimalComma, v) ? nums[c] : texts[c]);
+            }
+            if (anyValue)
+                ++scanned;
         }
+        QVector<Filter::ColumnContent> below;
+        for (int c = 0; c < maxCols; ++c)
+            below << Filter::columnContent(nums[c], texts[c]);
+        return below;
+    };
+    bool holdsNumber = false; // of the row classified last
+    auto classify = [&](int r, const QVector<Filter::ColumnContent> &below) {
+        QStringList cells;
+        QVector<bool> isNumber;
+        for (int c = 0; c < maxCols; ++c) {
+            double v = 0.0;
+            cells << cellAt(r, c);
+            isNumber << (!cells.last().isEmpty()
+                         && parseImportNumber(cells.last(), decimalComma, v));
+        }
+        holdsNumber = isNumber.contains(true);
+        return Filter::classifyRowBelowNames(cells, isNumber, below);
+    };
+    if (fileImport && records.size() >= 4) {
+        // names, units, comments (Origin): text above the numbers in the third row too
+        const QVector<Filter::ColumnContent> below = contentFrom(3);
+        const Row units = classify(1, below);
+        const Row comments = classify(2, below);
+        if ((units.knownUnits
+             && (comments.kind == Row::Text || comments.kind == Row::Units))
+            || (units.kind == Row::Blank && comments.kind == Row::Text))
+            return 2;
     }
-    return (numericColsInDataRow >= 1 && nonEmptyUnitTokens >= 1);
+    const QVector<Filter::ColumnContent> below = contentFrom(2);
+    const Row row = classify(1, below);
+    // Words that are no known units are units too when every filled cell is short and there is no
+    // label above a column of texts ("A1,broken" is a record)
+    if (row.kind != Row::Units && (row.kind != Row::Text || row.labelled))
+        return 0;
+    for (int c = 0; c < maxCols; ++c) {
+        if (cellAt(1, c).size() > 28)
+            return 0;
+    }
+    // The data follow: a row with a number, after records without a value at most
+    for (int r = 2; r < records.size(); ++r) {
+        const Row next = classify(r, below);
+        if (holdsNumber)
+            return 1;
+        if (next.kind == Row::Text || next.kind == Row::Units)
+            return 0;
+    }
+    return 0;
 }
 
 int parseUnitsRowHintParam(const QJsonObject &params)
@@ -2255,27 +2303,16 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
         headerRow = records[0];
         dataStartIdx = 1;
         if (!withComments) {
-            bool useRowAsUnits = false;
-            if (unitsRowHint >= 1 && dataStartIdx < records.size()) {
-                useRowAsUnits = true;
-            } else if (unitsRowHint < 0 && records.size() >= 3) {
-                // the first row with a value: the data may start with rows of missing values
-                int firstData = 2;
-                auto allMissing = [](const QVector<ParsedCsvCell> &row) {
-                    return std::all_of(row.begin(), row.end(), [](const ParsedCsvCell &c) {
-                        const QString tok = c.value.trimmed();
-                        return tok.isEmpty() || isImportMissingNumericCell(tok, false);
-                    });
-                };
-                while (firstData + 1 < records.size() && allMissing(records[firstData]))
-                    ++firstData;
-                useRowAsUnits = looksLikeSecondRowUnits(records[1], records[firstData], maxCols,
-                                                        decimalComma);
-            }
-            if (useRowAsUnits && dataStartIdx < records.size()) {
-                unitsRowCells = records[dataStartIdx];
-                ++dataStartIdx;
-            }
+            const int extraRows = unitsRowHint >= 1
+                    ? 1
+                    : (unitsRowHint < 0
+                               ? unitAndCommentRows(records, maxCols, decimalComma,
+                                                    !keepExistingColumnTypes)
+                               : 0);
+            if (extraRows >= 1 && dataStartIdx < records.size())
+                unitsRowCells = records[dataStartIdx++];
+            if (extraRows >= 2)
+                commentRow = records[dataStartIdx++];
         }
     }
     if (withComments && dataStartIdx < records.size()) {
@@ -2633,7 +2670,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                 }
             }
         }
-        if (withComments && startRowOffset == 0) {
+        if ((withComments || !commentRow.isEmpty()) && startRowOffset == 0) {
             const QString cmtStr = (c < commentRow.size()) ? commentRow[c].value : QString();
             t->setColComment(dstCol, cmtStr);
         }
