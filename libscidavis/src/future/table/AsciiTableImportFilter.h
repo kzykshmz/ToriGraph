@@ -137,6 +137,36 @@ public:
     //! surrounding "()" / "[]") looks like a physical unit ("MPa", "%", "mm/min", "J/(mol K)").
     //! `outCleaned` receives the cell without the brackets.
     static bool looksLikeUnitCell(const QString &cell, QString *outCleaned = nullptr);
+    //! What a column holds from the first data row down: mostly numbers, texts, or nothing.
+    enum class ColumnContent { Empty, Numbers, Texts };
+    static ColumnContent columnContent(int numbers, int texts)
+    {
+        return numbers > 0 && numbers >= texts ? ColumnContent::Numbers
+                                               : (texts > 0 ? ColumnContent::Texts
+                                                            : ColumnContent::Empty);
+    }
+    //! What a row between the column names and the first full data row is. The one rule of all
+    //! imports (text file, app.import_csv, paste, .xlsx): only a text above a column of numbers
+    //! tells a unit / comment / name row from a data row. A row whose cells in the numeric
+    //! columns are all blank or missing ("A1,,", "2024-01-01,N/A") is a record without values.
+    struct RowBelowNames
+    {
+        enum Kind {
+            Blank, //!< no cell is filled
+            Data, //!< numbers, or labels / missing-value words only
+            Mixed, //!< a number, and a text above a column of numbers
+            Units, //!< every text above a column of numbers reads as a unit
+            Text //!< other texts above a column of numbers (names, comments, unknown units)
+        };
+        Kind kind = Blank;
+        bool knownUnits = false; //!< Units, and every one of them is in the unit dictionary
+        bool anyKnownUnit = false; //!< at least one text above the numbers is in it
+        bool labelled = false; //!< Text / Units with a non-unit text above a column of texts
+        bool inlineUnit = false; //!< a cell reads "name (unit)"
+    };
+    static RowBelowNames classifyRowBelowNames(const QStringList &cells,
+                                               const QVector<bool> &isNumber,
+                                               const QVector<ColumnContent> &below);
     //! Shared missing / Excel-error sentinel test ("", "-", "--", "---", "—", "nan", "na",
     //! "n/a", "n.d.", "nd", "null", "#n/a", "#div/0!", "#value!", "#ref!", "#name?", "#num!",
     //! "#null!", "#getting_data", "#spill!", "#calc!", case-insensitive).

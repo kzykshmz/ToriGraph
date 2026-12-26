@@ -154,3 +154,92 @@ def test_pareto_table_keeps_the_column_name(tg_app):
     pareto = [n for n in new if n.startswith(t.name + "Pareto")]
     assert len(pareto) == 1
     assert _names(tg_app.table(pareto[0])) == ["Rank", "C", "Cumulative_Pct", "Category"]
+
+
+def _table_state(t):
+    # values as {name: [...]}, blanks and missing-value words as None
+    missing = {"", "N/A", "NaN", "-"}
+    data = {
+        k: [None if v is None or (isinstance(v, str) and v in missing) else v for v in col]
+        for k, col in t.get_data_dict().items()
+    }
+    return data, [c["units"] for c in t.info()["columns"]]
+
+
+_LABEL_ONLY_FIRST_ROW = [
+    ("試料,YS,UTS\nA1,,\nA2,300,350\nA3,310,355\n", ["A1", "A2", "A3"], [None, 300, 310]),
+    ("sample,Hv,YS\nA1,N/A,N/A\nB0,120,300\nB1,121,301\n", ["A1", "B0", "B1"], [None, 120, 121]),
+    ("date,diff\n2024-01-01,\n2024-01-02,0\n2024-01-03,1\n",
+     ["2024-01-01", "2024-01-02", "2024-01-03"], [None, 0, 1]),
+    ("時刻,温度\n12:48:12,-\n12:48:22,-\n12:48:32,11.5\n12:48:42,12\n",
+     ["12:48:12", "12:48:22", "12:48:32", "12:48:42"], [None, None, 11.5, 12]),
+]
+
+
+@pytest.mark.parametrize("text, first, second", _LABEL_ONLY_FIRST_ROW)
+@pytest.mark.parametrize("route", ["csv", "csv_header", "paste"])
+def test_first_row_with_only_a_label_is_data(tg_app, tmp_path: Path, text, first, second, route):
+    if route == "paste":
+        t = tg_app.paste_tsv(text.replace(",", "\t"), table=tg_app.create_table(1, 1))
+    else:
+        p = tmp_path / "label.csv"
+        p.write_text(text, encoding="utf-8")
+        t = tg_app.import_csv(str(p), header=True if route == "csv_header" else None)
+    data, units = _table_state(t)
+    assert list(data) == text.splitlines()[0].split(",")
+    assert [str(v) for v in list(data.values())[0]] == first
+    assert list(data.values())[1] == second
+    assert units == [""] * len(data)
+
+
+def test_exported_table_with_missing_first_record_comes_back(tg_app, tmp_path: Path):
+    t = tg_app.create_table({"id": ["a", "b", "c"], "v": [None, 2, 3]})
+    p = tmp_path / "roundtrip.csv"
+    t.export_csv(str(p))
+    data, _ = _table_state(tg_app.import_csv(str(p)))
+    assert data == {"id": ["a", "b", "c"], "v": [None, 2, 3]}
+
+
+@pytest.mark.parametrize("header", [None, True])
+def test_import_csv_names_units_and_comments_rows(tg_app, tmp_path: Path, header):
+    p = tmp_path / "origin.csv"
+    p.write_text("Strain,Stress\n%,MPa\nspecimen 1,Load cell\n0.0,0.0\n0.1,2.5\n", encoding="utf-8")
+    t = tg_app.import_csv(str(p), header=header)
+    assert t.get_data_dict() == {"Strain": [0, 0.1], "Stress": [0, 2.5]}
+    cols = t.info()["columns"]
+    assert [c["units"] for c in cols] == ["%", "MPa"]
+    assert [c["comment"] for c in cols] == ["specimen 1", "Load cell"]
+
+
+def test_import_csv_unit_words_outside_the_dictionary(tg_app, tmp_path: Path):
+    p = tmp_path / "words.csv"
+    p.write_text("時間,温度\n秒,度\n0,20\n1,21\n", encoding="utf-8")
+    data, units = _table_state(tg_app.import_csv(str(p)))
+    assert (data, units) == ({"時間": [0, 1], "温度": [20, 21]}, ["秒", "度"])
+
+
+def test_import_csv_tab_separated_with_blanks_in_cells(tg_app, tmp_path: Path):
+    src = tg_app.create_table({"Specimen": ["Al 1", "Al 2", "Al 3"], "YS": [1.5, 2, 3], "UTS": [2.5, 3, 4]})
+    p = tmp_path / "tab.txt"
+    src.export_csv(str(p), separator="\t")
+    assert tg_app.import_csv(str(p)).get_data_dict() == src.get_data_dict()
+
+
+@pytest.mark.parametrize("ext", ["csv", "dat"])
+def test_space_separated_export_keeps_empty_cells_in_their_column(tg_app, tmp_path: Path, ext):
+    t = tg_app.create_table(
+        {"x": [1, 2, 3], "y": [None, 5, 6], "note": ["a", "", "c d"], "z": [7, 8, None]}
+    )
+    p = tmp_path / f"space.{ext}"
+    t.export_csv(str(p), separator=" ")
+    data, _ = _table_state(tg_app.import_csv(str(p), separator=" "))
+    assert data == {"x": [1, 2, 3], "y": [None, 5, 6], "note": ["a", None, "c d"], "z": [7, 8, None]}
+
+
+def test_import_csv_decimal_commas_between_tabs_are_not_cut(tg_app, tmp_path: Path):
+    rows = [f"{i},5\t{10 * i},25\t{i},75" for i in range(12)]
+    p = tmp_path / "comma.txt"
+    p.write_text("x\ty\tz\n0,0\t\t\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    t = tg_app.import_csv(str(p))
+    assert _names(t) == ["x", "y", "z"]
+    assert t.get_column("y")[:3] == ["", "0,25", "10,25"]

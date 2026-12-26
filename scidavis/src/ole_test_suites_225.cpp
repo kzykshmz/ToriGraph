@@ -10,6 +10,7 @@
 
 #include "ApplicationWindow.h"
 #include "future/table/AsciiTableImportFilter.h"
+#include "XlsxImport.h"
 
 #include <QDialog>
 #include <QMenu>
@@ -66,6 +67,36 @@ bool isCircular225(Table *t, int col)
     const QString e = t->column(col)->formulaError();
     return e.contains(QLatin1String("Circular"), Qt::CaseInsensitive)
             || e.contains(QStringLiteral("循環"));
+}
+
+//! "name[unit]{comment}: v v -; ..." of imported columns ('-' = empty cell).
+QString dumpCols225(const QList<Column *> &cols)
+{
+    QStringList out;
+    for (const Column *c : cols) {
+        QString s = c->name();
+        if (!c->units().isEmpty())
+            s += QLatin1Char('[') + c->units() + QLatin1Char(']');
+        if (!c->comment().isEmpty())
+            s += QLatin1Char('{') + c->comment() + QLatin1Char('}');
+        s += QLatin1Char(':');
+        for (int r = 0; r < c->rowCount(); ++r) {
+            QString v;
+            if (!c->isInvalid(r)) {
+                if (c->columnMode() == SciDAVis::ColumnMode::Numeric)
+                    v = QString::number(c->valueAt(r));
+                else if (c->columnMode() == SciDAVis::ColumnMode::DateTime)
+                    v = c->dateTimeAt(r).toString(QStringLiteral("yyyy-MM-dd'T'hh:mm:ss"));
+                else
+                    v = c->textAt(r);
+            }
+            const bool empty = v.trimmed().isEmpty()
+                    || AsciiTableImportFilter::isMissingDataToken(v);
+            s += QLatin1Char(' ') + (empty ? QStringLiteral("-") : v);
+        }
+        out << s;
+    }
+    return out.join(QStringLiteral("; "));
 }
 
 //! Keeps the dialog of a test off the desktop and answers it with OK.
@@ -312,6 +343,183 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
                          "Operator,Tanaka\nSite,Tottori\n,\nTime,Load\n0,1\n1,2\n",
                          QStringLiteral("a.csv")),
                  "225e: metadata above the header stay a preamble");
+    }
+
+    // 225f: header, unit row and first data rows of a text file (GUI import)
+    {
+        struct Case
+        {
+            const char *text;
+            const char *file;
+            const char *want;
+        };
+        const Case cases[] = {
+            // a blank inside a cell does not make the blank the separator
+            { "日時\t温度\t湿度\n2024/01/05 12:00:00\t1.5\t2.5\n2024/01/05 12:00:10\t1.6\t2.6\n"
+              "2024/01/05 12:00:20\t1.7\t2.7\n",
+              "a.txt",
+              "日時: 2024-01-05T12:00:00 2024-01-05T12:00:10 2024-01-05T12:00:20; 温度: 1.5 1.6 1.7; "
+              "湿度: 2.5 2.6 2.7" },
+            { "Alloy\tTemper\tYS\nAl 7075\tT6\t505\nAl 2024\tT3\t345\nAl 6061\tT6\t276\n", "a.tsv",
+              "Alloy: Al 7075 Al 2024 Al 6061; Temper: T6 T3 T6; YS: 505 345 276" },
+            { "装置\tA\nSpecimen\tYS\tUTS\nAl 1\t1.5\t2.5\nAl 2\t1.6\t2.6\nAl 3\t1.7\t2.7\n", "a.txt",
+              "Specimen: Al 1 Al 2 Al 3; YS: 1.5 1.6 1.7; UTS: 2.5 2.6 2.7" },
+            { "Run A\nx y\tz\n0.1 0.2\t0.3\n1.1 1.2\t1.3\n2.1 2.2\t2.3\n", "a.dat",
+              "x: 0.1 1.1 2.1; y: 0.2 1.2 2.2; z: 0.3 1.3 2.3" },
+            // "key,value" lines above the names of a two-column table
+            { "試料名,Al-Zn-Mg\n試験日,2024/01/05\nひずみ [%],応力 [MPa]\n0,0\n0.1,10.5\n0.2,20.5\n",
+              "a.csv", "ひずみ[%]: 0 0.1 0.2; 応力[MPa]: 0 10.5 20.5" },
+            { "Sample,A1\nTime (s),Load (N)\n0,1\n1,2\n2,3\n", "a.csv",
+              "Time[s]: 0 1 2; Load[N]: 1 2 3" },
+            { "Operator,Tanaka\nDate,2024-01-01\n\nTime,Load\n0,1\n1,2\n2,3\n", "a.csv",
+              "Time: 0 1 2; Load: 1 2 3" },
+            { "試料名,Al-Zn-Mg\n試験日,2024/01/05\nひずみ,応力\n0,0\n0.1,10.5\n0.2,20.5\n", "a.csv",
+              "ひずみ: 0 0.1 0.2; 応力: 0 10.5 20.5" },
+            { "Operator,Tanaka,\nDate,2024-01-01,\nTime,Load,Disp\n0,1,2\n1,2,3\n2,3,4\n", "a.csv",
+              "Time: 0 1 2; Load: 1 2 3; Disp: 2 3 4" },
+            { "Operator,Tanaka\nSample,Al7075\n\nTime,Load\ns,N\n0,1\n1,2\n", "a.csv",
+              "Time[s]: 0 1; Load[N]: 1 2" },
+            { "時間,温度\n秒,度\n0,20\n1,21\n2,22\n", "a.csv", "時間[秒]: 0 1 2; 温度[度]: 20 21 22" },
+            // ';' with decimal commas under a long metadata block
+            { "K1;a\nK2;b\nK3;c\nK4;d\nK5;e\nK6;f\nK7;g\nK8;h\nZeit;Kraft;Weg\ns;N;mm\n"
+              "0,5;0,25;0,125\n1,5;1,25;1,125\n2,5;2,25;2,125\n",
+              "a.csv", "Zeit[s]: 0.5 1.5 2.5; Kraft[N]: 0.25 1.25 2.25; Weg[mm]: 0.125 1.125 2.125" },
+            { "K1;a\nK2;b\nK3;c\nZeit;Kraft;Weg\n0,5;0,25;0,125\n1,5;1,25;1,125\n2,5;2,25;2,125\n",
+              "a.csv", "Zeit: 0.5 1.5 2.5; Kraft: 0.25 1.25 2.25; Weg: 0.125 1.125 2.125" },
+            // text column and missing values
+            { "t,F,note\n2.88,13000,start\n,,pause\n3,14000,x\n4,15000,y\n", "a.csv",
+              "t: 2.88 - 3 4; F: 13000 - 14000 15000; note: start pause x y" },
+            { "No,Temp,Hv,date\nA,126,243,2024/12/17\nB,,,2024/08/06\nC,161,46.68,2024/11/03\n"
+              "D,295,,2024/01/27\nE,49,58,2024/01/28\nF,50,59,2024/01/29\nG,51,60,2024/01/30\n",
+              "a.csv",
+              "No: A B C D E F G; Temp: 126 - 161 295 49 50 51; Hv: 243 - 46.68 - 58 59 60; date: "
+              "2024/12/17 2024/08/06 2024/11/03 2024/01/27 2024/01/28 2024/01/29 2024/01/30" },
+            // first record with its label only
+            { "試料,YS,UTS\nA1,,\nA2,300,350\nA3,310,355\n", "a.csv",
+              "試料: A1 A2 A3; YS: - 300 310; UTS: - 350 355" },
+            { "sample,hardness,strength\nA1,N/A,N/A\nA2,-,-\nB0,120,300\nB1,121,301\n", "a.csv",
+              "sample: A1 A2 B0 B1; hardness: - - 120 121; strength: - - 300 301" },
+            { "試料,YS,UTS\n,MPa,MPa\nA1,,\nA2,300,350\nA3,310,355\n", "a.csv",
+              "試料: A1 A2 A3; YS[MPa]: - 300 310; UTS[MPa]: - 350 355" },
+            { "試料,YS,UTS\nA1,破断,破断\nA2,OVER,OVER\nA3,300,350\nA4,310,355\n", "a.csv",
+              "試料: A1 A2 A3 A4; YS: 破断 OVER 300 310; UTS: 破断 OVER 350 355" },
+            // one column of numbers: names under a line of another width or a blank line
+            { "Test report\n日時,温度\n2024/01/05 12:00:00,20.5\n2024/01/05 12:00:10,\n"
+              "2024/01/05 12:00:20,20.7\n",
+              "a.csv",
+              "日時: 2024-01-05T12:00:00 2024-01-05T12:00:10 2024-01-05T12:00:20; 温度: 20.5 - 20.7" },
+            { "Operator,Tanaka\n\nAlloy,YS\nA,300\nB,310\nC,320\n", "a.csv",
+              "Alloy: A B C; YS: 300 310 320" },
+            // a table of parameters looks the same as metadata: every row stays
+            { "Parameter,Value\nmaterial,steel\ntemper,T6\nE,210\nnu,0.3\nrho,7.8\n", "a.csv",
+              "Parameter: material temper E nu rho; Value: steel T6 210 0.3 7.8" },
+            { "時間,CH01\n秒,℃\n0,20\n1,21\n2,22\n", "a.csv", "時間[秒]: 0 1 2; CH01[℃]: 20 21 22" },
+            { "Operator,Tanaka\n\n試料,YS,UTS\nA1,,\nA2,300,350\nA3,310,355\n", "a.csv",
+              "試料: A1 A2 A3; YS: - 300 310; UTS: - 350 355" },
+        };
+        for (const Case &c : cases) {
+            std::unique_ptr<future::Table> t(AsciiTableImportFilter::importLabTextData(
+                    QByteArray(c.text), QStringLiteral("Hdr"), QString::fromLatin1(c.file),
+                    QString(), QString(), -1, 0));
+            QList<Column *> cols;
+            for (int i = 0; t && i < t->columnCount(); ++i)
+                cols << t->column(i);
+            const QString got = dumpCols225(cols);
+            if (got != QString::fromUtf8(c.want))
+                std::cerr << "  [225f] " << c.text << "    want " << c.want << "\n    got  "
+                          << got.toStdString() << std::endl;
+            check225(got == QString::fromUtf8(c.want), "225f: names, units and rows of a text file");
+        }
+        check225(!AsciiTableImportFilter::hasDataPreamble(
+                         QByteArray("t,F,note\n2.88,13000,start\n,,pause\n3,14000,x\n4,15000,y\n"),
+                         QStringLiteral("a.csv")),
+                 "225f: a table with a label-only row has no preamble");
+    }
+
+    // 225g: the same for the first records of a worksheet (.xlsx)
+    {
+        struct Case
+        {
+            const char *text; // rows, '\t' between the cells
+            const char *want;
+        };
+        const Case cases[] = {
+            { "試料\tYS\tUTS\nA1\t\t\nA2\t300\t350\nA3\t310\t355",
+              "試料: A1 A2 A3; YS: - 300 310; UTS: - 350 355" },
+            { "合金\t硬さ\nA\t\nB\t\nC\t5.5", "合金: A B C; 硬さ: - - 5.5" },
+            { "date\tdiff\n2024-01-01\tN/A\n2024-01-02\t0\n2024-01-03\t1",
+              "date: 2024-01-01 2024-01-02 2024-01-03; diff: - 0 1" },
+            { "Alloy\tVf\n\t-\nA\t0.5\nB\t0.6", "Alloy: A B; Vf[-]: 0.5 0.6" },
+            { "試料\t強度\n\tMPa\nA1\t\nA2\t300\nA3\t310", "試料: A1 A2 A3; 強度[MPa]: - 300 310" },
+            { "Test report\t\nAlloy\tYS\nA\t300\nB\t310", "Alloy: A B; YS: 300 310" },
+        };
+        for (const Case &c : cases) {
+            XlsxImport::Sheet sheet;
+            for (const QString &line : QString::fromUtf8(c.text).split(QLatin1Char('\n'))) {
+                QVector<XlsxImport::Cell> row;
+                for (const QString &f : line.split(QLatin1Char('\t'))) {
+                    XlsxImport::Cell cell;
+                    bool num = false;
+                    cell.number = f.toDouble(&num);
+                    cell.type = num ? XlsxImport::Cell::Number
+                                    : (f.isEmpty() ? XlsxImport::Cell::Empty
+                                                   : XlsxImport::Cell::Text);
+                    if (!num)
+                        cell.text = f;
+                    row << cell;
+                }
+                sheet.columnCount = std::max(sheet.columnCount, int(row.size()));
+                sheet.rows << row;
+            }
+            const QList<Column *> cols = XlsxImport::sheetToColumns(sheet, false, nullptr, 0);
+            const QString got = dumpCols225(cols);
+            qDeleteAll(cols);
+            if (got != QString::fromUtf8(c.want))
+                std::cerr << "  [225g] " << c.text << "\n    want " << c.want << "\n    got  "
+                          << got.toStdString() << std::endl;
+            check225(got == QString::fromUtf8(c.want), "225g: names, units and rows of a worksheet");
+        }
+    }
+
+    // 225h: the same for a paste into an empty worksheet
+    {
+        struct Case
+        {
+            const char *text;
+            const char *want; // rows and units, then the first cells of the first column
+        };
+        const Case cases[] = {
+            { "試料\tYS\tUTS\nA1\t\t\nA2\t300\t350\nA3\t310\t355", "[][][] A1 A2 A3" },
+            { "date\tdiff\n2024-01-01\tN/A\n2024-01-02\t0.5\n2024-01-03\t1", "[][] 2024-01-01 2024-01-02 2024-01-03" },
+            { "試料\tYS\tUTS\nA1\t\t\nA2\t\t\nA3\t310\t355\nA4\t320\t365", "[][][] A1 A2 A3 A4" },
+            { "試料\tYS\tUTS\n\tMPa\tMPa\nA1\t\t\nA2\t300\t350\nA3\t310\t355", "[][MPa][MPa] A1 A2 A3" },
+            { "Time\tLoad\ns\tN\n0\t1\n1\t2", "[s][N] 0 1" },
+            { "Time\tLoad\n秒\t重さ\n0\t1\n1\t2", "[秒][重さ] 0 1" },
+        };
+        ApplicationWindow app;
+        app.setAttribute(Qt::WA_DeleteOnClose, false);
+        for (const Case &c : cases) {
+            Table *t = app.newTable(QStringLiteral("Paste225"), 2, 3);
+            t->setCellsSelected(0, 0, 0, 0, true);
+            t->pasteText(QString::fromUtf8(c.text));
+            QCoreApplication::processEvents();
+            const int cols = QString::fromUtf8(c.text).section(QLatin1Char('\n'), 0, 0)
+                                     .count(QLatin1Char('\t')) + 1;
+            QString got;
+            for (int i = 0; i < cols; ++i)
+                got += QLatin1Char('[') + t->column(i)->units() + QLatin1Char(']');
+            for (int r = 0; r < t->numRows(); ++r) {
+                if (!t->text(r, 0).isEmpty())
+                    got += QLatin1Char(' ') + t->text(r, 0);
+            }
+            if (got != QString::fromUtf8(c.want))
+                std::cerr << "  [225h] " << c.text << "\n    want " << c.want << "\n    got  "
+                          << got.toStdString() << std::endl;
+            check225(got == QString::fromUtf8(c.want), "225h: units and rows of a paste");
+            t->askOnCloseEvent(false);
+            app.closeWindow(t);
+        }
+        app.saved = true;
     }
 
     if (g225Failures == 0)

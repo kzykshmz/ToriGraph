@@ -669,6 +669,10 @@ bool isSingleUnitAtom(const QString &atomRaw)
     };
     if (kExactUnits.contains(atom))
         return true;
+    // Column names of tensile tests and the like, not yotta-, tera- or exa-siemens / -litres
+    if (atom == QLatin1String("YS") || atom == QLatin1String("TS") || atom == QLatin1String("ES")
+        || atom == QLatin1String("EL"))
+        return false;
 
     // Strip trailing power suffix like ^-1, ^2, ^0.5, ^(1/2), ⁻¹, ², ³, negative integer -1..-4, or area/volume [23] on length units
     QString core = atom;
@@ -846,6 +850,10 @@ bool hasFallbackUnitSyntaxAscii(const QString &raw)
     static const QRegularExpression dashes(QStringLiteral("^[-\u2013\u2014]+$"));
     if (isMissingNumericToken(s, false) && !dashes.match(s).hasMatch())
         return false;
+    // nor is a date ("2024/01/05", "2024-01-05")
+    static const QRegularExpression date(QStringLiteral("^\\d+[-/]\\d+[-/]\\d+"));
+    if (date.match(s).hasMatch())
+        return false;
     if ((s.startsWith(QLatin1Char('(')) && s.endsWith(QLatin1Char(')')))
         || (s.startsWith(QLatin1Char('[')) && s.endsWith(QLatin1Char(']')))) {
         return true;
@@ -953,6 +961,7 @@ bool looksLikeEuropeanSemicolonLines(const QStringList &lines)
 {
     QVector<int> semiCounts;
     QStringList semiLines;
+    QVector<QStringList> runs; // consecutive lines with the same ';' count
     for (const QString &raw : lines) {
         const QString ln = raw.trimmed();
         if (ln.isEmpty() || ln.startsWith(QLatin1Char('#')))
@@ -960,6 +969,10 @@ bool looksLikeEuropeanSemicolonLines(const QStringList &lines)
         if (countUnquotedChar(ln, QLatin1Char('\t')) > 0)
             return false;
         const int sc = countUnquotedChar(ln, QLatin1Char(';'));
+        if (runs.isEmpty() || runs.last().isEmpty()
+            || countUnquotedChar(runs.last().last(), QLatin1Char(';')) != sc)
+            runs.append(QStringList());
+        runs.last().append(ln);
         if (sc > 0) {
             semiCounts.append(sc);
             semiLines.append(ln);
@@ -981,8 +994,12 @@ bool looksLikeEuropeanSemicolonLines(const QStringList &lines)
     }
     if (modeSemi < 1)
         return false;
-    if (semiLines.size() >= 2 && modeFreq * 4 < semiLines.size() * 3)
-        return false;
+    if (semiLines.size() >= 2 && modeFreq * 4 < semiLines.size() * 3) {
+        // "Key;value" lines above the table hold fewer ';' than its rows: the rows decide
+        return std::any_of(runs.begin(), runs.end(), [](const QStringList &run) {
+            return run.size() >= 2 && looksLikeEuropeanSemicolonLines(run);
+        });
+    }
 
     int commaDec = 0;
     int dotDec = 0;
@@ -1055,6 +1072,13 @@ QString detectDelimiterFromSampleLines(const QStringList &sampleLines, const QSt
     const bool consistentComma =
             (cands[1].linesWithDelim == nSample && cands[1].minCnt >= 1
              && cands[1].minCnt == cands[1].maxCnt);
+    // The names are separated by TABs only: a ',' in the rows below is a decimal comma
+    // ("0,5<TAB>1,5"), also when rows end in empty cells and hold fewer TABs here
+    if (cands[0].linesWithDelim * 2 >= nSample
+        && countUnquotedChar(sampleLines.first(), QLatin1Char('\t')) > 0
+        && countUnquotedChar(sampleLines.first(), QLatin1Char(',')) == 0
+        && countUnquotedChar(sampleLines.first(), QLatin1Char(';')) == 0)
+        return QStringLiteral("\t");
     if (isCsvExt && cands[1].linesWithDelim > 0 && cands[0].linesWithDelim == 0
         && !(consistentSemi && !consistentComma)) {
         return QStringLiteral(",");
@@ -2639,8 +2663,12 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                         if (countUnquotedChar(ln, QLatin1Char(';')) > 0) {
                             consecNormalData = 0;
                             curSemiBlock.append(ln);
-                            if (curSemiBlock.size() >= 24)
-                                break;
+                            if (curSemiBlock.size() >= 24) {
+                                if (looksLikeEuropeanSemicolonLines(curSemiBlock))
+                                    break;
+                                // still "Key;value" lines: keep the last ones and go on
+                                curSemiBlock = curSemiBlock.mid(curSemiBlock.size() - 4);
+                            }
                         } else {
                             if (curSemiBlock.size() >= 2
                                 && looksLikeEuropeanSemicolonLines(curSemiBlock)) {
@@ -3122,6 +3150,31 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
             }
             tabSeparatedFile = same && tabsPerLine >= 1;
         }
+        // A line cut at `sep` whose cells still hold another separator is not separated by `sep`:
+        // a TAB (with texts between the blanks: "Al 7075<TAB>T6", "2024/01/05 12:00:00<TAB>1.5",
+        // or "0,5<TAB>1,5" cut at the ','), or a ';' between two digits ("0,5;1,5").
+        auto cutsCells = [&](int idx, QChar sep, const SplitLineResult &sr) -> bool {
+            static const QRegularExpression semiBetweenDigits(QStringLiteral("^\\d+;[+-]?\\d+$"));
+            if (!explicitSep.isNull() || sep == QLatin1Char('\t'))
+                return false;
+            if (sep == QLatin1Char(' ')) {
+                if (!QString(buf + lines[idx].start, lines[idx].end - lines[idx].start)
+                             .trimmed()
+                             .contains(QLatin1Char('\t')))
+                    return false;
+                int num = 0, txt = 0;
+                rowStats(sr.parts, num, txt);
+                return txt > 0;
+            }
+            for (int c = 0; c < sr.rawParts.size(); ++c) {
+                if (!sr.rawQuoted[c]
+                    && (sr.rawParts[c].contains(QLatin1Char('\t'))
+                        || (sep == QLatin1Char(',')
+                            && semiBetweenDigits.match(sr.rawParts[c]).hasMatch())))
+                    return true;
+            }
+            return false;
+        };
         int bestStart = -1, bestFields = 0, bestRawFields = 0;
         bool bestRelaxed = false;
         QChar bestSep;
@@ -3141,7 +3194,7 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 const int p0RawCount = sr0.rawFieldCount;
                 int p0Num = 0, p0Txt = 0;
                 rowStats(p0, p0Num, p0Txt);
-                if (!isNumericBlockRow(sr0, p0Num, p0Txt))
+                if (!isNumericBlockRow(sr0, p0Num, p0Txt) || cutsCells(i, sep, sr0))
                     continue;
                 // Accepted only through its missing cells ("0,", "0,NaN"): the rows below must
                 // exist and hold numbers and missing cells only, so that a sparse row further down
@@ -3190,7 +3243,8 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 if (!ok || (relaxedStart && checkedFollow == 0))
                     continue;
                 if (bestStart < 0 || i < bestStart
-                    || (i == bestStart && !commaAfterOthers && blockWidth > bestFields)) {
+                    || (i == bestStart && !commaAfterOthers && sep != QLatin1Char(' ')
+                        && blockWidth > bestFields)) {
                     bestStart = i;
                     bestFields = blockWidth;
                     bestRawFields = blockRawWidth;
@@ -3198,6 +3252,49 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                     bestSep = sep;
                 }
                 break;
+            }
+        }
+        // No row with two numbers: a table of texts and one column of numbers ("日時,温度"). Its
+        // rows and names are looked for only under a preamble that can be told from them (see
+        // the end of this step), since "key,value" lines look the same.
+        const bool singleNumberColumn = bestStart < 0;
+        for (int s = 0; s < seps.size() && singleNumberColumn; ++s) {
+            const QChar sep = seps[s];
+            if (sep == QLatin1Char(' ') || (sep != QLatin1Char('\t') && tabSeparatedFile
+                                            && explicitSep.isNull()))
+                continue;
+            for (int i = 1; i + 1 < lines.size() && (bestStart < 0 || i < bestStart); ++i) {
+                if (isCommentLineForSep(i, sep, false) || isBangSemicolonComment(i, sep))
+                    continue;
+                const SplitLineResult sr = splitLineEx(i, sep);
+                int num = 0, txt = 0;
+                rowStats(sr.parts, num, txt);
+                if (num != 1 || txt < 1 || cutsCells(i, sep, sr))
+                    continue;
+                int numCol = -1;
+                double dv = 0.0;
+                for (int c = 0; c < sr.parts.size(); ++c) {
+                    if (tryParseLabDouble(sr.parts[c], primaryLoc, hasDistinctNumericLocale, dv))
+                        numCol = c;
+                }
+                int followed = 0;
+                bool ok = true;
+                for (int k = i + 1; k < lines.size() && followed < 2 && ok; ++k) {
+                    if (isCommentLineForSep(k, sep, true) || isBangSemicolonComment(k, sep))
+                        continue;
+                    const SplitLineResult srk = splitLineEx(k, sep);
+                    const QString cell = srk.rawParts.value(numCol);
+                    ok = srk.rawFieldCount == sr.rawFieldCount
+                            && (isMissingNumericToken(cell, false)
+                                || tryParseLabDouble(cell, primaryLoc, hasDistinctNumericLocale,
+                                                     dv));
+                    ++followed;
+                }
+                if (!ok || followed == 0)
+                    continue;
+                bestStart = i;
+                bestFields = bestRawFields = sr.rawFieldCount;
+                bestSep = sep;
             }
         }
         if (bestStart >= 0) {
@@ -3476,50 +3573,135 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 }
             }
 
-            // Rows without a single value right above the block ("disp,load / nan,nan / 1,2",
-            // written by pandas rolling() / diff()) are its first data rows (or a unit row "-,-")
-            // when the header is above them, or the file start and they hold "nan" only ("Na", "NA"
-            // or "null" on the first line can be a name). A row of separators only may as well
-            // divide a metadata block from the table: it belongs to the data only under a header
-            // at the top of the file.
+            // What the columns hold from the block on, for the rule of classifyRowBelowNames()
+            QVector<AsciiTableImportFilter::ColumnContent> contentBelow;
+            auto scanContentBelow = [&]() {
+                const int n = std::max(bestFields, bestRawFields);
+                QVector<int> nums(n, 0), texts(n, 0);
+                int scanned = 0;
+                for (int k = bestStart; k < lines.size() && scanned < 64; ++k) {
+                    if (isCommentLineForSep(k, bestSep, true)
+                        || isBangSemicolonComment(k, bestSep))
+                        continue;
+                    const SplitLineResult sr = splitLineEx(k, bestSep);
+                    for (int c = 0; c < sr.rawParts.size() && c < n; ++c) {
+                        int num = 0, txt = 0;
+                        rowStats({ sr.rawParts[c] }, num, txt);
+                        nums[c] += num;
+                        texts[c] += txt;
+                    }
+                    ++scanned;
+                }
+                contentBelow.clear();
+                for (int c = 0; c < n; ++c)
+                    contentBelow.append(AsciiTableImportFilter::columnContent(nums[c], texts[c]));
+            };
+            auto classifyRow = [&](int idx) -> AsciiTableImportFilter::RowBelowNames {
+                if (idx < 0 || !matchesBestWidth(idx))
+                    return {};
+                QStringList cells;
+                QVector<bool> isNumber;
+                for (const QString &f : splitLineEx(idx, bestSep).rawParts) {
+                    int num = 0, txt = 0;
+                    rowStats({ f }, num, txt);
+                    cells << f;
+                    isNumber << (num == 1);
+                }
+                return AsciiTableImportFilter::classifyRowBelowNames(cells, isNumber, contentBelow);
+            };
+
+            // Rows above the block that are data rows by the rule of classifyRowBelowNames() are
+            // its first rows when the header is above them: rows without a value ("disp,load /
+            // nan,nan / 1,2", written by pandas rolling() / diff()), with their label only ("A1,,",
+            // ",,pause") and the rows with numbers above such a row. At the top of the file, or
+            // under a line of another width, only rows with numbers or "nan" words are data ("Na",
+            // "NA", "null" or a label can be a name). A row of separators only may as well divide
+            // a metadata block from the table: it belongs to the data only under a header at the
+            // top of the file.
             {
                 static const QRegularExpression nanWord(
                         QStringLiteral("^[+-]?(nan|inf|infinity)$"),
                         QRegularExpression::CaseInsensitiveOption);
-                int top = bestStart;
-                bool separatorsOnly = false;
+                scanContentBelow();
+                int top = bestStart; // topmost row that fits
+                int topNumbers = bestStart; // topmost one with a number
+                int belowSeparators = -1; // the row below the lowest row of separators only
                 bool nanOnly = true;
                 int up = prevNonCommentIdx(bestStart - 1);
                 while (up >= 0 && matchesBestWidth(up)) {
+                    const auto row = classifyRow(up);
                     int num = 0, txt = 0;
                     const QStringList cells = splitLineEx(up, bestSep).parts;
                     rowStats(cells, num, txt);
-                    if (num + txt > 0)
+                    // (a row "-,-" is looked at again below the names: it can hold the units)
+                    if (num + txt > 0 && row.kind != AsciiTableImportFilter::RowBelowNames::Data
+                        && !isOutlierDataRow(up))
                         break;
                     for (const QString &cell : cells) {
                         const QString tok = cell.trimmed();
                         nanOnly = nanOnly && (tok.isEmpty() || nanWord.match(tok).hasMatch());
                     }
-                    separatorsOnly = separatorsOnly || nonEmptyCellCount(up) == 0;
+                    if (belowSeparators < 0 && nonEmptyCellCount(up) == 0)
+                        belowSeparators = top;
                     top = up;
+                    if (num > 0)
+                        topNumbers = up;
                     up = prevNonCommentIdx(up - 1);
                 }
                 const bool headerAbove = up >= 0
                         && (isPureTextRowWithFields(up) || isHeaderCandidateWithFields(up));
-                if (headerAbove && separatorsOnly) {
+                if (headerAbove && belowSeparators >= 0) {
                     int above = prevNonCommentIdx(up - 1);
                     int named = 0;
                     bool allEmpty = false;
                     if (above >= 0 && analyzePreUnitRow(up, false, named, allEmpty))
                         above = prevNonCommentIdx(above - 1);
                     if (above >= 0)
-                        top = bestStart;
+                        top = belowSeparators;
                 }
-                if (top < bestStart && (up < 0 ? nanOnly && !separatorsOnly : headerAbove)) {
+                if (!headerAbove && !(up < 0 && nanOnly && belowSeparators < 0))
+                    top = topNumbers;
+                if (top < bestStart) {
                     bestStart = top;
                     hdrStart = top;
+                    scanContentBelow();
                 }
             }
+
+            auto blankLineAfter = [&](int i) -> bool {
+                int breaks = 0;
+                for (int k = lines[i].end; i + 1 < lines.size() && k < lines[i + 1].start; ++k) {
+                    if (buf[k] == QLatin1Char('\n')
+                        || (buf[k] == QLatin1Char('\r') && buf[k + 1] != QLatin1Char('\n')))
+                        ++breaks;
+                }
+                return breaks > 1;
+            };
+            // The line `idx` right above the row `next` of texts is metadata ("Operator,Tanaka"),
+            // not the names of the columns above their units: a blank line separates the two (but
+            // not `next` from the data), or the table has two columns and the line is a pair of a
+            // key and a value with a number of two digits or more ("Date,2024/01/05",
+            // "Sample,Al7075"; not "Time,CH01" above "秒,℃"), or it is not the first such
+            // "key,value" line.
+            auto isMetadataAbove = [&](int idx, int next, int above) -> bool {
+                if (next == idx + 1 && blankLineAfter(idx) && !blankLineAfter(next))
+                    return true;
+                if (bestFields != 2)
+                    return false;
+                static const QRegularExpression twoDigits(QStringLiteral("\\d.*\\d"));
+                auto isPair = [&](int i) {
+                    const QStringList cells = splitLine(i, bestSep);
+                    return cells.size() == 2 && !cells[0].isEmpty()
+                            && !cells[0].contains(QRegularExpression(QStringLiteral("\\d")));
+                };
+                const QStringList cells = splitLine(idx, bestSep);
+                const QStringList nextCells = splitLine(next, bestSep);
+                return isPair(idx)
+                        && ((!classifyRow(next).anyKnownUnit
+                             && twoDigits.match(cells[1]).hasMatch()
+                             && !twoDigits.match(nextCells.value(1)).hasMatch())
+                            || (above >= 0 && matchesBestWidth(above) && isPair(above)));
+            };
 
             const int cand1 = prevNonCommentIdx(bestStart - 1);
             const int cand2 = (cand1 >= 0) ? prevNonCommentIdx(cand1 - 1) : -1;
@@ -3528,7 +3710,8 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
             int namedUnits2 = 0, namedUnits1 = 0;
             bool emptyUnits2 = false, emptyUnits1 = false;
             const bool cand2IsUnit = (cand2 >= 0 && cand3 >= 0)
-                    && analyzePreUnitRow(cand2, true, namedUnits2, emptyUnits2);
+                    && (analyzePreUnitRow(cand2, true, namedUnits2, emptyUnits2)
+                        || classifyRow(cand2).knownUnits);
             const bool cand1IsUnit = (cand1 >= 0 && cand2 >= 0)
                     && analyzePreUnitRow(cand1, false, namedUnits1, emptyUnits1);
 
@@ -3547,16 +3730,53 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 if (cand1 >= 0 && isPureTextRowWithFields(cand1)) {
                     hdrStart = cand1;
                     if (cand2 >= 0 && isHeaderCandidateWithFields(cand2)) {
+                        // cand2 = names and cand1 = units, or cand1 = names under a metadata line?
+                        const auto row = classifyRow(cand1);
                         bool shortCells = true;
                         for (const QString &u : splitLine(cand1, bestSep))
                             shortCells = shortCells && u.size() <= 24;
-                        if (shortCells) {
+                        const bool namesInCand1 = row.inlineUnit
+                                || (nonEmptyCellCount(cand2) == 1 && nonEmptyCellCount(cand1) > 1)
+                                || (!row.knownUnits
+                                    && (nonEmptyCellCount(cand2) < nonEmptyCellCount(cand1)
+                                        || isMetadataAbove(cand2, cand1, cand3)));
+                        if (!namesInCand1 && row.labelled && !row.knownUnits
+                            && row.kind == AsciiTableImportFilter::RowBelowNames::Text) {
+                            // "Alloy,YS / A1,broken / A2,300": a record, not a unit row; the
+                            // names are above all such records
+                            bestStart = cand1;
+                            hdrStart = cand2;
+                            for (int up = cand3; up >= 0 && isPureTextRowWithFields(up)
+                                 && nonEmptyCellCount(up) >= nonEmptyCellCount(hdrStart)
+                                 && classifyRow(hdrStart).labelled;
+                                 up = prevNonCommentIdx(up - 1)) {
+                                bestStart = hdrStart;
+                                hdrStart = up;
+                            }
+                        } else if (!namesInCand1 && shortCells) {
                             hdrStart = cand2;
                             forcedUnitsRow = 1;
                         }
                     }
                 } else if (cand1 >= 0 && isHeaderCandidateWithFields(cand1)) {
                     hdrStart = cand1;
+                }
+            }
+            if (singleNumberColumn && hdrStart > 0) {
+                // taken only when the names are certain: under a line of another width, with fewer
+                // cells, or a blank line, with units in them, or above a row of known units
+                const int above = prevNonCommentIdx(hdrStart - 1);
+                const bool certain = hdrStart < bestStart && above >= 0
+                        && (!matchesBestWidth(above)
+                            || nonEmptyCellCount(above) < nonEmptyCellCount(hdrStart)
+                            || classifyRow(hdrStart).inlineUnit
+                            || (forcedUnitsRow == 1 && classifyRow(hdrStart + 1).knownUnits)
+                            || (above + 1 == hdrStart && blankLineAfter(above)
+                                && !blankLineAfter(hdrStart)));
+                if (!certain) {
+                    hdrStart = 0;
+                    forcedUnitsRow = -1;
+                    forcedCommentsRow = -1;
                 }
             }
             int preambleEnd = hdrStart;
@@ -4230,6 +4450,36 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                     }
                     outAllEmpty = true;
                     return allowAllEmptyUnits && !whitespaceDelim && anyNumCols >= 1;
+                }
+
+                {
+                    // a record with its label only ("A1,,", "2024-01-01,N/A") is a data row
+                    QStringList cells;
+                    QVector<bool> isNumber;
+                    QVector<AsciiTableImportFilter::ColumnContent> below;
+                    for (int c = 0; c < maxCols; ++c) {
+                        int nums = 0, texts = 0;
+                        for (int r = dataStartRow; r < checkEnd; ++r) {
+                            if (c >= previewRecords[r].size())
+                                continue;
+                            const LabCsvCell &cell = previewRecords[r][c];
+                            const QString s = cell.value.trimmed();
+                            double dv = 0.0;
+                            if (isMissingNumericToken(s, cell.quoted))
+                                continue;
+                            if (!cell.quoted && tryParseLabDouble(s, primaryLoc, useCustomLoc, dv))
+                                ++nums;
+                            else
+                                ++texts;
+                        }
+                        below << AsciiTableImportFilter::columnContent(nums, texts);
+                        cells << (c < candUnits.size() ? candUnits[c].value : QString());
+                        isNumber << false; // rowAllNonNumeric
+                    }
+                    if (rowAllNonNumeric
+                        && AsciiTableImportFilter::classifyRowBelowNames(cells, isNumber, below).kind
+                                == AsciiTableImportFilter::RowBelowNames::Data)
+                        return false;
                 }
 
                 int numericDataCols = 0;
@@ -5176,6 +5426,63 @@ bool AsciiTableImportFilter::looksLikeUnitCell(const QString &cell, QString *out
     if (outCleaned)
         *outCleaned = cleaned;
     return !cleaned.isEmpty() && isLikelyScientificUnit(cleaned);
+}
+
+AsciiTableImportFilter::RowBelowNames AsciiTableImportFilter::classifyRowBelowNames(
+        const QStringList &cells, const QVector<bool> &isNumber,
+        const QVector<ColumnContent> &below)
+{
+    static const QRegularExpression dashes(QStringLiteral("^[-\u2013\u2014]+$"));
+    RowBelowNames row;
+    bool anyFilled = false, anyNumber = false, anyLabel = false, anyDash = false;
+    bool allKnown = true, allUnitLike = true;
+    int texts = 0; // above the columns of numbers
+    for (int c = 0; c < cells.size(); ++c) {
+        const QString cell = cells.at(c).trimmed();
+        if (cell.isEmpty())
+            continue;
+        anyFilled = true;
+        if (isNumber.value(c)) {
+            anyNumber = true;
+            continue;
+        }
+        const ColumnContent content = below.value(c, ColumnContent::Empty);
+        // "-" can be the unit of a dimensionless column
+        if (dashes.match(cell).hasMatch() || isDimensionlessDashUnit(cell)) {
+            anyDash = anyDash || content == ColumnContent::Numbers;
+            continue;
+        }
+        if (isMissingNumericToken(cell, false))
+            continue;
+        const QString unit = cleanPromotedUnitCell(cell);
+        const bool known = isLikelyScientificUnit(unit);
+        if (content != ColumnContent::Numbers) {
+            anyLabel = true;
+            row.labelled = row.labelled || (content == ColumnContent::Texts && !known);
+            continue;
+        }
+        ++texts;
+        QString shortName, longName, inlineUnits;
+        splitHeaderNameAndUnits(cell, shortName, longName, inlineUnits);
+        if (!longName.isEmpty() && !inlineUnits.isEmpty() && longName != cell)
+            row.inlineUnit = true;
+        row.anyKnownUnit = row.anyKnownUnit || known;
+        allKnown = allKnown && known;
+        allUnitLike = allUnitLike && unit.size() <= 32
+                && (known || hasFallbackUnitSyntaxAscii(cell));
+    }
+    if (!anyFilled)
+        return row;
+    if (anyNumber) {
+        row.kind = texts > 0 ? RowBelowNames::Mixed : RowBelowNames::Data;
+    } else if (texts > 0) {
+        row.kind = allUnitLike ? RowBelowNames::Units : RowBelowNames::Text;
+        row.knownUnits = allKnown;
+    } else {
+        row.kind = anyDash && !anyLabel ? RowBelowNames::Units : RowBelowNames::Data;
+        row.knownUnits = row.kind == RowBelowNames::Units;
+    }
+    return row;
 }
 
 bool AsciiTableImportFilter::isMissingDataToken(const QString &raw)

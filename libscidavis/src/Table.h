@@ -436,8 +436,12 @@ public slots:
                      bool exportSelection, const AsciiExportOptions &options);
     //! Quotes one CSV/ASCII field for writing with  separator (RFC 4180 style). A field is
     //! quoted when it contains the separator, any non-blank character of the separator (with
-    //! ", " a cell "Al,Zn" must still be quoted), a double quote or a line break.
+    //! ", " a cell "Al,Zn" must still be quoted), a double quote or a line break, and when it is
+    //! empty between blanks.
     static QString quoteCsvField(const QString &field, const QString &separator);
+    //! What an empty cell of a numeric column is written as: nothing, but "nan" (a missing value
+    //! of the import) when blanks separate the columns.
+    static QString emptyNumericCsvField(const QString &separator);
     //! Error message of the last failed exportASCII() call (empty after success).
     QString lastExportError() const { return d_last_export_error; }
 
