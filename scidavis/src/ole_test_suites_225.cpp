@@ -493,6 +493,8 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
             { "date\tdiff\n2024-01-01\tN/A\n2024-01-02\t0.5\n2024-01-03\t1", "[][] 2024-01-01 2024-01-02 2024-01-03" },
             { "試料\tYS\tUTS\nA1\t\t\nA2\t\t\nA3\t310\t355\nA4\t320\t365", "[][][] A1 A2 A3 A4" },
             { "試料\tYS\tUTS\n\tMPa\tMPa\nA1\t\t\nA2\t300\t350\nA3\t310\t355", "[][MPa][MPa] A1 A2 A3" },
+            { "試料\tYS\nA1\t破断\nA2\t300\nA3\t310", "[][] A1 A2 A3" },
+            { "試料\tYS\n\tMPa\nA1\t破断\nA2\t300\nA3\t310", "[][MPa] A1 A2 A3" },
             { "Time\tLoad\ns\tN\n0\t1\n1\t2", "[s][N] 0 1" },
             { "Time\tLoad\n秒\t重さ\n0\t1\n1\t2", "[秒][重さ] 0 1" },
         };
@@ -520,6 +522,67 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
             app.closeWindow(t);
         }
         app.saved = true;
+    }
+
+    // 225j: a first record with a word instead of a number ("A1 | broken") is data, not a name /
+    // comment row; metadata and group headers above the names stay above them
+    {
+        const char *const cases[][2] = {
+            { "Name\tYS\nA1\tbroken\nA2\t310\nA3\t305", "Name: A1 A2 A3; YS: broken 310 305" },
+            { "Name\tYS\tUTS\nA1\tbroken\t\nA2\t310\t350\nA3\t305\t345",
+              "Name: A1 A2 A3; YS: broken 310 305; UTS: - 350 345" },
+            { "Name\tYS\tUTS\nA1\tbroken\tbroken\nA2\tbroken\tOVER\nA3\t305\t345\nA4\t306\t346",
+              "Name: A1 A2 A3 A4; YS: broken broken 305 306; UTS: broken OVER 345 346" },
+            { "Name\tTemper\tYS\nA1\tT6\tbroken\nA2\tT6\t310\nA3\tT7\t305",
+              "Name: A1 A2 A3; Temper: T6 T6 T7; YS: broken 310 305" },
+            { "試料\t強度\n\tMPa\nA1\t破断\nA2\t300\nA3\t310",
+              "試料: A1 A2 A3; 強度[MPa]: 破断 300 310" },
+            { "Column1\tColumn2\nA1\t300\nA2\t310\nA3\t320",
+              "Column1: A1 A2 A3; Column2: 300 310 320" },
+            { "Operator\tTanaka\nAlloy\tYS\nA\t300\nB\t310\nC\t320",
+              "Alloy: A B C; YS: 300 310 320" },
+            { "Operator\tTanaka\nSample\tAl7075\nAlloy\tYS\nA\t300\nB\t310\nC\t320",
+              "Alloy: A B C; YS: 300 310 320" },
+            { "Tensile\tTensile\tTensile\nAlloy\tYS\tUTS\nA\t300\t2\nB\t310\t3",
+              "Alloy: A B; YS: 300 310; UTS: 2 3" },
+        };
+        for (const auto &c : cases) {
+            XlsxImport::Sheet sheet;
+            for (const QString &line : QString::fromUtf8(c[0]).split(QLatin1Char('\n'))) {
+                QVector<XlsxImport::Cell> row;
+                for (const QString &f : line.split(QLatin1Char('\t'))) {
+                    XlsxImport::Cell cell;
+                    bool num = false;
+                    cell.number = f.toDouble(&num);
+                    cell.type = num ? XlsxImport::Cell::Number
+                                    : (f.isEmpty() ? XlsxImport::Cell::Empty
+                                                   : XlsxImport::Cell::Text);
+                    if (!num)
+                        cell.text = f;
+                    row << cell;
+                }
+                sheet.columnCount = std::max(sheet.columnCount, int(row.size()));
+                sheet.rows << row;
+            }
+            QList<Column *> cols = XlsxImport::sheetToColumns(sheet, false, nullptr, 0);
+            const QString xlsx = dumpCols225(cols);
+            qDeleteAll(cols);
+            cols.clear();
+            std::unique_ptr<future::Table> t(AsciiTableImportFilter::importLabTextData(
+                    QByteArray(c[0]) + '\n', QStringLiteral("Rec"), QStringLiteral("a.tsv"),
+                    QString(), QString(), -1, 0));
+            for (int i = 0; t && i < t->columnCount(); ++i)
+                cols << t->column(i);
+            const QString text = dumpCols225(cols);
+            const QString want = QString::fromUtf8(c[1]);
+            if (xlsx != want || (text != want && !want.startsWith(QLatin1String("Alloy"))))
+                std::cerr << "  [225j] " << c[0] << "\n    want " << c[1] << "\n    xlsx "
+                          << xlsx.toStdString() << "\n    text " << text.toStdString() << std::endl;
+            check225(xlsx == want, "225j: records of a worksheet");
+            // (the text filter reads these metadata / group rows as the names)
+            const bool metadata = want.startsWith(QLatin1String("Alloy"));
+            check225(metadata || text == want, "225j: records of a text file");
+        }
     }
 
     if (g225Failures == 0)

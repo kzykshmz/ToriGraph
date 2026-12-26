@@ -244,3 +244,27 @@ def test_import_csv_decimal_commas_between_tabs_are_not_cut(tg_app, tmp_path: Pa
     t = tg_app.import_csv(str(p))
     assert _names(t) == ["x", "y", "z"]
     assert t.get_column("y")[:3] == ["", "0,25", "10,25"]
+
+
+@pytest.mark.parametrize("ext", ["csv", "xlsx"])
+@pytest.mark.parametrize("units", [False, True])
+def test_first_record_with_a_word_for_its_number_is_data(tg_app, tmp_path: Path, ext, units):
+    # "A1,broken" above "A2,300" was read as the names (xlsx) or, below units, as the comments
+    rows = [["Specimen", "YS"], *([["", "MPa"]] if units else []), ["A1", "broken"], ["A2", 300], ["A3", 310]]
+    p = tmp_path / f"record.{ext}"
+    if ext == "csv":
+        p.write_text("\n".join(",".join(map(str, r)) for r in rows) + "\n", encoding="utf-8")
+        t = tg_app.import_csv(str(p))
+    else:
+        openpyxl = pytest.importorskip("openpyxl")
+        wb = openpyxl.Workbook()
+        for r in rows:
+            wb.active.append([c if c != "" else None for c in r])
+        wb.save(p)
+        (t,) = tg_app.import_xlsx(str(p))
+    assert _names(t) == ["Specimen", "YS"]
+    assert t.get_column("Specimen") == ["A1", "A2", "A3"]
+    assert [str(v) for v in t.get_column("YS")] == ["broken", "300", "310"]
+    cols = t.info()["columns"]
+    assert cols[1]["units"] == ("MPa" if units else "")
+    assert [c["comment"] for c in cols] == ["", ""]

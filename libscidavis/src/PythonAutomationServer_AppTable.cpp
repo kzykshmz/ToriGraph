@@ -2218,23 +2218,36 @@ int unitAndCommentRows(const QVector<QVector<ParsedCsvCell>> &records, int maxCo
                          && parseImportNumber(cells.last(), decimalComma, v));
         }
         holdsNumber = isNumber.contains(true);
-        return Filter::classifyRowBelowNames(cells, isNumber, below);
+        const Row row = Filter::classifyRowBelowNames(cells, isNumber, below);
+        if (row.kind != Row::Text)
+            return row;
+        QVector<QStringList> labels(maxCols); // the texts in the rows after this one
+        for (int k = r + 1; k < records.size() && k <= r + Filter::kLabelRows; ++k) {
+            for (int c = 0; c < maxCols; ++c) {
+                double v = 0.0;
+                const QString cell = cellAt(k, c);
+                if (!cell.isEmpty() && !parseImportNumber(cell, decimalComma, v))
+                    labels[c] << cell;
+            }
+        }
+        return Filter::classifyRowBelowNames(cells, isNumber, below, labels);
     };
     if (fileImport && records.size() >= 4) {
         // names, units, comments (Origin): text above the numbers in the third row too
         const QVector<Filter::ColumnContent> below = contentFrom(3);
         const Row units = classify(1, below);
         const Row comments = classify(2, below);
-        if ((units.knownUnits
-             && (comments.kind == Row::Text || comments.kind == Row::Units))
-            || (units.kind == Row::Blank && comments.kind == Row::Text))
+        if (!comments.record // "A1,broken" above "A2,300" is data
+            && ((units.knownUnits
+                 && (comments.kind == Row::Text || comments.kind == Row::Units))
+                || (units.kind == Row::Blank && comments.kind == Row::Text)))
             return 2;
     }
     const QVector<Filter::ColumnContent> below = contentFrom(2);
     const Row row = classify(1, below);
     // Words that are no known units are units too when every filled cell is short and there is no
     // label above a column of texts ("A1,broken" is a record)
-    if (row.kind != Row::Units && (row.kind != Row::Text || row.labelled))
+    if (row.kind != Row::Units && (row.kind != Row::Text || row.labelled || row.record))
         return 0;
     for (int c = 0; c < maxCols; ++c) {
         if (cellAt(1, c).size() > 28)
@@ -2245,7 +2258,7 @@ int unitAndCommentRows(const QVector<QVector<ParsedCsvCell>> &records, int maxCo
         const Row next = classify(r, below);
         if (holdsNumber)
             return 1;
-        if (next.kind == Row::Text || next.kind == Row::Units)
+        if ((next.kind == Row::Text && !next.record) || next.kind == Row::Units)
             return 0;
     }
     return 0;

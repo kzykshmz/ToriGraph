@@ -1353,6 +1353,17 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
             below << (columnMostlyNumericFrom(c, detectedDataStart)
                               ? Filter::ColumnContent::Numbers
                               : Filter::ColumnContent::Texts);
+        QVector<QStringList> labels;
+        for (int c : targetCols) {
+            QStringList texts;
+            for (int r = detectedDataStart;
+                 r <= lastRow && r < detectedDataStart + Filter::kLabelRows; ++r) {
+                const Cell &cell = cellAt(sheet, r, c);
+                if (!isBlank(cell) && !isNumericCell(cell))
+                    texts << cellDisplayText(cell, date1904);
+            }
+            labels << texts;
+        }
         auto classifyRow = [&](int r) {
             QStringList cells;
             QVector<bool> isNumber;
@@ -1361,15 +1372,15 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
                 cells << (isBlank(cell) ? QString() : cellDisplayText(cell, date1904));
                 isNumber << isNumericCell(cell);
             }
-            return Filter::classifyRowBelowNames(cells, isNumber, below);
+            return Filter::classifyRowBelowNames(cells, isNumber, below, labels);
         };
         int top = detectedDataStart;
         int r = detectedDataStart - 1;
         for (; r >= firstRow; --r) {
-            const auto kind = classifyRow(r).kind;
-            if (kind == Filter::RowBelowNames::Data)
+            const Filter::RowBelowNames row = classifyRow(r);
+            if (row.kind == Filter::RowBelowNames::Data || row.record) // "A1 | broken" above "A2 | 300"
                 top = r;
-            else if (kind != Filter::RowBelowNames::Blank)
+            else if (row.kind != Filter::RowBelowNames::Blank)
                 break;
         }
         if (r >= firstRow && rowHasNonMissingText(r))
