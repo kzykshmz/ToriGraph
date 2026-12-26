@@ -1162,16 +1162,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 throwInvalidParams(
                         QStringLiteral("Insufficient data for linear fit on '%1'.").arg(curveTitle));
             }
-            double xMean = 0.0;
-            for (double v : xv)
-                xMean += v;
-            xMean /= double(xv.size());
-            double sxx = 0.0;
-            for (double v : xv) {
-                const double dx = v - xMean;
-                sxx += dx * dx;
-            }
-            if (!std::isfinite(sxx) || sxx <= 1e-30) {
+            const auto xMinMax = std::minmax_element(xv.begin(), xv.end());
+            if (!(*xMinMax.first < *xMinMax.second)) {
                 throwInvalidParams(
                         QStringLiteral("Linear fit requires at least 2 distinct X values (collinear X = const on '%1').")
                                 .arg(curveTitle));
@@ -1333,6 +1325,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         requireCurveMinPoints(g, curveTitle, order + 1, QStringLiteral("analysis.fit_polynomial"));
         const bool showLegend = params.value(QStringLiteral("show_legend")).toBool(false);
         RpcPolynomialFit pf(d_app, g, order, showLegend);
+        // Without show_legend the GUI preference "paste results to plot" must not add a text box.
+        pf.setProperty("_tg_skip_poly_legend", !showLegend);
         pf.setSuppressCurveOutput(!params.value(QStringLiteral("plot_curve")).toBool(true));
         if (!pf.setDataFromCurve(curveTitle, g) || pf.error())
             throwInvalidParams(
@@ -2384,8 +2378,13 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         double yMean = std::accumulate(yv.begin(), yv.end(), 0.0) / double(yv.size());
         auto [xMinIt, xMaxIt] = std::minmax_element(xv.begin(), xv.end());
         auto [yMinIt, yMaxIt] = std::minmax_element(yv.begin(), yv.end());
-        double rxGuess = std::max(1e-6, 0.5 * (*xMaxIt - *xMinIt));
-        double ryGuess = std::max(1e-6, 0.5 * (*yMaxIt - *yMinIt));
+        double rxGuess = 0.5 * (*xMaxIt - *xMinIt);
+        double ryGuess = 0.5 * (*yMaxIt - *yMinIt);
+        const double minGuess = (std::max(rxGuess, ryGuess) > 0.0)
+                ? 1e-6 * std::min(1.0, std::max(rxGuess, ryGuess))
+                : 1e-6;
+        rxGuess = std::max(minGuess, rxGuess);
+        ryGuess = std::max(minGuess, ryGuess);
         double rGuess = 0.5 * (rxGuess + ryGuess);
 
         const QString rawModelStr = params.contains(QStringLiteral("model"))
@@ -2479,7 +2478,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             if (resolvedModel == QStringLiteral("circle") && resVec.size() >= 3) {
                 const double xc = resVec[0];
                 const double yc = resVec[1];
-                const double rAbs = std::max(1e-12, std::abs(resVec[2]));
+                const double rAbs = std::abs(resVec[2]);
                 paramFormulas << QStringLiteral("(%1)+(%2)*cos(t)")
                                          .arg(xc, 0, 'g', 15)
                                          .arg(rAbs, 0, 'g', 15)
@@ -2490,8 +2489,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             } else if (resolvedModel == QStringLiteral("ellipse") && resVec.size() >= 5) {
                 const double xc = resVec[0];
                 const double yc = resVec[1];
-                const double aAbs = std::max(1e-12, std::abs(resVec[2]));
-                const double bAbs = std::max(1e-12, std::abs(resVec[3]));
+                const double aAbs = std::abs(resVec[2]);
+                const double bAbs = std::abs(resVec[3]);
                 const double th = resVec[4];
                 const double ct = std::cos(th);
                 const double st = std::sin(th);
@@ -2959,8 +2958,12 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         const double rawYSpan =
                 (std::isfinite(rawYMax - rawYMin) && rawYMax >= rawYMin) ? (rawYMax - rawYMin) : 0.0;
 
-        if (rawYSpan <= 1e-12) {
+        // Flat: constant, or variation at the rounding of the values.
+        if (!(rawYSpan > 1e-14 * std::max(std::abs(rawYMin), std::abs(rawYMax)))) {
             outResult[QStringLiteral("ok")] = false;
+            outResult[QStringLiteral("converged")] = false;
+            outResult[QStringLiteral("convergence_message")] =
+                    QStringLiteral("No peak fit: the Y values of '%1' are constant.").arg(curveTitle);
             outResult[QStringLiteral("graph")] = ml->name();
             outResult[QStringLiteral("curve")] = curveTitle;
             outResult[QStringLiteral("peak_count")] = 0;
@@ -3002,7 +3005,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         else
             shapeParamVal = mpf.asymmetryFactor();
 
-        const double ampEps = std::max(1e-12, 1e-6 * rawYSpan);
+        const double ampEps = 1e-6 * rawYSpan;
         const double r2 = mpf.rSquare();
         QJsonArray peaksArr;
         int validIdx = 0;
@@ -4199,18 +4202,26 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         QString curveTitle;
         resolveGraphAndCurveOrAutoPlot(d_app, params, ml, g, curveTitle);
         requireCurveMinPoints(g, curveTitle, 4, QStringLiteral("signal.fsd"));
-        const double gamma = params.contains(QStringLiteral("fwhm"))
-                ? std::max(1e-6, optionalJsonFiniteDouble(params, QStringLiteral("fwhm"), 5.0, 1e6))
-                : std::max(1e-6, optionalJsonFiniteDouble(params, QStringLiteral("gamma"), 5.0, 1e6));
+        const QString gammaKey = params.contains(QStringLiteral("fwhm")) ? QStringLiteral("fwhm")
+                                                                         : QStringLiteral("gamma");
+        const double gamma = optionalJsonFiniteDouble(params, gammaKey, 5.0);
+        if (!(gamma > 0.0)) {
+            throwInvalidParams(QStringLiteral("signal.fsd: '%1' must be > 0 (in units of X).")
+                                       .arg(gammaKey));
+        }
         double kSharp = 1.8;
         if (params.contains(QStringLiteral("k")) && !params.value(QStringLiteral("k")).isNull()) {
-            kSharp = std::max(1.01, optionalJsonFiniteDouble(params, QStringLiteral("k"), 1.8, 100.0));
+            kSharp = optionalJsonFiniteDouble(params, QStringLiteral("k"), 1.8);
+            if (kSharp < 1.0 || kSharp > 4.0) {
+                throwInvalidParams(
+                        QStringLiteral("signal.fsd: 'k' must be between 1 and 4 (got %1).").arg(kSharp));
+            }
         } else if (params.contains(QStringLiteral("smoothing"))
                    && !params.value(QStringLiteral("smoothing")).isNull()) {
             const double smVal =
                     optionalJsonFiniteDouble(params, QStringLiteral("smoothing"), 0.2, 100.0);
-            kSharp = (smVal > 0.0 && smVal < 1.0) ? std::clamp(1.0 / smVal, 1.05, 8.0)
-                                                  : std::max(1.01, smVal);
+            kSharp = (smVal > 0.0 && smVal < 1.0) ? std::clamp(1.0 / smVal, 1.05, 4.0)
+                                                  : std::clamp(smVal, 1.01, 4.0);
         }
         const QString apodStr =
                 optionalJsonString(params, QStringLiteral("apodization"), QStringLiteral("bessel"))
@@ -4225,6 +4236,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (outC)
             undoGuard.commit();
         outResult[QStringLiteral("ok")] = (outC != nullptr);
+        outResult[QStringLiteral("gamma")] = gamma;
+        outResult[QStringLiteral("k")] = kSharp;
         if (outC)
             outResult[QStringLiteral("output_curve")] = outC->title().text();
         return true;

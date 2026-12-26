@@ -446,6 +446,10 @@ static CompiledLinearConstraints compileLinearConstraintsForFit(
             colOrder.push_back(int(j));
     }
 
+    double bScale = 0.0;
+    for (size_t r = 0; r < mRows; ++r)
+        bScale = std::max(bScale, std::abs(b[r]));
+
     size_t pivotRow = 0;
     std::vector<int> pivotCols;
     for (int col : colOrder) {
@@ -494,7 +498,7 @@ static CompiledLinearConstraints compileLinearConstraintsForFit(
         double maxCoeff = 0.0;
         for (unsigned j = 0; j < d_p; ++j)
             maxCoeff = std::max(maxCoeff, std::abs(A[r][j]));
-        if (maxCoeff <= 1e-12 && std::abs(b[r]) > 1e-8) {
+        if (maxCoeff <= 1e-12 && std::abs(b[r]) > 1e-8 * std::min(1.0, bScale)) {
             out.valid = false;
             return out;
         }
@@ -581,6 +585,13 @@ struct ConstrainedFitContext
         return u;
     }
 
+    //! u of a one-sided bound goes with the square root of the parameter
+    double minSlope(size_t k) const
+    {
+        const double rs = (k < ref_scale.size()) ? ref_scale[k] : 0.0;
+        return 1e-10 * ((rs > 0.0) ? std::min(1.0, std::sqrt(rs)) : 1.0);
+    }
+
     double dPdU(size_t k, double u) const
     {
         switch (modes[k]) {
@@ -589,12 +600,12 @@ struct ConstrainedFitContext
         case BoundBoth:
             return Fit::boxedParameterSlope(u, lo[k], hi[k]);
         case BoundLower: {
-            double deriv = 2.0 * u;
-            return (std::abs(deriv) < 1e-10) ? (u >= 0.0 ? 1e-10 : -1e-10) : deriv;
+            const double deriv = 2.0 * u, m = minSlope(k);
+            return (std::abs(deriv) < m) ? (u >= 0.0 ? m : -m) : deriv;
         }
         case BoundUpper: {
-            double deriv = -2.0 * u;
-            return (std::abs(deriv) < 1e-10) ? (u >= 0.0 ? -1e-10 : 1e-10) : deriv;
+            const double deriv = -2.0 * u, m = minSlope(k);
+            return (std::abs(deriv) < m) ? (u >= 0.0 ? -m : m) : deriv;
         }
         }
         return 1.0;
@@ -654,12 +665,12 @@ struct ConstrainedFitContext
             const double v = pen.lo - pDep; // > 0, dv/dpDep = -1
             const double hyp = std::hypot(v, pen.delta);
             rOut = pen.scale * (hyp - pen.delta);
-            drDpDepOut = -pen.scale * (v / std::max(hyp, 1e-30));
+            drDpDepOut = -pen.scale * (v / hyp);
         } else if (std::isfinite(pen.hi) && pDep > pen.hi) {
             const double v = pDep - pen.hi; // > 0, dv/dpDep = +1
             const double hyp = std::hypot(v, pen.delta);
             rOut = pen.scale * (hyp - pen.delta);
-            drDpDepOut = pen.scale * (v / std::max(hyp, 1e-30));
+            drDpDepOut = pen.scale * (v / hyp);
         }
     }
 
@@ -920,7 +931,7 @@ static void enforceDependentParameterBounds(unsigned d_p, CompiledLinearConstrai
                 targetDelta = loD - val;
             else if (std::isfinite(hiD) && val > hiD)
                 targetDelta = hiD - val;
-            if (std::abs(targetDelta) > 1e-12) {
+            if (std::abs(targetDelta) > 1e-12 * std::max(std::abs(val), std::abs(val + targetDelta))) {
                 anyViol = true;
                 const double step = targetDelta / norm2;
                 for (unsigned j = 0; j < d_p; ++j) {
@@ -950,9 +961,16 @@ static void registerDependentPenaltySlots(unsigned d_p, const CompiledLinearCons
     if (!lc.valid || lc.dep_indices.empty())
         return;
 
-    const double baseNorm = (std::isfinite(initResidualNorm) && initResidualNorm > 1.0)
-                                    ? initResidualNorm
-                                    : 1.0;
+    // The penalties are measured against the (weighted) data, whatever their size.
+    double dataNorm = 0.0;
+    for (size_t i = 0; i < ctx.orig_data->n; ++i) {
+        const double v = ctx.orig_data->Y[i] / ctx.orig_data->sigma[i];
+        if (std::isfinite(v))
+            dataNorm = std::hypot(dataNorm, v);
+    }
+    double baseNorm = (std::isfinite(dataNorm) && dataNorm > 0.0) ? std::min(1.0, dataNorm) : 1.0;
+    if (std::isfinite(initResidualNorm))
+        baseNorm = std::max(baseNorm, initResidualNorm);
     for (size_t m = 0; m < lc.dep_indices.size(); ++m) {
         const int dep = lc.dep_indices[m];
         if (dep < 0 || unsigned(dep) >= d_p || !boundedMask[size_t(dep)])
@@ -961,12 +979,16 @@ static void registerDependentPenaltySlots(unsigned d_p, const CompiledLinearCons
         const double hiD = hiInternal[size_t(dep)];
         if (!std::isfinite(loD) && !std::isfinite(hiD))
             continue;
+        const double size = std::max({ std::isfinite(loD) ? std::abs(loD) : 0.0,
+                                       std::isfinite(hiD) ? std::abs(hiD) : 0.0,
+                                       std::abs(ctx.base_p[size_t(dep)]) });
+        const double unit = (size > 0.0) ? std::min(1.0, size) : 1.0;
         double span = 1.0;
         if (std::isfinite(loD) && std::isfinite(hiD))
-            span = std::max(1e-6, hiD - loD);
+            span = std::max(1e-6 * unit, hiD - loD);
         else
-            span = std::max(1.0, std::max(std::isfinite(loD) ? std::abs(loD) : 0.0,
-                                          std::isfinite(hiD) ? std::abs(hiD) : 0.0));
+            span = std::max({ unit, std::isfinite(loD) ? std::abs(loD) : 0.0,
+                              std::isfinite(hiD) ? std::abs(hiD) : 0.0 });
         DependentBoundPenalty pen;
         pen.dep_slot = m;
         pen.lo = loD;
@@ -1854,7 +1876,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             double p0 = gsl_vector_get(d_param_init, j);
             double u0 = fromInternalParameter(int(j), 0.0);
             double u1 = fromInternalParameter(int(j), 1.0);
-            if (std::isfinite(u0) && std::isfinite(u1) && std::abs(u1 - u0) > 1e-15) {
+            if (std::isfinite(u0) && std::isfinite(u1) && u1 != u0) {
                 slopeToUser[j] = u1 - u0;
                 offsetToUser[j] = u0;
             } else {
@@ -1980,7 +2002,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             return result;
         }
 
-        double initResNorm = 1.0;
+        double initResNorm = 0.0;
         {
             for (unsigned j = 0; j < d_p; ++j)
                 gsl_vector_set(ctx.x_full_buf, j, ctx.base_p[j]);
@@ -1988,7 +2010,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             if (f_init) {
                 if (d_f(ctx.x_full_buf, &data, f_init) == GSL_SUCCESS) {
                     double nrm = gsl_blas_dnrm2(f_init);
-                    if (std::isfinite(nrm) && nrm > 1.0)
+                    if (std::isfinite(nrm))
                         initResNorm = nrm;
                 }
                 gsl_vector_free(f_init);
@@ -2199,10 +2221,16 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
                 if (J_bt && f_cur && d_f(s->x, &data, f_cur) == GSL_SUCCESS
                     && d_df(s->x, &data, J_bt) == GSL_SUCCESS) {
                     double curNorm2 = 0.0;
+                    double dataNorm2 = 0.0;
+                    for (size_t i = 0; i < d_y.size(); ++i) {
+                        const double v = d_y[i] / d_y_errors[i];
+                        if (std::isfinite(v))
+                            dataNorm2 += v * v;
+                    }
                     gsl_blas_ddot(f_cur, f_cur, &curNorm2);
                     std::vector<double> jtj(size_t(d_p) * size_t(d_p), 0.0);
                     std::vector<double> gvec(size_t(d_p), 0.0);
-                    double maxGrad = 0.0;
+                    double maxGradCos = 0.0; // see lmGradientIsStationary
                     for (unsigned r = 0; r < d_x.size(); ++r) {
                         const double fr = gsl_vector_get(f_cur, r);
                         for (unsigned c1 = 0; c1 < d_p; ++c1) {
@@ -2213,7 +2241,10 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
                         }
                     }
                     for (unsigned c1 = 0; c1 < d_p; ++c1) {
-                        maxGrad = std::max(maxGrad, std::abs(gvec[c1]));
+                        const double cc = jtj[size_t(c1) * size_t(d_p) + c1];
+                        if (cc > 0.0 && curNorm2 > 0.0)
+                            maxGradCos = std::max(maxGradCos, std::abs(gvec[c1])
+                                                          / (std::sqrt(cc) * std::sqrt(curNorm2)));
                         for (unsigned c2 = 0; c2 < c1; ++c2)
                             jtj[size_t(c1) * size_t(d_p) + c2] = jtj[size_t(c2) * size_t(d_p) + c1];
                     }
@@ -2228,8 +2259,9 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
                         std::vector<double> rhs(size_t(d_p), 0.0);
                         for (unsigned c = 0; c < d_p; ++c) {
                             rhs[c] = -gvec[c];
-                            const double diag = std::max(1e-12, A[size_t(c) * size_t(d_p) + c]);
-                            A[size_t(c) * size_t(d_p) + c] += lam * (diag + 1.0);
+                            const double diag = A[size_t(c) * size_t(d_p) + c];
+                            A[size_t(c) * size_t(d_p) + c] +=
+                                    lam * ((diag > 0.0) ? diag + std::min(1.0, diag) : 1.0);
                         }
                         // Gaussian elimination with partial pivoting
                         bool nonsingular = true;
@@ -2243,7 +2275,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
                                     piv = r;
                                 }
                             }
-                            if (!(maxA > 1e-30)) {
+                            if (!(maxA > 0.0)) {
                                 nonsingular = false;
                                 break;
                             }
@@ -2301,7 +2333,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
                     gsl_vector_free(x_try);
 
                     if (!recovered && std::isfinite(curNorm2)
-                        && maxGrad <= 1e-7 * (1.0 + std::sqrt(curNorm2))) {
+                        && (maxGradCos <= 1e-7 || curNorm2 <= 1e-20 * dataNorm2)) {
                         status = GSL_SUCCESS;
                     }
                 }
@@ -2380,6 +2412,83 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
     return result;
 }
 
+namespace {
+
+// Nelder-Mead again from the minimum it stopped at, with steps of a tenth of every variable
+// (zeroStep for a variable at 0) and a size test relative to them. The first run takes steps of 10
+// and stops at an absolute size, which says nothing about parameters far from 1 (an amplitude of
+// 1e-12). Its result x is replaced only when chi^2 becomes clearly smaller.
+struct ScaledSimplex
+{
+    gsl_multimin_function *f;
+    std::vector<double> unit;
+    gsl_vector *buf;
+    static double eval(const gsl_vector *v, void *params)
+    {
+        auto *self = static_cast<ScaledSimplex *>(params);
+        for (size_t k = 0; k < self->unit.size(); ++k)
+            gsl_vector_set(self->buf, k, gsl_vector_get(v, k) * self->unit[k]);
+        return self->f->f(self->buf, self->f->params);
+    }
+};
+
+void refineSimplex(gsl_multimin_function *f, double zeroStep, double tolerance, int maxIterations,
+                   int &iterations, int &status, gsl_vector *x, double &fval)
+{
+    const size_t n = f->n;
+    gsl_vector *buf = gsl_vector_alloc(n);
+    gsl_vector *start = gsl_vector_alloc(n);
+    gsl_vector *step = gsl_vector_alloc(n);
+    gsl_multimin_fminimizer *s =
+            gsl_multimin_fminimizer_alloc(gsl_multimin_fminimizer_nmsimplex, n);
+    int used = 0;
+    for (int run = 0; run < 10 && maxIterations > 0 && buf && start && step && s; ++run) {
+        ScaledSimplex scaled = { f, std::vector<double>(n, 1.0), buf };
+        for (size_t k = 0; k < n; ++k) {
+            const double v = gsl_vector_get(x, k);
+            scaled.unit[k] = (v != 0.0) ? std::abs(v) : zeroStep;
+            gsl_vector_set(start, k, v / scaled.unit[k]);
+        }
+        gsl_vector_set_all(step, 0.1);
+        gsl_multimin_function g = { &ScaledSimplex::eval, n, &scaled };
+        if (gsl_multimin_fminimizer_set(s, &g, start, step) != GSL_SUCCESS)
+            break;
+        int st = GSL_CONTINUE;
+        while (st == GSL_CONTINUE && used < maxIterations) {
+            ++used;
+            st = gsl_multimin_fminimizer_iterate(s);
+            if (st == GSL_SUCCESS)
+                st = gsl_multimin_test_size(gsl_multimin_fminimizer_size(s), tolerance);
+        }
+        const bool better = std::isfinite(s->fval) && s->fval < fval * (1.0 - 1e-6);
+        if (!better) {
+            if (st == GSL_SUCCESS && status == GSL_CONTINUE)
+                status = GSL_SUCCESS; // the first run was at the minimum when it ran out
+            break;
+        }
+        const bool settled = s->fval >= fval * (1.0 - 1e-4) && st == GSL_SUCCESS;
+        fval = s->fval;
+        for (size_t k = 0; k < n; ++k)
+            gsl_vector_set(x, k, gsl_vector_get(s->x, k) * scaled.unit[k]);
+        iterations += used;
+        maxIterations -= used;
+        used = 0;
+        status = (st == GSL_SUCCESS) ? GSL_SUCCESS : GSL_CONTINUE;
+        if (settled || st != GSL_SUCCESS)
+            break;
+    }
+    if (s)
+        gsl_multimin_fminimizer_free(s);
+    if (step)
+        gsl_vector_free(step);
+    if (start)
+        gsl_vector_free(start);
+    if (buf)
+        gsl_vector_free(buf);
+}
+
+} // namespace
+
 vector<double> Fit::fitGslMultimin(int &iterations, int &status)
 {
     vector<double> result(d_p);
@@ -2391,6 +2500,16 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
 
     const std::vector<double> weightsVec = computeWeightsVector();
     applyWeightsToErrorVector(weightsVec);
+
+    double yScale = 0.0; // start step of refineSimplex for a parameter at 0
+    for (double y : d_y) {
+        if (std::isfinite(y))
+            yScale = std::max(yScale, std::abs(y));
+    }
+    if (!(yScale > 0.0))
+        yScale = 1.0;
+    // half of the iterations are kept for refineSimplex
+    const int firstRunLimit = (d_max_iterations + 1) / 2;
 
     auto populateYFit = [this](const gsl_vector *f_vec, const std::vector<double> &solverPar) {
         bool anyExcluded = false;
@@ -2463,7 +2582,7 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
             double p0 = gsl_vector_get(d_param_init, j);
             double u0 = fromInternalParameter(int(j), 0.0);
             double u1 = fromInternalParameter(int(j), 1.0);
-            if (std::isfinite(u0) && std::isfinite(u1) && std::abs(u1 - u0) > 1e-15) {
+            if (std::isfinite(u0) && std::isfinite(u1) && u1 != u0) {
                 slopeToUser[j] = u1 - u0;
                 offsetToUser[j] = u0;
             } else {
@@ -2585,7 +2704,7 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
             return result;
         }
 
-        double initResNorm = 1.0;
+        double initResNorm = 0.0;
         {
             for (unsigned j = 0; j < d_p; ++j)
                 gsl_vector_set(ctx.x_full_buf, j, ctx.base_p[j]);
@@ -2597,7 +2716,7 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
                 result.assign(d_p, std::numeric_limits<double>::quiet_NaN());
                 return result;
             }
-            if (cInit > 1.0)
+            if (cInit > 0.0)
                 initResNorm = std::sqrt(cInit);
         }
         registerDependentPenaltySlots(d_p, lc, boundedMask, loInternal, hiInternal, initResNorm,
@@ -2645,7 +2764,7 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
             return result;
         }
 
-        for (iterations = 0; iterations < d_max_iterations; iterations++) {
+        for (iterations = 0; iterations < firstRunLimit; iterations++) {
             status = gsl_multimin_fminimizer_iterate(s_min);
             if (status)
                 break;
@@ -2654,6 +2773,8 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
             if (status != GSL_CONTINUE)
                 break;
         }
+        refineSimplex(&f, yScale, d_tolerance, d_max_iterations - iterations, iterations, status,
+                      s_min->x, s_min->fval);
         if (status == GSL_CONTINUE) {
             d_convergence = MaxIterationsReached;
             status = GSL_SUCCESS;
@@ -2767,7 +2888,7 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
     }
 
     // iterate minimization algorithm
-    for (iterations = 0; iterations < d_max_iterations; iterations++) {
+    for (iterations = 0; iterations < firstRunLimit; iterations++) {
         status = gsl_multimin_fminimizer_iterate(s_min);
         if (status)
             break;
@@ -2777,6 +2898,8 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
         if (status != GSL_CONTINUE)
             break;
     }
+    refineSimplex(&f, yScale, d_tolerance, d_max_iterations - iterations, iterations, status,
+                  s_min->x, s_min->fval);
     if (status == GSL_CONTINUE) {
         d_convergence = MaxIterationsReached;
         status = GSL_SUCCESS;
@@ -3720,7 +3843,7 @@ std::vector<double> Fit::computeWeightsVector() const
                 maxAbsY = std::max(maxAbsY, std::abs(d_y[i]));
         }
         const double floorVal = (maxAbsY > 0.0 && maxAbsY < 1.0)
-                                        ? std::max(1e-12, 1e-3 * maxAbsY)
+                                        ? 1e-3 * maxAbsY
                                         : 1.0;
         for (size_t i = 0; i < n; ++i) {
             if (i < d_y.size() && std::isfinite(d_y[i]))
@@ -3850,6 +3973,38 @@ Matrix *Fit::covarianceMatrix(const QString &matrixName)
     return m;
 }
 
+namespace {
+
+// Fills yPlus / yMinus with the model at p + h and p - h (evalPair) and returns h: 1e-5 of the
+// parameter, or of its standard error when it is 0. The step grows while the change of the model
+// drowns in the rounding of y (an offset fitted as 1e-17 next to y of order 1). h = 0: failed.
+template<typename EvalPair>
+double symmetricDifference(double p, double stdErr, const std::vector<double> &yPlus,
+                           const std::vector<double> &yMinus, EvalPair evalPair)
+{
+    double h = 1e-5 * std::abs(p);
+    if (!(h > 0.0))
+        h = (std::isfinite(stdErr) && stdErr > 0.0) ? 1e-5 * stdErr : 1e-12;
+    double lastGood = 0.0;
+    for (int i = 0;; ++i) {
+        if (!evalPair(h))
+            return (lastGood > 0.0 && evalPair(lastGood)) ? lastGood : 0.0;
+        double yMax = 0.0, change = 0.0;
+        for (size_t k = 0; k < yPlus.size(); ++k) {
+            if (!std::isfinite(yPlus[k]) || !std::isfinite(yMinus[k]))
+                continue;
+            yMax = std::max({ yMax, std::abs(yPlus[k]), std::abs(yMinus[k]) });
+            change = std::max(change, std::abs(yPlus[k] - yMinus[k]));
+        }
+        if (change >= 1e-12 * yMax || i >= 12)
+            return h;
+        lastGood = h;
+        h *= (change > 1e-14 * yMax) ? 1e-10 * yMax / change : 1e4;
+    }
+}
+
+} // namespace
+
 Table *Fit::createResidualsTable(const QString &tableName)
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
@@ -3935,28 +4090,34 @@ Table *Fit::createResidualsTable(const QString &tableName)
                     Y_plus(static_cast<size_t>(rows)),
                     Y_minus(static_cast<size_t>(rows));
             bool jacOk = true;
+            const double covScale = effectiveCovarScale();
             for (size_t k = 0; k < pFree; ++k) {
                 const int j = freeCols[k];
                 const double pj = d_results[size_t(j)];
-                const double h = std::max(1e-12, 1e-5 * std::abs(pj));
-                std::vector<double> pPlus = d_results;
-                std::vector<double> pMinus = d_results;
-                pPlus[size_t(j)] = pj + h;
-                pMinus[size_t(j)] = pj - h;
-                if (lcUser.valid && !lcUser.dep_indices.empty()) {
-                    for (size_t m = 0; m < lcUser.dep_indices.size(); ++m) {
-                        double vp = lcUser.dep_const[m];
-                        double vm = lcUser.dep_const[m];
-                        for (int fj : freeCols) {
-                            vp += lcUser.dep_full_coeffs[m][size_t(fj)] * pPlus[size_t(fj)];
-                            vm += lcUser.dep_full_coeffs[m][size_t(fj)] * pMinus[size_t(fj)];
-                        }
-                        pPlus[size_t(lcUser.dep_indices[m])] = vp;
-                        pMinus[size_t(lcUser.dep_indices[m])] = vm;
-                    }
-                }
-                if (calculateFitCurveData(pPlus, X_tmp, Y_plus)
-                    && calculateFitCurveData(pMinus, X_tmp, Y_minus)) {
+                const double h = symmetricDifference(
+                        pj, covar ? std::sqrt(covScale * gsl_matrix_get(covar, size_t(j), size_t(j))) : 0.0,
+                        Y_plus, Y_minus, [&](double step) {
+                            std::vector<double> pPlus = d_results;
+                            std::vector<double> pMinus = d_results;
+                            pPlus[size_t(j)] = pj + step;
+                            pMinus[size_t(j)] = pj - step;
+                            if (lcUser.valid) {
+                                for (size_t m = 0; m < lcUser.dep_indices.size(); ++m) {
+                                    double vp = lcUser.dep_const[m];
+                                    double vm = lcUser.dep_const[m];
+                                    for (int fj : freeCols) {
+                                        const double c = lcUser.dep_full_coeffs[m][size_t(fj)];
+                                        vp += c * pPlus[size_t(fj)];
+                                        vm += c * pMinus[size_t(fj)];
+                                    }
+                                    pPlus[size_t(lcUser.dep_indices[m])] = vp;
+                                    pMinus[size_t(lcUser.dep_indices[m])] = vm;
+                                }
+                            }
+                            return calculateFitCurveData(pPlus, X_tmp, Y_plus)
+                                    && calculateFitCurveData(pMinus, X_tmp, Y_minus);
+                        });
+                if (h > 0.0) {
                     for (int i = 0; i < rows; ++i) {
                         if (!isActiveRow[size_t(i)]) {
                             gsl_matrix_set(Jw, size_t(i), k, 0.0);
@@ -4040,12 +4201,9 @@ Table *Fit::createResidualsTable(const QString &tableName)
     for (int col = 1; col < 7; ++col)
         t->column(col)->setPlotDesignation(SciDAVis::Y);
 
-    auto setNumericOrInvalid = [](Column *col, int row, double val) {
-        if (std::isfinite(val))
-            col->setValueAt(row, val);
-        else
-            col->setInvalid(row, true);
-    };
+    // Every write to a Column is a command of its own (milliseconds): collect the columns and
+    // write each one once. A value that stays NaN becomes an empty cell.
+    std::vector<QVector<qreal>> out(7, QVector<qreal>(rows, std::numeric_limits<double>::quiet_NaN()));
     for (int i = 0; i < rows; ++i) {
         const size_t idx = size_t(i);
         const double xVal = d_x[idx];
@@ -4053,27 +4211,21 @@ Table *Fit::createResidualsTable(const QString &tableName)
         const double yFitVal = d_y_fit[idx];
         const double sw = sqrtW[idx];
         const double hii = leverage[idx];
-        setNumericOrInvalid(t->column(0), i, xVal);
-        setNumericOrInvalid(t->column(1), i, yVal);
-        if (!std::isfinite(yFitVal)) {
-            for (int col : { 2, 3, 4, 5, 6 })
-                t->column(col)->setInvalid(i, true);
+        out[0][i] = xVal;
+        out[1][i] = yVal;
+        if (!std::isfinite(yFitVal))
             continue;
-        }
         const double rawRes = yVal - yFitVal;
-        t->column(2)->setValueAt(i, yFitVal);
-        setNumericOrInvalid(t->column(3), i, rawRes);
-        setNumericOrInvalid(t->column(5), i, hii);
-        if (!validDof || !isActiveRow[idx]) {
-            t->column(4)->setInvalid(i, true);
-            t->column(6)->setInvalid(i, true);
-        } else {
+        out[2][i] = yFitVal;
+        out[3][i] = rawRes;
+        out[5][i] = hii;
+        if (validDof && isActiveRow[idx]) {
             const double wRes = rawRes * sw;
             const double oneMinusH = std::max(1e-6, 1.0 - hii);
             double stdRes = std::numeric_limits<double>::quiet_NaN();
             double cooksD = std::numeric_limits<double>::quiet_NaN();
             if (std::isfinite(s2_w)) {
-                if (s2_w > 1e-300) {
+                if (s2_w > 0.0) {
                     stdRes = wRes / std::sqrt(s2_w * oneMinusH);
                     cooksD = (stdRes * stdRes / double(std::max(1, p_eff))) * (hii / oneMinusH);
                 } else {
@@ -4081,9 +4233,24 @@ Table *Fit::createResidualsTable(const QString &tableName)
                     cooksD = 0.0;
                 }
             }
-            setNumericOrInvalid(t->column(4), i, stdRes);
-            setNumericOrInvalid(t->column(6), i, cooksD);
+            out[4][i] = stdRes;
+            out[6][i] = cooksD;
         }
+    }
+    for (int col = 0; col < 7; ++col) {
+        QVector<qreal> &vals = out[size_t(col)];
+        QList<Interval<int>> empty;
+        for (int i = 0; i < rows; ++i) {
+            if (std::isfinite(vals[i]))
+                continue;
+            vals[i] = 0.0;
+            if (!empty.isEmpty() && empty.last().end() == i - 1)
+                empty.last() = Interval<int>(empty.last().start(), i);
+            else
+                empty << Interval<int>(i, i);
+        }
+        t->column(col)->replaceValues(0, vals);
+        t->column(col)->setInvalid(empty);
     }
 
     if (!d_silent)
@@ -4447,8 +4614,61 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
         return data.success && std::isfinite(res);
     };
 
+    // The unit of a parameter that started at 0 can also be neither that of x nor that of y (the
+    // coefficient c of c*x^2). A range step is usable when it changes the model by a small part of
+    // the range of y. The result is 0 when both are usable, the usable one, or else a step found
+    // by a search (0 again when there is none).
+    const double yRangeSize = 100.0 * yStepScale;
+    double yAbsMax = 0.0;
+    for (double y : d_y) {
+        if (std::isfinite(y))
+            yAbsMax = std::max(yAbsMax, std::abs(y));
+    }
+    const double minChange = std::max(1e-10 * yRangeSize,
+                                      1e2 * std::numeric_limits<double>::epsilon() * yAbsMax);
+    const double maxChange = std::max(1e-2 * yRangeSize, 1e2 * minChange);
+    auto modelChange = [&](double xj, double h) {
+        double change = 0.0;
+        for (double xi : d_x) {
+            d_script->setDouble(xi, "x");
+            data.success = true;
+            const double f0 = evaluate_df_helper(xj, &data);
+            const double f1 = evaluate_df_helper(xj + h, &data);
+            if (!self)
+                return 0.0;
+            if (!data.success || !std::isfinite(f0) || !std::isfinite(f1))
+                return std::numeric_limits<double>::infinity();
+            change = std::max(change, std::abs(f1 - f0));
+        }
+        return change;
+    };
+    auto searchStep = [&](double xj) {
+        const double hy = 1e-6 * std::max(std::abs(xj), yStepScale);
+        const double yChange = modelChange(xj, hy);
+        const bool yUsable = yChange >= minChange && yChange <= maxChange;
+        double h = 1e-6 * std::max(std::abs(xj), xStepScale);
+        for (int k = 0; k < 40 && self && h > 1e-250 && h < 1e250; ++k) {
+            const double change = modelChange(xj, h);
+            const bool usable = change >= minChange && change <= maxChange;
+            if (k == 0 && yUsable)
+                return usable ? 0.0 : hy;
+            if (usable)
+                return h;
+            const double wanted = 0.1 * std::sqrt(minChange * maxChange);
+            if (change > maxChange)
+                h *= std::isfinite(change) ? std::max(wanted / change, 1e-30) : 1e-3;
+            else
+                h *= (change > 0.0) ? std::min(wanted / change, 1e30) : 1e6;
+        }
+        return 0.0;
+    };
+
     // derivative at xj from the steps given by the x and y range, the more accurate one
-    auto rangeDeriv = [&](double xj, const QByteArray &name, double &res, double &err) {
+    std::vector<double> searchedStep(d_p, 0.0);
+    auto rangeDeriv = [&](double xj, const QByteArray &name, double searched, double &res,
+                          double &err) {
+        if (searched > 0.0)
+            return derivAt(xj, searched, res, err);
         const double hx = 1e-6 * std::max(std::abs(xj), xStepScale);
         const double hy = 1e-6 * std::max(std::abs(xj), yStepScale);
         bool ok = derivAt(xj, hx, res, err);
@@ -4463,6 +4683,19 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
         }
         return ok;
     };
+
+    for (unsigned j = 0; j < d_p && self; ++j) {
+        if (stepScale[j] > 0.0 || isParameterFixed(int(j)))
+            continue;
+        const double xj = gsl_vector_get(x, j);
+        data.param = d_param_names[j];
+        searchedStep[j] = searchStep(xj);
+        if (self)
+            d_script->setDouble(xj, d_param_names[j].toUtf8());
+    }
+    if (!self)
+        return GSL_EINVAL;
+    data.success = true;
 
     // Column sums of the squared derivatives and of their squared errors.
     std::vector<double> derivSq(d_p, 0.0), errorSq(d_p, 0.0);
@@ -4499,7 +4732,7 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
                     errorSq[j] += e * e;
                 }
             } else {
-                ok = rangeDeriv(xj, d_param_names[j].toUtf8(), result, abserr);
+                ok = rangeDeriv(xj, d_param_names[j].toUtf8(), searchedStep[j], result, abserr);
             }
             if (!self)
                 return GSL_EINVAL;
@@ -4530,7 +4763,7 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
                 continue;
             if (!d_script->setDouble(d_x[i], "x"))
                 return GSL_EINVAL;
-            ok = rangeDeriv(xj, name, result, abserr);
+            ok = rangeDeriv(xj, name, 0.0, result, abserr);
             if (!self)
                 return GSL_EINVAL;
             d_script->setDouble(xj, name);
@@ -4783,7 +5016,7 @@ bool Fit::setLinearConstraintExpr(const QString &exprList)
                 baseVals[j] = gsl_vector_get(d_param_init, j);
             double u0 = fromInternalParameter(int(j), 0.0);
             double u1 = fromInternalParameter(int(j), 1.0);
-            if (std::isfinite(u0) && std::isfinite(u1) && std::abs(u1 - u0) > 1e-15) {
+            if (std::isfinite(u0) && std::isfinite(u1) && u1 != u0) {
                 slopeToUser[j] = u1 - u0;
                 offsetToUser[j] = u0;
             } else {
@@ -4838,7 +5071,7 @@ int Fit::effectiveFreeParameters() const
             baseVals[j] = gsl_vector_get(d_param_init, j);
         double u0 = fromInternalParameter(int(j), 0.0);
         double u1 = fromInternalParameter(int(j), 1.0);
-        if (std::isfinite(u0) && std::isfinite(u1) && std::abs(u1 - u0) > 1e-15) {
+        if (std::isfinite(u0) && std::isfinite(u1) && u1 != u0) {
             slopeToUser[j] = u1 - u0;
             offsetToUser[j] = u0;
         } else {
@@ -5281,13 +5514,17 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
         if (isParameterFixed(int(j)))
             continue;
         double pj = solverPar[j];
-        double h = std::max(1e-12, 1e-5 * std::abs(pj));
-        std::vector<double> p_plus = solverPar;
-        std::vector<double> p_minus = solverPar;
-        p_plus[j] = pj + h;
-        p_minus[j] = pj - h;
-        if (evaluateModelCurve(p_plus, X_tmp, Y_plus)
-            && evaluateModelCurve(p_minus, X_tmp, Y_minus)) {
+        const double h = symmetricDifference(
+                pj, std::sqrt(covScale * gsl_matrix_get(covar, j, j)), Y_plus, Y_minus,
+                [&](double step) {
+                    std::vector<double> p_plus = solverPar;
+                    std::vector<double> p_minus = solverPar;
+                    p_plus[j] = pj + step;
+                    p_minus[j] = pj - step;
+                    return evaluateModelCurve(p_plus, X_tmp, Y_plus)
+                            && evaluateModelCurve(p_minus, X_tmp, Y_minus);
+                });
+        if (h > 0.0) {
             const double scale = covarSolverToStoredScale(int(j), pj);
             if (std::isfinite(scale)) {
                 const double denom = 2.0 * h * ((std::abs(scale) > 1e-300) ? scale : 1.0);
@@ -5322,7 +5559,7 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
                 }
             }
         }
-        statFloor = (maxAbsY > 0.0 && maxAbsY < 1.0) ? std::max(1e-12, 1e-3 * maxAbsY) : 1.0;
+        statFloor = (maxAbsY > 0.0 && maxAbsY < 1.0) ? 1e-3 * maxAbsY : 1.0;
         std::sort(activeXVar.begin(), activeXVar.end(),
                   [](const auto &a, const auto &b) { return a.first < b.first; });
         if (!varList.empty()) {
@@ -5354,7 +5591,7 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
                     const auto &p1 = *it;
                     const auto &p0 = *(it - 1);
                     const double dx = p1.first - p0.first;
-                    const double t = (dx > 1e-30) ? ((xq - p0.first) / dx) : 0.0;
+                    const double t = (dx > 0.0) ? ((xq - p0.first) / dx) : 0.0;
                     baseVar = p0.second + t * (p1.second - p0.second);
                 }
             }

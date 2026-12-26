@@ -38,6 +38,10 @@
 
 class Fit;
 
+//! Keeps a peak width away from 0; far below the width of real data in any unit, and its 4th
+//! power is still a normal number.
+constexpr double kMinPeakWidth = 1e-75;
+
 //! Structure for fitting data
 struct FitData
 {

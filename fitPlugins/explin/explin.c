@@ -59,7 +59,7 @@ MY_EXPORT double function_eval(double x, double * params)
 {
 	double l = params[1] + params[2] * x;
 	double arg = -params[0] * x;
-	if (!isfinite(l) || fabs(l) < 1e-15 || !isfinite(arg) || arg > 700.0)
+	if (!isfinite(l) || l == 0.0 || !isfinite(arg) || arg > 700.0)
 		return NAN;
 	double val = exp(arg) / l;
 	return isfinite(val) ? val : NAN;
@@ -143,7 +143,7 @@ MY_EXPORT int function_df(const gsl_vector * params, void * void_data, gsl_matri
 		double s = d->sigma ? d->sigma[i] : 1.0;
 		double l = b2 + b3 * x;
 		double arg = -b1 * x;
-		if (!isfinite(l) || fabs(l) < 1e-15 || !isfinite(arg) || arg > 700.0)
+		if (!isfinite(l) || l == 0.0 || !isfinite(arg) || arg > 700.0)
 			return GSL_EDOM;
 		double f = (-1.0) * exp(arg) / (l * s);
 		double j0 = x * f;

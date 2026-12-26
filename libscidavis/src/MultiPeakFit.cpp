@@ -407,7 +407,7 @@ QString MultiPeakFit::buildFormula() const
 
 double MultiPeakFit::peakFWHMFromW(PeakProfile prof, double w) const
 {
-    double wSafe = std::max(1e-15, std::abs(w));
+    double wSafe = std::max(kMinPeakWidth, std::abs(w));
     switch (prof) {
     case Gauss:
     case EMG:
@@ -427,7 +427,7 @@ double MultiPeakFit::peakFWHMFromW(PeakProfile prof, double w) const
 
 double MultiPeakFit::wFromPeakFWHM(PeakProfile prof, double fwhm) const
 {
-    double fSafe = std::max(1e-15, std::abs(fwhm));
+    double fSafe = std::max(kMinPeakWidth, std::abs(fwhm));
     switch (prof) {
     case Gauss:
     case EMG:
@@ -449,7 +449,7 @@ double MultiPeakFit::wFromPeakFWHM(PeakProfile prof, double fwhm) const
 double MultiPeakFit::peakTrueArea(PeakProfile prof, double rawA, double w) const
 {
     double aAbs = std::abs(rawA);
-    double wSafe = std::max(1e-15, std::abs(w));
+    double wSafe = std::max(kMinPeakWidth, std::abs(w));
     switch (prof) {
     case Gauss:
     case Lorentz:
@@ -488,7 +488,7 @@ double MultiPeakFit::peakTrueArea(PeakProfile prof, double rawA, double w) const
 double MultiPeakFit::rawParamFromTrueArea(PeakProfile prof, double targetArea, double w) const
 {
     double areaPos = std::max(0.0, targetArea);
-    double wSafe = std::max(1e-15, std::abs(w));
+    double wSafe = std::max(kMinPeakWidth, std::abs(w));
     switch (prof) {
     case Gauss:
     case Lorentz:
@@ -498,7 +498,7 @@ double MultiPeakFit::rawParamFromTrueArea(PeakProfile prof, double targetArea, d
         return areaPos;
     default: {
         double unitArea = peakTrueArea(prof, 1.0, wSafe);
-        return (unitArea > 1e-15) ? (areaPos / unitArea) : areaPos;
+        return (unitArea > 0.0) ? (areaPos / unitArea) : areaPos;
     }
     }
 }
@@ -518,7 +518,7 @@ void MultiPeakFit::applyDoubletConstraints(std::vector<double> &par) const
             PeakProfile profSec = peakProfileAt(dc.secIdx);
             double rawA_pri = par[3 * dc.priIdx];
             double xc_pri = par[3 * dc.priIdx + 1];
-            double w_pri = std::max(1e-15, std::abs(par[3 * dc.priIdx + 2]));
+            double w_pri = std::max(kMinPeakWidth, std::abs(par[3 * dc.priIdx + 2]));
 
             par[3 * dc.secIdx + 1] = xc_pri + dc.centerOffset;
             if (dc.shareWidth) {
@@ -527,7 +527,7 @@ void MultiPeakFit::applyDoubletConstraints(std::vector<double> &par) const
                 else
                     par[3 * dc.secIdx + 2] = wFromPeakFWHM(profSec, peakFWHMFromW(profPri, w_pri));
             }
-            double w_sec = std::max(1e-15, std::abs(par[3 * dc.secIdx + 2]));
+            double w_sec = std::max(kMinPeakWidth, std::abs(par[3 * dc.secIdx + 2]));
             double areaPri = peakTrueArea(profPri, rawA_pri, w_pri);
             double areaSec = std::max(0.0, dc.areaRatio) * areaPri;
             const double signPri = (d_negative_peaks_allowed && rawA_pri < 0.0) ? -1.0 : 1.0;
@@ -589,13 +589,29 @@ int MultiPeakFit::custom_multi_peak_df(const gsl_vector *x, void *params, gsl_ma
             return GSL_EBADFUNC;
     }
 
+    double yScale = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        if (std::isfinite(data->Y[i]))
+            yScale = std::max(yScale, std::abs(data->Y[i]));
+    }
+
     for (size_t col = 0; col + 1 < p; ++col) {
         if (mp->isParameterFixed(int(col))) {
             for (size_t i = 0; i < n; ++i)
                 gsl_matrix_set(J, i, col, 0.0);
             continue;
         }
-        double h = std::max(1e-12, 1e-6 * std::abs(parBase[col]));
+        // Step relative to the parameter; its lower limit follows the peak: the width for the
+        // centre and the width, the data for the amplitude.
+        const int pk = int(col / 3);
+        const double w = std::max(kMinPeakWidth, std::abs(parBase[size_t(3 * pk + 2)]));
+        double hMin = 1e-6 * w;
+        if (col % 3 == 0) {
+            double unitFwhm = 0.0, unitHeight = 0.0, unitArea = 0.0;
+            mp->evalSinglePeakMetrics(mp->peakProfileAt(pk), 1.0, w, unitFwhm, unitHeight, unitArea);
+            hMin = (yScale > 0.0 && unitHeight > 0.0) ? 1e-9 * yScale / unitHeight : 1e-12;
+        }
+        const double h = std::max(hMin, 1e-6 * std::abs(parBase[col]));
         std::vector<double> parPlus = parBase;
         std::vector<double> parMinus = parBase;
         parPlus[col] += h;
@@ -785,7 +801,10 @@ void MultiPeakFit::setAsymmetryFactor(double alpha)
 
 void MultiPeakFit::setTailFactor(double tau)
 {
-    d_tail_tau = std::max(1e-4, tau);
+    if (std::isfinite(tau) && tau > 0.0) {
+        d_tail_tau = tau;
+        d_tail_tau_given = true;
+    }
     d_formula = buildFormula();
 }
 
@@ -806,12 +825,13 @@ void MultiPeakFit::setBaselineAnchors(const QVector<QPointF> &anchors, bool cubi
               [](const QPointF &a, const QPointF &b) { return a.x() < b.x(); });
 
     d_baseline_anchors.clear();
+    const double sameX = valid.isEmpty() ? 0.0 : 1e-12 * (valid.last().x() - valid.first().x());
     for (int i = 0; i < valid.size();) {
         double xSum = valid[i].x();
         double ySum = valid[i].y();
         int cnt = 1;
         int j = i + 1;
-        while (j < valid.size() && std::abs(valid[j].x() - valid[i].x()) <= 1e-12) {
+        while (j < valid.size() && std::abs(valid[j].x() - valid[i].x()) <= sameX) {
             xSum += valid[j].x();
             ySum += valid[j].y();
             ++cnt;
@@ -1022,7 +1042,7 @@ QString peakTerm(const QString &sfx, int profile, double mu, double pearsonM, do
                 + "))^2)):(" + A + "*exp(-ln(2)*(" + d + "/(" + right + "*" + w + "))^2)))";
     }
     case MultiPeakFit::EMG: {
-        const QString t = fmtShape((tau > 1e-6) ? tau : 1.2);
+        const QString t = fmtShape((tau > 0.0) ? tau : 1.2);
         return "(" + A + "/(2*" + t + "))*exp((0.5*" + w + "/" + t + ")^2/2-" + d + "/" + t
                 + ")*erfc((0.5*" + w + "/" + t + "-" + d + "/(0.5*" + w + "))/sqrt(2))";
     }
@@ -1227,7 +1247,9 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
             : estimateConstantBaselineY0(d_y);
     double span = d_negative_peaks_allowed ? std::max(y_max - y0, y0 - y_min) : (y_max - y0);
     if (span <= 0.0)
-        span = std::max(1e-12, std::max(std::abs(y_max), std::abs(y_min)));
+        span = std::max(std::abs(y_max), std::abs(y_min));
+    if (span <= 0.0)
+        span = 1e-12;
 
     // 2. Smooth d_y with a 3-point moving average to suppress noise spikes
     std::vector<double> y_smooth(n);
@@ -1379,8 +1401,8 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
         }
     }
 
-    std::sort(cands.begin(), cands.end(), [](const PeakCand &a, const PeakCand &b) {
-        if (std::abs(a.prom - b.prom) > 1e-12)
+    std::sort(cands.begin(), cands.end(), [span](const PeakCand &a, const PeakCand &b) {
+        if (std::abs(a.prom - b.prom) > 1e-12 * span)
             return a.prom > b.prom;
         return a.height > b.height;
     });
@@ -1477,6 +1499,17 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
     double minW = (xSpan / double(n)) * 1.2;
     double maxW = xSpan * 0.8;
 
+    // Tail of the EMG when none was given: half the typical peak width. A fixed 1.2 (in X units)
+    // was meaningless for peaks of any other width.
+    if (!d_tail_tau_given && !d_in_bootstrap && !chosen.empty()) {
+        std::vector<double> ws;
+        for (const auto &c : chosen)
+            ws.push_back(c.fwhmIdx);
+        std::nth_element(ws.begin(), ws.begin() + long(ws.size() / 2), ws.end());
+        d_tail_tau = 0.5 * ws[ws.size() / 2] * xSpan / double(n - 1);
+        d_formula = buildFormula();
+    }
+
     auto initSinglePeakParams = [&](PeakProfile prof, double H, double fwhm, double &xcInOut,
                                     double &AOut, double &wOut) {
         AOut = 1.0;
@@ -1525,7 +1558,7 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
         case EMG: {
             wOut = std::max(minW, fwhm / std::sqrt(2.0 * M_LN2));
             for (int iter = 0; iter < 2; ++iter) {
-                double bestH = 1e-12, bestDx = 0.0;
+                double bestH = 0.0, bestDx = 0.0;
                 double spanSearch = 3.0 * wOut + 4.0 * d_tail_tau;
                 const int nGrid = 121;
                 std::vector<double> gx(nGrid), gy(nGrid);
@@ -1541,19 +1574,19 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
                         maxG = gi;
                     }
                 }
-                if (iter == 0 && bestH > 1e-12) {
+                if (iter == 0 && bestH > 0.0) {
                     double halfH = 0.5 * bestH;
                     double gl = gx.front(), gr = gx.back();
                     for (int gi = maxG; gi > 0; --gi) {
                         if (gy[gi - 1] <= halfH) {
-                            double f = (halfH - gy[gi - 1]) / std::max(1e-15, gy[gi] - gy[gi - 1]);
+                            double f = (halfH - gy[gi - 1]) / (gy[gi] - gy[gi - 1]);
                             gl = gx[gi - 1] + f * (gx[gi] - gx[gi - 1]);
                             break;
                         }
                     }
                     for (int gi = maxG; gi + 1 < nGrid; ++gi) {
                         if (gy[gi + 1] <= halfH) {
-                            double f = (gy[gi] - halfH) / std::max(1e-15, gy[gi] - gy[gi + 1]);
+                            double f = (gy[gi] - halfH) / (gy[gi] - gy[gi + 1]);
                             gr = gx[gi] + f * (gx[gi + 1] - gx[gi]);
                             break;
                         }
@@ -1563,7 +1596,7 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
                         wOut = std::max(minW, std::min(maxW, wOut * (fwhm / fwhm1)));
                 } else {
                     xcInOut -= bestDx;
-                    AOut = H / std::max(1e-12, bestH);
+                    AOut = (bestH > 0.0) ? (H / bestH) : (H * wOut);
                 }
             }
             break;
@@ -1601,7 +1634,7 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
             double yp1 = d_y[idx + 1];
             double denom = 2.0 * (2.0 * y0p - ym1 - yp1);
             bool validExtrema = isTrough ? (y0p <= ym1 && y0p <= yp1) : (y0p >= ym1 && y0p >= yp1);
-            if (std::abs(denom) > 1e-12 && validExtrema) {
+            if (denom != 0.0 && validExtrema) {
                 double delta = std::max(-0.5, std::min(0.5, (ym1 - yp1) / denom));
                 xc = d_x[idx] + delta * 0.5 * (d_x[idx + 1] - d_x[idx - 1]);
             }
@@ -1641,7 +1674,7 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
         for (int k = int(idx); k > int(leftLimit); --k) {
             if ((!isTrough && d_y[k - 1] <= halfLevel) || (isTrough && d_y[k - 1] >= halfLevel)) {
                 double dy = d_y[k] - d_y[k - 1];
-                double frac = (std::abs(dy) > 1e-15) ? ((halfLevel - d_y[k - 1]) / dy) : 0.5;
+                double frac = (dy != 0.0) ? ((halfLevel - d_y[k - 1]) / dy) : 0.5;
                 frac = std::max(0.0, std::min(1.0, frac));
                 xLeft = d_x[k - 1] + frac * (d_x[k] - d_x[k - 1]);
                 foundLeft = true;
@@ -1654,7 +1687,7 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
         for (size_t k = idx; k < rightLimit; ++k) {
             if ((!isTrough && d_y[k + 1] <= halfLevel) || (isTrough && d_y[k + 1] >= halfLevel)) {
                 double dy = d_y[k] - d_y[k + 1];
-                double frac = (std::abs(dy) > 1e-15) ? ((d_y[k] - halfLevel) / dy) : 0.5;
+                double frac = (dy != 0.0) ? ((d_y[k] - halfLevel) / dy) : 0.5;
                 frac = std::max(0.0, std::min(1.0, frac));
                 xRight = d_x[k] + frac * (d_x[k + 1] - d_x[k]);
                 foundRight = true;
@@ -1746,7 +1779,7 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
                 std::vector<double> trial = baseSeed;
                 double xcWork = xcTry;
                 double aTry = 1.0, wTry = fwhmEst;
-                double hScale = (std::abs(xcTry - xGlobalMax) < 1e-9)
+                double hScale = (std::abs(xcTry - xGlobalMax) < 1e-9 * xSpan)
                         ? hGlobalMax
                         : (hGlobalMax / std::max(0.2, dc.areaRatio));
                 initSinglePeakParams(peakProfileAt(dc.priIdx), hScale, fwhmEst, xcWork, aTry, wTry);
@@ -1907,8 +1940,8 @@ void MultiPeakFit::refineSolverResult(std::vector<double> &par, int &iterations,
         ensureInitAbove(aIdx, 0.0);
     }
     for (int wIdx : posWidths) {
-        setParameterBounds(wIdx, 1e-12, std::numeric_limits<double>::infinity());
-        ensureInitAbove(wIdx, 1e-12);
+        setParameterBounds(wIdx, 1e-12 * range, std::numeric_limits<double>::infinity());
+        ensureInitAbove(wIdx, 1e-12 * range);
     }
     int iter2 = 0, status2 = GSL_EINVAL;
     std::vector<double> par2 = (d_solver == NelderMeadSimplex) ? fitGslMultimin(iter2, status2)
@@ -1965,8 +1998,9 @@ QVector<double> MultiPeakFit::detectPeaksSecondDerivative(int sgWindow, double r
         int left = std::max(0, std::min(int(n) - win, int(i) - hw));
         int right = left + win - 1;
         double hScale =
-                std::max(1e-15, std::max(std::abs(d_x[size_t(right)] - d_x[i]),
-                                         std::abs(d_x[i] - d_x[size_t(left)])));
+                std::max(std::numeric_limits<double>::min(),
+                         std::max(std::abs(d_x[size_t(right)] - d_x[i]),
+                                  std::abs(d_x[i] - d_x[size_t(left)])));
 
         double ata[5][5] = {};
         double atb[5] = {};
@@ -2066,7 +2100,7 @@ QVector<double> MultiPeakFit::detectPeaksSecondDerivative(int sgWindow, double r
                 continue;
             double xc = d_x[i];
             double denom = 2.0 * (2.0 * sSmooth[i] - sSmooth[i - 1] - sSmooth[i + 1]);
-            if (std::abs(denom) > 1e-15) {
+            if (denom > 0.0) {
                 double delta =
                         std::max(-0.5, std::min(0.5, (sSmooth[i - 1] - sSmooth[i + 1]) / denom));
                 xc = d_x[i] + delta * 0.5 * (d_x[i + 1] - d_x[i - 1]);
@@ -2138,17 +2172,17 @@ void MultiPeakFit::applyCustomInitialWidths()
 
         const PeakProfile prof = peakProfileAt(m);
         const double curA_int = gsl_vector_get(d_param_init, 3 * m);
-        const double curW = std::max(1e-15, std::abs(gsl_vector_get(d_param_init, 3 * m + 2)));
+        const double curW = std::max(kMinPeakWidth, std::abs(gsl_vector_get(d_param_init, 3 * m + 2)));
         const double curA_user = fromInternalParameter(3 * m, curA_int);
         double fwhmCur = 0.0, hCur = 0.0, areaCur = 0.0;
         evalSinglePeakMetrics(prof, curA_user, curW, fwhmCur, hCur, areaCur);
 
         const double newW = wFromPeakFWHM(prof, fwhmCustom);
         double newA_user = curA_user;
-        if (std::abs(hCur) > 1e-15) {
+        if (hCur != 0.0) {
             double fwhmUnit = 0.0, hUnit = 0.0, areaUnit = 0.0;
             evalSinglePeakMetrics(prof, 1.0, newW, fwhmUnit, hUnit, areaUnit);
-            if (hUnit > 1e-15)
+            if (hUnit > 0.0)
                 newA_user = hCur / hUnit;
         }
         gsl_vector_set(d_param_init, 3 * m, toInternalParameter(3 * m, newA_user));
@@ -2421,8 +2455,8 @@ double MultiPeakFit::evalPeakAt(const std::vector<double> &par, int peakIndex, d
         A = -A;
     }
     double w = std::abs(rawW);
-    if (w < 1e-15)
-        w = 1e-15;
+    if (w < kMinPeakWidth)
+        w = kMinPeakWidth;
     double diff = x - xc;
     const double signA = (d_negative_peaks_allowed && A < 0.0) ? -1.0 : 1.0;
     const double absA = std::abs(A);
@@ -2839,7 +2873,7 @@ void MultiPeakFit::evalSinglePeakMetrics(PeakProfile prof, double signedRawA, do
 {
     const double sign = (d_negative_peaks_allowed && signedRawA < 0.0) ? -1.0 : 1.0;
     const double rawA = std::abs(signedRawA);
-    const double wSafe = std::max(1e-15, std::abs(w));
+    const double wSafe = std::max(kMinPeakWidth, std::abs(w));
     const double alphaEff =
             (prof == DoniachSunjic) ? effectiveDoniachAlpha(d_asym_alpha) : d_asym_alpha;
 
@@ -2912,18 +2946,18 @@ void MultiPeakFit::evalSinglePeakMetrics(PeakProfile prof, double signedRawA, do
         if (maxG > 0 && maxG + 1 < nGrid) {
             const double ym1 = gy[size_t(maxG - 1)], y0p = gy[size_t(maxG)], yp1 = gy[size_t(maxG + 1)];
             const double denom = 2.0 * (2.0 * y0p - ym1 - yp1);
-            if (denom > 1e-15) {
+            if (denom > 0.0) {
                 const double delta = std::clamp((ym1 - yp1) / denom, -0.5, 0.5);
                 height = std::max(height, y0p + 0.25 * (ym1 - yp1) * delta);
             }
         }
-        if (height > 1e-15) {
+        if (height > 0.0) {
             double halfH = 0.5 * height;
             double gl = gx.front(), gr = gx.back();
             for (int gi = maxG; gi > 0; --gi) {
                 if (gy[size_t(gi - 1)] <= halfH) {
                     double f = (halfH - gy[size_t(gi - 1)])
-                            / std::max(1e-15, gy[size_t(gi)] - gy[size_t(gi - 1)]);
+                            / (gy[size_t(gi)] - gy[size_t(gi - 1)]);
                     gl = gx[size_t(gi - 1)] + f * (gx[size_t(gi)] - gx[size_t(gi - 1)]);
                     break;
                 }
@@ -2931,12 +2965,12 @@ void MultiPeakFit::evalSinglePeakMetrics(PeakProfile prof, double signedRawA, do
             for (int gi = maxG; gi + 1 < nGrid; ++gi) {
                 if (gy[size_t(gi + 1)] <= halfH) {
                     double f = (gy[size_t(gi)] - halfH)
-                            / std::max(1e-15, gy[size_t(gi)] - gy[size_t(gi + 1)]);
+                            / (gy[size_t(gi)] - gy[size_t(gi + 1)]);
                     gr = gx[size_t(gi)] + f * (gx[size_t(gi + 1)] - gx[size_t(gi)]);
                     break;
                 }
             }
-            fwhm = std::max(1e-12, gr - gl);
+            fwhm = gr - gl;
         } else {
             fwhm = wSafe * std::sqrt(2.0 * M_LN2);
         }
@@ -2988,7 +3022,7 @@ MultiPeakFit::computePeakSummary(const std::vector<double> &res) const
         const double signedA = d_negative_peaks_allowed ? effRes[size_t(3 * j)]
                                                         : std::abs(effRes[size_t(3 * j)]);
         const double xc = effRes[size_t(3 * j + 1)];
-        const double w = std::max(1e-15, std::abs(effRes[size_t(3 * j + 2)]));
+        const double w = std::max(kMinPeakWidth, std::abs(effRes[size_t(3 * j + 2)]));
 
         double fwhm = w, height = 0.0, area = 0.0;
         evalSinglePeakMetrics(prof, signedA, w, fwhm, height, area);
@@ -3004,7 +3038,7 @@ MultiPeakFit::computePeakSummary(const std::vector<double> &res) const
     }
 
     for (int j = 0; j < d_peaks; ++j) {
-        rows[size_t(j)].areaPercent = (totalAbsArea > 1e-15)
+        rows[size_t(j)].areaPercent = (totalAbsArea > 0.0)
                 ? (100.0 * std::abs(rows[size_t(j)].area) / totalAbsArea)
                 : (100.0 / double(d_peaks));
     }
@@ -3038,7 +3072,7 @@ MultiPeakFit::computePeakSummary(const std::vector<double> &res) const
             for (size_t k = 0; k < nPeakPar; ++k) {
                 if (isParameterFixed(int(k)))
                     continue;
-                const double h = std::max(1e-12, 1e-4 * std::abs(res[k]));
+                const double h = (res[k] != 0.0) ? 1e-4 * std::abs(res[k]) : 1.0;
                 std::vector<double> pPlus = res;
                 std::vector<double> pMinus = res;
                 pPlus[k] += h;
@@ -3054,8 +3088,8 @@ MultiPeakFit::computePeakSummary(const std::vector<double> &res) const
                                                                : std::abs(pPlus[size_t(3 * j)]);
                     const double aM = d_negative_peaks_allowed ? pMinus[size_t(3 * j)]
                                                                : std::abs(pMinus[size_t(3 * j)]);
-                    const double wP = std::max(1e-15, std::abs(pPlus[size_t(3 * j + 2)]));
-                    const double wM = std::max(1e-15, std::abs(pMinus[size_t(3 * j + 2)]));
+                    const double wP = std::max(kMinPeakWidth, std::abs(pPlus[size_t(3 * j + 2)]));
+                    const double wM = std::max(kMinPeakWidth, std::abs(pMinus[size_t(3 * j + 2)]));
                     double fwP = 0.0, hP = 0.0, arP = 0.0;
                     double fwM = 0.0, hM = 0.0, arM = 0.0;
                     evalSinglePeakMetrics(prof, aP, wP, fwP, hP, arP);
@@ -3344,7 +3378,7 @@ std::vector<double> MultiPeakFit::computeBaseline(const std::vector<double> &x,
         y2 /= double(k);
         double dx = x2 - x1;
         for (size_t i = 0; i < n; ++i) {
-            if (std::abs(dx) > 1e-15)
+            if (dx != 0.0)
                 base[i] = y1 + (y2 - y1) * ((x[i] - x1) / dx);
             else
                 base[i] = 0.5 * (y1 + y2);
@@ -3400,7 +3434,7 @@ std::vector<double> MultiPeakFit::computeBaseline(const std::vector<double> &x,
                     if (y[k] < y[minIdx])
                         minIdx = k;
                 }
-                if (anchors.isEmpty() || std::abs(x[minIdx] - anchors.back().x()) > 1e-12)
+                if (anchors.isEmpty() || x[minIdx] != anchors.back().x())
                     anchors.push_back(QPointF(x[minIdx], y[minIdx]));
             }
         }
@@ -3451,11 +3485,11 @@ std::vector<double> MultiPeakFit::computeBaseline(const std::vector<double> &x,
             double xi = x[i];
             if (xi <= ax.front()) {
                 double dx0 = ax[1] - ax[0];
-                double slope = (std::abs(dx0) > 1e-15) ? ((ay[1] - ay[0]) / dx0) : 0.0;
+                double slope = (dx0 != 0.0) ? ((ay[1] - ay[0]) / dx0) : 0.0;
                 base[i] = ay[0] + slope * (xi - ax[0]);
             } else if (xi >= ax.back()) {
                 double dxEnd = ax[size_t(m - 1)] - ax[size_t(m - 2)];
-                double slope = (std::abs(dxEnd) > 1e-15)
+                double slope = (dxEnd != 0.0)
                         ? ((ay[size_t(m - 1)] - ay[size_t(m - 2)]) / dxEnd)
                         : 0.0;
                 base[i] = ay.back() + slope * (xi - ax.back());
@@ -3468,7 +3502,7 @@ std::vector<double> MultiPeakFit::computeBaseline(const std::vector<double> &x,
                     k1 = size_t(m - 1);
                 size_t k0 = k1 - 1;
                 double dxSeg = ax[k1] - ax[k0];
-                double frac = (std::abs(dxSeg) > 1e-15) ? ((xi - ax[k0]) / dxSeg) : 0.0;
+                double frac = (dxSeg != 0.0) ? ((xi - ax[k0]) / dxSeg) : 0.0;
                 base[i] = ay[k0] + frac * (ay[k1] - ay[k0]);
             }
         }
@@ -3635,7 +3669,7 @@ Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
         for (int k = int(maxIdx); k > int(iStart); --k) {
             if (y_net[k - 1] <= halfH) {
                 double dy = y_net[k] - y_net[k - 1];
-                double f = (std::abs(dy) > 1e-15) ? ((halfH - y_net[k - 1]) / dy) : 0.5;
+                double f = (dy != 0.0) ? ((halfH - y_net[k - 1]) / dy) : 0.5;
                 xL = d_x[k - 1] + std::max(0.0, std::min(1.0, f)) * (d_x[k] - d_x[k - 1]);
                 break;
             }
@@ -3643,23 +3677,25 @@ Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
         for (size_t k = maxIdx; k < iEnd; ++k) {
             if (y_net[k + 1] <= halfH) {
                 double dy = y_net[k] - y_net[k + 1];
-                double f = (std::abs(dy) > 1e-15) ? ((y_net[k] - halfH) / dy) : 0.5;
+                double f = (dy != 0.0) ? ((y_net[k] - halfH) / dy) : 0.5;
                 xR = d_x[k] + std::max(0.0, std::min(1.0, f)) * (d_x[k + 1] - d_x[k]);
                 break;
             }
         }
-        double fwhm = std::max(1e-9, std::abs(xR - xL));
+        double fwhm = std::abs(xR - xL);
 
         double area = 0.0;
+        double absArea = 0.0;
         double moment1 = 0.0;
         for (size_t i = iStart; i < iEnd; ++i) {
             double dx = std::abs(d_x[i + 1] - d_x[i]);
             double segArea = 0.5 * (y_net[i] + y_net[i + 1]) * dx;
             double segMoment = 0.5 * (d_x[i] * y_net[i] + d_x[i + 1] * y_net[i + 1]) * dx;
             area += segArea;
+            absArea += std::abs(segArea);
             moment1 += segMoment;
         }
-        double centroid = (area > 1e-15) ? (moment1 / area) : xc;
+        double centroid = (area > 1e-12 * absArea) ? (moment1 / area) : xc;
         const double signPk =
                 (d_negative_peaks_allowed && y_signed[maxIdx] < 0.0) ? -1.0 : 1.0;
 
@@ -3668,7 +3704,7 @@ Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
     }
 
     for (int m = 0; m < d_peaks; ++m)
-        rows[m].areaPct = (totalArea > 1e-15)
+        rows[m].areaPct = (totalArea > 0.0)
                 ? (100.0 * std::abs(rows[m].area) / totalArea)
                 : (100.0 / d_peaks);
 

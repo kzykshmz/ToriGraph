@@ -505,8 +505,8 @@ int gauss_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
     for (i = 0; i < peaks; i++) {
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         double wi = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(wi) < 1e-15)
-            wi = (wi < 0 ? -1e-15 : 1e-15);
+        if (fabs(wi) < kMinPeakWidth)
+            wi = (wi < 0 ? -kMinPeakWidth : kMinPeakWidth);
         a[i] = sqrt(M_2_PI) * gsl_vector_get(x, 3 * i) / wi;
         w2[i] = wi * wi;
     }
@@ -555,8 +555,8 @@ double gauss_multi_peak_d(const gsl_vector *x, void *params)
     for (i = 0; i < peaks; i++) {
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         double wi = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(wi) < 1e-15)
-            wi = (wi < 0 ? -1e-15 : 1e-15);
+        if (fabs(wi) < kMinPeakWidth)
+            wi = (wi < 0 ? -kMinPeakWidth : kMinPeakWidth);
         a[i] = sqrt(M_2_PI) * gsl_vector_get(x, 3 * i) / wi;
         w2[i] = wi * wi;
     }
@@ -596,8 +596,8 @@ int gauss_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
     for (i = 0; i < n; i++) {
         if (fit_gsl_invalid_sigma(sigma, i)) {
@@ -665,8 +665,8 @@ int lorentz_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
     for (i = 0; i < n; i++) {
         if (fit_gsl_invalid_sigma(sigma, i)) {
@@ -714,8 +714,8 @@ double lorentz_multi_peak_d(const gsl_vector *x, void *params)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
     for (i = 0; i < n; i++) {
         if (fit_gsl_invalid_sigma(sigma, i))
@@ -752,8 +752,8 @@ int lorentz_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
     for (i = 0; i < n; i++) {
         if (fit_gsl_invalid_sigma(sigma, i)) {
@@ -828,8 +828,8 @@ int gauss_amp_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         double wi = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(wi) < 1e-15)
-            wi = (wi < 0 ? -1e-15 : 1e-15);
+        if (fabs(wi) < kMinPeakWidth)
+            wi = (wi < 0 ? -kMinPeakWidth : kMinPeakWidth);
         w2[i] = wi * wi;
     }
     for (size_t i = 0; i < n; i++) {
@@ -876,8 +876,8 @@ double gauss_amp_multi_peak_d(const gsl_vector *x, void *params)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         double wi = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(wi) < 1e-15)
-            wi = (wi < 0 ? -1e-15 : 1e-15);
+        if (fabs(wi) < kMinPeakWidth)
+            wi = (wi < 0 ? -kMinPeakWidth : kMinPeakWidth);
         w2[i] = wi * wi;
     }
     double val = 0.0;
@@ -915,8 +915,8 @@ int gauss_amp_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
     for (size_t i = 0; i < n; i++) {
         if (fit_gsl_invalid_sigma(sigma, i)) {
@@ -983,8 +983,8 @@ int pseudovoigt_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
 
     const double kG = 4.0 * M_LN2;
@@ -1041,8 +1041,8 @@ double pseudovoigt_multi_peak_d(const gsl_vector *x, void *params)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
 
     const double kG = 4.0 * M_LN2;
@@ -1090,8 +1090,8 @@ int pseudovoigt_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
 
     const double kG = 4.0 * M_LN2;
@@ -1185,8 +1185,8 @@ int pearson7_multi_peak_f(const gsl_vector *x, void *params, gsl_vector *f)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
 
     for (size_t i = 0; i < n; i++) {
@@ -1240,8 +1240,8 @@ double pearson7_multi_peak_d(const gsl_vector *x, void *params)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
 
     if (!std::isfinite(offset) || !std::isfinite(cm)) {
@@ -1312,8 +1312,8 @@ int pearson7_multi_peak_df(const gsl_vector *x, void *params, gsl_matrix *J)
         a[i] = gsl_vector_get(x, 3 * i);
         xc[i] = gsl_vector_get(x, 3 * i + 1);
         w[i] = gsl_vector_get(x, 3 * i + 2);
-        if (fabs(w[i]) < 1e-15)
-            w[i] = (w[i] < 0 ? -1e-15 : 1e-15);
+        if (fabs(w[i]) < kMinPeakWidth)
+            w[i] = (w[i] < 0 ? -kMinPeakWidth : kMinPeakWidth);
     }
 
     for (size_t i = 0; i < n; i++) {
@@ -1378,8 +1378,8 @@ double eval_origin_peak_profile(int profile, double A, double xc, double w, doub
                                 double mu, double pearson_m, double asym_alpha, double tail_tau)
 {
     double w_abs = fabs(w);
-    if (w_abs < 1e-15)
-        w_abs = 1e-15;
+    if (w_abs < kMinPeakWidth)
+        w_abs = kMinPeakWidth;
     double diff = x - xc;
 
     switch (profile) {
@@ -1400,15 +1400,15 @@ double eval_origin_peak_profile(int profile, double A, double xc, double w, doub
     case 6: { // BiGaussian (Asymmetric Bifurcated Gaussian)
         double alpha = (asym_alpha > 0.05) ? asym_alpha : 1.5;
         double halfW = (diff < 0.0) ? (w_abs / (1.0 + alpha)) : ((alpha * w_abs) / (1.0 + alpha));
-        if (halfW < 1e-15)
-            halfW = 1e-15;
+        if (halfW < kMinPeakWidth)
+            halfW = kMinPeakWidth;
         return A * exp(-M_LN2 * diff * diff / (halfW * halfW));
     }
     case 7: { // EMG (Exponentially Modified Gaussian)
-        double tau = (tail_tau > 1e-6) ? tail_tau : 1.2;
+        double tau = (tail_tau > 0.0) ? tail_tau : 1.2;
         double sigma = 0.5 * w_abs;
-        if (sigma < 1e-15)
-            sigma = 1e-15;
+        if (sigma < kMinPeakWidth)
+            sigma = kMinPeakWidth;
         double z = (sigma / tau - diff / sigma) / M_SQRT2;
         double gaussPart = exp(-0.5 * diff * diff / (sigma * sigma));
         double erfcxPart = 0.0;
@@ -1443,10 +1443,10 @@ double eval_origin_peak_profile(int profile, double A, double xc, double w, doub
         double alpha = (asym_alpha > 0.05) ? asym_alpha : 1.5;
         double s1 = 0.25 * w_abs / (1.0 + alpha);
         double s2 = 0.25 * alpha * w_abs / (1.0 + alpha);
-        if (s1 < 1e-15)
-            s1 = 1e-15;
-        if (s2 < 1e-15)
-            s2 = 1e-15;
+        if (s1 < kMinPeakWidth)
+            s1 = kMinPeakWidth;
+        if (s2 < kMinPeakWidth)
+            s2 = kMinPeakWidth;
         double u1 = -(diff + 0.5 * w_abs) / s1;
         double u2 = -(diff - 0.5 * w_abs) / s2;
         if (u1 > 700.0)
@@ -1583,8 +1583,8 @@ static int generic_origin_multi_peak_df(int profile, const gsl_vector *x, void *
             double xcj = gsl_vector_get(x, 3 * j + 1);
             double wj = gsl_vector_get(x, 3 * j + 2);
             double w_abs = fabs(wj);
-            if (w_abs < 1e-12)
-                w_abs = 1e-12;
+            if (w_abs < kMinPeakWidth)
+                w_abs = kMinPeakWidth;
 
             double phi = eval_origin_peak_profile(profile, 1.0, xcj, w_abs, xi, mu, m, alpha, tau);
             // Steps relative to the peak width (an absolute floor such as 1e-6 exceeds the

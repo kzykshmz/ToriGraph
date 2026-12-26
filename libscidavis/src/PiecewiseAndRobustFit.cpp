@@ -609,7 +609,7 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
     const double xMin = xv.front();
     const double xMax = xv.back();
     const double xSpan = xMax - xMin;
-    if (!(xSpan > 1e-15))
+    if (!(xSpan > 0.0))
         return false;
 
     HingeContext ctx;
@@ -848,19 +848,28 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
                     jtj[r][c] += jRow[r] * jRow[c];
             }
         }
-        double trG = 0.0;
+        // The breakpoint columns carry the units of Y, the others do not: a ridge on the raw
+        // matrix swamps one or the other when Y is far from 1. Scale to a unit diagonal first.
+        std::vector<double> colScale(dim, 1.0);
         for (size_t r = 0; r < dim; ++r) {
-            trG += jtj[r][r];
+            if (jtj[r][r] > 0.0)
+                colScale[r] = std::sqrt(jtj[r][r]);
             for (size_t c = 0; c < r; ++c)
                 jtj[r][c] = jtj[c][r];
         }
-        const double tinyRidge = std::max(1e-18, 1e-13 * trG / double(dim));
         std::vector<std::vector<double>> jtjReg = jtj;
-        for (size_t r = 0; r < dim; ++r)
-            jtjReg[r][r] += tinyRidge;
+        for (size_t r = 0; r < dim; ++r) {
+            for (size_t c = 0; c < dim; ++c)
+                jtjReg[r][c] /= colScale[r] * colScale[c];
+            jtjReg[r][r] += 1e-13;
+        }
 
         std::vector<std::vector<double>> invG;
         const bool invOk = invertMatrixGsl(jtjReg, invG);
+        for (size_t r = 0; invOk && r < dim; ++r) {
+            for (size_t c = 0; c < dim; ++c)
+                invG[r][c] /= colScale[r] * colScale[c];
+        }
 
         // Profile-likelihood 1-SE interval helper: RSS(tau_j) <= bestRss + s^2
         auto profileTauSE = [&](int knotIdx) -> double {
@@ -974,7 +983,7 @@ static bool computeRobustOrQuantileCore(const std::vector<double> &xv,
         return false;
 
     const double xSpan = xv.back() - xv.front();
-    if (!(xSpan > 1e-15))
+    if (!(xSpan > 0.0))
         return false;
 
     if (method == PiecewiseAndRobustFit::OrdinaryLS) {
@@ -2439,7 +2448,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
             sq += d * d;
         }
         const double sd = std::sqrt(sq / double(n));
-        xScale[size_t(j)] = (std::isfinite(sd) && sd > 1e-15) ? sd : 1.0;
+        xScale[size_t(j)] = (std::isfinite(sd) && sd > 1e-15 * std::fabs(xMean[size_t(j)])) ? sd : 1.0;
     }
 
     std::vector<std::vector<double>> Z(size_t(n), std::vector<double>(size_t(p), 1.0));
@@ -2795,7 +2804,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
 
         double tMin = *std::min_element(axisCoord.begin(), axisCoord.end());
         double tMax = *std::max_element(axisCoord.begin(), axisCoord.end());
-        if (!(tMax > tMin + 1e-12)) {
+        if (!(tMax - tMin > 1e-12 * std::max(std::fabs(tMin), std::fabs(tMax)))) {
             tMin -= 1.0;
             tMax += 1.0;
         } else {

@@ -604,7 +604,7 @@ static ApparentLogData prepareApparentLogData(const std::vector<double> &dx,
             out.wt.push_back(1.0);
         } else {
             const double w_trans = logY ? (wi * (dy[i] * ln10) * (dy[i] * ln10)) : wi;
-            out.wt.push_back(std::max(1e-30, w_trans));
+            out.wt.push_back(std::max(std::numeric_limits<double>::min(), w_trans));
         }
         out.activeIdx.push_back(i);
     }
@@ -1625,10 +1625,10 @@ bool LinearFit::fitWithXYErrors(const QString &xErrColName, const QString &yErrC
         sxy += dx * dy;
     }
     double b = 0.0;
-    if (std::abs(sxy) > 1e-30)
+    if (sxy != 0.0)
         b = ((syy - sxx) + std::sqrt((syy - sxx) * (syy - sxx) + 4.0 * sxy * sxy)) / (2.0 * sxy);
-    else if (sxx > 1e-30)
-        b = sxy / sxx;
+    // the size of a slope: the iteration must not stop at an absolute step for y << x
+    const double slopeScale = (sxx > 0.0) ? std::min(1.0, std::sqrt(syy / sxx)) : 1.0;
 
     std::vector<double> W(m), U(m), V(m), beta(m);
     double Xbar = mx0, Ybar = my0;
@@ -1663,7 +1663,7 @@ bool LinearFit::fitWithXYErrors(const QString &xErrColName, const QString &yErrC
         double b_new = num / den;
         if (!std::isfinite(b_new))
             break;
-        if (std::abs(b_new - b) <= 1e-13 * (1.0 + std::abs(b_new))) {
+        if (std::abs(b_new - b) <= 1e-13 * (slopeScale + std::abs(b_new))) {
             b = b_new;
             break;
         }

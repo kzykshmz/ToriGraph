@@ -5773,7 +5773,8 @@ class Session:
                 given: ``False`` for a weighted fit (errors from the weights alone, like
                 ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is
                 always scaled, whatever this says.
-            **kwargs: further RPC parameters (``app.describe_api("analysis.fit_polynomial")``).
+            **kwargs: further RPC parameters (``app.describe_api("analysis.fit_polynomial")``),
+                e.g. ``show_legend=True`` to put a text box with the equation on the graph.
 
         Returns:
             dict with ``params`` (coefficients a0, a1, ...), ``errors``, ``param_names``,
@@ -6182,6 +6183,13 @@ class Session:
         return self.call("signal.decimate", **kwargs)
 
     def fsd(self, **kwargs: Any) -> Dict[str, Any]:
+        """Fourier self-deconvolution (peak sharpening, RPC ``signal.fsd``).
+
+        ``gamma`` (alias ``fwhm``, default 5.0) is the Lorentzian FWHM to remove: > 0, in units
+        of X. ``k`` (default 1.8) is the narrowing factor, 1 to 4; other values are an
+        invalid-params error. ``smoothing`` (0 to 1) sets ``k = 1 / smoothing`` (at most 4)
+        instead. The result returns the ``gamma`` and ``k`` that were used.
+        """
         return self.call("signal.fsd", **kwargs)
 
     fourier_self_deconvolution = _deprecated_alias("fsd", "fourier_self_deconvolution")

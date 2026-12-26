@@ -180,7 +180,7 @@ void ExponentialFit::guessInitialValues()
 
     const double xSpan = xMax - xMin;
     const double maxAbsX = std::max(std::abs(xMin), std::abs(xMax));
-    double rate = (xSpan > 1e-12) ? (1.0 / xSpan) : 1.0;
+    double rate = (xSpan > 0.0) ? (1.0 / xSpan) : 1.0;
     if (maxAbsX > 0.0 && rate * maxAbsX > 20.0)
         rate = 20.0 / maxAbsX;
     if (!std::isfinite(rate) || !(rate > 0.0))
@@ -198,7 +198,7 @@ void ExponentialFit::guessInitialValues()
     double aInit = (std::isfinite(expRef) && std::abs(expRef) > 1e-30)
             ? ((is_exp_growth ? (yAtMax - y0Init) : (yAtMin - y0Init)) / expRef)
             : (yMax - yMin);
-    if (!std::isfinite(aInit) || std::abs(aInit) <= 1e-30)
+    if (!std::isfinite(aInit) || aInit == 0.0)
         aInit = (yMax > yMin) ? (yMax - yMin) : 1.0;
     if (!std::isfinite(y0Init))
         y0Init = 0.0;

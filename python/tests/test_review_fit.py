@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import random
+import time
 
 import pytest
 
@@ -489,3 +490,311 @@ def test_fft_of_a_curve_with_blank_rows_and_explicit_interval(tg_app, descending
     by_curve = freqs(tg_app.fft(graph=g, curve=0, sampling=0.01, normalize=False, shift=False))
     assert len(by_table) == 57
     assert by_curve == pytest.approx(by_table, rel=1e-9)
+
+
+# --- the same data in other units -------------------------------------------------------------
+# Every method below is run on data of order 1 and on the same data times powers of 2 (exact in
+# binary). The result must be the first one times the powers given with each quantity.
+# (x factor, y factor): 2**-50 is about 1e-15 (fs, fA), 2**40 about 1e12
+SCALES = [
+    (2.0**-50, 1),
+    (2.0**-20, 1),
+    (2.0**40, 1),
+    (1, 2.0**-50),
+    (1, 2.0**40),
+    (2.0**-30, 2.0**-30),
+    (2.0**30, 2.0**-40),
+]
+
+
+def _peak(v, height, center, fwhm):
+    return height * math.exp(-4 * math.log(2) * ((v - center) / fwhm) ** 2)
+
+
+def _unit_data(shape):
+    rng = random.Random(5)
+    noise = [0.05 * rng.gauss(0, 1) for _ in range(258)]
+    start = 0.125 if shape in ("mm", "hill") else 0.0 if shape in ("dec", "dec2", "grow", "sat", "rat", "rich") else 2.0
+    x = [start + 0.125 * i for i in range(129)]
+    f = {
+        "peak": lambda v: _peak(v, 10, 8, 2.6) + 2,
+        "peaks": lambda v: _peak(v, 10, 6, 1.2) + _peak(v, 6, 11, 1.6) + 2,
+        "lognormal": lambda v: 1 + 80 / v * math.exp(-(math.log(v / 7) ** 2) / 0.18),
+        "line": lambda v: 3 + 0.7 * v,
+        "cubic": lambda v: 2 + 3 * v - 0.5 * v**2 + 0.02 * v**3,
+        "knot": lambda v: 3 + 0.7 * v + 2 * max(0.0, v - 8),
+        "step": lambda v: 1 + 9 / (1 + math.exp(-(v - 9) / 1.1)),
+        "sine": lambda v: 1 + 4 * math.sin(2 * math.pi * v / 3.1),
+        "dec": lambda v: 1 + 20 * math.exp(-v / 3),
+        "dec2": lambda v: 1 + 20 * math.exp(-v / 1.2) + 10 * math.exp(-v / 6),
+        "grow": lambda v: 1 + 0.2 * math.exp(v / 4),
+        "sat": lambda v: 15 * (1 - math.exp(-v / 4)),
+        "mm": lambda v: 20 * v / (4 + v),
+        "hill": lambda v: 1 + 20 * v**2.5 / (5**2.5 + v**2.5),
+        "rich": lambda v: 20 * (1 + 0.5 * math.exp(-0.6 * (v - 7))) ** -2,
+        "rat": lambda v: (2 + 3 * v) / (1 + 0.2 * v),
+        "rat1": lambda v: (2 + 3 * v) / (1 + 0.1 * v + 0.05 * v * v),
+    }
+    if shape == "circle":
+        t = [2 * math.pi * i / 40 for i in range(40)]
+        return (
+            [5 + 3 * math.cos(v) + e / 5 for v, e in zip(t, noise)],
+            [4 + 3 * math.sin(v) + e / 5 for v, e in zip(t, noise[50:])],
+        )
+    return x, [f[shape](v) + e for v, e in zip(x, noise)]
+
+
+X, Y, XY, ONE = (1, 0), (0, 1), (1, 1), (0, 0)
+
+
+def _params(res):
+    out = dict(res["params"])
+    out.update({f"{k} se": v for k, v in res["errors"].items()})
+    out["r2"] = res["r2"]
+    assert res["converged"], res
+    return out
+
+
+def _model(name, shape, powers, **kw):
+    def run(app, graph, sx, sy):
+        return _params(app.fit_nonlinear(name, graph=graph, curve=0, plot_curve=False, **kw))
+
+    both = {**powers, "r2": ONE}
+    if "weighting" not in kw:  # the weights 1/y give errors that go with sqrt(y)
+        both.update({f"{k} se": p for k, p in powers.items()})
+    return pytest.param(shape, run, both, id="-".join([name, *map(str, kw.values())]))
+
+
+def _formula(app, graph, sx, sy):
+    # a polynomial written by the user: the coefficients start at 0 and have units of their own
+    return _params(
+        app.fit_nonlinear(
+            formula="a+b*x+c*x^2+d*x^3",
+            param_names=["a", "b", "c", "d"],
+            init_params={"a": 0, "b": 0, "c": 0, "d": 0},
+            graph=graph,
+            curve=0,
+            plot_curve=False,
+        )
+    )
+
+
+def _global_line(app, graph, sx, sy):
+    res = app.fit_global(graph=graph, curves=[0, 1], model="Linear", shared_params=["B"])
+    assert res["converged"], res
+    values, errors = (app.table(res["summary_table"]).get_column(i) for i in (3, 4))
+    return {"a0": values[0], "b": values[1], "a1": values[2], "b se": errors[1]}
+
+
+def _peaks(profile, **kw):
+    def run(app, graph, sx, sy):
+        res = app.analyze_peaks(
+            graph=graph, curve=0, profile=profile, baseline="constant", integrate=True, create_residuals=True, **kw
+        )
+        assert res["converged"], res
+        out = {"r2": res["r2"], "count": res["peak_count"]}
+        for i, row in enumerate(res["integration"]["data"]):
+            out.update({f"{key} {i}": row[key] for key in _PEAK_POWERS if key in row})
+        band = app.table(res["residuals_table"]).get_data_dict()
+        out["residual"] = band["Residual"][40]
+        return out
+
+    return run
+
+
+_PEAK_POWERS = {"Center": X, "Centroid": X, "FWHM": X, "Height": Y, "IntegratedArea": XY, "AreaPercent": ONE}
+_TWO_PEAKS = {f"{k} {i}": p for k, p in _PEAK_POWERS.items() for i in (0, 1)}
+
+
+def _piecewise_knot(app, graph, sx, sy):
+    res = app.fit_piecewise(2, graph=graph, curve=0, annotate=False)
+    return {
+        "knot": res["breakpoints_x"][0],
+        "knot se": res["breakpoints_x_se"][0],
+        "s0": res["slopes"][0],
+        "s1": res["slopes"][1],
+    }
+
+
+def _circle(app, graph, sx, sy):
+    if sx != sy:  # a circle in one unit only
+        return None
+    return _params(app.fit_implicit_odr(graph=graph, curve=0, model="circle"))
+
+
+def _fsd(app, graph, sx, sy):
+    res = app.fsd(graph=graph, curve=0, gamma=0.5 * sx, k=1.5)
+    y = app.table(res["output_curve"].rsplit("_", 1)[0]).get_data_dict()["FSDSharpened"]
+    return {f"y{i}": y[i] for i in (10, 32, 40, 72, 100)}
+
+
+def _impedance(model):
+    def run(app, graph, sx, sy):
+        freq = [10 ** (4.6 - 0.1 * i) for i in range(60)]
+        n = 0.9 if model == "Randles_CPE" else 1.0
+        z = [10 + 100 / (1 + 100 * 1e-5 * (2j * math.pi * f) ** n) for f in freq]
+        t = app.create_table(data={"f": freq, "re": [v.real * sy for v in z], "im": [v.imag * sy for v in z]})
+        res = app.eis_fit(t, model=model)
+        return {k: res[k] for k in ("rs", "rct", "n_cpe", "f_peak_hz")}
+
+    return run
+
+
+def _gadget(mode, *keys):
+    def run(app, graph, sx, sy):
+        app.attach_gadget(
+            graph, mode, curve=0, x_min=4 * sx, x_max=14 * sx, y_min=-20 * sy, y_max=60 * sy
+        )
+        res = app.query_gadget(graph)
+        return dict(zip(keys, (res["primary_metric"], res["secondary_metric"])))
+
+    return run
+
+
+UNIT_CASES = [
+    _model("Gauss", "peak", {"y0": Y, "A": XY, "xc": X, "w": X}),
+    _model("GaussAmp", "peak", {"y0": Y, "A": Y, "xc": X, "w": X}),
+    _model("PseudoVoigt1", "peak", {"y0": Y, "A": XY, "xc": X, "w": X}),
+    _model("LogNormal", "lognormal", {"y0": Y, "A": XY, "xc": X, "w": ONE}),
+    _model("ExpDec1", "dec", {"y0": Y, "A": Y, "t": X}),
+    _model("ExpDec1", "dec", {"y0": Y, "A": Y, "t": X}, algorithm="simplex", max_iterations=2000),
+    _model("ExpDec1", "dec", {"y0": Y, "A": Y, "t": X}, weighting="statistical"),
+    _model("ExpDec2", "dec2", {"y0": Y, "A1": Y, "t1": X, "A2": Y, "t2": X}),
+    _model("ExpGrow1", "grow", {"y0": Y, "A": Y, "t": X}),
+    _model("BoxLucas1", "sat", {"a": Y, "b": (-1, 0)}),
+    _model("Boltzmann", "step", {"A1": Y, "A2": Y, "x0": X, "dx": X}),
+    _model("DoseResp", "step", {"A1": Y, "A2": Y, "logx0": X, "p": (-1, 0)}),
+    _model("Logistic", "hill", {"A1": Y, "A2": Y, "x0": X, "p": ONE}),
+    _model("Richards", "rich", {"a": Y, "xc": X, "d": ONE, "k": (-1, 0)}),
+    _model("MichaelisMenten", "mm", {"Vmax": Y, "Km": X}),
+    _model("Sine", "sine", {"y0": Y, "A": Y, "w": X}),
+    _model("Cubic", "cubic", {"a0": Y, "a1": (-1, 1), "a2": (-2, 1), "a3": (-3, 1)}),
+    _model("Rational0", "rat", {"a": (-1, 0), "b": Y, "c": (-1, 1)}),
+    _model("Rational1", "rat1", {"a0": Y, "a1": (-1, 1), "b1": (-1, 0), "b2": (-2, 0)}),
+    pytest.param("cubic", _formula, {"a": Y, "b": (-1, 1), "c": (-2, 1), "d": (-3, 1)}, id="formula"),
+    pytest.param("line", _global_line, {"a0": Y, "b": (-1, 1), "a1": Y, "b se": (-1, 1)}, id="global"),
+    pytest.param("peaks", _peaks("Gauss", peak_count=2), {**_TWO_PEAKS, "residual": Y, "r2": ONE}, id="peaks-Gauss"),
+    pytest.param(
+        "peaks", _peaks("Lorentz", peak_count=2), {**_TWO_PEAKS, "residual": Y, "r2": ONE}, id="peaks-Lorentz"
+    ),
+    pytest.param("peaks", _peaks("Gauss"), {**_TWO_PEAKS, "count": ONE}, id="peaks-found"),
+    pytest.param("knot", _piecewise_knot, {"knot": X, "knot se": X, "s0": (-1, 1), "s1": (-1, 1)}, id="piecewise"),
+    pytest.param("circle", _circle, {"xc": X, "yc": Y, "R": X, "R se": X}, id="circle"),
+    pytest.param("peaks", _fsd, {f"y{i}": Y for i in (10, 32, 40, 72, 100)}, id="fsd"),
+    pytest.param("line", _impedance("Randles"), {"rs": Y, "rct": Y, "f_peak_hz": ONE}, id="Randles"),
+    pytest.param(
+        "line", _impedance("Randles_CPE"), {"rs": Y, "rct": Y, "n_cpe": ONE, "f_peak_hz": ONE}, id="Randles-CPE"
+    ),
+    pytest.param("step", _gadget("quick_sigmoidal", "ec50", "r2"), {"ec50": X, "r2": ONE}, id="gadget-sigmoid"),
+    pytest.param("step", _gadget("rise_time", "rise"), {"rise": X}, id="gadget-rise-time"),
+    pytest.param("peaks", _gadget("intersect", "count", "x"), {"count": ONE, "x": X}, id="gadget-intersect"),
+]
+
+
+@pytest.mark.parametrize("shape, run, powers", UNIT_CASES)
+def test_results_do_not_depend_on_the_units(tg_app, shape, run, powers):
+    x, y = _unit_data(shape)
+    want = None
+    wrong = []
+    for sx, sy in [(1, 1), *SCALES]:
+        tg_app.new_project(force=True)
+        t = _table(tg_app, x=[v * sx for v in x], y=[v * sy for v in y], z=[(0.5 * v + 1.7) * sy for v in y])
+        try:
+            got = run(tg_app, tg_app.plot_xy(t, "x", ["y", "z"]).name, sx, sy)
+        except tg.ToriGraphError as exc:
+            wrong.append((sx, sy, str(exc)))
+            continue
+        if got is None:
+            continue
+        if want is None:
+            want = got
+            continue
+        for key, (px, py) in powers.items():
+            expected = want[key] * float(sx) ** px * float(sy) ** py
+            if got[key] != pytest.approx(expected, rel=2e-3, abs=0):
+                wrong.append((sx, sy, key, got[key], expected))
+    assert not wrong
+
+
+@pytest.mark.parametrize("sy", [1, 1e6, 1e8, 1e-12])
+def test_piecewise_breakpoint_error_is_the_delta_method_value(tg_app, sy):
+    # reference: Muggeo's delta method, i.e. the regression on 1, x, (x-t)+, -(x>t)
+    rng = random.Random(7)
+    x = [0.25 * i for i in range(81)]
+    y = [v + 2 * max(0.0, v - 9) + 0.3 * rng.gauss(0, 1) for v in x]
+    t = _table(tg_app, X=x, Y=[v * sy for v in y])
+    res = tg_app.fit_piecewise(segments=2, table=t, x_col="X", y_col="Y", annotate=False)
+    knot, (s0, s1) = res["breakpoints_x"][0], res["slopes"]
+    a = res["intercept0"] / sy
+    s0, s1 = s0 / sy, s1 / sy
+    rows = [[1.0, v, max(0.0, v - knot), -(s1 - s0) * (v > knot)] for v in x]
+    rss = sum((w - (a + s0 * v + (s1 - s0) * max(0.0, v - knot))) ** 2 for v, w in zip(x, y))
+    # solve (J^T J) c = e4 by Gauss-Jordan: c[3] is the variance factor of the knot
+    m = [[sum(r[i] * r[j] for r in rows) for j in range(4)] + [float(i == 3)] for i in range(4)]
+    for i in range(4):
+        m[i] = [v / m[i][i] for v in m[i]]
+        for j in range(4):
+            if j != i:
+                m[j] = [v - m[j][i] * w for v, w in zip(m[j], m[i])]
+    assert res["breakpoints_x_se"][0] == pytest.approx(math.sqrt(rss / (len(x) - 4) * m[3][4]), rel=0.02)
+
+
+def test_constant_data_is_reported_as_no_peak_fit(tg_app):
+    t = _table(tg_app, X=range(20), Y=[3.0] * 20)
+    res = tg_app.analyze_peaks(graph=tg_app.plot_xy(t, "X", ["Y"]).name, curve=0)
+    assert res["converged"] is False
+    assert "constant" in res["convergence_message"]
+
+
+def test_fsd_refuses_parameters_it_would_change(tg_app):
+    x, y = _unit_data("peaks")
+    g = tg_app.plot_xy(_table(tg_app, x=x, y=y), "x", ["y"]).name
+    res = tg_app.fsd(graph=g, curve=0, gamma=0.4, k=1.5)
+    assert (res["gamma"], res["k"]) == (0.4, 1.5)
+    for bad in ({"gamma": 0.4, "k": 8}, {"gamma": 0.4, "k": 0.5}, {"gamma": -1}, {"gamma": 0}):
+        with pytest.raises(tg.ToriGraphError):
+            tg_app.fsd(graph=g, curve=0, **bad)
+
+
+def test_polynomial_fit_adds_a_text_box_only_when_asked(torigraph_exe, tmp_path, monkeypatch):
+    # with the default preferences ("paste results to plot" is on), not those of this machine
+    monkeypatch.setenv("TORIGRAPH_SETTINGS_INI", str(tmp_path / "settings.ini"))
+    x = [1 + 0.5 * i for i in range(12)]
+    with tg.launch(exe_path=torigraph_exe, headless=True) as app:
+        t = _table(app, x=x, y=[3 + 2 * v + math.sin(9 * v) for v in x])
+
+        def boxes(**kw):
+            g = app.plot_xy(t, "x", ["y"]).name
+            app.fit_polynomial(2, graph=g, **kw)
+            return len(app.call("graph.inspect", graph=g)["layers"][0]["text_markers"])
+
+        assert boxes() == 0
+        assert boxes(show_legend=False) == 0
+        assert boxes(show_legend=True) == 1
+
+
+def test_residuals_and_gadget_tables_are_written_in_one_go(tg_app):
+    # 4000 rows took 18 s when the tables were filled cell by cell
+    n = 4000
+    rng = random.Random(1)
+    x = [-20 + 40 * i / (n - 1) for i in range(n)]
+    y = [10 * math.exp(-v * v / 2) + rng.gauss(0, 0.05) for v in x]
+    g = tg_app.plot_xy(_table(tg_app, x=x, y=y), "x", ["y"]).name
+    start = time.perf_counter()
+    res = tg_app.analyze_peaks(
+        graph=g, curve=0, profile="Gauss", peak_count=1, baseline="none", create_residuals=True
+    )
+    took = time.perf_counter() - start
+    d = tg_app.table(res["residuals_table"]).get_data_dict()
+    assert len(d["Residual"]) == n
+    for i in (0, 2000, n - 1):
+        assert d["Residual"][i] == pytest.approx(y[i] - d["Y_Fit"][i], abs=1e-9)
+    assert took < 6
+
+    tg_app.attach_gadget(g, "differentiate", x_min=-20, x_max=20)
+    start = time.perf_counter()
+    res = tg_app.query_gadget(g, create_table=True)
+    took = time.perf_counter() - start
+    d = tg_app.table(res["table"]).get_data_dict()
+    assert len(next(iter(d.values()))) == n
+    assert took < 6

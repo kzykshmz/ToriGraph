@@ -22,6 +22,7 @@
 #include "Spectrogram.h"
 #include "Table.h"
 #include "Workbook.h"
+#include "fit_gsl.h"
 #include "core/column/Column.h"
 
 #include <qwt_plot.h>
@@ -393,8 +394,8 @@ static int nlFitF(const gsl_vector *params, void *userData, gsl_vector *f)
             const double A = gsl_vector_get(params, 1);
             const double xc = gsl_vector_get(params, 2);
             double w = gsl_vector_get(params, 3);
-            if (std::fabs(w) < 1e-12)
-                w = (w >= 0.0) ? 1e-12 : -1e-12;
+            if (std::fabs(w) < kMinPeakWidth)
+                w = (w >= 0.0) ? kMinPeakWidth : -kMinPeakWidth;
             const double u = (xi - xc) / w;
             const double arg = std::max(-500.0, -2.0 * u * u);
             yiHat = y0 + A * std::exp(arg);
@@ -404,19 +405,19 @@ static int nlFitF(const gsl_vector *params, void *userData, gsl_vector *f)
             const double H = gsl_vector_get(params, 1);
             const double xc = gsl_vector_get(params, 2);
             double w = gsl_vector_get(params, 3);
-            if (std::fabs(w) < 1e-12)
-                w = 1e-12;
+            if (std::fabs(w) < kMinPeakWidth)
+                w = kMinPeakWidth;
             const double dx = xi - xc;
             const double w2 = w * w;
-            const double denom = std::max(1e-30, 4.0 * dx * dx + w2);
+            const double denom = (4.0 * dx * dx + w2);
             yiHat = y0 + H * (w2 / denom);
         } else if (ctx->modelType == 4) {
             // ExpDec1: y0 + A * exp(-(x - xRef) / t1)
             const double y0 = gsl_vector_get(params, 0);
             const double A = gsl_vector_get(params, 1);
             double t1 = gsl_vector_get(params, 2);
-            if (std::fabs(t1) < 1e-12)
-                t1 = (t1 >= 0.0) ? 1e-12 : -1e-12;
+            if (std::fabs(t1) < kMinPeakWidth)
+                t1 = (t1 >= 0.0) ? kMinPeakWidth : -kMinPeakWidth;
             const double u = std::clamp((xi - ctx->xRef) / t1, -500.0, 500.0);
             yiHat = y0 + A * std::exp(-u);
         } else {
@@ -425,8 +426,8 @@ static int nlFitF(const gsl_vector *params, void *userData, gsl_vector *f)
             const double A2 = gsl_vector_get(params, 1);
             const double x0 = gsl_vector_get(params, 2);
             double dx = gsl_vector_get(params, 3);
-            if (std::fabs(dx) < 1e-12)
-                dx = (dx >= 0.0) ? 1e-12 : -1e-12;
+            if (std::fabs(dx) < kMinPeakWidth)
+                dx = (dx >= 0.0) ? kMinPeakWidth : -kMinPeakWidth;
             const double u = std::clamp((xi - x0) / dx, -500.0, 500.0);
             const double s = 1.0 / (1.0 + std::exp(u));
             yiHat = A2 + (A1 - A2) * s;
@@ -445,8 +446,8 @@ static int nlFitDf(const gsl_vector *params, void *userData, gsl_matrix *J)
             const double A = gsl_vector_get(params, 1);
             const double xc = gsl_vector_get(params, 2);
             double w = gsl_vector_get(params, 3);
-            if (std::fabs(w) < 1e-12)
-                w = (w >= 0.0) ? 1e-12 : -1e-12;
+            if (std::fabs(w) < kMinPeakWidth)
+                w = (w >= 0.0) ? kMinPeakWidth : -kMinPeakWidth;
             const double u = (xi - xc) / w;
             const double E = std::exp(std::max(-500.0, -2.0 * u * u));
             gsl_matrix_set(J, i, 0, 1.0);
@@ -457,11 +458,11 @@ static int nlFitDf(const gsl_vector *params, void *userData, gsl_matrix *J)
             const double H = gsl_vector_get(params, 1);
             const double xc = gsl_vector_get(params, 2);
             double w = gsl_vector_get(params, 3);
-            if (std::fabs(w) < 1e-12)
-                w = 1e-12;
+            if (std::fabs(w) < kMinPeakWidth)
+                w = kMinPeakWidth;
             const double dx = xi - xc;
             const double w2 = w * w;
-            const double D = std::max(1e-30, 4.0 * dx * dx + w2);
+            const double D = (4.0 * dx * dx + w2);
             gsl_matrix_set(J, i, 0, 1.0);
             gsl_matrix_set(J, i, 1, w2 / D);
             gsl_matrix_set(J, i, 2, H * w2 * (8.0 * dx) / (D * D));
@@ -469,8 +470,8 @@ static int nlFitDf(const gsl_vector *params, void *userData, gsl_matrix *J)
         } else if (ctx->modelType == 4) {
             const double A = gsl_vector_get(params, 1);
             double t1 = gsl_vector_get(params, 2);
-            if (std::fabs(t1) < 1e-12)
-                t1 = (t1 >= 0.0) ? 1e-12 : -1e-12;
+            if (std::fabs(t1) < kMinPeakWidth)
+                t1 = (t1 >= 0.0) ? kMinPeakWidth : -kMinPeakWidth;
             const double u = std::clamp((xi - ctx->xRef) / t1, -500.0, 500.0);
             const double E = std::exp(-u);
             gsl_matrix_set(J, i, 0, 1.0);
@@ -481,8 +482,8 @@ static int nlFitDf(const gsl_vector *params, void *userData, gsl_matrix *J)
             const double A2 = gsl_vector_get(params, 1);
             const double x0 = gsl_vector_get(params, 2);
             double dx = gsl_vector_get(params, 3);
-            if (std::fabs(dx) < 1e-12)
-                dx = (dx >= 0.0) ? 1e-12 : -1e-12;
+            if (std::fabs(dx) < kMinPeakWidth)
+                dx = (dx >= 0.0) ? kMinPeakWidth : -kMinPeakWidth;
             const double u = std::clamp((xi - x0) / dx, -500.0, 500.0);
             const double E = std::exp(u);
             const double s = 1.0 / (1.0 + E);
@@ -606,7 +607,7 @@ static QString quickFitConvergenceMessage(int convState)
             : QObject::tr("Not converged (no further improvement; check the initial values)");
 }
 
-static double clampNonZeroSignPreserving(double v, double floorAbs = 1e-12)
+static double clampNonZeroSignPreserving(double v, double floorAbs = kMinPeakWidth)
 {
     if (!std::isfinite(v))
         return floorAbs;
@@ -635,12 +636,12 @@ static BoltzmannFitOutput fitBoltzmannRoiData(const std::vector<double> &xv,
         if ((yv[i] <= yMid && yv[i + 1] >= yMid) || (yv[i] >= yMid && yv[i + 1] <= yMid)) {
             const double dy = yv[i + 1] - yv[i];
             x0Guess = xv[i]
-                    + ((std::fabs(dy) > 1e-15) ? ((yMid - yv[i]) / dy) : 0.5)
+                    + ((dy != 0.0) ? ((yMid - yv[i]) / dy) : 0.5)
                             * (xv[i + 1] - xv[i]);
             break;
         }
     }
-    const double dxGuess = std::max(1e-9, (xv.back() - xv.front()) / 8.0);
+    const double dxGuess = std::max(kMinPeakWidth, (xv.back() - xv.front()) / 8.0);
     out.params = { a1Guess, a2Guess, x0Guess, dxGuess };
     runLmSolver(5, xv, yv, xv.front(), out.params, &out.se, &out.convState);
     out.params[3] = clampNonZeroSignPreserving(out.params[3]);
@@ -884,10 +885,10 @@ static double evalMatrixBilinear(Matrix *m, double x, double y)
     const double ys = m->yStart();
     const double ye = m->yEnd();
 
-    const double fc = (cols > 1 && std::fabs(xe - xs) > 1e-30)
+    const double fc = (cols > 1 && xe != xs)
             ? std::clamp((x - xs) / (xe - xs), 0.0, 1.0) * double(cols - 1)
             : 0.0;
-    const double fr = (rows > 1 && std::fabs(ye - ys) > 1e-30)
+    const double fr = (rows > 1 && ye != ys)
             ? std::clamp((y - ys) / (ye - ys), 0.0, 1.0) * double(rows - 1)
             : 0.0;
 
@@ -1946,9 +1947,12 @@ void RoiGadgetTool::recalculate()
                         const double dx2 = sb.x2 - sb.x1;
                         const double dy2 = sb.y2 - sb.y1;
                         const double denom = dx1 * dy2 - dy1 * dx2;
+                        // lengths in units of the ROI: X and Y can differ by many powers of ten
                         const double segScale =
-                                (std::fabs(dx1) + std::fabs(dy1)) * (std::fabs(dx2) + std::fabs(dy2));
-                        if (std::fabs(denom) <= 1e-13 * std::max(segScale, std::numeric_limits<double>::min()))
+                                (std::fabs(dx1) / scaleX + std::fabs(dy1) / scaleY)
+                                * (std::fabs(dx2) / scaleX + std::fabs(dy2) / scaleY);
+                        if (std::fabs(denom / scaleX / scaleY)
+                            <= 1e-13 * std::max(segScale, std::numeric_limits<double>::min()))
                             continue;
 
                         const double qpx = sb.x1 - sa.x1;
@@ -2167,8 +2171,8 @@ void RoiGadgetTool::recalculate()
                 }
             }
 
-            const double centX = (absMass > 1e-24) ? (momX / absMass) : (0.5 * (x0 + x1));
-            const double centY = (absMass > 1e-24) ? (momY / absMass) : (0.5 * (y0 + y1));
+            const double centX = (absMass > 0.0) ? (momX / absMass) : (0.5 * (x0 + x1));
+            const double centY = (absMass > 0.0) ? (momY / absMass) : (0.5 * (y0 + y1));
             if (!std::isfinite(zMax))
                 zMax = 0.0;
 
@@ -2423,7 +2427,7 @@ void RoiGadgetTool::recalculate()
             if (!std::isfinite(gx) || !std::isfinite(gy))
                 return;
             if (logY && gy <= 0.0)
-                gy = std::max(1e-100, minY > 0.0 ? minY * 0.1 : 1e-12);
+                gy = std::max(1e-100, minY > 0.0 ? minY * 0.1 : 1e-12 * std::min(1.0, maxY));
             d_overlay_curve_pts.append(QPointF(gx, gy));
         };
 
@@ -2518,13 +2522,13 @@ void RoiGadgetTool::recalculate()
         } else if (d_fit_model == FitGauss && n >= 4) {
             const double fwhmGuess = estimateFwhm(xv, yv, minY, maxIdx);
             const double kFwhm = std::sqrt(2.0 * std::log(2.0));
-            const double wGuess = std::max(1e-9, fwhmGuess / kFwhm);
-            std::vector<double> p = { minY, std::max(1e-9, maxY - minY), xAtMax, wGuess };
+            const double wGuess = std::max(kMinPeakWidth, fwhmGuess / kFwhm);
+            std::vector<double> p = { minY, maxY - minY, xAtMax, wGuess };
             std::vector<double> se;
             runLmSolver(2, xv, yv, xv.front(), p, &se, &convState);
             p[3] = std::fabs(p[3]);
             for (size_t i = 0; i < n; ++i) {
-                const double u = (xv[i] - p[2]) / std::max(1e-12, p[3]);
+                const double u = (xv[i] - p[2]) / std::max(kMinPeakWidth, p[3]);
                 yHat[i] = p[0] + p[1] * std::exp(std::max(-500.0, -2.0 * u * u));
             }
             const double r2 = computeR2(yv, yHat);
@@ -2552,19 +2556,19 @@ void RoiGadgetTool::recalculate()
                              << qMakePair(QString("y0_SE"), seY0);
             for (int k = 0; k < nGrid; ++k) {
                 const double gx = gridX(k);
-                const double u = (gx - p[2]) / std::max(1e-12, p[3]);
+                const double u = (gx - p[2]) / std::max(kMinPeakWidth, p[3]);
                 appendCurvePt(gx, p[0] + p[1] * std::exp(std::max(-500.0, -2.0 * u * u)));
             }
         } else if (d_fit_model == FitLorentz && n >= 4) {
             const double fwhmGuess = estimateFwhm(xv, yv, minY, maxIdx);
-            std::vector<double> p = { minY, std::max(1e-9, maxY - minY), xAtMax, fwhmGuess };
+            std::vector<double> p = { minY, maxY - minY, xAtMax, fwhmGuess };
             std::vector<double> se;
             runLmSolver(3, xv, yv, xv.front(), p, &se, &convState);
-            p[3] = std::fabs(p[3]);
+            p[3] = std::max(kMinPeakWidth, std::fabs(p[3]));
             for (size_t i = 0; i < n; ++i) {
                 const double dx = xv[i] - p[2];
                 const double w2 = p[3] * p[3];
-                yHat[i] = p[0] + p[1] * w2 / std::max(1e-30, 4.0 * dx * dx + w2);
+                yHat[i] = p[0] + p[1] * w2 / (4.0 * dx * dx + w2);
             }
             const double r2 = computeR2(yv, yHat);
             const double seXc = (se.size() > 2) ? se[2] : 0.0;
@@ -2592,11 +2596,11 @@ void RoiGadgetTool::recalculate()
                 const double gx = gridX(k);
                 const double dx = gx - p[2];
                 const double w2 = p[3] * p[3];
-                appendCurvePt(gx, p[0] + p[1] * w2 / std::max(1e-30, 4.0 * dx * dx + w2));
+                appendCurvePt(gx, p[0] + p[1] * w2 / (4.0 * dx * dx + w2));
             }
         } else if (d_fit_model == FitExpDec1 && n >= 3) {
             const double xRef = xv.front();
-            const double span = std::max(1e-9, xv.back() - xv.front());
+            const double span = std::max(kMinPeakWidth, xv.back() - xv.front());
             std::vector<double> p = { yv.back(), yv.front() - yv.back(), span / 3.0 };
             std::vector<double> se;
             runLmSolver(4, xv, yv, xRef, p, &se, &convState);
@@ -2814,7 +2818,7 @@ void RoiGadgetTool::recalculate()
                 const double u = std::clamp((gx - p[2]) / dxSafe, -500.0, 500.0);
                 double gy = p[1] + (p[0] - p[1]) / (1.0 + std::exp(u));
                 if (logY && gy <= 0.0)
-                    gy = std::max(1e-100, minY > 0.0 ? minY * 0.1 : 1e-12);
+                    gy = std::max(1e-100, minY > 0.0 ? minY * 0.1 : 1e-12 * std::min(1.0, maxY));
                 if (std::isfinite(gx) && std::isfinite(gy))
                     d_overlay_curve_pts.append(QPointF(gx, gy));
             }
@@ -2921,7 +2925,7 @@ void RoiGadgetTool::recalculate()
 
         auto evalBaseline = [&](double xVal) -> double {
             if (d_integrate_baseline == BaseEndpointsLine) {
-                if (std::fabs(xSpan) <= 1e-30)
+                if (xSpan == 0.0)
                     return 0.5 * (yFront + yBack);
                 return yFront + ((yBack - yFront) / xSpan) * (xVal - xFront);
             }
@@ -2950,14 +2954,14 @@ void RoiGadgetTool::recalculate()
                 const double segAbs = 0.5 * (a0 + a1) * adx;
                 absArea += segAbs;
                 const double denom = a0 + a1;
-                const double xSegCent = (denom > 1e-30)
+                const double xSegCent = (denom > 0.0)
                         ? (ixv[i] + dx * (a0 + 2.0 * a1) / (3.0 * denom))
                         : (0.5 * (ixv[i] + ixv[i + 1]));
                 absMomX += xSegCent * segAbs;
             } else {
                 const double a0 = std::fabs(h0);
                 const double a1 = std::fabs(h1);
-                const double tZero = a0 / std::max(1e-30, a0 + a1);
+                const double tZero = a0 / (a0 + a1);
                 const double xZero = ixv[i] + tZero * dx;
                 const double segAbsL = 0.5 * a0 * std::fabs(xZero - ixv[i]);
                 const double segAbsR = 0.5 * a1 * std::fabs(ixv[i + 1] - xZero);
@@ -2968,7 +2972,7 @@ void RoiGadgetTool::recalculate()
         }
 
         const double centroidX =
-                (absArea > 1e-30) ? (absMomX / absArea) : (0.5 * (xFront + xBack));
+                (absArea > 0.0) ? (absMomX / absArea) : (0.5 * (xFront + xBack));
         const double fwhm = (nI >= 3) ? estimateFwhm(ixv, iyv, evalBaseline(iXAtMax), iMaxIdx) : 0.0;
         d_primary_metric = area;
         d_secondary_metric = fwhm;
@@ -2983,7 +2987,7 @@ void RoiGadgetTool::recalculate()
         const bool logY = isAxisLog10(plotPtr, curve->yAxis());
         auto safePolyY = [&](double yVal) -> double {
             if (logY && yVal <= 0.0)
-                return std::max(1e-100, iMinY > 0.0 ? iMinY * 0.5 : std::max(1e-12, roi.top()));
+                return std::max(1e-100, iMinY > 0.0 ? iMinY * 0.5 : std::max(1e-12 * std::min(1.0, std::fabs(iMaxY)), roi.top()));
             return yVal;
         };
 
@@ -3227,7 +3231,9 @@ void RoiGadgetTool::recalculate()
         double fallTime = 0.0;
         double x10Rise = xv.front(), x90Rise = xv.front();
 
-        if (amp > 1e-15 && n >= 2) {
+        // flat up to the rounding of the values
+        const bool hasStep = amp > 1e-15 * std::max(std::fabs(yLow), std::fabs(yHigh));
+        if (hasStep && n >= 2) {
             // 10-90% Rising edge search
             bool foundRise10 = false;
             size_t idxRise10 = 0;
@@ -3251,7 +3257,7 @@ void RoiGadgetTool::recalculate()
                     if (yv[j] < y90 && yv[j + 1] >= y90) {
                         const double dy = yv[j + 1] - yv[j];
                         x90Rise = xv[j]
-                                + ((std::fabs(dy) > 1e-15) ? ((y90 - yv[j]) / dy) : 0.0)
+                                + ((dy != 0.0) ? ((y90 - yv[j]) / dy) : 0.0)
                                         * (xv[j + 1] - xv[j]);
                         if (x90Rise >= x10Rise)
                             riseTime = x90Rise - x10Rise;
@@ -3278,7 +3284,7 @@ void RoiGadgetTool::recalculate()
                     if (yv[j] > y10 && yv[j + 1] <= y10) {
                         const double dy = yv[j + 1] - yv[j];
                         const double x10Fall = xv[j]
-                                + ((std::fabs(dy) > 1e-15) ? ((y10 - yv[j]) / dy) : 0.0)
+                                + ((dy != 0.0) ? ((y10 - yv[j]) / dy) : 0.0)
                                         * (xv[j + 1] - xv[j]);
                         if (x10Fall >= x90Fall)
                             fallTime = x10Fall - x90Fall;
@@ -3294,7 +3300,7 @@ void RoiGadgetTool::recalculate()
         d_thresh_y90 = y90;
         d_rise_x10 = x10Rise;
         d_rise_x90 = x90Rise;
-        d_has_rise_markers = (amp > 1e-15);
+        d_has_rise_markers = hasStep;
 
         d_output_metrics << qMakePair(QString("Rise_Time_10_90"), riseTime)
                          << qMakePair(QString("Fall_Time_90_10"), fallTime)
@@ -3432,7 +3438,7 @@ void RoiGadgetTool::recalculate()
         const double ySpanPreview = 0.76 * roi.height();
         for (const auto &dr : d_diff_rows) {
             double pyScaled = logY ? std::sqrt(roi.top() * roi.bottom()) : roi.center().y();
-            if (maxD1 > minD1 + 1e-30 && roi.height() > 0.0) {
+            if (maxD1 > minD1 && roi.height() > 0.0) {
                 const double frac = (dr.dydx - minD1) / (maxD1 - minD1);
                 if (logY) {
                     const double ly0 = std::log10(roi.top());
@@ -3481,7 +3487,7 @@ void RoiGadgetTool::recalculate()
         const double netArea = area - baseArea;
         double wSum = 0.0, wxSum = 0.0, wySum = 0.0;
         for (size_t i = 0; i < n; ++i) {
-            const double w = std::max(1e-15, std::fabs(yv[i]));
+            const double w = std::max(std::numeric_limits<double>::min(), std::fabs(yv[i]));
             wSum += w;
             wxSum += w * xv[i];
             wySum += w * yv[i];
@@ -3593,13 +3599,19 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
         t->setColPlotDesignation(1, SciDAVis::Y);
         t->setColPlotDesignation(2, SciDAVis::Y);
         t->setColPlotDesignation(3, SciDAVis::Y);
+        QVector<qreal> vx(rows), vy(rows), vd1(rows), vd2(rows);
         for (int r = 0; r < rows; ++r) {
             const auto &dr = d_diff_rows[r];
-            t->setCell(r, 0, dr.x);
-            t->setCell(r, 1, dr.y);
-            t->setCell(r, 2, dr.dydx);
-            t->setCell(r, 3, dr.d2ydx2);
+            vx[r] = dr.x;
+            vy[r] = dr.y;
+            vd1[r] = dr.dydx;
+            vd2[r] = dr.d2ydx2;
         }
+        // whole columns: a cell by cell write takes milliseconds per cell
+        t->column(0)->replaceValues(0, vx);
+        t->column(1)->replaceValues(0, vy);
+        t->column(2)->replaceValues(0, vd1);
+        t->column(3)->replaceValues(0, vd2);
         return finalizeOutputTable(t, baseName);
     }
 
@@ -3668,10 +3680,13 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
         t->setColComment(1, tr("Magnitude"));
         t->setColPlotDesignation(0, SciDAVis::X);
         t->setColPlotDesignation(1, SciDAVis::Y);
+        QVector<qreal> vf(rows), vm(rows);
         for (int r = 0; r < rows; ++r) {
-            t->setCell(r, 0, d_fft_spectrum_pts[r].x());
-            t->setCell(r, 1, d_fft_spectrum_pts[r].y());
+            vf[r] = d_fft_spectrum_pts[r].x();
+            vm[r] = d_fft_spectrum_pts[r].y();
         }
+        t->column(0)->replaceValues(0, vf);
+        t->column(1)->replaceValues(0, vm);
         return finalizeOutputTable(t, baseName);
     }
 
@@ -4394,7 +4409,7 @@ bool RoiGadgetTool::eventFilter(QObject *obj, QEvent *event)
                 setRoiRect(QRectF(QPointF(roi.left() * ratio, roi.top()),
                                   QPointF(roi.right() * ratio, roi.bottom())));
             } else {
-                const double step = dir * 0.02 * std::max(1e-9, roi.width());
+                const double step = dir * 0.02 * ((roi.width() > 0.0) ? roi.width() : 1e-9);
                 setRoiRect(roi.translated(step, 0.0));
             }
             return true;
@@ -4993,7 +5008,7 @@ bool VerticalCursorTool::eventFilter(QObject *obj, QEvent *event)
                 const double ratio = std::pow(xMax / xMin, dir * frac);
                 setCursorX(d_cursor_x * ratio);
             } else {
-                const double span = std::max(1e-9, xMax - xMin);
+                const double span = (xMax > xMin) ? (xMax - xMin) : 1e-9;
                 setCursorX(d_cursor_x + dir * frac * span);
             }
             return true;
@@ -5467,8 +5482,8 @@ void DeltaCursorTool::recalculate()
         d_readout.dx = d_x2 - d_x1;
         d_readout.dy = d_y2 - d_y1;
         d_readout.slope =
-                (std::fabs(d_readout.dx) > 1e-30) ? (d_readout.dy / d_readout.dx) : 0.0;
-        d_readout.ratio = (std::fabs(d_y1) > 1e-30) ? (d_y2 / d_y1) : 0.0;
+                (d_readout.dx != 0.0) ? (d_readout.dy / d_readout.dx) : 0.0;
+        d_readout.ratio = (d_y1 != 0.0) ? (d_y2 / d_y1) : 0.0;
         d_readout.area = 0.0;
         d_readout.rms = 0.0;
         d_readout.minY = std::min(d_y1, d_y2);
@@ -5605,8 +5620,8 @@ void DeltaCursorTool::recalculate()
     d_readout.y2 = ry2;
     d_readout.dx = rx2 - rx1;
     d_readout.dy = ry2 - ry1;
-    d_readout.slope = (std::fabs(d_readout.dx) > 1e-30) ? (d_readout.dy / d_readout.dx) : 0.0;
-    d_readout.ratio = (std::fabs(ry1) > 1e-30) ? (ry2 / ry1) : 0.0;
+    d_readout.slope = (d_readout.dx != 0.0) ? (d_readout.dy / d_readout.dx) : 0.0;
+    d_readout.ratio = (ry1 != 0.0) ? (ry2 / ry1) : 0.0;
 
     const double xLo = std::min(rx1, rx2);
     const double xHi = std::max(rx1, rx2);
@@ -5674,7 +5689,7 @@ void DeltaCursorTool::recalculate()
                 }
             }
             d_readout.area = area;
-            d_readout.rms = (absPathX > 1e-30)
+            d_readout.rms = (absPathX > 0.0)
                     ? std::sqrt(std::max(0.0, y2Integral / absPathX))
                     : std::fabs(0.5 * (ry1 + ry2));
             d_readout.minY = minY;
@@ -5682,7 +5697,7 @@ void DeltaCursorTool::recalculate()
 
             Plot *plotPtr = d_graph_guard ? d_graph_guard->plotWidget() : nullptr;
             const bool logY = c && isAxisLog10(plotPtr, c->yAxis());
-            const double baseY = logY ? std::max(1e-100, minY > 0.0 ? minY * 0.5 : 1e-12) : 0.0;
+            const double baseY = logY ? std::max(1e-100, minY > 0.0 ? minY * 0.5 : 1e-12 * std::min(1.0, std::fabs(maxY))) : 0.0;
             if (spanPts.size() >= 2) {
                 d_span_poly_pts.reserve(static_cast<int>(spanPts.size()) + 2);
                 d_span_poly_pts.append(QPointF(spanPts.front().first, baseY));
@@ -6210,7 +6225,7 @@ public:
 
             const double zSpan = d_owner->d_horiz_max - d_owner->d_horiz_min;
             auto mapHZ = [&](double z) -> double {
-                const double t = (zSpan > 1e-30) ? ((z - d_owner->d_horiz_min) / zSpan) : 0.5;
+                const double t = (zSpan > 0.0) ? ((z - d_owner->d_horiz_min) / zSpan) : 0.5;
                 return double(hBandBottom) - std::clamp(t, 0.0, 1.0) * double(bandH);
             };
 
@@ -6257,7 +6272,7 @@ public:
 
             const double zSpan = d_owner->d_vert_max - d_owner->d_vert_min;
             auto mapVZ = [&](double z) -> double {
-                const double t = (zSpan > 1e-30) ? ((z - d_owner->d_vert_min) / zSpan) : 0.5;
+                const double t = (zSpan > 0.0) ? ((z - d_owner->d_vert_min) / zSpan) : 0.5;
                 return double(vBandRight) - std::clamp(t, 0.0, 1.0) * double(bandW);
             };
 
@@ -6403,7 +6418,7 @@ static void computeSliceStatsAndFwhm(const QVector<QPointF> &prof, double &minOu
     leftHalfOut = peakCoordOut;
     rightHalfOut = peakCoordOut;
     const double amp = maxOut - minOut;
-    if (n < 2 || !(amp > 1e-15))
+    if (n < 2 || !(amp > 1e-15 * std::max(std::fabs(minOut), std::fabs(maxOut))))
         return;
 
     const double yHalf = minOut + 0.5 * amp;
@@ -6415,7 +6430,7 @@ static void computeSliceStatsAndFwhm(const QVector<QPointF> &prof, double &minOu
         const double z1 = prof[i].y();
         if ((z0 <= yHalf && z1 >= yHalf) || (z0 >= yHalf && z1 <= yHalf)) {
             const double dz = z1 - z0;
-            const double frac = (std::fabs(dz) > 1e-15) ? ((yHalf - z0) / dz) : 0.5;
+            const double frac = (dz != 0.0) ? ((yHalf - z0) / dz) : 0.5;
             xLeft = prof[i - 1].x() + frac * (prof[i].x() - prof[i - 1].x());
             foundLeft = true;
             break;
@@ -6429,7 +6444,7 @@ static void computeSliceStatsAndFwhm(const QVector<QPointF> &prof, double &minOu
         const double z1 = prof[i + 1].y();
         if ((z0 >= yHalf && z1 <= yHalf) || (z0 <= yHalf && z1 >= yHalf)) {
             const double dz = z1 - z0;
-            const double frac = (std::fabs(dz) > 1e-15) ? ((yHalf - z0) / dz) : 0.5;
+            const double frac = (dz != 0.0) ? ((yHalf - z0) / dz) : 0.5;
             xRight = prof[i].x() + frac * (prof[i + 1].x() - prof[i].x());
             foundRight = true;
             break;
@@ -6744,26 +6759,22 @@ Table *ImageProfileGadgetTool::extractProfilesToTableAndGraph(bool createGraph)
     t->setColPlotDesignation(2, SciDAVis::X);
     t->setColPlotDesignation(3, SciDAVis::Y);
 
-    for (int r = 0; r < nRows; ++r) {
-        if (r < nH) {
-            t->setCell(r, 0, d_horiz_profile[r].x());
-            t->setCell(r, 1, d_horiz_profile[r].y());
-        } else {
-            if (t->column(0))
-                t->column(0)->setInvalid(r, true);
-            if (t->column(1))
-                t->column(1)->setInvalid(r, true);
+    auto writeProfile = [&](int col, const auto &profile) {
+        const int n = profile.size();
+        QVector<qreal> pos(n), val(n);
+        for (int r = 0; r < n; ++r) {
+            pos[r] = profile[r].x();
+            val[r] = profile[r].y();
         }
-        if (r < nV) {
-            t->setCell(r, 2, d_vert_profile[r].x());
-            t->setCell(r, 3, d_vert_profile[r].y());
-        } else {
-            if (t->column(2))
-                t->column(2)->setInvalid(r, true);
-            if (t->column(3))
-                t->column(3)->setInvalid(r, true);
+        t->column(col)->replaceValues(0, pos);
+        t->column(col + 1)->replaceValues(0, val);
+        if (n < nRows) {
+            t->column(col)->setInvalid(Interval<int>(n, nRows - 1), true);
+            t->column(col + 1)->setInvalid(Interval<int>(n, nRows - 1), true);
         }
-    }
+    };
+    writeProfile(0, d_horiz_profile);
+    writeProfile(2, d_vert_profile);
 
     if (createGraph && (nH >= 2 || nV >= 2)) {
         MultiLayer *ml = d_app->newGraph(
@@ -7098,10 +7109,10 @@ bool ImageProfileGadgetTool::eventFilter(QObject *obj, QEvent *event)
 
             const double dxStep = (m && m->numCols() > 1)
                     ? (dom.width() / double(m->numCols() - 1))
-                    : std::max(1e-12, 0.01 * dom.width());
+                    : 0.01 * dom.width();
             const double dyStep = (m && m->numRows() > 1)
                     ? (dom.height() / double(m->numRows() - 1))
-                    : std::max(1e-12, 0.01 * dom.height());
+                    : 0.01 * dom.height();
 
             if (ke->key() == Qt::Key_Left)
                 d_x0 -= mult * dxStep;
