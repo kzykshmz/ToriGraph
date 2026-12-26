@@ -491,27 +491,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                 ? QStringLiteral("curve_b")
                 : QStringLiteral("curve2");
         QString cA, cB;
-        const bool hasA = params.contains(keyA) && !params.value(keyA).isNull();
-        const bool hasB = params.contains(keyB) && !params.value(keyB).isNull();
-        bool pickedDefaults = false;
-        if (!hasA && !hasB) {
-            QStringList defaultCurves;
-            for (int ci = 0; ci < g->curves() && defaultCurves.size() < 2; ++ci) {
-                if (QwtPlotCurve *pc = g->curve(ci)) {
-                    if (g->curveType(ci) != Graph::ErrorBars)
-                        defaultCurves.append(pc->title().text());
-                }
-            }
-            if (defaultCurves.size() >= 2) {
-                cA = defaultCurves[0];
-                cB = defaultCurves[1];
-                pickedDefaults = true;
-            }
-        }
-        if (!pickedDefaults) {
-            cA = resolveCurveTitle(g, params, keyA, true);
-            cB = resolveCurveTitle(g, params, keyB, true);
-        }
+        resolveCurvePairTitles(g, params, keyA, keyB, cA, cB);
         requireCurveMinPoints(g, cA, 2, QStringLiteral("curvemath.eval"));
         requireCurveMinPoints(g, cB, 2, QStringLiteral("curvemath.eval"));
         const QString opStr =
@@ -1020,8 +1000,9 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
     if (method == QStringLiteral("curvemath.intersections")) {
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         Graph *g = resolveGraphLayer(ml, params);
-        const QString cA = resolveCurveTitle(g, params, QStringLiteral("curve_a"), true);
-        const QString cB = resolveCurveTitle(g, params, QStringLiteral("curve_b"), true);
+        QString cA, cB;
+        resolveCurvePairTitles(g, params, QStringLiteral("curve_a"), QStringLiteral("curve_b"), cA,
+                               cB);
         Table *outTbl = nullptr;
         const QVector<QPointF> pts = CurveMathTools::findCurveIntersections(
                 g, cA, cB, optionalJsonBool(params, QStringLiteral("mark"), true), d_app, &outTbl);
@@ -1207,31 +1188,10 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         Graph *g = resolveGraphLayer(ml, params);
         QString cA, cB;
-        const bool hasA = params.contains(QStringLiteral("curve_a"))
-                && !params.value(QStringLiteral("curve_a")).isNull();
-        const bool hasB = params.contains(QStringLiteral("curve_b"))
-                && !params.value(QStringLiteral("curve_b")).isNull();
-        bool pickedDefaults = false;
-        if (!hasA && !hasB) {
-            QStringList defaultCurves;
-            for (int ci = 0; ci < g->curves() && defaultCurves.size() < 2; ++ci) {
-                if (QwtPlotCurve *pc = g->curve(ci)) {
-                    if (g->curveType(ci) != Graph::ErrorBars)
-                        defaultCurves.append(pc->title().text());
-                }
-            }
-            if (defaultCurves.size() >= 2) {
-                cA = defaultCurves[0];
-                cB = defaultCurves[1];
-                pickedDefaults = true;
-            }
-        }
-        if (!pickedDefaults) {
-            cA = resolveCurveTitle(g, params, QStringLiteral("curve_a"), true);
-            cB = resolveCurveTitle(g, params, QStringLiteral("curve_b"), true);
-        }
-        QColor fillCol = parseColorValue(params.value(QStringLiteral("color")),
-                                         QColor(30, 102, 184, 55));
+        resolveCurvePairTitles(g, params, QStringLiteral("curve_a"), QStringLiteral("curve_b"), cA,
+                               cB);
+        QColor fillCol = parseFillColorValue(params.value(QStringLiteral("color")),
+                                             QColor(30, 102, 184, 55));
         if (params.contains(QStringLiteral("alpha")) && !params.value(QStringLiteral("alpha")).isNull()) {
             const double rawA = optionalJsonFiniteDouble(params, QStringLiteral("alpha"), 55.0, 255.0);
             const int a255 = (rawA >= 0.0 && rawA <= 1.0) ? int(std::round(rawA * 255.0))

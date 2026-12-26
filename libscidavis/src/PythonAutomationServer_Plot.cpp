@@ -6396,7 +6396,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
 
     if (method == QStringLiteral("graph.apply_style_preset")) {
         MultiLayer *ml = resolveMultiLayer(d_app, params);
-        const QString rawP = params.value(QStringLiteral("preset")).toString().trimmed();
+        const QString rawP = optionalJsonString(params, QStringLiteral("preset"),
+                                                QStringLiteral("isij_85mm"))
+                                     .trimmed();
         MultiLayer::GraphStylePresetSpec spec;
         if (!resolveStylePresetForRpc(rawP, &spec, true)) {
             QStringList avail;
@@ -6418,7 +6420,10 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
     if (method == QStringLiteral("graph.apply_frame_preset")) {
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         Graph *g = resolveGraphLayer(ml, params);
-        const QString p = optionalJsonString(params, QStringLiteral("preset")).trimmed().toLower();
+        const QString p = optionalJsonString(params, QStringLiteral("preset"),
+                                             QStringLiteral("box_inward"))
+                                  .trimmed()
+                                  .toLower();
         Graph::FramePreset framePreset = Graph::FrameBoxInwardTicks;
         if (p == QStringLiteral("box_inward") || p == QStringLiteral("inward")
             || p == QStringLiteral("box"))

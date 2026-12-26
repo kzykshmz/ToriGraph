@@ -175,11 +175,11 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `g.add_layer(*, x, y, width, height)`<br><sub>graph.add_layer</sub> | レイヤーを足す |
 | `g.remove_layer(layer)`<br><sub>graph.remove_layer</sub> | レイヤーを消す |
 | `g.add_linked_layer(link_x=True, right_y=False, *, link_y, parent_layer, x_formula="x", y_formula="y")`<br><sub>graph.add_linked_layer</sub> | 軸の連動したレイヤーを重ねる（上軸の °C 表示など） |
-| `g.add_inset(x_min, x_max, y_min, y_max, *, show_connectors=True, source_layer, rel_x=0.55, rel_y=0.1, rel_w=0.38, rel_h=0.38)`<br><sub>graph.add_inset_layer</sub> | 範囲を拡大した挿入図を足す |
+| `g.add_inset(x_min, x_max, y_min, y_max, *, show_connectors=True, source_layer, rel_x, rel_y, rel_w, rel_h)`<br><sub>graph.add_inset_layer</sub> | 範囲を拡大した挿入図を足す |
 | `g.add_inset(x_min, x_max, y_min, y_max, *, show_connectors=True, source_layer)`<br><sub>graph.add_inset</sub> | `graph.add_inset_layer` の別名 |
 | `g.arrange_layers(rows, cols, *, row_spacing, col_spacing, left_margin, right_margin, top_margin, bottom_margin, share_x, share_y, fit)`<br><sub>graph.arrange_layers</sub> | レイヤーを行×列に並べる |
 | `app.merge_graphs(graphs, rows=0, cols=0, *, name, panel_labels=True, close_sources)`<br><sub>graph.merge_graphs</sub> | 複数のグラフを 1 枚にまとめる |
-| `g.set_page_size(width, height, unit="mm", dpi=300, *, page_view=True, zoom=1)`<br><sub>graph.set_page_size</sub> | ページの大きさと dpi を決める。`unit`：`mm`、`cm`、`inch`、`px` |
+| `g.set_page_size(width, height, unit="mm", dpi=300, *, page_view, zoom)`<br><sub>graph.set_page_size</sub> | ページの大きさと dpi を決める。`unit`：`mm`、`cm`、`inch`、`px` |
 | `g.fit_page_to_layers(margin_px)`<br><sub>graph.fit_page_to_layers</sub> | ページをレイヤーに合わせる |
 | `g.fit_layers_to_page()`<br><sub>graph.fit_layers_to_page</sub> | レイヤーをページに合わせる |
 | `g.apply_style_preset(preset)`<br><sub>graph.apply_style_preset</sub> | スタイルプリセットを当てる。`preset`：`isij_85mm`、`lab_slide_83mm`、`slide_28pt`、`journal_2col_175mm` |
@@ -194,16 +194,16 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `g.sync_axis_color(axis="right", curve, layer, *, reset)`<br><sub>graph.sync_axis_color</sub> | 軸の色を曲線に合わせる。`axis`：`x`、`y`、`top`、`right` |
 | `g.set_axis_break(axis="x", *, enabled=True, start, end, position_pct=0.5, log_before, log_after, layer)`<br><sub>graph.set_axis_break</sub> | 軸の途中を省く。`axis`：`x`、`y`、`top`、`right` |
 | `g.step_zoom_history(delta=-1, layer, *, direction)`<br><sub>graph.step_zoom_history</sub> | 軸の拡大を 1 つ戻す・進める。`direction`：`back`、`forward` |
-| `g.add_reference_line(value=0.0, orientation="horizontal", label, *, stat_mode, color="#444444", style="dash", width=1.2, layer)`<br><sub>graph.add_reference_line</sub> | 水平・垂直の基準線を引く。`orientation`：`horizontal`、`vertical`。`style`：`solid`、`dash`、`dot`、`dashdot` |
+| `g.add_reference_line(value=0.0, orientation="horizontal", label, *, stat_mode, color="#1E66B8", style="dash", width=1.5, layer)`<br><sub>graph.add_reference_line</sub> | 水平・垂直の基準線を引く。`orientation`：`horizontal`、`vertical`。`style`：`solid`、`dash`、`dot`、`dashdot` |
 | `g.remove_reference_line(index=0, *, layer)`<br><sub>graph.remove_reference_line</sub> | 基準線を 1 本消す |
 | `g.clear_reference_lines(*, include_bands=False, layer)`<br><sub>graph.clear_reference_lines</sub> | 基準線をすべて消す |
-| `g.add_shaded_band(x, y_low, y_high, *, label, color="#4C78A8", alpha=55, layer)`<br><sub>graph.add_shaded_band</sub> | 帯を塗る |
+| `g.add_shaded_band(x, y_low, y_high, *, label, color="#1E66B8", alpha=55, layer)`<br><sub>graph.add_shaded_band</sub> | 帯を塗る |
 | `g.set_grid(*, x_major, y_major, x_minor, y_minor, color, layer)`<br><sub>graph.set_grid</sub> | グリッド線の表示 |
 | `g.set_curve_style(curve_index=0, *, curve, color, line_width, linewidth, lw, line_style, linestyle, ls, alpha, symbol_type, symbol_style, marker, symbol_size, markersize, ms, symbol_skip, symbol_hollow, symbol_fill, visible, y_axis, fill_area, bar_gap, bar_offset, label, layer)`<br><sub>graph.set_curve_style</sub> | 曲線の色、線、シンボル、不透明度を変える。`line_style`：`-`、`--`、`:`、`-.`、`solid`、`dash`、`dot`、`dashdot`、`none`。`symbol_style`：`o`、`s`、`^`、`v`、`<`、`>`、`D`、`x`、`+`、`*`、`h`、`none` |
 | `g.set_curve_visible(curve=0, visible=True, layer)`<br><sub>graph.set_curve_visible</sub> | 曲線を隠す・表示する |
 | `g.move_curve(from_index_or_curve, to_index_or_direction="up", layer, *, curve, direction, from_index, to_index)`<br><sub>graph.move_curve</sub> | 曲線の重なり順を変える（`up`、`down`、`top`、`bottom`） |
 | `g.set_stack_offsets(mode, y_offset_pct=15.0, x_offset_pct=0.0, normalize=False, layer, *, y_offset, x_offset, auto_waterfall, y_gap_pct, x_gap_pct, reset=False)`<br><sub>graph.set_stack_offsets</sub> | 曲線を互いにずらす（単位は %）。`reset=True` で戻す |
-| `g.apply_series_scheme(scheme="bw_hollow_filled", layer, *, group_size=2)`<br><sub>graph.apply_series_scheme</sub> | 複数の曲線に色とシンボルの組を当てる。`scheme`：`okabe_ito`、`bw_hollow_filled`、`blue_red_hollow`、`muted_categorical`、`cool_to_warm`、`viridis`、`origin_classic` |
+| `g.apply_series_scheme(scheme="bw_hollow_filled", layer, *, group_size)`<br><sub>graph.apply_series_scheme</sub> | 複数の曲線に色とシンボルの組を当てる。`scheme`：`okabe_ito`、`bw_hollow_filled`、`blue_red_hollow`、`muted_categorical`、`cool_to_warm`、`viridis`、`origin_classic` |
 | `g.apply_palette(palette="okabe_ito", layer, gradient, *, sequential, apply_to_symbols=True)`<br><sub>graph.apply_palette</sub> | 配色だけを変える。`palette`：`okabe_ito`、`Okabe-Ito`、`Paul Tol Bright`、`Paul Tol Muted`、`ISIJ Monochrome`、`Nature NPG`、`Science AAAS`、`Viridis`、`Plasma`、`Inferno`、`Cividis`、`CoolWarm` |
 | `g.set_colorbar(palette, z_min, z_max, title, show_contour_lines, levels, *, reverse, use_colormap_pen, log, cell_blocks, layer)`<br><sub>graph.set_colorbar</sub> | ヒートマップの配色、範囲、等高線、カラーバー。`palette`：`viridis`、`plasma`、`inferno`、`magma`、`cividis`、`jet`、`coolwarm`、`bwr`、`grayscale` |
 | `g.set_legend(*, position, visible, columns, font_size, frame, framed, text, layer, x, y)`<br><sub>graph.set_legend</sub> | 凡例の位置、列数、文字、枠。`position`：`auto`、`avoid_data`、`top_right`、`top_left`、`bottom_right`、`bottom_left`、`top_center`、`bottom_center`、`outside_right` |
@@ -281,7 +281,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.intersections(graph, curve_a, curve_b, *, mark=True)`<br><sub>curvemath.intersections</sub> | 2 本の曲線の交点 |
 | `app.lookup_xy(*, x, y, graph, curve)`<br><sub>curvemath.lookup_xy</sub> | X から Y、または Y から X を読む |
 | `app.polygon_area(*, graph, curve)`<br><sub>curvemath.polygon_area</sub> | 閉じた曲線（ヒステリシス）の面積 |
-| `app.fill_between(graph, curve_a, curve_b, *, color="#4C78A8", alpha=55)`<br><sub>curvemath.fill_between</sub> | 2 本の曲線の間を塗る |
+| `app.fill_between(graph, curve_a, curve_b, *, color="#1E66B8", alpha=55)`<br><sub>curvemath.fill_between</sub> | 2 本の曲線の間を塗る |
 | `app.analyze_tensile(graph, curve, *, table, x_col, y_col, offset=0.002, strain_in_percent, elastic_min, elastic_max, plot_construction=True, add_callout=True, create_true_stress_table=False)`<br><sub>curvemath.offset_yield</sub> | 引張試験の解析：ヤング率、0.2 % 耐力、引張強さ |
 | `app.arrhenius(table, temp_col, rate_col, *, temp_in_celsius, use_1000_over_t=True)`<br><sub>curvemath.arrhenius</sub> | アレニウスプロットと活性化エネルギー |
 | `app.tauc(table, x_col, alpha_col, *, y_col=1, direct=True, x_is_wavelength_nm=True)`<br><sub>curvemath.tauc</sub> | Tauc プロットとバンドギャップ |

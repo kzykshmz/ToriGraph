@@ -884,6 +884,29 @@ QString resolveCurveTitle(Graph *g, const QJsonObject &params,
     return title;
 }
 
+void resolveCurvePairTitles(Graph *g, const QJsonObject &params, const QString &keyA,
+                            const QString &keyB, QString &outA, QString &outB)
+{
+    QStringList firstTwo;
+    for (int ci = 0; ci < g->curves() && firstTwo.size() < 2; ++ci) {
+        const QwtPlotCurve *pc = g->curve(ci);
+        if (pc && g->curveType(ci) != Graph::ErrorBars)
+            firstTwo.append(pc->title().text());
+    }
+    const bool hasA = params.contains(keyA) && !params.value(keyA).isNull();
+    const bool hasB = params.contains(keyB) && !params.value(keyB).isNull();
+    if (hasA || firstTwo.size() < 2)
+        outA = resolveCurveTitle(g, params, keyA, true);
+    if (hasB || firstTwo.size() < 2)
+        outB = resolveCurveTitle(g, params, keyB, true);
+    if (firstTwo.size() < 2)
+        return;
+    if (!hasA)
+        outA = firstTwo[(hasB && outB == firstTwo[0]) ? 1 : 0];
+    if (!hasB)
+        outB = firstTwo[(outA == firstTwo[1]) ? 0 : 1];
+}
+
 // Resolves either an existing (MultiLayer*, Graph*, curveTitle) OR auto-plots from (table, x_col, y_col)
 void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &params,
                                     MultiLayer *&outMl, Graph *&outGraph, QString &outCurveTitle)
@@ -4061,27 +4084,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             const QString keyB = params.contains(QStringLiteral("curve_b"))
                     ? QStringLiteral("curve_b")
                     : QStringLiteral("curve2");
-            const bool hasA = params.contains(keyA) && !params.value(keyA).isNull();
-            const bool hasB = params.contains(keyB) && !params.value(keyB).isNull();
-            bool pickedDefaults = false;
-            if (!hasA && !hasB) {
-                QStringList defaultCurves;
-                for (int ci = 0; ci < g->curves() && defaultCurves.size() < 2; ++ci) {
-                    if (QwtPlotCurve *pc = g->curve(ci)) {
-                        if (g->curveType(ci) != Graph::ErrorBars)
-                            defaultCurves.append(pc->title().text());
-                    }
-                }
-                if (defaultCurves.size() >= 2) {
-                    cA = defaultCurves[0];
-                    cB = defaultCurves[1];
-                    pickedDefaults = true;
-                }
-            }
-            if (!pickedDefaults) {
-                cA = resolveCurveTitle(g, params, keyA, true);
-                cB = resolveCurveTitle(g, params, keyB, true);
-            }
+            resolveCurvePairTitles(g, params, keyA, keyB, cA, cB);
         }
         requireCurveMinPoints(g, cA, 8, QStringLiteral("signal.coherence"));
         requireCurveMinPoints(g, cB, 8, QStringLiteral("signal.coherence"));

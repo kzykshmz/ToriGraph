@@ -338,6 +338,8 @@ QJsonArray parseCompactParamsSignature(const char *sigCstr)
                 pObj[QStringLiteral("default")] = true;
             else if (defStr == QStringLiteral("false"))
                 pObj[QStringLiteral("default")] = false;
+            else if (defStr == QStringLiteral("[]"))
+                pObj[QStringLiteral("default")] = QJsonArray();
             else {
                 bool okInt = false;
                 const int iv = defStr.toInt(&okInt);
@@ -510,6 +512,18 @@ QColor parseColorValue(const QJsonValue &val, const QColor &fallback)
     }
     throwInvalidParams(
             QStringLiteral("Color parameter must be a color string or [r, g, b] array."));
+}
+
+QColor parseFillColorValue(const QJsonValue &val, const QColor &fallback)
+{
+    QColor c = parseColorValue(val, fallback);
+    const bool ownAlpha = (val.isArray() && val.toArray().size() == 4)
+            || (val.isString() && val.toString().trimmed().startsWith(QLatin1Char('#'))
+                && val.toString().trimmed().size() == 9) // #AARRGGBB
+            || c.alpha() < 255; // "transparent"
+    if (!ownAlpha)
+        c.setAlpha(fallback.alpha());
+    return c;
 }
 
 Qt::PenStyle parsePenStyleValue(const QJsonValue &val, Qt::PenStyle fallback)
@@ -1172,7 +1186,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Import CSV/TSV/ASCII, headerless .xy/.xye, or Rigaku .ras data with UTF-8/UTF-16/Shift-JIS auto-decoding, RFC 4180 quotes, 2-row [Name, Units] auto-promotion, and 'Name (Unit)' header parsing.",
       "path:str*; separator:str=''; encoding:str='auto'[auto|utf-8|shift_jis|utf-16]; header:bool=true; units_row:int|bool|null=null; skip_lines:int=0; strip_spaces:bool=true; simplify_spaces:bool=false; numeric:bool=true; with_comments:bool=false; name:str=''",
       "t = app.import_csv('tensile_sjis.csv', encoding='auto')" },
-    { "app.import_opj", "app", "Session.import_opj(path, *, codec=None)",
+    { "app.import_opj", "app", "Session.import_opj(path, *, codec='')",
       "Import an Origin .opj or Origin 2018+ .opju (ZIP or CPYUA) project file into the workspace.",
       "path:str*; codec:str=''", "app.import_opj('project.opju')" },
     { "app.import_xlsx", "app", "Session.import_xlsx(path, *, sheet=None, workbook=True)",
@@ -1182,9 +1196,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "List built-in curated Materials Science & physics sample datasets (Arrhenius, DP980 tensile, FCC Cu XRD, TiO2 Tauc, LiFePO4 EIS, DSC Kissinger, Si bands).",
       "category:str=''", "app.list_sample_datasets()" },
     { "app.load_sample_dataset", "app",
-      "Session.load_sample_dataset(dataset_id='arrhenius_diffusion', *, auto_plot=True, preset=None)",
+      "Session.load_sample_dataset(dataset_id, *, auto_plot=True, preset=None)",
       "Load a built-in curated scientific sample dataset into a worksheet/matrix and optionally create a publication-styled plot.",
-      "id:str='arrhenius_diffusion'; auto_plot:bool=true; preset:str=''",
+      "id:str='tensile_alznmg'; auto_plot:bool=true; preset:str=''",
       "res = app.load_sample_dataset('tensile_alznmg', auto_plot=True)" },
     { "app.list_windows", "app", "Session.list_windows(window_type=None)",
       "List open workspace windows (optionally filtered by Table, Matrix, MultiLayer, Graph3D, Note).",
@@ -1219,7 +1233,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "app.redo", "app", "Session.redo(window=None, *, graph=None, table=None, matrix=None)",
       "Redo the last undone operation on the given graph/table/matrix window. Without a window: redo the steps undone since the last new change, forward in the reverse order of the undos (as app.undo); when none is left, the stack the last RPC changed or undid, then the active window or the most recently modified stack is used.",
       "window:str=''; graph:str=''; table:str=''; matrix:str=''", "app.redo(table=tbl)" },
-    { "app.set_focus_hud", "app", "Session.set_focus_hud(enabled=None)",
+    { "app.set_focus_hud", "app", "Session.set_focus_hud(enabled=True)",
       "Enable, disable, or toggle the floating canvas Focus HUD.", "enabled:bool=true",
       "app.set_focus_hud(False)" },
     { "app.get_focus_hud", "app", "Session.get_focus_hud()",
@@ -1438,7 +1452,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
 
     // 3. Matrix (matrix.*)
     { "matrix.create", "matrix",
-      "Session.create_matrix(rows=32, cols=32, *, name=None, x_min=None, x_max=None, y_min=None, y_max=None)",
+      "Session.create_matrix(rows=32, cols=32, *, name=None, x_min=0.0, x_max=1.0, y_min=0.0, y_max=1.0)",
       "Create a 2D numeric Matrix window with optional physical X/Y coordinate bounds.",
       "rows:int=32; cols:int=32; name:str=''; x_min:float=null; x_max:float=null; y_min:float=null; y_max:float=null",
       "m = app.create_matrix(64, 64, name='Field', x_min=-1, x_max=1, y_min=-1, y_max=1)" },
@@ -1473,8 +1487,8 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Compute 2D FFT (or inverse 2D FFT) returning a new Matrix.",
       "matrix:str=''; inverse:bool=false; shift_center:bool=true", "spec = m.fft2d()" },
     { "matrix.filter2d", "matrix",
-      "MatrixProxy.filter2d(method='gaussian', *, sigma=1.5, radius=1, in_place=False, plot_heatmap=False)",
-      "Apply 2D image/surface filter ('gaussian', 'median', 'laplacian', 'sobel', 'planar_tilt').",
+      "MatrixProxy.filter2d(method='gaussian', *, sigma=1.2, radius=1, in_place=True, plot_heatmap=False)",
+      "Apply 2D image/surface filter ('gaussian', 'median', 'laplacian', 'sobel', 'planar_tilt'). The SDK method overwrites the matrix unless in_place=False; the RPC makes a new matrix unless in_place is true.",
       "matrix:str=''; method:str='gaussian'[gaussian|median|laplacian|sobel|planar_tilt]; sigma:float=1.5; radius:int=1; in_place:bool=false; plot_heatmap:bool=false",
       "m.filter2d('gaussian', sigma=1.2, in_place=True)" },
     { "matrix.analyze_2d_peaks", "matrix",
@@ -1531,9 +1545,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "table:str=''; cols:list=null; notched:bool=false; whisker_mode:str='1.5iqr'[1.5iqr|sd|se|minmax|p5_95|p10_90|p1_99]; show_points:bool=false; graph_name:str=''",
       "g = app.plot_box(tbl, ['BatchA', 'BatchB'])" },
     { "plot.violin", "plot",
-      "Session.plot_violin(table=None, cols=None, *, show_points=False, graph_name=None)",
+      "Session.plot_violin(table=None, cols=None, *, show_points=True, graph_name=None)",
       "Create a kernel-density violin plot across numeric columns.",
-      "table:str=''; cols:list=null; show_points:bool=false; graph_name:str=''",
+      "table:str=''; cols:list=null; show_points:bool=true; graph_name:str=''",
       "g = app.plot_violin(tbl, ['BatchA', 'BatchB'])" },
     { "plot.pareto", "plot",
       "Session.plot_pareto(table=None, category_col=None, value_col=None, *, graph_name=None)",
@@ -1553,7 +1567,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "table:str=''; x_col:int|str=null; y_col:int|str=null; u_col:int|str=null; v_col:int|str=null; mode:str='xyxy'[xyxy|xyam]; color:str=''; lw:float=null; head_length:int=null; head_angle:int=null; graph_name:str=''",
       "g = app.plot_vectors(tbl, 'X', 'Y', 'X2', 'Y2', mode='xyxy')" },
     { "plot.ternary", "plot",
-      "Session.plot_ternary(table=None, a_col=None, b_col=None, c_col=None, *, graph_name=None)",
+      "Session.plot_ternary(table, a_col=0, b_col=1, c_col=2, *, graph_name=None)",
       "Create a ternary composition plot from three columns (A + B + C).",
       "table:str=''; a_col:int|str=null; b_col:int|str=null; c_col:int|str=null; graph_name:str=''",
       "g = app.plot_ternary(tbl, 'Fe', 'Cr', 'Ni')" },
@@ -1577,7 +1591,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "matrix:str=''; style:str='surface'[surface|wireframe|hidden_line|bars|scatter]",
       "g3 = app.plot_3d_matrix(m, style='surface')" },
     { "plot.3d_xyz", "plot",
-      "Session.plot_3d_xyz(table=None, x_col=None, y_col=None, z_col=None, *, style='scatter')",
+      "Session.plot_3d_xyz(table, x_col=0, y_col=1, z_col=2, *, style='scatter')",
       "Create a 3D XYZ scatter, trajectory, bar, or ribbon plot from worksheet columns.",
       "table:str=''; x_col:int|str=null; y_col:int|str=null; z_col:int|str=null; style:str='scatter'[scatter|trajectory|bars|ribbon]",
       "g3 = app.plot_3d_xyz(tbl, 'X', 'Y', 'Z')" },
@@ -1587,7 +1601,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "on the surface grid (widened a little when f is constant), so the surface is not clipped; "
       "a given bound clips the surface there.",
       "formula:str*; x_min:float=-5; x_max:float=5; y_min:float=-5; y_max:float=5; "
-      "z_min:float=null(auto); z_max:float=null(auto)",
+      "z_min:float=null; z_max:float=null",
       "g3 = app.plot_3d_function('sin(x)*cos(y)')" },
 
     // 5. Graph Layout, Inspection, Styling & Export (graph.*)
@@ -1610,9 +1624,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graph:str=''; parent_layer:int=0; link_x:bool=true; link_y:bool=false; x_formula:str='x'; y_formula:str='y'",
       "g.add_linked_layer(link_x=True, x_formula='1000/x - 273.15')" },
     { "graph.add_inset_layer", "graph",
-      "GraphProxy.add_inset(*, source_layer=0, x_min=None, x_max=None, y_min=None, y_max=None, rel_x=0.55, rel_y=0.10, rel_w=0.38, rel_h=0.38, show_connectors=True)",
-      "Add a zoomed inset layer over a parent ROI while keeping parent active_layer intact.",
-      "graph:str=''; source_layer:int=0; x_min:float=null; x_max:float=null; y_min:float=null; y_max:float=null; rel_x:float=0.55; rel_y:float=0.10; rel_w:float=0.38; rel_h:float=0.38; show_connectors:bool=true",
+      "GraphProxy.add_inset(*, source_layer=0, x_min=None, x_max=None, y_min=None, y_max=None, rel_x=None, rel_y=None, rel_w=None, rel_h=None, show_connectors=True)",
+      "Add a zoomed inset layer over a parent ROI while keeping parent active_layer intact. Without rel_x .. rel_h (fractions of the parent frame) a free place is looked for; when only some are given the others are 0.54, 0.08, 0.38 and 0.38.",
+      "graph:str=''; source_layer:int=0; x_min:float=null; x_max:float=null; y_min:float=null; y_max:float=null; rel_x:float=null; rel_y:float=null; rel_w:float=null; rel_h:float=null; show_connectors:bool=true",
       "g.add_inset(x_min=0.0, x_max=0.5, y_min=0.0, y_max=450.0, show_connectors=True)" },
     { "graph.add_inset", "graph",
       "GraphProxy.add_inset(*, source_layer=0, x_min=None, x_max=None, y_min=None, y_max=None, show_connectors=True)",
@@ -1620,9 +1634,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graph:str=''; source_layer:int=0; x_min:float=null; x_max:float=null; y_min:float=null; y_max:float=null; show_connectors:bool=true",
       "g.add_inset(x_min=0.0, x_max=0.5)" },
     { "graph.arrange_layers", "graph",
-      "GraphProxy.arrange_layers(rows=1, cols=1, *, row_spacing=None, col_spacing=None, share_x=False, share_y=False)",
-      "Arrange primary layers into a rows x cols multi-panel grid.",
-      "graph:str=''; rows:int=1; cols:int=1; row_spacing:int=null; col_spacing:int=null; left_margin:int=null; right_margin:int=null; top_margin:int=null; bottom_margin:int=null; share_x:bool=false; share_y:bool=false; fit:bool=false",
+      "GraphProxy.arrange_layers(rows=None, cols=None, *, row_spacing=None, col_spacing=None, share_x=False, share_y=False)",
+      "Arrange primary layers into a rows x cols multi-panel grid (rows and cols keep their current value when left out).",
+      "graph:str=''; rows:int=null; cols:int=null; row_spacing:int=null; col_spacing:int=null; left_margin:int=null; right_margin:int=null; top_margin:int=null; bottom_margin:int=null; share_x:bool=false; share_y:bool=false; fit:bool=false",
       "g.arrange_layers(rows=2, cols=2)" },
     { "graph.merge_graphs", "graph",
       "Session.merge_graphs(graphs, *, rows=0, cols=0, name=None, panel_labels=True)",
@@ -1630,9 +1644,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graphs:list[str]*; rows:int=0; cols:int=0; name:str=''; panel_labels:bool=true; close_sources:bool=false",
       "merged = app.merge_graphs([g1, g2], rows=1, cols=2)" },
     { "graph.set_page_size", "graph",
-      "GraphProxy.set_page_size(width, height, *, unit='mm', dpi=300, page_view=True, zoom=1.0)",
-      "Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI.",
-      "graph:str=''; width:float*; height:float*; unit:str='mm'[mm|cm|inch|px]; dpi:int=300; page_view:bool=true; zoom:float=1.0",
+      "GraphProxy.set_page_size(width, height, unit='mm', dpi=300, *, page_view=None, zoom=None)",
+      "Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI. Settings that are left out in the RPC keep their current value.",
+      "graph:str=''; width:float*; height:float*; unit:str=null[mm|cm|inch|px]; dpi:int=null; page_view:bool=null; zoom:float=null",
       "g.set_page_size(85, 65, unit='mm', dpi=600)" },
     { "graph.fit_page_to_layers", "graph", "GraphProxy.fit_page_to_layers(margin_px=14)",
       "Resize the page to tightly wrap all layers.", "graph:str=''; margin_px:int=14",
@@ -1640,7 +1654,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "graph.fit_layers_to_page", "graph", "GraphProxy.fit_layers_to_page()",
       "Refit all primary layers into the current physical page dimensions.", "graph:str=''",
       "g.fit_layers_to_page()" },
-    { "graph.apply_style_preset", "graph", "GraphProxy.apply_style_preset(preset='isij_85mm')",
+    { "graph.apply_style_preset", "graph", "GraphProxy.apply_style_preset(preset)",
       "Apply one-click journal/slide typography & sizing preset ('isij_85mm', 'lab_slide_83mm', 'slide_28pt', 'journal_2col_175mm', or custom user preset).",
       "graph:str=''; preset:str='isij_85mm'[isij_85mm|lab_slide_83mm|slide_28pt|journal_2col_175mm]",
       "g.apply_style_preset('isij_85mm')" },
@@ -1680,18 +1694,18 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graph:str=''; axis:str='right'[x|y|top|right]; curve:int|str=null; reset:bool=false; layer:int=null",
       "g.sync_axis_color('right', curve=1)" },
     { "graph.set_axis_break", "graph",
-      "GraphProxy.set_axis_break(axis='x', *, enabled=True, start=None, end=None, position_pct=50.0, log_before=None, log_after=None, layer=None)",
+      "GraphProxy.set_axis_break(axis='x', *, enabled=True, start=None, end=None, position_pct=0.5, log_before=None, log_after=None, layer=None)",
       "Enable or disable a discontinuous scale break on an axis.",
-      "graph:str=''; axis:str='x'[x|y|top|right]; enabled:bool=true; start:float=null; end:float=null; position_pct:float=50.0; log_before:bool=null; log_after:bool=null; layer:int=null",
+      "graph:str=''; axis:str='x'[x|y|top|right]; enabled:bool=true; start:float=null; end:float=null; position_pct:float=0.5; log_before:bool=null; log_after:bool=null; layer:int=null",
       "g.set_axis_break('x', start=5.0, end=45.0)" },
     { "graph.step_zoom_history", "graph", "GraphProxy.step_zoom_history(direction='back', *, layer=None)",
       "Step backward or forward through interactive/RPC axis zoom history.",
       "graph:str=''; direction:str='back'[back|forward]; layer:int=null",
       "g.step_zoom_history('back')" },
     { "graph.add_reference_line", "graph",
-      "GraphProxy.add_reference_line(*, orientation='horizontal', value=0.0, label='', color='#444444', style='dash', width=1.2, layer=None)",
+      "GraphProxy.add_reference_line(*, orientation='horizontal', value=0.0, label='', color='#1E66B8', style='dash', width=1.5, layer=None)",
       "Add a horizontal or vertical constant/statistical reference line.",
-      "graph:str=''; orientation:str='horizontal'[horizontal|vertical]; value:float=0.0; stat_mode:str=''; label:str=''; color:str='#444444'; style:str='dash'[solid|dash|dot|dashdot]; width:float=1.2; layer:int=null",
+      "graph:str=''; orientation:str='horizontal'[horizontal|vertical]; value:float=0.0; stat_mode:str=''; label:str=''; color:str='#1E66B8'; style:str='dash'[solid|dash|dot|dashdot]; width:float=1.5; layer:int=null",
       "g.add_reference_line(orientation='horizontal', value=410.0, label='0.2% Proof Stress')" },
     { "graph.remove_reference_line", "graph", "GraphProxy.remove_reference_line(index, *, layer=None)",
       "Remove a single reference line by 0-based index from a layer.",
@@ -1700,9 +1714,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Clear all reference lines on a graph layer.", "graph:str=''; layer:int=null",
       "g.clear_reference_lines()" },
     { "graph.add_shaded_band", "graph",
-      "GraphProxy.add_shaded_band(x, y_low, y_high, *, color='#4C78A8', alpha=55, label='', layer=None)",
+      "GraphProxy.add_shaded_band(x, y_low, y_high, *, color='#1E66B8', alpha=55, label='', layer=None)",
       "Add a translucent shaded confidence/tolerance band polygon.",
-      "graph:str=''; x:list[float]*; y_low:list[float]*; y_high:list[float]*; color:str='#4C78A8'; alpha:float=55; label:str=''; layer:int=null",
+      "graph:str=''; x:list[float]*; y_low:list[float]*; y_high:list[float]*; color:str='#1E66B8'; alpha:float=55; label:str=''; layer:int=null",
       "g.add_shaded_band([0, 10], [95, 95], [105, 105], label='95% CI')" },
     { "graph.set_grid", "graph", "GraphProxy.set_grid(*, x_major=False, y_major=False, x_minor=False, y_minor=False, layer=None)",
       "Configure major and minor X/Y grid lines.",
@@ -1728,9 +1742,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "x_offset moves curve k right by k x x_offset % of the widest x span. normalize scales each curve to 0..1 first; reset=true (or mode 'none') removes the offsets.",
       "graph:str=''; mode:int|str=1; y_offset:float=15.0; x_offset:float=0.0; auto_waterfall:bool=true; normalize:bool=false; reset:bool=false; layer:int=null",
       "g.set_stack_offsets(y_offset_pct=10)" },
-    { "graph.apply_series_scheme", "graph", "GraphProxy.apply_series_scheme(scheme='okabe_ito', *, group_size=2, layer=None)",
+    { "graph.apply_series_scheme", "graph", "GraphProxy.apply_series_scheme(scheme='bw_hollow_filled', layer=None, *, group_size=None)",
       "Apply multi-curve publication styling scheme ('okabe_ito', 'bw_hollow_filled', 'blue_red_hollow', 'muted_categorical', 'cool_to_warm', 'viridis', 'origin_classic').",
-      "graph:str=''; scheme:str='okabe_ito'[okabe_ito|bw_hollow_filled|blue_red_hollow|muted_categorical|cool_to_warm|viridis|origin_classic]; group_size:int=2; layer:int=null",
+      "graph:str=''; scheme:str='bw_hollow_filled'[okabe_ito|bw_hollow_filled|blue_red_hollow|muted_categorical|cool_to_warm|viridis|origin_classic]; group_size:int=null; layer:int=null",
       "g.apply_series_scheme('okabe_ito')" },
     { "graph.apply_palette", "graph",
       "GraphProxy.apply_palette(palette='okabe_ito', *, sequential=False, apply_to_symbols=True, layer=None)",
@@ -1785,9 +1799,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "graph.clear_masks", "graph", "GraphProxy.clear_masks(curve=None, *, layer=None)",
       "Clear all masked points on one curve or all curves on a layer.",
       "graph:str=''; curve:int|str=null; layer:int=null", "g.clear_masks()" },
-    { "graph.export", "graph", "GraphProxy.export(path, *, dpi=300, transparent=False)",
-      "Export 2D or 3D graph to PDF, SVG, EPS, EMF, PNG, or TIFF.",
-      "graph:str=''; path:str*; dpi:int=300; transparent:bool=false; format:str=''",
+    { "graph.export", "graph", "GraphProxy.export(path, dpi=None, transparent=False, *, format=None, quality=None)",
+      "Export 2D or 3D graph to PDF, SVG, EMF, PNG, TIFF, JPEG or BMP. The format follows the extension of path unless format is given; dpi is the page dpi of the graph when left out. EPS / PS cannot be written: such a request gives a PDF at path + '.pdf' and a warning.",
+      "graph:str=''; path:str*; dpi:int=null; transparent:bool=false; format:str=''[pdf|svg|emf|png|tif|tiff|jpg|jpeg|bmp]; quality:int=100",
       "g.export('figure1.pdf', dpi=600)" },
     { "graph.copy_image", "graph", "GraphProxy.copy_image(dpi=300)",
       "Copy rendered graph raster image to the system clipboard.", "graph:str=''; dpi:int=300",
@@ -1843,7 +1857,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "analysis.fit_nonlinear", "analysis",
       "Session.fit_nonlinear(*, model=None, formula=None, graph=None, curve=None, init_params=None, bounds=None, fixed=None, max_iter=1000, plot_curve=True, fit_label=None)",
       "Fit a built-in nonlinear model ('Gauss'/'Gaussian', 'GaussAmp', 'Lorentz'/'Lorentzian', 'PseudoVoigt1', 'Boltzmann', 'Arrhenius', 'Hollomon', 'Voce') or custom muParser formula. Weighting defaults as in analysis.fit_linear; 'weighting' and 'errors_scaled' in the result tell which was used.",
-      "model:str=''; formula:str=''; param_names:list=null; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; init_params:dict=null; bounds:dict=null; fixed:list|dict=null; max_iter:int=1000; tolerance:float=1e-7; points:int=200; plot_curve:bool=true; fit_label:str=''; weighting:str=null[none|instrumental|direct|statistical|proportional|variance|dataset]; weight_col:int|str=null; scale_errors:bool=null",
+      "model:str=''; formula:str=''; param_names:list=null; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; init_params:dict=null; bounds:dict=null; fixed:list|dict=null; max_iter:int=1000; tolerance:float=1e-7; points:int=100; plot_curve:bool=true; fit_label:str=''; weighting:str=null[none|instrumental|direct|statistical|proportional|variance|dataset]; weight_col:int|str=null; scale_errors:bool=null",
       "res = app.fit_nonlinear(graph=g, model='Gaussian')" },
     { "analysis.fit_global", "analysis",
       "Session.fit_global(*, graph=None, curves=None, model=None, formula=None, shared_params=None, max_iter=200)",
@@ -1984,7 +1998,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "curvemath.interpolate", "curvemath",
       "Session.interpolate_curve(*, method='linear', points=200, x_min=None, x_max=None, graph=None, curve=None)",
       "Interpolate curve onto a uniform grid ('linear' >=2 pts, 'spline'/'cubic' >=4 pts, 'akima' >=5 pts).",
-      "method:str='linear'[linear|spline|akima]; points:int=200; x_min:float=null; x_max:float=null; graph:str=''; curve:int|str=null",
+      "method:str='linear'[linear|cubic|spline|akima]; points:int=200; x_min:float=null; x_max:float=null; graph:str=''; curve:int|str=null",
       "app.interpolate_curve(graph=g, method='akima', points=300)" },
     { "curvemath.subtract_line", "curvemath",
       "Session.subtract_line(*, x1=0.0, y1=0.0, x2=1.0, y2=0.0, graph=None)",
@@ -2003,9 +2017,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Compute enclosed hysteresis/cyclic loop polygon area via Shoelace theorem.",
       "graph:str=''; curve:int|str=null", "app.polygon_area(graph=g)" },
     { "curvemath.fill_between", "curvemath",
-      "Session.fill_between(graph=None, curve_a=0, curve_b=1, *, color='#4C78A8', alpha=55)",
+      "Session.fill_between(graph=None, curve_a=0, curve_b=1, *, color='#1E66B8', alpha=55)",
       "Shade the region between two curves on a graph layer.",
-      "graph:str=''; curve_a:int|str=0; curve_b:int|str=1; color:str='#4C78A8'; alpha:float=55",
+      "graph:str=''; curve_a:int|str=0; curve_b:int|str=1; color:str='#1E66B8'; alpha:float=55",
       "app.fill_between(g, 0, 1)" },
     { "curvemath.offset_yield", "curvemath",
       "Session.analyze_tensile(graph=None, curve=None, *, offset=0.002, strain_in_percent=None, elastic_min=None, elastic_max=None, plot_construction=True, add_callout=True, create_true_stress_table=False)",
@@ -2043,7 +2057,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; wavelength:float=1.540598; xray_energy_kev:float=null; radiation:str=''; instr_fwhm:float=0.05; scherrer_k:float=0.90; crystal_system:str='fcc'[fcc|bcc|sc|hcp|none]; c_over_a:float=1.633; strip_kalpha2:bool=false; add_top_d_axis:bool=true; create_wh_plot:bool=true",
       "res = app.analyze_xrd(graph=g, crystal_system='fcc')" },
     { "curvemath.bragg_convert", "curvemath",
-      "Session.bragg_convert(*, mode='2theta_to_d', wavelength=1.540598, values=None, table=None, col=0, graph=None)",
+      "Session.bragg_convert(*, mode='d_spacing', wavelength=1.540598, values=None, table=None, col=0, graph=None)",
       "Convert diffraction coordinates between 2theta (deg), d-spacing (Angstrom), and scattering vector q (Angstrom^-1) on arrays, worksheet columns, or linked top axes.",
       "mode:str='2theta_to_d'[2theta_to_d|d_to_2theta|2theta_to_q|q_to_2theta|d_to_q|q_to_d]; wavelength:float=1.540598; xray_energy_kev:float=null; radiation:str=''; values:list[float]=null; table:str=''; col:int|str=0; out_col:str=''; graph:str=''; add_top_axis:bool=false",
       "res = app.bragg_convert(mode='2theta_to_d', values=[43.32, 50.45, 74.13])" },
@@ -2170,7 +2184,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "digitizer.extract", "digitizer",
       "Session.digitize(image_path, *, cal_points=None, color='#DC1E1E', tolerance=50, mode='auto_curve')",
       "Calibrate axes on a bitmap figure image (4 axis points, 3 L-axis points [Origin, X2, Y2], or 2 corners) and extract calibrated (X, Y) curve data.",
-      "image_path:str*; cal_points:list=null; color:str='#DC1E1E'; tolerance:int=50; samples:int=100; mode:str='auto_curve'[auto_curve]; plot:bool=false; table_name:str=''",
+      "image_path:str*; cal_points:list=null; color:str='#DC1E1E'; tolerance:int=50; samples:int=100; mode:str='auto_curve'; plot:bool=false; table_name:str=''",
       "app.digitize('paper_fig.png', cal_points=[[50, 350, 0.0], [450, 350, 10.0], [50, 350, 0.0], [50, 50, 100.0]])" }
 };
 
