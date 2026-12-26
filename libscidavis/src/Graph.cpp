@@ -2813,6 +2813,8 @@ bool writeUserFramePresetsJson(const QVector<Graph::UserFramePreset> &presets, Q
     const QString path = Graph::userFramePresetsFilePath();
     const QFileInfo fi(path);
     QDir().mkpath(fi.absolutePath());
+    if (!MultiLayer::keepDamagedPresetsFile(path, errOut))
+        return false;
 
     QJsonArray arr;
     for (const Graph::UserFramePreset &p : presets)

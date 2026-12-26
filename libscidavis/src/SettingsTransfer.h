@@ -39,8 +39,9 @@ public:
 
     //! Lab defaults (priority: the user's own value > lab defaults > built-in default).
     //! For each key of \a labIniPath: written to \a user when \a user has no such key, or
-    //! when the user's value is still the one seeded from an earlier lab file (so a revised
-    //! lab file reaches users who did not change that setting). Seeded values are recorded
+    //! when the user's value is still the built-in default (saveSettings() stores all of them)
+    //! or the one seeded from an earlier lab file (so a revised lab file reaches users who did
+    //! not change that setting). The lab value of every key looked at first is recorded
     //! under "LabDefaults/Applied/<key>". Returns the number of keys written (0 if the file
     //! does not exist).
     static int applyLabDefaults(QSettings &user, const QString &labIniPath);

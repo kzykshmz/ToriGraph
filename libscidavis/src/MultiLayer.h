@@ -169,6 +169,10 @@ public:
     GraphStylePresetSpec captureStylePresetSpec(const QString &name = QString()) const;
 
     static QString userStylePresetsFilePath();
+    //! Call before replacing the user's presets file \a path (style or axis frame presets): a
+    //! file that is not valid JSON was listed as empty and is renamed to "<path>.damaged", so
+    //! that its presets are not lost. Returns false if it cannot be read or renamed.
+    static bool keepDamagedPresetsFile(const QString &path, QString *errOut = nullptr);
     static QVector<GraphStylePresetSpec> defaultBuiltInStylePresets();
     static QVector<GraphStylePresetSpec> listStylePresets();
     static bool findStylePreset(const QString &idOrName, GraphStylePresetSpec *outSpec);

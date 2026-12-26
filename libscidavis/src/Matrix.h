@@ -234,6 +234,11 @@ public slots:
 
     //! Format the matrix format in a string to save it in a template file
     QString saveAsTemplate(const QString &info);
+    //! Set formula, coordinates, number format and column width from the lines of a template file
+    /**
+     * The formula is set but not calculated.
+     */
+    void restore(const QStringList &lines);
 
     //! Return a string to save the matrix in a project file (\<matrix\> section)
     QString saveToString(const QString &info);

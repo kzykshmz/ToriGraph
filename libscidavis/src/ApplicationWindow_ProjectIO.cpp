@@ -2603,6 +2603,10 @@ void ApplicationWindow::openTemplate()
                                     mat->setFormula(newF);
                             }
                         }
+                        if (Matrix *mat = qobject_cast<Matrix *>(w)) {
+                            if (!mat->formula().trimmed().isEmpty())
+                                mat->recalculate();
+                        }
                         restoreWindowGeometry(this, w, geometry);
                     }
                 }
@@ -4419,6 +4423,10 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             if (fList.size() >= 5) {
                 ag = (Graph *)plot->addLayer(fList[1].toInt(), fList[2].toInt(), fList[3].toInt(),
                                              fList[4].toInt());
+                // A template: the axes of its curves keep their own scale while it is read.
+                for (const QString &line : list)
+                    if (ag && line.startsWith(QLatin1String("<ToriTemplateCurveStyle")))
+                        ag->restorePhase5Tag(line);
                 ag->blockSignals(true);
                 ag->enableAutoscaling(autoscale2DPlots);
                 // New layers start unfilled, but layers read from a file keep the old white
@@ -6744,6 +6752,19 @@ bool ApplicationWindow::saveFolder(Folder *folder, const QString &fn)
  */
 bool ApplicationWindow::writeProjectFile(Folder *folder, const QString &projectPath)
 {
+    // Replacing by rename also works on a file marked read-only and would drop the mark.
+    const QFileInfo target(projectPath);
+    if (target.exists() && !target.isWritable()) {
+        if (!isNonInteractiveContext(this)) {
+            SafeModal::critical(
+                    this, tr("Project not saved"),
+                    tr("<html>The file <em>%1</em> is marked read-only and has not been "
+                       "changed.<br><br>Please use \"Save Project As\" with a different "
+                       "name.</html>")
+                            .arg(QDir::toNativeSeparators(projectPath).toHtmlEscaped()));
+        }
+        return false;
+    }
     if (!projectPath.endsWith(QLatin1String(".gz"), Qt::CaseInsensitive))
         return saveFolder(folder, projectPath);
 
@@ -6986,30 +7007,45 @@ void ApplicationWindow::applyTemplateToActiveTable()
         return;
     t = safeT.data();
 
+    const int startRow = (t->selectedRowCount(false) >= 2) ? t->firstSelectedRow(false) : 0;
+    const int endRow = (t->selectedRowCount(false) >= 2) ? t->lastSelectedRow(false)
+                                                         : qMax(0, t->numRows() - 1);
+    plotTableOnTemplate(ml, t, yCols, startRow, endRow, true);
+    activateSubWindow(ml);
+    emit ml->modifiedPlot();
+    if (d_graph_inspector_dock)
+        d_graph_inspector_dock->setTargetMultiLayer(ml, true);
+    updateUndoRedoActionsForActiveWindow();
+    emit modified();
+}
+
+bool ApplicationWindow::plotTableOnTemplate(MultiLayer *ml, Table *t, const QStringList &yCols,
+                                            int startRow, int endRow, bool autoScale)
+{
     Graph *ag = ml->activeGraph();
     if (!ag && !ml->layersList().isEmpty())
         ag = ml->layersList().first();
     if (!ag)
         ag = ml->addLayer();
 
-    const int startRow = (t->selectedRowCount(false) >= 2) ? t->firstSelectedRow(false) : 0;
-    const int endRow = (t->selectedRowCount(false) >= 2) ? t->lastSelectedRow(false)
-                                                         : qMax(0, t->numRows() - 1);
     const int curveStyle = (!ag->templateCurveStyles().isEmpty())
             ? ag->templateCurveStyles().first().curveType
             : defaultCurveStyle;
 
     while (ag->curves() > 0)
         ag->removeCurve(0);
+    ag->setDrawingOnTemplate(true);
     ag->insertCurvesList(t, yCols, curveStyle, defaultCurveLineWidth, defaultSymbolSize, startRow,
                          endRow);
     ag->applyTemplateCurveStylesToAll();
+    ag->setDrawingOnTemplate(false);
     if (!ag->hasLegend())
         ag->newLegend();
     else
         ag->reconstructLegend();
     applyWorksheetMetadataToGraph(ag, t, yCols, curveStyle);
-    ag->setAutoScale();
+    if (autoScale)
+        ag->setAutoScale();
     ag->replot();
     if (ml->pageViewMode()) {
         ml->fitLayersToPage();
@@ -7020,10 +7056,5 @@ void ApplicationWindow::applyTemplateToActiveTable()
     if (ml->undoStack())
         ml->undoStack()->clear();
     customMenu(ml);
-    activateSubWindow(ml);
-    emit ml->modifiedPlot();
-    if (d_graph_inspector_dock)
-        d_graph_inspector_dock->setTargetMultiLayer(ml, true);
-    updateUndoRedoActionsForActiveWindow();
-    emit modified();
+    return ag->curves() > 0;
 }

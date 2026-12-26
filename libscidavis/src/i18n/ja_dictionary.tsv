@@ -6475,6 +6475,8 @@ Reset Settin&gs...	設定を初期化(&G)...
 95% CI	95%信頼区間
 <html>The compressed project file <em>%1</em> could not be written:<br>%2<br><br>If there already was a version of this project on disk, it has not been changed.</html>	<html>圧縮プロジェクトファイル <em>%1</em> を書き込めませんでした:<br>%2<br><br>ディスク上に以前のプロジェクトファイルがある場合、そのファイルは変更されていません。</html>
 <html>The project could not be written to disk:<br>%1<br><br>The incomplete file is <em>%2</em>. If there already was a version of this project on disk, it has not been touched.</html>	<html>プロジェクトをディスクに書き込めませんでした:<br>%1<br><br>書きかけのファイルは <em>%2</em> です。ディスク上に以前のプロジェクトファイルがある場合、そのファイルは変更されていません。</html>
+The .uxd file lists only counts and has no _START or _STEPSIZE, so the angles cannot be calculated.	この .uxd ファイルにはカウント値だけがあり、_START か _STEPSIZE がないため、角度を計算できません。
+<html>The file <em>%1</em> is marked read-only and has not been changed.<br><br>Please use "Save Project As" with a different name.</html>	<html><em>%1</em> は読み取り専用のため、変更していません。<br><br>「名前を付けて保存」で別の名前を指定してください。</html>
 <html>The project file could not be replaced:<br>%1<br><br>The file <em>%2</em> has not been changed. It may be in use by another program (for example a file synchronization service). Your current data was written to <em>%3</em>.<br><br>Please try saving again, or use "Save Project As" with a different name.</html>	<html>プロジェクトファイルを置き換えられませんでした:<br>%1<br><br><em>%2</em> は変更されていません。ほかのプログラム(Dropbox などの同期ソフト)が使用中の可能性があります。現在のデータは <em>%3</em> に書き出してあります。<br><br>もう一度保存するか、「名前を付けて保存」で別の名前を指定してください。</html>
 A ZIP entry name is too long.	ZIP の項目名が長すぎます。
 A ZIP entry needs a name.	ZIP の項目に名前がありません。

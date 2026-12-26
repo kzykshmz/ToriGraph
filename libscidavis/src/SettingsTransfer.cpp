@@ -6,6 +6,7 @@
 #include "SettingsTransfer.h"
 
 #include "ApplicationWindow.h"
+#include "Graph.h"
 #include "I18nJapanese.h"
 #include "MultiLayer.h"
 #include "SafeModalDialog.h"
@@ -20,8 +21,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonDocument>
-#include <QJsonParseError>
 #include <QList>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPair>
 #include <QPointer>
@@ -37,8 +38,17 @@ namespace {
 
 const char *const kLabGroup = "LabDefaults";
 const char *const kLabAppliedPrefix = "LabDefaults/Applied/";
-//! Key under which graph_style_presets.json travels inside an exported INI file.
-const char *const kStylePresetsKey = "GraphStylePresets/JsonBase64";
+//! User presets kept in a JSON file of their own, and the key under which that file travels
+//! inside an exported INI file.
+struct PresetsFile
+{
+    const char *key;
+    QString (*path)();
+};
+const PresetsFile kPresetsFiles[] = {
+    { "GraphStylePresets/JsonBase64", &MultiLayer::userStylePresetsFilePath },
+    { "AxisFramePresets/JsonBase64", &Graph::userFramePresetsFilePath },
+};
 
 bool s_saveSuppressed = false;
 
@@ -122,14 +132,174 @@ bool sameSettingValue(const QVariant &a, const QVariant &b)
     return a == b;
 }
 
-//! graph_style_presets.json belongs to the application's own settings only. A QSettings object
+const PresetsFile *presetsFileOfKey(const QString &key)
+{
+    for (const PresetsFile &pf : kPresetsFiles) {
+        if (key == QLatin1String(pf.key))
+            return &pf;
+    }
+    return nullptr;
+}
+
+//! The presets files belong to the application's own settings only. A QSettings object
 //! created elsewhere (tests, tools converting an INI file) must neither read, overwrite nor delete
-//! the real per-user presets file, so it gets an empty path here.
-QString stylePresetsFileFor(const QSettings &s)
+//! the real per-user presets files, so it gets an empty path here.
+QString presetsPathFor(const QSettings &s, const PresetsFile &pf)
 {
     if (&s != &ApplicationWindow::getSettings())
         return QString();
-    return MultiLayer::userStylePresetsFilePath();
+    return pf.path();
+}
+
+//! The JSON text stored under a presets key, empty if it is damaged.
+QByteArray presetsJsonFrom(const QVariant &value)
+{
+    const QByteArray json = QByteArray::fromBase64(value.toString().toLatin1());
+    return QJsonDocument::fromJson(json).isNull() ? QByteArray() : json;
+}
+
+//! The built-in defaults as ApplicationWindow::saveSettings() writes them at every exit (suite
+//! 226m compares the two). A stored value equal to one of these was not changed by the user.
+bool isBuiltInDefault(const QString &key, const QVariant &value)
+{
+    static const struct
+    {
+        const char *key;
+        const char *value; //!< lists joined with '|'
+    } kDefaults[] = {
+        { "General/AutoSearchUpdates", "false" },
+        { "General/ShowWindowsPolicy", "1" },
+        { "General/TabbedWorkspaceView", "true" },
+        { "General/WorkspaceLayoutMode", "tabbed" },
+        { "General/SplitWorkspaceLeftRatio", "0.4" },
+        { "General/UiStyle", "origin" },
+        { "General/Style", "" },
+        { "General/AutoSave", "true" },
+        { "General/AutoSaveTime", "15" },
+        { "General/UndoLimit", "50" },
+        { "General/ScriptingLang", "muParser" },
+        { "General/LocaleUseGroupSeparator", "false" },
+        { "General/DecimalDigits", "6" },
+        { "General/DefaultNumericFormat", "g" },
+        { "General/Font", "Arial|12|50|0" },
+        { "General/Dialogs/ExtendedOpenDialog", "true" },
+        { "General/Dialogs/ExtendedExportDialog", "true" },
+        { "General/Dialogs/ExtendedImportAsciiDialog", "false" },
+        { "General/Dialogs/ExtendedPlotDialog", "true" },
+        { "General/Dialogs/AddRemoveCurves/Width", "700" },
+        { "General/Dialogs/AddRemoveCurves/Height", "400" },
+        { "General/Dialogs/AddRemoveCurves/ShowCurrentFolder", "false" },
+        { "General/Colors/Workspace", "#ffe8edf4" },
+        { "General/Colors/Panels", "#ffffffff" },
+        { "General/Colors/PanelsText", "#ff000000" },
+        { "General/Paths/LockToolbars", "false" },
+        { "UserFunctions/FitFunctions", "" },
+        { "UserFunctions/SurfaceFunctions", "" },
+        { "UserFunctions/xFunctions", "" },
+        { "UserFunctions/yFunctions", "" },
+        { "UserFunctions/rFunctions", "" },
+        { "UserFunctions/thetaFunctions", "" },
+        { "Confirmations/Folder", "true" },
+        { "Confirmations/Table", "true" },
+        { "Confirmations/Matrix", "true" },
+        { "Confirmations/Plot2D", "true" },
+        { "Confirmations/Plot3D", "true" },
+        { "Confirmations/Note", "true" },
+        { "Tables/DisplayComments", "true" },
+        { "Tables/Fonts", "Arial|12|50|0|Arial|12|50|0" },
+        { "Tables/Colors/Background", "#ffffffff" },
+        { "Tables/Colors/Text", "#ff000000" },
+        { "Tables/Colors/Header", "#ff000000" },
+        { "2DPlots/General/Title", "false" },
+        { "2DPlots/General/AllAxes", "true" },
+        { "2DPlots/General/CanvasFrame", "false" },
+        { "2DPlots/General/CanvasFrameWidth", "0" },
+        { "2DPlots/General/Margin", "14" },
+        { "2DPlots/General/AxesBackbones", "true" },
+        { "2DPlots/General/AxesLineWidth", "1" },
+        { "2DPlots/General/Autoscale", "true" },
+        { "2DPlots/General/AutoScaleFonts", "false" },
+        { "2DPlots/General/AutoResizeLayers", "true" },
+        { "2DPlots/General/Antialiasing", "true" },
+        { "2DPlots/General/DataInFront", "true" },
+        { "2DPlots/General/ScaleLayersOnPrint", "false" },
+        { "2DPlots/General/PrintCropmarks", "false" },
+        { "2DPlots/General/Fonts",
+          "Arial|22|50|0|Arial|20|50|0|Arial|18|50|0|Arial|22|50|0" },
+        { "2DPlots/Curves/Style", "2" },
+        { "2DPlots/Curves/LineWidth", "2" },
+        { "2DPlots/Curves/SymbolSize", "9" },
+        { "2DPlots/Ticks/MajTicksStyle", "3" },
+        { "2DPlots/Ticks/MinTicksStyle", "3" },
+        { "2DPlots/Ticks/MinTicksLength", "2" },
+        { "2DPlots/Ticks/MajTicksLength", "4" },
+        { "2DPlots/Ticks/LineWidth", "0" },
+        { "2DPlots/Legend/FrameStyle", "0" },
+        { "2DPlots/Legend/TextColor", "#ff000000" },
+        { "2DPlots/Legend/BackgroundColor", "#00ffffff" },
+        { "2DPlots/Legend/Transparency", "0" },
+        { "2DPlots/Arrows/Width", "1" },
+        { "2DPlots/Arrows/Color", "#ff000000" },
+        { "2DPlots/Arrows/HeadLength", "4" },
+        { "2DPlots/Arrows/HeadAngle", "45" },
+        { "2DPlots/Arrows/HeadFill", "true" },
+        { "2DPlots/Arrows/LineStyle", "SolidLine" },
+        { "2DPlots/LastGraphSettings/HasSettings", "false" },
+        { "3DPlots/Legend", "true" },
+        { "3DPlots/Projection", "false" },
+        { "3DPlots/Antialiasing", "true" },
+        { "3DPlots/Resolution", "1" },
+        { "3DPlots/Orthogonal", "false" },
+        { "3DPlots/Autoscale", "true" },
+        { "3DPlots/Fonts", "Arial|14|50|0|Arial|10|50|0|Arial|12|50|0" },
+        { "3DPlots/Colors/MaxData", "blue" },
+        { "3DPlots/Colors/Labels", "#000000" },
+        { "3DPlots/Colors/Mesh", "#000000" },
+        { "3DPlots/Colors/Grid", "#000000" },
+        { "3DPlots/Colors/MinData", "red" },
+        { "3DPlots/Colors/Numbers", "#000000" },
+        { "3DPlots/Colors/Axes", "#000000" },
+        { "3DPlots/Colors/Background", "#ffffff" },
+        { "Fitting/OutputPrecision", "4" },
+        { "Fitting/PasteResultsToPlot", "true" },
+        { "Fitting/WriteResultsToLog", "true" },
+        { "Fitting/GenerateFunction", "true" },
+        { "Fitting/Points", "100" },
+        { "Fitting/GeneratePeakCurves", "true" },
+        { "Fitting/PeaksColor", "#ff00ff00" },
+        { "Fitting/ScaleErrors", "false" },
+        { "Fitting/TwoPointsLinearFit", "true" },
+        { "ImportASCII/ColumnSeparator", "\\t" },
+        { "ImportASCII/IgnoreLines", "0" },
+        { "ImportASCII/RenameColumns", "true" },
+        { "ImportASCII/StripSpaces", "false" },
+        { "ImportASCII/SimplifySpaces", "false" },
+        { "ImportASCII/AsciiFileTypeFilter", "*" },
+        { "ImportASCII/AsciiImportLocale", "C" },
+        { "ImportASCII/ConvertToNumeric", "true" },
+        { "ExportImage/ImageFileTypeFilter", ".png" },
+        { "ExportImage/ExportTransparency", "false" },
+        { "ExportImage/ImageQuality", "100" },
+        { "ExportImage/Resolution", "600" },
+        { "ExportImage/ExportColor", "true" },
+        { "ExportImage/ExportPageSize", "30" },
+        { "ExportImage/KeepAspect", "true" },
+        { "ExportImage/Orientation", "1" },
+    };
+    // value.toString() is empty for a list of several entries
+    const QString text = (value.type() == QVariant::StringList || value.type() == QVariant::List)
+            ? value.toStringList().join(QLatin1Char('|'))
+            : value.toString();
+    const QString systemLocale = QLocale::system().name();
+    if (key == QLatin1String("General/Language"))
+        return text == systemLocale.section(QLatin1Char('_'), 0, 0);
+    if (key == QLatin1String("General/Locale"))
+        return text == systemLocale;
+    for (const auto &d : kDefaults) {
+        if (key == QLatin1String(d.key))
+            return text == QLatin1String(d.value);
+    }
+    return false;
 }
 
 class SettingsActionHub : public QObject
@@ -296,15 +466,15 @@ int SettingsTransfer::exportToIni(QSettings &src, const QString &path, QString *
             out.setValue(key, src.value(key));
             ++n;
         }
-        // user graph style presets live in a separate JSON file; carry them along (C5-5)
-        {
-            const QString presetsFile = stylePresetsFileFor(src);
+        // the user's presets live in separate JSON files; carry them along (C5-5)
+        for (const PresetsFile &presets : kPresetsFiles) {
+            const QString presetsFile = presetsPathFor(src, presets);
             QFile pf(presetsFile);
             if (!presetsFile.isEmpty() && pf.exists() && pf.open(QIODevice::ReadOnly)) {
                 const QByteArray json = pf.readAll();
                 pf.close();
                 if (!json.isEmpty()) {
-                    out.setValue(QLatin1String(kStylePresetsKey), QString::fromLatin1(json.toBase64()));
+                    out.setValue(QLatin1String(presets.key), QString::fromLatin1(json.toBase64()));
                     ++n;
                 }
             }
@@ -375,66 +545,82 @@ int SettingsTransfer::importFromIni(QSettings &dst, const QString &path, QString
     }
     const QStringList keys = in.allKeys();
     int n = 0;
-    bool hasPendingPresets = false;
-    QString pendingPresetPath;
-    QByteArray pendingPresetJson;
+    struct PendingPresets {
+        QString path;
+        QByteArray json;
+        bool existed = false;
+        QByteArray prevBytes;
+    };
+    QList<PendingPresets> pendingPresets;
     QList<QPair<QString, QVariant>> pendingValues;
     for (const QString &key : keys) {
         if (isBookkeepingKey(key) || isPersonalKey(key))
             continue;
-        if (key == QLatin1String(kStylePresetsKey)) {
-            const QByteArray json = QByteArray::fromBase64(in.value(key).toString().toLatin1());
-            QJsonParseError parseErr;
-            const QJsonDocument doc = QJsonDocument::fromJson(json, &parseErr);
-            const QString presetPath = stylePresetsFileFor(dst);
-            if (!json.isEmpty() && parseErr.error == QJsonParseError::NoError
-                && (doc.isObject() || doc.isArray()) && !presetPath.isEmpty()) {
-                hasPendingPresets = true;
-                pendingPresetPath = presetPath;
-                pendingPresetJson = json;
-            }
+        if (const PresetsFile *presets = presetsFileOfKey(key)) {
+            PendingPresets p;
+            p.json = presetsJsonFrom(in.value(key));
+            p.path = presetsPathFor(dst, *presets);
+            if (!p.json.isEmpty() && !p.path.isEmpty())
+                pendingPresets.append(p);
             continue;
         }
         pendingValues.append(qMakePair(key, in.value(key)));
     }
-    if (pendingValues.isEmpty() && !hasPendingPresets) {
+    if (pendingValues.isEmpty() && pendingPresets.isEmpty()) {
         if (error)
             *error = trST("The file contains no settings.");
         return -1;
     }
-    bool presetExisted = false;
-    bool readPrevPresetOk = false;
-    QByteArray prevPresetBytes;
-    if (hasPendingPresets) {
-        presetExisted = QFileInfo(pendingPresetPath).isFile();
-        readPrevPresetOk = !presetExisted;
-        if (presetExisted) {
-            QFile prevFile(pendingPresetPath);
-            if (prevFile.open(QIODevice::ReadOnly)) {
-                prevPresetBytes = prevFile.readAll();
-                readPrevPresetOk = (prevFile.error() == QFileDevice::NoError);
-            }
-        }
-        if (presetExisted && !readPrevPresetOk) {
+    for (PendingPresets &p : pendingPresets) {
+        p.existed = QFileInfo(p.path).isFile();
+        if (!p.existed)
+            continue;
+        QFile prevFile(p.path);
+        if (prevFile.open(QIODevice::ReadOnly))
+            p.prevBytes = prevFile.readAll();
+        if (!prevFile.isOpen() || prevFile.error() != QFileDevice::NoError) {
             qWarning("SettingsTransfer::importFromIni: refusing to overwrite unreadable presets "
                      "file '%s'.",
-                     qPrintable(pendingPresetPath));
+                     qPrintable(p.path));
             if (error) {
                 *error = trST("Could not save imported settings.")
                         + QStringLiteral(" (existing presets file could not be read)");
             }
             return -1;
         }
-        QDir().mkpath(QFileInfo(pendingPresetPath).absolutePath());
-        QSaveFile sf(pendingPresetPath);
-        if (sf.open(QIODevice::WriteOnly) && sf.write(pendingPresetJson) == pendingPresetJson.size()
-            && sf.commit()) {
-            ++n;
-        } else {
+    }
+    // Puts back the first \a count presets files; returns a note about what did not work.
+    auto rollbackPresets = [&pendingPresets](int count) -> QString {
+        QString note;
+        for (int i = 0; i < count; ++i) {
+            const PendingPresets &p = pendingPresets.at(i);
+            if (p.existed) {
+                QSaveFile restoreSf(p.path);
+                if (!restoreSf.open(QIODevice::WriteOnly)
+                    || restoreSf.write(p.prevBytes) != p.prevBytes.size() || !restoreSf.commit()) {
+                    qWarning("SettingsTransfer::importFromIni: failed to restore '%s'.",
+                             qPrintable(p.path));
+                    note = QStringLiteral(" (failed to restore previous presets file)");
+                }
+            } else if (QFile::exists(p.path) && !QFile::remove(p.path)) {
+                qWarning("SettingsTransfer::importFromIni: failed to remove '%s' during rollback.",
+                         qPrintable(p.path));
+                note = QStringLiteral(" (failed to remove imported presets file)");
+            }
+        }
+        return note;
+    };
+    for (int i = 0; i < pendingPresets.size(); ++i) {
+        const PendingPresets &p = pendingPresets.at(i);
+        QDir().mkpath(QFileInfo(p.path).absolutePath());
+        QSaveFile sf(p.path);
+        if (!sf.open(QIODevice::WriteOnly) || sf.write(p.json) != p.json.size() || !sf.commit()) {
+            const QString note = rollbackPresets(i);
             if (error)
-                *error = trST("Could not save imported settings.");
+                *error = trST("Could not save imported settings.") + note;
             return -1;
         }
+        ++n;
     }
     struct PrevSettingEntry {
         QString key;
@@ -464,30 +650,7 @@ int SettingsTransfer::importFromIni(QSettings &dst, const QString &path, QString
             else
                 dst.remove(entry.key);
         }
-        QString rollbackNote;
-        if (hasPendingPresets) {
-            if (presetExisted && readPrevPresetOk) {
-                QSaveFile restoreSf(pendingPresetPath);
-                if (restoreSf.open(QIODevice::WriteOnly)) {
-                    if (restoreSf.write(prevPresetBytes) != prevPresetBytes.size()
-                        || !restoreSf.commit()) {
-                        restoreSf.cancelWriting();
-                        qWarning("SettingsTransfer::importFromIni: failed to restore '%s'.",
-                                 qPrintable(pendingPresetPath));
-                        rollbackNote = QStringLiteral(" (failed to restore previous presets file)");
-                    }
-                } else {
-                    qWarning("SettingsTransfer::importFromIni: failed to open '%s' for rollback.",
-                             qPrintable(pendingPresetPath));
-                    rollbackNote = QStringLiteral(" (failed to restore previous presets file)");
-                }
-            } else if (!presetExisted && QFile::exists(pendingPresetPath)
-                       && !QFile::remove(pendingPresetPath)) {
-                qWarning("SettingsTransfer::importFromIni: failed to remove '%s' during rollback.",
-                         qPrintable(pendingPresetPath));
-                rollbackNote = QStringLiteral(" (failed to remove imported presets file)");
-            }
-        }
+        const QString rollbackNote = rollbackPresets(pendingPresets.size());
         if (error)
             *error = trST("Could not save imported settings.") + rollbackNote;
         return -1;
@@ -499,9 +662,11 @@ void SettingsTransfer::resetAll(QSettings &s)
 {
     s.clear();
     s.sync();
-    const QString presetPath = stylePresetsFileFor(s);
-    if (!presetPath.isEmpty() && QFile::exists(presetPath))
-        QFile::remove(presetPath);
+    for (const PresetsFile &presets : kPresetsFiles) {
+        const QString presetPath = presetsPathFor(s, presets);
+        if (!presetPath.isEmpty() && QFile::exists(presetPath))
+            QFile::remove(presetPath);
+    }
 }
 
 int SettingsTransfer::applyLabDefaults(QSettings &user, const QString &labIniPath)
@@ -515,15 +680,11 @@ int SettingsTransfer::applyLabDefaults(QSettings &user, const QString &labIniPat
     for (const QString &key : lab.allKeys()) {
         if (isBookkeepingKey(key) || isPersonalKey(key))
             continue;
-        if (key == QLatin1String(kStylePresetsKey)) {
-            const QString presetPath = stylePresetsFileFor(user);
+        if (const PresetsFile *presets = presetsFileOfKey(key)) {
+            const QString presetPath = presetsPathFor(user, *presets);
             if (!presetPath.isEmpty() && !QFile::exists(presetPath)) {
-                const QByteArray json =
-                        QByteArray::fromBase64(lab.value(key).toString().toLatin1());
-                QJsonParseError parseErr;
-                const QJsonDocument doc = QJsonDocument::fromJson(json, &parseErr);
-                if (!json.isEmpty() && parseErr.error == QJsonParseError::NoError
-                    && (doc.isObject() || doc.isArray())) {
+                const QByteArray json = presetsJsonFrom(lab.value(key));
+                if (!json.isEmpty()) {
                     QDir().mkpath(QFileInfo(presetPath).absolutePath());
                     QSaveFile sf(presetPath);
                     if (sf.open(QIODevice::WriteOnly) && sf.write(json) == json.size()
@@ -536,19 +697,24 @@ int SettingsTransfer::applyLabDefaults(QSettings &user, const QString &labIniPat
         const QVariant labValue = lab.value(key);
         const QString appliedKey = QLatin1String(kLabAppliedPrefix) + key;
         bool write = false;
+        bool note = false;
         if (!user.contains(key)) {
             write = true;
-        } else if (user.contains(appliedKey)
-                   && sameSettingValue(user.value(key), user.value(appliedKey))
-                   && !sameSettingValue(user.value(key), labValue)) {
-            // still the value seeded from an earlier lab file: follow the revised file
-            write = true;
+        } else if (!sameSettingValue(user.value(key), labValue)) {
+            // still the value seeded from an earlier lab file: follow the revised file; still the
+            // built-in default, which every exit stores: the user has not set it
+            const bool known = user.contains(appliedKey);
+            write = known ? sameSettingValue(user.value(key), user.value(appliedKey))
+                          : isBuiltInDefault(key, user.value(key));
+            // The user's own value stays, also when it becomes the built-in one later.
+            note = !known;
         }
         if (write) {
             user.setValue(key, labValue);
-            user.setValue(appliedKey, labValue);
             ++written;
         }
+        if (write || note)
+            user.setValue(appliedKey, labValue);
     }
     if (written > 0)
         user.sync();

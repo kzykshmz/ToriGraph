@@ -9,12 +9,20 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Matrix.h"
+#include "MultiLayer.h"
 #include "Note.h"
 #include "SettingsTransfer.h"
+#include "future/core/datatypes/DateTime2StringFilter.h"
+#include "future/core/datatypes/Double2StringFilter.h"
 #include "future/lib/IntervalAttribute.h"
 
+#include <QFileDialog>
 #include <QJsonObject>
+#include <QListWidget>
 #include <QSettings>
+
+#include <functional>
 
 namespace {
 int g226Failures = 0;
@@ -350,6 +358,556 @@ void ownColumnFormula226(ApplicationWindow *mw)
     close226(t);
 }
 
+//! An interactive main window with settings of its own; the test process is non-interactive.
+struct InteractiveHost226
+{
+    QTemporaryDir dir;
+    QByteArray prevIni = qgetenv("TORIGRAPH_SETTINGS_INI");
+    QVariant prevFlag = qApp->property("torigraph_noninteractive");
+    bool prevNoNative = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    ApplicationWindow *w = nullptr;
+    InteractiveHost226()
+    {
+        qputenv("TORIGRAPH_SETTINGS_INI", dir.filePath("user.ini").toLocal8Bit());
+        qApp->setProperty("torigraph_noninteractive", QVariant());
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
+        w = new ApplicationWindow();
+        w->applyUserSettings();
+    }
+    ~InteractiveHost226()
+    {
+        w->savedProject();
+        w->setOleEmbeddedMode(true);
+        delete w;
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, prevNoNative);
+        qApp->setProperty("torigraph_noninteractive", prevFlag);
+        qputenv("TORIGRAPH_SETTINGS_INI", prevIni);
+    }
+};
+
+//! Runs \a action and passes every modal dialog that is open to \a answer once. A message box is
+//! closed; it is a failure, or its text goes to \a messages.
+void drive226(const char *what, const std::function<void()> &action,
+              const std::function<void(QDialog *)> &answer, QStringList *messages = nullptr)
+{
+    QList<QPointer<QWidget>> seen;
+    QTimer timer;
+    timer.setInterval(20);
+    QObject::connect(&timer, &QTimer::timeout, [&]() {
+        auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dlg || seen.contains(dlg))
+            return;
+        seen << dlg;
+        if (auto *box = qobject_cast<QMessageBox *>(dlg)) {
+            if (messages) {
+                messages->append(box->text());
+            } else {
+                std::cerr << what << ": message '" << box->text().toStdString() << "'\n";
+                check226(false, what);
+            }
+            box->reject();
+            return;
+        }
+        answer(dlg);
+    });
+    timer.start();
+    action();
+}
+
+void chooseFile226(QDialog *dlg, const QString &path)
+{
+    auto *edit = dlg->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+    check226(edit != nullptr, "file dialog without a name field");
+    if (edit)
+        edit->setText(QDir::toNativeSeparators(path));
+    dlg->accept();
+    if (dlg->isVisible())
+        dlg->reject();
+}
+
+bool writeTemplate226(ApplicationWindow *app, MyWidget *w, const QString &path)
+{
+    return writeAll226(path, (SciDAVis::schemaVersion()
+                              + " template file formula_log_base=\"10\"\n"
+                              + w->saveAsTemplate(app->windowGeometryInfo(w)))
+                                     .toUtf8());
+}
+
+QList<MultiLayer *> graphs226(ApplicationWindow *app)
+{
+    QList<MultiLayer *> out;
+    for (MyWidget *w : app->windowsList()) {
+        if (auto *ml = qobject_cast<MultiLayer *>(w))
+            out << ml;
+    }
+    return out;
+}
+
+MultiLayer *page226(Graph *g)
+{
+    for (QWidget *p = g ? g->parentWidget() : nullptr; p; p = p->parentWidget()) {
+        if (auto *ml = qobject_cast<MultiLayer *>(p))
+            return ml;
+    }
+    return nullptr;
+}
+
+//! Batch plotting with a .qpt draws the data of every checked table / column in its styles.
+void batchPlotTemplate226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226h: window is non-interactive, check skipped\n";
+        return;
+    }
+    Table *t1 = nullptr, *t2 = nullptr;
+    Graph *g = twoCurves226(host.w, QStringLiteral("B226a"), &t1);
+    close226(page226(twoCurves226(host.w, QStringLiteral("B226b"), &t2)));
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const QColor colors[2] = { QColor(200, 10, 20), QColor(10, 150, 30) };
+    for (int i = 0; i < 2; ++i) {
+        g->curve(i)->setPen(QPen(colors[i], 3 + i));
+        g->curve(i)->setSymbol(QwtSymbol(QwtSymbol::Diamond, QBrush(colors[i]), QPen(colors[i]),
+                                         QSize(12, 12)));
+    }
+    const QString qpt = host.dir.filePath("batch226.qpt");
+    check226(writeTemplate226(host.w, page226(g), qpt), "226h: write the template");
+
+    for (int tab = 0; tab < 2; ++tab) {
+        const QList<MultiLayer *> before = graphs226(host.w);
+        drive226("226h: batch plotting", [&]() { host.w->showBatchPlotDialog(); },
+                 [&](QDialog *dlg) {
+                     if (qobject_cast<QFileDialog *>(dlg)) {
+                         chooseFile226(dlg, qpt);
+                         return;
+                     }
+                     auto *tabs = dlg->findChild<QTabWidget *>();
+                     tabs->setCurrentIndex(tab);
+                     auto *list = tabs->widget(tab)->findChild<QListWidget *>();
+                     for (int i = 0; i < list->count(); ++i)
+                         list->item(i)->setCheckState(Qt::Checked);
+                     for (QPushButton *b : dlg->findChildren<QPushButton *>()) {
+                         if (b->text() == ApplicationWindow::tr("Browse .qpt...")) {
+                             // The click returns when the file dialog is closed.
+                             QTimer::singleShot(0, dlg, [b, dlg]() {
+                                 b->click();
+                                 dlg->accept();
+                             });
+                         }
+                     }
+                 });
+        QStringList drawn;
+        int made = 0;
+        for (MultiLayer *ml : graphs226(host.w)) {
+            if (before.contains(ml))
+                continue;
+            ++made;
+            Graph *ng = ml->activeGraph();
+            const int expected = (tab == 0) ? 2 : 1;
+            check226(ng && ng->curves() == expected, "226h: number of curves");
+            for (int i = 0; ng && i < ng->curves(); ++i) {
+                auto *dc = dynamic_cast<DataCurve *>(ng->curve(i));
+                check226(dc && dc->pen().color() == colors[i] && dc->pen().widthF() == 3 + i
+                                 && dc->symbol().style() == QwtSymbol::Diamond
+                                 && dc->symbol().size().width() == 12,
+                         "226h: the curve has not the style of the template");
+                if (dc)
+                    drawn << dc->title().text();
+            }
+        }
+        drawn.sort();
+        const QStringList ofOne { t1->colName(1), t1->colName(2) };
+        const QStringList ofBoth = ofOne + QStringList { t2->colName(1), t2->colName(2) };
+        // Tab 1 lists the columns of one table: the one of the graph that was active.
+        const QStringList ofOther = ofBoth.mid(2);
+        const bool right = (tab == 0) ? (made == 2 && drawn == ofBoth)
+                                      : (made == 2 && (drawn == ofOne || drawn == ofOther));
+        if (!right)
+            std::cerr << "226h: tab " << tab << " made " << made << " graphs with "
+                      << drawn.join(", ").toStdString() << "\n";
+        check226(right, "226h: a checked table or column is missing");
+    }
+}
+
+//! A matrix made from a .qmt has the formula, coordinates, format and width of the original.
+void matrixTemplate226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226i: window is non-interactive, check skipped\n";
+        return;
+    }
+    Matrix *m = host.w->newMatrix(QStringLiteral("M226"), 3, 4);
+    m->setCoordinates(0, 3, -1, 1);
+    m->setTextFormat(QChar('e'), 3);
+    m->setColumnsWidth(77);
+    m->setFormula(QStringLiteral("x*\ny"));
+    check226(m->recalculate(), "226i: formula of the original");
+    auto openedFrom = [&](const QString &path) -> Matrix * {
+        const QList<MyWidget *> before = host.w->windowsList();
+        drive226("226i: open template", [&]() { host.w->openTemplate(); },
+                 [&](QDialog *dlg) { chooseFile226(dlg, path); });
+        for (MyWidget *w : host.w->windowsList()) {
+            if (!before.contains(w))
+                return qobject_cast<Matrix *>(w);
+        }
+        return nullptr;
+    };
+    const QString qmt = host.dir.filePath("m226.qmt");
+    check226(writeTemplate226(host.w, m, qmt), "226i: write the template");
+    Matrix *n = openedFrom(qmt);
+    check226(n != nullptr, "226i: no matrix opened");
+    if (n) {
+        check226(n->numRows() == 3 && n->numCols() == 4, "226i: size");
+        check226(n->formula() == m->formula(), "226i: formula lost");
+        check226(n->xStart() == 0 && n->xEnd() == 3 && n->yStart() == -1 && n->yEnd() == 1,
+                 "226i: coordinates lost");
+        check226(n->textFormat() == QChar('e') && n->precision() == 3, "226i: number format lost");
+        check226(n->columnWidth(0) == 77 && n->columnWidth(3) == 77, "226i: column width lost");
+        bool same = true;
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 4; ++c)
+                same = same && n->cell(r, c) == m->cell(r, c);
+        }
+        check226(same && n->cell(0, 3) == -3.0, "226i: the formula was not calculated");
+    }
+    // Before 1.0 log() was the natural logarithm; the header says which one is meant.
+    QByteArray old = readAll226(qmt);
+    old.replace(" formula_log_base=\"10\"", "").replace("x*\ny", "log(x+1)");
+    const QString oldQmt = host.dir.filePath("old226.qmt");
+    check226(writeAll226(oldQmt, old), "226i: write the old template");
+    n = openedFrom(oldQmt);
+    check226(n && n->formula() == QLatin1String("ln(x+1)")
+                     && qAbs(n->cell(0, 1) - std::log(2.0)) < 1e-12,
+             "226i: log() of an old template");
+    // A matrix without a formula stays empty.
+    m->setFormula(QString());
+    check226(writeTemplate226(host.w, m, qmt), "226i: write the template without a formula");
+    n = openedFrom(qmt);
+    check226(n && n->formula().isEmpty() && n->xEnd() == 3, "226i: template without a formula");
+}
+
+//! A template of a double-Y graph puts the second curve on the right axis again.
+void doubleYTemplate226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226j: window is non-interactive, check skipped\n";
+        return;
+    }
+    Table *t = nullptr;
+    Graph *g = twoCurves226(host.w, QStringLiteral("D226"), &t);
+    g->setCurveAxes(1, QwtPlot::xBottom, QwtPlot::yRight);
+    g->setScale(QwtPlot::yLeft, 1, 100, 0, 5, 9, 1);
+    check226(Plot::isLog10ScaleEngine(g->plotWidget()->axisScaleEngine(QwtPlot::yLeft))
+                     && !Plot::isLog10ScaleEngine(g->plotWidget()->axisScaleEngine(QwtPlot::yRight)),
+             "226j: scales of the original");
+    const QString qpt = host.dir.filePath("dy226.qpt");
+    check226(writeTemplate226(host.w, page226(g), qpt), "226j: write the template");
+    const QList<MultiLayer *> before = graphs226(host.w);
+    host.w->activateSubWindow(t);
+    drive226("226j: apply template", [&]() { host.w->applyTemplateToActiveTable(); },
+             [&](QDialog *dlg) { chooseFile226(dlg, qpt); });
+    Graph *n = nullptr;
+    for (MultiLayer *ml : graphs226(host.w)) {
+        if (!before.contains(ml))
+            n = ml->activeGraph();
+    }
+    check226(n && n->curves() == 2, "226j: no graph with two curves");
+    if (!n || n->curves() != 2)
+        return;
+    check226(n->curve(0)->yAxis() == QwtPlot::yLeft && n->curve(1)->yAxis() == QwtPlot::yRight,
+             "226j: the second curve is not on the right axis");
+    for (int a : { int(QwtPlot::yLeft), int(QwtPlot::yRight), int(QwtPlot::xBottom) }) {
+        if (n->axisTitle(a) != g->axisTitle(a))
+            std::cerr << "226j: axis " << a << " '" << n->axisTitle(a).toStdString()
+                      << "' instead of '" << g->axisTitle(a).toStdString() << "'\n";
+        check226(n->axisTitle(a) == g->axisTitle(a), "226j: axis title");
+    }
+    const QwtDoubleInterval right = n->plotWidget()->axisScaleDiv(QwtPlot::yRight)->interval();
+    const QwtDoubleInterval left = n->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->interval();
+    check226(right.maxValue() >= 500 && left.maxValue() < 50, "226j: axis ranges");
+    check226(Plot::isLog10ScaleEngine(n->plotWidget()->axisScaleEngine(QwtPlot::yLeft))
+                     && !Plot::isLog10ScaleEngine(n->plotWidget()->axisScaleEngine(QwtPlot::yRight)),
+             "226j: the logarithmic scale of the left axis went to the right one");
+}
+
+//! A project file marked read-only is left alone and the save fails.
+void readOnlyProject226(ApplicationWindow *mw)
+{
+    QTemporaryDir dir;
+    Table *t = mw->newTable(QStringLiteral("R226"), 2, 2);
+    for (const char *name : { "ro226.sciprj", "ro226.sciprj.gz" }) {
+        const QString prj = dir.filePath(name);
+        check226(mw->writeProjectFile(mw->projectFolder(), prj), "226k: first save");
+        const QByteArray content = readAll226(prj);
+        const QStringList files = QDir(dir.path()).entryList(QDir::Files);
+        QFile f(prj);
+        check226(f.setPermissions(QFile::ReadOwner | QFile::ReadUser), "226k: mark read-only");
+        QElapsedTimer time;
+        time.start();
+        bool saved = true;
+        QStringList messages;
+        drive226("226k: save", [&]() { saved = mw->writeProjectFile(mw->projectFolder(), prj); },
+                 [](QDialog *dlg) { dlg->reject(); }, &messages);
+        check226(!saved, "226k: saving to a read-only file reported success");
+        check226(time.elapsed() < 1500, "226k: the refusal took seconds");
+        check226(messages.size() <= 1
+                         && (messages.isEmpty() ? ApplicationWindow::isNonInteractiveContext(mw)
+                                                : messages[0].contains(name)),
+                 "226k: message to the user");
+        check226(readAll226(prj) == content && !QFileInfo(prj).isWritable(),
+                 "226k: the read-only file was replaced");
+        check226(QDir(dir.path()).entryList(QDir::Files) == files, "226k: files left behind");
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser
+                         | QFile::WriteUser);
+        check226(mw->writeProjectFile(mw->projectFolder(), prj), "226k: save again");
+    }
+    close226(t);
+}
+
+struct SettingsIni226
+{
+    QByteArray prevIni = qgetenv("TORIGRAPH_SETTINGS_INI");
+    ~SettingsIni226() { qputenv("TORIGRAPH_SETTINGS_INI", prevIni); }
+    static QSettings &use(const QString &path)
+    {
+        qputenv("TORIGRAPH_SETTINGS_INI", path.toLocal8Bit());
+        return ApplicationWindow::getSettings();
+    }
+};
+
+QStringList framePresets226()
+{
+    QStringList names;
+    for (const Graph::UserFramePreset &p : Graph::listUserFramePresets())
+        names << p.name;
+    return names;
+}
+
+//! The user's axis frame presets travel with exported settings and lab defaults.
+void framePresetsTransfer226()
+{
+    QTemporaryDir dir;
+    SettingsIni226 ini;
+    const QString exported = dir.filePath("export.ini");
+    QSettings &pc1 = ini.use(dir.filePath("pc1.ini"));
+    pc1.setValue("General/AutoSaveTime", 7);
+    Graph::UserFramePreset frame;
+    frame.name = QStringLiteral("My frame 226");
+    frame.axesLineWidth = 3;
+    check226(Graph::saveUserFramePreset(frame), "226l: save the preset");
+    QString err;
+    check226(SettingsTransfer::exportToIni(pc1, exported, &err) == 2, "226l: export");
+
+    QSettings &pc2 = ini.use(dir.filePath("pc2.ini"));
+    frame.name = QStringLiteral("Other 226");
+    check226(framePresets226().isEmpty() && Graph::saveUserFramePreset(frame),
+             "226l: second profile");
+    check226(SettingsTransfer::importFromIni(pc2, exported, &err) == 2, "226l: import");
+    check226(framePresets226() == QStringList("My frame 226"),
+             "226l: the frame preset was not imported");
+    check226(!pc2.contains("AxisFramePresets/JsonBase64"), "226l: raw key in the settings");
+    SettingsTransfer::resetAll(pc2);
+    check226(framePresets226().isEmpty(), "226l: reset keeps the frame presets");
+
+    QSettings &pc3 = ini.use(dir.filePath("pc3.ini"));
+    SettingsTransfer::applyLabDefaults(pc3, exported);
+    check226(framePresets226() == QStringList("My frame 226"),
+             "226l: lab defaults without the frame preset");
+    // The user's own presets are never replaced by the lab file.
+    check226(Graph::deleteUserFramePreset("My frame 226") && Graph::saveUserFramePreset(frame),
+             "226l: own preset");
+    SettingsTransfer::applyLabDefaults(pc3, exported);
+    check226(framePresets226() == QStringList("Other 226"), "226l: own preset replaced");
+}
+
+//! The lab file also reaches users who started ToriGraph before it was there (saveSettings()
+//! stores every built-in default at exit).
+void labDefaultsAfterFirstRun226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226m: window is non-interactive, check skipped\n";
+        return;
+    }
+    host.w->saveSettings();
+    QSettings &user = ApplicationWindow::getSettings();
+    user.sync();
+    check226(user.contains("General/AutoSaveTime"), "226m: settings not saved");
+    user.setValue("Fitting/Points", 321); // changed by the user
+    const QString labIni = host.dir.filePath("lab.ini");
+    QStringList keys;
+    {
+        QSettings lab(labIni, QSettings::IniFormat);
+        for (const QString &key : user.allKeys()) {
+            // Marks of finished migrations are not settings.
+            if (SettingsTransfer::isPersonalKey(key) || key.contains("Migrated")
+                || key.endsWith("FormulaLogBase") || key.endsWith("ToriGraphStyleVersion")
+                || key.contains("DockWindows"))
+                continue;
+            keys << key;
+            lab.setValue(key, QStringLiteral("lab226"));
+        }
+    }
+    check226(keys.size() > 100, "226m: number of settings");
+    SettingsTransfer::applyLabDefaults(user, labIni);
+    for (const QString &key : keys) {
+        const bool taken = user.value(key).toString() == QLatin1String("lab226");
+        if (taken == (key == QLatin1String("Fitting/Points"))) {
+            std::cerr << "226m: " << key.toStdString() << " = '"
+                      << user.value(key).toStringList().join("|").toStdString() << "'\n";
+            check226(false, taken ? "226m: a setting of the user was overwritten"
+                                  : "226m: an unchanged setting does not follow the lab file");
+        }
+    }
+    // Going back to the built-in value later is a choice of the user, too.
+    user.setValue("Fitting/Points", 100);
+    user.setValue("General/AutoSaveTime", 15);
+    SettingsTransfer::applyLabDefaults(user, labIni);
+    check226(user.value("Fitting/Points").toInt() == 100
+                     && user.value("General/AutoSaveTime").toInt() == 15,
+             "226m: a built-in value chosen by the user was overwritten");
+}
+
+//! A table made from a .qtt shows its numbers and dates like the original.
+void tableTemplate226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226p: window is non-interactive, check skipped\n";
+        return;
+    }
+    Table *t = host.w->newTable(QStringLiteral("Q226"), 3, 5);
+    auto *num = qobject_cast<Double2StringFilter *>(t->column(0)->outputFilter());
+    num->setNumericFormat('e');
+    num->setNumDigits(3);
+    num->setDisplayOptions(false, true, false);
+    t->column(1)->setColumnMode(SciDAVis::ColumnMode::DateTime);
+    qobject_cast<DateTime2StringFilter *>(t->column(1)->outputFilter())->setFormat("dd.MM.yyyy hh:mm");
+    t->column(2)->setColumnMode(SciDAVis::ColumnMode::Text);
+    t->column(2)->setProperty("_tg_label_role", true);
+    t->column(3)->setColumnMode(SciDAVis::ColumnMode::Month);
+    t->setColUnits(4, "mm");
+    const QString qtt = host.dir.filePath("t226.qtt");
+    check226(writeTemplate226(host.w, t, qtt), "226p: write the template");
+    const QList<MyWidget *> before = host.w->windowsList();
+    drive226("226p: open template", [&]() { host.w->openTemplate(); },
+             [&](QDialog *dlg) { chooseFile226(dlg, qtt); });
+    Table *n = nullptr;
+    for (MyWidget *w : host.w->windowsList()) {
+        if (!before.contains(w))
+            n = qobject_cast<Table *>(w);
+    }
+    check226(n && n->numCols() == 5 && n->numRows() == 3, "226p: no table opened");
+    if (!n || n->numCols() != 5)
+        return;
+    for (int c = 0; c < 5; ++c) {
+        check226(n->column(c)->columnMode() == t->column(c)->columnMode()
+                         && n->colUnits(c) == t->colUnits(c),
+                 "226p: column type or unit");
+        const auto *a = qobject_cast<Double2StringFilter *>(t->column(c)->outputFilter());
+        const auto *b = qobject_cast<Double2StringFilter *>(n->column(c)->outputFilter());
+        check226(!a == !b
+                         && (!a
+                             || (a->numericFormat() == b->numericFormat()
+                                 && a->numDigits() == b->numDigits()
+                                 && a->isEngineeringNotation() == b->isEngineeringNotation()
+                                 && a->isDefaultFormat() == b->isDefaultFormat())),
+                 "226p: number format lost");
+        check226(n->columnFormat(c) == t->columnFormat(c), "226p: date format lost");
+    }
+    check226(n->column(2)->property("_tg_label_role").toBool(), "226p: label column lost");
+}
+
+std::unique_ptr<future::Table> uxd226(const QByteArray &text)
+{
+    return std::unique_ptr<future::Table>(AsciiTableImportFilter::importLabTextData(
+            text, QStringLiteral("U226"), QStringLiteral("a226.uxd")));
+}
+
+//! A .uxd that lists only counts gets its angles from _START and _STEPSIZE.
+void uxdCounts226()
+{
+    const QByteArray head = "; converted\n_FILEVERSION=2\n_SAMPLE='Al 7075'\n_DRIVE='COUPLED'\n"
+                            "_STEPTIME=1.0\n_STEPSIZE=0.500000\n_STEPMODE='C'\n_START=10.000000\n"
+                            "_THETA=5.0\n_2THETA=10.0\n; Data for range 1\n";
+    // 20 counts, 8 per line, 1 per line and separated by commas
+    QByteArray perLine[3];
+    for (int i = 0; i < 20; ++i) {
+        const QByteArray n = QByteArray::number(100 + i * i);
+        perLine[0] += "      " + n + ((i % 8 == 7) ? "\n" : "");
+        perLine[1] += n + "\r\n";
+        perLine[2] += n + ((i % 8 == 7) ? "\n" : ", ");
+    }
+    for (const QByteArray &block : { "_COUNTS\n" + perLine[0], "_COUNTS\n" + perLine[1],
+                                     "_CPS\n" + perLine[2] }) {
+        const auto t = uxd226(head + block + "\n");
+        check226(t && t->columnCount() == 2 && t->rowCount() == 20, "226n: size of the table");
+        if (!t || t->columnCount() != 2 || t->rowCount() != 20)
+            continue;
+        bool same = true;
+        for (int i = 0; i < 20; ++i)
+            same = same && qAbs(t->column(0)->valueAt(i) - (10 + 0.5 * i)) < 1e-12
+                    && t->column(1)->valueAt(i) == 100 + i * i;
+        check226(same, "226n: angles or counts");
+        check226(t->column(0)->units() == "deg" && t->column(0)->plotDesignation() == SciDAVis::X
+                         && t->column(1)->plotDesignation() == SciDAVis::Y
+                         && t->column(1)->units() == (block.startsWith("_CPS") ? "cps" : "counts"),
+                 "226n: units or designations");
+    }
+    // Two ranges; the second one is a theta scan without a step of its own and has a bad value.
+    auto t = uxd226(head + "_COUNTS\n1 2 3\n; Data for range 2\n_DRIVE='THETA'\n_START=30\n"
+                           "_2THETA=99\n_COUNTS\n7 x\n; note\n9 11\n");
+    check226(t && t->columnCount() == 4 && t->rowCount() == 4, "226n: two ranges");
+    if (t && t->columnCount() == 4 && t->rowCount() == 4) {
+        check226(t->column(1)->valueAt(2) == 3 && t->column(1)->isInvalid(3)
+                         && t->column(2)->valueAt(3) == 31.5 && t->column(3)->isInvalid(1)
+                         && t->column(3)->valueAt(3) == 11,
+                 "226n: values of two ranges");
+        check226(t->column(2)->longName() == QString::fromUtf8("\u03b8")
+                         && t->column(0)->longName() == QString::fromUtf8("2\u03b8")
+                         && t->column(2)->plotDesignation() == SciDAVis::X,
+                 "226n: scan axis of the second range");
+    }
+    // Without the keys the angles are unknown.
+    check226(!uxd226("_DRIVE='COUPLED'\n_START=10\n_COUNTS\n1 2 3\n4 5 6\n"),
+             "226n: counts without a step were imported");
+    check226(!AsciiTableImportFilter::lastImportReport().refusal.isEmpty(), "226n: no reason given");
+    // Files with angles are read as before.
+    t = uxd226(head + "_2THETACOUNTS\n 10.0 5\n 10.5 6\n 11.0 8\n");
+    check226(t && t->columnCount() == 2 && t->rowCount() == 3 && t->column(0)->valueAt(1) == 10.5
+                     && t->column(1)->valueAt(2) == 8,
+             "226n: _2THETACOUNTS");
+}
+
+//! Saving a preset next to a damaged presets file does not destroy what is in that file.
+void damagedPresets226()
+{
+    QTemporaryDir dir;
+    SettingsIni226 ini;
+    ini.use(dir.filePath("damaged.ini"));
+    const QByteArray framePart = "{\"presets\": [{\"id\": \"a\", \"name\": \"Frame A226\"}, {\"id";
+    const QByteArray stylePart = "{\"presets\": [{\"id\": \"b\", \"name\": \"Style B226\"}, {\"id";
+    check226(writeAll226(Graph::userFramePresetsFilePath(), framePart)
+                     && writeAll226(MultiLayer::userStylePresetsFilePath(), stylePart),
+             "226o: write the damaged files");
+    Graph::UserFramePreset frame;
+    frame.name = QStringLiteral("New 226");
+    MultiLayer::GraphStylePresetSpec style;
+    style.id = QStringLiteral("new226");
+    style.name = QStringLiteral("New 226");
+    check226(Graph::saveUserFramePreset(frame) && MultiLayer::saveStylePreset(style),
+             "226o: save next to a damaged file");
+    check226(framePresets226() == QStringList("New 226") && MultiLayer::findStylePreset("new226", nullptr),
+             "226o: the new presets are not readable");
+    QByteArray all;
+    for (const QFileInfo &fi : QDir(dir.path()).entryInfoList(QDir::Files))
+        all += readAll226(fi.absoluteFilePath());
+    check226(all.contains(framePart), "226o: the damaged frame presets are gone");
+    check226(all.contains(stylePart), "226o: the damaged style presets are gone");
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -365,6 +923,15 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     intervalAttribute226();
     noteText226(mw);
     ownColumnFormula226(mw);
+    batchPlotTemplate226();
+    matrixTemplate226();
+    doubleYTemplate226();
+    tableTemplate226();
+    readOnlyProject226(mw);
+    framePresetsTransfer226();
+    labDefaultsAfterFirstRun226();
+    uxdCounts226();
+    damagedPresets226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;

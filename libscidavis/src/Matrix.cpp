@@ -306,6 +306,26 @@ QString Matrix::saveAsTemplate(const QString &info)
     return s;
 }
 
+void Matrix::restore(const QStringList &lines)
+{
+    for (int i = 0; i < lines.size(); ++i) {
+        const QStringList f = lines.at(i).split(QLatin1Char('\t'));
+        if (f[0] == QLatin1String("ColWidth") && f.size() >= 2) {
+            if (f[1].toInt() > 0)
+                setColumnsWidth(f[1].toInt());
+        } else if (f[0] == QLatin1String("<formula>")) {
+            QStringList formulaLines;
+            while (++i < lines.size() && lines.at(i) != QLatin1String("</formula>"))
+                formulaLines << lines.at(i);
+            setFormula(formulaLines.join(QLatin1Char('\n')));
+        } else if (f[0] == QLatin1String("TextFormat") && f.size() >= 3 && f[1].size() == 1) {
+            setTextFormat(f[1].at(0), f[2].toInt());
+        } else if (f[0] == QLatin1String("Coordinates") && f.size() >= 5) {
+            setCoordinates(f[1].toDouble(), f[2].toDouble(), f[3].toDouble(), f[4].toDouble());
+        }
+    }
+}
+
 QString Matrix::saveText()
 {
     QString out_text = "<data>\n";

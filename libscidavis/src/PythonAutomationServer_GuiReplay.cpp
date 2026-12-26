@@ -593,6 +593,7 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
         opt.moveIntervalMs =
                 optionalIntIn(params, QStringLiteral("move_interval_ms"), opt.moveIntervalMs, 0, 1000);
         const QString path = absoluteLocalPath(optionalJsonString(params, QStringLiteral("path")));
+        requireOutputFileName(path);
         QString err;
         if (!recorder->start(d_app, opt, &err))
             throwRpcRuntime(err);
@@ -615,6 +616,7 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
             throwRpcRuntime(QStringLiteral("No operation recording is running "
                                            "(start one with gui.record_start)."));
         QString path = absoluteLocalPath(optionalJsonString(params, QStringLiteral("path")));
+        requireOutputFileName(path);
         if (path.isEmpty())
             path = pendingRecordPath();
         pendingRecordPath().clear();
@@ -676,6 +678,7 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
             throwInvalidParams(QStringLiteral("Parameter 'coords' must be auto, pixel or relative."));
         opt.shortcuts = optionalJsonBool(params, QStringLiteral("shortcuts"), true);
         opt.screenshotPath = absoluteLocalPath(optionalJsonString(params, QStringLiteral("screenshot")));
+        requireOutputFileName(opt.screenshotPath);
         opt.screenshotTarget =
                 optionalJsonString(params, QStringLiteral("screenshot_target"), opt.screenshotTarget);
         const bool check = optionalJsonBool(params, QStringLiteral("check"), true);
@@ -1022,6 +1025,7 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
         const QString rawPath = optionalJsonString(params, QStringLiteral("path")).trimmed();
         if (rawPath.isEmpty())
             throwInvalidParams(QStringLiteral("gui.screenshot requires a non-empty 'path'."));
+        requireOutputFileName(rawPath);
         const QString absPath = absoluteLocalPath(rawPath);
         const QString target =
                 optionalJsonString(params, QStringLiteral("target"), QStringLiteral("main"))

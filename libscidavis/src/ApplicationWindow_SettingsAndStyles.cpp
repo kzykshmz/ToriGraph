@@ -5857,18 +5857,64 @@ void ApplicationWindow::showBatchPlotDialog()
 
     const int graphDataIdx = srcGraphCombo->currentData().toInt();
     QPointer<MultiLayer> srcMl;
-    QPointer<MultiLayer> tempQptMl;
     if (graphDataIdx == -1 && !selectedQptPath.isEmpty()) {
-        QString qptErr;
-        tempQptMl = openMultiLayerFromTemplateFile(selectedQptPath, &qptErr);
-        if (!safeSelf)
-            return;
-        if (!tempQptMl) {
-            SafeModal::warning(this, tr("Duplicate (Batch Plotting)"),
-                               qptErr.isEmpty() ? tr("Failed to open template file.") : qptErr);
-            return;
+        // A .qpt holds the styles of the curves but no curves to clone: every checked worksheet
+        // or column is drawn in a window of its own opened from the template.
+        QList<QPair<QPointer<Table>, QStringList>> jobs;
+        if (modeTabs->currentIndex() == 0) {
+            for (int i = 0; i < wsList->count() && i < allTables.size(); ++i) {
+                Table *t = allTables[i];
+                if (!t || wsList->item(i)->checkState() != Qt::Checked)
+                    continue;
+                QStringList yCols = t->YColumns();
+                for (int c = 0; yCols.isEmpty() && c < t->numCols(); ++c) {
+                    if (t->colPlotDesignation(c) != SciDAVis::X)
+                        yCols << t->colName(c);
+                }
+                jobs.append(qMakePair(allTables[i], yCols));
+            }
+        } else {
+            const int ti = targetTblCombo->currentIndex();
+            const QPointer<Table> t = allTables.value(ti);
+            for (int i = 0; t && i < yColList->count(); ++i) {
+                const int c = yColList->item(i)->data(Qt::UserRole).toInt();
+                if (yColList->item(i)->checkState() == Qt::Checked && c >= 0 && c < t->numCols())
+                    jobs.append(qMakePair(t, QStringList(t->colName(c))));
+            }
         }
-        srcMl = tempQptMl;
+        QStringList problems;
+        for (const auto &job : jobs) {
+            if (!job.first)
+                continue;
+            if (job.first->noXColumn()) {
+                problems << job.first->name() + QStringLiteral(": ")
+                                + tr("You need at least one X column to plot this worksheet.");
+                continue;
+            }
+            QString qptErr;
+            MultiLayer *ml = openMultiLayerFromTemplateFile(selectedQptPath, &qptErr);
+            if (!safeSelf)
+                return;
+            if (!ml) {
+                problems << (qptErr.isEmpty() ? tr("Failed to open template file.") : qptErr);
+                break;
+            }
+            if (!plotTableOnTemplate(ml, job.first, job.second, 0,
+                                     qMax(0, job.first->numRows() - 1),
+                                     chkAutoScaleAxes->isChecked())) {
+                problems << tr("No Y columns were found in '%1'.").arg(job.first->name());
+                ml->askOnCloseEvent(false);
+                closeWindow(ml);
+                continue;
+            }
+            activateSubWindow(ml);
+        }
+        problems.removeDuplicates();
+        emit modified();
+        if (!problems.isEmpty())
+            SafeModal::warning(this, tr("Duplicate (Batch Plotting)"),
+                               problems.join(QLatin1Char('\n')));
+        return;
     } else if (graphDataIdx >= 0 && graphDataIdx < allGraphs.size()) {
         srcMl = allGraphs[graphDataIdx];
     }
@@ -5890,10 +5936,6 @@ void ApplicationWindow::showBatchPlotDialog()
         Table *tbl = (ti >= 0 && ti < allTables.size()) ? allTables[ti].data() : nullptr;
         if (!tbl) {
             srcMl->setProperty("_tg_batch_preserve_scales", QVariant());
-            if (tempQptMl) {
-                tempQptMl->askOnCloseEvent(false);
-                closeWindow(tempQptMl);
-            }
             return;
         }
         Graph *srcG = srcMl->activeGraph() ? srcMl->activeGraph()
@@ -5946,10 +5988,6 @@ void ApplicationWindow::showBatchPlotDialog()
     }
     if (srcMl)
         srcMl->setProperty("_tg_batch_preserve_scales", QVariant());
-    if (safeSelf && tempQptMl) {
-        tempQptMl->askOnCloseEvent(false);
-        closeWindow(tempQptMl);
-    }
 }
 
 void ApplicationWindow::applyStyleISIJJournal()

@@ -2199,6 +2199,8 @@ bool writeUserStylePresetsArray(const QVector<MultiLayer::GraphStylePresetSpec> 
 {
     const QString path = MultiLayer::userStylePresetsFilePath();
     QDir().mkpath(QFileInfo(path).absolutePath());
+    if (!MultiLayer::keepDamagedPresetsFile(path, errOut))
+        return false;
     return writeStylePresetsToJsonFile(path, userEntries, errOut);
 }
 
@@ -2492,6 +2494,30 @@ bool MultiLayer::applyPendingNewGraphStylePreset()
     if (d_undo_stack && undoBefore == 0)
         d_undo_stack->clear();
     return true;
+}
+
+bool MultiLayer::keepDamagedPresetsFile(const QString &path, QString *errOut)
+{
+    QFile f(path);
+    if (!f.exists())
+        return true;
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (errOut)
+            *errOut = QObject::tr("Could not open file: %1").arg(path);
+        return false;
+    }
+    const QByteArray json = f.readAll();
+    f.close();
+    if (json.trimmed().isEmpty() || !QJsonDocument::fromJson(json).isNull())
+        return true;
+    QString kept = path + QStringLiteral(".damaged");
+    for (int i = 2; QFile::exists(kept); ++i)
+        kept = path + QStringLiteral(".damaged%1").arg(i);
+    if (QFile::rename(path, kept))
+        return true;
+    if (errOut)
+        *errOut = QObject::tr("Could not write file: %1").arg(kept);
+    return false;
 }
 
 QString MultiLayer::userStylePresetsFilePath()

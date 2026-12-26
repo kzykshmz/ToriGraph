@@ -3005,6 +3005,13 @@ void Graph::updateSecondaryAxis(int axis)
             || (axis == QwtPlot::xTop && it->xAxis() == QwtPlot::xTop))
             return;
     }
+    // A template without its curves: the axis they will use keeps its own scale.
+    if (n_curves == 0 || d_drawing_on_template) {
+        for (const TemplateCurveStyle &st : d_template_curve_styles) {
+            if (st.xAxis == axis || st.yAxis == axis)
+                return;
+        }
+    }
 
     int a = QwtPlot::xBottom;
     if (axis == QwtPlot::yRight)

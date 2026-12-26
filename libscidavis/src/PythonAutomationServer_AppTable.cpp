@@ -4188,6 +4188,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             path = d_app->projectname;
         if (path.isEmpty() || path == QStringLiteral("untitled"))
             throwInvalidParams(QStringLiteral("A valid output 'path' (.sciprj) is required."));
+        requireOutputFileName(path);
         if (QFileInfo(path).exists() && QFileInfo(path).isDir())
             throwInvalidParams(
                     QStringLiteral("Output project 'path' is an existing directory: %1").arg(path));
@@ -4210,6 +4211,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         if (QFileInfo(finalPath).exists() && QFileInfo(finalPath).isDir())
             throwInvalidParams(
                     QStringLiteral("Output project 'path' is an existing directory: %1").arg(finalPath));
+        if (QFileInfo::exists(finalPath) && !QFileInfo(finalPath).isWritable())
+            throwRpcRuntime(QStringLiteral("Project file '%1' is marked read-only; it has not "
+                                           "been changed.")
+                                    .arg(finalPath));
 
         if (!snapshot)
             sanitizeAllProjectFunctionCurves(d_app);
@@ -4485,6 +4490,20 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     && optionalJsonBool(params, QStringLiteral("numeric"), true)
                     && !optionalJsonBool(params, QStringLiteral("with_comments"), false)
                     && !optionalJsonBool(params, QStringLiteral("comments"), false);
+            if (defaultLayout && AsciiTableImportFilter::isUxdCountsText(text, absPath)) {
+                std::unique_ptr<future::Table> uxdFt(AsciiTableImportFilter::importLabTextData(
+                        rawBytes, QStringLiteral("UxdImportTmp"), absPath, QString(),
+                        encodingHint));
+                if (!uxdFt)
+                    throwInvalidParams(AsciiTableImportFilter::lastImportReport().refusal);
+                if (uxdFt->columnCount() > 0) {
+                    Table *t = createTableFromImportedColumns(d_app, uxdFt.get(), reqImportName,
+                                                              absPath, QStringLiteral("__uxd_col_"));
+                    outResult = serializeTableInfo(t);
+                    outResult[QStringLiteral("ok")] = true;
+                    return true;
+                }
+            }
             if (defaultLayout
                 && AsciiTableImportFilter::hasDataPreamble(rawBytes, absPath, encodingHint)) {
                 // The columns are named after the header in either UI style, as the import
@@ -5492,6 +5511,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
 
     if (method == QStringLiteral("app.grab_gui_diagnostic")) {
         const QString path = optionalJsonString(params, QStringLiteral("path")).trimmed();
+        requireOutputFileName(path);
         const int reqW = parseBoundedInt(params, QStringLiteral("width"), 0, 0, 16384);
         const int reqH = parseBoundedInt(params, QStringLiteral("height"), 0, 0, 16384);
         if ((reqW > 0 && reqW < 64) || (reqH > 0 && reqH < 64)) {
@@ -7581,6 +7601,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const QString path = params.value(QStringLiteral("path")).toString().trimmed();
         if (path.isEmpty())
             throwInvalidParams(QStringLiteral("Output 'path' is required."));
+        requireOutputFileName(path);
         const QFileInfo fi(path);
         const QString absPath = fi.absoluteFilePath();
         if (fi.exists() && fi.isDir()) {

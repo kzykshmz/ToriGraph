@@ -2734,8 +2734,15 @@ void Graph::applyTemplateCurveStylesToAll()
     for (int ci = 0; ci < n_curves; ++ci) {
         if (ci < c_type.size() && c_type[ci] == ErrorBars)
             continue;
-        if (applyTemplateCurveStyle(ci, seriesIdx++))
+        if (applyTemplateCurveStyle(ci, seriesIdx++)) {
             anyApplied = true;
+            // The template also says which axes the curve belongs to (double-Y graphs).
+            const TemplateCurveStyle &st =
+                    d_template_curve_styles[(seriesIdx - 1) % d_template_curve_styles.size()];
+            const QwtPlotCurve *cv = curve(ci);
+            if (cv && (cv->xAxis() != st.xAxis || cv->yAxis() != st.yAxis))
+                setCurveAxes(ci, st.xAxis, st.yAxis);
+        }
     }
     if (anyApplied && d_plot) {
         d_plot->replot();

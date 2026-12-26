@@ -28,6 +28,7 @@
 
 #include <QColor>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFont>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -75,6 +76,27 @@ struct RpcDispatchException : public std::runtime_error
 [[noreturn]] inline void throwRpcRuntime(const QString &msg)
 {
     throw RpcDispatchException(-32000, msg);
+}
+
+//! Refuses an output path with ':' behind the drive letter. Windows would write to a hidden
+//! NTFS stream ("12:30.csv" is the stream "30.csv" of an empty file "12") and report success.
+inline void requireOutputFileName(const QString &path)
+{
+#ifdef Q_OS_WIN
+    const QString p = QDir::fromNativeSeparators(path);
+    const int start = (p.startsWith(QLatin1String("//?/")) || p.startsWith(QLatin1String("//./")))
+            ? 4
+            : 0;
+    const bool drive = p.size() > start + 1 && p.at(start).isLetter()
+            && p.at(start + 1) == QLatin1Char(':');
+    if (p.indexOf(QLatin1Char(':'), drive ? start + 2 : start) >= 0)
+        throwInvalidParams(
+                QStringLiteral("Output path '%1' has a ':' in a file or folder name, which "
+                               "Windows does not allow.")
+                        .arg(path));
+#else
+    Q_UNUSED(path);
+#endif
 }
 
 inline QJsonValue safeJsonDouble(double v)
