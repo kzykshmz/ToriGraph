@@ -1388,26 +1388,6 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                 }
             }
         }
-        double eToGpaFactor = 1.0 / 1000.0; // default MPa -> GPa
-        if (sUnit.compare(QStringLiteral("GPa"), Qt::CaseInsensitive) == 0
-            || sUnit.contains(QStringLiteral("GPa"), Qt::CaseInsensitive)) {
-            eToGpaFactor = 1.0;
-        } else if (sUnit.compare(QStringLiteral("MPa"), Qt::CaseInsensitive) == 0
-                   || sUnit.contains(QStringLiteral("MPa"), Qt::CaseInsensitive)
-                   || sUnit.contains(QStringLiteral("N/mm"), Qt::CaseInsensitive)) {
-            eToGpaFactor = 1.0 / 1000.0;
-        } else if (sUnit.compare(QStringLiteral("kPa"), Qt::CaseInsensitive) == 0
-                   || sUnit.contains(QStringLiteral("kPa"), Qt::CaseInsensitive)) {
-            eToGpaFactor = 1.0e-6;
-        } else if (sUnit.compare(QStringLiteral("TPa"), Qt::CaseInsensitive) == 0
-                   || sUnit.contains(QStringLiteral("TPa"), Qt::CaseInsensitive)) {
-            eToGpaFactor = 1000.0;
-        } else if (sUnit.compare(QStringLiteral("Pa"), Qt::CaseInsensitive) == 0
-                   || sUnit.compare(QStringLiteral("N/m^2"), Qt::CaseInsensitive) == 0
-                   || sUnit.compare(QStringLiteral("N/m2"), Qt::CaseInsensitive) == 0) {
-            eToGpaFactor = 1.0e-9;
-        }
-
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("graph")] = ml->name();
         outResult[QStringLiteral("curve")] = curveTitle;
@@ -1415,7 +1395,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                 sUnit.isEmpty() ? QStringLiteral("MPa") : sUnit;
         outResult[QStringLiteral("youngs_modulus")] = safeJsonDouble(tr.youngsModulus);
         outResult[QStringLiteral("youngs_modulus_gpa")] =
-                safeJsonDouble(tr.youngsModulus * eToGpaFactor);
+                safeJsonDouble(tr.strainInPercent ? tr.youngsModulusIfPercentGPa
+                                                  : tr.youngsModulusIfFractionGPa);
         outResult[QStringLiteral("elastic_slope")] = safeJsonDouble(tr.elasticSlopeRaw);
         outResult[QStringLiteral("elastic_intercept")] = safeJsonDouble(tr.elasticIntercept);
         outResult[QStringLiteral("r2_elastic")] = safeJsonDouble(tr.elasticR2);
