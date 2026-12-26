@@ -276,6 +276,44 @@ void testWholeCurveSelection227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227e: "a<b" is a comparison, not the start of a <b> tag
+void testLessThanInTitles227(ApplicationWindow *mw)
+{
+    MultiLayer *ml = mw->newGraph(QStringLiteral("S227Title"));
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227e: graph created");
+    if (!g)
+        return;
+    for (const QString &title : { QStringLiteral("a<b"), QStringLiteral("n (x<i)") }) {
+        g->setAxisTitle(QwtPlot::xBottom, title);
+        const QString drawn = g->plotWidget()->axisTitle(QwtPlot::xBottom).text();
+        check227(!Qt::mightBeRichText(drawn) && drawn == title,
+                 "227e: '" + title + "' is drawn from '" + drawn + "'");
+        check227(g->axisTitle(QwtPlot::xBottom) == title, "227e: title reads back");
+    }
+    const QString rich = QStringLiteral("<i>T</i> / K");
+    g->setAxisTitle(QwtPlot::xBottom, rich);
+    check227(Qt::mightBeRichText(g->plotWidget()->axisTitle(QwtPlot::xBottom).text())
+                     && g->axisTitle(QwtPlot::xBottom) == rich,
+             "227e: real markup is still rich text");
+    close227(ml);
+
+    Matrix *m = mw->newMatrix(QStringLiteral("S227Mat"), 4, 4);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            m->setCell(r, c, r + c);
+    MultiLayer *mlMap = mw->plotColorMap(m);
+    Graph *gMap = mlMap ? mlMap->activeGraph() : nullptr;
+    Spectrogram *sp = gMap ? dynamic_cast<Spectrogram *>(gMap->plotItem(0)) : nullptr;
+    check227(sp != nullptr, "227e: heat map created");
+    if (sp) {
+        sp->setColorBarTitle(QStringLiteral("a<b"));
+        const QString drawn = gMap->plotWidget()->axisTitle(sp->colorScaleAxis()).text();
+        check227(drawn == QLatin1String("a<b"), "227e: colour bar title is '" + drawn + "'");
+    }
+    close227(mlMap);
+    close227(m);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -290,6 +328,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testOneLegend227(mw);
     testAnalysisRange227(mw);
     testWholeCurveSelection227(mw);
+    testLessThanInTitles227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

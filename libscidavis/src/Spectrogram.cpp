@@ -111,7 +111,7 @@ QString wrapColorBarTitleNoWrap(const QString &raw)
         return clean;
     }
     static const QRegularExpression kRichTagRx(
-            QStringLiteral("<\\s*(?:i|sub|sup|b|u|span|font)\\b"),
+            QStringLiteral("<\\s*(?:i|sub|sup|b|u|span|font)\\b[^<>]*>"),
             QRegularExpression::CaseInsensitiveOption);
     if (clean.contains(kRichTagRx)) {
         return QStringLiteral("<span style=\"white-space:nowrap;\">") + clean
