@@ -1344,6 +1344,16 @@ bool ConfigDialog::applySettings()
     app->columnSeparator = sep;
     app->customizeTables(buttonBackground->color(), buttonText->color(), buttonHeader->color(),
                          textFont, headerFont, boxTableComments->isChecked());
+    // Only a changed style replaces the one remembered with the page of the last graph.
+    const QFont axesFontBefore = app->plotAxesFont, numbersFontBefore = app->plotNumbersFont;
+    const bool plotStyleChanged = app->axesLineWidth != boxLineWidth->value()
+            || app->majTicksLength != boxMajTicksLength->value()
+            || app->minTicksLength != boxMinTicksLength->value()
+            || app->ticksLineWidth != boxTicksLineWidth->value()
+            || app->majTicksStyle != boxMajTicks->currentIndex()
+            || app->minTicksStyle != boxMinTicks->currentIndex()
+            || app->plotAxesFont != axesFont || app->plotNumbersFont != numbersFont
+            || app->plotLegendFont != legendFont;
     // 2D plots page: options tab
     app->titleOn = boxTitle->isChecked();
     app->allAxesOn = boxAllAxes->isChecked();
@@ -1494,7 +1504,8 @@ bool ConfigDialog::applySettings()
     app->peakCurvesColor = boxPeaksColor->color();
     app->fit_scale_errors = scaleErrorsBox->isChecked();
     app->d_2_linear_fit_points = linearFit2PointsBox->isChecked();
-    app->syncPlotDefaultsFromConfigDialog();
+    if (plotStyleChanged)
+        app->syncPlotDefaultsFromConfigDialog(axesFontBefore, numbersFontBefore);
     app->saveSettings();
 
     // calculate a sensible width for the items list

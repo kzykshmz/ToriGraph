@@ -3710,6 +3710,8 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
             s.minTicksLength = qMax(1, g->minorTickLength());
             s.ticksLineWidth = pl->hasOwnTicksLinewidth() ? pl->ticksLinewidth() : 0;
         }
+    } else {
+        dropPageOfOtherStyle(s, g->axisTitleFont(QwtPlot::xBottom), g->axisFont(QwtPlot::xBottom));
     }
     if (g->property("_toriBracketUnitFmt").toBool())
         s.unitFormat = 2;
@@ -3728,9 +3730,39 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
     d_exit_graph_settings = s;
 }
 
-void ApplicationWindow::syncPlotDefaultsFromConfigDialog()
+void ApplicationWindow::dropPageOfOtherStyle(SavedGraphSettings &s, const QFont &axes,
+                                             const QFont &numbers) const
 {
+    auto isDefault = [](const QFont &f, const QFont &now, double before) {
+        const double pt = f.pointSizeF();
+        return std::fabs(pt - now.pointSizeF()) < 0.05 || std::fabs(pt - before) < 0.05;
+    };
+    if (s.pageUnit == int(MultiLayer::UnitPx)
+        || (isDefault(axes, plotAxesFont, d_font_pt_before_config[0])
+            && isDefault(numbers, plotNumbersFont, d_font_pt_before_config[1])))
+        return;
+    const SavedGraphSettings def;
+    s.pageViewMode = def.pageViewMode;
+    s.pageUnit = def.pageUnit;
+    s.pageWidth = def.pageWidth;
+    s.pageHeight = def.pageHeight;
+    s.pageDpi = def.pageDpi;
+    s.pageZoom = def.pageZoom;
+    s.keepAspectRatio = def.keepAspectRatio;
+    s.targetAspectRatio = def.targetAspectRatio;
+}
+
+void ApplicationWindow::syncPlotDefaultsFromConfigDialog(const QFont &axesFontBefore,
+                                                         const QFont &numbersFontBefore)
+{
+    if (!d_config_plot_defaults_updated) {
+        d_font_pt_before_config[0] = axesFontBefore.pointSizeF();
+        d_font_pt_before_config[1] = numbersFontBefore.pointSizeF();
+    }
     d_config_plot_defaults_updated = true;
+    if (d_exit_graph_settings.hasVisualStyle)
+        dropPageOfOtherStyle(d_exit_graph_settings, d_exit_graph_settings.axesFont,
+                             d_exit_graph_settings.numbersFont);
     d_exit_graph_settings.hasVisualStyle = false;
     d_exit_graph_settings.axesFont = plotAxesFont;
     d_exit_graph_settings.numbersFont = plotNumbersFont;

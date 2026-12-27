@@ -559,7 +559,9 @@ public slots:
     void setPreferences(Graph *g);
     void setGraphDefaultSettings(bool autoscale, bool scaleFonts, bool resizeLayers,
                                  bool antialiasing);
-    void syncPlotDefaultsFromConfigDialog();
+    //! The plot style was changed in the dialog; the fonts are the ones before that.
+    void syncPlotDefaultsFromConfigDialog(const QFont &axesFontBefore,
+                                          const QFont &numbersFontBefore);
     void setLegendDefaultSettings(int frame, const QFont &font, const QColor &textCol,
                                   const QColor &backgroundCol);
     void setArrowDefaultSettings(const QPen &pen, int headLength, int headAngle, bool fillHead);
@@ -1956,7 +1958,11 @@ private:
     QRect d_last_table_geometry;
     SavedGraphSettings d_restored_graph_settings;
     SavedGraphSettings d_exit_graph_settings;
+    //! Puts the page of \a s back to the default when it is a physical one and the graph drawn on
+    //! it had other fonts than the defaults: an 85 mm page does not go with 22 pt titles.
+    void dropPageOfOtherStyle(SavedGraphSettings &s, const QFont &axes, const QFont &numbers) const;
     bool d_config_plot_defaults_updated = false;
+    double d_font_pt_before_config[2] = { 0.0, 0.0 }; //!< axis titles, tick numbers
     bool d_syncing_window_title = false;
     bool d_mdi_clamp_pending = false;
 
