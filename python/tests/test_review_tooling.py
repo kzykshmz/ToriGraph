@@ -132,3 +132,15 @@ def test_dev_ps1_parallel_uses_a_work_queue(tmp_path):
 
     recorded = dict(ln.split() for ln in times.read_text("ascii").splitlines())
     assert int(recorded["36"]) >= 4000
+
+
+def test_ole_test_refuses_an_unknown_option(torigraph_exe):
+    """--help started all suites on the desktop and the clipboard of the user."""
+    exe = torigraph_exe.with_name("scidavis_ole_test.exe")
+    if not exe.is_file():
+        pytest.skip("scidavis_ole_test.exe is not built")
+    # --list-suites: a program that ignores the unknown option prints the list and ends
+    for option in ("--help", "--no-such-option", "--suite=", "--suite"):
+        res = subprocess.run([str(exe), "--list-suites", option], capture_output=True, timeout=60)
+        assert res.returncode == 2, option
+        assert b"--legacy-only" in res.stderr, option
