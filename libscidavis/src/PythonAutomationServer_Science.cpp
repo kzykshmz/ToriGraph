@@ -3556,6 +3556,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("scale_sigma0")] = safeJsonDouble(wb.scaleSigma0);
         outResult[QStringLiteral("eta_se")] = safeJsonDouble(wb.scaleSigma0SE);
         outResult[QStringLiteral("used_mle")] = wb.usedMle;
+        if (!wb.notes.isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(wb.notes);
         outResult[QStringLiteral("mle_beta")] = safeJsonDouble(wb.mleModulusM);
         outResult[QStringLiteral("mle_modulus_m")] = safeJsonDouble(wb.mleModulusM);
         outResult[QStringLiteral("mle_beta_se")] = safeJsonDouble(wb.mleModulusMSE);

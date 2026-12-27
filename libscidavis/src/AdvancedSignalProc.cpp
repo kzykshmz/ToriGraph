@@ -1623,7 +1623,7 @@ bool computeDecimatedVectors(Graph *g, const QString &curveTitle,
 
     if (firAntiAlias) {
         // Symmetric Kaiser-windowed sinc lowpass anti-aliasing FIR filter (cutoff = 0.8 / M Nyquist)
-        const int halfTap = std::clamp(8 * M, 16, 256);
+        const int halfTap = std::max(8 * M, 16);
         const double fcNorm = 0.8 / static_cast<double>(M); // fraction of Nyquist
         const double beta = 5.658; // ~60 dB stopband attenuation
         const double invI0Beta = 1.0 / besselI0(beta);
@@ -3833,52 +3833,63 @@ Matrix *AdvancedSignalProc::filterMatrix2D(ApplicationWindow *app, Matrix *srcMa
     case FilterGaussian2D: {
         suffix = QStringLiteral("Gauss2D");
         const double sigma = std::max(0.05, std::isfinite(param) ? param : 1.5);
-        // Clamp in double before the int conversion (a huge sigma overflowed int: UB); the radius
-        // is limited to 64 below anyway.
-        const int autoRad = std::max(1, static_cast<int>(std::ceil(std::min(3.0 * sigma, 64.0))));
-        const int rad = std::clamp((radius > 1) ? std::max(radius, autoRad) : autoRad, 1, 64);
+        // Clamp in double before the int conversion (a huge sigma overflowed int: UB).
+        const int autoRad = std::max(1, static_cast<int>(std::ceil(std::min(3.0 * sigma, 1e6))));
+        const int rad = std::max(autoRad, std::min(radius, 64));
 
-        std::vector<double> kw(static_cast<size_t>(2 * rad + 1), 0.0);
+        // kw[d]: weight at distance d; tail[d]: sum of the weights at d and beyond. The pixels
+        // outside the matrix repeat the edge pixel, which therefore gets a tail as its weight: the
+        // cost of a wide kernel is limited by the size of the matrix.
+        std::vector<double> kw(static_cast<size_t>(rad + 1), 0.0);
+        std::vector<double> tail(static_cast<size_t>(rad + 2), 0.0);
         const double inv2s2 = 0.5 / (sigma * sigma);
-        for (int d = -rad; d <= rad; ++d)
-            kw[static_cast<size_t>(d + rad)] = std::exp(-static_cast<double>(d * d) * inv2s2);
+        for (int d = rad; d >= 0; --d) {
+            kw[static_cast<size_t>(d)] =
+                    std::exp(-static_cast<double>(d) * static_cast<double>(d) * inv2s2);
+            tail[static_cast<size_t>(d)] = tail[static_cast<size_t>(d + 1)] + kw[static_cast<size_t>(d)];
+        }
+        // Weighted mean at position i of a line of n pixels (NaN where there is no value at all)
+        auto smoothedAt = [&](int i, int n, auto pixel) -> double {
+            double wSum = 0.0, vSum = 0.0;
+            for (int k = std::max(0, i - rad); k <= std::min(n - 1, i + rad); ++k) {
+                const double v = pixel(k);
+                if (!std::isfinite(v))
+                    continue;
+                double w = kw[static_cast<size_t>(std::abs(k - i))];
+                if (k == 0 && i < rad)
+                    w += tail[static_cast<size_t>(i + 1)];
+                if (k == n - 1 && n - 1 - i < rad)
+                    w += tail[static_cast<size_t>(n - i)];
+                wSum += w;
+                vSum += w * v;
+            }
+            return (wSum > 0.0) ? (vSum / wSum) : std::numeric_limits<double>::quiet_NaN();
+        };
 
         std::vector<double> tmp(src.size(), 0.0);
         for (int r = 0; r < rows; ++r) {
             for (int c = 0; c < cols; ++c) {
-                double wSum = 0.0, vSum = 0.0;
-                for (int d = -rad; d <= rad; ++d) {
-                    const double v = cellClamped(src, r, c + d);
-                    if (std::isfinite(v)) {
-                        const double w = kw[static_cast<size_t>(d + rad)];
-                        wSum += w;
-                        vSum += w * v;
-                    }
-                }
+                const double v = smoothedAt(c, cols, [&](int k) {
+                    return src[static_cast<size_t>(r * cols + k)];
+                });
                 tmp[static_cast<size_t>(r * cols + c)] =
-                        (wSum > 0.0) ? (vSum / wSum) : src[static_cast<size_t>(r * cols + c)];
+                        std::isfinite(v) ? v : src[static_cast<size_t>(r * cols + c)];
             }
         }
         for (int r = 0; r < rows; ++r) {
             for (int c = 0; c < cols; ++c) {
-                double wSum = 0.0, vSum = 0.0;
-                for (int d = -rad; d <= rad; ++d) {
-                    const double v = cellClamped(tmp, r + d, c);
-                    if (std::isfinite(v)) {
-                        const double w = kw[static_cast<size_t>(d + rad)];
-                        wSum += w;
-                        vSum += w * v;
-                    }
-                }
+                const double v = smoothedAt(r, rows, [&](int k) {
+                    return tmp[static_cast<size_t>(k * cols + c)];
+                });
                 dst[static_cast<size_t>(r * cols + c)] =
-                        (wSum > 0.0) ? (vSum / wSum) : tmp[static_cast<size_t>(r * cols + c)];
+                        std::isfinite(v) ? v : tmp[static_cast<size_t>(r * cols + c)];
             }
         }
         break;
     }
     case FilterMedian2D: {
         suffix = QStringLiteral("Median2D");
-        const int rad = std::clamp(radius, 1, 32);
+        const int rad = std::clamp(radius, 1, 64);
         std::vector<double> win;
         win.reserve(static_cast<size_t>((2 * rad + 1) * (2 * rad + 1)));
         for (int r = 0; r < rows; ++r) {

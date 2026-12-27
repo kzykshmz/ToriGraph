@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pytest
@@ -506,3 +507,332 @@ def test_color_scatter_takes_one_limit(tg_app: tg.Session) -> None:
     assert (r["z_min"], r["z_max"]) == (15, 30)
     r = tg_app.call("plot.color_scatter", table=t.name, x="x", y="y", z="z", z_max=25)
     assert (r["z_min"], r["z_max"]) == (10, 25)
+
+
+# ------------------------------------------------------------------ round 5: noise, masks, units
+
+
+def _noise(n: int, sigma: float, seed: int = 1) -> List[float]:
+    rnd = random.Random(seed)
+    return [rnd.gauss(0.0, sigma) for _ in range(n)]
+
+
+def _peak(x: float, height: float, center: float, fwhm: float) -> float:
+    return height * math.exp(-4 * math.log(2) * ((x - center) / fwhm) ** 2)
+
+
+def _integrated(app: tg.Session, x: Sequence[float], y: Sequence[float], **kw: Any) -> Dict[str, Any]:
+    app.new_project(force=True)
+    _, g = _plot(app, x, y)
+    r = app.analyze_peaks(graph=g, profile="Gauss", integrate=True, **kw)
+    return app.table(r["integration_table"]).get_data_dict()
+
+
+def test_peak_integration_does_not_collect_the_noise_of_the_baseline(tg_app: tg.Session) -> None:
+    """R5-metamorphic-1: negative residuals were cut to 0, so every stretch of baseline added area."""
+    true_area = 10 * 1.5 * math.sqrt(math.pi / (4 * math.log(2)))
+    for x_max in (12, 50, 200):
+        n = 20 * x_max + 1
+        x = [0.05 * i for i in range(n)]
+        y = [_peak(v, 10, 6, 1.5) + e for v, e in zip(x, _noise(n, 0.2))]
+        for baseline in ("none", "constant"):
+            t = _integrated(tg_app, x, y, peak_count=1, baseline=baseline)
+            # 4 standard deviations of the sum of the noise
+            tol = 4 * 0.2 * 0.05 * math.sqrt(n)
+            assert t["IntegratedArea"][0] == pytest.approx(true_area, abs=tol), (x_max, baseline)
+            assert t["Centroid"][0] == pytest.approx(6.0, abs=0.15), (x_max, baseline)
+
+
+def test_peak_integration_shares_the_area_between_two_noisy_peaks(tg_app: tg.Session) -> None:
+    n = 2001
+    x = [0.05 * i for i in range(n)]
+    y = [
+        _peak(v, 10, 20, 1.5) + _peak(v, 5, 30, 1.5) + e for v, e in zip(x, _noise(n, 0.1, seed=2))
+    ]
+    for negative in (False, True):
+        t = _integrated(
+            tg_app, x, y, peak_count=2, baseline="none", allow_negative=negative
+        )
+        assert t["IntegratedArea"] == pytest.approx([15.967, 7.984], abs=0.7)
+        assert t["AreaPercent"] == pytest.approx([66.7, 33.3], abs=2.0)
+        assert t["Centroid"] == pytest.approx([20.0, 30.0], abs=0.15)
+
+
+def test_peak_integration_leaves_out_a_dip_of_the_other_sign(tg_app: tg.Session) -> None:
+    """An endothermic dip next to an exothermic peak is not part of the area of that peak."""
+    x = [0.05 * i for i in range(801)]
+    for sigma in (0.0, 0.1):
+        y = [
+            _peak(v, 10, 10, 1.5) - _peak(v, 6, 25, 1.5) + e
+            for v, e in zip(x, _noise(len(x), sigma, seed=3))
+        ]
+        for negative in (False, True):
+            t = _integrated(tg_app, x, y, peak_count=1, baseline="none", allow_negative=negative)
+            assert t["IntegratedArea"][0] == pytest.approx(15.967, abs=0.01 if sigma == 0 else 0.7)
+            assert t["Centroid"][0] == pytest.approx(10.0, abs=0.01 if sigma == 0 else 0.15)
+
+
+def _wls(x: Sequence[float], y: Sequence[float], w: Sequence[float]) -> Tuple[float, float]:
+    sw = sum(w)
+    mx = sum(a * b for a, b in zip(w, x)) / sw
+    my = sum(a * b for a, b in zip(w, y)) / sw
+    slope = sum(c * (a - mx) * (b - my) for a, b, c in zip(x, y, w)) / sum(
+        c * (a - mx) ** 2 for a, c in zip(x, w)
+    )
+    return slope, my - slope * mx
+
+
+def test_statistical_weights_do_not_depend_on_the_unit_of_y(tg_app: tg.Session) -> None:
+    """R5-metamorphic-2: every |Y| < 1 got the weight 1 when the largest |Y| was 1 or more."""
+    x = [0.6 * i for i in range(25)]
+    y = [20 * math.exp(-v / 3) * (1 + e) for v, e in zip(x, _noise(25, 0.05, seed=4))]
+    slope, intercept = _wls(x, y, [1 / abs(v) for v in y])
+    for k in (1.0, 0.1, 1e-3, 1e3):
+        t = _table(tg_app, X=x, Y=[k * v for v in y])
+        r = tg_app.fit_linear(table=t, x_col="X", y_col="Y", weighting="statistical")
+        assert r["slope"] / k == pytest.approx(slope, rel=1e-6), k
+        assert r["intercept"] / k == pytest.approx(intercept, rel=1e-6), k
+
+
+def test_statistical_weight_of_zero_counts(tg_app: tg.Session) -> None:
+    x = [float(i) for i in range(10)]
+    counts = [0.0, 1.0, 0.0, 2.0, 5.0, 4.0, 9.0, 7.0, 12.0, 10.0]
+    slope, intercept = _wls(x, counts, [1 / max(v, 1.0) for v in counts])
+    for k in (1.0, 1e-3, 50.0):
+        t = _table(tg_app, X=x, Y=[k * v for v in counts])
+        r = tg_app.fit_linear(table=t, x_col="X", y_col="Y", weighting="statistical")
+        assert r["slope"] / k == pytest.approx(slope, rel=1e-6), k
+        assert r["intercept"] / k == pytest.approx(intercept, rel=1e-6), k
+
+
+def test_masked_weight_or_error_cell_leaves_the_point_out(tg_app: tg.Session) -> None:
+    """R5-metamorphic-3: a masked sigma was still used, while a blank one excluded the point."""
+    x = [float(i + 1) for i in range(12)]
+    y = [2 + 3 * v + e for v, e in zip(x, _noise(12, 0.5, seed=5))]
+    y[5] = 60.0
+    err = [0.5] * 12
+    err[5] = 0.01
+
+    def results(how: str) -> Dict[str, Tuple[Any, Any]]:
+        rows = [i for i in range(12) if how != "delete" or i != 5]
+        e: List[Optional[float]] = [None if how == "blank" and i == 5 else err[i] for i in rows]
+        t = _table(tg_app, X=[x[i] for i in rows], Y=[y[i] for i in rows], F=[0.05] * len(rows), E=e)
+        if how == "mask":
+            t.mask_rows([5], col="E")
+        out = {}
+        for w in ("instrumental", "direct", "variance", "dataset"):
+            r = tg_app.fit_linear(table=t, x_col="X", y_col="Y", weighting=w, weight_col="E")
+            out[w] = (r["slope"], r["intercept"], r["n"])
+            assert bool(r.get("notes")) == (how != "delete"), (w, how, r.get("notes"))
+        r = tg_app.fit_york(t, "X", "Y", "F", "E")
+        out["york"] = (r["slope"], r["intercept"])
+        r = tg_app.fit_york(t, "X", "Y", "E", "F")
+        out["york_x"] = (r["slope"], r["intercept"])
+        r = tg_app.fit_polynomial(2, table=t, x_col="X", y_col="Y", weighting="instrumental", weight_col="E")
+        out["poly"] = tuple(r["params"])
+        assert bool(r.get("notes")) == (how != "delete"), (how, r.get("notes"))
+        return out
+
+    expected = results("delete")
+    for how in ("blank", "mask"):
+        got = results(how)
+        for name, want in expected.items():
+            assert got[name] == pytest.approx(want, rel=1e-6), (how, name)
+
+
+def test_masked_colour_value_does_not_stretch_the_colour_scale(tg_app: tg.Session) -> None:
+    for how in ("blank", "mask"):
+        z = [10.0, 20.0, 999.0, 30.0]
+        t = _table(tg_app, x=[1, 2, 3, 4], y=[1, 2, 3, 4], z=z[:2] + [None] + z[3:] if how == "blank" else z)
+        if how == "mask":
+            t.mask_rows([2], col="z")
+        r = tg_app.call("plot.color_scatter", table=t.name, x="x", y="y", z="z")
+        assert (r["z_min"], r["z_max"]) == (10, 30), how
+
+
+def test_weibull_leaves_out_rows_without_a_status(tg_app: tg.Session) -> None:
+    """R5-metamorphic-4: a blank or masked status turned a censored specimen into a failure."""
+    times = [12.0, 15, 18, 20, 22, 25, 28, 30, 33, 40]
+    status: List[Any] = [1, 1, 1, 0, 1, 1, 1, 0, 1, 0]
+    words = {1: "Failure", 0: "Censored"}
+
+    def fit(how: str, text: bool) -> Dict[str, Any]:
+        n = 9 if how == "delete" else 10
+        s = [words[v] if text else v for v in status[:n]]
+        if how in ("blank", "unknown"):
+            s[9] = None if how == "blank" else "n/a"
+        t = tg_app.create_table(data={"X": times[:n], "E": s})
+        if how == "mask":
+            t.mask_rows([9], col="E")
+        return tg_app.weibull(t, "X", censor_col="E", mle=True, plot=False)
+
+    want = fit("delete", False)
+    assert want["censored_count"] == 2
+    for text in (False, True):
+        for how in ("delete", "blank", "mask") + (("unknown",) if text else ()):
+            got = fit(how, text)
+            assert got["beta"] == pytest.approx(want["beta"], rel=1e-9), (how, text)
+            assert got["eta"] == pytest.approx(want["eta"], rel=1e-9), (how, text)
+            assert got["censored_count"] == 2
+            assert len(got["notes"]) == len(want["notes"]) + (how != "delete"), (how, text)
+
+
+def test_kaplan_meier_reads_the_status_words_of_the_weibull_analysis(tg_app: tg.Session) -> None:
+    """'Failure'/'Censored' gave a flat curve S = 1 without a message."""
+    times = [12.0, 15, 18, 20, 22, 25, 28, 30, 33, 40]
+    status = [1, 1, 1, 0, 1, 1, 1, 0, 1, 0]
+
+    def survival(failed: Any, censored: Any) -> Optional[List[Optional[float]]]:
+        tg_app.new_project(force=True)
+        data = {"X": times, "E": [failed if v else censored for v in status]}
+        r = tg_app.kaplan_meier(tg_app.create_table(data=data, name="T"), "X", "E")
+        if not r["ok"]:
+            return None
+        name = next(
+            w["name"] for w in tg_app.list_windows() if w["type"] == "Table" and w["name"] != "T"
+        )
+        return _columns(tg_app, name)[1]
+
+    want = survival(1, 0)
+    assert want is not None and min(v for v in want if v is not None) < 0.5
+    for failed, censored in (("Failure", "Censored"), ("failed", "suspended"), ("dead", "alive")):
+        assert survival(failed, censored) == want, (failed, censored)
+    # words it does not know: no curve rather than S = 1
+    assert survival("broken", "run-out") is None
+
+
+def test_fft_of_reversed_rows_keeps_the_phase(tg_app: tg.Session) -> None:
+    """R5-metamorphic-5: evenly spaced X in descending order gave the phase of the reversed signal."""
+    x = [0.1 * i for i in range(32)]
+    y = [math.cos(2 * math.pi * 1.25 * v + 0.7) for v in x]
+    for rows in (list(range(32)), list(range(31, -1, -1))):
+        _, g = _plot(tg_app, [x[i] for i in rows], [y[i] for i in rows])
+        r = tg_app.fft(graph=g, normalize=False, shift=False)
+        cols = _columns(tg_app, r["table"])
+        assert cols[0][4] == pytest.approx(1.25)
+        assert cols[4][4] == pytest.approx(0.7, abs=1e-6), rows[0]
+
+
+def test_wide_2d_gaussian_filter_has_the_requested_sigma(tg_app: tg.Session) -> None:
+    """R5-formula-6: the kernel ended at 64 pixels, whatever sigma was asked for."""
+    n = 201
+    # A step along one axis: the smoothed step is the error function of the kernel.
+    z = [[0.0 if c < n // 2 else 1.0 for c in range(n)] for _ in range(3)]
+    for sigma in (5.0, 25.0, 40.0, 100.0):
+        m = tg_app.create_matrix(rows=3, cols=n)
+        m.set_data(z)
+        m.filter2d("gaussian", sigma=sigma, in_place=True)
+        row = m.get_data()[1]
+        for d in (-60, -20, 0, 20, 60):
+            want = 0.5 * (1 + math.erf((d + 0.5) / (sigma * math.sqrt(2))))
+            assert row[n // 2 + d] == pytest.approx(want, abs=0.006), (sigma, d)
+
+
+def test_wide_2d_median_filter_uses_the_requested_radius(tg_app: tg.Session) -> None:
+    n = 129
+    z = [[1.0 if abs(c - 64) <= 40 else 0.0 for c in range(n)] for _ in range(3)]
+    m = tg_app.create_matrix(rows=3, cols=n)
+    m.set_data(z)
+    m.filter2d("median", radius=64, in_place=True)
+    # Within 64 pixels of the centre 81 of 129 columns are 1, near column 0 41 of 65, near 20 61 of 85
+    row = m.get_data()[1]
+    assert row[64] == 1.0 and row[0] == 1.0 and row[20] == 1.0
+
+
+def test_decimation_by_a_large_factor_does_not_alias(tg_app: tg.Session) -> None:
+    """The anti-alias filter ended at 256 samples, too short for factors above 32."""
+    n, factor = 20000, 200
+    x = [float(i) for i in range(n)]
+    f = 1.3 * 0.5 / factor  # above the new Nyquist frequency
+    _, g = _plot(tg_app, x, [math.sin(2 * math.pi * f * v) for v in x])
+    r = tg_app.decimate(graph=g, factor=factor, anti_alias=True)
+    y = _output_y(tg_app, r["output_curve"])
+    assert max(abs(v) for v in y[20:-20]) < 0.01
+
+
+# ------------------------------------------------------------------ round 5: merged graphs, scripts
+
+
+def _redraw(app: tg.Session, g: Any) -> Any:
+    source = g.to_python_script(standalone=False)
+    app.new_project(force=True)
+    exec(compile(source, "<to_python>", "exec"), {"app": app})
+    graphs = [w["name"] for w in app.list_windows() if w["type"] == "MultiLayer"]
+    return app.graph(graphs[-1])
+
+
+def test_merge_graphs_obeys_rows_or_cols_alone(tg_app: tg.Session) -> None:
+    """R5-docexamples-1: a single argument was replaced by the default layout."""
+    tg_app.new_project(force=True)
+    t = _table(tg_app, x=[1.0, 2, 3], y=[1.0, 2, 3])
+    graphs = [tg_app.plot_xy(t, x_col="x", y_cols=["y"]) for _ in range(5)]
+    for n, kw, want in (
+        (2, {}, (1, 2)),
+        (2, {"cols": 1}, (2, 1)),
+        (2, {"rows": 2}, (2, 1)),
+        (3, {}, (1, 3)),
+        (3, {"cols": 2}, (2, 2)),
+        (3, {"rows": 3}, (3, 1)),
+        (4, {}, (2, 2)),
+        (4, {"cols": 1}, (4, 1)),
+        (4, {"rows": 1}, (1, 4)),
+        (4, {"cols": 3}, (2, 3)),
+        (5, {"rows": 2}, (2, 3)),
+        (4, {"rows": 1, "cols": 2}, (2, 2)),
+    ):
+        m = tg_app.merge_graphs(graphs[:n], **kw)
+        info = m.info()
+        assert (info["rows"], info["cols"]) == want, (n, kw)
+        tg_app.close_window(m)
+
+
+def test_python_script_keeps_the_page_size_in_px(tg_app: tg.Session) -> None:
+    """R5-docexamples-2: a merged graph was redrawn on the default page."""
+
+    def frames(g: Any) -> List[int]:
+        layers = tg_app.call("graph.inspect", graph=g.name)["layers"]
+        return [v for layer in layers for v in layer["canvas_rect_px"]]
+
+    for size in ("merge2x1", "merge1x2", "merge_mm", (900, 500)):
+        tg_app.new_project(force=True)
+        t = _table(tg_app, x=[1.0, 2, 3], y=[1.0, 2, 3])
+        g = tg_app.plot_xy(t, x_col="x", y_cols=["y"])
+        if isinstance(size, tuple):
+            g.set_page_size(*size, unit="px")
+        else:
+            other = tg_app.plot_xy(t, x_col="x", y_cols=["y"])
+            kw = {"width_mm": 170.0} if size == "merge_mm" else {}
+            g = tg_app.merge_graphs([g, other], cols=1 if size == "merge2x1" else 2, **kw)
+        keys = ("page_width", "page_height", "page_unit")
+        info, want = g.info(), frames(g)
+        h = _redraw(tg_app, g)
+        assert [h.info()[k] for k in keys] == [info[k] for k in keys], size
+        assert frames(h) == pytest.approx(want, abs=3), size
+
+
+def test_python_script_keeps_the_range_of_a_category_axis(tg_app: tg.Session) -> None:
+    """R5-docexamples-3: set_category_labels came after set_axis and reset the range."""
+
+    def ranges(g: Any) -> List[Any]:
+        return [
+            [layer["axes"][a][k] for a in ("x", "y") for k in ("min", "max")]
+            for layer in g.info()["layers"]
+        ]
+
+    for style in ("bars", "line", "inset"):
+        tg_app.new_project(force=True)
+        t = tg_app.create_table(data={"s": list("ABCDEFGH"), "b": [3, 5, 4, 6, 7, 5, 8, 2]})
+        if style == "line":
+            g = tg_app.plot_xy(t, "s", ["b"], style="line_symbol")
+        else:
+            g = tg_app.plot_bars(t, "s", ["b"])
+        if style == "inset":
+            g.add_inset(x_min=2, x_max=6, y_min=2, y_max=7)
+        else:
+            g.set_axis("x", lim=(0.5, 4.5))
+        want = ranges(g)
+        labels = g.info()["layers"][0]["axes"]["x"].get("categories")
+        h = _redraw(tg_app, g)
+        for a, b in zip(ranges(h), want):
+            assert a == pytest.approx(b), style
+        assert h.info()["layers"][0]["axes"]["x"].get("categories") == labels

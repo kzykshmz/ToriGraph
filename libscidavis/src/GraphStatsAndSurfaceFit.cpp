@@ -268,6 +268,29 @@ bool readNumericColumnCell(const Column *col, int row, double &val)
     return false;
 }
 
+// Status words of a censoring/event column (lower case): 1 = failed, 0 = censored, -1 = neither.
+int failureStatusOfWord(const QString &s)
+{
+    if (s == QLatin1String("c") || s.startsWith(QLatin1String("cens"))
+        || s.startsWith(QLatin1String("susp")) || s == QLatin1String("right")
+        || s == QLatin1String("alive"))
+        return 0;
+    if (s == QLatin1String("f") || s.startsWith(QLatin1String("fail"))
+        || s.startsWith(QLatin1String("event")) || s == QLatin1String("dead"))
+        return 1;
+    return -1;
+}
+
+bool isYesWord(const QString &s)
+{
+    return s == QLatin1String("1") || s == QLatin1String("true") || s == QLatin1String("yes");
+}
+
+bool isNoWord(const QString &s)
+{
+    return s == QLatin1String("0") || s == QLatin1String("false") || s == QLatin1String("no");
+}
+
 bool columnHasNumericValues(const Column *col)
 {
     if (!col)
@@ -3702,6 +3725,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
     };
     std::vector<SurvObs> obs;
     QStringList groupNames;
+    bool anyEvent = false, unknownStatus = false;
 
     for (int r = 0; r < nRows; ++r) {
         if (cEvent->isInvalid(r) || cEvent->isMasked(r))
@@ -3719,13 +3743,15 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
                 continue;
             ev = (eVal > 0.5) ? 1 : 0;
         } else {
-            QString es = cEvent->asStringColumn()->textAt(r).trimmed().toLower();
-            ev = (es == QStringLiteral("1") || es == QStringLiteral("true")
-                  || es == QStringLiteral("event") || es == QStringLiteral("dead")
-                  || es == QStringLiteral("yes"))
-                    ? 1
-                    : 0;
+            const QString es = cEvent->asStringColumn()->textAt(r).trimmed().toLower();
+            if (es.isEmpty())
+                continue;
+            const int failed = failureStatusOfWord(es);
+            ev = (failed == 1 || (failed < 0 && isYesWord(es))) ? 1 : 0;
+            if (failed < 0 && !isYesWord(es) && !isNoWord(es))
+                unknownStatus = true;
         }
+        anyEvent = anyEvent || ev == 1;
 
         QString grp = QStringLiteral("All");
         if (cGroup && r < cGroup->rowCount()) {
@@ -3747,6 +3773,14 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
 
     if (obs.size() < 2 || groupNames.isEmpty())
         return nullptr;
+    // Words that are not understood and no event at all: S = 1 throughout would be made up.
+    if (!anyEvent && unknownStatus) {
+        const QString why = QObject::tr("Kaplan-Meier: no event was found in the event column. "
+                                        "Use 1 = event and 0 = censored.");
+        app->updateLog(why + QLatin1Char('\n'));
+        app->showUxHint(why);
+        return nullptr;
+    }
     groupNames.sort();
     const int G = groupNames.size();
 
@@ -6178,6 +6212,9 @@ void registerPhase5StatsTranslationsOnce()
     reg("Weibull: %1 of %2 row(s) excluded (%3).", "ワイブル: %2 行中 %1 行を除外しました (%3)。");
     reg("%1 non-numeric", "数値でない %1 行");
     reg("%1 with value <= 0 (ln undefined)", "値が 0 以下で対数を取れない %1 行");
+    reg("%1 without failure/censoring status", "破壊・打切りの区分がない %1 行");
+    reg("Kaplan-Meier: no event was found in the event column. Use 1 = event and 0 = censored.",
+        "カプラン・マイヤー: イベント列にイベントが見つかりません。1 = イベント、0 = 打切り で入力してください。");
     reg("Weibull analysis: the source table or the data column was not found.",
         "ワイブル解析: 元のワークシートまたはデータ列が見つかりません。");
     reg("Weibull analysis needs at least 2 failures (uncensored values > 0); only %1 remained.",
@@ -6868,7 +6905,7 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
     const int nRows = cData->rowCount();
     items.reserve(static_cast<size_t>(std::max(0, nRows)));
 
-    int nConsidered = 0, nNonNumeric = 0, nNonPositive = 0;
+    int nConsidered = 0, nNonNumeric = 0, nNonPositive = 0, nNoStatus = 0;
     for (int r = 0; r < nRows; ++r) {
         if (cData->isInvalid(r) || cData->isMasked(r))
             continue; // empty or deliberately masked row
@@ -6883,32 +6920,29 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
             continue;
         }
         bool isCens = false;
-        if (cCensor && r < cCensor->rowCount() && !cCensor->isInvalid(r) && !cCensor->isMasked(r)) {
+        if (cCensor) {
+            // Without a status the row is neither a failure nor a censored specimen (as Kaplan-Meier).
             double cv = 0.0;
             if (readNumericColumnCell(cCensor, r, cv)) {
-                if (censorCoding == 0) {
-                    // Kaplan-Meier standard: 1 = Failure/Event, 0 = Right-Censored
-                    isCens = (std::round(cv) == 0.0);
-                } else {
-                    // Suspension coding: 0 = Failure, 1 = Right-Censored
-                    isCens = (std::round(cv) != 0.0);
+                // Coding 0 (Kaplan-Meier standard): 1 = Failure/Event, 0 = Right-Censored;
+                // otherwise (suspension coding): 0 = Failure, 1 = Right-Censored
+                isCens = ((std::round(cv) == 0.0) == (censorCoding == 0));
+            } else {
+                int failed = -1;
+                if (r < cCensor->rowCount() && !cCensor->isInvalid(r) && !cCensor->isMasked(r)
+                    && cCensor->asStringColumn()) {
+                    const QString s = cCensor->asStringColumn()->textAt(r).trimmed().toLower();
+                    failed = failureStatusOfWord(s);
+                    if (failed < 0 && isYesWord(s))
+                        failed = (censorCoding == 0) ? 1 : 0;
+                    else if (failed < 0 && isNoWord(s))
+                        failed = (censorCoding == 0) ? 0 : 1;
                 }
-            } else if (cCensor->asStringColumn()) {
-                const QString s = cCensor->asStringColumn()->textAt(r).trimmed().toLower();
-                if (s == QLatin1String("c") || s.startsWith(QLatin1String("cens"))
-                    || s.startsWith(QLatin1String("susp")) || s == QLatin1String("right")) {
-                    isCens = true;
-                } else if (s == QLatin1String("f") || s.startsWith(QLatin1String("fail"))
-                           || s.startsWith(QLatin1String("event"))
-                           || s == QLatin1String("dead")) {
-                    isCens = false;
-                } else if (censorCoding == 0) {
-                    isCens = (s == QLatin1String("0") || s == QLatin1String("false")
-                              || s == QLatin1String("no"));
-                } else {
-                    isCens = (s == QLatin1String("1") || s == QLatin1String("true")
-                              || s == QLatin1String("yes"));
+                if (failed < 0) {
+                    ++nNoStatus;
+                    continue;
                 }
+                isCens = (failed == 0);
             }
         }
         items.push_back({ xv, isCens });
@@ -6921,13 +6955,15 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
     }
     res.censoredCount = nCens;
 
-    res.excludedCount = nNonNumeric + nNonPositive;
+    res.excludedCount = nNonNumeric + nNonPositive + nNoStatus;
     if (res.excludedCount > 0) {
         QStringList why;
         if (nNonNumeric > 0)
             why << QObject::tr("%1 non-numeric").arg(nNonNumeric);
         if (nNonPositive > 0)
             why << QObject::tr("%1 with value <= 0 (ln undefined)").arg(nNonPositive);
+        if (nNoStatus > 0)
+            why << QObject::tr("%1 without failure/censoring status").arg(nNoStatus);
         res.notes << QObject::tr("Weibull: %1 of %2 row(s) excluded (%3).")
                              .arg(res.excludedCount)
                              .arg(nConsidered)

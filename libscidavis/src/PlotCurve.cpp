@@ -2700,7 +2700,8 @@ Column *resolvePointMapColumn(Table *t, const QString &name)
 
 double pointMapCellValue(Column *c, int row)
 {
-    if (!c || row < 0 || row >= c->rowCount() || c->isInvalid(row))
+    // A masked cell is no value, as for error bars and vectors.
+    if (!c || row < 0 || row >= c->rowCount() || c->isInvalid(row) || c->isMasked(row))
         return std::numeric_limits<double>::quiet_NaN();
     if (c->columnMode() != SciDAVis::ColumnMode::Numeric)
         return std::numeric_limits<double>::quiet_NaN();

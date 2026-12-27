@@ -3772,7 +3772,8 @@ bool Fit::readAlignedColumnValues(const QString &colName, std::vector<double> &v
                                             .arg(colName));
             return false;
         }
-        if (!colPtr || colPtr->isInvalid(row))
+        // A masked weight or error is no value, just like an empty cell.
+        if (!colPtr || colPtr->isInvalid(row) || colPtr->isMasked(row))
             valsOut[i] = nan;
         else
             valsOut[i] = t->cell(row, col);
@@ -4026,6 +4027,25 @@ bool Fit::setWeightingMethod(WeightingMethod m, const QString &colName)
     return false;
 }
 
+// The smallest |Y| that is not zero (up to rounding). Statistical weighting uses it for Y = 0, where
+// 1/|Y| does not exist: 1 for counts, and in proportion to Y for any other unit.
+static double smallestAbsY(const std::vector<double> &y)
+{
+    double maxAbs = 0.0;
+    for (double v : y) {
+        if (std::isfinite(v))
+            maxAbs = std::max(maxAbs, std::abs(v));
+    }
+    if (!(maxAbs > 0.0))
+        return 1.0;
+    double smallest = maxAbs;
+    for (double v : y) {
+        if (std::isfinite(v) && std::abs(v) > 1e-9 * maxAbs)
+            smallest = std::min(smallest, std::abs(v));
+    }
+    return smallest;
+}
+
 std::vector<double> Fit::computeWeightsVector() const
 {
     const size_t n = d_x.size();
@@ -4070,15 +4090,7 @@ std::vector<double> Fit::computeWeightsVector() const
         return w;
 
     case WeightStatistical: {
-        double maxAbsY = 0.0;
-        const size_t lim = std::min(n, d_y.size());
-        for (size_t i = 0; i < lim; ++i) {
-            if (std::isfinite(d_y[i]))
-                maxAbsY = std::max(maxAbsY, std::abs(d_y[i]));
-        }
-        const double floorVal = (maxAbsY > 0.0 && maxAbsY < 1.0)
-                                        ? 1e-3 * maxAbsY
-                                        : 1.0;
+        const double floorVal = smallestAbsY(d_y);
         for (size_t i = 0; i < n; ++i) {
             if (i < d_y.size() && std::isfinite(d_y[i]))
                 w[i] = 1.0 / std::max(std::abs(d_y[i]), floorVal);
@@ -5837,10 +5849,7 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
     if (isWeighted) {
         const std::vector<double> w = computeWeightsVector();
         std::vector<double> varList;
-        double maxAbsY = 0.0;
         for (size_t i = 0; i < d_x.size(); ++i) {
-            if (i < d_y.size() && std::isfinite(d_y[i]))
-                maxAbsY = std::max(maxAbsY, std::abs(d_y[i]));
             if (i < w.size() && std::isfinite(w[i]) && w[i] > 0.0) {
                 const double v = 1.0 / w[i];
                 if (std::isfinite(v)) {
@@ -5849,7 +5858,7 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
                 }
             }
         }
-        statFloor = (maxAbsY > 0.0 && maxAbsY < 1.0) ? 1e-3 * maxAbsY : 1.0;
+        statFloor = smallestAbsY(d_y);
         std::sort(activeXVar.begin(), activeXVar.end(),
                   [](const auto &a, const auto &b) { return a.first < b.first; });
         if (!varList.empty()) {
