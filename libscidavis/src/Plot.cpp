@@ -4956,6 +4956,35 @@ bool extractStreamData(const QByteArray &objBody, QByteArray &dictPart, QByteArr
     return true;
 }
 
+//! Qt 5 writes the outlines of an embedded font so that the ascent, not the em square, is 1000
+//! units high, but sets the text size to that of the em square. Returns the factor that makes the
+//! text as large as on the screen, or 0 when the font named \a baseFont is not found here.
+double embeddedFontScale(const QString &baseFont, double ascent, double descent)
+{
+    // "ABCDEF+YuGothicUI-<style>-<weight>": the family without spaces, non-ASCII as "#E6"
+    static const QRegularExpression kNameRx(QStringLiteral("^(?:[A-Z]{6}\\+)?(.+)-(\\d+)-(\\d+)$"));
+    const auto m = kNameRx.match(baseFont);
+    if (!m.hasMatch() || std::abs(ascent - 1000.0) >= 1.0)
+        return 0.0;
+    const QString name =
+            QString::fromUtf8(QByteArray::fromPercentEncoding(m.captured(1).toLatin1(), '#'));
+    const QStringList families = QFontDatabase().families();
+    for (const QString &family : families) {
+        if (QString(family).remove(QLatin1Char(' ')) != name)
+            continue;
+        QFont font(family);
+        font.setHintingPreference(QFont::PreferNoHinting);
+        font.setPixelSize(1000);
+        font.setStyle(QFont::Style(m.captured(2).toInt()));
+        font.setWeight(m.captured(3).toInt());
+        const QFontMetricsF fm(font);
+        // The descent, written on the same scale, tells whether this is the embedded font.
+        if (fm.ascent() > 0.0 && std::abs(1000.0 * fm.descent() / fm.ascent() + descent) < 15.0)
+            return fm.ascent() / 1000.0;
+    }
+    return 0.0;
+}
+
 } // namespace
 
 bool Plot::postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut)
@@ -5066,7 +5095,7 @@ bool Plot::postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut)
         return (idx >= 0) ? objs[idx].body : QByteArray();
     };
 
-    // Determine rescale ratio (< 1.0) per Type0 font object ID for over-scaled CJK fonts.
+    // Determine the rescale ratio per Type0 font object ID.
     QHash<int, double> type0Scale;
     static const QRegularExpression kBaseFontRx(QStringLiteral("/BaseFont\\s+/([^\\s/<>]+)"));
     static const QRegularExpression kDescRx(QStringLiteral("/DescendantFonts\\s*\\[\\s*(\\d+)\\s+0\\s+R"));
@@ -5075,8 +5104,6 @@ bool Plot::postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut)
     static const QRegularExpression kDwRx(QStringLiteral("/DW\\s+(\\d+(?:\\.\\d+)?)"));
     static const QRegularExpression kAscentRx(QStringLiteral("/Ascent\\s+(\\d+(?:\\.\\d+)?)"));
     static const QRegularExpression kDescentRx(QStringLiteral("/Descent\\s+(-?\\d+(?:\\.\\d+)?)"));
-    static const QRegularExpression kCjkFamilyRx(QStringLiteral(
-            "(?:BIZUDP|YuGoth|MSGoth|MSPGoth|MSMincho|Meiryo|Hiragino|NotoSansCJK|NotoSansJP|SimSun|SimHei|Malgun)"));
 
     for (const PdfParsedObj &po : objs) {
         if (!po.body.contains("/Subtype /Type0") && !po.body.contains("/Subtype/Type0"))
@@ -5090,6 +5117,22 @@ bool Plot::postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut)
         if (cidBody.isEmpty())
             continue;
 
+        const QString cidStr = QString::fromLatin1(cidBody);
+        const auto mBf = kBaseFontRx.match(t0Str);
+        const auto mFd = kFdRx.match(cidStr);
+        if (mBf.hasMatch() && mFd.hasMatch()) {
+            const QString fdStr = QString::fromLatin1(getObjBody(mFd.captured(1).toInt()));
+            const double sc = embeddedFontScale(mBf.captured(1),
+                                                kAscentRx.match(fdStr).captured(1).toDouble(),
+                                                kDescentRx.match(fdStr).captured(1).toDouble());
+            if (sc > 0.0) {
+                if (std::abs(sc - 1.0) > 0.002)
+                    type0Scale.insert(po.id, sc);
+                continue;
+            }
+        }
+
+        // Unknown font: a full-width character is as wide as the em square.
         QHash<int, uint32_t> gidToUni;
         bool hasCjkUni = false;
         const auto mTu = kTuRx.match(t0Str);
@@ -5112,13 +5155,9 @@ bool Plot::postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut)
             }
         }
 
-        const auto mBf = kBaseFontRx.match(t0Str);
-        const QString baseFont = mBf.hasMatch() ? mBf.captured(1) : QString();
-        const bool isCjkFam = kCjkFamilyRx.match(baseFont).hasMatch();
-        if (!isCjkFam && !hasCjkUni)
+        if (!hasCjkUni)
             continue;
 
-        const QString cidStr = QString::fromLatin1(cidBody);
         const QHash<int, double> wMap = parseCidWArray(cidBody);
         double wEm = 0.0;
         for (auto it = gidToUni.constBegin(); it != gidToUni.constEnd(); ++it) {
@@ -5136,20 +5175,6 @@ bool Plot::postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut)
                 const double dw = mDw.captured(1).toDouble();
                 if (dw > 1020.0 && dw < 1500.0)
                     wEm = dw;
-            }
-        }
-        if (wEm <= 0.0 && isCjkFam) {
-            const auto mFd = kFdRx.match(cidStr);
-            if (mFd.hasMatch()) {
-                const QString fdStr = QString::fromLatin1(getObjBody(mFd.captured(1).toInt()));
-                const auto mAsc = kAscentRx.match(fdStr);
-                const auto mDes = kDescentRx.match(fdStr);
-                if (mAsc.hasMatch() && mDes.hasMatch()) {
-                    const double asc = mAsc.captured(1).toDouble();
-                    const double des = mDes.captured(1).toDouble();
-                    if (std::abs(asc - 1000.0) < 1.0 && des < -20.0 && des > -350.0)
-                        wEm = 1000.0 - des;
-                }
             }
         }
         if (wEm > 1020.0 && wEm < 1500.0) {

@@ -9,6 +9,7 @@ import re
 import stat
 import time
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any, Dict, Iterator
 
@@ -695,3 +696,28 @@ def test_contours_follow_the_matrix_grid(fresh_app: tg.Session, tmp_path: Path) 
         py = bottom - (bottom - top) * r / (n - 1)
         drawn += bool(ink[int(py) - 12 : int(py) + 13, int(px) - 12 : int(px) + 13].any())
     assert drawn == len(centres)
+
+
+def test_pdf_text_has_the_size_of_its_font(fresh_app: tg.Session, tmp_path: Path) -> None:
+    """Qt scales embedded outlines by 1 / ascent: Arial came out 10 % too large, Courier New and
+    MS Gothic 16-20 %, Yu Gothic UI 23 % too small."""
+    app = fresh_app
+    t = app.create_table({"x": [0.0, 1.0], "y": [0.0, 0.0]}, name="F")
+    g = app.plot_xy(t, "x", ["y"], graph_name="Fonts")
+    # ascent in em; the text size written must be this part of the 40 pt (53.3 px) asked for
+    ascents = {"Arial": 0.905, "Courier New": 0.833, "Times New Roman": 0.891, "Meiryo": 1.060,
+               "MS Gothic": 0.859, "Yu Gothic UI": 1.079, "BIZ UDPGothic": 0.8795}
+    for i, (family, ascent) in enumerate(ascents.items()):
+        g.add_text("HHH", x=0.1, y=0.0, font_size=40, font_family=family)
+        path = tmp_path / f"f{i}.pdf"
+        g.export(path)
+        app.undo(graph="Fonts")
+        pdf = path.read_bytes()
+        sizes = []
+        for m in re.finditer(rb"stream\r?\n", pdf):
+            try:
+                text = zlib.decompressobj().decompress(pdf[m.end() :])
+            except zlib.error:
+                continue
+            sizes += [float(v) for v in re.findall(rb"/F\d+ ([\d.]+) Tf", text)]
+        assert abs(max(sizes) / (ascent * 40 * 96 / 72) - 1) < 0.01, (family, max(sizes))
