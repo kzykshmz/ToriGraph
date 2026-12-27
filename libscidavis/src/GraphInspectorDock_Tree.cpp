@@ -30,6 +30,7 @@
 #include "GraphInspectorDock_Internal.h"
 
 #include "ApplicationWindow.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "ArrowMarker.h"
 #include "AxesDialog.h"
 #include "FunctionCurve.h"
@@ -462,11 +463,8 @@ void GraphInspectorDock::addReferenceLineInteractive(Graph *g, int defaultOrient
     const QString statMode = modeBox->currentData().toString();
     double val = 0.0;
     if (statMode.isEmpty()) {
-        bool ok = false;
-        val = QLocale::c().toDouble(valEdit->text().trimmed(), &ok);
-        if (!ok)
-            val = QLocale().toDouble(valEdit->text().trimmed(), &ok);
-        if (!ok || !std::isfinite(val))
+        if (!AsciiTableImportFilter::parseCellNumber(valEdit->text().trimmed(), val)
+            || !std::isfinite(val))
             return;
     }
 

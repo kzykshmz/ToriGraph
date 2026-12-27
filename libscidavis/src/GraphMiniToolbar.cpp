@@ -5,6 +5,7 @@
  ***************************************************************************/
 #include "GraphMiniToolbar.h"
 #include "ApplicationWindow.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "ArrowMarker.h"
 #include "AxesDialog.h"
 #include "ColorHistory.h"
@@ -4908,10 +4909,8 @@ bool GraphMiniToolbar::tryCommitAxisInlineScale()
     }
 
     auto parseLocaleDouble = [](const QString &s, bool *okOut) -> double {
-        bool ok = false;
-        double val = QLocale::c().toDouble(s, &ok);
-        if (!ok)
-            val = QLocale().toDouble(s, &ok);
+        double val = 0.0;
+        const bool ok = AsciiTableImportFilter::parseCellNumber(s, val);
         if (okOut)
             *okOut = ok;
         return val;

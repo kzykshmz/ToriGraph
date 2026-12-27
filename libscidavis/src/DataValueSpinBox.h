@@ -71,8 +71,10 @@ protected:
 private:
     bool parse(const QString &text, double *out) const
     {
+        QLocale loc = locale();
+        loc.setNumberOptions(QLocale::RejectGroupSeparator); // "1.234" in German is 1.234
         bool ok = false;
-        double v = locale().toDouble(text.trimmed(), &ok);
+        double v = loc.toDouble(text.trimmed(), &ok);
         if (!ok)
             v = text.trimmed().toDouble(&ok);
         if (ok && std::isfinite(v))

@@ -2031,6 +2031,17 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             return true;
         }
 
+        //! The number typed in a cell of the peak table, 0 if there is none.
+        static double cellNumber(const QTableWidgetItem *cell, bool *ok = nullptr)
+        {
+            double v = 0.0;
+            const bool isNumber =
+                    cell && AsciiTableImportFilter::parseCellNumber(cell->text().trimmed(), v);
+            if (ok)
+                *ok = isNumber;
+            return isNumber ? v : 0.0;
+        }
+
         //! Reports the first centre or width of the peak table that is no number (an empty width
         //! means automatic); false when there is one.
         bool checkPeakTable()
@@ -2040,7 +2051,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                     QTableWidgetItem *cell = peakTable->item(r, c);
                     const QString text = cell ? cell->text().trimmed() : QString();
                     bool ok = false;
-                    if ((std::isfinite(text.toDouble(&ok)) && ok) || (c == 3 && text.isEmpty()))
+                    if ((std::isfinite(cellNumber(cell, &ok)) && ok) || (c == 3 && text.isEmpty()))
                         continue;
                     QPointer<QTableWidget> table(peakTable);
                     if (tabs)
@@ -2154,7 +2165,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                     if (!peakTable->item(r, 1))
                         continue;
                     bool okX = false;
-                    const double xv = peakTable->item(r, 1)->text().toDouble(&okX);
+                    const double xv = cellNumber(peakTable->item(r, 1), &okX);
                     if (okX && std::isfinite(xv)) {
                         const QPointF s = shown(QPointF(xv, snapYToTargetCurve(xv, 0.0)));
                         px.append(s.x());
@@ -3411,8 +3422,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             const int xAx = st->targetXAxis();
             for (int r = 0; r < st->peakTable->rowCount(); ++r) {
                 bool ok = false;
-                const QTableWidgetItem *item = st->peakTable->item(r, 1);
-                const double px = item ? item->text().toDouble(&ok) : 0.0;
+                const double px = st->cellNumber(st->peakTable->item(r, 1), &ok);
                 if (ok && std::abs(plt->transform(xAx, px) - plt->transform(xAx, xv)) <= 6)
                     return;
             }
@@ -3442,7 +3452,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             if (!st->peakTable->item(r, 1))
                 continue;
             bool ok = false;
-            const double px = st->peakTable->item(r, 1)->text().toDouble(&ok);
+            const double px = st->cellNumber(st->peakTable->item(r, 1), &ok);
             if (ok && std::abs(px - xv) < bestDist) {
                 bestDist = std::abs(px - xv);
                 bestRow = r;
@@ -3609,9 +3619,8 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
         st->peakTable->insertRow(r);
         double xcGuess = 0.0, wGuess = 1.0;
         if (r > 0 && st->peakTable->item(r - 1, 1) && st->peakTable->item(r - 1, 3)) {
-            xcGuess = st->peakTable->item(r - 1, 1)->text().toDouble()
-                    + st->peakTable->item(r - 1, 3)->text().toDouble();
-            wGuess = st->peakTable->item(r - 1, 3)->text().toDouble();
+            wGuess = st->cellNumber(st->peakTable->item(r - 1, 3));
+            xcGuess = st->cellNumber(st->peakTable->item(r - 1, 1)) + wGuess;
         }
         addPeakRowToTable(r, r + 1, xcGuess, 1.0, wGuess, 1.0, -1);
         st->peaksSpin->blockSignals(true);
@@ -3782,10 +3791,8 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
         for (int i = 0; i < st->peakTable->rowCount(); ++i) {
             if (st->peakTable->item(i, 1)) {
                 bool okC = false;
-                const double xc = st->peakTable->item(i, 1)->text().toDouble(&okC);
-                const double wVal = st->peakTable->item(i, 3)
-                        ? st->peakTable->item(i, 3)->text().toDouble()
-                        : 0.0;
+                const double xc = st->cellNumber(st->peakTable->item(i, 1), &okC);
+                const double wVal = st->cellNumber(st->peakTable->item(i, 3));
                 if (okC && std::isfinite(xc)) {
                     customCenters.append(xc);
                     customWidths.append(wVal);

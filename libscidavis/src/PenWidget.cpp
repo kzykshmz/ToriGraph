@@ -30,6 +30,7 @@
 
 #include "PenWidget.h"
 #include "ColorButton.h"
+#include "future/table/AsciiTableImportFilter.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -208,13 +209,8 @@ void PenWidget::updateWidth(QString value)
     const QString trimmed = value.trimmed();
     if (trimmed.isEmpty())
         return;
-    bool ok = false;
-    double w = QLocale().toDouble(trimmed, &ok);
-    if (!ok)
-        w = QLocale::c().toDouble(trimmed, &ok);
-    if (!ok)
-        w = trimmed.toDouble(&ok);
-    if (!ok || !std::isfinite(w) || w < 0.0)
+    double w = 0.0;
+    if (!AsciiTableImportFilter::parseCellNumber(trimmed, w) || !std::isfinite(w) || w < 0.0)
         return;
     m_pen.setWidthF(w);
     emit penChanged(m_pen);

@@ -27,6 +27,7 @@
 #include "ModernRibbonAndHud.h"
 #include "ModernRibbonAndHud_Internal.h"
 #include "UxNavigation.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "Workbook.h"
 #include "XlsxImport.h"
 
@@ -955,11 +956,8 @@ bool FocusTableDrawer::setCellValueFromDrawer(int row, int col, const QString &t
     if (trimmed.isEmpty()) {
         tbl->clearCell(row, col);
     } else if (tbl->columnType(col) == SciDAVis::ColumnMode::Numeric) {
-        bool ok = false;
-        double numericVal = QLocale().toDouble(trimmed, &ok);
-        if (!ok)
-            numericVal = trimmed.toDouble(&ok);
-        if (ok) {
+        double numericVal = 0.0;
+        if (AsciiTableImportFilter::parseCellNumber(trimmed, numericVal)) {
             tbl->setCell(row, col, numericVal);
         } else {
             Column *colObj = tbl->column(col);

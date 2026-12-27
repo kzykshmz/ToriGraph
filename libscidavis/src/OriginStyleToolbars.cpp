@@ -10,6 +10,7 @@
 #include "OriginStyleSideRail.h"
 
 #include "ApplicationWindow.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "ArrowMarker.h"
 #include "CanvasInlineTextEditor.h"
 #include "ColorHistory.h"
@@ -811,9 +812,8 @@ void OriginStyleUiManager::buildOriginToolbars()
         connect(d_fmt_size_combo->lineEdit(), &QLineEdit::editingFinished, this, [this]() {
             if (d_syncing_format || !d_fmt_size_combo)
                 return;
-            bool ok = false;
-            const double pt = d_fmt_size_combo->currentText().trimmed().toDouble(&ok);
-            if (ok)
+            double pt = 0.0;
+            if (AsciiTableImportFilter::parseCellNumber(d_fmt_size_combo->currentText().trimmed(), pt))
                 applyFormatFontSize(pt);
         });
     }
@@ -925,9 +925,9 @@ void OriginStyleUiManager::buildOriginToolbars()
         connect(d_fmt_line_width_combo->lineEdit(), &QLineEdit::editingFinished, this, [this]() {
             if (d_syncing_format || !d_fmt_line_width_combo)
                 return;
-            bool ok = false;
-            const double w = d_fmt_line_width_combo->currentText().trimmed().toDouble(&ok);
-            if (ok && w > 0.0)
+            double w = 0.0;
+            if (AsciiTableImportFilter::parseCellNumber(d_fmt_line_width_combo->currentText().trimmed(), w)
+                && w > 0.0)
                 applyFormatLineWidth(w);
         });
     }
