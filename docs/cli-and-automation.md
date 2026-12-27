@@ -102,4 +102,13 @@ A normally started ToriGraph does not accept connections. It does so only with `
 {"jsonrpc":"2.0","id":1,"method":"app.describe_api","params":{"method":"plot.xy"}}
 ```
 
-`app.supported_methods` lists the methods and `app.describe_api` their arguments. The names are also in the [Python API reference](../python/API.md).
+`app.supported_methods` lists the methods and `app.describe_api` their arguments; `aliases` are other names that are accepted. The names are also in the [Python API reference](../python/API.md).
+
+**In the result**, look at these fields:
+
+| Field | Meaning |
+|---|---|
+| `ok` | `false` if there is no result. The reason is in `error` or in a field such as `message`, `notice` or `convergence_message` |
+| `param_warnings` | arguments that ToriGraph does not know. They were ignored, and the call was carried out |
+
+A wrong value gives a JSON-RPC error instead of a result. Each request is one undo step; `app.batch` makes one per command.

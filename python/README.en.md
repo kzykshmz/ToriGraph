@@ -100,7 +100,7 @@ with tg.launch() as app:
 
 ### Undo everything if a step fails
 
-Everything inside `app.batch()` is run as one step and undone if something fails. You cannot read values (such as `g.info()`) inside it.
+Everything inside `app.batch()` is run in one go and undone if something fails. You cannot read values (such as `g.info()`) inside it.
 
 ```python
 import torigraph as tg

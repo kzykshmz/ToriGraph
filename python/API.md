@@ -36,9 +36,9 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.ping()`<br><sub>ping</sub> | Check that ToriGraph answers. |
 | `app.info()`<br><sub>app.info</sub> | Return ToriGraph version, PID, language, active endpoint, window count, and method count. |
 | `app.supported_methods()`<br><sub>app.supported_methods</sub> | List of RPC names. |
-| `app.describe_api(method, *, domain)`<br><sub>app.describe_api</sub> | Look up arguments, types, defaults and examples of a method or a domain. |
+| `app.describe_api(method, *, domain)`<br><sub>app.describe_api</sub> | Look up arguments, types, defaults and examples of a method or a domain. `aliases` lists the other argument names that are accepted. |
 | `app.new_project(*, force)`<br><sub>app.new_project</sub> | Reset the workspace in-place to a clean empty project. |
-| `app.batch(commands, *, stop_on_error=True, atomic=True, defer_replot=True, raise_on_error=True)`<br><sub>app.batch</sub> | Run several operations as one step and roll back on error (`with app.batch():`). |
+| `app.batch(commands, *, stop_on_error=True, atomic=True, defer_replot=True, raise_on_error=True)`<br><sub>app.batch</sub> | Run several operations in one go and roll back on error (`with app.batch():`). |
 | `app.open_project(path, append=False, *, force)`<br><sub>app.open_project</sub> | Open a .sciprj/.sciprj.gz project (or append it as a subfolder when `append=True`; an untitled project then stays untitled). |
 | `app.save_project(path, compress=False, *, snapshot=False)`<br><sub>app.save_project</sub> | Save the current project to .sciprj or gzip-compressed .sciprj.gz. A read-only file is not overwritten, and a worksheet of more than 25,000,000 cells cannot be saved (error). |
 | `app.import_csv(path, separator, skip_lines=0, header, with_comments=False, name, *, encoding="auto", units_row, numeric=True, strip_spaces=True, simplify_spaces)`<br><sub>app.import_csv</sub> | Read CSV, text, `.xy`, `.ras` or `.uxd`. Encoding, separator, names, unit row and comment row are detected. A first row that starts with a date or time is data; use `header=True` if it holds names. `encoding`: `auto`, `utf-8`, `shift_jis`, `utf-16`. |
@@ -56,7 +56,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.get_language()`<br><sub>app.get_language</sub> | Return active application language ('ja' or 'en'). |
 | `app.set_recalc_mode(mode="auto")`<br><sub>app.set_recalc_mode</sub> | Set column/analysis recalculation mode ('auto', 'manual', or 'disabled'). `mode`: `auto`, `manual`, `disabled`. |
 | `app.recalculate()`<br><sub>app.recalculate</sub> | Evaluate all dirty column formulas and registered analysis links. |
-| `app.undo(window, *, graph, table, matrix)`<br><sub>app.undo</sub> | Undo. Without a window, the latest operations are undone in order. |
+| `app.undo(window, *, graph, table, matrix)`<br><sub>app.undo</sub> | Undo. One call of a method is one step; `app.batch` counts one step per command. A graph window that the call opened stays. Without a window, the latest operations are undone in order. |
 | `app.redo(window, *, graph, table, matrix)`<br><sub>app.redo</sub> | Redo what was undone. |
 | `app.set_focus_hud(enabled=True)`<br><sub>app.set_focus_hud</sub> | Enable, disable, or toggle the floating canvas Focus HUD. |
 | `app.get_focus_hud()`<br><sub>app.get_focus_hud</sub> | Query whether the Focus HUD is enabled. |
@@ -147,9 +147,9 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `g.add_error_bars(table_or_err_col, curve, err_col, direction="y", *, table, layer)`<br><sub>plot.add_error_bars</sub> | Add error bars from a numeric column. `direction`: `x`, `y`. |
 | `app.plot_double_y(table, x_col, y1_col, y2_col, graph_name, *, y_left_col, y_right_col)`<br><sub>plot.double_y</sub> | Create a dual-Y-axis plot with left and right Y curves. |
 | `app.plot_waterfall(table, x_col, y_cols, y_offset_pct=15.0, x_offset_pct=0.0, normalize=False, graph_name, *, offset_x, offset_y)`<br><sub>plot.waterfall</sub> | Offset (waterfall) graph of several curves. |
-| `app.plot_histogram(table, cols, graph_name, *, stacked, bins, bin_size, bin_min, bin_max, overlay_pdf, col)`<br><sub>plot.histogram</sub> | Histogram; `overlay_pdf=True` or `"normal"` adds a normal curve, `"lognormal"` a log-normal one. The curve follows the data. |
-| `app.plot_box(table, cols, graph_name, *, notched, whisker_mode, show_points)`<br><sub>plot.box</sub> | Create a statistical box-and-whisker plot across one or more columns. `whisker_mode`: `1.5iqr`, `sd`, `se`, `minmax`, `p5_95`, `p10_90`, `p1_99`. |
-| `app.plot_violin(table, cols, show_points=True, graph_name)`<br><sub>plot.violin</sub> | Create a kernel-density violin plot across numeric columns. |
+| `app.plot_histogram(table, cols, graph_name, *, stacked, bins, bin_size, bin_min, bin_max, overlay_pdf, col)`<br><sub>plot.histogram</sub> | Histogram; `overlay_pdf=True` or `"normal"` adds a normal curve, `"lognormal"` a log-normal one. The curve follows the data. Without `cols`: see [Which columns are drawn](#which-columns-are-drawn). |
+| `app.plot_box(table, cols, graph_name, *, notched, whisker_mode, show_points)`<br><sub>plot.box</sub> | Create a statistical box-and-whisker plot across one or more columns. `whisker_mode`: `1.5iqr`, `sd`, `se`, `minmax`, `p5_95`, `p10_90`, `p1_99`. Without `cols`: see [Which columns are drawn](#which-columns-are-drawn). |
+| `app.plot_violin(table, cols, show_points=True, graph_name)`<br><sub>plot.violin</sub> | Create a kernel-density violin plot across numeric columns. Without `cols`: see [Which columns are drawn](#which-columns-are-drawn). |
 | `app.plot_pareto(table, col, value_col, *, category_col, graph_name)`<br><sub>plot.pareto</sub> | Create a sorted Pareto bar + cumulative percentage curve chart with category X labels. |
 | `app.plot_qq(table, col, graph_name)`<br><sub>plot.qq</sub> | Create a Normal Q-Q probability plot for a numeric column. |
 | `app.plot_pie(table, col, graph_name, *, label_col)`<br><sub>plot.pie</sub> | Create a 2D pie chart from positive numeric values. |
@@ -171,7 +171,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | Method | What it does |
 |---|---|
 | `g.info()`<br><sub>graph.get_info</sub> | Return semantic summary of graph page, layers, axes, curves, spectrograms, and reference lines. |
-| `g.inspect(*, include_ticks=True, diagnose=True)`<br><sub>graph.inspect</sub> | Detailed geometry and layout warnings. |
+| `g.inspect(*, include_ticks=True, diagnose=True)`<br><sub>graph.inspect</sub> | Detailed geometry and layout warnings. In `tick_labels`, `""` is a label that is not drawn for lack of room, and a date of two lines has a line break. |
 | `g.add_layer(*, x, y, width, height)`<br><sub>graph.add_layer</sub> | Add a new 2D plot layer to a MultiLayer graph window (returns 0-based layer index). |
 | `g.remove_layer(layer)`<br><sub>graph.remove_layer</sub> | Remove a 0-based layer from a MultiLayer graph (requires >= 2 layers). |
 | `g.add_linked_layer(link_x=True, right_y=False, *, link_y, parent_layer, x_formula="x", y_formula="y")`<br><sub>graph.add_linked_layer</sub> | Add an overlay layer with linked axes, for example a °C axis on top. |
@@ -179,7 +179,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `g.add_inset(x_min, x_max, y_min, y_max, *, show_connectors=True, source_layer)`<br><sub>graph.add_inset</sub> | Alias of `graph.add_inset_layer`. |
 | `g.arrange_layers(rows, cols, *, row_spacing, col_spacing, left_margin, right_margin, top_margin, bottom_margin, share_x, share_y, fit)`<br><sub>graph.arrange_layers</sub> | Arrange the panels in rows × columns. `share_x=True` gives the panels of a column one common X range, `share_y=True` those of a row one common Y range. This range does not follow later changes in the data; set it with `set_axis`. |
 | `app.merge_graphs(graphs, rows=0, cols=0, *, name, panel_labels=True, close_sources)`<br><sub>graph.merge_graphs</sub> | Combine several graphs into one figure. `rows` or `cols` alone is enough. |
-| `g.set_page_size(width, height, unit="mm", dpi=300, *, page_view, zoom)`<br><sub>graph.set_page_size</sub> | Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI. `unit`: `mm`, `cm`, `inch`, `px`. |
+| `g.set_page_size(width, height, unit="mm", dpi=300, *, page_view, zoom, frame_width, frame_height)`<br><sub>graph.set_page_size</sub> | Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI. `unit`: `mm`, `cm`, `inch`, `px`. `frame_width` and `frame_height` also fix the size of the frame around the plot; they are always in mm (5 to 1000). The frame is drawn smaller if the page has no room for the labels. |
 | `g.fit_page_to_layers(margin_px)`<br><sub>graph.fit_page_to_layers</sub> | Resize the page to tightly wrap all layers. |
 | `g.fit_layers_to_page()`<br><sub>graph.fit_layers_to_page</sub> | Refit all primary layers into the current physical page dimensions. |
 | `g.apply_style_preset(preset)`<br><sub>graph.apply_style_preset</sub> | Apply a style preset. `preset`: `isij_85mm`, `lab_slide_83mm`, `slide_28pt`, `journal_2col_175mm`. |
@@ -211,19 +211,19 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `g.set_panel_labels(enabled=True, placement="outside_top_left", pattern="(%a)", font_pt=0, *, position)`<br><sub>graph.set_panel_labels</sub> | Add panel labels (a), (b), … `placement`: `outside_top_left`, `inside_top_left`. |
 | `g.apply_square_frame()`<br><sub>graph.apply_square_frame</sub> | Make the frames square. |
 | `app.drop_columns(table, columns, x_column, graph, layer, right_y=False, replace=False, *, cols)`<br><sub>graph.drop_columns</sub> | Add table columns to an existing graph. |
-| `g.add_text(text, x, y, *, font_size=11, color="#000000", frame, angle, layer)`<br><sub>graph.add_text</sub> | Add text at axis coordinates. |
+| `g.add_text(text, x, y, *, font_size=11, color="#000000", frame, angle, layer)`<br><sub>graph.add_text</sub> | Add text at axis coordinates. `x`, `y` is the top left corner of the text. `angle` turns the text counterclockwise, in degrees; `x`, `y` is then the top left corner of the box around the turned text. |
 | `g.add_arrow(x1, y1, x2, y2, *, color="#000000", width=1, style="solid", end_arrow=True, start_arrow, head_length=9, head_angle=28, layer)`<br><sub>graph.add_arrow</sub> | Add an arrow or a line at axis coordinates. |
 | `g.remove_marker(marker_id, *, kind, index, clear_all=False, layer, all)`<br><sub>graph.remove_marker</sub> | Remove text or arrows. `kind`: `text`, `arrow`, `line`, `all`. |
 | `g.mask_region(x_min, x_max, y_min, y_max, curve, unmask=False, *, mask, layer)`<br><sub>graph.mask_region</sub> | Mask or unmask the points in a range. |
 | `g.clear_masks(curve, layer)`<br><sub>graph.clear_masks</sub> | Clear all masked points on one curve or all curves on a layer. |
-| `g.export(path, dpi, transparent=False, *, format, quality)`<br><sub>graph.export</sub> | Save as PNG, TIFF, JPEG, BMP, PDF, SVG or EMF. The extension decides the format; another or a missing one is an error. |
+| `g.export(path, dpi, transparent=False, *, format, quality)`<br><sub>graph.export</sub> | Save as PNG, TIFF, JPEG, BMP, PDF, SVG or EMF. The extension decides the format; another or a missing one is an error. `dpi` is 36 to 2400, and an image can have at most 200 million pixels. |
 | `g.copy_image(dpi=300)`<br><sub>graph.copy_image</sub> | Copy rendered graph raster image to the system clipboard. |
 | `g.copy_ole(*, preset, active_layer_only=False)`<br><sub>graph.copy_ole</sub> | Copy as an editable object for PowerPoint and Word. |
 | `g.export_ole(emf_path, *, dpi=300, include_base64, skip_project_stream, ole_path, preset, active_layer_only, embed_scope="graph")`<br><sub>graph.export_ole</sub> | Write the editable object and its EMF preview to files. `embed_scope`: `graph`, `project`. |
 | `g.auto_layout(*, pad_fraction=0.05, allow_outside_legend=True, allow_page_resize=True, allow_tick_rotation=True, max_passes=3, dry_run)`<br><sub>graph.auto_layout</sub> | Fix margins, tick labels and overlaps. |
 | `g.auto_layout(*, pad_fraction=0.05, allow_outside_legend=True, allow_page_resize=True, allow_tick_rotation=True, max_passes=3, dry_run)`<br><sub>graph.fix_layout</sub> | Alias of `graph.auto_layout`. |
 | `g.to_python_script(output_path, *, standalone=True, embed_data="inline", path)`<br><sub>graph.to_python</sub> | Write Python code that redraws the graph. `embed_data`: `inline`, `csv`, `reference`. |
-| `g.set_3d_options(*, title, title_color, title_font_size, colormap, palette, reverse_colormap, from_color, to_color, x_rotation, y_rotation, z_rotation, zoom, orthogonal, style, coord_style, axes_labels, x_scale, y_scale, z_scale, scale, x_range, y_range, z_range, resolution, legend, transparency, mesh_line_width, smooth_mesh)`<br><sub>graph.set_3d_options</sub> | Camera angles, zoom and title of a 3D graph. `zoom=1` shows the whole box, `zoom=2` twice that. The box keeps its shape when you change a range. |
+| `g.set_3d_options(*, title, title_color, title_font_size, colormap, palette, reverse_colormap, from_color, to_color, x_rotation, y_rotation, z_rotation, zoom, orthogonal, style, coord_style, axes_labels, x_scale, y_scale, z_scale, scale, x_range, y_range, z_range, resolution, legend, transparency, mesh_line_width, smooth_mesh)`<br><sub>graph.set_3d_options</sub> | Camera angles, zoom and title of a 3D graph. `zoom=1` shows the whole box, `zoom=2` twice that. The box keeps its shape when you change a range. `x_range`, `y_range` and `z_range` take `[min, max]`, which stays when the data change, or `"auto"`, which follows the data. |
 | `g.add_error_band(curve, err, *, err_minus, table, alpha, layer)`<br><sub>graph.add_error_band</sub> | Shade an error band, also asymmetric. |
 | `g.rebuild_density2d(*, layer)`<br><sub>graph.rebuild_density2d</sub> | Count a 2D histogram again from its source. |
 
@@ -303,7 +303,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.anova_oneway(table, cols, *, posthoc="holm", control, graph, add_brackets)`<br><sub>stats.anova_oneway</sub> | One-way ANOVA with multiple comparisons. `posthoc`: `holm`, `tukey`, `games_howell`, `dunnett`. |
 | `app.anova_twoway(table, factor_a, factor_b, response, *, factor_a_col, factor_b_col, response_col, plot=True)`<br><sub>stats.anova_twoway</sub> | Two-way ANOVA with interaction. When a combination of factors has no data, the main effects use Type II sums of squares, and `p_interaction` is `None` if the interaction cannot be tested. |
 | `app.nonparametric(table, cols, *, test, graph, add_brackets)`<br><sub>stats.nonparametric</sub> | Mann-Whitney, Wilcoxon, Kruskal-Wallis or Friedman test. `test`: `mann_whitney`, `wilcoxon`, `kruskal_wallis`, `friedman`. |
-| `app.paired_plot(table, col_a, col_b, *, before_col, after_col, wilcoxon)`<br><sub>stats.paired_plot</sub> | Paired comparison plot with the confidence interval of the difference. |
+| `app.paired_plot(table, col_a, col_b, *, before_col, after_col, wilcoxon)`<br><sub>stats.paired_plot</sub> | Before-after plot of paired samples: a line per pair, the means with their standard error, and the p value of the paired test. |
 | `app.bland_altman(table, col_a, col_b)`<br><sub>stats.bland_altman</sub> | Bland-Altman plot. |
 | `app.passing_bablok(table, x_col, y_col, *, lambda=1, plot=True)`<br><sub>stats.passing_bablok</sub> | Passing-Bablok and Deming regression. |
 | `app.weibull(table, col, *, censor_col, three_param, mle, plot, censor_coding)`<br><sub>stats.weibull</sub> | Weibull analysis, also censored or with three parameters. Rows with an empty or unknown status are left out. `censor_coding`: `0`, `1`. |
@@ -367,7 +367,8 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 - Plotting methods return a graph `g`. `plot_vasp_dos`, `plot_vasp_bands` and `plot_vasp_band_dos` return a dictionary of results.
 - Fitting and analysis methods return a dictionary. Use `print(r)` to see what is in it.
 - If the data do not determine a parameter of a fit, `r["converged"]` is `False`, the error of that parameter is `None` and `r["convergence_message"]` names it.
-- With fewer points than parameters, a fit raises `tg.RpcError`, or returns `ok=False` with the reason in `convergence_message` or `message`.
+- With fewer points than parameters, a fit raises `tg.RpcError` or returns `ok=False`.
+- When `ok` is `False`, the result says why, in `error` or in a field such as `message`, `notice` or `convergence_message`.
 - `fit_linear`, `fit_polynomial`, `fit_nonlinear` and `weibull` say in `r["notes"]` when points were left out.
 
 ### Which curve is used
@@ -376,6 +377,13 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 - Methods that use several curves at once (`fit_global`, `compare_datasets`, `batch_peaks`, `average_curves`) leave out fit curves and plotted functions unless you name them in `curves`.
 - Methods that use two curves (`curve_eval`, `coherence`, `intersections`, `fill_between`) take the first two. If you give only one of the two, the other is its partner.
 - When two curves share a Y column but have different X columns, analysis methods stop with an error rather than guess. Plot the one you need in a graph of its own.
+
+### Which columns are drawn
+
+`plot_box`, `plot_violin` and `plot_histogram` without `cols`:
+
+- For data given in the call (a dictionary, a DataFrame), every column is drawn.
+- For an existing table, the X column is left out and a `UserWarning` says so. Name it in `cols` to include it.
 
 ### What tables accept
 
@@ -394,7 +402,14 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `tg.ToriGraphDisconnectedError` | ToriGraph has ended or the connection was lost |
 | `tg.BatchReadError` | you tried to read a value inside `with app.batch():` |
 
-`plot_xy`, `add_curve`, `plot_double_y` and `plot_waterfall` give a `UserWarning` when X holds dates stored as text, `plot_3d_matrix` and `plot_3d_xyz` when the data are too few to draw.
+A `UserWarning` appears in these cases. The call is carried out all the same.
+
+| Warning | When |
+|---|---|
+| `'...' was ignored` | ToriGraph does not know the argument, for example because of a typing error. `app.call` also lists it in `param_warnings` of the result |
+| `Not plotted: X column ...` | `cols` was left out, see [Which columns are drawn](#which-columns-are-drawn) |
+| dates stored as text | X holds such dates in `plot_xy`, `add_curve`, `plot_double_y` or `plot_waterfall` |
+| too few data | `plot_3d_matrix` or `plot_3d_xyz` cannot draw anything |
 
 ### Warnings of `g.inspect()`
 
@@ -403,7 +418,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `EMPTY_CURVE` | a curve has no data |
 | `CURVE_CLIPPED_BY_AXIS` | a curve goes beyond the axis range |
 | `NONPOSITIVE_DATA_ON_LOG_AXIS` | values of 0 or less on a logarithmic axis |
-| `TICK_LABEL_COLLISION` | tick numbers overlap |
+| `TICK_LABEL_COLLISION` | tick labels overlap, or some are not drawn for lack of room |
 | `AXIS_TITLE_CLIPPED` | an axis title is longer than its axis or leaves the page |
 | `LEGEND_OVERLAPS_DATA`, `CALLOUT_OVERLAPS_DATA`, `CALLOUT_OVERLAPS_LEGEND` | the legend or a text overlaps something |
 | `CALLOUT_CLIPPED_BY_CANVAS` | a text is cut off |

@@ -102,4 +102,13 @@ app = tg.connect()
 {"jsonrpc":"2.0","id":1,"method":"app.describe_api","params":{"method":"plot.xy"}}
 ```
 
-使えるメソッドは `app.supported_methods`、引数は `app.describe_api` で調べられます。名前の一覧は [Python API 一覧](../python/API.ja.md) にもあります。
+使えるメソッドは `app.supported_methods`、引数は `app.describe_api` で調べられます（`aliases` は引数の別名です）。名前の一覧は [Python API 一覧](../python/API.ja.md) にもあります。
+
+**結果では、次の項目を見てください。**
+
+| 項目 | 意味 |
+|---|---|
+| `ok` | 結果が得られなかったときは `false`。理由は `error`、または `message`、`notice`、`convergence_message` などに入ります |
+| `param_warnings` | ToriGraph の知らない引数。無視して実行しました |
+
+値が正しくないときは、結果ではなく JSON-RPC のエラーが返ります。「元に戻す」は、リクエスト 1 つが 1 回分です（`app.batch` では 1 コマンドごと）。
