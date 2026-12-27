@@ -789,6 +789,129 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         }
     }
 
+    // --- 232r: a label that names a line stays beside it until the user drags it (R5-figures-1) ---
+    {
+        const int N = 40;
+        Table *t = mw->newTable(QStringLiteral("BA232"), N, 2);
+        for (int r = 0; r < N; ++r) {
+            const double a = 100.0 + 15.0 * std::sin(1.3 * r);
+            t->setCell(r, 0, a);
+            t->setCell(r, 1, a + 2.0 + 4.0 * std::sin(2.9 * r + 1.0));
+        }
+        double y[3] = { 0.0, 0.0, 0.0 }; // mean, lower and upper limit
+        MultiLayer *ml = GraphStatsAndSurfaceFit::plotBlandAltman(mw, t, t->colName(0), t->colName(1),
+                                                                  &y[0], &y[1], &y[2]);
+        const auto labelOf = [&](MultiLayer *of, double value) -> Legend * {
+            Graph *g = of ? of->activeGraph() : nullptr;
+            Legend *found = nullptr;
+            for (int id : g ? g->textMarkerKeys() : QVector<int>()) {
+                Legend *l = g->textMarker(id);
+                if (l != g->legend() && l->text().endsWith(QString(" = %1").arg(value, 0, 'g', 5)))
+                    found = l;
+            }
+            return found;
+        };
+        // the ink is clear of the line, and no more than its own height away
+        const auto beside = [&](MultiLayer *of, double value) {
+            Legend *l = labelOf(of, value);
+            if (!l)
+                return false;
+            Plot *p = of->activeGraph()->plotWidget();
+            p->updateLayout();
+            const double line = p->canvasMap(QwtPlot::yLeft).xTransform(value);
+            const QRect ink = l->filledRect();
+            const double gap = std::max(ink.top() - line, line - ink.bottom());
+            const bool ok = gap >= 0.0 && gap <= ink.height() && ink.left() >= 0
+                    && ink.right() <= p->canvas()->width();
+            if (!ok)
+                std::cerr << "  line " << line << ", text " << ink.left() << ".." << ink.right()
+                          << " x " << ink.top() << ".." << ink.bottom() << " of "
+                          << p->canvas()->width() << " x " << p->canvas()->height() << std::endl;
+            return ok;
+        };
+        const auto check = [&](MultiLayer *of, const QByteArray &when) {
+            for (double value : y)
+                check232(beside(of, value), "r: label not beside its line, " + when);
+        };
+        check(ml, "new");
+        if (ml) {
+            for (const char *preset : { "isij_85mm", "lab_slide_83mm", "journal_2col_175mm" }) {
+                ml->applyStylePresetById(QLatin1String(preset));
+                check(ml, preset);
+            }
+            MultiLayer *copy = mw->newGraph(QStringLiteral("BACopy232"));
+            copy->copy(mw, ml);
+            check(copy, "in a copy");
+            copy->applyStylePresetById(QStringLiteral("isij_85mm"));
+            check(copy, "in a copy after a preset");
+
+            // dragged (as SelectionMoveResizer does): it stays at the place in the axes
+            Legend *mean = labelOf(ml, y[0]);
+            if (mean) {
+                const QPoint to(20, mean->rect().top() + 25);
+                mean->setOrigin(to);
+                mean->setAutoCallout(false);
+                check232(mean->rect().topLeft() == to, "r: dragged label jumped");
+                const double x0 = mean->xValue(), y0 = mean->yValue();
+                ml->applyStylePresetById(QStringLiteral("isij_85mm"));
+                mean = labelOf(ml, y[0]);
+                check232(mean && std::fabs(mean->xValue() - x0) < 1e-6
+                                 && std::fabs(mean->yValue() - y0) < 1e-6,
+                         "r: a preset moved a label placed by the user");
+            }
+            Legend *upper = labelOf(ml, y[2]);
+            if (upper) { // moved by the keyboard or the align commands with no new place
+                const QPoint at = upper->rect().topLeft();
+                upper->setAutoCallout(false);
+                const QPoint moved = upper->rect().topLeft() - at;
+                check232(std::abs(moved.x()) <= 1 && std::abs(moved.y()) <= 1,
+                         "r: label jumped when it was released from its line");
+            }
+        }
+    }
+
+    // --- 232s: the text of a significance bracket stands above it, centred (R5-figures-3) ---
+    {
+        const int N = 12;
+        Table *t = mw->newTable(QStringLiteral("Paired232"), N, 2);
+        for (int r = 0; r < N; ++r) {
+            const double a = 100.0 + 15.0 * std::sin(1.3 * r);
+            t->setCell(r, 0, a);
+            t->setCell(r, 1, a + 12.0 + 6.0 * std::sin(2.9 * r));
+        }
+        MultiLayer *ml = GraphStatsAndSurfaceFit::plotPairedComparison(mw, t, t->colName(0),
+                                                                       t->colName(1));
+        check232(ml && ml->activeGraph(), "s: no paired plot");
+        for (const char *preset : { "", "isij_85mm", "lab_slide_83mm" }) {
+            if (!ml || !ml->activeGraph())
+                break;
+            if (*preset)
+                ml->applyStylePresetById(QLatin1String(preset));
+            Graph *g = ml->activeGraph();
+            Plot *p = g->plotWidget();
+            double bar = -1e300;
+            for (int id : g->lineMarkerKeys())
+                bar = std::max(bar, g->arrow(id)->startPointCoord().y());
+            const double barPx = p->canvasMap(QwtPlot::yLeft).xTransform(bar);
+            const double midPx = p->canvasMap(QwtPlot::xBottom).xTransform(1.5);
+            QRect ink;
+            for (int id : g->textMarkerKeys()) {
+                if (g->textMarker(id) != g->legend())
+                    ink = g->textMarker(id)->filledRect();
+            }
+            const QByteArray when = QByteArray(*preset ? preset : "new");
+            check232(!ink.isEmpty() && ink.top() >= 0 && ink.left() >= 0
+                             && ink.right() <= p->canvas()->width(),
+                     "s: text outside the frame, " + when);
+            check232(ink.bottom() <= barPx && ink.bottom() > barPx - ink.height()
+                             && std::fabs(ink.center().x() - midPx) < 0.1 * ink.width(),
+                     "s: text not above its bracket, " + when);
+            const QRect legend = g->legend()->filledRect();
+            check232(!legend.intersects(ink) && !(legend.top() < barPx && legend.bottom() > barPx),
+                     "s: legend on the bracket or its text, " + when);
+        }
+    }
+
     if (g232Failures == 0)
         std::cout << "[PASS] Suite 232 passed.\n";
     return g232Failures == 0 ? 0 : 1;

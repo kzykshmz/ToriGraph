@@ -966,6 +966,220 @@ Legend *Graph::textMarker(long id)
     return (Legend *)d_plot->marker(id);
 }
 
+bool Graph::placeAnchoredLabels(bool mayShrink)
+{
+    using Anchor = Legend::ObjectAnchor;
+    struct Label {
+        Legend *mrk;
+        QFont font;
+        Anchor before;
+        QPointF object; // on the canvas
+        QVector<Anchor> sides; // from the most to the least welcome one
+        QVector<double> penalty;
+        QVector<QRect> rect;
+        QVector<double> cost; // without the other labels; < 0: not known yet
+        int use;
+    };
+    QVector<Label> labels;
+    for (int id : d_texts) {
+        Legend *mrk = dynamic_cast<Legend *>(d_plot->marker(id));
+        if (!mrk || !mrk->isAnchored() || !mrk->isVisible() || mrk->text().trimmed().isEmpty())
+            continue;
+        const QPointF object(d_plot->canvasMap(mrk->xAxis()).xTransform(mrk->xValue()),
+                             d_plot->canvasMap(mrk->yAxis()).xTransform(mrk->yValue()));
+        if (std::isfinite(object.x()) && std::isfinite(object.y()))
+            labels.append({ mrk, mrk->font(), mrk->objectAnchor(), object, {}, {}, {}, {}, 0 });
+    }
+    const QRect canvas(QPoint(0, 0), d_plot->canvas()->size());
+    if (labels.isEmpty() || canvas.width() < 40 || canvas.height() < 40)
+        return false;
+
+    static const QPoint kAround[8] = { { 1, 0 },  { 1, 1 },   { 0, 1 },  { -1, 1 },
+                                       { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } };
+    for (Label &l : labels) {
+        QVector<QPair<double, Anchor>> all;
+        const auto add = [&](double penalty, const QPoint &side, int lift) {
+            Anchor a = l.before;
+            a.side = side;
+            a.lift = lift;
+            all.append(qMakePair(penalty, a));
+        };
+        const QPoint home = l.before.home;
+        add(0.0, home, 0);
+        if (l.before.kind == Anchor::HorizontalLine) {
+            add(1.0, QPoint(home.x(), -home.y()), 0);
+            add(2.0, QPoint(-home.x(), home.y()), 0);
+            add(2.5, QPoint(0, home.y()), 0);
+            add(3.0, QPoint(-home.x(), -home.y()), 0);
+            add(3.5, QPoint(0, -home.y()), 0);
+        } else if (l.before.kind == Anchor::Point) {
+            const int at = int(std::find(kAround, kAround + 8, home) - kAround);
+            for (int turn = 1; at < 8 && turn <= 4; ++turn) {
+                add(turn, kAround[(at + turn) % 8], 0);
+                if (turn < 4)
+                    add(turn + 0.1, kAround[(at + 8 - turn) % 8], 0);
+            }
+            // straight above a peak a higher place names it better than one at its side
+            const double perLine = home == QPoint(0, -1) ? 0.3 : 1.5;
+            for (int lift = 1; home.y() != 0 && lift <= 3; ++lift)
+                add(perLine * lift, home, lift);
+        }
+        std::stable_sort(all.begin(), all.end(),
+                         [](const auto &a, const auto &b) { return a.first < b.first; });
+        for (const auto &c : all) {
+            l.penalty.append(c.first);
+            l.sides.append(c.second);
+        }
+    }
+
+    const auto crosses = [](const QRectF &r, const QPointF &a, const QPointF &b) {
+        if (r.contains(a) || r.contains(b))
+            return true;
+        const QLineF line(a, b);
+        return line.intersects(QLineF(r.topLeft(), r.bottomRight()), nullptr)
+                       == QLineF::BoundedIntersection
+                || line.intersects(QLineF(r.topRight(), r.bottomLeft()), nullptr)
+                       == QLineF::BoundedIntersection;
+    };
+    // A legend placed by the program makes way for the labels, the user's does not.
+    const QVariant legendAnchor = d_plot->property("_toriLegendAnchor");
+    const bool legendStays = legend() && isLegendVisible()
+            && !(legendAnchor.isValid() && legendAnchor.toInt() == int(LegendAutoAvoidData));
+    const QRect legendBox = legendStays ? legend()->filledRect() : QRect();
+
+    const double kWrong = 5000.0; // on another label, or beside the object of another label
+    const double kOnObject = 1000.0; // pushed onto its own object by the frame
+    const auto ownCost = [&](Label &l, int k) {
+        if (l.cost[k] >= 0.0)
+            return l.cost[k];
+        const QRect r = l.rect[k];
+        double cost = l.penalty[k] + 20.0 * qMin(40, countRectCurveOverlapSamples(r, 1));
+        for (int id : d_lines) {
+            ArrowMarker *line = dynamic_cast<ArrowMarker *>(d_plot->marker(id));
+            if (!line || !line->isVisible())
+                continue;
+            const QwtScaleMap x = d_plot->canvasMap(line->xAxis());
+            const QwtScaleMap y = d_plot->canvasMap(line->yAxis());
+            const QwtDoublePoint p = line->startPointCoord(), q = line->endPointCoord();
+            if (crosses(r, QPointF(x.xTransform(p.x()), y.xTransform(p.y())),
+                        QPointF(x.xTransform(q.x()), y.xTransform(q.y()))))
+                cost += 30.0;
+        }
+        if (r.intersects(legendBox))
+            cost += 200.0;
+        const bool onLine = l.before.kind == Anchor::HorizontalLine;
+        const auto distance = [&](const QPointF &object) {
+            const QPointF d = QRectF(r).center() - object;
+            return onLine ? std::fabs(d.y()) : std::hypot(d.x(), d.y());
+        };
+        if (l.object.y() >= r.top() && l.object.y() <= r.bottom()
+            && (onLine || (l.object.x() >= r.left() && l.object.x() <= r.right())))
+            cost += kOnObject;
+        for (const Label &other : labels) {
+            if (other.mrk != l.mrk && other.before.kind == l.before.kind
+                && l.before.kind != Anchor::Bracket
+                && distance(other.object) < distance(l.object) - 0.5) {
+                cost += kWrong;
+                break;
+            }
+        }
+        l.cost[k] = cost;
+        return cost;
+    };
+    // 0 when every label is clear. A label that covers data or a line counts a little, one that
+    // cannot be read or names the wrong object much.
+    const auto solve = [&](double scale) {
+        for (Label &l : labels) {
+            QFont f = l.font;
+            if (scale < 1.0) {
+                if (f.pointSizeF() > 0.0)
+                    f.setPointSizeF(f.pointSizeF() * scale);
+                else
+                    f.setPixelSize(qMax(1, qRound(f.pixelSize() * scale)));
+            }
+            l.mrk->setFont(f);
+            l.rect.clear();
+            for (const Anchor &a : l.sides) {
+                l.mrk->setObjectAnchor(a);
+                l.rect.append(l.mrk->filledRect());
+            }
+            l.cost.fill(-1.0, l.sides.size());
+            l.use = 0;
+        }
+        int problem = 0;
+        for (int pass = 0; pass < 4; ++pass) {
+            bool changed = false;
+            problem = 0;
+            for (Label &l : labels) {
+                int best = 0;
+                double bestCost = std::numeric_limits<double>::infinity();
+                for (int k = 0; k < l.sides.size() && l.penalty[k] < bestCost; ++k) {
+                    double cost = ownCost(l, k);
+                    for (const Label &other : labels) {
+                        if (other.mrk != l.mrk
+                            && l.rect[k].adjusted(-1, 0, 1, 0).intersects(other.rect[other.use]))
+                            cost += kWrong;
+                    }
+                    if (cost < bestCost) {
+                        bestCost = cost;
+                        best = k;
+                    }
+                }
+                changed = changed || best != l.use;
+                problem += bestCost >= kOnObject ? 1000 : (bestCost >= 20.0 ? 1 : 0);
+                l.use = best;
+            }
+            if (!changed)
+                break;
+        }
+        for (Label &l : labels)
+            l.mrk->setObjectAnchor(l.sides[l.use]);
+        return problem;
+    };
+
+    const auto widest = [&]() {
+        int w = 0;
+        for (const Label &l : labels)
+            w = qMax(w, l.mrk->filledRect().width());
+        return w;
+    };
+    double smallest = std::numeric_limits<double>::infinity();
+    for (const Label &l : labels)
+        smallest = qMin(smallest, l.font.pointSizeF() > 0.0 ? l.font.pointSizeF() : 10.0);
+    // as the other callouts: no smaller than 14 pt on a slide and 5.5 pt elsewhere
+    const double floorPt = (smallest >= 16.0 && canvas.width() > 380) ? 14.0 : 5.5;
+    const double floorScale = qMin(1.0, qMax(0.7, floorPt / smallest));
+
+    // A text wider than the frame is cut off at any place: that is reduced always.
+    double fit = 1.0;
+    int problem = solve(fit);
+    while (widest() > canvas.width() - 12 && fit > 0.5) {
+        fit -= 0.05;
+        problem = solve(fit);
+    }
+    if (mayShrink && problem > 0) {
+        // the largest letters that help
+        double best = fit;
+        for (double scale = fit - 0.05; problem > 0 && scale > floorScale - 1e-9; scale -= 0.05) {
+            const int p = solve(scale);
+            if (p < problem) {
+                problem = p;
+                best = scale;
+            }
+        }
+        if (problem > 0)
+            solve(best);
+    }
+
+    bool changed = false;
+    for (const Label &l : labels) {
+        const Anchor &now = l.mrk->objectAnchor();
+        changed = changed || now.side != l.before.side || now.lift != l.before.lift
+                || l.mrk->font() != l.font;
+    }
+    return changed;
+}
+
 long Graph::insertTextMarker(Legend *mrk)
 {
     detachAndDeleteMarkerSelector(d_markers_selector);

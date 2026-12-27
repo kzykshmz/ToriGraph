@@ -1423,6 +1423,11 @@ public:
     QString placeLegendAnchorWidenPage(LegendAnchor anchor, double *outOverlapScore = nullptr,
                                        int marginPx = 12);
     int countRectCurveOverlapSamples(const QRect &rectLocal, int padPx = 0);
+    //! Chooses the side of its object for every label that names one (Legend::isAnchored()): the
+    //! labels never leave their object, stay clear of each other and, where they can, of the
+    //! data. All of them keep one common reduction of the font: \a mayShrink reduces it when
+    //! that helps. Returns whether a label changed.
+    bool placeAnchoredLabels(bool mayShrink = false);
     //! After new data rescaled yLeft: makes the room above the data for a legend at the top again.
     //! \a before: the ticks the program had set for it, invalid if the axis was automatic.
     void restoreLegendHeadroom(const QwtScaleDiv &before);

@@ -1525,8 +1525,15 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
             tObj[QStringLiteral("id")] = tid;
             tObj[QStringLiteral("index")] = tIdx;
             tObj[QStringLiteral("text")] = tm->text();
-            tObj[QStringLiteral("x")] = safeJsonDouble(tm->xValue());
-            tObj[QStringLiteral("y")] = safeJsonDouble(tm->yValue());
+            if (tm->isAnchored() && plt) { // its origin is the object it names
+                tObj[QStringLiteral("x")] =
+                        safeJsonDouble(plt->invTransform(tm->xAxis(), tmLocal.left()));
+                tObj[QStringLiteral("y")] =
+                        safeJsonDouble(plt->invTransform(tm->yAxis(), tmLocal.top()));
+            } else {
+                tObj[QStringLiteral("x")] = safeJsonDouble(tm->xValue());
+                tObj[QStringLiteral("y")] = safeJsonDouble(tm->yValue());
+            }
             tObj[QStringLiteral("bbox_px")] = rectToJsonArray(tmInMl);
             tObj[QStringLiteral("font_family")] = tm->font().family();
             tObj[QStringLiteral("font_size")] = fontPtJson(tm->font());

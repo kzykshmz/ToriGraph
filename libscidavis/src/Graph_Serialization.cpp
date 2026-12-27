@@ -938,6 +938,7 @@ QString Graph::saveToString(bool saveAsTemplate)
         // still unknown (read from an older project) are listed; the rest were the user's. The
         // attribute is always written so that a reader can tell "none listed" from "not saved".
         QStringList textAutoParts;
+        QStringList textAnchorParts; // Legend::ObjectAnchor of the labels that name an object
         for (int ti = 0; ti < d_texts.size(); ++ti) {
             Legend *tm = dynamic_cast<Legend *>(d_plot->marker(d_texts[ti]));
             if (tm && tm->numColumns() > 1)
@@ -945,6 +946,17 @@ QString Graph::saveToString(bool saveAsTemplate)
             if (tm && tm->autoCalloutMark() != Legend::AutoCalloutMark::User)
                 textAutoParts << QString("%1:%2").arg(ti).arg(
                         static_cast<int>(tm->autoCalloutMark()));
+            if (tm && tm->isAnchored()) {
+                const Legend::ObjectAnchor &a = tm->objectAnchor();
+                textAnchorParts << QString("%1:%2:%3:%4:%5:%6:%7")
+                                           .arg(ti)
+                                           .arg(int(a.kind))
+                                           .arg(a.home.x())
+                                           .arg(a.home.y())
+                                           .arg(a.side.x())
+                                           .arg(a.side.y())
+                                           .arg(a.lift);
+            }
             if (tm) {
                 const double tpt = tm->font().pointSizeF();
                 if (tpt > 0.0 && std::fabs(tpt - std::round(tpt)) > 1e-9)
@@ -1018,6 +1030,8 @@ QString Graph::saveToString(bool saveAsTemplate)
         if (!widthParts.isEmpty())
             legAnchorAttr += QString(" curveWidths=\"%1\"").arg(widthParts.join(";"));
         legAnchorAttr += QString(" textAuto=\"%1\"").arg(textAutoParts.join(";"));
+        if (!textAnchorParts.isEmpty())
+            legAnchorAttr += QString(" textAnchor=\"%1\"").arg(textAnchorParts.join(";"));
         if (!noLegendParts.isEmpty())
             legAnchorAttr += QString(" curveNoLegend=\"%1\"").arg(noLegendParts.join(";"));
         if (!fitCurveParts.isEmpty())
@@ -1969,6 +1983,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
         }
         if (Legend *dstMrk = textMarker(dstKey)) {
             dstMrk->setAutoCalloutMark(mrk->autoCalloutMark());
+            dstMrk->setObjectAnchor(mrk->objectAnchor());
             const QString remapped = remapLegendCurveTokens(dstMrk->text(), srcToDstIdx);
             if (remapped != dstMrk->text())
                 dstMrk->setText(remapped);
@@ -2385,6 +2400,29 @@ bool Graph::restorePhase5Tag(const QString &line)
                     tm->setAutoCalloutMark(Legend::AutoCalloutMark::Unknown);
                 else if (m == static_cast<int>(Legend::AutoCalloutMark::Cell))
                     tm->setAutoCalloutMark(Legend::AutoCalloutMark::Cell);
+            }
+            for (const QString &label :
+                 attrs.value("textAnchor").split(';', Qt::SkipEmptyParts)) {
+                QVector<int> v;
+                for (const QString &part : label.split(':')) {
+                    bool ok = false;
+                    v << part.toInt(&ok);
+                    if (!ok)
+                        v.clear();
+                }
+                Legend *tm = (v.size() == 7 && v[0] >= 0 && v[0] < d_texts.size())
+                        ? dynamic_cast<Legend *>(d_plot->marker(d_texts[v[0]]))
+                        : nullptr;
+                if (!tm || v[1] < Legend::ObjectAnchor::Point
+                    || v[1] > Legend::ObjectAnchor::Bracket)
+                    continue;
+                Legend::ObjectAnchor a;
+                a.kind = static_cast<Legend::ObjectAnchor::Kind>(v[1]);
+                a.home = QPoint(qBound(-1, v[2], 1), qBound(-1, v[3], 1));
+                a.side = QPoint(qBound(-1, v[4], 1), qBound(-1, v[5], 1));
+                a.lift = qBound(0, v[6], 3);
+                tm->setObjectAnchor(a);
+                tm->setAutoCalloutMark(Legend::AutoCalloutMark::Anchored);
             }
         }
         const QString textPts = attrs.value("textPts");

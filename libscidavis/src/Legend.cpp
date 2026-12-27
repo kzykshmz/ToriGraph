@@ -327,6 +327,23 @@ Legend::DrawGeometry Legend::drawGeometry(const QwtScaleMap &xMap, const QwtScal
         geo.valid = !size.isEmpty() && canvasRect.contains(QPoint(x, y));
         return geo;
     }
+    if (isAnchored()) {
+        geo.symbolLineLength = symbolsMaxLineLength();
+        int width = 0, height = 0;
+        itemsHeight(0, geo.symbolLineLength, width, height);
+        const QRect canvas(map.deviceToLayout(canvasRect.topLeft()),
+                           map.deviceToLayout(canvasRect.bottomRight()));
+        const QPoint topLeft =
+                anchoredTopLeft(map.deviceToLayout(QPoint(x, y)), canvas, height);
+        geo.heights = itemsHeight(topLeft.y(), geo.symbolLineLength, width, height);
+        geo.layoutRect = QRect(topLeft, QSize(width, height));
+        // A label is shown together with its object.
+        const QRect shown = canvasRect.adjusted(-2, -2, 2, 2);
+        geo.valid = width > 0 && height > 0 && y >= shown.top() && y <= shown.bottom()
+                && (d_anchor.kind == ObjectAnchor::HorizontalLine
+                    || (x >= shown.left() && x <= shown.right()));
+        return geo;
+    }
     geo.symbolLineLength = symbolsMaxLineLength();
 
     int width = 0, height = 0;
@@ -560,6 +577,11 @@ void Legend::setOrigin(const QPoint &topLeft)
             return;
         p += QPoint((r.width() + 1) / 2, (r.height() + 1) / 2);
     }
+    if (isAnchored()) {
+        if (rect().topLeft() == topLeft)
+            return;
+        d_auto_callout = AutoCalloutMark::User;
+    }
     d_pos = p;
 
     const QwtScaleMap &xMap = d_plot->canvasMap(xAxis());
@@ -569,9 +591,60 @@ void Legend::setOrigin(const QPoint &topLeft)
     setYValue(yMap.invTransform(p.y()));
 }
 
+void Legend::anchorToObject(double x, double y, ObjectAnchor::Kind kind, const QPoint &home)
+{
+    d_anchor = ObjectAnchor();
+    d_anchor.kind = kind;
+    d_anchor.home = d_anchor.side = home;
+    moveObjectAnchor(x, y);
+}
+
+void Legend::moveObjectAnchor(double x, double y)
+{
+    setOriginCoord(x, y);
+    d_auto_callout = AutoCalloutMark::Anchored;
+}
+
+void Legend::releaseFromObject()
+{
+    const QPoint topLeft = rect().topLeft();
+    d_auto_callout = AutoCalloutMark::User;
+    setOrigin(topLeft);
+}
+
+QPoint Legend::anchoredTopLeft(const QPoint &object, const QRect &canvas, int height) const
+{
+    const QwtMetricsMap map = QwtPainter::metricsMap();
+    const double zScale = legendScreenZoomScale(d_plot);
+    const auto px = [&](int v) { return scaledLegendLayoutX(v, zScale, map); };
+    const auto py = [&](int v) { return scaledLegendLayoutY(v, zScale, map); };
+    const int lm = px(left_margin), tm = py(top_margin);
+    const QSize text(textOnlyWidth(), qMax(1, height - 2 * tm));
+    const int dx = d_anchor.side.x(), dy = d_anchor.side.y();
+    const int lines = qMax(1, d_text->text().trimmed().count(QLatin1Char('\n')) + 1);
+
+    int left = object.x() - text.width() / 2;
+    if (d_anchor.kind == ObjectAnchor::HorizontalLine) {
+        const int clear = px(qMax(0, d_plot->majorTickLength()) + 6);
+        left = dx > 0 ? canvas.right() - clear - text.width()
+                      : (dx < 0 ? canvas.left() + clear : canvas.center().x() - text.width() / 2);
+    } else if (dx != 0) {
+        left = dx > 0 ? object.x() + px(5) : object.x() - px(5) - text.width();
+    }
+    // The line spacing leaves some room above and below the letters already.
+    const int away = py(2) + d_anchor.lift * text.height() / lines;
+    int top = object.y() - text.height() / 2;
+    if (dy != 0)
+        top = dy > 0 ? object.y() + away : object.y() - away - text.height();
+
+    left = qMax(canvas.left() + px(3), qMin(left, canvas.right() - px(3) - text.width()));
+    top = qMax(canvas.top() + py(2), qMin(top, canvas.bottom() - py(2) - text.height()));
+    return QPoint(left - lm, top - tm);
+}
+
 void Legend::updateOrigin()
 {
-    if (!d_plot || isCellLabel()) // a cell label stays on its cell
+    if (!d_plot || isCellLabel() || isAnchored()) // these stay on their cell or object
         return;
 
     const QwtScaleMap &xMap = d_plot->canvasMap(xAxis());
@@ -600,6 +673,8 @@ void Legend::refreshPixelOrigin(const QwtScaleMap *xMap, const QwtScaleMap *yMap
 
 void Legend::setOriginCoord(double x, double y)
 {
+    if (isAnchored()) // a place of its own, no longer that of the object
+        d_auto_callout = AutoCalloutMark::User;
     if (xValue() == x && yValue() == y)
         return;
 
@@ -642,21 +717,29 @@ void Legend::setNumColumns(int cols)
     d_num_columns = clamped;
 }
 
+int Legend::textOnlyWidth() const
+{
+    int width = 0;
+    for (const QString &line : filterVisibleLegendLines(d_plot, d_text->text())) {
+        QwtText aux(parse(line));
+        aux.setFont(displayFont());
+        width = qMax(width, aux.textSize().width());
+    }
+    return width;
+}
+
 QRect Legend::filledRect() const
 {
     const QRect box = rect();
     if (box.isEmpty() || !d_text || isCellLabel() || d_frame != None
         || backgroundColor().alpha() > 0)
         return box;
-    int width = 0;
     for (const QString &line : filterVisibleLegendLines(d_plot, d_text->text())) {
         if (d_num_columns > 1 || line.contains(QLatin1String("\\c{"))
             || line.contains(QLatin1String("\\p{")) || line.contains(QLatin1String("\\l(")))
             return box; // a legend
-        QwtText aux(parse(line));
-        aux.setFont(displayFont());
-        width = qMax(width, aux.textSize().width());
     }
+    const int width = textOnlyWidth();
     const double zScale = legendScreenZoomScale(d_plot);
     const int lm = scaledLegendPx(left_margin, zScale);
     const int tm = scaledLegendPx(top_margin, zScale);

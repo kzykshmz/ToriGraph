@@ -757,7 +757,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                     : (mf.pointSize() > 0 ? double(mf.pointSize()) : 0.0);
             const double maxAutoScalePt = isSlidePreset ? 14.0 : 12.0;
             const bool shouldApplyLegFnt = !isSigLabel
-                    && (isCurveLegend || isPanelLabel || isFitCallout
+                    && (isCurveLegend || isPanelLabel || isFitCallout || mrk->isAnchored()
                         || (curPt > 0.0 && curPt <= maxAutoScalePt + 1e-6));
             if (isSigLabel) {
                 QFont sigFnt = legFnt;
@@ -783,7 +783,9 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 if (!presetBoldDropped.contains(where))
                     presetBoldDropped << where;
             }
-            if (isCurveLegend || mrk->textColor().lightness() <= 200) {
+            // A label coloured like the line or arrow it names keeps that colour.
+            const bool namesByColor = mrk->isAnchored() && mrk->textColor().lightness() > 60;
+            if (isCurveLegend || (mrk->textColor().lightness() <= 200 && !namesByColor)) {
                 if (mrk->textColor().rgb() != QColor(Qt::black).rgb())
                     presetTextColorReset = true;
                 mrk->setTextColor(QColor(Qt::black));
@@ -1330,7 +1332,10 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                                         || st.startsWith(QLatin1String("p "), Qt::CaseInsensitive)
                                         || st.startsWith(QLatin1String("<i>p</i>"),
                                                          Qt::CaseInsensitive));
-                    if (isSig) {
+                    if (tm->isAnchored()
+                        && tm->objectAnchor().kind == Legend::ObjectAnchor::Bracket) {
+                        maxSigBoxH = qMax(maxSigBoxH, tm->filledRect().height());
+                    } else if (isSig) {
                         QwtText qt(st);
                         qt.setFont(tm->font());
                         maxSigBoxH = qMax(maxSigBoxH, qt.textSize().height() + 4);
@@ -1402,7 +1407,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                                         || st.startsWith(QLatin1String("p "), Qt::CaseInsensitive)
                                         || st.startsWith(QLatin1String("<i>p</i>"),
                                                          Qt::CaseInsensitive));
-                    if (!isSig)
+                    if (!isSig || tm->isAnchored())
                         continue;
                     const QwtScaleMap xMap = pl->canvasMap(tm->xAxis());
                     const QwtScaleMap yMap = pl->canvasMap(tm->yAxis());
@@ -1830,6 +1835,14 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         plt->replot();
         return true;
     };
+    // Half of the Y range that frees a band of the height of the box: the room is made in steps no
+    // larger than needed. Larger ones left the data in a third of the frame.
+    auto headroomFor = [](Graph *gr, const Legend *box) {
+        const int h = qMax(40, gr->plotWidget()->canvas()->height());
+        const int band = box->rect().height() + qMax(14, gr->majorTickLength() + 4) + 10;
+        const double share = qBound(0.05, double(band) / h, 0.45);
+        return 0.5 * share / (1.0 - share);
+    };
     for (int i = 0; i < graphsList.count(); ++i) {
         Graph *gr = (Graph *)graphsList.at(i);
         if (!gr || !gr->plotWidget())
@@ -1839,6 +1852,8 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         gr->plotWidget()->replot();
         if (d_inset_specs.contains(gr) || gr->linkedParentLayer())
             continue;
+        gr->placeAnchoredLabels(true); // before the legend, which has to avoid them
+        const QwtScaleDiv yForLabels = *gr->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
         const QVariant ancPostProp = gr->plotWidget()->property("_toriLegendAnchor");
         // d_texts holds the legend itself: only other text markers count as annotations.
         bool hasOtherTextMarker = false;
@@ -1903,11 +1918,19 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                     legHits = measureLegHits();
                 }
             }
-            for (int lPass = 0;
-                 lPass < 2 && legHits > 0 && expandPresetLinearYHeadroom(gr, 0.35, 0.05);
+            const int hitsBefore = legHits;
+            const double yLo = plLeg->axisScaleDiv(QwtPlot::yLeft)->lowerBound();
+            const double yHi = plLeg->axisScaleDiv(QwtPlot::yLeft)->upperBound();
+            for (int lPass = 0; lPass < 4 && legHits > 0
+                 && expandPresetLinearYHeadroom(gr, headroomFor(gr, legPtr), 0.0);
                  ++lPass) {
                 gr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 6);
                 legHits = measureLegHits();
+            }
+            if (legHits > 0 && legHits >= hitsBefore) { // e.g. on a curve of the right axis
+                gr->setScale(QwtPlot::yLeft, yLo, yHi, 0.0,
+                             qMax(4, plLeg->axisMaxMajor(QwtPlot::yLeft)), 1, 0, false);
+                gr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 6);
             }
             plLeg->replot();
         };
@@ -1933,11 +1956,13 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             if (isCallout) {
                 double cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
                 int calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);
-                for (int hPass = 0; hPass < 3 && (cScore >= 25.0 || calloutHits > 0); ++hPass) {
+                for (int hPass = 0; hPass < 6 && (cScore >= 25.0 || calloutHits > 0); ++hPass) {
                     const QRect crNow = gr->plotWidget()->plotLayout()->canvasRect();
-                    const bool inLowerHalf = mrk->rect().center().y() > crNow.center().y();
-                    if (!expandPresetLinearYHeadroom(gr, inLowerHalf ? 0.28 : 0.42,
-                                                     inLowerHalf ? 0.42 : 0.28))
+                    // an axis that starts at zero is not extended below it
+                    const bool below = mrk->rect().center().y() > crNow.center().y()
+                            && gr->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->lowerBound() != 0.0;
+                    const double room = headroomFor(gr, mrk);
+                    if (!expandPresetLinearYHeadroom(gr, below ? 0.0 : room, below ? room : 0.0))
                         break;
                     if (autoLegendAllowed) {
                         const bool wasVis = mrk->isVisible();
@@ -1953,6 +1978,9 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 gr->plotWidget()->replot();
             }
         }
+        if (*gr->plotWidget()->axisScaleDiv(QwtPlot::yLeft) != yForLabels
+            && gr->placeAnchoredLabels(true)) // the lines and peaks have moved
+            gr->plotWidget()->replot();
     }
     d_user_zoomed = false;
     emit modifiedPlot();

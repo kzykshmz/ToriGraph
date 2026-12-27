@@ -4850,6 +4850,10 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 textX = lg->plotWidget()->invTransform(tm->xAxis(), p.x());
                 textY = lg->plotWidget()->invTransform(tm->yAxis(), p.y());
                 textFont = tm->cellLabelFont();
+            } else if (tm->isAnchored() && lg->plotWidget()) {
+                const QPoint p = tm->rect().topLeft();
+                textX = lg->plotWidget()->invTransform(tm->xAxis(), p.x());
+                textY = lg->plotWidget()->invTransform(tm->yAxis(), p.y());
             }
             QString txtExtra;
             const QFont txtFont = textFont;
