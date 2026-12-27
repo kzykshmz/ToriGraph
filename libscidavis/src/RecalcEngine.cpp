@@ -3474,6 +3474,10 @@ void RecalcManager::repeatForAllCurves(ApplicationWindow *app, Graph *g, OpType 
         sourceCurves.append(ct);
     }
 
+    // all the curves are one step for Undo
+    const ScopedProjectUndoStep oneStep(effApp->project());
+    const ScopedMultiLayerUndoStep oneGraphStep(g->multiLayerParent(), tr("Repeat for All Curves"));
+
     static const QColor kBatchColors[] = { QColor(215, 35, 35),  QColor(25, 95, 195),
                                            QColor(25, 145, 70),  QColor(155, 55, 185),
                                            QColor(225, 125, 15), QColor(20, 155, 170) };
@@ -4224,6 +4228,7 @@ Table *RecalcManager::createWorkbookResultSheet(ApplicationWindow *app, Table *s
                                                 const QString &sheetPrefix, int rows, int cols,
                                                 const QString &windowLabel, bool activateSheet)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app)
         return nullptr;
 
@@ -4329,6 +4334,7 @@ Table *RecalcManager::writeFitResultSheet(ApplicationWindow *app, Table *srcTabl
     const int p = static_cast<int>(values.size());
     if (!app || p <= 0)
         return nullptr;
+    const ScopedProjectUndoStep oneStep(app->project());
 
     const int nRows = p + 4;
     Table *sheet = createWorkbookResultSheet(app, srcTable, sheetPrefix, nRows, 3, title,
@@ -4399,6 +4405,7 @@ Table *RecalcManager::writeCurveResultSheet(ApplicationWindow *app, Table *srcTa
     const int n = static_cast<int>(std::min(xVals.size(), yVals.size()));
     if (!app || n <= 0)
         return nullptr;
+    const ScopedProjectUndoStep oneStep(app->project());
 
     Table *sheet = createWorkbookResultSheet(app, srcTable, sheetPrefix, n, 2, title, activateSheet);
     if (!sheet)
@@ -5169,6 +5176,7 @@ void LinearFitXDialog::accept()
 
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("LinearFit"), settings);
+    const ScopedProjectUndoStep oneStep(d_app->project());
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
 
     Graph *g = d_frame->graph();
@@ -5352,6 +5360,7 @@ void IntegrationXDialog::accept()
 
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("Integrate"), settings);
+    const ScopedProjectUndoStep oneStep(d_app->project());
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
 
     Graph *g = d_frame->graph();
@@ -5516,6 +5525,7 @@ void DifferentiationXDialog::accept()
 
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("Differentiate"), settings);
+    const ScopedProjectUndoStep oneStep(d_app->project());
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
 
     Graph *g = d_frame->graph();

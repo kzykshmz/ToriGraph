@@ -8,6 +8,7 @@
 
 #include "PiecewiseAndRobustFit.h"
 
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "FunctionCurve.h"
 #include "Graph.h"
@@ -1390,6 +1391,7 @@ PiecewiseAndRobustFit::fitPiecewiseLinear(ApplicationWindow *app, Graph *g,
                                           const QString &curveTitle, int numSegments,
                                           bool annotateGraph)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     PiecewiseResult res;
     const int S = std::clamp(numSegments, 2, 3);
     res.segments = S;
@@ -1480,6 +1482,7 @@ PiecewiseAndRobustFit::fitRobustOrQuantileLinear(ApplicationWindow *app, Graph *
                                                  const QString &curveTitle, RobustMethod method,
                                                  double quantileTau, bool annotateGraph)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     RobustFitResult res;
     if (!app || !g)
         return res;
@@ -1606,6 +1609,7 @@ PiecewiseAndRobustFit::DatasetCompareResult
 PiecewiseAndRobustFit::compareDatasets(ApplicationWindow *app, Graph *g,
                                        const QStringList &curveTitles, const QString &modelName)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     DatasetCompareResult res;
     if (!app || !g || curveTitles.size() < 2)
         return res;
@@ -1794,6 +1798,7 @@ PiecewiseAndRobustFit::fitMultipleLinearRegression(ApplicationWindow *app, Table
                                                    const QStringList &xColNames,
                                                    bool plotDiagnostics)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     MLRResult res;
     if (!app || !srcTable || yColName.trimmed().isEmpty() || xColNames.isEmpty())
         return res;
@@ -2289,6 +2294,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                                              const QStringList &xColNames,
                                              bool plotProbCurve)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     LogisticResult res;
     if (!app || !srcTable || yBinaryCol.trimmed().isEmpty() || xColNames.isEmpty())
         return res;

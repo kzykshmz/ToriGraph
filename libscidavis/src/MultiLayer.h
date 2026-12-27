@@ -508,7 +508,7 @@ public slots:
                        QSize size = QSize());
 
     void copyAllLayers();
-    QImage copyPageAsImage(int dpi = 0);
+    QImage copyPageAsImage(int dpi = 0, QString *errOut = nullptr);
     void print();
     void printAllLayers(QPainter *painter);
     void printActiveLayer();
@@ -875,6 +875,32 @@ public:
 
 private:
     QPointer<MultiLayer> d_ml;
+};
+
+//! RAII helper that makes everything done to a graph while in scope one Undo step of it.
+class ScopedMultiLayerUndoStep
+{
+public:
+    ScopedMultiLayerUndoStep(MultiLayer *ml, const QString &label)
+        : d_ml(ml), d_label(label), d_before(ml ? ml->captureUndoSnapshot() : QString())
+    {
+        if (d_ml)
+            d_ml->beginSuppressUndo();
+    }
+    ~ScopedMultiLayerUndoStep()
+    {
+        if (!d_ml)
+            return;
+        d_ml->endSuppressUndo();
+        d_ml->pushUndoSnapshot(d_label, d_before);
+    }
+    ScopedMultiLayerUndoStep(const ScopedMultiLayerUndoStep &) = delete;
+    ScopedMultiLayerUndoStep &operator=(const ScopedMultiLayerUndoStep &) = delete;
+
+private:
+    QPointer<MultiLayer> d_ml;
+    QString d_label;
+    QString d_before;
 };
 
 #endif

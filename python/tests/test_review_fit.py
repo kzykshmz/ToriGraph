@@ -1247,7 +1247,8 @@ NOT_FOR = {
 }
 
 
-def test_describe_api_lists_every_parameter(tg_app):
+def parameters_read_by_the_server():
+    """The parameter names that the handler of each RPC method reads, from the C++ sources."""
     sources = [
         f.read_text(encoding="utf-8")
         for f in sorted((Path(__file__).parents[2] / "libscidavis/src").glob("PythonAutomationServer*.cpp"))
@@ -1276,6 +1277,11 @@ def test_describe_api_lists_every_parameter(tg_app):
         for m in re.finditer(r"\n    if \((method ==[^{]*)\) \{\n.*?\n    \}", text, re.S):
             for method in re.findall(r'"(\w+\.\w+)"', m.group(1)):
                 read.setdefault(method, set()).update(keys(m.group(0)))
+    return read
+
+
+def test_describe_api_lists_every_parameter(tg_app):
+    read = parameters_read_by_the_server()
     documented = {m["method"]: {p["name"] for p in m["params"]} for m in tg_app.describe_api()["methods"]}
     assert len(set(read) & set(documented)) > 200
     missing = {}

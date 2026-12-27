@@ -20,6 +20,9 @@ from unittest import mock
 
 import pytest
 
+from test_describe_api_defaults import CALLS, _fixture
+from test_review_fit import NOT_FOR, parameters_read_by_the_server
+
 import torigraph as tg
 from torigraph.client import (
     _coerce_1d_sequence,
@@ -653,3 +656,239 @@ def test_execute_option_reports_a_failing_script(torigraph_exe: Path, tmp_path: 
         [str(torigraph_exe), "--headless", "-x", str(script)], capture_output=True, timeout=60
     )
     assert res.returncode == 1 and b"bad.txt" in res.stderr
+
+
+# --------------------------------------------------------------------------- the frame of a redraw
+
+
+def _frames(app: tg.Session, graph: str) -> List[Any]:
+    layers = app.call("graph.inspect", graph=graph)["layers"]
+    return [la["canvas_rect_px"] for la in layers]
+
+
+@pytest.mark.parametrize("preset", ["isij_85mm", "lab_slide_83mm", "slide_28pt", None])
+@pytest.mark.parametrize("second", ["none", "right_axis", "linked_layer"])
+def test_redraw_script_keeps_the_frame(tg_app: tg.Session, second: str, preset: Any) -> None:
+    app = tg_app
+    try:
+        graph = _new_plot(app, "double_y" if second == "right_axis" else "line_symbol")
+        if second == "linked_layer":
+            app.call("graph.add_linked_layer", graph=graph)
+            app.call("plot.add_curve", graph=graph, table="C", x_col="x", y_col="y3", layer=1)
+        if preset:
+            app.call("graph.apply_style_preset", graph=graph, preset=preset)
+        else:
+            app.call("graph.set_page_size", graph=graph, width=120, height=80, unit="mm", dpi=300)
+        before = _frames(app, graph)
+        code = app.call("graph.to_python", graph=graph)["code"]
+        app.call("app.new_project", force=True)
+        _run_redraw_script(app, code)
+        after = _frames(app, graph)
+        assert len(after) == len(before)
+        for (x0, y0, w0, h0), (x1, y1, w1, h1) in zip(before, after):
+            # the size is stored to 0.1 mm; the place follows the axis labels as measured
+            assert max(abs(w1 - w0), abs(h1 - h0)) <= 1, (before, after)
+            assert max(abs(x1 - x0), abs(y1 - y0)) <= 4, (before, after)
+    finally:
+        app.call("app.new_project", force=True)
+
+
+def test_page_size_can_fix_the_frame(tg_app: tg.Session) -> None:
+    g = _new_plot(tg_app, "line_symbol")
+    tg_app.call(
+        "graph.set_page_size", graph=g, width=120, height=90, unit="mm", frame_width=60, frame_height=40
+    )
+    _, _, w, h = _frames(tg_app, g)[0]
+    assert abs(w - 60 * 96 / 25.4) <= 1 and abs(h - 40 * 96 / 25.4) <= 1
+    with pytest.raises(tg.RpcError, match="frame_width"):
+        tg_app.call("graph.set_page_size", graph=g, width=120, height=90, frame_width=0)
+
+
+# --------------------------------------------------------------------------- one action, one Undo
+
+
+def _undo_all(app: tg.Session, **target: str) -> int:
+    for n in range(200):
+        try:
+            res = app.call("app.undo", **target)
+        except tg.RpcError:
+            return n
+        if not res["can_undo"]:
+            return n + 1
+    raise AssertionError("endless Undo")
+
+
+@pytest.mark.parametrize("part", range(4))
+def test_every_method_is_one_undo_step(tg_app: tg.Session, tmp_path: Path, part: int) -> None:
+    app = tg_app
+    bad = {}
+    for method, base in list(CALLS.items())[part::4]:
+        counts = []
+        for run in (False, True):
+            _fixture(app, method, base)
+            params = dict(base)
+            if "path" in params:
+                params["path"] = str(tmp_path / params["path"])
+            if run:
+                app.call(method, **params)
+            graphs = [
+                w["name"]
+                for w in app.call("app.list_windows")["windows"]
+                if w["type"] == "MultiLayer"
+            ]
+            steps = {g: _undo_all(app, graph=g) for g in graphs}
+            steps["(tables)"] = _undo_all(app, table="T")
+            counts.append(steps)
+        more = {k: n - counts[0].get(k, 0) for k, n in counts[1].items()}
+        if any(n > 1 for n in more.values()):
+            bad[method] = more
+    app.call("app.new_project", force=True)
+    assert not bad
+
+
+def test_cumulative_histogram_is_one_undo_step(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    tg_app.create_table({"a": [float(i % 7) for i in range(60)]}, name="Raw")
+    tables = len(tg_app.call("app.list_windows")["windows"])
+    tg_app.call("plot.histogram_cumulative", table="Raw", col="a")
+    tg_app.call("app.undo", table="Raw")
+    left = [w for w in tg_app.call("app.list_windows")["windows"] if w["type"] == "Table"]
+    assert len(left) == tables
+    tg_app.call("app.new_project", force=True)
+
+
+def test_undone_result_sheets_can_be_followed_by_new_work(tg_app: tg.Session) -> None:
+    """The sheets that Undo took away were deleted twice when the next step ended the history."""
+    _fixture(tg_app, "analysis.compare_models", {})
+    tg_app.call("analysis.compare_models", graph="G", models=["Linear", "Gauss"])
+    _undo_all(tg_app, table="T")
+    tg_app.create_table({"x": [1.0]}, name="New")
+    tg_app.call("app.new_project", force=True)
+    assert tg_app.call("ping")["ok"]
+
+
+# --------------------------------------------------------------------------- answers without silence
+
+
+def test_unknown_parameters_are_reported(tg_app: tg.Session) -> None:
+    app = tg_app
+    app.call("app.new_project", force=True)
+    with pytest.warns(UserWarning, match="'rows_2d' was ignored") as caught:
+        app.create_matrix(name="M", rows_2d=[[1.0, 2.0], [3.0, 4.0]])
+    assert caught[0].filename == __file__
+    g = _new_plot(app, "line_symbol")
+    with pytest.warns(UserWarning) as caught:
+        res = app.call("graph.set_legend", graph=g, background="#ff0000", text_color="#00ff00")
+    assert [str(w.message).split()[0] for w in caught] == ["'background'", "'text_color'"]
+    assert len(res["param_warnings"]) == 2 and res["ok"] is True
+    with pytest.warns(UserWarning, match=r"commands\[1\]: 'colour' was ignored"):
+        app.batch(
+            [
+                {"method": "graph.set_title", "params": {"graph": g, "title": "T"}},
+                {"method": "graph.set_title", "params": {"graph": g, "title": "T", "colour": "red"}},
+            ]
+        )
+    app.call("app.new_project", force=True)
+
+
+def test_every_method_reports_unknown_parameters(tg_app: tg.Session, tmp_path: Path) -> None:
+    silent = []
+    for method, base in CALLS.items():
+        _fixture(tg_app, method, base)
+        params = dict(base)
+        if "path" in params:
+            params["path"] = str(tmp_path / params["path"])
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                res = tg_app.call(method, no_such_option=1, **params)
+            except tg.RpcError as exc:
+                assert "no_such_option" in str(exc), method
+                continue
+        about = [str(w.message) for w in caught if "was ignored" in str(w.message)]
+        if len(about) != 1 or len(res.get("param_warnings", [])) != 1:
+            silent.append((method, about))
+    tg_app.call("app.new_project", force=True)
+    assert not silent
+
+
+def test_known_parameters_and_aliases_give_no_warning(tg_app: tg.Session) -> None:
+    api = {m["method"]: m for m in tg_app.describe_api()["methods"]}
+    read = parameters_read_by_the_server()
+    assert len(set(read) & set(api)) > 200
+    wrong = {}
+    for method in set(read) & set(api):
+        known = {p["name"] for p in api[method]["params"]}
+        expected = read[method] - known - set(NOT_FOR.get(method, "").split())
+        if set(api[method]["aliases"]) != expected:
+            wrong[method] = expected ^ set(api[method]["aliases"])
+    assert not wrong
+    _new_plot(tg_app, "line_symbol")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tg_app.call("graph.set_title", window="g", text="T")
+        tg_app.call("graph.set_curve_style", graph_name="g", curve_index=0, linewidth=2, marker=None)
+        tg_app.call("graph.set_title", graph="g", title="T", no_such_option=None)
+
+
+_REASONS = "error message reason notice convergence_message formula_error formula_errors diagnostic_error".split()
+
+
+def _degenerate(kind: str, column: List[Any]) -> List[Any]:
+    text = any(isinstance(v, str) for v in column)
+    if kind == "one row":
+        return column[:1]
+    if kind == "constant":
+        return [column[0] if text else 1.0] * len(column)
+    if kind == "text":
+        return ["foo"] * len(column)
+    return column if text else [-abs(v or 0) - 1 for v in column]  # "negative"
+
+
+@pytest.mark.parametrize("kind", ["one row", "constant", "text", "negative"])
+def test_ok_false_always_has_a_reason(tg_app: tg.Session, tmp_path: Path, kind: str) -> None:
+    app = tg_app
+    create = app.create_table
+    seen, silent = 0, []
+
+    def degenerate_table(data: Any = None, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(data, dict):
+            data = {k: _degenerate(kind, v) for k, v in data.items()}
+        return create(data, *args, **kwargs)
+
+    with mock.patch.object(app, "create_table", degenerate_table):
+        for method, base in CALLS.items():
+            if not method.startswith(("analysis.", "curvemath.", "signal.", "stats.", "plot.")):
+                continue
+            params = dict(base)
+            if "path" in params:
+                params["path"] = str(tmp_path / params["path"])
+            try:
+                _fixture(app, method, base)
+                res = app.call(method, **params)
+            except tg.RpcError as exc:
+                assert str(exc).strip()
+                continue
+            if res.get("ok") is False:
+                seen += 1
+                if not any(res.get(key) for key in _REASONS):
+                    silent.append(method)
+    app.call("app.new_project", force=True)
+    assert not silent
+    assert seen or kind == "text"
+
+
+def test_unknown_status_words_of_a_survival_curve_are_explained(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    tg_app.create_table({"t": [1.0, 2.0, 3.0], "s": ["foo", "bar", "foo"]}, name="S")
+    res = tg_app.call("stats.kaplan_meier", table="S", time_col="t", event_col="s")
+    assert res["ok"] is False and res["error"]
+    tg_app.call("app.new_project", force=True)
+
+
+def test_failed_export_tells_the_reason(tg_app: tg.Session, tmp_path: Path) -> None:
+    g = _new_plot(tg_app, "line_symbol")
+    tg_app.call("graph.apply_style_preset", graph=g, preset="slide_28pt")
+    with pytest.raises(tg.RpcError, match="dpi (or less|以下)"):
+        tg_app.call("graph.export", graph=g, path=str(tmp_path / "big.png"), dpi=2400)
+    tg_app.call("app.new_project", force=True)

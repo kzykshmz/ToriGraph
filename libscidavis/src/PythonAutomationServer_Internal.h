@@ -610,6 +610,21 @@ extern const int kApiCatalogCount;
 QJsonObject serializeCatalogRow(const ApiMethodCatalogRow &row);
 void validateParamsAgainstCatalogSchema(const QString &method, const QJsonObject &params);
 
+//! What every answer tells besides its result: 'param_warnings' names the parameters that the
+//! method does not know, and "ok": false always comes with a reason ('error').
+class RpcAnswer
+{
+public:
+    RpcAnswer(ApplicationWindow *app, const QString &method, const QJsonObject &params);
+    void complete(QJsonObject &result) const;
+
+private:
+    QPointer<ApplicationWindow> d_app;
+    QString d_method;
+    int d_log_length;
+    QJsonArray d_param_warnings;
+};
+
 QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, bool standalone,
                                      const QString &embedDataRaw, const QString &csvSidecarDir,
                                      QStringList *outTables, QStringList *outMatrices);

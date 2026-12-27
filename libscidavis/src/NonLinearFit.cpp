@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "NonLinearFit.h"
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "MyParser.h"
 #include "fit_gsl.h"
@@ -2012,6 +2013,7 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
     if (summaryOut)
         *summaryOut = nullptr;
     ApplicationWindow *app = (ApplicationWindow *)parent();
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !d_graph || curveTitles.isEmpty() || d_p == 0 || d_p > 512
         || d_param_names.size() != int(d_p) || d_formula.trimmed().isEmpty())
         return false;

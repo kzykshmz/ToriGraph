@@ -637,6 +637,7 @@ void ApplicationWindow::customTable(Table *w)
 void ApplicationWindow::newWrksheetPlot(const QString &name, const QString &label,
                                         QList<Column *> columns)
 {
+    const ScopedProjectUndoStep oneStep(project());
     Table *w = newTable(name, label, columns);
     MultiLayer *plot = multilayerPlot(w, QStringList(QString(w->name()) + "_intensity"), 0);
     Graph *g = (Graph *)plot->activeGraph();
@@ -1007,6 +1008,7 @@ void ApplicationWindow::invertMatrix()
 
 Table *ApplicationWindow::convertMatrixToTable()
 {
+    const ScopedProjectUndoStep oneStep(project());
     Matrix *m = qobject_cast<Matrix *>(d_workspace.activeSubWindow());
     if (!m)
         return 0;
@@ -1091,6 +1093,7 @@ void ApplicationWindow::initMatrix(Matrix *m)
 
 Matrix *ApplicationWindow::convertTableToMatrix()
 {
+    const ScopedProjectUndoStep oneStep(project());
     Table *m = qobject_cast<Table *>(d_workspace.activeSubWindow());
     if (!m)
         return 0;
@@ -1242,6 +1245,7 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                                     bool local_simplify_spaces, bool local_convert_to_numeric,
                                     QLocale local_numeric_locale)
 {
+    const ScopedProjectUndoStep oneStep(project());
     if (files.isEmpty())
         return;
 

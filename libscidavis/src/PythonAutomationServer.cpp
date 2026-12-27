@@ -1683,9 +1683,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graphs:list[str]*; rows:int=0; cols:int=0; name:str=''; panel_labels:bool=true; close_sources:bool=false; width_mm:float=null; height_mm:float=null; dpi:int=null; preset:str=''; hide_inner_axes:bool=false; panel_placement:str='outside_top_left'",
       "merged = app.merge_graphs([g1, g2], rows=1, cols=2)" },
     { "graph.set_page_size", "graph",
-      "GraphProxy.set_page_size(width, height, unit='mm', dpi=300, *, page_view=None, zoom=None)",
-      "Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI. Settings that are left out in the RPC keep their current value.",
-      "graph:str=''; width:float*; height:float*; unit:str=null[mm|cm|inch|px]; dpi:int=null; page_view:bool=null; zoom:float=null; background_color:str=null; fit_layers:bool=true",
+      "GraphProxy.set_page_size(width, height, unit='mm', dpi=300, *, page_view=None, zoom=None, frame_width=None, frame_height=None)",
+      "Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI. Settings that are left out in the RPC keep their current value. frame_width and frame_height fix the size of the plot frame (the area enclosed by the axes) in mm.",
+      "graph:str=''; width:float*; height:float*; unit:str=null[mm|cm|inch|px]; dpi:int=null; page_view:bool=null; zoom:float=null; background_color:str=null; fit_layers:bool=true; frame_width:float=null; frame_height:float=null",
       "g.set_page_size(85, 65, unit='mm', dpi=600)" },
     { "graph.fit_page_to_layers", "graph", "GraphProxy.fit_page_to_layers(margin_px=14)",
       "Resize the page to tightly wrap all layers.", "graph:str=''; margin_px:int=14",
@@ -2247,6 +2247,263 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
 extern const int kApiCatalogCount =
         static_cast<int>(sizeof(kApiCatalogSpecs) / sizeof(kApiCatalogSpecs[0]));
 
+// Other names that the handlers accept for documented parameters. Three hold for every method
+// ("!name" = not here): 'window' for 'graph', 'table' and 'matrix', 'graph_name' for 'graph' and
+// 'curve_index' for 'curve'.
+static const struct
+{
+    const char *method;
+    const char *names;
+} kParamAliases[] = {
+    { "analysis.analyze_peaks", "baseline_mode label num_peaks peaks plot_peaks" },
+    { "analysis.batch_peaks", "baseline_mode" },
+    { "analysis.fit_global", "shared" },
+    { "analysis.fit_implicit_odr", "shape" },
+    { "analysis.fit_linear", "label" },
+    { "analysis.fit_nonlinear", "bootstrap_samples initial_values label" },
+    { "analysis.fit_polynomial", "label" },
+    { "analysis.fit_york", "label" },
+    { "app.activate_window", "window" },
+    { "app.batch", "steps" },
+    { "app.check_updates", "url" },
+    { "app.clone_window", "graph_name window" },
+    { "app.close_window", "window" },
+    { "app.import_csv", "comments" },
+    { "app.load_sample_dataset", "dataset name plot" },
+    { "app.rename_window", "window" },
+    { "app.window_info", "window" },
+    { "curvemath.arrhenius", "celsius" },
+    { "curvemath.average_curves", "add_sd_band" },
+    { "curvemath.eis_fit", "circuit fit_cpe z_imag_col z_real_col" },
+    { "curvemath.interpolate", "kind" },
+    { "curvemath.kissinger", "celsius k_per_hour rates spectrum_cols temps x_col" },
+    { "curvemath.kocks_mecking", "kocks_mecking_plot offset_percent plot" },
+    { "curvemath.offset_yield", "elastic_x_max elastic_x_min offset_percent" },
+    { "curvemath.tauc", "alpha_col energy_ev wavelength_nm" },
+    { "curvemath.vasp_band_dos",
+      "band_path bands_table dos_path down_cols e_fermi table up_cols window y_cols" },
+    { "curvemath.vasp_bands", "e_fermi path x_col y_cols" },
+    { "curvemath.vasp_dos", "down_cols e_fermi path up_cols" },
+    { "curvemath.xrd_analyze", "wh_plot" },
+    { "digitizer.extract", "color_tol n_points path points target_color" },
+    { "graph.add_arrow", "fill_head line_style line_width" },
+    { "graph.add_inset", "norm_rect zoom_rect" },
+    { "graph.add_inset_layer", "norm_rect zoom_rect" },
+    { "graph.add_linked_layer", "right_y x_expr y_expr" },
+    { "graph.add_reference_line", "axis line_style line_width" },
+    { "graph.add_shaded_band", "title" },
+    { "graph.add_text", "bg_color rotation" },
+    { "graph.apply_palette", "gradient name" },
+    { "graph.apply_series_scheme",
+      "line_style line_width linestyle linewidth markersize symbol_fill symbol_size "
+      "symbol_style symbol_type" },
+    { "graph.arrange_layers", "col_gap hide_inner_axes row_gap" },
+    { "graph.batch_clone", "table" },
+    { "graph.drop_columns", "columns x_column" },
+    { "graph.export_ole", "path" },
+    { "graph.mask_region", "mask" },
+    { "graph.merge_graphs", "graph_name" },
+    { "graph.move_curve", "delta from_index" },
+    { "graph.remove_marker", "clear_all id" },
+    { "graph.set_3d_options", "alpha colorbar palette !graph_name" },
+    { "graph.set_aspect_ratio", "enabled" },
+    { "graph.set_axis", "frame_line_width" },
+    { "graph.set_axis_break", "from to" },
+    { "graph.set_category_labels", "categories label_rotation" },
+    { "graph.set_colorbar", "cmap colormap log_scale" },
+    { "graph.set_curve_style", "linestyle linewidth markersize symbol_fill symbol_type" },
+    { "graph.set_grid", "line_style line_width major_x major_y minor_x minor_y" },
+    { "graph.set_legend", "bg_alpha bg_color" },
+    { "graph.set_page_size", "bg_color" },
+    { "graph.set_panel_labels", "position" },
+    { "graph.set_stack_offsets", "x_gap_pct x_offset_pct y_gap_pct y_offset_pct" },
+    { "graph.set_title", "text" },
+    { "graph.step_zoom_history", "delta" },
+    { "graph.to_python", "output_path !graph_name" },
+    { "matrix.analyze_2d_peaks", "min_prominence" },
+    { "matrix.fft2d", "shift" },
+    { "matrix.filter2d", "param" },
+    { "matrix.flip", "direction" },
+    { "plot.3d_function", "name" },
+    { "plot.3d_matrix", "name" },
+    { "plot.3d_xyz", "name" },
+    { "plot.add_curve",
+      "line_style line_width linestyle linewidth markersize symbol_fill symbol_size "
+      "symbol_style symbol_type" },
+    { "plot.box", "col name x_title y_cols y_title" },
+    { "plot.color_scatter", "name" },
+    { "plot.density2d", "name" },
+    { "plot.double_y", "name x x_title y1_col y2_col y_left y_right y_title" },
+    { "plot.function",
+      "formulas from line_style line_width linestyle linewidth markersize name symbol_fill "
+      "symbol_size symbol_style symbol_type to x_title y_formula y_title" },
+    { "plot.histogram", "max min name x_title y_cols y_title" },
+    { "plot.histogram_cumulative", "name" },
+    { "plot.matrix", "cmap name x_title y_title" },
+    { "plot.pareto", "col label_col name x_col x_title y_title" },
+    { "plot.pie", "category_col name value_col x_title y_title" },
+    { "plot.polar",
+      "degrees line_style line_width linestyle linewidth markersize name symbol_fill "
+      "symbol_size symbol_style symbol_type units x_col x_title y_col y_cols y_title" },
+    { "plot.pole_figure", "name" },
+    { "plot.qq", "name x_title y_title" },
+    { "plot.stacked_bars", "name normalize_100 percent x_title y_col y_title" },
+    { "plot.ternary", "cols name" },
+    { "plot.vectors", "cols dx_col dy_col line_width name width x_title y_title" },
+    { "plot.violin", "col name x_title y_cols y_title" },
+    { "plot.waterfall", "name x_title y_title" },
+    { "plot.xy",
+      "line_style line_width linestyle linewidth markersize name normalize_100 percent "
+      "symbol_fill symbol_size symbol_style symbol_type x_title y_col y_title" },
+    { "signal.coherence", "col_a col_b nperseg" },
+    { "signal.fft", "dt y_col" },
+    { "signal.fft_filter", "cutoff_high cutoff_low high_freq low_freq pass_type type" },
+    { "signal.fsd", "fwhm" },
+    { "signal.iir_filter", "filter_type pass_type type" },
+    { "signal.savgol_derivative", "deriv_order" },
+    { "signal.smooth", "lambda_val order points" },
+    { "signal.welch_psd", "nperseg" },
+    { "stats.anova_oneway", "control_col control_group method post_hoc" },
+    { "stats.anova_twoway", "factor_a factor_b response" },
+    { "stats.confidence_ellipse", "conf_level" },
+    { "stats.correlation", "spearman" },
+    { "stats.nonparametric", "method" },
+    { "stats.paired_plot", "after_col before_col" },
+    { "stats.passing_bablok", "col_a col_b" },
+    { "stats.weibull", "use_mle" },
+    { "table.add_column", "values" },
+    { "table.create", "col_names" },
+    { "table.export_csv", "with_labels" },
+    { "table.set_column_data", "values" },
+    { "table.sort", "by_col col separately" },
+};
+
+static QStringList documentedParams(const QString &method)
+{
+    static const QHash<QString, QStringList> s_params = []() {
+        QHash<QString, QStringList> out;
+        for (int i = 0; i < kApiCatalogCount; ++i) {
+            QStringList names;
+            for (const QJsonValue &v : parseCompactParamsSignature(kApiCatalogSpecs[i].paramsSig))
+                names << v.toObject().value(QStringLiteral("name")).toString();
+            out.insert(QString::fromUtf8(kApiCatalogSpecs[i].method), names);
+        }
+        return out;
+    }();
+    return s_params.value(method);
+}
+
+static QStringList paramAliases(const QString &method)
+{
+    static const QHash<QString, QStringList> s_aliases = []() {
+        QHash<QString, QStringList> out;
+        for (const auto &row : kParamAliases)
+            out.insert(QString::fromUtf8(row.method),
+                       QString::fromUtf8(row.names).split(QLatin1Char(' ')));
+        return out;
+    }();
+    const QStringList known = documentedParams(method);
+    QStringList out = s_aliases.value(method);
+    const auto general = [&](const QString &alias, const QStringList &documented) {
+        if (out.removeAll(QLatin1Char('!') + alias) || known.contains(alias) || out.contains(alias))
+            return;
+        for (const QString &d : documented) {
+            if (known.contains(d)) {
+                out << alias;
+                return;
+            }
+        }
+    };
+    general(QStringLiteral("window"), { QStringLiteral("graph"), QStringLiteral("table"),
+                                        QStringLiteral("matrix") });
+    general(QStringLiteral("graph_name"), { QStringLiteral("graph") });
+    general(QStringLiteral("curve_index"), { QStringLiteral("curve"), QStringLiteral("curve_a") });
+    out.sort();
+    return out;
+}
+
+RpcAnswer::RpcAnswer(ApplicationWindow *app, const QString &method, const QJsonObject &params)
+    : d_app(app), d_method(method), d_log_length(app ? app->logInfo.size() : 0)
+{
+    static const QStringList s_methods = PythonAutomationServer::supportedMethods();
+    if (!s_methods.contains(method))
+        return;
+    const QStringList known = documentedParams(method), aliases = paramAliases(method);
+    for (auto it = params.constBegin(); it != params.constEnd(); ++it) {
+        if (it.value().isNull() || known.contains(it.key()) || aliases.contains(it.key()))
+            continue;
+        d_param_warnings.append(
+                known.isEmpty()
+                        ? QStringLiteral("'%1' was ignored: %2 has no parameters.")
+                                  .arg(it.key(), method)
+                        : QStringLiteral("'%1' was ignored: it is not a parameter of %2 "
+                                         "(parameters: %3).")
+                                  .arg(it.key(), method, known.join(QStringLiteral(", "))));
+    }
+}
+
+// What a method needs when it gives no result and its handler does not say why
+static QString missingResultReason(const QString &method)
+{
+    static const QHash<QString, QString> s_needs {
+        { "analysis.fit_piecewise", "at least 2 valid points with different x per segment" },
+        { "analysis.fit_quantile", "a curve with at least 2 valid points with different x" },
+        { "analysis.fit_robust", "a curve with at least 2 valid points with different x" },
+        { "curvemath.average_curves", "curves with at least 2 valid points with different x" },
+        { "curvemath.eis_fit", "at least 4 rows with a positive frequency and an impedance" },
+        { "curvemath.lookup_xy", "a value within the range of the curve" },
+        { "curvemath.tauc", "at least 4 rows with a positive wavelength or energy and an "
+                            "absorption that rises above zero" },
+        { "digitizer.extract", "pixels of the given color (within the tolerance) in the image" },
+        { "stats.anova_twoway", "at least 2 levels of each factor and more rows than combinations "
+                                "of the levels" },
+        { "stats.bland_altman", "at least 2 rows with a value in both columns" },
+        { "stats.correlation", "at least 2 numeric columns" },
+        { "stats.kaplan_meier", "at least 2 rows with a time (0 or more) and a status" },
+        { "stats.outlier", "at least 3 valid values that are not all equal" },
+        { "stats.paired_plot", "at least 2 rows with a value in both columns" },
+        { "stats.passing_bablok", "at least 3 rows with a value in both columns and different x" },
+        { "stats.pca", "at least 2 numeric columns and 3 rows without gaps" },
+        { "stats.roc", "scores of both positive and negative cases in the state column" },
+    };
+    const auto it = s_needs.constFind(method);
+    if (it != s_needs.constEnd())
+        return QStringLiteral("No result: %1 needs %2.").arg(method, it.value());
+    if (method == QLatin1String("graph.step_zoom_history"))
+        return QStringLiteral("There is no further zoom step in that direction.");
+    if (method == QLatin1String("graph.copy_image") || method == QLatin1String("graph.copy_ole"))
+        return QStringLiteral("The graph could not be put on the clipboard.");
+    if (method.startsWith(QLatin1String("signal.")) || method.startsWith(QLatin1String("curvemath.")))
+        return QStringLiteral("No result: %1 needs a curve with enough valid points with different x.")
+                .arg(method);
+    return QStringLiteral("%1 could not be carried out with these data and settings.").arg(method);
+}
+
+void RpcAnswer::complete(QJsonObject &result) const
+{
+    if (!result.contains(QStringLiteral("ok")))
+        result[QStringLiteral("ok")] = true;
+    if (!d_param_warnings.isEmpty()) {
+        QJsonArray all = d_param_warnings;
+        for (const QJsonValue &v : result.value(QStringLiteral("param_warnings")).toArray())
+            all.append(v); // of the commands of app.batch
+        result[QStringLiteral("param_warnings")] = all;
+    }
+    if (result.value(QStringLiteral("ok")).toBool(true))
+        return;
+    for (const char *key : { "error", "message", "reason", "notice", "convergence_message",
+                             "formula_error", "formula_errors", "diagnostic_error" }) {
+        const QJsonValue v = result.value(QLatin1String(key));
+        if (!v.toString().isEmpty() || v.isObject() || !v.toArray().isEmpty())
+            return;
+    }
+    // what the call wrote into the results log, as for the user of the menus
+    QString why = d_app ? d_app->logInfo.mid(d_log_length).trimmed() : QString();
+    if (why.size() > 400)
+        why = why.section(QLatin1Char('\n'), -1);
+    result[QStringLiteral("error")] = why.isEmpty() ? missingResultReason(d_method) : why;
+}
+
 QJsonObject serializeCatalogRow(const ApiMethodCatalogRow &row)
 {
     QJsonObject m;
@@ -2255,6 +2512,7 @@ QJsonObject serializeCatalogRow(const ApiMethodCatalogRow &row)
     m[QStringLiteral("sdk_method")] = QString::fromUtf8(row.sdkMethod);
     m[QStringLiteral("summary")] = QString::fromUtf8(row.summary);
     m[QStringLiteral("params")] = parseCompactParamsSignature(row.paramsSig);
+    m[QStringLiteral("aliases")] = toJsonArray(paramAliases(QString::fromUtf8(row.method)));
     m[QStringLiteral("example")] = QString::fromUtf8(row.example);
     return m;
 }
@@ -4900,8 +5158,15 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                          .arg(pyBool(ml->keepAspectRatio()), pyFormatNum(ml->targetAspectRatio()));
     // The panels were lined up without their curves and with other fonts, which may even have
     // enlarged the page: once more with everything in place.
-    if (panelsArranged && !wantStackedHistSquareFrame)
+    if (ml->hasFixedFrameSize()) {
+        // The size of the frame is a setting of its own, which no page size or preset tells.
+        const QSizeF frame = ml->frameSizeMm();
+        lines << QStringLiteral("%1, frame_width=%2, frame_height=%3)")
+                         .arg(pageSizeLine.left(pageSizeLine.size() - 1),
+                              pyFormatNum(frame.width()), pyFormatNum(frame.height()));
+    } else if (panelsArranged && !wantStackedHistSquareFrame) {
         lines << pageSizeLine;
+    }
 
     return finishScript();
 }
@@ -6318,12 +6583,15 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
     } nonInteractiveGuard(QCoreApplication::instance());
 
     validateParamsAgainstCatalogSchema(method, params);
+    const RpcAnswer answer(d_app, method, params);
 
     if (d_custom_hook) {
         bool handled = false;
-        const QJsonObject hookedRes = d_custom_hook(method, params, &handled);
-        if (handled)
+        QJsonObject hookedRes = d_custom_hook(method, params, &handled);
+        if (handled) {
+            answer.complete(hookedRes);
             return hookedRes;
+        }
     }
 
     // Undo routing for app.undo / app.redo without a target: remember which undo stack (one
@@ -6553,25 +6821,27 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
         }
     };
 
+    // One request, one Undo step for all it does to the sheets (app.batch: one per command)
+    const bool ownUndoStep = method != QStringLiteral("app.undo")
+            && method != QStringLiteral("app.redo") && method != QStringLiteral("app.batch");
+    const ScopedProjectUndoStep oneStep(ownUndoStep && d_app ? d_app->project() : nullptr);
+
     QJsonObject result;
     if (dispatchCoreAndGraphMethod(this, d_app, d_focus_hud_fallback, d_workspace_mode_fallback,
                                    d_last_undo_domain, d_last_undo_graph, method, params,
                                    result)) {
-        if (!result.contains(QStringLiteral("ok")))
-            result[QStringLiteral("ok")] = true;
+        answer.complete(result);
         markWatchCompleted(result);
         return result;
     }
     if (dispatchAnalysisAndScienceMethod(d_app, method, params, result)) {
-        if (!result.contains(QStringLiteral("ok")))
-            result[QStringLiteral("ok")] = true;
+        answer.complete(result);
         markWatchCompleted(result);
         return result;
     }
 
     if (dispatchGuiReplayMethod(d_app, method, params, result)) {
-        if (!result.contains(QStringLiteral("ok")))
-            result[QStringLiteral("ok")] = true;
+        answer.complete(result);
         markWatchCompleted(result);
         return result;
     }

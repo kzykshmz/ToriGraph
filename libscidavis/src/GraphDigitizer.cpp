@@ -7,6 +7,7 @@
  ***************************************************************************/
 #include "GraphDigitizer.h"
 
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "DataValueSpinBox.h"
 #include "Graph.h"
@@ -1705,6 +1706,7 @@ Table *GraphDigitizer::exportPointsToTable(ApplicationWindow *app,
                                            const QString &tableName,
                                            MultiLayer **outPlot)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (outPlot)
         *outPlot = nullptr;
     if (!app || dataPts.isEmpty())

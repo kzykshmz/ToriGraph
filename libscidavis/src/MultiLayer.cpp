@@ -85,6 +85,7 @@
 #include <qwt_text_label.h>
 
 #include "MultiLayer.h"
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #ifdef Q_OS_WIN
 #include "OleServer.h"
@@ -3367,6 +3368,7 @@ void MultiLayer::dropEvent(QDropEvent *e)
     const int targetAxisId = rightYZone ? QwtPlot::yRight : QwtPlot::yLeft;
     const bool replaceExisting = (e->keyboardModifiers() & Qt::AltModifier);
     ApplicationWindow *app = findMultiLayerApp(this);
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app)
         return;
 

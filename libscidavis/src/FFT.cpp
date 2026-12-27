@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "FFT.h"
+#include "core/Project.h"
 #include "MultiLayer.h"
 #include "Plot.h"
 #include "ColorButton.h"
@@ -378,6 +379,7 @@ void FFT::output()
 void FFT::output(QList<Column *> columns)
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     QString tableName = app->generateUniqueName(objectName());
     Table *t = app->newHiddenTable(tableName, d_explanation, columns);
     MultiLayer *ml = app->multilayerPlot(t, QStringList() << tableName + "_" + tr("Amplitude"), 0);

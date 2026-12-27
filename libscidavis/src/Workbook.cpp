@@ -7,6 +7,7 @@
 
 #include "Workbook.h"
 
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "Folder.h"
 #include "GraphInspectorDock.h"
@@ -580,6 +581,7 @@ void WorkbookManager::showInPlaceOf(Table *t, const QRect &geometry, bool maximi
 
 QString WorkbookManager::createBook(const QString &name, int sheetCount, QString *err)
 {
+    const ScopedProjectUndoStep oneStep(d_app ? d_app->project() : nullptr);
     if (!d_app) {
         setErr(err, QStringLiteral("no application window"));
         return QString();
@@ -788,6 +790,7 @@ QString WorkbookManager::createBookFromTables(const QString &name, const QList<T
 Table *WorkbookManager::addSheet(const QString &book, const QString &label, int index,
                                  bool activate, QString *err)
 {
+    const ScopedProjectUndoStep oneStep(d_app ? d_app->project() : nullptr);
     Book *b = find(book);
     if (!b) {
         setErr(err, wbTr("There is no workbook named %1.").arg(book));
@@ -892,6 +895,7 @@ Table *WorkbookManager::addSheet(const QString &book, const QString &label, int 
 
 Table *WorkbookManager::duplicateSheet(Table *t, QString *err)
 {
+    const ScopedProjectUndoStep oneStep(d_app ? d_app->project() : nullptr);
     if (!t) {
         setErr(err, wbTr("No worksheet was given."));
         return nullptr;

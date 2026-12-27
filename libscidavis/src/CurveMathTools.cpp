@@ -9,6 +9,7 @@
 
 #include "CurveMathTools.h"
 
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "ArrowMarker.h"
 #include "DataValueSpinBox.h"
@@ -303,6 +304,7 @@ Table *createNumericTable(ApplicationWindow *app, const QString &prefix,
                           const QList<SciDAVis::PlotDesignation> &designations,
                           const std::vector<std::vector<double>> &colsData)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || colsData.empty() || colsData[0].empty())
         return nullptr;
 
@@ -413,6 +415,7 @@ QwtPlotCurve *CurveMathTools::simpleCurveMath(ApplicationWindow *app, Graph *g,
                                               const QString &curveA, const QString &curveB,
                                               MathOp op, bool useUnionGrid)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !g)
         return nullptr;
 
@@ -543,6 +546,7 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
                                                    const QString &curveTitle,
                                                    QPointF p1, QPointF p2, bool inPlace)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !g)
         return nullptr;
 
@@ -702,6 +706,7 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
                                                     int numPoints, bool addSdBand,
                                                     Table **outTable)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (outTable)
         *outTable = nullptr;
     if (!app || !g)
@@ -844,6 +849,7 @@ QwtPlotCurve *CurveMathTools::normalizeCurve(ApplicationWindow *app, Graph *g,
                                              const QString &curveTitle, NormMode mode,
                                              double refX)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !g)
         return nullptr;
 
@@ -3330,6 +3336,7 @@ CurveMathTools::ArrheniusResult CurveMathTools::createArrheniusPlot(
         ApplicationWindow *app, Table *srcTable, const QString &tempCol, const QString &rateCol,
         bool tempInCelsius, bool use1000OverT, bool sigmaTimesT)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     registerAnalysisNoticeTranslationsOnce();
     ArrheniusResult res;
@@ -3661,6 +3668,7 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
         ApplicationWindow *app, Table *srcTable, const QString &waveOrEnergyCol,
         const QString &alphaCol, bool xIsWavelengthNm, bool directAllowed)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     TaucResult res;
     if (!srcTable)
@@ -4070,6 +4078,7 @@ QwtPlotCurve *CurveMathTools::fillBetweenCurves(ApplicationWindow *app, Graph *g
                                                 const QString &curveA, const QString &curveB,
                                                 const QColor &fillColor)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     if (!app || !g)
         return nullptr;
@@ -4149,6 +4158,7 @@ static CurveMathTools::EISResult analyzeEISImpl(
         const QString &zRealCol, const QString &zImagCol,
         bool zImagAlreadyNegated, bool fitCircuit, bool idealCapacitorOnly)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     CurveMathTools::EISResult res;
     if (!srcTable)
@@ -5657,6 +5667,7 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
         double elasticXMin, double elasticXMax,
         bool plotConstruction, bool addCallout, bool createTrueStressTable)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     registerTensileExtraTranslations();
     TensileResult res;
@@ -7041,6 +7052,7 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
         }
     }
 
+    const ScopedProjectUndoStep oneStep(appGuard->project()); // with the summary sheet
     const TensileResult trRes = analyzeTensile(
             appGuard.data(), chosenGraph.data(), chosenCurve, offFrac, strainMode, eMin, eMax,
             chkPlotConstruct->isChecked(), chkCallout->isChecked(),
@@ -7259,6 +7271,7 @@ QVector<CurveMathTools::SampleDatasetInfo> CurveMathTools::listSampleDatasets()
 MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QString &datasetId,
                                               bool autoPlot, Table **outTable, Matrix **outMatrix)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     if (outTable)
         *outTable = nullptr;
@@ -9141,6 +9154,7 @@ CurveMathTools::KissingerResult CurveMathTools::analyzeKissinger(
         const QVector<double> &peakTemps, bool rateInKPerHour, bool tempInCelsius,
         bool topAxisInCelsius)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     registerAnalysisNoticeTranslationsOnce();
     KissingerResult res;
@@ -10201,6 +10215,7 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
         bool createPlot, bool kocksMeckingPlot, int strainInPercentMode, double offsetFraction,
         double elasticXMin, double elasticXMax)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     registerTensileExtraTranslations();
     WorkHardeningResult res;
@@ -11299,6 +11314,7 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
         }
     }
 
+    const ScopedProjectUndoStep oneStep(appGuard->project()); // with the summary sheet
     const WorkHardeningResult wr = analyzeWorkHardening(
             appGuard.data(), chosenGraph.data(), chosenCurve, sbWin->value(), chkPlot->isChecked(),
             cbPlotMode->currentData().toBool(), strainMode, offFrac, eMin, eMax);
@@ -11576,6 +11592,7 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
         double instrFwhmDeg, double scherrerK, const QString &crystalSystem, bool stripKAlpha2,
         bool addTopDSpacingAxis, bool createWilliamsonHallPlot, double cOverA)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     registerAnalysisNoticeTranslationsOnce();
     XRDAnalysisResult res;
@@ -13671,6 +13688,7 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
         chosenC = cbCurve->currentText();
     }
 
+    const ScopedProjectUndoStep oneStep(appGuard->project()); // with the summary sheet
     const XRDAnalysisResult xr = analyzeXRD(
             appGuard.data(), chosenG.data(), chosenC, lambdaBoxToAngstrom(), sbInst->value(),
             sbK->value(), cbCrystal->currentData().toString(), chkStripKa2->isChecked(),
@@ -13843,6 +13861,7 @@ bool isDOrbitalColumnName(const Column *col)
 Table *importVaspFileAsProjectTable(ApplicationWindow *app, const QString &filePath,
                                     double *outFermiEV)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (outFermiEV)
         *outFermiEV = 0.0;
     if (!app || filePath.trimmed().isEmpty())
@@ -13893,6 +13912,7 @@ static CurveMathTools::VaspPlotResult plotVaspDosImpl(
         const QStringList &dosCols, const QStringList &downDosCols, double fermiEnergyEV,
         bool verticalEnergyAxis, double energyMinEV, double energyMaxEV)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     CurveMathTools::VaspPlotResult res;
     if (!srcTable) {
@@ -14355,6 +14375,7 @@ CurveMathTools::VaspPlotResult CurveMathTools::plotVaspBands(
         const QStringList &kTickLabels, double fermiEnergyEV, double energyMinEV,
         double energyMaxEV)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerMatSciTranslationsOnce();
     VaspPlotResult res;
     if (!srcTable) {

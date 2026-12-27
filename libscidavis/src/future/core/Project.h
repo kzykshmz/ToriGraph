@@ -65,6 +65,13 @@ public:
     void beginSuppressUndo();
     void endSuppressUndo();
     bool isUndoSuppressed() const;
+    //! Everything recorded until endUndoStep() is one Undo step (see ScopedProjectUndoStep).
+    void beginUndoStep();
+    void endUndoStep();
+    //! Called before a command is recorded: opens the step of beginUndoStep(), if there is one.
+    void openUndoStep(const QString &text);
+    //! True from the first command of the step on: a macro within it adds no level of its own.
+    bool isUndoStepOpen() const;
     void retainSuppressedRemovedAspect(AbstractAspect *aspect);
     void purgeSuppressedRemovedAspects();
     virtual QString path() const { return ""; }
@@ -133,6 +140,29 @@ public:
         }
         return *this;
     }
+
+private:
+    QPointer<Project> d_project;
+};
+
+//! RAII helper: one user action that records several commands (a result sheet that is created and
+//! filled) becomes one Undo step. The step is opened by the first command, so that an action that
+//! records nothing leaves no empty step and keeps the Redo entries.
+class ScopedProjectUndoStep
+{
+public:
+    explicit ScopedProjectUndoStep(Project *project) : d_project(project)
+    {
+        if (d_project)
+            d_project->beginUndoStep();
+    }
+    ~ScopedProjectUndoStep()
+    {
+        if (d_project)
+            d_project->endUndoStep();
+    }
+    ScopedProjectUndoStep(const ScopedProjectUndoStep &) = delete;
+    ScopedProjectUndoStep &operator=(const ScopedProjectUndoStep &) = delete;
 
 private:
     QPointer<Project> d_project;

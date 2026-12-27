@@ -10,6 +10,7 @@
 
 #include "ApplicationWindow.h"
 #include "BoxCurve.h"
+#include "ExtraPlotTypes.h"
 #include "FirstRunGuide.h"
 #include "Graph.h"
 #include "I18nJapanese.h"
@@ -21,6 +22,7 @@
 #include "ShortcutManager.h"
 #include "SmoothCurveDialog.h"
 #include "Table.h"
+#include "core/Project.h"
 
 #include <QElapsedTimer>
 #include <QHeaderView>
@@ -43,6 +45,7 @@
 #include <QUndoStack>
 
 #include <cmath>
+#include <limits>
 
 // =============================================================================
 // Suite 229: OLE server, PPTX export and JSON-RPC server
@@ -59,6 +62,8 @@
 //   229h graph.set_axis unit_format also rewrites an axis title that was typed in.
 //   229i The in-app texts about Ctrl+Wheel, and the name of the Object Manager in the View menu,
 //        follow the interface style.
+//   229j Every analysis or plot command is one Undo step for the tables and one for the graph, and
+//        work can go on after its sheets were undone.
 // =============================================================================
 
 namespace {
@@ -620,6 +625,141 @@ void wheelTextsFollowStyle229()
     check229(wheelRows == 2, "229i: shortcut list: Ctrl+Wheel outside and inside the frame");
 }
 
+// Closes whatever dialogs an action opens with their main button.
+struct DialogAccepter229
+{
+    QTimer timer;
+    QPointer<QDialog> last;
+    DialogAccepter229()
+    {
+        QObject::connect(&timer, &QTimer::timeout, [this]() {
+            auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!d)
+                return;
+            if (d == last) { // a tool that stays open after its work
+                d->reject();
+                return;
+            }
+            last = d;
+            if (!press(d))
+                d->accept();
+        });
+        timer.start(30);
+    }
+    static bool press(QDialog *d)
+    {
+        static const QStringList names { "OK", "Fit", "Smooth", "Interpolate", "Run Peak Fit" };
+        QPushButton *main = nullptr;
+        for (QPushButton *b : d->findChildren<QPushButton *>()) {
+            const QString text = b->text().remove(QLatin1Char('&'));
+            if (b->isEnabled()
+                && (names.contains(text, Qt::CaseInsensitive) || (!main && b->isDefault())))
+                main = b;
+        }
+        if (main)
+            main->click();
+        return main != nullptr;
+    }
+    static void pressModeless(InteractiveApp229 &app)
+    {
+        QList<QPointer<QDialog>> dialogs;
+        for (QWidget *w : QApplication::topLevelWidgets()) {
+            if (auto *d = qobject_cast<QDialog *>(w))
+                dialogs << d;
+        }
+        for (const QPointer<QDialog> &d : dialogs) {
+            if (d && d->isVisible() && !d->isModal())
+                press(d);
+            app.pump(30);
+            if (d && d->isVisible())
+                d->close();
+        }
+    }
+};
+
+void oneUndoStep229(const char *style)
+{
+    enum Window { OnTable, OnGraph, OnMatrix };
+    static const struct
+    {
+        const char *action;
+        Window window;
+    } kActions[] = {
+        { "Duplicate", OnTable },
+        { "Statistics on Columns", OnTable },
+        { "Statistics on Rows", OnTable },
+        { "Fit Polynomial ...", OnTable },
+        { "LOWESS Smooth...", OnTable },
+        { "Interpolate ...", OnTable },
+        { "Principal Component Analysis (PCA Biplot)...", OnTable },
+        { "Low Pass...", OnGraph },
+        { "Differentiate", OnTable },
+        { "Peak Analyzer...", OnGraph },
+        { "Batch Peak Analysis (All Curves)...", OnGraph },
+        { "Repeat Linear Fit for All Curves", OnGraph },
+        { "Repeat Normalization for All Curves", OnGraph },
+        { "Kissinger / Thermal Desorption (TDS)...", OnMatrix },
+        { "VASP Electronic Band  DOS Plotter...", OnMatrix },
+        { "Moving Window Average...", OnMatrix },
+        { "3D Surface Fit (XYZ / Matrix)...", OnMatrix },
+    };
+    InteractiveApp229 app(style);
+    ApplicationWindow *w = app.win;
+    w->switchToEnglish();
+    Table *t = data229(w);
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::LineSymbols);
+    Matrix *m = w->newMatrix(QStringLiteral("M229"), 12, 12);
+    for (int i = 0; i < 12; ++i)
+        for (int j = 0; j < 12; ++j)
+            m->setCell(i, j, 5.0 + std::sin(i * 0.7) * std::cos(j * 0.5));
+    QUndoStack *tables = w->project()->undoStack(), *graph = ml->undoStack();
+    DialogAccepter229 dialogs;
+    for (const auto &c : kActions) {
+        const QByteArray what = QByteArray("229j: one undo step: ") + c.action;
+        app.activate(c.window == OnTable ? static_cast<MyWidget *>(t)
+                             : c.window == OnGraph ? static_cast<MyWidget *>(ml)
+                                                   : static_cast<MyWidget *>(m));
+        t->setCellsSelected(0, 1, 29, 1, true);
+        QAction *action = nullptr;
+        for (QAction *a : w->findChildren<QAction *>()) {
+            if (!action && !a->menu() && a->isEnabled()
+                && a->text().remove(QLatin1Char('&')) == QLatin1String(c.action))
+                action = a;
+        }
+        check229(action != nullptr, what.constData());
+        if (!action)
+            continue;
+        const QList<MyWidget *> before = w->windowsList();
+        tables->clear();
+        graph->clear();
+        dialogs.last = nullptr;
+        action->trigger();
+        DialogAccepter229::pressModeless(app);
+        const int nTables = tables->count(), nGraph = graph->count();
+        if (nTables > 1 || nGraph > 1 || nTables + nGraph == 0)
+            std::cerr << "[FAIL] " << what.constData() << ": " << nTables << " + " << nGraph
+                      << " steps\n";
+        check229(nTables <= 1 && nGraph <= 1 && nTables + nGraph > 0, what.constData());
+        while (tables->canUndo())
+            tables->undo();
+        while (graph->canUndo())
+            graph->undo();
+        for (MyWidget *x : w->windowsList()) {
+            if (!before.contains(x)) {
+                x->askOnCloseEvent(false);
+                w->closeWindow(x);
+            }
+        }
+        // ends the redo history with the sheets that Undo took away
+        t->setCell(0, 0, 1.0);
+    }
+    tables->clear();
+    const auto res = ExtraPlotTypes::plotHistogramCumulative(w, t, t->colName(1), 0.0,
+                                                             std::numeric_limits<double>::quiet_NaN());
+    check229(res.error.isEmpty() && tables->count() == 1, "229j: cumulative histogram: one step");
+    tables->undo();
+}
+
 } // namespace
 
 int runSuite229ReviewOleRpc(ApplicationWindow *mw)
@@ -639,6 +779,8 @@ int runSuite229ReviewOleRpc(ApplicationWindow *mw)
     welchTabs229(false);
     unitFormatOfTypedTitle229();
     wheelTextsFollowStyle229();
+    oneUndoStep229("torigraph");
+    oneUndoStep229("originpro");
 
     if (g229Failures == 0)
         std::cout << "[PASS] Suite 229 passed.\n";

@@ -5403,6 +5403,7 @@ void Table::importV0x0001XXHeader(QStringList header, bool keepUnderscores)
             col_plot_type << SciDAVis::noDesignation;
         }
     }
+    const ScopedProjectUndoStep oneStep(d_future_table->project());
     QList<Column *> quarantine;
     for (int i = 0; i < col_label.count() && i < d_future_table->columnCount(); i++)
         quarantine << column(i);
@@ -5422,6 +5423,9 @@ void Table::setHeader(QStringList header)
 {
     if (!d_future_table)
         return;
+    // The columns leave the table and come back: an Undo that stopped in between left a table with
+    // some of its columns only.
+    const ScopedProjectUndoStep oneStep(d_future_table->project());
     QList<Column *> quarantine;
     for (int i = 0; i < header.count() && i < d_future_table->columnCount(); i++)
         quarantine << column(i);

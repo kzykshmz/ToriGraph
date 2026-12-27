@@ -7,6 +7,7 @@
 
 #include "XlsxImport.h"
 
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "I18nJapanese.h"
 #include "MyWidget.h"
@@ -1799,6 +1800,7 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
                        QString *outError, ImportResult *outResult, bool asWorkbook,
                        bool includeHidden, ColumnNaming naming)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     ImportResult result;
     if (!app) {
         if (outError)

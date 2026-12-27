@@ -481,6 +481,7 @@ namespace {
 Table *materializeStatsSheetInOriginMode(ApplicationWindow *app, Table *src, TableStatistics *ts,
                                        const QString &prefix)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !ts)
         return nullptr;
     if (!app->isOriginProUiStyle() || !src) {
@@ -527,6 +528,7 @@ Table *materializeStatsSheetInOriginMode(ApplicationWindow *app, Table *src, Tab
 
 void ApplicationWindow::showColStatistics()
 {
+    const ScopedProjectUndoStep oneStep(project());
     if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("Table"))
         return;
     Table *t = (Table *)d_workspace.activeSubWindow();
@@ -545,6 +547,7 @@ void ApplicationWindow::showColStatistics()
 
 void ApplicationWindow::showRowStatistics()
 {
+    const ScopedProjectUndoStep oneStep(project());
     if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("Table"))
         return;
     Table *t = (Table *)d_workspace.activeSubWindow();
@@ -1185,6 +1188,7 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
     QPointer<Graph> safeG(g);
     if (!self || !safeG)
         return;
+    const ScopedProjectUndoStep oneStep(project());
     if (whichFit == "fitLinear" || whichFit == "fitApparentLinear" || whichFit == "fitSigmoidal"
         || whichFit == "fitGauss" || whichFit == "fitLorentz") {
         SafeWidgetGuard<Fit> fitter;
@@ -3743,6 +3747,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
         }
         ApplicationWindow *mw = st->app.data();
         Graph *gr = st->g.data();
+        const ScopedProjectUndoStep oneStep(mw->project());
         st->parseAnchorsFromText();
         const QVector<QPointF> finalAnchors = st->anchors;
         const bool cubicSpline = st->useCubicSpline();

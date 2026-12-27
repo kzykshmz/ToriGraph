@@ -6244,6 +6244,20 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                                   ml->currentPageSize().height(), 10000.0);
         if (w <= 0.0 || h <= 0.0)
             throwInvalidParams(QStringLiteral("Page 'width' and 'height' must be > 0."));
+        QSizeF frameMm;
+        const auto given = [&params](const QString &key) {
+            return params.contains(key) && !params.value(key).isNull();
+        };
+        if (given(QStringLiteral("frame_width")) || given(QStringLiteral("frame_height"))) {
+            const QSizeF now = ml->frameSizeMm();
+            frameMm = QSizeF(optionalJsonFiniteDouble(params, QStringLiteral("frame_width"),
+                                                      now.width(), 1000.0),
+                             optionalJsonFiniteDouble(params, QStringLiteral("frame_height"),
+                                                      now.height(), 1000.0));
+            if (frameMm.width() < 5.0 || frameMm.height() < 5.0)
+                throwInvalidParams(QStringLiteral("'frame_width' and 'frame_height' (mm) must be "
+                                                  "between 5 and 1000."));
+        }
         const MultiLayer::PageUnit unit = params.contains(QStringLiteral("unit"))
                 ? parsePageUnit(optionalJsonString(params, QStringLiteral("unit")))
                 : ml->pageUnit();
@@ -6283,7 +6297,13 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             ml->setPageViewMode(optionalJsonBool(params, QStringLiteral("page_view"), true));
         if (!pxPage)
             applyZoom();
-        if (optionalJsonBool(params, QStringLiteral("fit_layers"), true))
+        if (frameMm.isValid()) {
+            // laid out at 100 %, as by a style preset: the view zoom only scales the result
+            const double viewZoom = ml->pageZoom();
+            ml->setPageZoom(1.0);
+            ml->setFrameSizeMm(frameMm);
+            ml->setPageZoom(viewZoom);
+        } else if (optionalJsonBool(params, QStringLiteral("fit_layers"), true))
             ml->fitLayersToPage();
         LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         undoGuard.commit();

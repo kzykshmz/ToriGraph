@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "Filter.h"
+#include "core/Project.h"
 #include "Legend.h"
 #include "ColorButton.h"
 #include "Table.h"
@@ -440,6 +441,7 @@ void Filter::attachToSourceAxes(QwtPlotItem *item, const QwtPlotCurve *source) c
 QwtPlotCurve *Filter::addResultCurve(const std::vector<double> &x, const std::vector<double> &y)
 {
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !d_graph)
         return nullptr;
     const int nPts = qMin(d_points, qMin(int(x.size()), int(y.size())));

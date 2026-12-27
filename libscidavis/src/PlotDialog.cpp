@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "ApplicationWindow.h"
+#include "core/Project.h"
 #include "CanvasInlineTextEditor.h"
 #include "PlotDialog.h"
 #include "MuParserScript.h"
@@ -2562,6 +2563,7 @@ void PlotDialog::selectCurve(int index)
 void PlotDialog::showStatistics()
 {
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent());
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app)
         return;
 

@@ -3942,6 +3942,7 @@ Render a live dashed initial-guess curve on the graph as parameters change	パ�
 Reorder Curve	曲線の順序変更
 Repeat &Linear Fit for All Curves	全曲線に対して線形フィットを一括実行(&L)
 Repeat &Normalization for All Curves	全曲線に対して正規化を一括実行(&N)
+Repeat for All Curves	全曲線に一括実行
 Repeat Linear Fit for All Curves	全曲線に対して線形フィットを一括実行
 Repeat Normalization for All Curves	全曲線に対して正規化を一括実行
 Replace Plotted Columns	プロット列を置換
@@ -6817,6 +6818,7 @@ INI files (*.ini);;All files (*)	INI ファイル (*.ini);;すべてのファイ
 Image Annotation	画像注釈
 Image Profile	画像プロファイル
 Image size is too large to allocate for export.	画像サイズが大きすぎるためエクスポートできません。
+The image would have %1 x %2 pixels, more than the limit of 200 million. Use %3 dpi or less.	画像が %1 x %2 ピクセルになり、上限の 2 億ピクセルを超えます。%3 dpi 以下にしてください。
 Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.gif *.svg);;All Files (*)	画像ファイル (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.gif *.svg);;すべてのファイル (*)
 Import CSV / Data...	CSV / データ読込...
 Import Data File(s)	データファイルを読み込む
