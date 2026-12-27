@@ -160,6 +160,7 @@ private:
     int d_ref_line_index = -1;
     double d_ref_line_orig_value = 0.0;
     QString d_ref_line_orig_stat_mode;
+    QString d_ref_line_orig_label;
     QString d_ref_line_undo_before;
 };
 
