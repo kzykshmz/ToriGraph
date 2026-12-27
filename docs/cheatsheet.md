@@ -38,7 +38,7 @@ A preset sets the size, the fonts and the line widths together. All of them use 
 | `lab_slide_83mm` | Lab Slide | 83.3 × 83.3 | 600 | 12.9 / 12.9 / 11.5 | 2 / 7 | slides; pasted at 140 % it is 11.7 cm wide with 18 pt text |
 | `slide_28pt` | Large Slide | 185 × 185 | 300 | 28 / 28 / 24 | 3 / 12 | one large graph on a slide |
 
-- The two paper presets rewrite an axis title such as `Stress (MPa)` as `Stress / MPa`.
+- The two paper presets rewrite an axis title such as `Stress (MPa)` as `Stress / MPa`. Brackets that do not hold a unit, as in `Yield (theoretical)`, stay.
 - **A new graph made in the GUI gets `isij_85mm` automatically. A graph made from Python does not.** Its page is 640 × 640 px with fresh settings, and otherwise the size used last in the GUI. Call `g.apply_style_preset(...)` in Python so that the size is always the same.
 
 | To do this | GUI | Python |
@@ -129,7 +129,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 | Fix margins and overlaps | **Graph → Automatic Layout** | `g.auto_layout()` | `dry_run=True` only reports |
 | Add a panel | **Graph → New Layer (Axes)** | `g.add_layer()` | |
 | Arrange panels | **Graph → Arrange Layers...** | `g.arrange_layers(1, 2)` (1 row, 2 columns) | `share_x=True`: one X range per column; `share_y=True`: one Y range per row; the range then stays as it is when the data changes |
-| Merge separate graphs | **Graph → Merge Graph Windows...** | `app.merge_graphs(["Graph1", "Graph2"], cols=2)` | |
+| Merge separate graphs | **Graph → Merge Graph Windows...** | `app.merge_graphs(["Graph1", "Graph2"], cols=2)` | `rows` or `cols` alone is enough |
 | Add a zoomed inset | **Graph → New Layer (Axes)** | `g.add_inset(x_min=1, x_max=2, y_min=200, y_max=420)` | `rel_x=0.55`, `rel_y=0.10`, `rel_w=0.38`, `rel_h=0.38` (fractions of the page) |
 
 ## 6. Export
@@ -203,12 +203,12 @@ In the GUI use **Analysis → Nonlinear Curve Fit...** (`Ctrl+Y`) and **Analysis
 | `"none"` | No Weighting | the same for all points |
 | `"instrumental"` | Instrumental (Associated Y Error) | 1/σ²; σ comes from the error bars or `weight_col` |
 | `"dataset"` | Instrumental (Arbitrary Column) | 1/σ²; needs `weight_col` |
-| `"statistical"` | Statistical | 1/\|Y\| |
+| `"statistical"` | Statistical | 1/\|Y\|; a point with Y = 0 gets the weight of the smallest other \|Y\| |
 | `"proportional"` | Proportional | 1/Y² |
 | `"variance"` | Variance | 1/s²; pass s² as `weight_col` |
 | `"direct"` | Direct Weighting | the column itself; needs `weight_col` |
 
-The result is a dictionary: `r["r2"]`, `r["slope"]`, `r["slope_se"]` for a line, `r["params"]` and `r["errors"]` for polynomial and nonlinear fits. `r["weighting"]` tells you which weighting was used.
+The result is a dictionary: `r["r2"]`, `r["slope"]`, `r["slope_se"]` for a line, `r["params"]` and `r["errors"]` for polynomial and nonlinear fits. `r["weighting"]` tells you which weighting was used. Points with an empty or masked weight or error are left out.
 
 ## 9. Launch options
 

@@ -57,6 +57,7 @@ Double-click the `F(x)=` row of a column header, or press `Ctrl+Q`, and type a f
 - **Convert to Matrix** turns empty cells and text into missing values, not into 0. A 3D surface has a hole there. Contour and heat maps fill a small gap with the mean of the neighbouring cells, and leave only the inside of a larger gap (3 × 3 cells or more) blank.
 - A value you type or paste into a cell, or write from Python, replaces the formula of that cell. The other rows keep it.
 - Fits, smoothing, interpolation and integration started from the menus are calculated again when the data changes, with the settings of the first time. Choose automatic, manual or off under **Analysis → Recalculation**. Fits made from Python are not; run them again.
+- The worksheets a fit makes for residuals, peak integration and parameters are not recalculated. When the data have changed, their label shows `[Stale]`. Run the fit again.
 - A fit in a project saved by 1.1.0 or earlier is recalculated without its weights and limits. Make it again once.
 
 ## 3. Fitting
@@ -79,7 +80,7 @@ Use **Analysis → Fitting**, or `Ctrl+Y` for the nonlinear curve fit. Weights a
 
 - If the data do not determine a parameter, the result says "not converged" and the error of that parameter stays empty. Check the model and the initial values.
 - With fewer points than parameters there is no fit, and a message says so.
-- For curves shifted or normalised for display, fits and other analyses use the original data. Only the intersection gadget uses the positions you see.
+- For curves shifted or normalised for display, fits and other analyses use the original data.
 - Dialogs that take several curves at once leave out fit curves and plotted functions.
 - If two curves share a Y column but have different X columns, dialogs list the second one with its X column, as in `Data_Y [X2]`, so that you can tell them apart.
 
@@ -125,7 +126,7 @@ Use **Analysis → Materials Analysis**.
 | VASP results | density of states, band structure, band gap | `plot_vasp_dos`, `plot_vasp_bands`, `plot_vasp_band_dos` |
 | Weibull analysis, probability plot | Weibull modulus, estimate of the maximum defect size and so on | `weibull`, `probability_plot` |
 
-- The Weibull analysis supports the correction of JIS R 1625 / ISO 20501.
+- The Weibull analysis supports the correction of JIS R 1625 / ISO 20501. Its status column can hold 0 and 1, or words that begin with `fail`, `cens` or `susp` (suspended). A row with an empty or unknown status is left out, with a note.
 - If a tensile curve contains unloading and reloading, those loops are left out of the tensile and work-hardening analysis. A warning tells you how many points were left out.
 - Give the stress column a unit. It is needed to report Young's modulus in GPa; an unknown unit is treated as MPa, with a warning.
 
