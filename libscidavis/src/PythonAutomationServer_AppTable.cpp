@@ -3721,6 +3721,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         int completedCount = 0;
         int failedIndex = -1;
         QJsonObject firstErrorObj;
+        QJsonArray paramWarnings;
 
         for (int i = 0; i < totalSteps; ++i) {
             const QJsonObject stepObj = cmdsArr[i].toObject();
@@ -3739,6 +3740,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                             "app.batch resolved step parameters exceed 32 MiB limit."));
                 }
                 validateParamsAgainstCatalogSchema(stepMethod, resolvedParams);
+                const RpcAnswer answer(d_app, stepMethod, resolvedParams);
                 QJsonObject stepRes;
                 if (!dispatchCoreAndGraphMethod(server, d_app, focusHudFallback,
                                                 workspaceModeFallback, lastUndoDomain,
@@ -3752,6 +3754,9 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                             -32601, QStringLiteral("Method not found: %1").arg(stepMethod),
                             errData);
                 }
+                answer.complete(stepRes);
+                for (const QJsonValue &v : stepRes.value(QStringLiteral("param_warnings")).toArray())
+                    paramWarnings.append(QStringLiteral("commands[%1]: %2").arg(i).arg(v.toString()));
                 const qint64 stepResBytes =
                         qint64(QJsonDocument(stepRes).toJson(QJsonDocument::Compact).size());
                 if (totalBatchResultBytes + stepResBytes > kMaxBatchTotalBytes) {
@@ -3787,8 +3792,6 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                         break;
                     continue;
                 }
-                if (!stepRes.contains(QStringLiteral("ok")))
-                    stepRes[QStringLiteral("ok")] = true;
                 stepResultsVec.append(stepRes);
                 resultsJsonArr.append(stepRes);
                 ++completedCount;
@@ -4004,6 +4007,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
 
         const double elapsedMs = double(timer.nsecsElapsed()) / 1.0e6;
         outResult[QStringLiteral("ok")] = (failedIndex < 0);
+        if (!paramWarnings.isEmpty())
+            outResult[QStringLiteral("param_warnings")] = paramWarnings;
         outResult[QStringLiteral("completed")] = completedCount;
         outResult[QStringLiteral("total")] = totalSteps;
         outResult[QStringLiteral("rolled_back")] = rolledBack;

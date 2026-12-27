@@ -207,6 +207,20 @@ def _emit_warnings(result: Any) -> None:
         warnings.warn(message, UserWarning, stacklevel=3)
 
 
+def _warn_ignored_params(result: Any) -> None:
+    """Report the parameters ToriGraph did not know as ``UserWarning`` at the user's own line."""
+    messages = result.get("param_warnings") if isinstance(result, Mapping) else None
+    if not messages:
+        return
+    level = 2
+    frame = sys._getframe(1)
+    while frame.f_back is not None and frame.f_globals.get("__name__") == __name__:
+        frame = frame.f_back
+        level += 1
+    for message in messages:
+        warnings.warn(str(message), UserWarning, stacklevel=level)
+
+
 def _is_missing_scalar(value: Any) -> bool:
     """Detect None, NaN/Inf floats, and duck-typed pandas/numpy NA/NaT scalars without imports."""
     if value is None:
@@ -4083,6 +4097,7 @@ class Session:
             break
 
         result = resp.get("result")
+        _warn_ignored_params(result)
         if _method == "graph.apply_style_preset":
             gname = (
                 (result.get("graph") if isinstance(result, Mapping) else None)

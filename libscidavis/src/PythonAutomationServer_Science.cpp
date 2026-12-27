@@ -1025,6 +1025,9 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("count")] = ptsArr.size();
         outResult[QStringLiteral("points")] = ptsArr;
+        if (pts.isEmpty())
+            outResult[QStringLiteral("notice")] = QStringLiteral(
+                    "The curves do not cross within their common X range.");
         if (outTbl)
             outResult[QStringLiteral("table")] = outTbl->name();
         return true;
