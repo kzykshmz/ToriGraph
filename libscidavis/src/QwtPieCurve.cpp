@@ -267,6 +267,7 @@ bool QwtPieCurve::loadData()
         return false;
 
     QVarLengthArray<double> Y(endR - startR + 1);
+    QVector<int> rows;
     int size = 0;
     const auto yColType = (ycol >= 0 && ycol < d_table->numCols())
             ? d_table->columnType(ycol)
@@ -295,12 +296,48 @@ bool QwtPieCurve::loadData()
             if (!std::isfinite(val) || val <= 0.0)
                 continue;
             Y[size++] = val;
+            rows << row;
         }
     }
     Y.resize(size);
     setData(Y.data(), Y.data(), size);
+    setRowMapping(rows);
+    if (d_shown_entries.isEmpty())
+        setLabelColumn(d_label_column);
 
     return true;
+}
+
+void QwtPieCurve::setLabelColumn(Column *column)
+{
+    for (int c = 0; d_table && !column && c < d_table->numCols(); ++c) {
+        if (c != d_table->colIndex(title().text()) && d_table->column(c)
+            && (d_table->column(c)->columnMode() == SciDAVis::ColumnMode::Text
+                || d_table->colPlotDesignation(c) == SciDAVis::X))
+            column = d_table->column(c);
+    }
+    d_label_column = column;
+    d_shown_entries = legendEntries();
+}
+
+QVector<QwtPieCurve::LegendEntry> QwtPieCurve::legendEntries() const
+{
+    double sum = 0.0;
+    for (int i = 0; i < int(dataSize()); ++i)
+        sum += y(i);
+    QVector<LegendEntry> entries;
+    for (int i = 0; i < int(dataSize()) && sum > 0.0; ++i) {
+        LegendEntry e { tableRow(i), QString(), QLocale::c().toString(y(i) / sum * 100.0, 'f', 1) };
+        const Column *names = d_label_column;
+        if (names && e.row >= 0 && e.row < names->rowCount() && !names->isInvalid(e.row))
+            e.name = names->columnMode() == SciDAVis::ColumnMode::Text
+                    ? names->textAt(e.row).trimmed()
+                    : QLocale::c().toString(names->valueAt(e.row), 'g', 6);
+        if (e.name.isEmpty())
+            e.name = QString::number(i + 1);
+        entries << e;
+    }
+    return entries;
 }
 
 void QwtPieCurve::updateBoundingRect()

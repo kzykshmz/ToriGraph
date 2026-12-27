@@ -1230,6 +1230,8 @@ public:
     };
 
     void setAxisBreak(int axis, const AxisBreakSpec &spec);
+    //! Most major ticks of an axis with a break: few beside large numbers.
+    int breakAxisMaxMajor(int axis);
     AxisBreakSpec axisBreak(int axis) const;
     void clearAxisBreak(int axis);
     //! Break spec kept while the current axis range cannot show it (drawing suspended).
@@ -1424,6 +1426,10 @@ public:
     //! After new data rescaled yLeft: makes the room above the data for a legend at the top again.
     //! \a before: the ticks the program had set for it, invalid if the axis was automatic.
     void restoreLegendHeadroom(const QwtScaleDiv &before);
+    //! The range plot.xy gives the value axis of horizontal bars (with their errors), which has
+    //! different room for negative values if the categories are a text column. False if there is
+    //! nothing to go by.
+    bool horizontalBarRange(bool textCategories, double *lo, double *hi) const;
     //! Re-anchors an OutsideRight legend relative to the right canvas edge (D1-2).
     bool repositionAnchoredOutsideRightLegend();
     void applySeriesStyleScheme(SeriesStyleScheme scheme);
@@ -1657,6 +1663,7 @@ private:
     QwtPlotItem *d_ternary_item = nullptr;
     QwtPlotItem *d_polar_item = nullptr;
     QStringList d_custom_category_labels[4];
+    QStringList d_category_column_texts[4]; //!< of the column when the labels were set
     QVector<double> d_custom_tick_positions[4];
     QStringList d_custom_tick_labels[4];
     double d_custom_tick_rotation[4] = { 0.0, 0.0, 0.0, 0.0 };
@@ -1727,6 +1734,13 @@ private:
     void applyZeroSnapOnAutoAxes();
     //! Range and ticks of the axes with text categories.
     void layOutCategoryAxes();
+    //! Texts of the text column that names the categories of \a axis (empty: there is none).
+    QStringList categoryColumnTexts(int axis) const;
+    //! Category names that came from a column take its present texts; names given by hand stay.
+    void followCategoryColumns();
+    //! Brings names, percentages and slice numbers in the legend of a pie up to its data; text
+    //! the user wrote stays. Returns true if the legend changed.
+    bool updatePieLegend(QwtPieCurve *pie);
     //! Widens the range of a category axis so that it shows all points of the curves (lines,
     //! symbols, areas) that were added to a bar or box plot.
     void widenToNumericCurves(int axis, double *lo, double *hi);

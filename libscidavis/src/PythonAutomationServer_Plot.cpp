@@ -3095,38 +3095,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                             leg->setNumColumns(2);
                     }
                     g->setLabelsNumericFormat(QwtPlot::xBottom, 0, 6, QString());
-                    double vMin = 0.0;
-                    double vMax = 0.0;
-                    for (int yi : yIdxs) {
-                        Column *yc = t->column(yi);
-                        if (!yc || yc->columnMode() != SciDAVis::ColumnMode::Numeric)
-                            continue;
-                        for (int r = 0; r < t->numRows(); ++r) {
-                            if (yc->isInvalid(r) || yc->isMasked(r))
-                                continue;
-                            const double v = yc->valueAt(r);
-                            if (std::isfinite(v)) {
-                                vMin = std::min(vMin, v);
-                                vMax = std::max(vMax, v);
-                            }
-                        }
-                    }
-                    for (int ci = 0; ci < g->curves(); ++ci) {
-                        if (auto *eb = dynamic_cast<QwtErrorPlotCurve *>(g->curve(ci))) {
-                            for (int p = 0; p < eb->dataSize(); ++p) {
-                                const double bx = eb->x(p);
-                                const double ev = std::abs(eb->errorValue(p));
-                                if (std::isfinite(bx) && std::isfinite(ev)) {
-                                    vMin = std::min(vMin, bx - ev);
-                                    vMax = std::max(vMax, bx + ev);
-                                }
-                            }
-                        }
-                    }
-                    const double span = (vMax > vMin) ? (vMax - vMin) : 1.0;
-                    const double loX = (vMin < 0.0) ? (vMin - 0.08 * span) : 0.0;
-                    const double hiX = (vMax > 0.0) ? (vMax + 0.14 * span) : (loX + 1.0);
-                    g->setScale(QwtPlot::xBottom, loX, hiX);
+                    double lo = 0.0, hi = 0.0;
+                    g->horizontalBarRange(true, &lo, &hi); // follows the data, as below
+                    g->setScale(QwtPlot::xBottom, lo, hi);
                     g->setAxisUserLocked(QwtPlot::xBottom, true);
                     const QString catTitle = t->column(xIdx)->formattedAxisTitle().trimmed();
                     const QString valTitle = (!yIdxs.isEmpty() && t->column(yIdxs.first()))
@@ -3153,37 +3124,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         g->setAxisUserLocked(QwtPlot::yLeft, true);
                     }
                 }
-                double vMin = 0.0;
-                double vMax = 0.0;
-                for (int yi : yIdxs) {
-                    Column *yc = t->column(yi);
-                    if (!yc || yc->columnMode() != SciDAVis::ColumnMode::Numeric)
-                        continue;
-                    for (int r = 0; r < t->numRows(); ++r) {
-                        if (yc->isInvalid(r) || yc->isMasked(r))
-                            continue;
-                        const double v = yc->valueAt(r);
-                        if (std::isfinite(v)) {
-                            vMin = std::min(vMin, v);
-                            vMax = std::max(vMax, v);
-                        }
-                    }
-                }
-                for (int ci = 0; ci < g->curves(); ++ci) {
-                    if (auto *eb = dynamic_cast<QwtErrorPlotCurve *>(g->curve(ci))) {
-                        for (int p = 0; p < eb->dataSize(); ++p) {
-                            const double bx = eb->x(p);
-                            const double ev = std::abs(eb->errorValue(p));
-                            if (std::isfinite(bx) && std::isfinite(ev)) {
-                                vMin = std::min(vMin, bx - ev);
-                                vMax = std::max(vMax, bx + ev);
-                            }
-                        }
-                    }
-                }
-                if (vMax > 0.0) {
-                    const double loX = (vMin < 0.0) ? (vMin * 1.10) : 0.0;
-                    g->setScale(QwtPlot::xBottom, loX, vMax * 1.14);
+                double lo = 0.0, hi = 0.0;
+                if (g->horizontalBarRange(false, &lo, &hi)) { // follows the data, see updateCurvesData()
+                    g->setScale(QwtPlot::xBottom, lo, hi);
                     g->setAxisUserLocked(QwtPlot::xBottom, true);
                 }
             }
@@ -4448,7 +4391,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     for (int r = 0; r < t->numRows(); ++r) {
                         if (!pc->isInvalid(r) && !pc->isMasked(r)) {
                             const double v = pc->valueAt(r);
-                            if (std::isfinite(v) && v >= 0.0) {
+                            if (std::isfinite(v) && v > 0.0) { // 0: no slice
                                 QString sl = (fbLblCol >= 0) ? t->text(r, fbLblCol).trimmed()
                                                              : QString();
                                 if (sl.isEmpty())
@@ -4483,6 +4426,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     && !params.value(QStringLiteral("legend")).toBool();
             if (!sliceLegendLines.isEmpty() && g->legend())
                 g->legend()->setText(sliceLegendLines.join(QLatin1Char('\n')));
+            if (auto *pie = dynamic_cast<QwtPieCurve *>(g->curve(0)))
+                pie->setLabelColumn(lblColIdx >= 0 ? t->column(lblColIdx) : nullptr);
             if (!explicitHideLeg && g->legend() && g->isLegendVisible()) {
                 Legend *mainLeg = g->legend();
                 const QVector<int> tKeys = g->textMarkerKeys();

@@ -10,10 +10,17 @@
 
 #include "ApplicationWindow.h"
 #include "AssociationsDialog.h"
+#include "AxesDialog.h"
+#include "CurveStyleOps.h"
 #include "CurvesDialog.h"
 #include "ExpDecayDialog.h"
+#include "ExtraPlotTypes.h"
+#include "FunctionCurve.h"
+#include "FunctionDialog.h"
 #include "GraphStatsAndSurfaceFit.h"
 #include "IntDialog.h"
+#include "QwtErrorPlotCurve.h"
+#include "QwtHistogram.h"
 #include "RangeSelectorTool.h"
 
 #include <gsl/gsl_statistics.h>
@@ -820,6 +827,9 @@ void testTitleLongerThanAxis227(ApplicationWindow *mw)
     }
     close227(t);
 }
+
+
+
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)

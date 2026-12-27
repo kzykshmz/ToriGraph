@@ -350,6 +350,21 @@ QString Graph::selectedCurveTitle()
 void Graph::updateCurvesData(Table *w, const QString &colName)
 {
     int updated_curves = 0;
+    const QList<AxisType> typesBefore = axesType();
+    const QStringList labelsBefore = enabledTickLabels();
+    const QwtScaleDiv yShown = *d_plot->axisScaleDiv(QwtPlot::yLeft);
+    // the value axis of horizontal bars still has the range that belongs to the old data
+    double barLo = 0.0, barHi = 0.0;
+    const QwtScaleDiv xShown = *d_plot->axisScaleDiv(QwtPlot::xBottom);
+    const auto barRange = [&](bool textCategories) {
+        return isAxisUserLocked(QwtPlot::xBottom) && !isAxisRangeUserFixed(QwtPlot::xBottom)
+                && !Plot::isLog10ScaleEngine(d_plot->axisScaleEngine(QwtPlot::xBottom))
+                && horizontalBarRange(textCategories, &barLo, &barHi)
+                && qAbs(xShown.lowerBound() - barLo) <= 1e-9 * (barHi - barLo)
+                && qAbs(xShown.upperBound() - barHi) <= 1e-9 * (barHi - barLo);
+    };
+    const bool textBarRange = barRange(true);
+    const bool followBars = textBarRange || barRange(false);
     // Updating a curve may remove it (and its error bars) from the graph, which shifts the
     // positions in c_keys; walk a snapshot of the (never reused) curve keys instead, so no
     // curve is skipped and removed ones are simply not found any more.
@@ -410,7 +425,17 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
         removeCurve(idx);
         updated_curves++;
     }
+    if (isPiePlot()) {
+        auto *pie = dynamic_cast<QwtPieCurve *>(curve(0));
+        if (pie && pie->table() == w && updatePieLegend(pie))
+            updated_curves++;
+    }
     if (updated_curves) {
+        followCategoryColumns();
+        for (int i = 0; i < QwtPlot::axisCnt; i++) { // reloading a text column shows the labels
+            if (typesBefore.value(i) == AxisType::Txt && labelsBefore.value(i) == QLatin1String("0"))
+                d_plot->axisScaleDraw(i)->enableComponent(QwtAbstractScaleDraw::Labels, false);
+        }
         if (d_point_colorbar_active)
             syncPointColorBar();
         updateStatReferenceLines();
@@ -430,6 +455,17 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
                 }
                 applyLogAutoScalePositiveRange();
             }
+            if (followBars && horizontalBarRange(textBarRange, &barLo, &barHi))
+                setScale(QwtPlot::xBottom, barLo, barHi, 0.0, d_plot->axisMaxMajor(QwtPlot::xBottom),
+                         d_plot->axisMaxMinor(QwtPlot::xBottom));
+            layOutCategoryAxes();
+            // Categories of horizontal bars keep the room they had beside the legend.
+            const QwtScaleDiv yNow = *d_plot->axisScaleDiv(QwtPlot::yLeft);
+            if (typesBefore.value(QwtPlot::yLeft) == AxisType::Txt
+                && axisType[QwtPlot::yLeft] == AxisType::Txt
+                && yShown.ticks(QwtScaleDiv::MajorTick) == yNow.ticks(QwtScaleDiv::MajorTick)
+                && yShown.contains(yNow.lowerBound()) && yShown.contains(yNow.upperBound()))
+                d_plot->setAxisScaleDiv(QwtPlot::yLeft, yShown);
             if (d_linked_parent)
                 syncLinkedAxesFromParent();
             d_plot->replot();
@@ -939,6 +975,7 @@ void Graph::plotPie(Table *w, const QString &name, int startRow, int endRow)
 
     QVarLengthArray<double> Y(lastRow - startRow + 1);
     QStringList sliceNames;
+    QVector<int> rows;
     int labelCol = -1;
     for (int c = 0; c < w->numCols(); ++c) {
         if (c == ycol || !w->column(c))
@@ -977,6 +1014,7 @@ void Graph::plotPie(Table *w, const QString &name, int startRow, int endRow)
             if (sLbl.isEmpty())
                 sLbl = QString::number(size + 1);
             sliceNames << sLbl;
+            rows << row;
             size++;
         }
     }
@@ -986,6 +1024,8 @@ void Graph::plotPie(Table *w, const QString &name, int startRow, int endRow)
 
     QwtPieCurve *pieCurve = new QwtPieCurve(w, name, startRow, endRow);
     pieCurve->setData(Y.data(), Y.data(), size);
+    pieCurve->setRowMapping(rows);
+    pieCurve->setLabelColumn(lblColPtr);
 
     c_keys.resize(++n_curves);
     c_keys[n_curves - 1] = d_plot->insertCurve(pieCurve);
@@ -1628,6 +1668,117 @@ void Graph::widenToNumericCurves(int axis, double *lo, double *hi)
             *hi = qMax(*hi, last + 0.5);
         }
     }
+}
+
+QStringList Graph::categoryColumnTexts(int axis) const
+{
+    for (int i = 0; i < n_curves; ++i) {
+        const auto *dc = dynamic_cast<DataCurve *>(curve(i));
+        const int type = c_type.value(i);
+        if (!dc || !dc->table() || type == ErrorBars
+            || (type == HorizontalBars ? dc->yAxis() : dc->xAxis()) != axis)
+            continue;
+        const Column *col = dc->table()->column(dc->xColumnName());
+        if (!col || col->columnMode() != SciDAVis::ColumnMode::Text)
+            continue;
+        QStringList texts;
+        for (int r = 0; r < col->rowCount(); ++r)
+            texts << (col->isInvalid(r) ? QString() : col->textAt(r).trimmed());
+        while (!texts.isEmpty() && texts.last().isEmpty())
+            texts.removeLast();
+        return texts;
+    }
+    return QStringList();
+}
+
+void Graph::followCategoryColumns()
+{
+    for (int axis = 0; axis < QwtPlot::axisCnt; ++axis) {
+        QStringList labels = d_custom_category_labels[axis];
+        const QStringList was = d_category_column_texts[axis];
+        const QStringList now = labels.isEmpty() ? QStringList() : categoryColumnTexts(axis);
+        if (now.isEmpty())
+            continue;
+        const auto fromColumn = [&](int i) { return i < was.size() && labels[i] == was[i]; };
+        while (labels.size() > now.size() && fromColumn(labels.size() - 1))
+            labels.removeLast(); // the row is gone
+        for (int i = 0; i < labels.size(); ++i) {
+            if (fromColumn(i))
+                labels[i] = now.value(i);
+        }
+        if (d_custom_category_labels[axis].size() >= was.size())
+            labels += now.mid(labels.size());
+        setCategoryLabels(axis, labels, true);
+    }
+}
+
+bool Graph::updatePieLegend(QwtPieCurve *pie)
+{
+    const QVector<QwtPieCurve::LegendEntry> was = pie->shownLegendEntries();
+    const QVector<QwtPieCurve::LegendEntry> now = pie->legendEntries();
+    Legend *mrk = legend();
+    if (now.isEmpty() || !mrk) // no slices at the moment: the text waits for the next ones
+        return false;
+    pie->setShownLegendEntries(now);
+
+    QHash<int, int> sliceOfRow;
+    for (int i = 0; i < now.size(); ++i)
+        sliceOfRow.insert(now[i].row, i);
+    static const QRegularExpression symbol(QStringLiteral("\\\\p\\{(\\d+)\\}(\\s*)"));
+    const QString before = mrk->text();
+    QStringList lines;
+    QVector<int> sliceOfLine; // -1: no slice
+    QString gap;
+    bool anySlice = false;
+    for (const QString &line : before.split(QLatin1Char('\n'))) {
+        const QRegularExpressionMatch m = symbol.match(line);
+        const int old = m.hasMatch() ? m.captured(1).toInt() - 1 : -1;
+        if (old < 0 || old >= was.size()) {
+            lines << line;
+            sliceOfLine << -1;
+            continue;
+        }
+        anySlice = true;
+        gap = m.captured(2);
+        const int slice = sliceOfRow.value(was[old].row, -1);
+        if (slice < 0)
+            continue; // the slice is gone
+        QString label = line.mid(m.capturedEnd());
+        const QRegularExpression percent(QStringLiteral("(?<![\\d.])%1(?=\\s*%)")
+                                                 .arg(QRegularExpression::escape(was[old].percent)));
+        const QRegularExpressionMatch p = percent.match(label);
+        QString name = p.hasMatch() ? label.left(p.capturedStart()) : label;
+        const QString rest = p.hasMatch() ? now[slice].percent + label.mid(p.capturedEnd()) : QString();
+        if (name == was[old].name || name == was[old].name + QLatin1String(" ("))
+            name.replace(0, was[old].name.size(), now[slice].name);
+        lines << line.left(m.capturedStart())
+                        + QStringLiteral("\\p{%1}").arg(slice + 1) + gap + name + rest;
+        sliceOfLine << slice;
+    }
+    for (int i = 0; i < now.size() && anySlice; ++i) {
+        const bool known = std::any_of(was.begin(), was.end(), [&](const auto &e) {
+            return e.row == now[i].row;
+        });
+        if (known)
+            continue;
+        int at = 0; // after the slice before it
+        while (at < lines.size() && sliceOfLine[at] < 0)
+            ++at;
+        for (int k = 0; k < lines.size(); ++k) {
+            if (sliceOfLine[k] >= 0 && sliceOfLine[k] < i)
+                at = k + 1;
+        }
+        const QString share = before.contains(QLatin1Char('%'))
+                ? QStringLiteral(" (%1%)").arg(now[i].percent)
+                : QString();
+        lines.insert(at, QStringLiteral("\\p{%1}").arg(i + 1) + gap + now[i].name + share);
+        sliceOfLine.insert(at, i);
+    }
+    const QString text = lines.join(QLatin1Char('\n'));
+    if (text == before)
+        return false;
+    mrk->setText(text);
+    return true;
 }
 
 void Graph::layOutCategoryAxes()
@@ -5524,6 +5675,31 @@ bool Graph::moveCurve(int fromIndex, int toIndex)
     emit curveOrderChanged();
     emit modifiedGraph();
     return true;
+}
+
+bool Graph::horizontalBarRange(bool textCategories, double *lo, double *hi) const
+{
+    double vMin = 0.0, vMax = 0.0;
+    bool bars = false;
+    for (int i = 0; i < n_curves; ++i) {
+        const auto *dc = dynamic_cast<const DataCurve *>(curve(i));
+        const auto *er = dynamic_cast<const QwtErrorPlotCurve *>(dc);
+        if (!dc || dc->xAxis() != QwtPlot::xBottom || (c_type.value(i) != HorizontalBars && !er))
+            continue;
+        bars = bars || !er;
+        for (int p = 0; p < int(dc->dataSize()); ++p) {
+            const double v = dc->x(p);
+            const double e = er ? std::fabs(er->errorValue(p)) : 0.0;
+            if (std::isfinite(v) && std::isfinite(e) && !dc->isPointMasked(p)) {
+                vMin = qMin(vMin, v - e);
+                vMax = qMax(vMax, v + e);
+            }
+        }
+    }
+    const double span = vMax > vMin ? vMax - vMin : 1.0;
+    *lo = vMin < 0.0 ? (textCategories ? vMin - 0.08 * span : vMin * 1.10) : 0.0;
+    *hi = textCategories ? (vMax > 0.0 ? vMax + 0.14 * span : *lo + 1.0) : vMax * 1.14;
+    return bars && (textCategories || vMax > 0.0);
 }
 
 void Graph::restoreLegendHeadroom(const QwtScaleDiv &before)

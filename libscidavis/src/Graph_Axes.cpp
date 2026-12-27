@@ -816,8 +816,8 @@ void tryRestoreSuspendedAxisBreak(Graph *graph, Plot *plot, int axis,
 
 namespace GraphInternal {
 
-PiecewiseBreakScaleEngine::PiecewiseBreakScaleEngine(const Graph::AxisBreakSpec &spec)
-    : d_spec(spec)
+PiecewiseBreakScaleEngine::PiecewiseBreakScaleEngine(const Graph::AxisBreakSpec &spec, int maxMajor)
+    : d_spec(spec), d_max_major(maxMajor)
 {
 }
 
@@ -831,6 +831,8 @@ void PiecewiseBreakScaleEngine::autoScale(int maxNumSteps, double &x1, double &x
 {
         if (!d_spec.enabled || (!d_spec.log10Before && !d_spec.log10After)) {
             QwtLinearScaleEngine::autoScale(maxNumSteps, x1, x2, stepSize);
+            if (d_spec.enabled)
+                stepSize = 0.0; // each side finds its own step, as in Graph::setAxisBreak()
             return;
         }
         const double bf = qMin(d_spec.breakFrom, d_spec.breakTo);
@@ -874,6 +876,7 @@ void PiecewiseBreakScaleEngine::autoScale(int maxNumSteps, double &x1, double &x
 QwtScaleDiv PiecewiseBreakScaleEngine::divideScale(double x1, double x2, int maxMajSteps, int maxMinSteps,
                                                    double stepSize) const
 {
+        maxMajSteps = qMin(maxMajSteps, d_max_major);
         const double lo = qMin(x1, x2);
         const double hi = qMax(x1, x2);
         const double bf = qMin(d_spec.breakFrom, d_spec.breakTo);
@@ -3095,7 +3098,7 @@ void Graph::updateSecondaryAxis(int axis)
 
     QwtScaleEngine *sc_engine = 0;
     if (d_axis_breaks[a].enabled && !d_axis_breaks[axis].enabled)
-        sc_engine = new PiecewiseBreakScaleEngine(d_axis_breaks[a]);
+        sc_engine = new PiecewiseBreakScaleEngine(d_axis_breaks[a], breakAxisMaxMajor(a));
     else if (Plot::isLog10ScaleEngine(se))
         sc_engine = new QwtLog10ScaleEngine();
     else
@@ -3596,14 +3599,13 @@ void Graph::setScale(int axis, double start, double end, double step, int majorT
         } else {
             d_axis_breaks[axis].log10Before = logBefore;
             d_axis_breaks[axis].log10After = logAfter;
-            int effMaj = majorTicks;
-            if (axisFont(axis).pointSize() >= 20)
-                effMaj = qMin(effMaj, 5);
+            const int effMaj = qMin(majorTicks, breakAxisMaxMajor(axis));
             const int effMinIntervals =
                     (d_axis_breaks[axis].log10Before || d_axis_breaks[axis].log10After)
                     ? qMax(9, max_min_intervals)
                     : max_min_intervals;
-            PiecewiseBreakScaleEngine *brkEng = new PiecewiseBreakScaleEngine(d_axis_breaks[axis]);
+            PiecewiseBreakScaleEngine *brkEng = new PiecewiseBreakScaleEngine(
+                    d_axis_breaks[axis], breakAxisMaxMajor(axis));
             QwtScaleDiv brkDiv = brkEng->divideScale(lo, hi, effMaj, effMinIntervals, step);
             if (inverted) {
                 brkEng->setAttribute(QwtScaleEngine::Inverted);
@@ -3920,6 +3922,7 @@ void Graph::setCategoryLabels(int axis, const QStringList &labels, bool keepUser
         return;
 
     d_custom_category_labels[axis] = labels;
+    d_category_column_texts[axis] = categoryColumnTexts(axis);
     d_custom_tick_positions[axis].clear();
     d_custom_tick_labels[axis].clear();
     d_custom_tick_rotation[axis] = 0.0;
@@ -4923,6 +4926,11 @@ void Graph::syncChildLinkedLayers()
     }
 }
 
+int Graph::breakAxisMaxMajor(int axis)
+{
+    return axisFont(axis).pointSize() >= 20 ? 5 : 100;
+}
+
 void Graph::setAxisBreak(int axis, const AxisBreakSpec &spec)
 {
     if (axis < 0 || axis >= QwtPlot::axisCnt)
@@ -4979,9 +4987,7 @@ void Graph::setAxisBreak(int axis, const AxisBreakSpec &spec)
         return;
     }
 
-    int maj = d_plot->axisMaxMajor(axis);
-    if (axisFont(axis).pointSize() >= 20)
-        maj = qMin(maj, 5);
+    const int maj = qMin(d_plot->axisMaxMajor(axis), breakAxisMaxMajor(axis));
     const int minT = d_plot->axisMaxMinor(axis);
     int maxMinInt = (minT >= 1) ? (minT + 1) : 0;
     if (norm.log10Before || norm.log10After) {
@@ -4990,7 +4996,7 @@ void Graph::setAxisBreak(int axis, const AxisBreakSpec &spec)
             d_plot->setAxisMaxMinor(axis, 8);
     }
 
-    PiecewiseBreakScaleEngine *eng = new PiecewiseBreakScaleEngine(norm);
+    PiecewiseBreakScaleEngine *eng = new PiecewiseBreakScaleEngine(norm, breakAxisMaxMajor(axis));
     QwtScaleDiv div = eng->divideScale(lo, hi, maj, maxMinInt, d_user_step[axis]);
     if (inv) {
         eng->setAttribute(QwtScaleEngine::Inverted);
