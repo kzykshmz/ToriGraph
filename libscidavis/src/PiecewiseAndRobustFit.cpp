@@ -3332,8 +3332,11 @@ void PiecewiseAndRobustFit::showMLRDialog(ApplicationWindow *app)
     auto *form = new QFormLayout();
 
     auto *tblCombo = new QComboBox(dlg);
-    for (const QPointer<Table> &t : tables)
+    for (const QPointer<Table> &t : tables) {
         tblCombo->addItem(t->name());
+        if (t == app->activeWindow())
+            tblCombo->setCurrentIndex(tblCombo->count() - 1);
+    }
     form->addRow(QObject::tr("Worksheet:"), tblCombo);
 
     auto *yCombo = new QComboBox(dlg);
@@ -3443,8 +3446,11 @@ void PiecewiseAndRobustFit::showLogisticRegressionDialog(ApplicationWindow *app)
     auto *form = new QFormLayout();
 
     auto *tblCombo = new QComboBox(dlg);
-    for (const QPointer<Table> &t : tables)
+    for (const QPointer<Table> &t : tables) {
         tblCombo->addItem(t->name());
+        if (t == app->activeWindow())
+            tblCombo->setCurrentIndex(tblCombo->count() - 1);
+    }
     form->addRow(QObject::tr("Worksheet:"), tblCombo);
 
     auto *yCombo = new QComboBox(dlg);
