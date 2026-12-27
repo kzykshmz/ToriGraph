@@ -155,6 +155,7 @@ void Convolution::setDataFromTable(Table *t, const QString &signalColName,
 void Convolution::output()
 {
     convlv(d_x.data(), d_x.size(), d_y.data(), d_y.size(), 1);
+    d_x.resize(d_points); // the rest is zero padding for the FFT and the wrapped negative lags
     addResultCurve();
 }
 
@@ -309,5 +310,6 @@ Deconvolution::Deconvolution(ApplicationWindow *parent, Table *t, const QString 
 void Deconvolution::output()
 {
     convlv(d_x.data(), d_x.size(), d_y.data(), d_y.size(), -1);
+    d_x.resize(d_points);
     addResultCurve();
 }

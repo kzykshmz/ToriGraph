@@ -9,6 +9,7 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Convolution.h"
 #include "CurveMathTools.h"
 #include "ExtraPlotTypes.h"
 #include "Folder.h"
@@ -476,6 +477,25 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
             emit g->modifiedGraph();
             check232(std::fabs(stars->xValue() - 3.0) < 1e-9, "o: bracket label jumped back");
         }
+    }
+
+    // --- 232i: convolution returns one value per row, without the FFT padding ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Conv232"), 100, 2);
+        for (int r = 0; r < 100; ++r)
+            t->setCell(r, 0, 1.0);
+        t->setCell(0, 1, 1.0);
+        t->setCell(1, 1, 2.0);
+        t->setCell(2, 1, 1.0);
+        Convolution conv(mw, t, t->colName(0), t->colName(1));
+        check232(conv.run() && t->numCols() == 4, "i: convolution failed");
+        check232(t->numRows() == 100, "i: source table lengthened");
+        bool same = t->numCols() == 4;
+        for (int r = 0; same && r < 100; ++r) {
+            const double want = (r == 0 || r == 99) ? 3.0 : 4.0;
+            same = std::fabs(t->cell(r, 3) - want) < 1e-9 && t->cell(r, 2) == r + 1;
+        }
+        check232(same, "i: values differ from the direct sum");
     }
 
     // --- 232j: integration limits between two data points ---
