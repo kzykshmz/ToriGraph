@@ -6319,17 +6319,14 @@ void ApplicationWindow::showStackOffsetsDialog()
     struct AxisScaleSnapshot
     {
         bool autoScale = true;
-        double lo = 0.0;
-        double hi = 1.0;
+        QwtScaleDiv div;
     };
     AxisScaleSnapshot initialAxes[QwtPlot::axisCnt];
     for (int a = 0; a < QwtPlot::axisCnt; ++a) {
         initialAxes[a].autoScale = initPlt->axisAutoScale(a);
         const QwtScaleDiv *sd = initPlt->axisScaleDiv(a);
-        if (sd) {
-            initialAxes[a].lo = sd->lowerBound();
-            initialAxes[a].hi = sd->upperBound();
-        }
+        if (sd)
+            initialAxes[a].div = *sd;
     }
 
     const QVariant origPropMode = safeG->property("stackOffsetMode");
@@ -6440,7 +6437,7 @@ void ApplicationWindow::showStackOffsetsDialog()
             if (initialAxes[a].autoScale)
                 plt->setAxisAutoScale(a);
             else
-                plt->setAxisScale(a, initialAxes[a].lo, initialAxes[a].hi);
+                plt->setAxisScaleDiv(a, initialAxes[a].div);
         }
         safeG->setProperty("stackOffsetMode", origPropMode);
         safeG->setProperty("yStackOffsetPercent", origPropYPct);
@@ -6540,7 +6537,7 @@ void ApplicationWindow::showStackOffsetsDialog()
         } else {
             for (int a = 0; a < QwtPlot::axisCnt; ++a) {
                 if (!initialAxes[a].autoScale)
-                    plt->setAxisScale(a, initialAxes[a].lo, initialAxes[a].hi);
+                    plt->setAxisScaleDiv(a, initialAxes[a].div);
             }
         }
         safeG->updatePlot();
