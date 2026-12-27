@@ -28,6 +28,9 @@
  ***************************************************************************/
 #include <qwt_plot.h>
 #include "PlotCurve.h"
+#include "core/column/Column.h"
+#include <QPointer>
+#include <QVector>
 
 //! Pie plot class
 class QwtPieCurve : public DataCurve
@@ -54,6 +57,21 @@ public slots:
     virtual bool loadData();
     void updateBoundingRect();
 
+    //! What the legend says about one slice.
+    struct LegendEntry
+    {
+        int row;
+        QString name, percent;
+    };
+    //! Entries for the slices as they are now.
+    QVector<LegendEntry> legendEntries() const;
+    //! Entries the text of the legend was last written for (see Graph::updatePieLegend()).
+    const QVector<LegendEntry> &shownLegendEntries() const { return d_shown_entries; }
+    void setShownLegendEntries(const QVector<LegendEntry> &entries) { d_shown_entries = entries; }
+    //! The column with the names of the slices (default: the first text or X column).
+    Column *labelColumn() const { return d_label_column; }
+    void setLabelColumn(Column *column);
+
 private:
     void draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap, int from,
               int to) const;
@@ -64,4 +82,6 @@ private:
     int d_pie_ray, d_first_color;
     //! Keeps track of the left side position of the pie bounding rectangle in scale coordinates.
     double d_left_coord;
+    QVector<LegendEntry> d_shown_entries;
+    QPointer<Column> d_label_column;
 };

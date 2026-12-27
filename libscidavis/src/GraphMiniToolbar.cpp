@@ -3756,32 +3756,21 @@ void GraphMiniToolbar::onCurvePickColor()
     reclampToAvailableBounds();
 }
 
-static void convertMiniToolbarCurveType(Graph *g, int &curveIdx, Graph::CurveType newType,
+static void convertMiniToolbarCurveType(Graph *g, int curveIdx, Graph::CurveType newType,
                                         bool update = false)
 {
     if (!g || curveIdx < 0 || curveIdx >= g->curves())
         return;
-    QwtPlotCurve *cur = g->curve(curveIdx);
     const int oldType = g->curveType(curveIdx);
     const bool barTransition = ((oldType == Graph::VerticalBars || oldType == Graph::HorizontalBars)
                                 != (newType == Graph::VerticalBars || newType == Graph::HorizontalBars));
-    int ebBefore = 0;
     if (barTransition) {
         if (ApplicationWindow *app = findAppWindow(g)) {
             if (MultiLayer *ml = g->multiLayerParent())
                 app->invalidateModelessGraphDialogs(ml);
         }
-        if (auto *dc = dynamic_cast<DataCurve *>(cur)) {
-            for (DataCurve *eb : dc->errorBarsList()) {
-                const int ebi = g->curveIndex(eb);
-                if (ebi >= 0 && ebi < curveIdx)
-                    ++ebBefore;
-            }
-        }
     }
     g->setCurveType(curveIdx, newType, update);
-    if (barTransition && g->curves() > 0)
-        curveIdx = qBound(0, curveIdx - ebBefore, g->curves() - 1);
 }
 
 void GraphMiniToolbar::onCurvePickSymbolShape()
@@ -4306,21 +4295,9 @@ void GraphMiniToolbar::applyCurveLineSymbolMode(int mode)
         if (MultiLayer *ml = d_graph->multiLayerParent())
             app->invalidateModelessGraphDialogs(ml);
     }
-    int ebBefore = 0;
-    if (DataCurve *dc = dynamic_cast<DataCurve *>(c)) {
-        const int oldType = d_graph->curveType(d_curve_index);
-        if (oldType == Graph::VerticalBars || oldType == Graph::HorizontalBars) {
-            for (DataCurve *eb : dc->errorBarsList()) {
-                const int ebi = d_graph->curveIndex(eb);
-                if (ebi >= 0 && ebi < d_curve_index)
-                    ++ebBefore;
-            }
-        }
-    }
 
     if (mode == 0) { // Line
         d_graph->setCurveType(d_curve_index, Graph::Line, true);
-        d_curve_index = qBound(0, d_curve_index - ebBefore, qMax(0, d_graph->curves() - 1));
         c = d_graph->curve(d_curve_index);
         if (c) {
             c->setAxis(origXAxis, origYAxis);
@@ -4338,7 +4315,6 @@ void GraphMiniToolbar::applyCurveLineSymbolMode(int mode)
         }
     } else if (mode == 1 || mode == 2) { // Scatter or Line + Symbol
         d_graph->setCurveType(d_curve_index, mode == 1 ? Graph::Scatter : Graph::LineSymbols, true);
-        d_curve_index = qBound(0, d_curve_index - ebBefore, qMax(0, d_graph->curves() - 1));
         c = d_graph->curve(d_curve_index);
         if (c) {
             c->setAxis(origXAxis, origYAxis);

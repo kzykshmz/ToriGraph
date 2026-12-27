@@ -2826,10 +2826,8 @@ bool AxesDialog::updatePlot()
                 auto tryEvalTickFormula = [&](const QString &expr) {
                     double value = 1.0;
                     MyParser parser;
-                    if (expr.contains(QLatin1Char('x')))
-                        parser.DefineVar(_T("x"), &value);
-                    else if (expr.contains(QLatin1Char('y')))
-                        parser.DefineVar(_T("y"), &value);
+                    parser.DefineVar(_T("x"), &value);
+                    parser.DefineVar(_T("y"), &value);
                     parser.SetExpr(expr);
                     int nRes = 0;
                     const double *vals = parser.Eval(nRes);
@@ -4010,16 +4008,16 @@ void AxesDialog::stageFramePreset(Graph::FramePreset preset)
     case Graph::FrameZeroCrossed:
         d_stagedAxes[0].showAxis = true;
         d_stagedAxes[1].showAxis = true;
-        d_stagedAxes[2].showAxis = false;
-        d_stagedAxes[3].showAxis = false;
-        for (int r = 0; r < 4; ++r)
+        d_stagedAxes[2].showAxis = hasTopCurve;
+        d_stagedAxes[3].showAxis = hasRightCurve;
+        for (int r = 0; r < 4; ++r) {
             d_stagedAxes[r].showBackbone = false;
-        d_stagedAxes[0].showLabels = true;
-        d_stagedAxes[1].showLabels = true;
-        d_stagedAxes[0].majTicksType = ScaleDraw::Out;
-        d_stagedAxes[0].minTicksType = ScaleDraw::Out;
-        d_stagedAxes[1].majTicksType = ScaleDraw::Out;
-        d_stagedAxes[1].minTicksType = ScaleDraw::Out;
+            if (!d_stagedAxes[r].showAxis)
+                continue;
+            d_stagedAxes[r].showLabels = true;
+            d_stagedAxes[r].majTicksType = ScaleDraw::Out;
+            d_stagedAxes[r].minTicksType = ScaleDraw::Out;
+        }
         break;
     }
 

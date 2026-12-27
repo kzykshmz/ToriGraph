@@ -2279,7 +2279,8 @@ public:
             const QRectF tb = mapWidgetCanvasRect(tm->rect());
             if (!tb.isEmpty()) {
                 avoidBoxes.append(tb);
-                textMaskBoxes.append(tb.adjusted(-2.0 * sx, -1.5 * sy, 2.0 * sx, 1.5 * sy));
+                textMaskBoxes.append(mapWidgetCanvasRect(tm->filledRect())
+                                             .adjusted(-2.0 * sx, -1.5 * sy, 2.0 * sx, 1.5 * sy));
             }
         }
         const QVector<int> lineKeys = const_cast<Graph *>(d_graph)->lineMarkerKeys();
@@ -2689,16 +2690,17 @@ void Graph::applyFramePreset(FramePreset preset)
     case FrameZeroCrossed: {
         enableAxis(QwtPlot::yLeft, true);
         enableAxis(QwtPlot::xBottom, true);
-        enableAxis(QwtPlot::yRight, rightIsColorBar);
-        enableAxis(QwtPlot::xTop, topIsColorBar);
+        enableAxis(QwtPlot::yRight, rightIsColorBar || hasRightCurve);
+        enableAxis(QwtPlot::xTop, topIsColorBar || hasTopCurve);
         for (int a = 0; a < QwtPlot::axisCnt; ++a)
             setAxisBackboneVisible(a, false);
-        setTickLabelsOnAxis(QwtPlot::yLeft, true);
-        setTickLabelsOnAxis(QwtPlot::xBottom, true);
-        d_plot->setMajorTicksType(QwtPlot::yLeft, ScaleDraw::Out);
-        d_plot->setMinorTicksType(QwtPlot::yLeft, ScaleDraw::Out);
-        d_plot->setMajorTicksType(QwtPlot::xBottom, ScaleDraw::Out);
-        d_plot->setMinorTicksType(QwtPlot::xBottom, ScaleDraw::Out);
+        for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+            if ((a == QwtPlot::yRight && !hasRightCurve) || (a == QwtPlot::xTop && !hasTopCurve))
+                continue;
+            setTickLabelsOnAxis(a, true);
+            d_plot->setMajorTicksType(a, ScaleDraw::Out);
+            d_plot->setMinorTicksType(a, ScaleDraw::Out);
+        }
         if (d_plot->grid()) {
             d_plot->grid()->enableZeroLineX(true);
             d_plot->grid()->enableZeroLineY(true);

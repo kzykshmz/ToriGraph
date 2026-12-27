@@ -10,10 +10,17 @@
 
 #include "ApplicationWindow.h"
 #include "AssociationsDialog.h"
+#include "AxesDialog.h"
+#include "CurveStyleOps.h"
 #include "CurvesDialog.h"
 #include "ExpDecayDialog.h"
+#include "ExtraPlotTypes.h"
+#include "FunctionCurve.h"
+#include "FunctionDialog.h"
 #include "GraphStatsAndSurfaceFit.h"
 #include "IntDialog.h"
+#include "QwtErrorPlotCurve.h"
+#include "QwtHistogram.h"
 #include "RangeSelectorTool.h"
 
 #include <gsl/gsl_statistics.h>
@@ -820,6 +827,282 @@ void testTitleLongerThanAxis227(ApplicationWindow *mw)
     }
     close227(t);
 }
+// 227o: a frame preset keeps the axis a curve is read off
+void testFramePresetKeepsCurveAxes227(ApplicationWindow *mw)
+{
+    Table *t = mw->newTable(QStringLiteral("S227Frame"), 5, 3);
+    for (int r = 0; r < 5; ++r) {
+        t->setCell(r, 0, r - 2.0);
+        t->setCell(r, 1, r - 2.0);
+        t->setCell(r, 2, 100.0 * (r + 1));
+    }
+    t->column(2)->setPlotDesignation(SciDAVis::Y);
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1) << t->colName(2),
+                                        Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g && g->curves() == 2, "227o: line plot created");
+    if (!g || g->curves() != 2)
+        return;
+    const auto shown = [&](int axis) {
+        return g->plotWidget()->axisEnabled(axis) && g->hasTickLabelsOnAxis(axis)
+                && g->plotWidget()->getMajorTicksType().value(axis) != ScaleDraw::None;
+    };
+    for (bool dialog : { false, true }) {
+        for (bool second : { false, true }) { // the second curve on the right and top axes
+            g->curve(1)->setAxis(second ? QwtPlot::xTop : QwtPlot::xBottom,
+                                 second ? QwtPlot::yRight : QwtPlot::yLeft);
+            g->applyFramePreset(Graph::FrameBoxInwardTicks);
+            if (dialog) {
+                AxesDialog dlg;
+                dlg.setGraph(g);
+                QMetaObject::invokeMethod(&dlg, "applyPresetZeroCrossed");
+                dlg.updatePlot();
+            } else {
+                g->applyFramePreset(Graph::FrameZeroCrossed);
+            }
+            const QString how = QStringLiteral("227o: dialog %1, second axes %2: ")
+                                        .arg(dialog).arg(second);
+            check227(shown(QwtPlot::yLeft) && shown(QwtPlot::xBottom), how + "main axes hidden");
+            for (int axis : { QwtPlot::yRight, QwtPlot::xTop }) {
+                check227(g->plotWidget()->axisEnabled(axis) == second,
+                         how + QStringLiteral("axis %1 enabled = %2")
+                                       .arg(axis).arg(g->plotWidget()->axisEnabled(axis)));
+                check227(!second || shown(axis),
+                         how + QStringLiteral("axis %1 without numbers or ticks").arg(axis));
+            }
+        }
+    }
+    close227(ml);
+    close227(t);
+}
+
+// 227p: a value on a bin edge is counted in the bin above it, whatever the edge rounds to
+void testValuesOnBinEdges227(ApplicationWindow *mw)
+{
+    for (double shift : { 0.0, -0.5, 1000.0 }) {
+        QVector<double> v;
+        for (int i = 1; i <= 10; ++i)
+            for (int k = 0; k < 5; ++k)
+                v << QString::number(shift + 0.1 * i, 'f', 1).toDouble();
+        Table *t = table227(mw, QStringLiteral("S227Edges"), v, v);
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Histogram);
+        auto *h = ml ? dynamic_cast<QwtHistogram *>(ml->activeGraph()->curve(0)) : nullptr;
+        check227(h != nullptr, "227p: histogram created");
+        if (!h)
+            return;
+        const auto counts = [&] {
+            QStringList c;
+            for (int i = 0; i < h->dataSize(); ++i)
+                c << QString::number(h->y(i));
+            return c.join(' ');
+        };
+        const QString automatic = counts().remove(QStringLiteral("0 ")).remove(QStringLiteral(" 0"));
+        check227(automatic == QStringLiteral("5 5 5 5 5 5 5 5 5 5"),
+                 QStringLiteral("227p: automatic bins from %1: %2").arg(shift).arg(counts()));
+        h->setBinning(false, 0.1, shift, shift + 1.2);
+        h->loadData();
+        check227(counts() == QLatin1String("0 5 5 5 5 5 5 5 5 5 5 0"),
+                 QStringLiteral("227p: bins of 0.1 from %1: %2").arg(shift).arg(counts()));
+        // values inside the bins stay there, right up to the edge
+        h->setBinning(false, 0.1 + 1e-7, shift, shift + 1.2);
+        h->loadData();
+        check227(counts().startsWith(QLatin1String("5 5 5 5")),
+                 QStringLiteral("227p: bins just wider than 0.1 from %1: %2").arg(shift).arg(counts()));
+        close227(ml);
+        close227(t);
+    }
+
+    QVector<double> x, y;
+    for (int i = 1; i <= 10; ++i) {
+        for (int j = 1; j <= 10; ++j) {
+            x << QString::number(0.1 * i, 'f', 1).toDouble();
+            y << QString::number(0.1 * j - 0.6, 'f', 1).toDouble();
+        }
+    }
+    for (bool width : { true, false }) {
+        const ExtraPlotTypes::Density2DResult r = width
+                ? ExtraPlotTypes::binDensity2D(x, y, 0, 0, 0.1, 0.1)
+                : ExtraPlotTypes::binDensity2D(x, y, 10, 10);
+        check227(r.valid && r.binsX == 10 && r.binsY == 10 && r.counts.count(1.0) == 100,
+                 QStringLiteral("227p: density with a bin %1: %2 x %3 bins, %4 cells of 1 point")
+                         .arg(width ? "width" : "number").arg(r.binsX).arg(r.binsY)
+                         .arg(r.counts.count(1.0)));
+    }
+}
+
+// 227q: a tick label formula may call functions whose name contains an x
+void testTickFormula227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Formula"), { 0, 1, 2, 3 }, { 0, 1, 2, 3 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227q: line plot created");
+    if (!g)
+        return;
+    struct Case
+    {
+        int row, axis;
+        const char *formula;
+        double at2;
+    };
+    const Case cases[] = {
+        { 1, QwtPlot::yLeft, "exp(y)", std::exp(2.0) }, { 1, QwtPlot::yLeft, "max(y,1)+y", 4.0 },
+        { 1, QwtPlot::yLeft, "10^y", 100.0 },           { 0, QwtPlot::xBottom, "exp(x)", std::exp(2.0) },
+        { 0, QwtPlot::xBottom, "2*x", 4.0 },
+    };
+    for (const Case &c : cases) {
+        AxesDialog dlg;
+        dlg.setGraph(g);
+        auto *list = dlg.findChild<QListWidget *>(QStringLiteral("AxesDialogAxisTitlesList"));
+        QCheckBox *on = nullptr;
+        for (QCheckBox *b : dlg.findChildren<QCheckBox *>())
+            if (b->text() == AxesDialog::tr("For&mula"))
+                on = b;
+        check227(list && on, "227q: formula box found");
+        if (!list || !on)
+            break;
+        for (QTabWidget *tabs : dlg.findChildren<QTabWidget *>())
+            for (int i = 0; i < tabs->count(); ++i)
+                if (tabs->widget(i)->isAncestorOf(on))
+                    tabs->setCurrentIndex(i);
+        list->setCurrentRow(c.row);
+        if (on->isChecked())
+            on->click();
+        on->click();
+        for (QTextEdit *e : on->parentWidget()->findChildren<QTextEdit *>())
+            if (!e->acceptRichText() && !e->isHidden())
+                e->setPlainText(QString::fromLatin1(c.formula));
+        check227(dlg.updatePlot(), QStringLiteral("227q: '%1' is refused").arg(c.formula));
+        check227(g->getAxesFormulas().value(c.axis) == QLatin1String(c.formula),
+                 "227q: the axis has the formula " + g->getAxesFormulas().value(c.axis));
+        const auto *sd = dynamic_cast<const ScaleDraw *>(g->plotWidget()->axisScaleDraw(c.axis));
+        check227(sd && qAbs(sd->transformValue(2.0) - c.at2) < 1e-9,
+                 QStringLiteral("227q: '%1' of 2 is %2").arg(c.formula)
+                         .arg(sd ? sd->transformValue(2.0) : -1.0));
+    }
+    close227(ml);
+    close227(t);
+}
+
+// 227r: the legend and the dialog of a polar / parametric function follow its formulas
+void testFunctionFormulas227(ApplicationWindow *mw)
+{
+    for (int type : { int(FunctionCurve::Normal), int(FunctionCurve::Parametric),
+                      int(FunctionCurve::Polar) }) {
+        MultiLayer *ml = mw->newGraph(QStringLiteral("S227Fn"));
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        if (!g)
+            continue;
+        const bool one = type == FunctionCurve::Normal;
+        const QString var = one ? QStringLiteral("x") : QStringLiteral("t");
+        const QStringList before = one ? QStringList { QStringLiteral("sin(x)") }
+                                       : QStringList { QStringLiteral("1+cos(t)"), QStringLiteral("t") };
+        const QStringList after = one ? QStringList { QStringLiteral("cos(x)") }
+                                      : QStringList { QStringLiteral("2+sin(t)"), QStringLiteral("2*t") };
+        QList<double> range { 0.0, 6.0 };
+        g->newLegend();
+        check227(g->addFunctionCurve(mw, type, before, var, range, 50), "227r: function plotted");
+        const QString old = g->legend()->text();
+        check227(old.contains(before[0]), "227r: legend at first '" + old + "'");
+
+        FunctionDialog dlg(mw);
+        dlg.setCurveToModify(g, 0);
+        if (!one) {
+            QStringList formulas;
+            for (QComboBox *b : dlg.findChildren<QStackedWidget *>().value(0)->currentWidget()
+                                        ->findChildren<QComboBox *>())
+                formulas << b->currentText();
+            check227(formulas == before,
+                     QStringLiteral("227r: type %1: the dialog shows '%2'")
+                             .arg(type).arg(formulas.join(QStringLiteral("' and '"))));
+        }
+
+        check227(g->modifyFunctionCurve(mw, 0, type, after, var, range, 50), "227r: changed");
+        const QString now = g->legend()->text();
+        check227(now.contains(after[0]) && !now.contains(before[0]),
+                 QStringLiteral("227r: type %1: legend after the change '%2'").arg(type).arg(now));
+        const FunctionCurve *fc = dynamic_cast<const FunctionCurve *>(g->curve(0));
+        g->modifyFunctionCurve(mw, 0, type, before, var, range, 50);
+        check227(fc && g->legend()->text() == old,
+                 "227r: legend after changing back '" + g->legend()->text() + "'");
+        close227(ml);
+    }
+}
+// 227s: a text column never becomes an invented error (it gave the number of the row)
+void testErrorsFromText227(ApplicationWindow *mw)
+{
+    Table *t = mw->newTable(QStringLiteral("S227Err"), 3, 3);
+    for (int r = 0; r < 3; ++r) {
+        t->setCell(r, 0, r);
+        t->setCell(r, 1, 10.0 + r);
+    }
+    t->column(2)->setColumnMode(SciDAVis::ColumnMode::Text);
+    t->column(2)->setTextAt(0, QString::fromUtf8("\xc2\xb1" "0.5"));
+    t->column(2)->setTextAt(1, QStringLiteral("0.4"));
+    t->column(2)->setTextAt(2, QStringLiteral("n/a"));
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g && g->addErrorBars(t->colName(1), t, t->colName(2)), "227s: error bars added");
+    if (!g)
+        return;
+    const auto *er = dynamic_cast<const QwtErrorPlotCurve *>(g->curve(1));
+    check227(er && er->dataSize() == 3 && std::isnan(er->errors()[0])
+                     && qAbs(er->errors()[1] - 0.4) < 1e-12 && std::isnan(er->errors()[2]),
+             "227s: errors read from a text column");
+    close227(ml);
+    close227(t);
+}
+// 227t: a curve keeps its error bars when it is turned into bars and back
+void testErrorBarsOfConvertedCurve227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Conv"), { 1, 2, 3 }, { 10, 20, 15 });
+    t->addColumns(1);
+    for (int r = 0; r < 3; ++r)
+        t->setCell(r, 2, 0.5 + r);
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g && g->addErrorBars(t->colName(1), t, t->colName(2)), "227t: error bars added");
+    if (!g)
+        return;
+    for (int type : { Graph::VerticalBars, Graph::HorizontalBars, Graph::VerticalBars,
+                      Graph::LineSymbols }) {
+        const int now = CurveStyleOps::convertCurveTypeKeepingStyle(g, 0, Graph::CurveType(type));
+        check227(now == 0 && g->curves() == 2 && g->curveType(0) == type,
+                 "227t: type " + QString::number(type) + ": curve " + QString::number(now) + " of "
+                         + QString::number(g->curves()));
+        auto *er = dynamic_cast<QwtErrorPlotCurve *>(g->curve(1));
+        check227(er && er->masterCurve() == g->curve(0) && er->dataSize() == 3
+                         && er->x(1) == g->curve(0)->x(1) && er->y(1) == g->curve(0)->y(1)
+                         && er->errorValue(1) == 1.5
+                         && er->xErrors() == (type == Graph::HorizontalBars),
+                 "227t: type " + QString::number(type) + ": error bars of the converted curve");
+    }
+    close227(ml);
+    close227(t);
+}
+// 227u: the axis shows the whole whiskers of a box whose whiskers are a number of SD or SE
+void testLongWhiskersInRange227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Whisk"), { 1, 2, 3 }, { 10, 11, 12 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Box);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    auto *box = g ? dynamic_cast<BoxCurve *>(g->curve(0)) : nullptr;
+    check227(box, "227u: box plot");
+    if (!box)
+        return;
+    const auto shows = [&](double lo, double hi) {
+        g->plotWidget()->replot();
+        const QwtScaleDiv *d = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
+        return d->lowerBound() <= lo && d->upperBound() >= hi;
+    };
+    box->setWhiskersRange(BoxCurve::SD, 3.0); // mean 11, SD 1
+    check227(shows(8.0, 14.0), "227u: whiskers of 3 SD are cut off");
+    box->setWhiskersRange(BoxCurve::None, 0.0);
+    box->setBoxRange(BoxCurve::SD, 4.0);
+    check227(shows(7.0, 15.0), "227u: a box of 4 SD is cut off");
+    close227(ml);
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -844,6 +1127,13 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testSmallCustomZRange227(mw);
     testGraphOfSmallValues227(mw);
     testTitleLongerThanAxis227(mw);
+    testFramePresetKeepsCurveAxes227(mw);
+    testValuesOnBinEdges227(mw);
+    testTickFormula227(mw);
+    testFunctionFormulas227(mw);
+    testErrorsFromText227(mw);
+    testErrorBarsOfConvertedCurve227(mw);
+    testLongWhiskersInRange227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

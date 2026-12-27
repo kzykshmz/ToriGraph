@@ -41,6 +41,19 @@
 
 namespace {
 
+//! The number in a text cell, NaN if it is none (such as "±0.5").
+double numberInText(const QString &text)
+{
+    for (QLocale locale : { QLocale(), QLocale::c() }) {
+        locale.setNumberOptions(QLocale::RejectGroupSeparator);
+        bool ok = false;
+        const double v = locale.toDouble(text, &ok);
+        if (ok)
+            return v;
+    }
+    return std::numeric_limits<double>::quiet_NaN();
+}
+
 // Fallback for StackPercent100 when scale / maxAbs overflows (tiny positive maxAbs < ~1e-306):
 // compute (e / maxAbs) * (100 / absTotal) directly so error bars stay accurate and finite.
 double scalePercent100Error(const QwtBarCurve *bar, int idx, double e)
@@ -670,7 +683,7 @@ bool QwtErrorPlotCurve::loadData()
             && !errCol->isMasked(row)) {
             switch (errCol->columnMode()) {
             case SciDAVis::ColumnMode::Text:
-                e = double(row + 1);
+                e = numberInText(errCol->textAt(row));
                 break;
             case SciDAVis::ColumnMode::DateTime:
                 e = errCol->dateTimeAt(row).toMSecsSinceEpoch() / 86400000. + 2440587.5;

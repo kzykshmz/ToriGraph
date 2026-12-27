@@ -66,6 +66,8 @@ public:
 
     //! Bounding rectangle in paint coordinates.
     QRect rect() const;
+    //! rect(), or for a plain text without frame and background only its letters.
+    QRect filledRect() const;
     //! Bounding rectangle in plot coordinates.
     virtual QwtDoubleRect boundingRect() const;
 

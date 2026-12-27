@@ -661,6 +661,24 @@ QwtDoubleRect BoxCurve::boundingRect() const
     rect.setTop(rect.top() - dy);
     rect.setBottom(rect.bottom() + dy);
 
+    // a box or whiskers given as a number of SD or SE can reach beyond the data
+    double reach = 0.0;
+    for (const auto &range : { qMakePair(b_range, b_coeff), qMakePair(w_range, w_coeff) }) {
+        if (range.first == SD || range.first == SE)
+            reach = qMax(reach, range.second / (range.first == SE ? sqrt(double(dataSize())) : 1.0));
+    }
+    if (reach > 0.0 && dataSize() > 1) {
+        QVector<double> v(dataSize());
+        for (int i = 0; i < v.size(); ++i)
+            v[i] = y(i);
+        const double mean = gsl_stats_mean(v.constData(), 1, v.size());
+        reach *= gsl_stats_sd(v.constData(), 1, v.size());
+        if (std::isfinite(mean) && std::isfinite(reach)) {
+            rect.setTop(qMin(rect.top(), mean - reach));
+            rect.setBottom(qMax(rect.bottom(), mean + reach));
+        }
+    }
+
     rect.setLeft(rect.left() - 0.5);
     rect.setRight(rect.right() + 0.5);
     return rect;

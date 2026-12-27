@@ -1690,6 +1690,9 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                                         cv->endRow());
                     ((QwtPieCurve *)c)->setRay(((QwtPieCurve *)cv)->ray());
                     ((QwtPieCurve *)c)->setFirstColor(((QwtPieCurve *)cv)->firstColor());
+                    ((QwtPieCurve *)c)->setLabelColumn(((QwtPieCurve *)cv)->labelColumn());
+                    ((QwtPieCurve *)c)
+                            ->setShownLegendEntries(((QwtPieCurve *)cv)->shownLegendEntries());
                 } else if (style == Function || !cv) {
                     if (FunctionCurve *fcSrc = dynamic_cast<FunctionCurve *>(it)) {
                         c = new FunctionCurve(parent, srcPc->title().text());
@@ -1866,7 +1869,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
 
         QwtScaleEngine *sc_engine = 0;
         if (d_axis_breaks[i].enabled || useMirrorBreak)
-            sc_engine = new PiecewiseBreakScaleEngine(activeBreak);
+            sc_engine = new PiecewiseBreakScaleEngine(activeBreak, g->breakAxisMaxMajor(i));
         else if (Plot::isLog10ScaleEngine(se))
             sc_engine = new QwtLog10ScaleEngine();
         else

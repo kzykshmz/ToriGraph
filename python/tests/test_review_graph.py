@@ -1024,3 +1024,252 @@ def test_legend_headroom_survives_a_cell_edit(rt: RoundTrip) -> None:
     rt.app.call("graph.set_axis", graph=name, axis="y", min=0, max=10)
     t.set_cell(0, "a", 9.2)
     assert state()[:2] == [0, 10]
+
+
+def _inspected(rt: RoundTrip, graph: str) -> Dict[str, Any]:
+    layer: Dict[str, Any] = rt.app.graph(graph).inspect()["layers"][0]
+    return layer
+
+
+def _pie_legend(rt: RoundTrip, graph: str) -> List[str]:
+    text = re.sub(r"(\\p\{\d+\}) ", r"\1", _inspected(rt, graph)["legend"]["text"])
+    return text.strip().split("\n")
+
+
+def test_pie_legend_follows_the_data(rt: RoundTrip) -> None:
+    """R4-graphcore-1: the slices changed, the percentages and names in the legend did not."""
+    t = rt.app.create_table("Pie", data={"cat": ["a", "b", "c", "d"], "v": [10, 20, 70, 0]})
+    name = rt.app.plot_pie(t, "v", graph_name="pie").name
+    fresh = ["\\p{1}a (10.0%)", "\\p{2}b (20.0%)", "\\p{3}c (70.0%)"]
+    assert _pie_legend(rt, name) == fresh
+    t.set_cell(1, "v", 120)
+    assert _pie_legend(rt, name) == ["\\p{1}a (5.0%)", "\\p{2}b (60.0%)", "\\p{3}c (35.0%)"]
+    t.undo()
+    assert _pie_legend(rt, name) == fresh
+    # slices that go and come, also when all of them are gone for a while
+    t.set_cell(0, "v", 0)
+    assert _pie_legend(rt, name) == ["\\p{1}b (22.2%)", "\\p{2}c (77.8%)"]
+    t.set_cell(3, "v", 10)
+    t.set_cell(0, "v", 0.0)
+    assert _pie_legend(rt, name) == ["\\p{1}b (20.0%)", "\\p{2}c (70.0%)", "\\p{3}d (10.0%)"]
+    t.set_column("v", [0, 0, 0, 0])
+    t.set_column("v", [10, 20, 70, 0])
+    assert _pie_legend(rt, name) == fresh
+    t.set_cell(2, "cat", "Z")
+    assert _pie_legend(rt, name)[2] == "\\p{3}Z (70.0%)"
+    # what the user wrote stays, only the numbers and the colours follow
+    rt.app.graph(name).set_legend(text="Shares\n\\p{1} phase a, 10.0 %\n\\p{2} b\n\\p{3} 70 of 100")
+    t.set_cell(1, "v", 120)
+    expected = ["Shares", "\\p{1}phase a, 5.0 %", "\\p{2}b", "\\p{3}70 of 100"]
+    _assert_all(rt.after_each_way(name, lambda g: _pie_legend(rt, g)), expected)
+    # the reopened pie and its copy go on following
+    t = rt.app.table("Pie")
+    rt.app.clone_window(name, "pie_copy")
+    t.set_cell(1, "v", 20)
+    t.set_cell(1, "cat", "beta")
+    for g in (name, "pie_copy"):
+        assert _pie_legend(rt, g) == [
+            "Shares", "\\p{1}phase a, 10.0 %", "\\p{2}beta", "\\p{3}70 of 100"
+        ]
+
+
+def test_pie_legend_leaves_out_empty_slices(rt: RoundTrip) -> None:
+    """A row with 0 has no slice, but its legend entry took the colour of the next one."""
+    t = rt.app.create_table(
+        "Zero", data={"cat": ["a", "b", "c"], "v": [0, 25, 75], "other": ["p", "q", "r"]}
+    )
+    name = rt.app.plot_pie(t, "v").name
+    assert _pie_legend(rt, name) == ["\\p{1}b (25.0%)", "\\p{2}c (75.0%)"]
+    # the names come from the column that was asked for, also for a slice that comes later
+    name = rt.app.call("plot.pie", table="Zero", col="v", label_col="other")["name"]
+    t.set_cell(0, "v", 100)
+    assert _pie_legend(rt, name) == ["\\p{1}p (50.0%)", "\\p{2}q (12.5%)", "\\p{3}r (37.5%)"]
+
+
+def test_error_bars_need_a_numeric_column(rt: RoundTrip) -> None:
+    """R4-graphcore-5: cells like '±0.5' (a text column) gave bars as long as the row number."""
+    t = rt.app.create_table(
+        "Err", data={"x": [1, 2, 3], "y": [5, 6, 7], "e": ["±0.5", "±0.4", "±0.3"], "n": [1, 2, 1]}
+    )
+    for kwargs in ({"y_err_col": "e"}, {"y_err_cols": ["e"]}, {"x_err_col": "e"}):
+        with pytest.raises(tg.ToriGraphError, match="'e'"):
+            rt.app.call("plot.xy", table="Err", x_col="x", y_cols=["y"], **kwargs)
+    g = rt.app.plot_xy(t, "x", ["y"])
+    with pytest.raises(tg.ToriGraphError, match="'e'"):
+        g.add_error_bars("e")
+    assert g.add_error_bars("n")["ok"]
+
+
+def test_shared_axes_keep_one_range_after_an_edit(rt: RoundTrip) -> None:
+    """R4-graphcore-6: with equal ranges nothing tied the panel without numbers to the other."""
+    x, y = [1, 2, 3, 4, 5], [1, 3, 5, 7, 9.5]
+    rt.app.create_table("SA", data={"x": x, "y": y})
+    b = rt.app.create_table("SB", data={"x": x, "y": y[::-1]})
+    names = [rt.app.plot_xy(t, "x", ["y"]).name for t in ("SA", "SB")]
+    before = rt.axis(names[0], "y")
+    merged = rt.app.call(
+        "graph.merge_graphs", graphs=names, rows=1, cols=2, share_y=True, hide_inner_axes=True
+    )
+
+    def ranges() -> List[Any]:
+        layers = rt.app.graph(merged["name"]).inspect()["layers"]
+        return [[ly["axes"]["y"][k] for k in ("min", "max", "major_ticks")] for ly in layers]
+
+    assert ranges() == [[before[k] for k in ("min", "max", "major_ticks")]] * 2
+    b.set_column("y", [10 * v for v in y])
+    assert ranges()[0] == ranges()[1]
+
+
+def test_pole_figure_prints_a_small_maximum(rt: RoundTrip) -> None:
+    """R4-graphcore-7: 'max = 0' beside a colour bar up to 0.45."""
+    alpha = [a for a in range(0, 91, 10) for _ in range(0, 360, 30)]
+    beta = [b for _ in range(0, 91, 10) for b in range(0, 360, 30)]
+    for top, shown in ((0.45, r"0\.45"), (1.4, "1.4"), (12345, "12345")):
+        values = [0.05 * top] * len(alpha)
+        values[36] = top
+        t = rt.app.create_table("Pole", data={"a": alpha, "b": beta, "i": values})
+        name = rt.app.plot_pole_figure(t, "a", "b", "i", mrd=False).name
+        texts = " ".join(m["text"] for m in _inspected(rt, name)["text_markers"])
+        assert re.search(rf"max = ({shown}) ", texts), texts
+
+
+def test_normalised_curves_ignore_masked_points(rt: RoundTrip) -> None:
+    """R4-graphcore-11: a masked outlier left the curve flat at 0.02 of its band."""
+    t = rt.app.create_table("Mask", data={"x": list(range(6)), "a": [0, 1, 2, 1, 100, 0]})
+    t.mask_rows([4])
+    name = rt.app.plot_waterfall(t, "x", ["a"], normalize=True).name
+
+    def top() -> float:
+        return round(float(_inspected(rt, name)["curves"][0]["data_bounds"]["y_max"]), 6)
+
+    assert top() == 1
+    t.unmask_rows([4])
+    assert top() == 1
+    assert _inspected(rt, name)["curves"][0]["valid_points"] == 6
+    t.set_cell(4, "a", 200)
+    t.mask_rows([4])
+    assert top() == 1
+
+
+def test_category_axis_survives_a_cell_edit(rt: RoundTrip) -> None:
+    """R4-workflow-5: 0.5..4.5 became 0..5 with minor ticks until the project was reopened."""
+    names = ["T4", "T6", "T73", "RRA"]
+    t = rt.app.create_table("Cat", data={"cat": names, "h": [140, 192, 168, 188]})
+    keys = ("min", "max", "major_ticks", "minor_ticks", "tick_labels", "show_labels")
+    for kind in ("vertical_bars", "horizontal_bars", "line_symbol"):
+        axis = "y" if kind == "horizontal_bars" else "x"
+        name = rt.app.plot_xy(t, "cat", ["h"], style=kind, graph_name=f"cat_{kind}").name
+
+        def state(name: str = name, axis: str = axis) -> List[Any]:
+            return [rt.axis(name, axis).get(k) for k in keys]
+
+        fresh = state()
+        assert fresh[2] == [1, 2, 3, 4], kind
+        t.set_cell(0, "h", 150)
+        assert state() == fresh, kind
+        t.undo()
+        assert state() == fresh, kind
+        rt.app.call("graph.set_axis", graph=name, axis=axis, show_labels=False)
+        t.set_cell(0, "h", 151)
+        assert state()[:3] + state()[5:] == fresh[:3] + [False], kind
+
+
+@pytest.mark.parametrize("kind", ["vertical_bars", "horizontal_bars", "line_symbol"])
+def test_category_names_follow_the_column_after_reopen(rt: RoundTrip, kind: str) -> None:
+    """R4 lead-5: the graph showed the new name, the saved graph the old one."""
+    t = rt.app.create_table("Names", data={"cat": ["a", "b", "c"], "v": [1, 2, 3]})
+    axis = "y" if kind == "horizontal_bars" else "x"
+    name = rt.app.plot_xy(t, "cat", ["v"], style=kind, graph_name="names").name
+
+    def labels(graph: str) -> List[str]:
+        return [str(s) for s in rt.axis(graph, axis)["tick_labels"] if s]
+
+    t.set_cell(2, "cat", "Z")
+    _assert_all(rt.after_each_way(name, labels), ["a", "b", "Z"])
+    t = rt.app.table("Names")
+    t.set_cell(0, "cat", "A")
+    assert labels(name) == ["A", "b", "Z"]
+    # a name given by hand stays, the others go on following
+    rt.app.graph(name).set_category_labels(axis, ["A", "second", "Z"])
+    t.set_cell(2, "cat", "c")
+    t.set_cell(1, "cat", "B")
+    _assert_all(rt.after_each_way(name, labels), ["A", "second", "c"])
+    t = rt.app.table("Names")
+    t.resize(rows=4)
+    t.set_cell(3, "cat", "d")
+    t.set_cell(3, "v", 4)
+    _assert_all(rt.after_each_way(name, labels), ["A", "second", "c", "d"])
+
+
+@pytest.mark.parametrize("cat", [["a", "b", "c"], [1, 2, 3]], ids=["text", "numbers"])
+@pytest.mark.parametrize("data", [[10, 20, 15], [-10, 20, 15]], ids=["positive", "signed"])
+def test_long_horizontal_bar_is_not_cut_off(rt: RoundTrip, cat: List[Any], data: List[float]) -> None:
+    """R4 lead-1: plot_bars(horizontal=True) kept 0..22.8 when a bar became 90 long."""
+    t = rt.app.create_table("Long", data={"cat": cat, "v": data})
+
+    def limits(graph: str) -> List[float]:
+        a = rt.axis(graph, "x")
+        return [round(float(a[k]), 6) for k in ("min", "max")]
+
+    name = rt.app.plot_bars(t, "cat", ["v"], horizontal=True, graph_name="long").name
+    first = limits(name)
+    t.set_cell(1, "v", 90)
+    assert limits(name)[1] > 90
+    again = rt.app.plot_bars(t, "cat", ["v"], horizontal=True, graph_name="again").name
+    assert limits(name) == limits(again)
+    _assert_all(rt.after_each_way(name, limits), limits(again))
+    t = rt.app.table("Long")
+    t.set_cell(1, "v", 20)
+    assert limits(name) == first
+    # a range the user set stays
+    rt.app.call("graph.set_axis", graph=name, axis="x", min=0, max=25)
+    t.set_cell(1, "v", 90)
+    assert limits(name) == [0, 25]
+
+
+def test_axis_break_keeps_its_ticks_after_an_edit(rt: RoundTrip) -> None:
+    """R4 lead-1: ticks 2, 4, 10 became 1, 2, 3, 4, 6, 7, ... until the project was reopened."""
+    t = rt.app.create_table("Brk", data={"x": [1, 2, 3, 4, 5], "y": [3, 5, 4, 8, 9]})
+    g = rt.app.plot_xy(t, "x", ["y"], style="line", graph_name="brk")
+    g.set_axis_break("y", start=4.5, end=5.5)
+
+    def ticks(graph: str) -> List[Any]:
+        a = rt.axis(graph, "y")
+        return [a["min"], a["max"], a["major_ticks"]]
+
+    first = ticks("brk")
+    t.set_cell(1, "y", 5.2)
+    assert ticks("brk") == first
+    t.set_cell(1, "y", 20)
+    _assert_all(rt.after_each_way("brk", ticks), ticks("brk"))
+
+
+def test_text_beside_a_reference_line_cuts_only_its_own_width(rt: RoundTrip, tmp_path: Path) -> None:
+    """R4-workflow-6: one letter removed 11 mm of a dashed line."""
+    t = rt.app.create_table("Ref", data={"x": [0, 10], "y": [0, 400]})
+
+    def missing(graph: str, **kwargs: Any) -> float:
+        g = rt.app.plot_xy(t, "x", ["y"], style="line", graph_name=graph)
+        g.set_axis("x", min=0, max=10)
+        g.set_axis("y", min=0, max=400)
+        g.apply_style_preset("isij_85mm")
+        g.set_legend(visible=False)
+        g.add_reference_line(200, color="#ff0000", style="solid")
+        g.add_text("A", 2, 212, **kwargs)
+        f = tmp_path / f"{graph}.svg"
+        rt.app.call("graph.export", graph=graph, path=str(f))
+        runs = []
+        for tag in re.findall(r'<g[^>]*stroke="#ff0000".*?</g>', f.read_text("utf-8"), re.S):
+            for d in re.findall(r'(?:points| d)="([^"]*)"', tag):
+                xs = [float(v) for v in re.findall(r"(-?[\d.]+),-?[\d.]+", d)]
+                if len(xs) >= 2:
+                    runs.append((min(xs), max(xs)))
+        runs.sort()
+        assert runs, graph
+        total = max(r[1] for r in runs) - runs[0][0]
+        return 100 * sum(max(0.0, b[0] - a[1]) for a, b in zip(runs, runs[1:])) / total
+
+    assert 1 < missing("ref_plain") < 10
+    # with a frame or a background the whole box is left out, as before
+    assert missing("ref_framed", frame=True) > 15
+    assert missing("ref_filled", background_color="#ffffcc") > 15

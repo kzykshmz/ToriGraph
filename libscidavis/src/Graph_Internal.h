@@ -231,7 +231,8 @@ inline void setToriAxisUserLocked(QwtPlot *plot, int axis, bool locked)
 class PiecewiseBreakScaleEngine : public QwtLinearScaleEngine
 {
 public:
-    explicit PiecewiseBreakScaleEngine(const Graph::AxisBreakSpec &spec);
+    //! \a maxMajor: most major ticks of the axis, however many are asked for later.
+    explicit PiecewiseBreakScaleEngine(const Graph::AxisBreakSpec &spec, int maxMajor = 100);
 
     QwtScaleTransformation *transformation() const override;
     void autoScale(int maxNumSteps, double &x1, double &x2, double &stepSize) const override;
@@ -240,6 +241,7 @@ public:
 
 private:
     Graph::AxisBreakSpec d_spec;
+    int d_max_major;
 };
 
 //! Log10 engine for auto-scaled axes whose data contain zero or negative values.
