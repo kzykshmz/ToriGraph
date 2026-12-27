@@ -30,7 +30,9 @@
 #include "String2DateTimeFilter.h"
 #include "NumericDateTimeBaseFilter.h"
 #include <QRegularExpression>
+#include <QLocale>
 #include <QStringList>
+#include "core/column/Column.h"
 #include "lib/XmlStreamReader.h"
 #include <QXmlStreamWriter>
 
@@ -181,6 +183,28 @@ QTime parseTimeOfDay(const QString &text, const QStringList &formats)
     }
     return QTime();
 }
+
+//! QDate::fromString() puts a two-digit year in 1900-1999; read it as 1950-2049.
+QDate withCentury(const QDate &date, const QString &format)
+{
+    if (date.isValid() && date.year() < 1950 && format.contains(QLatin1String("yy"))
+        && !format.contains(QLatin1String("yyyy")))
+        return date.addYears(100);
+    return date;
+}
+
+//! A date of three fields of one or two digits with the same separator ("26/12/24", "1.2.26").
+QRegularExpressionMatch matchShortDate(const QString &text)
+{
+    static const QRegularExpression rx(
+            QStringLiteral("^\\s*(\\d{1,2})([-/.])(\\d{1,2})\\2(\\d{2}|\\d)(?=[\\s,]|$)"));
+    return rx.match(text);
+}
+
+QDate shortDate(int year, int month, int day)
+{
+    return QDate(year < 50 ? 2000 + year : 1900 + year, month, day);
+}
 } // namespace
 
 const QStringList String2DateTimeFilter::date_formats = {
@@ -212,6 +236,62 @@ QDateTime String2DateTimeFilter::dateTimeAt(int row) const
     return NumericDateTimeBaseFilter::localWallClock(wallClockFromText(input_value));
 }
 
+//! "26/12/24" is 26 Dec 2024 (d/M/yy) or 24 Dec 2026 (yy/M/d). All rows are read in one order:
+//! the one that reads every row, else the one with the shorter time between the first and the
+//! last date, else the order of the system's short dates. A year 00-12 comes first only if no
+//! other order is possible ("01/02/26").
+String2DateTimeFilter::ShortDateOrder
+String2DateTimeFilter::shortDateOrder(const QString &text) const
+{
+    // (a cell that is typed is not in a Column of its own: its text alone decides)
+    const auto *column = dynamic_cast<const Column *>(d_inputs.value(0));
+    if (column && d_short_date_order != ShortDateOrder::Unknown)
+        return d_short_date_order;
+
+    bool dayFirst = true, yearFirst = true, lateYears = true;
+    QDate dayMin, dayMax, yearMin, yearMax;
+    auto add = [&](const QString &cell) {
+        const QRegularExpressionMatch m = matchShortDate(cell);
+        if (!m.hasMatch())
+            return;
+        const int a = m.captured(1).toInt(), b = m.captured(3).toInt(), c = m.captured(4).toInt();
+        const QDate dayDate = shortDate(c, b, a), yearDate = shortDate(a, b, c);
+        if (!dayDate.isValid() && !yearDate.isValid())
+            return; // not a date in either order
+        dayFirst = dayFirst && dayDate.isValid();
+        yearFirst = yearFirst && yearDate.isValid();
+        lateYears = lateYears && a > 12;
+        if (dayDate.isValid()) {
+            dayMin = dayMin.isValid() ? qMin(dayMin, dayDate) : dayDate;
+            dayMax = dayMax.isValid() ? qMax(dayMax, dayDate) : dayDate;
+        }
+        if (yearDate.isValid()) {
+            yearMin = yearMin.isValid() ? qMin(yearMin, yearDate) : yearDate;
+            yearMax = yearMax.isValid() ? qMax(yearMax, yearDate) : yearDate;
+        }
+    };
+    if (column) {
+        for (int row = 0; row < column->rowCount(); ++row)
+            add(column->textAt(row));
+    } else {
+        add(text);
+    }
+
+    ShortDateOrder order = ShortDateOrder::DayFirst;
+    if (yearFirst && !dayFirst) {
+        order = ShortDateOrder::YearFirst;
+    } else if (yearFirst && lateYears) {
+        const qint64 daySpan = dayMin.daysTo(dayMax), yearSpan = yearMin.daysTo(yearMax);
+        const bool systemYearFirst =
+                QLocale().dateFormat(QLocale::ShortFormat).startsWith(QLatin1Char('y'));
+        if (yearSpan < daySpan || (yearSpan == daySpan && systemYearFirst))
+            order = ShortDateOrder::YearFirst;
+    }
+    if (column)
+        d_short_date_order = order;
+    return order;
+}
+
 QDateTime String2DateTimeFilter::wallClockFromText(const QString &input_value) const
 {
     if (input_value.isEmpty())
@@ -220,7 +300,7 @@ QDateTime String2DateTimeFilter::wallClockFromText(const QString &input_value) c
     // first try the selected format string d_format
     const QDateTime result = QDateTime::fromString(input_value, d_format);
     if (result.isValid())
-        return QDateTime(result.date(), result.time(), Qt::UTC);
+        return QDateTime(withCentury(result.date(), d_format), result.time(), Qt::UTC);
 
     // ISO 8601 with 'T', a time zone or sub-millisecond digits (see parseIso8601DateTime)
     const IsoDateTime iso = parseIso8601DateTime(input_value.trimmed());
@@ -306,10 +386,16 @@ QDateTime String2DateTimeFilter::wallClockFromText(const QString &input_value) c
     }
 
     // try to find a valid date
-    for (const auto& format : date_formats) {
-        date_result = QDate::fromString(date_string, format);
-        if (date_result.isValid())
-            break;
+    const QRegularExpressionMatch shortMatch = matchShortDate(date_string);
+    if (shortMatch.hasMatch() && shortDateOrder(date_string) == ShortDateOrder::YearFirst) {
+        date_result = shortDate(shortMatch.captured(1).toInt(), shortMatch.captured(3).toInt(),
+                                shortMatch.captured(4).toInt());
+    } else {
+        for (const auto &format : date_formats) {
+            date_result = withCentury(QDate::fromString(date_string, format), format);
+            if (date_result.isValid())
+                break;
+        }
     }
     // try to find a valid time
     const QTime time_result = parseTimeOfDay(time_string, time_formats);

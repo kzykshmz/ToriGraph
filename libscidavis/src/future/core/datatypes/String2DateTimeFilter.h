@@ -99,6 +99,12 @@ private:
     //! UTC offset (seconds east) of the first value with a zone designator
     mutable int d_zone_offset_secs = 0;
 
+    //! Order of the fields of dates with a two-digit year ("26/12/24")
+    enum class ShortDateOrder { Unknown, DayFirst, YearFirst };
+    //! Order in the rows of the input, decided once for the whole column
+    mutable ShortDateOrder d_short_date_order = ShortDateOrder::Unknown;
+    ShortDateOrder shortDateOrder(const QString &text) const;
+
     static const QStringList date_formats;
     static const QStringList time_formats;
 
@@ -140,6 +146,12 @@ public:
     }
 
 protected:
+    void inputDataChanged(const AbstractColumn *source) override
+    {
+        d_short_date_order = ShortDateOrder::Unknown;
+        AbstractSimpleFilter::inputDataChanged(source);
+    }
+
     //! Using typed ports: only string inputs are accepted.
     virtual bool inputAcceptable(int, const AbstractColumn *source)
     {
