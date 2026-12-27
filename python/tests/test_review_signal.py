@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pytest
@@ -506,3 +507,87 @@ def test_color_scatter_takes_one_limit(tg_app: tg.Session) -> None:
     assert (r["z_min"], r["z_max"]) == (15, 30)
     r = tg_app.call("plot.color_scatter", table=t.name, x="x", y="y", z="z", z_max=25)
     assert (r["z_min"], r["z_max"]) == (10, 25)
+
+
+# ------------------------------------------------------------------ round 5: noise, masks, units
+
+
+def _noise(n: int, sigma: float, seed: int = 1) -> List[float]:
+    rnd = random.Random(seed)
+    return [rnd.gauss(0.0, sigma) for _ in range(n)]
+
+
+def _peak(x: float, height: float, center: float, fwhm: float) -> float:
+    return height * math.exp(-4 * math.log(2) * ((x - center) / fwhm) ** 2)
+
+
+def _integrated(app: tg.Session, x: Sequence[float], y: Sequence[float], **kw: Any) -> Dict[str, Any]:
+    app.new_project(force=True)
+    _, g = _plot(app, x, y)
+    r = app.analyze_peaks(graph=g, profile="Gauss", integrate=True, **kw)
+    return app.table(r["integration_table"]).get_data_dict()
+
+
+def test_peak_integration_does_not_collect_the_noise_of_the_baseline(tg_app: tg.Session) -> None:
+    """R5-metamorphic-1: negative residuals were cut to 0, so every stretch of baseline added area."""
+    true_area = 10 * 1.5 * math.sqrt(math.pi / (4 * math.log(2)))
+    for x_max in (12, 50, 200):
+        n = 20 * x_max + 1
+        x = [0.05 * i for i in range(n)]
+        y = [_peak(v, 10, 6, 1.5) + e for v, e in zip(x, _noise(n, 0.2))]
+        for baseline in ("none", "constant"):
+            t = _integrated(tg_app, x, y, peak_count=1, baseline=baseline)
+            # 4 standard deviations of the sum of the noise
+            tol = 4 * 0.2 * 0.05 * math.sqrt(n)
+            assert t["IntegratedArea"][0] == pytest.approx(true_area, abs=tol), (x_max, baseline)
+            assert t["Centroid"][0] == pytest.approx(6.0, abs=0.15), (x_max, baseline)
+
+
+def test_peak_integration_shares_the_area_between_two_noisy_peaks(tg_app: tg.Session) -> None:
+    n = 2001
+    x = [0.05 * i for i in range(n)]
+    y = [
+        _peak(v, 10, 20, 1.5) + _peak(v, 5, 30, 1.5) + e for v, e in zip(x, _noise(n, 0.1, seed=2))
+    ]
+    for negative in (False, True):
+        t = _integrated(
+            tg_app, x, y, peak_count=2, baseline="none", allow_negative=negative
+        )
+        assert t["IntegratedArea"] == pytest.approx([15.967, 7.984], abs=0.7)
+        assert t["AreaPercent"] == pytest.approx([66.7, 33.3], abs=2.0)
+        assert t["Centroid"] == pytest.approx([20.0, 30.0], abs=0.15)
+
+
+def test_peak_integration_leaves_out_a_dip_of_the_other_sign(tg_app: tg.Session) -> None:
+    """An endothermic dip next to an exothermic peak is not part of the area of that peak."""
+    x = [0.05 * i for i in range(801)]
+    for sigma in (0.0, 0.1):
+        y = [
+            _peak(v, 10, 10, 1.5) - _peak(v, 6, 25, 1.5) + e
+            for v, e in zip(x, _noise(len(x), sigma, seed=3))
+        ]
+        for negative in (False, True):
+            t = _integrated(tg_app, x, y, peak_count=1, baseline="none", allow_negative=negative)
+            assert t["IntegratedArea"][0] == pytest.approx(15.967, abs=0.01 if sigma == 0 else 0.7)
+            assert t["Centroid"][0] == pytest.approx(10.0, abs=0.01 if sigma == 0 else 0.15)
+
+
+def _wls(x: Sequence[float], y: Sequence[float], w: Sequence[float]) -> Tuple[float, float]:
+    sw = sum(w)
+    mx = sum(a * b for a, b in zip(w, x)) / sw
+    my = sum(a * b for a, b in zip(w, y)) / sw
+    slope = sum(c * (a - mx) * (b - my) for a, b, c in zip(x, y, w)) / sum(
+        c * (a - mx) ** 2 for a, c in zip(x, w)
+    )
+    return slope, my - slope * mx
+
+
+# ------------------------------------------------------------------ round 5: merged graphs, scripts
+
+
+def _redraw(app: tg.Session, g: Any) -> Any:
+    source = g.to_python_script(standalone=False)
+    app.new_project(force=True)
+    exec(compile(source, "<to_python>", "exec"), {"app": app})
+    graphs = [w["name"] for w in app.list_windows() if w["type"] == "MultiLayer"]
+    return app.graph(graphs[-1])

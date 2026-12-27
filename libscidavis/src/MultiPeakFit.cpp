@@ -3664,6 +3664,17 @@ Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
         y_net[i] = d_negative_peaks_allowed ? std::abs(y_signed[i]) : std::max(0.0, y_signed[i]);
     }
 
+    // Noise of the data, from the median size of the 4th differences (a smooth curve has almost none)
+    double noise = 0.0;
+    if (n > 4) {
+        std::vector<double> d4(n - 4, 0.0);
+        for (size_t i = 0; i + 4 < n; ++i)
+            d4[i] = std::abs(y_signed[i] - 4.0 * y_signed[i + 1] + 6.0 * y_signed[i + 2]
+                             - 4.0 * y_signed[i + 3] + y_signed[i + 4]);
+        std::nth_element(d4.begin(), d4.begin() + ptrdiff_t(d4.size() / 2), d4.end());
+        noise = d4[d4.size() / 2] / (0.6745 * std::sqrt(70.0));
+    }
+
     // Determine peak centers from fitted results or initial guesses
     const std::vector<double> &parSrc = !d_last_results.empty() ? d_last_results : d_results;
     std::vector<double> centers(d_peaks, 0.0);
@@ -3758,23 +3769,59 @@ Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
         }
         double fwhm = std::abs(xR - xL);
 
+        const double signPk =
+                (d_negative_peaks_allowed && y_signed[maxIdx] < 0.0) ? -1.0 : 1.0;
+        auto yPk = [&](size_t i) { return signPk * y_signed[i]; };
+
+        // The area is the signed sum: the noise of the baseline has to cancel, so negative values
+        // count as they are. Only a real dip, deeper than the noise, is a peak of the other sign:
+        // this peak ends where the curve crosses zero on the way to it.
+        const double dip = -std::min(std::max(5.0 * noise, 0.02 * maxH), 0.5 * maxH);
+        size_t iFrom = maxIdx, iTo = maxIdx;
+        while (iFrom > iStart && yPk(iFrom - 1) >= dip)
+            --iFrom;
+        if (iFrom > iStart) {
+            while (iFrom < maxIdx && yPk(iFrom) < 0.0)
+                ++iFrom;
+        }
+        while (iTo < iEnd && yPk(iTo + 1) >= dip)
+            ++iTo;
+        if (iTo < iEnd) {
+            while (iTo > maxIdx && yPk(iTo) < 0.0)
+                --iTo;
+        }
+        // Far from the peak, noise would dominate the first moment: more than 3 FWHM away, the
+        // centroid only takes what still stands out from it.
+        size_t cFrom = iFrom, cTo = iTo;
+        for (size_t i = maxIdx; i > iFrom && cFrom == iFrom; --i) {
+            if (std::abs(d_x[i] - xc) > 3.0 * fwhm && yPk(i) < 3.0 * noise)
+                cFrom = i;
+        }
+        for (size_t i = maxIdx; i < iTo && cTo == iTo; ++i) {
+            if (std::abs(d_x[i] - xc) > 3.0 * fwhm && yPk(i) < 3.0 * noise)
+                cTo = i;
+        }
+
         double area = 0.0;
+        double centroidArea = 0.0;
         double absArea = 0.0;
         double moment1 = 0.0;
         for (size_t i = iStart; i < iEnd; ++i) {
+            const double yL = (i >= iFrom && i <= iTo) ? yPk(i) : 0.0;
+            const double yR = (i + 1 >= iFrom && i + 1 <= iTo) ? yPk(i + 1) : 0.0;
             double dx = std::abs(d_x[i + 1] - d_x[i]);
-            double segArea = 0.5 * (y_net[i] + y_net[i + 1]) * dx;
-            double segMoment = 0.5 * (d_x[i] * y_net[i] + d_x[i + 1] * y_net[i + 1]) * dx;
+            double segArea = 0.5 * (yL + yR) * dx;
             area += segArea;
-            absArea += std::abs(segArea);
-            moment1 += segMoment;
+            if (i + 1 >= cFrom && i <= cTo) {
+                centroidArea += segArea;
+                absArea += std::abs(segArea);
+                moment1 += 0.5 * (d_x[i] * yL + d_x[i + 1] * yR) * dx;
+            }
         }
-        double centroid = (area > 1e-12 * absArea) ? (moment1 / area) : xc;
-        const double signPk =
-                (d_negative_peaks_allowed && y_signed[maxIdx] < 0.0) ? -1.0 : 1.0;
+        double centroid = (centroidArea > 1e-12 * absArea) ? (moment1 / centroidArea) : xc;
 
         rows[m] = { m + 1, xc, signPk * maxH, fwhm, signPk * area, 0.0, centroid };
-        totalArea += area;
+        totalArea += std::abs(area);
     }
 
     for (int m = 0; m < d_peaks; ++m)
