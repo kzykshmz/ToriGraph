@@ -3169,7 +3169,9 @@ bool heldCurvesColumnsBack(const HeldRemovedCurves *held)
                 return false;
             if (!has(t, dc->title().text()))
                 return false;
-            if (!dynamic_cast<QwtErrorPlotCurve *>(dc) && !has(t, dc->xColumnName()))
+            // a histogram has no x column, only a placeholder for its name
+            if (!dynamic_cast<QwtErrorPlotCurve *>(dc) && !dynamic_cast<QwtHistogram *>(dc)
+                && !has(t, dc->xColumnName()))
                 return false;
         }
     }

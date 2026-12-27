@@ -738,6 +738,8 @@ bool BoxCurve::loadData()
                 val = cLocNoGroup.toDouble(yval, &valid_data);
             if (!valid_data)
                 continue;
+        } else if (yColType != SciDAVis::ColumnMode::Numeric) {
+            continue; // a date, month or weekday is no value here
         } else {
             val = y_col_ptr->valueAt(row);
         }

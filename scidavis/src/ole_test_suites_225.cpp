@@ -19,6 +19,8 @@
 #include "Spectrogram.h"
 #include "Matrix.h"
 #include "MyParser.h"
+#include "PythonAutomationServer.h"
+#include "QwtErrorPlotCurve.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -1886,6 +1888,135 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         Table::endUndoRedoReplay();
         check225(u->column(1)->formulaIntervals().isEmpty() && u->column(1)->formulaError().isEmpty(),
                  "225v: Undo of the formula takes the mark away");
+        app.saved = true;
+    }
+
+    // 225w: error bars, histograms, boxes, pies and vectors stay when their column gets a text or a
+    // date, and all curves of a closed table come back with it
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        PythonAutomationServer *srv = app.pythonAutomationServer();
+        int id = 22500;
+        auto rpc = [&](const char *method, const QJsonObject &params) {
+            const QJsonObject resp = srv->handleRpcRequest(QJsonObject{
+                    { "jsonrpc", "2.0" }, { "id", ++id }, { "method", method }, { "params", params } });
+            const QString error = resp.value("error").toObject().value("message").toString();
+            if (!error.isEmpty())
+                std::cerr << "  [225w] " << method << ": " << error.toStdString() << std::endl;
+            check225(error.isEmpty(), "225w: the command");
+        };
+        // every point of every curve, with the error values
+        auto drawn = [&](const char *graph) {
+            QStringList out;
+            for (MyWidget *w : app.windowsList()) {
+                if (!w->inherits("MultiLayer") || w->name() != QLatin1String(graph))
+                    continue;
+                for (QWidget *l : static_cast<MultiLayer *>(w)->graphPtrs()) {
+                    auto *g = static_cast<Graph *>(l);
+                    for (int c = 0; c < g->curves(); ++c) {
+                        QwtPlotCurve *curve = g->curve(c);
+                        QString s = curve->title().text() + QLatin1Char(':');
+                        const auto *er = dynamic_cast<QwtErrorPlotCurve *>(curve);
+                        for (int p = 0; p < curve->dataSize(); ++p)
+                            s += QStringLiteral(" %1,%2,%3")
+                                         .arg(curve->x(p))
+                                         .arg(curve->y(p))
+                                         .arg(er ? er->errorValue(p) : 0.0);
+                        out << s;
+                    }
+                }
+            }
+            return out;
+        };
+        auto fill = [&](const char *name) {
+            Table *t = table225(app, name, { "A", "B", "N" }, { 1, 2, 3, 4, 5 });
+            for (int r = 0; r < 5; ++r) {
+                t->setCell(r, 1, r + 3);
+                t->setCell(r, 2, 2 * r + 1);
+            }
+            return t;
+        };
+        struct Plot
+        {
+            const char *method;
+            QJsonObject params;
+            int curves;
+        };
+        const Plot plots[] = {
+            { "plot.xy", { { "x_col", "A" }, { "y_cols", QJsonArray{ "B" } }, { "y_err_col", "N" } }, 2 },
+            { "plot.histogram", { { "col", "N" } }, 1 },
+            { "plot.box", { { "cols", QJsonArray{ "B", "N" } } }, 2 },
+            { "plot.pie", { { "col", "N" } }, 1 },
+            { "plot.vectors",
+              { { "x_col", "A" }, { "y_col", "N" }, { "u_col", "B" }, { "v_col", "B" } },
+              1 },
+        };
+        int k = 0;
+        for (const Plot &p : plots) {
+            ++k;
+            const QByteArray name = "Keep" + QByteArray::number(k);
+            const QByteArray graph = "KeepG" + QByteArray::number(k);
+            Table *t = fill(name.constData());
+            QJsonObject params = p.params;
+            params["table"] = t->name();
+            params["graph_name"] = QString::fromLatin1(graph);
+            rpc(p.method, params);
+            const QStringList before = drawn(graph.constData());
+            check225(before.size() == p.curves, "225w: the plot");
+            const QJsonObject col{ { "table", t->name() }, { "col", "N" } };
+            QJsonObject cell = col, text = col, date = col;
+            cell["row"] = 1;
+            cell["value"] = "abc";
+            text["mode"] = "text";
+            date["mode"] = "datetime";
+            const QPair<const char *, QJsonObject> edits[] = {
+                { "table.set_cell", cell },
+                { "table.set_column_meta", text },
+                { "table.set_column_meta", date },
+            };
+            for (const auto &e : edits) {
+                rpc(e.first, e.second);
+                check225(t->column(2)->columnMode() != SciDAVis::ColumnMode::Numeric
+                                 && drawn(graph.constData()).size() == p.curves,
+                         "225w: the plot of a column that became text or a date must stay");
+                rpc("app.undo", { { "table", t->name() } });
+                const QStringList after = drawn(graph.constData());
+                if (after != before)
+                    std::cerr << "  [225w] " << p.method << " " << e.first << "\n    "
+                              << before.join(" | ").toStdString() << "\n    "
+                              << after.join(" | ").toStdString() << std::endl;
+                check225(after == before, "225w: Undo of the change must bring the plot back");
+            }
+            // the numbers in the other rows are still shown
+            rpc("table.set_cell", cell);
+            const QStringList edited = drawn(graph.constData());
+            check225(edited != before && edited.size() == p.curves
+                             && edited.last().count(QLatin1Char(',')) > 0,
+                     "225w: only the cell with the text is left out");
+            rpc("app.undo", { { "table", t->name() } });
+        }
+
+        // a table closed with a line graph, error bars and a histogram of it
+        const QString tn = fill("Hist225")->name();
+        rpc("plot.xy",
+            { { "table", tn }, { "x_col", "A" }, { "y_cols", QJsonArray{ "B", "N" } }, { "graph_name", "HL" } });
+        rpc("plot.xy",
+            { { "table", tn }, { "x_col", "A" }, { "y_cols", QJsonArray{ "B" } }, { "y_err_col", "N" }, { "graph_name", "HE" } });
+        rpc("plot.histogram", { { "table", tn }, { "col", "N" }, { "graph_name", "HH" } });
+        auto all = [&]() { return QList<QStringList>{ drawn("HL"), drawn("HE"), drawn("HH") }; };
+        const QList<QStringList> before = all();
+        check225(before.at(0).size() == 2 && before.at(1).size() == 2 && before.at(2).size() == 1,
+                 "225w: the three graphs");
+        rpc("app.close_window", { { "name", tn } });
+        check225(all().at(0).isEmpty() && all().at(2).isEmpty(), "225w: closed with the table");
+        rpc("app.undo", {});
+        check225(all() == before, "225w: Undo of closing the table must bring all curves back");
+        rpc("app.redo", {});
+        check225(all().at(0).isEmpty() && all().at(2).isEmpty(), "225w: Redo closes it again");
+        rpc("app.undo", {});
+        check225(all() == before, "225w: the second Undo must bring them back, too");
         app.saved = true;
     }
 
