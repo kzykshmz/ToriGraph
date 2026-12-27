@@ -117,30 +117,38 @@ bool isGroupedNumberTokenGlobal(const QString &tok)
     return kGroupedNumberRx.match(tok).hasMatch();
 }
 
-bool parseTableDoubleToken(const QString &s, double &outVal)
+bool parseTableDoubleToken(const QString &s, double &outVal, bool decimalComma = false)
 {
-    bool ok = false;
-    if (QLocale().decimalPoint() != QLatin1Char(',') && isGroupedNumberTokenGlobal(s)) {
-        QString noGroup = s;
-        noGroup.remove(QLatin1Char(','));
-        outVal = QLocale::c().toDouble(noGroup, &ok);
-        if (ok)
-            return true;
+    return AsciiTableImportFilter::parseCellNumber(s.trimmed(), outVal, decimalComma);
+}
+
+// Lines of numbers with decimal commas under a locale that uses them ("1,5\n2,5",
+// "Kraft\n1,5 2,5"): the ',' does not separate columns. A header with a ',' ("x,y") does.
+bool isDecimalCommaLines(const QStringList &lines)
+{
+    QLocale loc;
+    if (loc.decimalPoint() != QLatin1Char(','))
+        return false;
+    loc.setNumberOptions(QLocale::RejectGroupSeparator);
+    static const QRegularExpression blanks(QStringLiteral("\\s+"));
+    bool anyData = false, anyComma = false;
+    for (const QString &raw : lines) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        bool numbers = true;
+        for (const QString &tok : line.split(blanks)) {
+            bool ok = false;
+            loc.toDouble(tok, &ok);
+            numbers = numbers && (ok || AsciiTableImportFilter::isMissingDataToken(tok));
+        }
+        if (numbers)
+            anyComma = anyComma || line.contains(QLatin1Char(','));
+        else if (anyData || line.contains(QLatin1Char(',')))
+            return false;
+        anyData = anyData || numbers;
     }
-    outVal = QLocale::c().toDouble(s, &ok);
-    if (ok)
-        return true;
-    outVal = QLocale().toDouble(s, &ok);
-    if (ok)
-        return true;
-    QString alt = s;
-    alt.replace(QLatin1Char(','), QLatin1Char('.'));
-    outVal = QLocale::c().toDouble(alt, &ok);
-    if (ok)
-        return true;
-    // As the text import reads them: full-width digits from Japanese Excel ("１２３", "－４．５")
-    // and Fortran exponents ("1.0D+00").
-    return AsciiTableImportFilter::parseNumberToken(s.trimmed(), outVal);
+    return anyComma;
 }
 } // namespace
 
@@ -509,7 +517,10 @@ QChar Table::pastedSeparator(const QString &text)
     src.replace(QLatin1Char('\r'), QLatin1Char('\n'));
     const bool literalQuotes =
             !src.contains(QLatin1Char('"')) || pastedQuotesUnclosed(src, QChar());
-    for (const QChar target : { QLatin1Char('\t'), QLatin1Char(','), QLatin1Char(';') }) {
+    // ("0,5;1,25" where ',' is the decimal mark: ';' separates)
+    const bool commaLast = QLocale().decimalPoint() == QLatin1Char(',');
+    for (const QChar target : { QLatin1Char('\t'), QLatin1Char(commaLast ? ';' : ','),
+                                QLatin1Char(commaLast ? ',' : ';') }) {
         if (!src.contains(target))
             continue;
         if (literalQuotes)
@@ -756,7 +767,9 @@ Table::Table(ScriptingEnv *env, const QString &fname, const QString &sep, int ig
                                         ignoredLines,
                                         AsciiTableImportFilter::dialogDefaultUnitsRow(),
                                         d_future_table->columnCount(),
-                                        future::Table::numericLocaleNameForImport(numericLocale));
+                                        future::Table::numericLocaleNameForImport(numericLocale),
+                                        future::Table::importOptions(renameCols, convertToNumeric,
+                                                                     stripSpaces, simplifySpaces));
     }
     init();
 }
@@ -3475,6 +3488,7 @@ bool Table::reimportFromSource()
         return false;
     }
     const QString numericLocaleName = d_future_table->importSourceNumericLocale();
+    const int options = d_future_table->importSourceOptions();
     if (!QFileInfo::exists(path)) {
         const QString msg = tr("Source file not found:\n%1").arg(QDir::toNativeSeparators(path));
         if (!ApplicationWindow::isNonInteractiveContext(this))
@@ -3510,8 +3524,10 @@ bool Table::reimportFromSource()
             return false;
         }
         AsciiTableImportFilter filter;
-        filter.set_convert_to_numeric(true);
-        filter.set_trim_whitespace(true);
+        filter.set_first_row_names_columns(!(options & future::Table::ImportNoHeader));
+        filter.set_convert_to_numeric(!(options & future::Table::ImportKeepText));
+        filter.set_trim_whitespace(!(options & future::Table::ImportKeepSpaces));
+        filter.set_simplify_whitespace(options & future::Table::ImportSimplifySpaces);
         filter.set_separator(sep);
         filter.set_encoding(enc);
         filter.set_units_row(unitsRow);
@@ -3606,6 +3622,11 @@ bool Table::reimportFromSource()
         }
         dst->clearFormulas();
         dst->clearMasks();
+        // imported as text and changed to numbers in the worksheet since: stays numbers
+        if ((options & future::Table::ImportKeepText)
+            && src->columnMode() == SciDAVis::ColumnMode::Text
+            && dst->columnMode() == SciDAVis::ColumnMode::Numeric)
+            src->setColumnMode(SciDAVis::ColumnMode::Numeric);
         if (dst->columnMode() != src->columnMode())
             dst->setColumnMode(src->columnMode());
         dst->copy(src);
@@ -3655,7 +3676,7 @@ bool Table::reimportFromSource()
     }
     propagateRelabeledColumnNames(oldNames, namesBeforeImport);
     d_future_table->setImportSource(path, sheet, sep, enc, ignoredLines, unitsRow,
-                                    newCols.size(), numericLocaleName);
+                                    newCols.size(), numericLocaleName, options);
     const QVector<int> derivedCols =
             collectPreservedFormulaCols(d_future_table, newCols.size(), prevRows, maxRows);
     if (!derivedCols.isEmpty() && d_auto_recalc_formulas && !isUndoRedoReplaying()) {
@@ -3873,6 +3894,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
     // appears (e.g. "10,20\n20,40" or "1.0,200\n2.0,400"), or the locale uses ',' as decimal.
     bool keepSingleColumn = false;
     bool stripSingleColGroupCommas = false;
+    if (hasComma && !normalized.contains(QLatin1Char('"')) && isDecimalCommaLines(lines)
+        && (selectedColumnCount(false) < 2 || normalized.contains(QLatin1Char(' '))))
+        hasComma = false;
     if (!hasTab && hasComma && QLocale().decimalPoint() != QLatin1Char(',')) {
         int checkIdx = 0;
         while (checkIdx < lines.size()
@@ -3895,6 +3919,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         const int headerLineCount = checkIdx - postCommentIdx;
         bool allValidSingleCol = (checkIdx < lines.size());
         int groupedNumCount = 0;
+        bool anyDecimalComma = false; // "0,125": the ',' of the column is the decimal mark
         int plainNumCount = 0;
         int nonEmptyDataCount = 0;
         bool anyUnquotedDataComma = false;
@@ -3913,6 +3938,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             const QString uq = unquoteCellTrim(rawLine);
             if (isGroupedNumberToken(uq)) {
                 ++groupedNumCount;
+                anyDecimalComma =
+                        anyDecimalComma || AsciiTableImportFilter::isZeroBeforeSeparator(uq);
                 continue;
             }
             if (uq.contains(QLatin1Char(','))) {
@@ -3940,7 +3967,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             hasComma = false;
             hasSemicolon = false;
             keepSingleColumn = true;
-            stripSingleColGroupCommas = true;
+            stripSingleColGroupCommas = !anyDecimalComma;
         }
     }
 
@@ -4022,6 +4049,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
 
     int pastedRows = grid.size();
     int pastedCols = maxCols;
+    const QVector<bool> decimalComma =
+            AsciiTableImportFilter::decimalCommaColumns(grid, pastedCols);
     if (pastedRows <= 0 || pastedCols <= 0)
         return false;
 
@@ -4607,7 +4636,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 double val = 0.0;
                 if (isMissingToken(cellStr)) {
                     invalid[r] = true;
-                } else if (tryParseDouble(cellStr, val) && !std::isnan(val) && std::isfinite(val)) {
+                } else if (parseTableDoubleToken(cellStr, val, decimalComma.value(c))
+                           && !std::isnan(val) && std::isfinite(val)) {
                     values[r] = val;
                     ++numCells;
                 } else {
@@ -5297,6 +5327,18 @@ int Table::columnCount()
     return d_future_table ? d_future_table->columnCount() : 0;
 }
 
+namespace {
+// Number of a text cell; "0,5" stays a text where ',' is not the decimal mark (a label "1,2").
+bool readTextNumber(const QString &text, double &out)
+{
+    const QString txt = text.trimmed();
+    if (QLocale().decimalPoint() != QLatin1Char(',') && txt.contains(QLatin1Char(','))
+        && (AsciiTableImportFilter::isZeroBeforeSeparator(txt) || !isGroupedNumberTokenGlobal(txt)))
+        return false;
+    return AsciiTableImportFilter::parseCellNumber(txt, out);
+}
+} // namespace
+
 double Table::cell(int row, int col)
 {
     Column *colPtr = column(col);
@@ -5305,11 +5347,8 @@ double Table::cell(int row, int col)
     if (!colPtr->isInvalid(row)) {
         if (colPtr->columnMode() == SciDAVis::ColumnMode::Text) {
             QString yval = colPtr->textAt(row);
-            bool valid_data = true;
-            double dbval = QLocale().toDouble(yval, &valid_data);
-            if (!valid_data)
-                return 0.0;
-            return dbval;
+            double dbval = 0.0;
+            return readTextNumber(yval, dbval) ? dbval : 0.0;
         }
         return colPtr->valueAt(row);
     } else
@@ -5329,11 +5368,8 @@ double Table::exactCellValue(int row, int col)
     if (colPtr->columnMode() != SciDAVis::ColumnMode::Text)
         return noValue;
     const QString txt = colPtr->textAt(row).trimmed();
-    bool ok = false;
-    double v = QLocale().toDouble(txt, &ok);
-    if (!ok)
-        ok = AsciiTableImportFilter::parseNumberToken(txt, v);
-    return ok && std::isfinite(v) ? v : noValue;
+    double v = 0.0;
+    return readTextNumber(txt, v) && std::isfinite(v) ? v : noValue;
 }
 
 void Table::setCell(int row, int col, double val)
@@ -5374,7 +5410,7 @@ void Table::setText(int row, int col, const QString &text)
         d_future_table->endMacro();
 }
 
-void Table::importV0x0001XXHeader(QStringList header)
+void Table::importV0x0001XXHeader(QStringList header, bool keepUnderscores)
 {
     if (!d_future_table)
         return;
@@ -5384,7 +5420,9 @@ void Table::importV0x0001XXHeader(QStringList header)
         if (header[i].isEmpty())
             continue;
 
-        QString s = header[i].replace("_", "-");
+        QString s = header[i];
+        if (!keepUnderscores)
+            s.replace("_", "-");
         if (s.contains("[X]")) {
             col_label << s.remove("[X]");
             col_plot_type << SciDAVis::X;
@@ -5746,7 +5784,14 @@ void Table::restore(const QStringList &list_in)
         temp_list = (*iterator++).split("\t");
         if (!temp_list.isEmpty())
             temp_list.removeFirst();
-        importV0x0001XXHeader(temp_list);
+        // templates of the old format have no LongNames line; the names in the others are the
+        // ones their formulas use ("E_mod" with col("E_mod"))
+        const bool currentFormat =
+                std::any_of(list_in.cbegin(), list_in.cend(), [](const QString &line) {
+                    return line == QLatin1String("LongNames")
+                            || line.startsWith(QLatin1String("LongNames\t"));
+                });
+        importV0x0001XXHeader(temp_list, currentFormat);
     }
 
     if (iterator != list_in.end()) {
@@ -7798,13 +7843,46 @@ void Table::assignImportedPlotDesignations(QList<Column *> &cols, const QVector<
                 QRegularExpression::CaseInsensitiveOption);
         static const QRegularExpression kYErrRe(
                 QStringLiteral("(?:^|[\\s_\\(\\[\\-])(sd|se|sem|stddev|std\\.?\\s*dev|stdev|err|"
-                               "error|yerr|\\x{00B1}|\\+/-|sigma)(?:$|[\\s_\\)\\]\\d])"),
+                               "error|yerr|\\x{00B1}|\\+/-)(?:$|[\\s_\\)\\]\\d])"),
                 QRegularExpression::CaseInsensitiveOption);
         const QString sName = col->name().trimmed();
         const QString lName = col->longName().trimmed();
         if (kXErrGuardRe.match(sName).hasMatch() || kXErrGuardRe.match(lName).hasMatch())
             return false;
         return kYErrRe.match(sName).hasMatch() || kYErrRe.match(lName).hasMatch();
+    };
+    // "sigma" is the stress as well as a standard deviation ("strain,sigma",
+    // "T,sigma_y,sigma_uts"): it is the error of the column before it only when it names that
+    // column ("Load,Load sigma", "y,sigma(y)") or follows a plain "y" or a mean without naming
+    // anything ("y1,sigma1").
+    auto isSigmaOf = [](const Column *col, const Column *before) -> bool {
+        if (!col || !before)
+            return false;
+        static const QRegularExpression kSigmaRe(
+                QStringLiteral("^(?:(.*?)[\\s_\\(\\[\\-]+)?sigma\\d*(?:[\\s_\\(\\[\\-]+(.*?)[\\)\\]]*)?$"),
+                QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kPlainRe(
+                QStringLiteral("^(?:y_?\\d*|mean|avg|average)$"),
+                QRegularExpression::CaseInsensitiveOption);
+        const QStringList names { before->name().trimmed(), before->longName().trimmed() };
+        for (const QString &own : { col->name().trimmed(), col->longName().trimmed() }) {
+            const QRegularExpressionMatch m = kSigmaRe.match(own);
+            if (!m.hasMatch())
+                continue;
+            QString of = (m.captured(1) + m.captured(2)).trimmed();
+            bool isIndex = false;
+            of.toInt(&isIndex);
+            const bool alone = of.isEmpty() || isIndex;
+            if (of.isEmpty())
+                of = col->units().trimmed(); // "sigma(y)" is split into a name and "units"
+            for (const QString &name : names) {
+                if (!name.isEmpty()
+                    && ((alone && kPlainRe.match(name).hasMatch())
+                        || of.compare(name, Qt::CaseInsensitive) == 0))
+                    return true;
+            }
+        }
+        return false;
     };
 
     auto looksLikeSecondaryX = [&](const Column *col, int colIdx) -> bool {
@@ -7873,7 +7951,7 @@ void Table::assignImportedPlotDesignations(QList<Column *> &cols, const QVector<
             continue;
         SciDAVis::PlotDesignation pd = SciDAVis::Y;
         if (isColNum(c)) {
-            if (seenY && looksLikeYErr(cols[c])) {
+            if (seenY && (looksLikeYErr(cols[c]) || isSigmaOf(cols[c], cols[c - 1]))) {
                 pd = SciDAVis::yErr;
             } else if (seenY && looksLikeSecondaryX(cols[c], c)) {
                 pd = SciDAVis::X;

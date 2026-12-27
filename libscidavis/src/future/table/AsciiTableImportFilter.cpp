@@ -1359,8 +1359,26 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
             while (i < n && p[i] != QLatin1Char(' ') && p[i] != QLatin1Char('\t'))
                 ++i;
             double v = 0.0;
-            if (!tryParseAsciiDoubleSpan(p + s, i - s, v))
-                return false;
+            if (!tryParseAsciiDoubleSpan(p + s, i - s, v)) {
+                // Fortran drops the E of a three-digit exponent ("0.1234-102") and writes stars
+                // for a number wider than its field.
+                static const QRegularExpression noE(
+                        QStringLiteral("^([+-]?\\d*\\.\\d*)([+-]\\d{3})$"));
+                const QString tok(p + s, i - s);
+                const QRegularExpressionMatch m = noE.match(tok);
+                if (m.hasMatch()) {
+                    const QString withE = m.captured(1) + QLatin1Char('E') + m.captured(2);
+                    if (!tryParseAsciiDoubleSpan(withE.constData(), withE.size(), v)) {
+                        if (!m.captured(2).startsWith(QLatin1Char('-')))
+                            return false;
+                        v = 0.0; // below the smallest double
+                    }
+                } else if (tok.count(QLatin1Char('*')) == tok.size()) {
+                    v = std::numeric_limits<double>::quiet_NaN();
+                } else {
+                    return false;
+                }
+            }
             valsOut.append(v);
         }
         return !valsOut.isEmpty();
@@ -1457,7 +1475,16 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
                         pUp[r] += pv[2];
                         dUp[r] += pv[3];
                         hasPdos = true;
-                    } else if (pv.size() >= 10) {
+                    } else if (pv.size() == 13 || pv.size() == 37 || pv.size() == 65) {
+                        // non-collinear / spin-orbit: total, mx, my, mz of each of s, p, d or of
+                        // each s, py, pz, px, dxy, ... (, f)
+                        const bool lm = pv.size() > 13;
+                        const int pEnd = lm ? 4 : 2, dEnd = lm ? 9 : 3;
+                        sUp[r] += pv[1];
+                        for (int o = 1; o < dEnd; ++o)
+                            (o < pEnd ? pUp : dUp)[r] += pv[1 + 4 * o];
+                        hasPdos = true;
+                    } else if (pv.size() == 10 || pv.size() == 17) {
                         sUp[r] += pv[1];
                         pUp[r] += pv[2] + pv[3] + pv[4];
                         for (int k = 5; k < std::min(10, pv.size()); ++k)
@@ -1473,7 +1500,7 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
                         dUp[r] += pv[5];
                         dDw[r] += std::fabs(pv[6]);
                         hasPdos = true;
-                    } else if (pv.size() >= 19) {
+                    } else if (pv.size() == 19 || pv.size() == 33) {
                         sUp[r] += pv[1];
                         sDw[r] += std::fabs(pv[2]);
                         pUp[r] += pv[3] + pv[5] + pv[7];
@@ -1491,9 +1518,13 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
         auto makeCol = [&](const QString &shortNm, const QString &longNm, const QString &unit,
                            SciDAVis::PlotDesignation pd, const QVector<double> &src) -> Column * {
             std::unique_ptr<QVector<qreal>> vec(new QVector<qreal>(nActual, 0.0));
-            for (int r = 0; r < nActual; ++r)
+            AscendingRowRuns missing;
+            for (int r = 0; r < nActual; ++r) {
                 (*vec)[r] = src[r];
-            Column *c = new Column(shortNm, std::move(vec), IntervalAttribute<bool>());
+                if (std::isnan(src[r]))
+                    missing.add(r);
+            }
+            Column *c = new Column(shortNm, std::move(vec), missing.attribute());
             c->setLongName(longNm);
             c->setUnits(unit);
             c->setPlotDesignation(pd);
@@ -2020,10 +2051,17 @@ future::Table *tryParseSpecTextInternal(const QString &decoded, const QString &e
     QStringList preamble;
     QVector<SpecScan> scans;
     bool inScan = false;
+    bool mcaContinues = false;
     for (const QString &rawLn : rawLines) {
         const QString t = rawLn.trimmed();
         if (t.isEmpty())
             continue;
+        // "@A 0 1 2 ..." is the spectrum of an MCA at the scan point, over several lines that
+        // end in a backslash: not a scan point
+        if (inScan && (mcaContinues || t.startsWith(QLatin1Char('@')))) {
+            mcaContinues = t.endsWith(QLatin1Char('\\'));
+            continue;
+        }
         if (t.startsWith(QLatin1String("#S")) && (t.size() == 2 || t.at(2).isSpace())) {
             SpecScan sc;
             sc.scanTitle = t.mid(2).trimmed();
@@ -3459,10 +3497,43 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
         if (bestStart >= 0) {
             bool bestStartAllNumeric = false;
             int hdrStart = bestStart;
+            // Remarks behind the values ("Time (s),Load (N) / 0,0.1,start / 1,20.5"): the names
+            // are narrower than the block. A line of texts right above the block is taken for
+            // them if the columns without a name hold no numbers, or if other rows are as
+            // narrow as the names.
+            int narrowNames = 0;
+            {
+                int up = bestStart - 1;
+                while (up >= 0 && isCommentLineForSep(up, bestSep, false))
+                    --up;
+                if (up >= 0) {
+                    const SplitLineResult sr = splitLineEx(up, bestSep);
+                    const int w = sr.parts.size();
+                    int num = 0, txt = 0;
+                    rowStats(sr.parts, num, txt);
+                    if (w >= 2 && w < bestFields && num == 0 && txt == w) {
+                        bool numberBehind = false, narrowRow = false;
+                        int scanned = 0;
+                        for (int k = bestStart; k < lines.size() && scanned < 64; ++k, ++scanned) {
+                            if (isCommentLineForSep(k, bestSep, true)
+                                || isBangSemicolonComment(k, bestSep))
+                                continue;
+                            const SplitLineResult row = splitLineEx(k, bestSep);
+                            rowStats(row.parts.mid(w), num, txt);
+                            numberBehind = numberBehind || num > 0;
+                            narrowRow = narrowRow || row.rawFieldCount == w;
+                        }
+                        if (!numberBehind || narrowRow)
+                            narrowNames = w;
+                    }
+                }
+            }
             auto matchesBestWidth = [&](int idx) -> bool {
                 if (idx < 0 || isCommentLineForSep(idx, bestSep, false))
                     return false;
                 const SplitLineResult sr = splitLineEx(idx, bestSep);
+                if (narrowNames > 0 && idx < bestStart && sr.parts.size() == narrowNames)
+                    return true;
                 if (bestSep == QLatin1Char(' '))
                     return sr.parts.size() == bestFields;
                 // "x,y,z" above "1,2," rows (an empty last column): the raw width counts too
@@ -5688,6 +5759,87 @@ bool AsciiTableImportFilter::isMissingDataToken(const QString &raw)
 bool AsciiTableImportFilter::parseNumberToken(const QString &trimmed, double &outValue)
 {
     return tryParseAsciiDoubleSpan(trimmed.constData(), trimmed.size(), outValue);
+}
+
+bool AsciiTableImportFilter::isZeroBeforeSeparator(const QString &text)
+{
+    static const QRegularExpression rx(QStringLiteral("^\\s*[+-]?0+[^\\deE]+\\d"));
+    return rx.match(text).hasMatch();
+}
+
+bool AsciiTableImportFilter::parseCellNumber(const QString &trimmed, double &outValue,
+                                             bool decimalComma)
+{
+    bool ok = false;
+    const bool oneComma = trimmed.count(QLatin1Char(',')) == 1;
+    QString dotted = trimmed;
+    dotted.replace(QLatin1Char(','), QLatin1Char('.'));
+    QLocale cLoc = QLocale::c();
+    cLoc.setNumberOptions(QLocale::RejectGroupSeparator);
+    if (decimalComma && oneComma) {
+        outValue = cLoc.toDouble(dotted, &ok);
+        if (ok)
+            return true;
+    }
+    const QLocale loc;
+    QLocale locNoGroup = loc;
+    locNoGroup.setNumberOptions((loc.numberOptions() & ~QLocale::OmitGroupSeparator)
+                                | QLocale::RejectGroupSeparator);
+    outValue = locNoGroup.toDouble(trimmed, &ok);
+    if (ok)
+        return true;
+    outValue = cLoc.toDouble(trimmed, &ok);
+    if (ok)
+        return true;
+    if (!isZeroBeforeSeparator(trimmed)) {
+        outValue = loc.toDouble(trimmed, &ok);
+        if (ok)
+            return true;
+        outValue = QLocale::c().toDouble(trimmed, &ok);
+        if (ok)
+            return true;
+    }
+    if (oneComma) {
+        outValue = cLoc.toDouble(dotted, &ok);
+        if (ok)
+            return true;
+    }
+    // full-width digits from Japanese Excel ("１２３", "－４．５") and Fortran exponents ("1.0D+00")
+    return parseNumberToken(trimmed, outValue);
+}
+
+QVector<bool> AsciiTableImportFilter::decimalCommaColumns(const QList<QStringList> &rows, int cols)
+{
+    QVector<bool> decimal(cols, false);
+    if (QLocale().decimalPoint() == QLatin1Char(','))
+        return decimal; // read by the locale
+    static const QRegularExpression oneCommaRx(
+            QStringLiteral("^[+-]?\\d*,\\d+(?:[eE][+-]?\\d+)?$"));
+    static const QRegularExpression maybeGroupedRx(
+            QStringLiteral("^[+-]?[1-9]\\d{0,2},\\d{3}(?:[eE][+-]?\\d+)?$"));
+    static const QRegularExpression groupedRx(
+            QStringLiteral("^[+-]?[1-9]\\d{0,2}(?:,\\d{3})+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"));
+    QVector<bool> grouped(cols, false);
+    bool anyDecimal = false, anyPoint = false;
+    for (const QStringList &row : rows) {
+        for (int c = 0; c < row.size() && c < cols; ++c) {
+            const QString cell = row.at(c).trimmed();
+            if (!cell.contains(QLatin1Char(','))) {
+                double v = 0.0;
+                anyPoint = anyPoint
+                        || (cell.contains(QLatin1Char('.')) && parseNumberToken(cell, v));
+            } else if (maybeGroupedRx.match(cell).hasMatch()) {
+                continue; // 1.250 or 1250: the other cells tell
+            } else if (oneCommaRx.match(cell).hasMatch()) {
+                decimal[c] = anyDecimal = true;
+            } else if (groupedRx.match(cell).hasMatch()) {
+                grouped[c] = anyPoint = true;
+            }
+        }
+    }
+    for (int c = 0; c < cols; ++c)
+        decimal[c] = !grouped[c] && (decimal[c] || (anyDecimal && !anyPoint));
+    return decimal;
 }
 
 bool AsciiTableImportFilter::isOverflowNumberToken(const QString &trimmed)

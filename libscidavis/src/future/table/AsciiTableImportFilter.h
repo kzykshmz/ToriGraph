@@ -179,6 +179,18 @@ public:
     //! point and signs ("２．５", "－３") and Fortran exponents ("1.0D+00", "2.5d-3").
     //! False for text and for values that are not finite. Shared with the JSON-RPC import.
     static bool parseNumberToken(const QString &trimmed, double &outValue);
+    //! Number of a typed or pasted cell. The system locale without digit groups first, then the
+    //! C locale, then digit groups ("1,234" -> 1234; never after a lone zero: "0,125" is 0.125),
+    //! a decimal comma ("1,5") and parseNumberToken(). With `decimalComma` (see
+    //! decimalCommaColumns()) the one ',' of the cell is always the decimal mark.
+    static bool parseCellNumber(const QString &trimmed, double &outValue,
+                                bool decimalComma = false);
+    //! True for text whose first digits are zeros only before a separator ("0,125", "-0,250"):
+    //! the separator cannot group digits.
+    static bool isZeroBeforeSeparator(const QString &text);
+    //! Columns of pasted cells whose ',' is the decimal mark although the locale uses '.':
+    //! next to "0,125" or "2,5" the cell "1,250" is 1.25, not 1250.
+    static QVector<bool> decimalCommaColumns(const QList<QStringList> &rows, int cols);
     //! True for a plain number that overflows a double ("1e400"): the import reads it as a
     //! missing value, like "inf". Shared with the JSON-RPC import.
     static bool isOverflowNumberToken(const QString &trimmed);

@@ -2972,10 +2972,28 @@ bool Table::export_to_TeX(QString fileName, TeXTableSettings &tex_settings)
         cl_alignment = 'r';
 
     QTextStream out(&file);
+    out.setCodec("UTF-8");
+    // Names and texts as LaTeX prints them: '%' would comment out the rest of the row
+    const auto escaped = [](const QString &text) {
+        QString s;
+        for (const QChar ch : text) {
+            if (QStringLiteral("%_&#${}").contains(ch))
+                s += QLatin1Char('\\') + ch;
+            else if (ch == QLatin1Char('\\'))
+                s += QLatin1String("\\textbackslash{}");
+            else if (ch == QLatin1Char('~'))
+                s += QLatin1String("\\textasciitilde{}");
+            else if (ch == QLatin1Char('^'))
+                s += QLatin1String("\\textasciicircum{}");
+            else
+                s += (ch == QLatin1Char('\n') || ch == QLatin1Char('\r')) ? QLatin1Char(' ') : ch;
+        }
+        return s;
+    };
 
     // Check whether the TeX table should have caption
     if (tex_settings.with_caption())
-        out << "\\begin{table} \n \\caption{" << name() << "}\n";
+        out << "\\begin{table} \n \\caption{" << escaped(name()) << "}\n";
 
     // begin tabular with all parameters
     out << QString("\\begin{tabular}{|*{") + QString().setNum(columns_list.count()) + ("}{")
@@ -2987,7 +3005,7 @@ bool Table::export_to_TeX(QString fileName, TeXTableSettings &tex_settings)
         // Get the columns labes
         QStringList columns_labels;
         foreach (Column *col, columns_list)
-            columns_labels << col->name();
+            columns_labels << escaped(col->name());
         out << columns_labels.join(" & ") << "\\\\ \\hline \n";
     }
 
@@ -2997,7 +3015,7 @@ bool Table::export_to_TeX(QString fileName, TeXTableSettings &tex_settings)
         for (int row_index = first_row_index; row_index <= last_row_index; row_index++) {
             str_row.clear();
             foreach (Column *col, columns_list)
-                str_row << col->asStringColumn()->textAt(row_index);
+                str_row << escaped(col->asStringColumn()->textAt(row_index));
             out << str_row.join(" & ") << " \\\\ \\hline \n ";
         }
     }
@@ -3973,7 +3991,8 @@ void Table::copy(Table *other)
     setImportSource(other->importSourcePath(), other->importSourceSheet(),
                     other->importSourceSeparator(), other->importSourceEncoding(),
                     other->importSourceIgnoredLines(), other->importSourceUnitsRow(),
-                    other->importSourceColumnCount(), other->importSourceNumericLocale());
+                    other->importSourceColumnCount(), other->importSourceNumericLocale(),
+                    other->importSourceOptions());
     setCaptionSpec(other->captionSpec());
     setComment(other->comment());
     for (int i = 0; i < columnCount(); i++)
@@ -4989,8 +5008,9 @@ void Table::setAutoRecalcFormulas(bool on)
 
 void Table::setImportSource(const QString &path, const QString &sheet, const QString &separator,
                             const QString &encoding, int ignoredLines, int unitsRow,
-                            int importColumnCount, const QString &numericLocaleName)
+                            int importColumnCount, const QString &numericLocaleName, int options)
 {
+    d_import_options = options;
     d_import_numeric_locale = numericLocaleName;
     d_import_source_path = path;
     d_import_source_sheet = sheet;
@@ -5036,6 +5056,8 @@ void Table::save(QXmlStreamWriter *writer) const
                                    QString::number(d_import_column_count));
         if (!d_import_numeric_locale.isEmpty())
             writer->writeAttribute("import_source_numeric_locale", d_import_numeric_locale);
+        if (d_import_options != 0)
+            writer->writeAttribute("import_source_options", QString::number(d_import_options));
     }
     writeCommentElement(writer);
 
@@ -5109,7 +5131,8 @@ bool Table::load(XmlStreamReader *reader)
                         attrs.value("import_source_separator").toString(),
                         attrs.value("import_source_encoding").toString(), loadedIgnored,
                         loadedUnits, loadedCols,
-                        attrs.value("import_source_numeric_locale").toString());
+                        attrs.value("import_source_numeric_locale").toString(),
+                        attrs.value("import_source_options").toInt());
 
         // read dimensions
         bool ok1, ok2;

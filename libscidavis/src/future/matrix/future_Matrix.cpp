@@ -396,21 +396,18 @@ void Matrix::pasteIntoSelection()
 
             rows = last_row - first_row + 1;
             cols = last_col - first_col + 1;
-            const QLocale loc;
-            const QLocale cLoc = QLocale::c();
+            const QVector<bool> decimalComma =
+                    AsciiTableImportFilter::decimalCommaColumns(cell_texts, input_col_count);
             for (int r = 0; r < rows && r < input_row_count; r++) {
                 for (int c = 0; c < cols && c < input_col_count; c++) {
                     if (d_view->isCellSelected(first_row + r, first_col + c)
                         && (c < cell_texts.at(r).count())) {
                         const QString token = cell_texts.at(r).at(c).trimmed();
-                        bool ok = false;
-                        double val = loc.toDouble(token, &ok);
-                        if (!ok)
-                            val = cLoc.toDouble(token, &ok);
-                        // full-width digits ("１２３") and Fortran exponents, as the import
-                        if (!ok)
-                            ok = AsciiTableImportFilter::parseNumberToken(token, val);
-                        setCell(first_row + r, first_col + c, ok ? val : 0.0);
+                        // an empty cell or a text is a missing value, not 0
+                        double val = 0.0;
+                        const bool ok = parseCellText(token, val, decimalComma.value(c));
+                        setCell(first_row + r, first_col + c,
+                                ok ? val : std::numeric_limits<double>::quiet_NaN());
                     }
                 }
             }
@@ -1058,6 +1055,21 @@ void Matrix::selectAll()
     if (!d_view)
         return;
     d_view->selectAll();
+}
+
+bool Matrix::parseCellText(const QString &text, double &value, bool decimalComma)
+{
+    const QString token = text.trimmed();
+    // with digit groups shown (text(), copySelection()) "1.234" is what German cells show for 1234
+    const QLocale loc;
+    if (!decimalComma && !(loc.numberOptions() & QLocale::OmitGroupSeparator)
+        && !AsciiTableImportFilter::isZeroBeforeSeparator(token)) {
+        bool ok = false;
+        value = loc.toDouble(token, &ok);
+        if (ok)
+            return true;
+    }
+    return AsciiTableImportFilter::parseCellNumber(token, value, decimalComma);
 }
 
 void Matrix::setCell(int row, int col, double value)

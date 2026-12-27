@@ -283,7 +283,7 @@ static void restoreSuiteSettingsBaseline(const SuiteSettingsBaseline &b)
 
 //! クリップボードを使うスイート（dev.ps1 の $serialClipboardSet と同じ一覧。変えるときは両方）
 static const int kClipboardSuites[] = { 47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 78, 117, 120,
-                                        137, 150, 165, 179 };
+                                        137, 150, 165, 179, 234 };
 
 static bool suiteUsesClipboard(int id)
 {

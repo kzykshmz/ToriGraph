@@ -1687,7 +1687,9 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                         file, QString(), local_column_separator,
                         AsciiTableImportFilter::dialogDefaultEncoding(), local_ignored_lines,
                         AsciiTableImportFilter::dialogDefaultUnitsRow(), temp->columnCount(),
-                        future::Table::numericLocaleNameForImport(local_numeric_locale));
+                        future::Table::numericLocaleNameForImport(local_numeric_locale),
+                        future::Table::importOptions(local_rename_columns, local_convert_to_numeric,
+                                                     local_strip_spaces, local_simplify_spaces));
             }
             for (int c = temp->columnCount(); c < table->columnCount(); ++c) {
                 Column *uc = table->column(c);
@@ -2972,6 +2974,8 @@ void ApplicationWindow::printAllPlots()
     }
 
     const int plots = plotWindows.size();
+    if (plots == 0)
+        return;
 
     QPointer<ApplicationWindow> safeSelf(this);
     SafeWidgetGuard<QPrintDialog> dlgGuard{
@@ -2979,19 +2983,26 @@ void ApplicationWindow::printAllPlots()
     };
     if (!dlgGuard.ptr)
         return;
-    dlgGuard.ptr->setMinMax(0, plots);
+    dlgGuard.ptr->setMinMax(1, plots);
     if (dlgGuard.ptr->exec()) {
         if (!safeSelf || !dlgGuard.ptr)
             return;
-        QPainter paint(&printer);
+        printPlots(printer, plotWindows);
+    }
+}
 
-        printer.setFromTo(0, plots);
-
-        for (const QPointer<MultiLayer> &ml : plotWindows) {
-            if (ml && printer.newPage())
-                ml->printAllLayers(&paint);
-        }
-        paint.end();
+void ApplicationWindow::printPlots(QPrinter &printer, const QList<QPointer<MultiLayer>> &plots)
+{
+    // the page range chosen in the dialog (0: all pages)
+    const bool range = printer.printRange() == QPrinter::PageRange && printer.fromPage() > 0;
+    const int first = range ? printer.fromPage() : 1;
+    const int last = range && printer.toPage() > 0 ? printer.toPage() : plots.size();
+    QPainter paint;
+    for (int page = first; page <= last && page <= plots.size(); ++page) {
+        MultiLayer *ml = plots.at(page - 1);
+        // begin() opens the first page
+        if (ml && (paint.isActive() ? printer.newPage() : paint.begin(&printer)))
+            ml->printAllLayers(&paint);
     }
 }
 
@@ -3062,7 +3073,7 @@ void ApplicationWindow::clearSelection()
             }
         }
     } else if (m->inherits("Note"))
-        ((Note *)m)->textWidget()->clear();
+        ((Note *)m)->textWidget()->textCursor().removeSelectedText();
     emit modified();
 }
 
