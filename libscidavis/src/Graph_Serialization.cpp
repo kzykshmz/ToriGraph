@@ -447,15 +447,8 @@ QString Graph::saveAxesTitleAlignement()
 {
     QString s = "AxesTitleAlignment\t";
     QStringList axes;
-    int i;
-    for (i = 0; i < 4; i++)
-        axes << QString::number(Qt::AlignHCenter);
-
-    for (i = 0; i < 4; i++) {
-
-        if (d_plot->axisEnabled(i))
-            axes[i] = QString::number(d_plot->axisTitle(i).renderFlags());
-    }
+    for (int i = 0; i < 4; i++) // also of hidden axes: the title is kept as well
+        axes << QString::number(d_plot->axisTitle(i).renderFlags());
 
     s += axes.join("\t") + "\n";
     return s;
@@ -704,6 +697,51 @@ QString Graph::saveCurves()
         }
     }
     return s;
+}
+
+QString Graph::markerStacking() const
+{
+    QHash<const QwtPlotItem *, QString> names;
+    QStringList asRead, painted;
+    const auto addNames = [&](const QVector<int> &keys, const QString &kind) {
+        for (int i = 0; i < keys.size(); ++i) {
+            if (const QwtPlotMarker *m = d_plot->marker(keys[i])) {
+                asRead << kind + QString::number(i);
+                names.insert(m, asRead.last());
+            }
+        }
+    };
+    addNames(d_images, QStringLiteral("image"));
+    addNames(d_lines, QStringLiteral("line"));
+    addNames(d_texts, QStringLiteral("text"));
+    const double usualZ = QwtPlotMarker().z();
+    for (const QwtPlotItem *it : d_plot->itemList()) {
+        if (names.contains(it)) {
+            painted << names.value(it)
+                            + (it->z() != usualZ ? QStringLiteral(":%1").arg(it->z(), 0, 'g', 10)
+                                                 : QString());
+        }
+    }
+    return painted == asRead ? QString() : painted.join(QLatin1Char(' '));
+}
+
+void Graph::restoreMarkerStacking(const QString &order)
+{
+    const double usualZ = QwtPlotMarker().z();
+    for (const QString &entry : order.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        const QString name = entry.section(QLatin1Char(':'), 0, 0);
+        const QVector<int> &keys = name.startsWith(QLatin1String("image")) ? d_images
+                : name.startsWith(QLatin1String("line"))                   ? d_lines
+                                                                           : d_texts;
+        const int i = QString(name).remove(QRegularExpression(QStringLiteral("^[a-z]+"))).toInt();
+        QwtPlotMarker *m = (i >= 0 && i < keys.size()) ? d_plot->marker(keys[i]) : nullptr;
+        if (!m)
+            continue;
+        const double z =
+                entry.contains(QLatin1Char(':')) ? entry.section(QLatin1Char(':'), 1).toDouble() : usualZ;
+        m->setZ(z + 1.0); // an item gets above those of the same z when its z is set
+        m->setZ(z);
+    }
 }
 
 QString Graph::saveMarkers()
@@ -1249,6 +1287,10 @@ QString Graph::saveToString(bool saveAsTemplate)
                     + QStringLiteral("/>\n");
         }
 
+        const QString stacking = markerStacking();
+        if (!stacking.isEmpty())
+            s += QStringLiteral("<ToriMarkerOrder") + attr("order", stacking) + QStringLiteral("/>\n");
+
         if (!saveAsTemplate) {
             for (const ShadedBandSpec &bs : d_shaded_bands) {
                 QStringList xStr, ylStr, yhStr;
@@ -1270,11 +1312,33 @@ QString Graph::saveToString(bool saveAsTemplate)
                         : QStringLiteral(" xaxis=\"%1\" yaxis=\"%2\"").arg(bxAxis).arg(byAxis);
                 const QString horizAttr =
                         bs.horizontal ? QStringLiteral(" horizontal=\"1\"") : QString();
+                const QString zAttr = (bs.item && bs.item->z() != 15.0)
+                        ? attr("z", QString::number(bs.item->z(), 'g', 10))
+                        : QString();
+                const int srcA = curveIndex(long(bs.curveA)), srcB = curveIndex(long(bs.curveB));
+                const QString srcAttr = (srcA >= 0 && srcB >= 0)
+                        ? attr("srcA", QString::number(srcA)) + attr("srcB", QString::number(srcB))
+                                + attr("n", QString::number(n_curves))
+                        : QString();
                 s += QStringLiteral("<ToriRefLine") + attr("kind", QStringLiteral("band"))
                         + attr("color", bs.fillColor.name(QColor::HexArgb))
                         + attr("title", bs.title) + attr("x", xStr.join(","))
                         + attr("yLow", ylStr.join(",")) + attr("yHigh", yhStr.join(","))
-                        + axesAttr + horizAttr + QStringLiteral("/>\n");
+                        + axesAttr + horizAttr + zAttr + srcAttr + QStringLiteral("/>\n");
+            }
+
+            for (const DerivedCurve &d : d_derived_curves) {
+                const int idx = curveIndex(long(d.curve)), src = curveIndex(long(d.source));
+                if (idx < 0 || src < 0)
+                    continue;
+                Legend *box = dynamic_cast<Legend *>(d_plot->marker(d.callout));
+                const int text = (box && box->text() == d.calloutText) ? d_texts.indexOf(d.callout)
+                                                                       : -1;
+                s += QStringLiteral("<ToriDerivedCurve") + attr("kind", QString::number(d.kind))
+                        + attr("idx", QString::number(idx)) + attr("src", QString::number(src))
+                        + attr("src2", QString::number(curveIndex(long(d.source2))))
+                        + attr("n", QString::number(n_curves)) + attr("text", QString::number(text))
+                        + QStringLiteral("/>\n");
             }
 
             // E11: error bands and colour-mapped scatter symbols (restored after the curves)
@@ -1954,6 +2018,15 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     for (i = 0; i < (int)imag.size(); i++)
         addImage((ImageMarker *)g->imageMarker(imag[i]));
 
+    // images, arrows, texts: the order in which a project is read
+    QVector<int> l = g->lineMarkerKeys();
+    for (i = 0; i < (int)l.size(); i++) {
+        ArrowMarker *lmrk = (ArrowMarker *)g->arrow(l[i]);
+        if (lmrk)
+            addArrow(lmrk);
+    }
+
+    QHash<int, long> dstTextKeys;
     QVector<int> txtMrkKeys = g->textMarkerKeys();
     for (i = 0; i < (int)txtMrkKeys.size(); i++) {
         Legend *mrk = (Legend *)g->textMarker(txtMrkKeys[i]);
@@ -1961,6 +2034,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
             continue;
 
         const long dstKey = insertTextMarker(mrk);
+        dstTextKeys.insert(txtMrkKeys[i], dstKey);
         if (txtMrkKeys[i] == g->legendMarkerID) {
             legendMarkerID = dstKey;
             d_legend_frame_pinned = g->d_legend_frame_pinned;
@@ -1974,13 +2048,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                 dstMrk->setText(remapped);
         }
     }
-
-    QVector<int> l = g->lineMarkerKeys();
-    for (i = 0; i < (int)l.size(); i++) {
-        ArrowMarker *lmrk = (ArrowMarker *)g->arrow(l[i]);
-        if (lmrk)
-            addArrow(lmrk);
-    }
+    restoreMarkerStacking(g->markerStacking());
 
     for (i = 0; i < QwtPlot::axisCnt; ++i) {
         if (g->drawAxesBackbone)
@@ -1993,11 +2061,25 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     if (!g->referenceLines().isEmpty())
         setReferenceLines(g->referenceLines());
 
+    const auto copyOf = [&](int srcKey) {
+        const int srcIdx = g->curveIndex(long(srcKey));
+        return curve(srcIdx >= 0 ? srcToDstIdx.value(srcIdx, -1) : -1);
+    };
     for (const ShadedBandSpec &bs : g->d_shaded_bands) {
         QwtPlotItem *band =
                 addShadedBand(bs.x, bs.yLow, bs.yHigh, bs.fillColor, bs.title, bs.horizontal);
-        if (band && bs.item)
+        if (band && bs.item) {
             band->setAxis(bs.item->xAxis(), bs.item->yAxis());
+            band->setZ(bs.item->z());
+            setShadedBandSources(band, copyOf(bs.curveA), copyOf(bs.curveB));
+        }
+    }
+    for (const DerivedCurve &d : g->d_derived_curves) {
+        Legend *box = dynamic_cast<Legend *>(g->d_plot->marker(d.callout));
+        const bool own = box && box->text() == d.calloutText;
+        addDerivedCurve(DerivedCurve::Kind(d.kind), copyOf(d.curve), copyOf(d.source),
+                        copyOf(d.source2),
+                        own ? textMarker(dstTextKeys.value(d.callout, -1)) : nullptr);
     }
     if (g->d_point_colorbar_active) {
         d_point_colorbar_active = true;
@@ -2746,6 +2828,23 @@ bool Graph::restorePhase5Tag(const QString &line)
         return true;
     }
 
+    if (s.startsWith("<ToriMarkerOrder")) {
+        restoreMarkerStacking(attrs.value("order"));
+        return true;
+    }
+
+    if (s.startsWith("<ToriDerivedCurve")) {
+        if (attrs.value("n").toInt() != n_curves) // a curve could not be read: indices are off
+            return true;
+        const int text = attrs.value("text", "-1").toInt();
+        addDerivedCurve(DerivedCurve::Kind(attrs.value("kind").toInt()),
+                        curve(attrs.value("idx", "-1").toInt()),
+                        curve(attrs.value("src", "-1").toInt()),
+                        curve(attrs.value("src2", "-1").toInt()),
+                        (text >= 0 && text < d_texts.size()) ? textMarker(d_texts[text]) : nullptr);
+        return true;
+    }
+
     if (s.startsWith("<ToriCurveLabel")) {
         const QString label = attrs.value("label").trimmed();
         if (label.isEmpty())
@@ -2843,6 +2942,12 @@ bool Graph::restorePhase5Tag(const QString &line)
                     if (bxAxis >= 0 && bxAxis < QwtPlot::axisCnt && byAxis >= 0
                         && byAxis < QwtPlot::axisCnt)
                         band->setAxis(bxAxis, byAxis);
+                }
+                if (band && attrs.contains("z"))
+                    band->setZ(attrs.value("z").toDouble());
+                if (band && attrs.contains("srcA") && attrs.value("n").toInt() == n_curves) {
+                    setShadedBandSources(band, curve(attrs.value("srcA").toInt()),
+                                         curve(attrs.value("srcB").toInt()));
                 }
             }
             return true;

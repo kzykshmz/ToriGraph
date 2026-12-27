@@ -904,7 +904,7 @@ QString Spectrogram::saveToString()
         s += "\t\t<DefaultPen>" + QString::number(defaultPen) + "</DefaultPen>\n";
         if (defaultPen) {
             s += "\t\t\t<PenColor>" + COLORNAME(defaultContourPen().color()) + "</PenColor>\n";
-            s += "\t\t\t<PenWidth>" + QString::number(defaultContourPen().width())
+            s += "\t\t\t<PenWidth>" + QString::number(defaultContourPen().widthF())
                     + "</PenWidth>\n";
             s += "\t\t\t<PenStyle>" + QString::number(defaultContourPen().style() - 1)
                     + "</PenStyle>\n";

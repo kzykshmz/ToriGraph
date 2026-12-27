@@ -1281,10 +1281,11 @@ public:
                 const auto &ir = d_owner->d_intersections[k];
                 QwtPlotCurve *ca = d_owner->d_graph_guard ? d_owner->d_graph_guard->curve(ir.curveA)
                                                           : nullptr;
-                const int ix = (plotPtr && ca) ? plotPtr->canvasMap(ca->xAxis()).transform(ir.x)
-                                               : xMap.transform(ir.x);
-                const int iy = (plotPtr && ca) ? plotPtr->canvasMap(ca->yAxis()).transform(ir.y)
-                                               : yMap.transform(ir.y);
+                const QPointF at = PlotCurve::shownPoint(ca, ir.x, ir.y);
+                const int ix = (plotPtr && ca) ? plotPtr->canvasMap(ca->xAxis()).transform(at.x())
+                                               : xMap.transform(at.x());
+                const int iy = (plotPtr && ca) ? plotPtr->canvasMap(ca->yAxis()).transform(at.y())
+                                               : yMap.transform(at.y());
 
                 QPolygon diamond;
                 diamond << QPoint(ix, iy - 6) << QPoint(ix + 6, iy) << QPoint(ix, iy + 6)
@@ -1870,10 +1871,11 @@ void RoiGadgetTool::recalculate()
             double x1, y1, x2, y2;
         };
         struct CurveSegSet {
+            const QwtPlotCurve *curve = nullptr;
             QString title;
             int xAxis = QwtPlot::xBottom;
             int yAxis = QwtPlot::yLeft;
-            std::vector<Seg> segs;
+            std::vector<Seg> segs; // in data coordinates
         };
 
         std::vector<CurveSegSet> curveSets;
@@ -1903,6 +1905,7 @@ void RoiGadgetTool::recalculate()
 
             const DataCurve *dcCurve = dynamic_cast<const DataCurve *>(c);
             CurveSegSet cs;
+            cs.curve = c;
             cs.title = c->title().text();
             cs.xAxis = c->xAxis();
             cs.yAxis = c->yAxis();
@@ -1914,8 +1917,9 @@ void RoiGadgetTool::recalculate()
                     hasPrev = false;
                     continue;
                 }
-                const double px = c->x(k);
-                const double py = c->y(k);
+                const QPointF pt = PlotCurve::dataPoint(c, k);
+                const double px = pt.x();
+                const double py = pt.y();
                 if (!std::isfinite(px) || !std::isfinite(py)) {
                     hasPrev = false;
                     continue;
@@ -1955,6 +1959,10 @@ void RoiGadgetTool::recalculate()
                     pairRoi = QRectF(QPointF(std::min(rx1, rx2), std::min(ry1, ry2)),
                                      QPointF(std::max(rx1, rx2), std::max(ry1, ry2)));
                 }
+                // the crossing is marked on the first curve, where the graph shows that curve
+                pairRoi = QRectF(PlotCurve::dataAt(curveSets[a].curve, pairRoi.left(), pairRoi.top()),
+                                 PlotCurve::dataAt(curveSets[a].curve, pairRoi.right(),
+                                                   pairRoi.bottom()));
 
                 const double maxAbsRoiX = std::max(std::fabs(pairRoi.left()), std::fabs(pairRoi.right()));
                 const double maxAbsRoiY = std::max(std::fabs(pairRoi.top()), std::fabs(pairRoi.bottom()));

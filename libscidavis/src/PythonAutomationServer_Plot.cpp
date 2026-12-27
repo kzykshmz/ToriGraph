@@ -3888,21 +3888,17 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         && pdfMode != QStringLiteral("false")) {
                         const int srcColIdx =
                                 (histCounter < statColIdxs.size()) ? statColIdxs[histCounter] : 0;
-                        std::vector<double> sampleVals;
-                        if (Column *sc = t->column(srcColIdx)) {
-                            for (int r = 0; r < t->numRows(); ++r) {
-                                if (!sc->isInvalid(r) && !sc->isMasked(r)
-                                    && std::isfinite(sc->valueAt(r))) {
-                                    sampleVals.push_back(sc->valueAt(r));
-                                }
-                            }
+                        const bool lognormal = pdfMode == QStringLiteral("lognormal")
+                                || pdfMode == QStringLiteral("log_normal");
+                        if (!lognormal && pdfMode != QStringLiteral("normal")
+                            && pdfMode != QStringLiteral("gaussian")
+                            && pdfMode != QStringLiteral("gauss")) {
+                            throwInvalidParams(
+                                    QStringLiteral("Unknown overlay_pdf '%1' (expected 'normal'|'lognormal'|'none').")
+                                            .arg(pdfMode));
                         }
-                        if (sampleVals.size() >= 2 && hc->binSize() > 0.0) {
-                            const double nSamp = double(sampleVals.size());
-                            const double bw = hc->binSize();
-                            const double x0 = hc->begin() - 0.5 * bw;
-                            const double x1 = hc->end() + 0.5 * bw;
-                            const int nPdf = 200;
+                        QVector<double> px, py;
+                        if (ExtraPlotTypes::histogramPdf(hc, lognormal, px, py)) {
                             auto *pxCol = new Column(QStringLiteral("X"), SciDAVis::ColumnMode::Numeric);
                             pxCol->setPlotDesignation(SciDAVis::X);
                             if (Column *scMeta = t->column(srcColIdx)) {
@@ -3912,98 +3908,27 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                             auto *pyCol =
                                     new Column(QStringLiteral("PDF"), SciDAVis::ColumnMode::Numeric);
                             pyCol->setPlotDesignation(SciDAVis::Y);
-
-                            bool okPdf = false;
-                            if (pdfMode == QStringLiteral("lognormal")
-                                || pdfMode == QStringLiteral("log_normal")) {
-                                std::vector<double> lnVals;
-                                for (double v : sampleVals) {
-                                    if (v > 0.0)
-                                        lnVals.push_back(std::log(v));
-                                }
-                                if (lnVals.size() >= 2) {
-                                    const double muLn =
-                                            std::accumulate(lnVals.begin(), lnVals.end(), 0.0)
-                                            / double(lnVals.size());
-                                    double varLn = 0.0;
-                                    for (double lv : lnVals)
-                                        varLn += (lv - muLn) * (lv - muLn);
-                                    const double sigLn =
-                                            std::sqrt(varLn / double(lnVals.size() - 1));
-                                    if (sigLn > 1e-15) {
-                                        pyCol->setComment(QStringLiteral("Lognormal PDF"));
-                                        const double invDen =
-                                                1.0 / (sigLn * std::sqrt(2.0 * 3.14159265358979323846));
-                                        for (int i = 0; i < nPdf; ++i) {
-                                            const double xv =
-                                                    x0 + (x1 - x0) * double(i) / double(nPdf - 1);
-                                            double yv = 0.0;
-                                            if (xv > 1e-300) {
-                                                const double z = (std::log(xv) - muLn) / sigLn;
-                                                yv = nSamp * bw * (invDen / xv)
-                                                        * std::exp(-0.5 * z * z);
-                                            }
-                                            pxCol->setValueAt(i, xv);
-                                            pyCol->setValueAt(i, yv);
-                                        }
-                                        okPdf = true;
-                                    }
-                                }
-                            } else if (pdfMode == QStringLiteral("normal")
-                                       || pdfMode == QStringLiteral("gaussian")
-                                       || pdfMode == QStringLiteral("gauss")) {
-                                const double mu =
-                                        std::accumulate(sampleVals.begin(), sampleVals.end(), 0.0)
-                                        / nSamp;
-                                double varS = 0.0;
-                                for (double sv : sampleVals)
-                                    varS += (sv - mu) * (sv - mu);
-                                const double sig = std::sqrt(varS / (nSamp - 1.0));
-                                double maxAbs = 0.0;
-                                for (double sv : sampleVals)
-                                    maxAbs = std::max(maxAbs, std::fabs(sv));
-                                // constant data only: sd within rounding of the values
-                                if (sig > 1e-14 * maxAbs) {
-                                    pyCol->setComment(QStringLiteral("Normal PDF"));
-                                    const double invDen =
-                                            1.0 / (sig * std::sqrt(2.0 * 3.14159265358979323846));
-                                    for (int i = 0; i < nPdf; ++i) {
-                                        const double xv =
-                                                x0 + (x1 - x0) * double(i) / double(nPdf - 1);
-                                        const double z = (xv - mu) / sig;
-                                        pxCol->setValueAt(i, xv);
-                                        pyCol->setValueAt(i,
-                                                          nSamp * bw * invDen
-                                                                  * std::exp(-0.5 * z * z));
-                                    }
-                                    okPdf = true;
-                                }
-                            } else {
-                                delete pxCol;
-                                delete pyCol;
-                                throwInvalidParams(
-                                        QStringLiteral("Unknown overlay_pdf '%1' (expected 'normal'|'lognormal'|'none').")
-                                                .arg(pdfMode));
-                            }
-
-                            if (okPdf) {
-                                const QString pdfTblName =
-                                        d_app->generateUniqueName(QStringLiteral("HistPdf"));
-                                Table *pdfTbl = d_app->newHiddenTable(
-                                        pdfTblName, QStringLiteral("HistogramPDF"),
-                                        QList<Column *>() << pxCol << pyCol);
-                                if (pdfTbl) {
-                                    lg->insertCurve(pdfTbl, pdfTbl->colName(0), pdfTbl->colName(1),
-                                                    Graph::Line, 0, nPdf - 1);
-                                    const int pdfIdx = lg->curves() - 1;
-                                    if (pdfIdx >= 0) {
-                                        lg->setCurvePen(
-                                                pdfIdx,
-                                                QPen(QColor(213, 94, 0), 2.0, Qt::SolidLine));
-                                    }
-                                } else {
-                                    delete pxCol;
-                                    delete pyCol;
+                            pyCol->setComment(lognormal ? QStringLiteral("Lognormal PDF")
+                                                        : QStringLiteral("Normal PDF"));
+                            pxCol->replaceValues(0, px);
+                            pyCol->replaceValues(0, py);
+                            const QString pdfTblName =
+                                    d_app->generateUniqueName(QStringLiteral("HistPdf"));
+                            Table *pdfTbl = d_app->newHiddenTable(
+                                    pdfTblName, QStringLiteral("HistogramPDF"),
+                                    QList<Column *>() << pxCol << pyCol);
+                            if (pdfTbl) {
+                                lg->insertCurve(pdfTbl, pdfTbl->colName(0), pdfTbl->colName(1),
+                                                Graph::Line, 0, px.size() - 1);
+                                const int pdfIdx = lg->curves() - 1;
+                                if (pdfIdx >= 0) {
+                                    lg->setCurvePen(
+                                            pdfIdx,
+                                            QPen(QColor(213, 94, 0), 2.0, Qt::SolidLine));
+                                    lg->addDerivedCurve(
+                                            lognormal ? Graph::DerivedCurve::HistogramLognormalPdf
+                                                      : Graph::DerivedCurve::HistogramNormalPdf,
+                                            lg->curve(pdfIdx), hc);
                                 }
                             } else {
                                 delete pxCol;

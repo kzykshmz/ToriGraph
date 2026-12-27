@@ -46,6 +46,8 @@
 #include "ImageMarker.h"
 #include "QwtBarCurve.h"
 #include "BoxCurve.h"
+#include "CurveMathTools.h"
+#include "GraphStatsAndSurfaceFit.h"
 #include "QwtHistogram.h"
 #include "VectorCurve.h"
 #include "ScaleDraw.h"
@@ -3861,6 +3863,15 @@ public:
 
     int rtti() const override { return QwtPlotItem::Rtti_PlotUserItem + 43; }
 
+    void setPoints(const QVector<double> &x, const QVector<double> &yLow,
+                   const QVector<double> &yHigh)
+    {
+        d_x = x;
+        d_yLow = yLow;
+        d_yHigh = yHigh;
+        itemChanged();
+    }
+
     QwtDoubleRect boundingRect() const override
     {
         const int n = qMin(d_x.size(), qMin(d_yLow.size(), d_yHigh.size()));
@@ -4006,6 +4017,134 @@ QwtPlotItem *Graph::addShadedBand(const QVector<double> &x, const QVector<double
     d_plot->replot();
     emit modifiedGraph();
     return item;
+}
+
+void Graph::setShadedBandSources(QwtPlotItem *band, QwtPlotCurve *curveA, QwtPlotCurve *curveB)
+{
+    const int a = curveIndex(curveA), b = curveIndex(curveB);
+    for (ShadedBandSpec &spec : d_shaded_bands) {
+        if (spec.item == band && a >= 0 && b >= 0) {
+            spec.curveA = c_keys[a];
+            spec.curveB = c_keys[b];
+        }
+    }
+}
+
+void Graph::addDerivedCurve(DerivedCurve::Kind kind, QwtPlotCurve *curve, QwtPlotCurve *source,
+                            QwtPlotCurve *source2, Legend *callout)
+{
+    const int c = curveIndex(curve), s = curveIndex(source), s2 = curveIndex(source2);
+    if (c < 0 || s < 0 || (kind == DerivedCurve::CurveDifference && s2 < 0))
+        return;
+    DerivedCurve d;
+    d.kind = kind;
+    d.curve = c_keys[c];
+    d.source = c_keys[s];
+    d.source2 = s2 >= 0 ? c_keys[s2] : -1;
+    for (int key : d_texts) {
+        if (callout && d_plot->marker(key) == callout) {
+            d.callout = key;
+            d.calloutText = callout->text();
+        }
+    }
+    d_derived_curves.append(d);
+}
+
+namespace {
+//! Fills a column of a helper table without an undo step: it follows other data, also while Undo
+//! or Redo changes them. Rows without a value become empty.
+void fillHelperColumn(Table *t, const QString &colName, const QVector<double> &v)
+{
+    Column *col = t->column(colName);
+    if (!col || col->columnMode() != SciDAVis::ColumnMode::Numeric)
+        return;
+    bool same = col->rowCount() >= v.size();
+    for (int r = 0; same && r < col->rowCount(); ++r)
+        same = r < v.size() ? (!col->isInvalid(r) && col->valueAt(r) == v[r]) : col->isInvalid(r);
+    if (same)
+        return;
+    ScopedProjectUndoSuppressor noUndo(t->d_future_table ? t->d_future_table->project() : nullptr);
+    if (t->numRows() < v.size())
+        t->setNumRows(v.size());
+    col->replaceValues(0, v);
+    if (col->rowCount() > v.size())
+        col->setInvalid(Interval<int>(v.size(), col->rowCount() - 1), true);
+}
+} // namespace
+
+void Graph::updateDerivedCurves(Table *t, const QString &colName)
+{
+    const auto curveOf = [this](int key) {
+        return dynamic_cast<QwtPlotCurve *>(d_plot->plotItem(key));
+    };
+    const auto changed = [&](QwtPlotCurve *c) {
+        const auto *dc = dynamic_cast<const DataCurve *>(c);
+        return !t || (dc && dc->table() == t
+                      && (dc->xColumnName() == colName || dc->title().text() == colName));
+    };
+
+    bool bandsMoved = false;
+    for (ShadedBandSpec &spec : d_shaded_bands) {
+        QwtPlotCurve *a = curveOf(spec.curveA), *b = curveOf(spec.curveB);
+        if (!a || !b || !spec.item || !(changed(a) || changed(b)))
+            continue;
+        std::vector<double> x, ya, yb;
+        if (!CurveMathTools::sampleBetweenCurves(a, b, true, x, ya, yb)) // nothing to fill now
+            x = ya = yb = std::vector<double>(2, std::numeric_limits<double>::quiet_NaN());
+        const int n = int(x.size());
+        spec.x.resize(n);
+        spec.yLow.resize(n);
+        spec.yHigh.resize(n);
+        for (int k = 0; k < n; ++k) {
+            spec.x[k] = x[k];
+            spec.yLow[k] = std::min(ya[k], yb[k]);
+            spec.yHigh[k] = std::max(ya[k], yb[k]);
+        }
+        static_cast<ShadedBandPlotItem *>(spec.item)->setPoints(spec.x, spec.yLow, spec.yHigh);
+        bandsMoved = true;
+    }
+
+    for (int i = 0; i < d_derived_curves.size(); ++i) {
+        const DerivedCurve d = d_derived_curves[i];
+        auto *dc = dynamic_cast<DataCurve *>(curveOf(d.curve));
+        QwtPlotCurve *src = curveOf(d.source), *src2 = curveOf(d.source2);
+        Table *helper = dc ? dc->table() : nullptr;
+        if (!helper || !src || !(changed(src) || (src2 && changed(src2))))
+            continue;
+        const auto *hist = dynamic_cast<const QwtHistogram *>(src);
+        if (d.kind != DerivedCurve::CurveDifference && (!hist || !hist->table()))
+            continue;
+
+        QVector<double> x, y;
+        const QString xName = dc->xColumnName(), yName = dc->title().text();
+        if (d.kind == DerivedCurve::CurveDifference) {
+            std::vector<double> xs, ya, yb;
+            if (src2 && CurveMathTools::sampleBetweenCurves(src, src2, false, xs, ya, yb)) {
+                for (size_t k = 0; k < xs.size(); ++k) {
+                    x << xs[k];
+                    y << ya[k] - yb[k];
+                }
+            }
+        } else if (d.kind == DerivedCurve::HistogramCumulative) {
+            QVector<double> counts;
+            ExtraPlotTypes::histogramCumulative(hist, x, counts, y);
+            fillHelperColumn(helper, helper->name() + QStringLiteral("_CumCount"), counts);
+        } else if (d.kind == DerivedCurve::NormalityPdf) {
+            const QString text = GraphStatsAndSurfaceFit::normalityOverHistogram(hist, x, y);
+            Legend *box = d_texts.contains(d.callout) ? textMarker(d.callout) : nullptr;
+            if (box && box->text() == d.calloutText) {
+                box->setText(text);
+                d_derived_curves[i].calloutText = box->text();
+            }
+        } else {
+            ExtraPlotTypes::histogramPdf(hist, d.kind == DerivedCurve::HistogramLognormalPdf, x, y);
+        }
+        // each column reloads the curves drawn from it, here and in other graphs
+        fillHelperColumn(helper, xName, x);
+        fillHelperColumn(helper, yName, y);
+    }
+    if (bandsMoved && !t) // after a change of data the caller draws the graph
+        d_plot->replot();
 }
 
 void Graph::clearShadedBands()

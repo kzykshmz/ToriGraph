@@ -21,6 +21,7 @@ class Graph;
 class Matrix;
 class MultiLayer;
 class QAction;
+class QwtHistogram;
 class Table;
 
 class ExtraPlotTypes
@@ -77,6 +78,13 @@ public:
     static HistogramCumulativeResult plotHistogramCumulative(
             ApplicationWindow *app, Table *t, const QString &col, double binWidth = 0.0,
             double begin = std::numeric_limits<double>::quiet_NaN());
+    //! Upper bin edges, cumulative counts and percentages (bins + 1 values each) of the bars.
+    static bool histogramCumulative(const QwtHistogram *h, QVector<double> &edges,
+                                    QVector<double> &counts, QVector<double> &percent);
+    //! The normal (or log-normal) distribution of the values \a h counts, scaled to its bars; false
+    //! when there are fewer than two values or all are equal.
+    static bool histogramPdf(const QwtHistogram *h, bool lognormal, QVector<double> &x,
+                             QVector<double> &y);
 
     // ---- 4. Probability plots -------------------------------------------------------------
     enum ProbabilityDistribution { LogNormal = 0, Gumbel = 1 };

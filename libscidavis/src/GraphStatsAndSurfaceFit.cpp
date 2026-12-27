@@ -6,6 +6,7 @@
                            with Significance Brackets, ROC, Kaplan-Meier, PCA Biplot)
  ***************************************************************************/
 #include "GraphStatsAndSurfaceFit.h"
+#include "CurveMathTools.h"
 
 #include "ApplicationWindow.h"
 #include "ArrowMarker.h"
@@ -2710,13 +2711,13 @@ QwtPlotCurve *GraphStatsAndSurfaceFit::addConfidenceEllipse(ApplicationWindow *a
     DataCurve *ellipseCurve = new DataCurve(backing, tblName + "_" + colX->name(),
                                             tblName + "_" + colY->name());
     ellipseCurve->setData(ex.data(), ey.data(), kPts);
-    ellipseCurve->followStackTransform(src, true);
     QColor c = predictionEllipse ? QColor(30, 110, 200) : QColor(210, 40, 40);
     ellipseCurve->setPen(QPen(c, 2, predictionEllipse ? Qt::DashLine : Qt::SolidLine));
     QColor fillC = c;
     fillC.setAlpha(28);
     ellipseCurve->setBrush(QBrush(fillC));
     g->insertPlotItem(ellipseCurve, Graph::Line);
+    CurveMathTools::attachToSourceAxes(g, ellipseCurve, src);
     g->addFitCurve(ellipseCurve);
     g->updatePlot();
 
@@ -5122,7 +5123,63 @@ void GraphStatsAndSurfaceFit::showPCADialog(ApplicationWindow *app)
 
 namespace {
 void registerPhase5StatsTranslationsOnce(); // defined with the phase-5 tools below
+
+// The normal curve of a tested sample over the data and the bars of \a hist (may be null).
+void normalCurveOf(const GraphStatsAndSurfaceFit::NormalityResult &res, const QwtHistogram *hist,
+                   double areaScale, QVector<double> &x, QVector<double> &y)
+{
+    double lo = std::min(res.min, res.mean - 3.8 * res.sd);
+    double hi = std::max(res.max, res.mean + 3.8 * res.sd);
+    if (hist) {
+        const double bw = hist->binSize();
+        double sumCounts = 0.0;
+        for (int j = 0; j < hist->dataSize(); ++j)
+            sumCounts += std::max(0.0, hist->y(j));
+        if (bw > 0.0)
+            areaScale = (sumCounts > 0.0 ? sumCounts : double(res.n)) * bw;
+        lo = std::min(lo, hist->begin());
+        hi = std::max(hi, hist->end());
+    }
+    constexpr int kGrid = 201;
+    const double normConst = areaScale / (res.sd * std::sqrt(2.0 * kPi));
+    x.resize(kGrid);
+    y.resize(kGrid);
+    for (int i = 0; i < kGrid; ++i) {
+        x[i] = lo + (hi - lo) * static_cast<double>(i) / static_cast<double>(kGrid - 1);
+        const double z = (x[i] - res.mean) / res.sd;
+        y[i] = normConst * std::exp(-0.5 * z * z);
+    }
+}
+
+QString normalityCallout(const QString &colName, const GraphStatsAndSurfaceFit::NormalityResult &res)
+{
+    return QObject::tr("Normality (%1, N = %2)\n"
+                       "Mean = %3, SD = %4\n"
+                       "Shapiro-Wilk W = %5 (p = %6)\n"
+                       "KS D = %7, AD A*2 = %8")
+            .arg(colName)
+            .arg(res.n)
+            .arg(res.mean, 0, 'g', 5)
+            .arg(res.sd, 0, 'g', 5)
+            .arg(res.shapiroWilkW, 0, 'f', 4)
+            .arg(res.shapiroWilkP, 0, 'g', 4)
+            .arg(res.ksD, 0, 'f', 4)
+            .arg(res.andersonDarlingA2, 0, 'f', 4);
+}
 } // namespace
+
+QString GraphStatsAndSurfaceFit::normalityOverHistogram(const QwtHistogram *hist,
+                                                        QVector<double> &x, QVector<double> &y)
+{
+    registerPhase5StatsTranslationsOnce();
+    Column *col = resolveTableColumn(hist->table(), hist->title().text());
+    const NormalityResult res = runNormalityTest(nullptr, hist->table(), hist->title().text());
+    const QString text = normalityCallout(col ? col->name() : QString(), res);
+    if (!(res.shapiroWilkW > 0.0)) // too few values, or all equal: there is no test
+        return text.section(QLatin1Char('\n'), 0, 0);
+    normalCurveOf(res, hist, 1.0, x, y);
+    return text;
+}
 
 GraphStatsAndSurfaceFit::NormalityResult
 GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTable,
@@ -5163,6 +5220,8 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
 
     res.mean = mean;
     res.sd = sd;
+    res.min = vals.front();
+    res.max = vals.back();
 
     // Constant data (up to rounding of their magnitude): the sd of exactly-constant data comes
     // out as rounding residue (~1e-14 * |x|), not 0, and used to slip past `sd <= 1e-30`.
@@ -5245,27 +5304,14 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
     // Optional Normal PDF curve + Arial summary callout overlaid on histogramGraphToOverlay
     if (histogramGraphToOverlay) {
         double areaScale = 1.0;
-        double xDomainMin = std::min(vals.front(), mean - 3.8 * sd);
-        double xDomainMax = std::max(vals.back(), mean + 3.8 * sd);
-        double peakY = 0.0;
-
+        QwtHistogram *hist = nullptr;
         for (int k = 0; k < histogramGraphToOverlay->curves(); ++k) {
             QwtPlotCurve *cv = histogramGraphToOverlay->curve(k);
             if (!cv)
                 continue;
-            if (auto *hist = dynamic_cast<QwtHistogram *>(cv)) {
-                const double bw = hist->binSize();
-                double sumCounts = 0.0;
-                for (int j = 0; j < hist->dataSize(); ++j)
-                    sumCounts += std::max(0.0, hist->y(j));
-                if (bw > 0.0 && sumCounts > 0.0)
-                    areaScale = sumCounts * bw;
-                else if (bw > 0.0)
-                    areaScale = static_cast<double>(n) * bw;
-                xDomainMin = std::min(xDomainMin, hist->begin());
-                xDomainMax = std::max(xDomainMax, hist->end());
+            hist = dynamic_cast<QwtHistogram *>(cv);
+            if (hist)
                 break;
-            }
             if (cv->dataSize() >= 2) {
                 const double dx = std::fabs(cv->x(1) - cv->x(0));
                 double sumH = 0.0;
@@ -5277,26 +5323,17 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
             }
         }
 
-        constexpr int kGrid = 201;
-        std::vector<double> gx(kGrid), gy(kGrid);
+        QVector<double> gx, gy;
+        normalCurveOf(res, hist, areaScale, gx, gy);
+        const double xDomainMin = gx.first();
+        const double xDomainMax = gx.last();
+        const double peakY = *std::max_element(gy.constBegin(), gy.constEnd());
         Column *colX = new Column(QStringLiteral("X"), SciDAVis::ColumnMode::Numeric);
         Column *colY = new Column(QStringLiteral("NormalPDF"), SciDAVis::ColumnMode::Numeric);
         colX->setPlotDesignation(SciDAVis::X);
         colY->setPlotDesignation(SciDAVis::Y);
-
-        const double normConst = areaScale / (sd * std::sqrt(2.0 * kPi));
-        for (int i = 0; i < kGrid; ++i) {
-            const double xq = xDomainMin
-                    + (xDomainMax - xDomainMin) * static_cast<double>(i)
-                            / static_cast<double>(kGrid - 1);
-            const double z = (xq - mean) / sd;
-            const double yq = normConst * std::exp(-0.5 * z * z);
-            gx[static_cast<size_t>(i)] = xq;
-            gy[static_cast<size_t>(i)] = yq;
-            peakY = std::max(peakY, yq);
-            colX->setValueAt(i, xq);
-            colY->setValueAt(i, yq);
-        }
+        colX->replaceValues(0, gx);
+        colY->replaceValues(0, gy);
 
         QString hidName = app->generateUniqueName(QStringLiteral("NormalOverlay"));
         Table *backing = app->newHiddenTable(
@@ -5305,32 +5342,27 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
         if (backing) {
             DataCurve *pdfCurve = new DataCurve(backing, hidName + "_" + colX->name(),
                                                 hidName + "_" + colY->name());
-            pdfCurve->setData(gx.data(), gy.data(), kGrid);
+            pdfCurve->setData(gx.data(), gy.data(), gx.size());
             pdfCurve->setPen(QPen(QColor(200, 30, 35), 2, Qt::SolidLine));
             histogramGraphToOverlay->insertPlotItem(pdfCurve, Graph::Line);
             histogramGraphToOverlay->addFitCurve(pdfCurve);
             res.normalOverlayCurve = pdfCurve;
         }
 
-        const QString annot = QObject::tr("Normality (%1, N = %2)\n"
-                                          "Mean = %3, SD = %4\n"
-                                          "Shapiro-Wilk W = %5 (p = %6)\n"
-                                          "KS D = %7, AD A*2 = %8")
-                                      .arg(col->name())
-                                      .arg(n)
-                                      .arg(mean, 0, 'g', 5)
-                                      .arg(sd, 0, 'g', 5)
-                                      .arg(res.shapiroWilkW, 0, 'f', 4)
-                                      .arg(res.shapiroWilkP, 0, 'g', 4)
-                                      .arg(res.ksD, 0, 'f', 4)
-                                      .arg(res.andersonDarlingA2, 0, 'f', 4);
-
+        const QString annot = normalityCallout(col->name(), res);
         const double boxX = xDomainMin + 0.56 * (xDomainMax - xDomainMin);
         const double boxY = 0.88 * peakY;
         Legend *normBox =
                 addFramedBoxOnGraph(histogramGraphToOverlay, boxX, boxY, annot, QColor(20, 30, 50), 9);
         if (normBox)
             attachStatsCalloutAutoAvoid(histogramGraphToOverlay, normBox, 14);
+        // the bars may be those of another column
+        if (res.normalOverlayCurve && hist && hist->table() == srcTable
+            && resolveTableColumn(srcTable, hist->title().text()) == col) {
+            histogramGraphToOverlay->addDerivedCurve(Graph::DerivedCurve::NormalityPdf,
+                                                     res.normalOverlayCurve, hist, nullptr,
+                                                     normBox);
+        }
         histogramGraphToOverlay->updatePlot();
     }
 

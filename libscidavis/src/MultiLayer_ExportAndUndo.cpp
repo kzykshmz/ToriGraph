@@ -2996,6 +2996,11 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
     d_in_snapshot_restore = true;
     finalizePhase5Restore();
     d_in_snapshot_restore = false;
+    // the snapshot may hold bands and curves computed before a later edit of a table
+    for (int k = 0; k < graphsList.count(); ++k) {
+        if (Graph *gr = qobject_cast<Graph *>(graphsList.at(k)))
+            gr->updateDerivedCurves();
+    }
 
     // グラフ操作改善 16: Undo / Redo bring the figure back, not the view. The snapshot holds the
     // zoom it was taken at; the page is shown again at the zoom the user is looking at now.

@@ -48,9 +48,9 @@ public:
 
     void setBinning(bool autoBin, double size, double begin, double end);
     bool autoBinning() { return d_autoBin; };
-    double begin() { return d_begin; };
-    double end() { return d_end; };
-    double binSize() { return d_bin_size; };
+    double begin() const { return d_begin; };
+    double end() const { return d_end; };
+    double binSize() const { return d_bin_size; };
     //! Bin width used to draw the bars (the bin size, else the spacing of the first two bins).
     double binWidthForDrawing() const;
 

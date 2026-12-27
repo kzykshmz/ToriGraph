@@ -429,6 +429,7 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
         }
         if (d_point_colorbar_active)
             syncPointColorBar();
+        updateDerivedCurves(w, colName);
         updateStatReferenceLines();
         if (isPiePlot())
             updatePlot();
@@ -3691,7 +3692,7 @@ void Graph::restoreSpectrogram(ApplicationWindow *app, const QStringList &lst)
                     if (!nextLine(s))
                         break;
                     s = s.trimmed();
-                    int width = s.remove("<PenWidth>").remove("</PenWidth>").toInt();
+                    double width = s.remove("<PenWidth>").remove("</PenWidth>").toDouble();
                     if (!nextLine(s))
                         break;
                     s = s.trimmed();
@@ -5318,6 +5319,7 @@ void Graph::setStackOffsets(int mode, double yGapPct, double xGapPct, bool norma
     }
 
     if (targetCurves.size() < 2) {
+        updateDerivedCurves();
         if (m_autoscale) {
             for (int a = 0; a < QwtPlot::axisCnt; ++a)
                 d_plot->setAxisAutoScale(a);
@@ -5406,6 +5408,7 @@ void Graph::setStackOffsets(int mode, double yGapPct, double xGapPct, bool norma
             }
         }
     }
+    updateDerivedCurves(); // a band lies where its curves are shown
 
     for (int a = 0; a < QwtPlot::axisCnt; ++a) {
         setToriAxisUserLocked(d_plot, a, false);
@@ -5490,6 +5493,7 @@ void Graph::resetStackOffsets()
         }
     }
     if (changed) {
+        updateDerivedCurves();
         for (int a = 0; a < QwtPlot::axisCnt; ++a) {
             setToriAxisUserLocked(d_plot, a, false);
             d_plot->setAxisAutoScale(a);
