@@ -2185,6 +2185,12 @@ MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colLi
     else if (!ag->isTernaryPlot() && !ag->isPolarPlot())
         finalizeLastGraphSettings(g);
     g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
+    if ((style == Graph::VerticalBars || style == Graph::HorizontalBars) && ag->curves() > 1
+        && ag->isBarLegendTooLarge()) {
+        ag->setAutoScale(); // without the room the legend was given
+        if (!ag->placeBarLegendOutside())
+            ag->placeLegendAnchor(Graph::LegendAutoAvoidData);
+    }
     if (isOriginProUiStyle()) {
         arrangeOriginProSubWindow(g, true, true);
         g->setProperty("_tg_origin_framed", true);
@@ -7347,7 +7353,9 @@ static void runPlotStackedBars(ApplicationWindow *app, QMdiArea &workspace,
             const int valAxis = horizontal ? QwtPlot::xBottom : QwtPlot::yLeft;
             ag->setScale(valAxis, 0.0, 100.0);
         }
-        if (ag->legend())
+        const bool outside = !percent100
+                && ag->plotWidget()->property("_toriBarLegendOutside").toBool();
+        if (ag->legend() && !outside && !ag->placeBarLegendOutside(percent100))
             ag->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
         ag->replot();
         emit ml->modifiedPlot();

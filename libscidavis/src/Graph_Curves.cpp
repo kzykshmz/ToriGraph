@@ -5820,6 +5820,55 @@ void Graph::raiseTopForLegend(double overlapScore)
     placeLegendAnchor(LegendAutoAvoidData);
 }
 
+bool Graph::isBarLegendTooLarge()
+{
+    Legend *leg = legend();
+    if (!leg || !d_legend_visible)
+        return false;
+    d_plot->updateLayout();
+    const QSize canvas = d_plot->plotLayout()->canvasRect().size();
+    const QSize box = leg->rect().size();
+    const int blankRight = (leg->frameStyle() == Legend::None && leg->numColumns() <= 1)
+            ? qRound(15.0 * qMax(0.25, d_plot->displayFontScale()))
+            : 0;
+    return box.height() + 20 > 0.40 * canvas.height()
+            || box.width() - blankRight > canvas.width() - 10;
+}
+
+bool Graph::placeBarLegendOutside(bool always)
+{
+    Legend *leg = legend();
+    if (!leg || !d_legend_visible)
+        return false;
+    const int columns = leg->numColumns();
+    leg->setNumColumns(1);
+    bool inside = false;
+    if (!always) {
+        inside = !isBarLegendTooLarge();
+        const QRect canvas(QPoint(0, 0), d_plot->plotLayout()->canvasRect().size());
+        QRect box(QPoint(0, 0), leg->rect().size());
+        for (int corner = 0; corner < 4 && !inside; ++corner) {
+            box.moveTo(corner & 1 ? 12 : canvas.width() - box.width() - 12,
+                       corner & 2 ? canvas.height() - box.height() - 12 : 12);
+            inside = canvas.contains(box) && countRectCurveOverlapSamples(box, 4) == 0;
+            for (int i = 0; i < n_curves && inside; ++i) {
+                if (const auto *bars = dynamic_cast<const QwtBarCurve *>(curve(i))) {
+                    for (const QRectF &r : bars->barRects(d_plot->canvasMap(bars->xAxis()),
+                                                          d_plot->canvasMap(bars->yAxis())))
+                        inside = inside && !r.normalized().intersects(QRectF(box));
+                }
+            }
+        }
+    }
+    if (inside) {
+        leg->setNumColumns(columns);
+        return false;
+    }
+    placeLegendAnchorWidenPage(LegendOutsideRight);
+    d_plot->setProperty("_toriBarLegendOutside", always ? 2 : 1); // a style preset places it anew
+    return true;
+}
+
 int Graph::countRectCurveOverlapSamples(const QRect &rectLocal, int padPx)
 {
     if (!d_plot || !rectLocal.isValid())

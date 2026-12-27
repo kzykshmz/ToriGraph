@@ -1433,6 +1433,13 @@ public:
     //! For a new graph with a fixed range: raises the top of yLeft until the legend, placed with
     //! \a overlapScore, fits above the data. A legend that is already clear changes nothing.
     void raiseTopForLegend(double overlapScore);
+    //! True if the legend of a bar graph would take more than 40 % of the height of the plot from
+    //! the bars, or is wider than the plot.
+    bool isBarLegendTooLarge();
+    //! For a new bar graph whose value axis leaves no room for the legend yet: puts a legend that
+    //! is too large and has no free corner outside the frame, on the right. \a always: also one
+    //! that would fit (100 % stacks fill the frame). False if the legend belongs inside.
+    bool placeBarLegendOutside(bool always = false);
     //! Re-anchors an OutsideRight legend relative to the right canvas edge (D1-2).
     bool repositionAnchoredOutsideRightLegend();
     void applySeriesStyleScheme(SeriesStyleScheme scheme);

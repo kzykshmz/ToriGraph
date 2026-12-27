@@ -2889,15 +2889,22 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 leg->setText(legLines.join(QLatin1Char('\n')));
             }
 
+            if (!optionalJsonBool(params, QStringLiteral("legend"), true))
+                g->setLegendVisible(false);
             g->setAutoScale();
+            if (!percent100 && maxPosCum > 0.0)
+                g->setScale(valAxis, (minNegCum < 0.0) ? (minNegCum * 1.12) : 0.0,
+                            maxPosCum * 1.12);
+            // no room for a legend inside the frame is needed
+            const bool legendOutside = g->placeBarLegendOutside(percent100) || !g->isLegendVisible();
             if (horiz) {
                 if (Legend *leg = g->legend()) {
-                    if (K >= 2)
+                    if (K >= 2 && !legendOutside)
                         leg->setNumColumns(2);
                 }
                 if (isTextX && nRows >= 1) {
-                    applyHorizontalBarCategoryHeadroom(g, nRows, K);
-                } else if (K >= 2 && g->plotWidget()) {
+                    applyHorizontalBarCategoryHeadroom(g, nRows, legendOutside ? 1 : K);
+                } else if (K >= 2 && !legendOutside && g->plotWidget()) {
                     if (const QwtScaleDiv *ysd = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft)) {
                         const double yLo = std::min(ysd->lowerBound(), ysd->upperBound());
                         const double yHi = std::max(ysd->lowerBound(), ysd->upperBound());
@@ -2914,52 +2921,29 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             }
             if (percent100) {
                 const double lo = (minNegCum < 0.0) ? -100.0 : 0.0;
-                const double hiHeadroom = horiz ? 108.0 : 136.0;
-                g->setScale(valAxis, lo, hiHeadroom, 20.0, 7, 0, 0, false);
+                g->setScale(valAxis, lo, 100.0, 20.0, 7, 0, 0, false);
                 g->setAxisUserLocked(valAxis, true);
-                const auto labelPercent = [&](int step) {
-                    QVector<double> pctPos;
-                    QStringList pctLbls;
-                    for (int pv = (minNegCum < 0.0 ? -100 : 0); pv <= 100; pv += step) {
-                        pctPos.append(double(pv));
-                        pctLbls.append(QString::number(pv));
-                    }
-                    g->setCustomTickLabels(valAxis, pctPos, pctLbls);
-                };
-                labelPercent(20);
-                if (!horiz && K >= 3) {
-                    if (Legend *leg = g->legend())
-                        leg->setNumColumns(2);
+                QVector<double> pctPos;
+                QStringList pctLbls;
+                for (int pv = (minNegCum < 0.0 ? -100 : 0); pv <= 100; pv += 20) {
+                    pctPos.append(double(pv));
+                    pctLbls.append(QString::number(pv));
                 }
-                if (!params.contains(QStringLiteral("legend_pos"))
-                    && !params.contains(QStringLiteral("legend"))) {
-                    double legSc = 0.0;
-                    g->placeLegendAnchor(Graph::LegendTopRight, &legSc, horiz ? 4 : 6);
-                    if (!horiz || !isTextX) // category names stay apart
-                        g->raiseTopForLegend(legSc);
-                    if (!horiz
-                        && g->plotWidget()->axisScaleDiv(valAxis)->upperBound() > 1.2 * hiHeadroom)
-                        labelPercent(50); // less room for the numbers of the axis
-                }
+                g->setCustomTickLabels(valAxis, pctPos, pctLbls);
             } else {
-                if (!horiz && K >= 3) {
+                if (!horiz && K >= 3 && !legendOutside) {
                     if (Legend *leg = g->legend())
                         leg->setNumColumns(2);
                 }
-                if (!horiz && maxPosCum > 0.0) {
+                if (maxPosCum > 0.0) {
                     const double lo = (minNegCum < 0.0) ? (minNegCum * 1.12) : 0.0;
-                    const double hi =
-                            maxPosCum * (1.18 + 0.08 * double(std::min(K, 6)));
-                    g->setScale(valAxis, lo, hi);
-                    g->setAxisUserLocked(valAxis, true);
-                } else if (horiz && maxPosCum > 0.0) {
-                    const double lo = (minNegCum < 0.0) ? (minNegCum * 1.12) : 0.0;
-                    const double hi = maxPosCum * 1.12;
+                    const double hi = maxPosCum
+                            * ((horiz || legendOutside) ? 1.12
+                                                        : 1.18 + 0.08 * double(std::min(K, 6)));
                     g->setScale(valAxis, lo, hi);
                     g->setAxisUserLocked(valAxis, true);
                 }
-                if (!params.contains(QStringLiteral("legend_pos"))
-                    && !params.contains(QStringLiteral("legend"))) {
+                if (!legendOutside) {
                     double legSc = 0.0;
                     g->placeLegendAnchor(Graph::LegendAutoAvoidData, &legSc);
                     if (!horiz || !isTextX) // category names stay apart
@@ -3100,6 +3084,10 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     g->addErrorBars(xFull, yFullCols.first(), t, fullColumnName(t, xeIdx), 0);
             }
             g->refreshAutoAxisTitlesFromColumns();
+            // multilayerPlot() puts a legend that is too large for the bars outside the frame; one
+            // that is not wanted needs no room either
+            const bool legendOutside = g->plotWidget()->property("_toriBarLegendOutside").toBool()
+                    || !optionalJsonBool(params, QStringLiteral("legend"), true);
             // Only a text X column becomes a category axis: date/time, month and weekday columns
             // keep the date/time, month-name or weekday-name axis DataCurve::loadData gave them
             // (their textAt() is empty, so category labels would blank the axis).
@@ -3111,8 +3099,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     cats.append(t->column(xIdx)->textAt(r).trimmed());
                 if (style == Graph::HorizontalBars) {
                     invokeGraphSetCategoryLabels(d_app, g, QwtPlot::yLeft, cats);
-                    applyHorizontalBarCategoryHeadroom(g, cats.size(), yIdxs.size());
-                    if (yIdxs.size() > 1) {
+                    applyHorizontalBarCategoryHeadroom(g, cats.size(),
+                                                       legendOutside ? 1 : yIdxs.size());
+                    if (yIdxs.size() > 1 && !legendOutside) {
                         if (Legend *leg = g->legend())
                             leg->setNumColumns(2);
                     }
@@ -3133,9 +3122,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     invokeGraphSetCategoryLabels(d_app, g, QwtPlot::xBottom, cats);
                 }
             } else if (style == Graph::HorizontalBars && yIdxs.size() > 1) {
-                if (Legend *leg = g->legend())
+                if (Legend *leg = g->legend(); leg && !legendOutside)
                     leg->setNumColumns(2);
-                if (g->plotWidget()) {
+                if (g->plotWidget() && !legendOutside) {
                     if (const QwtScaleDiv *ysd = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft)) {
                         const double yLo = std::min(ysd->lowerBound(), ysd->upperBound());
                         const double yHi = std::max(ysd->lowerBound(), ysd->upperBound());
@@ -3153,7 +3142,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 }
             }
             if ((style == Graph::HorizontalBars || style == Graph::VerticalBars)
-                && yIdxs.size() > 1) {
+                && yIdxs.size() > 1 && !legendOutside) {
                 g->autoPlaceLegend();
             }
             applyPlotLevelConvenienceParams(g, params);

@@ -329,6 +329,28 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             pageH = qBound(20.0, pageH * double(panelRows), 1000.0);
         }
     }
+    // The legend that the program placed on a graph of several bars, inside the frame or outside
+    // because it was too large for it, is placed anew with the fonts and the page of the preset.
+    QHash<Graph *, bool> barLegends; // true: always outside (100 % bars)
+    for (int k = 0; k < graphsList.count(); ++k) {
+        Graph *gk = qobject_cast<Graph *>(graphsList.at(k));
+        if (!gk || !gk->plotWidget() || !gk->isLegendVisible() || gk->curves() < 2)
+            continue;
+        const QVariant anchor = gk->plotWidget()->property("_toriLegendAnchor");
+        const int mark = gk->plotWidget()->property("_toriBarLegendOutside").toInt();
+        const bool outside = mark > 0 && anchor.toInt() == int(Graph::LegendOutsideRight);
+        bool bars = outside || (anchor.isValid() && anchor.toInt() == Graph::LegendAutoAvoidData);
+        for (int c = 0; c < gk->curves() && bars; ++c)
+            bars = gk->curveType(c) == Graph::VerticalBars
+                    || gk->curveType(c) == Graph::HorizontalBars;
+        if (!bars)
+            continue;
+        if (outside) {
+            gk->plotWidget()->setProperty("_outsideRightMargin", 0);
+            gk->plotWidget()->setProperty("_toriLegendAnchor", QVariant());
+        }
+        barLegends.insert(gk, outside && mark == 2);
+    }
     if (panelCols <= 1 && panelRows <= 1 && pageW < 110.0) {
         for (int k = 0; k < graphsList.count(); ++k) {
             const Graph *gk = qobject_cast<const Graph *>(graphsList.at(k));
@@ -1074,6 +1096,13 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         plot->replot();
     }
 
+    // The room beside the frame has to be that of the legend in its new font.
+    for (int i = 0; i < graphsList.count(); ++i) {
+        Graph *gr = qobject_cast<Graph *>(graphsList.at(i));
+        if (gr && gr->plotWidget() && gr->plotWidget()->property("_outsideRightMargin").toInt() > 0)
+            gr->placeLegendAnchor(Graph::LegendOutsideRight);
+    }
+
     if (isSquarePagePreset)
         applySquareCanvasFrame70Percent();
     else
@@ -1590,8 +1619,22 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 }
             }
         }
+        const bool barLegend = barLegends.contains(gr) && gr->isLegendVisible();
+        if (barLegend) { // without the room that the legend in its old size was given
+            for (int a : { int(QwtPlot::yLeft), int(QwtPlot::xBottom) }) {
+                if (!gr->isAxisUserLocked(a))
+                    gr->setAutoScaleAxis(a);
+            }
+        }
+        const bool barLegendOutside = barLegend && gr->placeBarLegendOutside(barLegends.value(gr));
+        if (barLegend && !barLegendOutside) {
+            double score = 0.0;
+            gr->placeLegendAnchor(Graph::LegendAutoAvoidData, &score);
+            gr->raiseTopForLegend(
+                    gr->countRectCurveOverlapSamples(gr->legend()->rect()) > 0 ? 100.0 : score);
+        }
         if (!isInset && !isLinkedOverlay && !gr->isPiePlot() && gr->hasLegend()
-            && gr->isLegendVisible()) {
+            && gr->isLegendVisible() && !barLegendOutside) {
             Plot *plLeg = gr->plotWidget();
             plLeg->updateLayout();
             const QRect crLeg = plLeg->plotLayout()->canvasRect();

@@ -562,3 +562,57 @@ def test_arrhenius_result_box_does_not_cover_the_data(tg_app: tg.Session) -> Non
         assert hi - lo < 12  # the data need 3.2
         codes = [w["code"] for w in g.inspect()["warnings"]]
         assert "CALLOUT_OVERLAPS_DATA" not in codes
+
+
+# --------------------------------------------------------------------------- legend of bar graphs
+
+
+NAMES = ["Alpha", "Beta phase", "Gamma", "Delta", "Epsilon", "Zeta"]
+
+
+def _bar_table(app: tg.Session, series: int, text: bool) -> tg.TableProxy:
+    cols: Dict[str, Any] = {"x": ["Al", "Zn", "Mg", "Cu"] if text else [1, 2, 3, 4]}
+    for k in range(series):
+        cols[NAMES[k]] = [3 + k, 5 - k * 0.5, 4 + (k % 3), 2 + k * 0.7]
+    return app.create_table(cols)
+
+
+@pytest.mark.parametrize("horizontal", [False, True])
+@pytest.mark.parametrize("series", [2, 3, 6])
+def test_percent_bars_have_an_axis_to_100_percent(
+    tg_app: tg.Session, series: int, horizontal: bool
+) -> None:
+    t = _bar_table(tg_app, series, text=series != 3)
+    value = "x" if horizontal else "y"
+    g = tg_app.plot_stacked_bars(t, "x", NAMES[:series], horizontal=horizontal, percent_100=True)
+    for restyle in (lambda: None, g.isij_style, g.lab_slide_style):
+        restyle()
+        assert _axis(tg_app, g.name, value) == (0.0, 100.0)
+        codes = [w["code"] for w in g.diagnose_layout()]
+        assert "LEGEND_OVERLAPS_DATA" not in codes and "LEGEND_CLIPPED" not in codes, codes
+
+
+@pytest.mark.parametrize("percent", [False, True])
+def test_stacked_bars_without_a_legend(tg_app: tg.Session, percent: bool) -> None:
+    t = _bar_table(tg_app, 3, text=True)
+    g = tg_app.plot_stacked_bars(t, "x", NAMES[:3], percent_100=percent, legend=False)
+    assert not g.info()["layers"][0]["legend_visible"]
+    lo, hi = _axis(tg_app, g.name, "y")
+    assert lo == 0.0
+    assert hi == 100.0 if percent else hi <= 1.45 * 14
+
+
+@pytest.mark.parametrize("horizontal", [False, True])
+@pytest.mark.parametrize("series", [2, 4, 6])
+def test_stacked_bars_fill_the_graph(tg_app: tg.Session, series: int, horizontal: bool) -> None:
+    t = _bar_table(tg_app, series, text=True)
+    top = max(sum(c) for c in zip(*[t.get_column(n) for n in NAMES[:series]]))
+    g = tg_app.plot_stacked_bars(t, "x", NAMES[:series], horizontal=horizontal)
+    for restyle in (lambda: None, g.isij_style):
+        restyle()
+        assert _axis(tg_app, g.name, "x" if horizontal else "y")[1] <= 1.7 * top
+        codes = [w["code"] for w in g.diagnose_layout()]
+        assert "LEGEND_OVERLAPS_DATA" not in codes, codes
+
+
+# --------------------------------------------------------------------------- result boxes

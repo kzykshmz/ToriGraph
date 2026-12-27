@@ -2846,6 +2846,7 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
 
     const int m = qMax(2, marginPx);
     d_plot->setProperty("_toriLegendAnchor", int(anchor));
+    d_plot->setProperty("_toriBarLegendOutside", QVariant());
 
     if (anchor == LegendOutsideRight) {
         d_plot->setProperty("_outsideRightMargin", 0);
