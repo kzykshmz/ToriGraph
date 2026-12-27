@@ -960,3 +960,30 @@ def test_default_fonts_stay_when_the_labels_are_short(rt: RoundTrip) -> None:
         fonts.append(rt.axis(g.name, "y")["numbers_font_pt"])
         rt.app.new_project(force=True)
     assert fonts[0] == fonts[1] == fonts[2]
+
+
+def test_pole_figure_axes_shown_by_the_user_are_kept(rt: RoundTrip) -> None:
+    """R4 lead-6: undo, a clone and open switched the axes and the frame of a pole figure off."""
+    data: Dict[str, List[float]] = {"a": [], "b": [], "i": []}
+    for alpha in range(0, 91, 15):
+        for beta in range(0, 360, 30):
+            data["a"].append(alpha)
+            data["b"].append(beta)
+            data["i"].append(2 + math.cos(math.radians(alpha)) + math.sin(math.radians(beta)))
+    t = rt.app.create_table("Pole", data=data)
+    name = rt.app.plot_pole_figure(t, "a", "b", "i", graph_name="pole").name
+
+    def shown(graph: str) -> List[bool]:
+        return [rt.axis(graph, a)["enabled"] for a in ("x", "y", "top")]
+
+    assert shown(name) == [False] * 3
+    _assert_all(rt.after_each_way(name, shown), [False] * 3)
+    for axis in ("x", "y"):
+        rt.app.call("graph.set_axis", graph=name, axis=axis, enabled=True)
+    _assert_all(rt.after_each_way(name, shown), [True, True, False])
+    rt.app.graph(name).apply_style_preset("isij_85mm")
+    assert shown(name) == [True, True, False]
+    # a pole figure made in an existing layer hides the axes of that layer
+    rt.app.plot_xy(rt.table, "x", "y", graph_name="was_xy")
+    rt.app.call("plot.pole_figure", graph="was_xy", table="Pole", alpha="a", beta="b", intensity="i")
+    assert shown("was_xy") == [False] * 3

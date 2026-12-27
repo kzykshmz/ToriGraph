@@ -1714,13 +1714,7 @@ void Graph::updatePlot()
         }
         d_plot->setAxisScale(QwtPlot::xBottom, xLo, xHi);
         d_plot->setAxisScale(QwtPlot::yLeft, yLo, yHi);
-    } else if (isPoleFigurePlot()) {
-        d_plot->enableAxis(QwtPlot::xBottom, false);
-        d_plot->enableAxis(QwtPlot::yLeft, false);
-        d_plot->enableAxis(QwtPlot::xTop, false);
-        drawCanvasFrame(false, 0);
-        drawAxesBackbones(false);
-    } else if (m_autoscale && !zoomOn() && d_active_tool == NULL) {
+    } else if (!isPoleFigurePlot() && m_autoscale && !zoomOn() && d_active_tool == NULL) {
         for (int i = 0; i < QwtPlot::axisCnt; i++) {
             if (!isToriAxisUserLocked(d_plot, i) && !d_weibull_prob_axis[i]
                 && d_custom_tick_positions[i].isEmpty())

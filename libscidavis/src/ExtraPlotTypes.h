@@ -205,7 +205,8 @@ public:
                                                      bool createPlot = true);
 
     //! Restores a <ToriDensity2D .../> or <ToriPoleFigure .../> graph tag (project files).
-    static bool restoreGraphTag(Graph *g, const QString &line);
+    //! \a hideAxes: the tag makes a new pole figure of the layer (else the saved axes stay).
+    static bool restoreGraphTag(Graph *g, const QString &line, bool hideAxes = false);
     //! The recorded tag of a 2D density / pole figure graph (empty if \a g is neither).
     static QString graphTag(Graph *g, const QString &kind);
     //! Synchronizes recorded <ToriDensity2D> display toggles (blocks/log) with live Spectrogram state.
