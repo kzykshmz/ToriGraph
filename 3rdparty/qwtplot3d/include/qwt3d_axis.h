@@ -142,6 +142,7 @@ private:
     Qwt3D::Triple orientation_;
 
     int majorintervals_, minorintervals_;
+    int wantedmajors_; //!< as given to setMajors(); autoscaling may make it another number
 
     double lineWidth_, majLineWidth_, minLineWidth_;
     bool symtics_;

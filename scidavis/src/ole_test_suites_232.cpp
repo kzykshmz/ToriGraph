@@ -24,6 +24,7 @@
 #include "MultiPeakFit.h"
 #include "OriginGadgets.h"
 #include "Plot.h"
+#include "Plot3DDialog.h"
 #include "PlotCurve.h"
 #include "QwtBarCurve.h"
 #include "Spectrogram.h"
@@ -32,6 +33,8 @@
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -175,6 +178,36 @@ bool poleFigureLaidOut(MultiLayer *ml)
             && canvas.width() - right >= 16 + 2.0 * w && top >= 13 + 2.0 * h
             && r.top() >= bottom + 10 + h && r.left() >= 0 && r.right() <= canvas.width()
             && r.bottom() <= canvas.height();
+}
+
+Matrix *matrix3D232(ApplicationWindow *mw)
+{
+    Matrix *m = mw->newMatrix(mw->generateUniqueName(QStringLiteral("M3D232")), 5, 5);
+    m->setCoordinates(0.0, 4.0, 0.0, 4.0);
+    for (int r = 0; r < 5; ++r)
+        for (int c = 0; c < 5; ++c)
+            m->setCell(r, c, r + c);
+    return m;
+}
+
+Graph3D *surface232(ApplicationWindow *mw, Matrix *m)
+{
+    auto *g = new Graph3D(QString(), &mw->d_workspace, nullptr);
+    g->setAttribute(Qt::WA_DeleteOnClose);
+    g->addMatrixData(m);
+    g->setFilledMesh();
+    mw->customPlot3D(g);
+    g->setName(mw->generateUniqueName(QStringLiteral("G3D232")));
+    mw->initPlot3D(g);
+    return g;
+}
+
+Graph3D *graph3D232(ApplicationWindow *mw, const QString &name)
+{
+    for (MyWidget *w : mw->windowsList())
+        if (w->name() == name)
+            return qobject_cast<Graph3D *>(w);
+    return nullptr;
 }
 } // namespace
 
@@ -830,6 +863,238 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         check232(g->zoom() > 1.01 * zoom && g->zoom() < 1.2 * zoom, "s: wheel on a 3D graph");
         g->askOnCloseEvent(false);
         g->close();
+    }
+
+    // --- 232t: a 3D axis range set by the user stays when the data change (R5c-1) ---
+    {
+        const auto ranges = [](Graph3D *g) {
+            return QVector<double>{ g->xStart(), g->xStop(), g->yStart(), g->yStop(), g->zStart(), g->zStop() };
+        };
+        const auto setRange = [](Graph3D *g, int axis, const QString &from, const QString &to) {
+            QStringList row = g->scaleLimits().mid(5 * axis, 5);
+            row[0] = from;
+            row[1] = to;
+            g->updateScale(axis, row);
+        };
+        for (const bool fromMatrix : { true, false }) {
+            const QByteArray at = fromMatrix ? "t: matrix: " : "t: table: ";
+            Matrix *m = nullptr;
+            Table *t = nullptr;
+            Graph3D *g = nullptr;
+            if (fromMatrix) {
+                m = matrix3D232(mw);
+                g = surface232(mw, m);
+            } else {
+                t = mw->newTable(mw->generateUniqueName(QStringLiteral("Range232")), 5, 3);
+                for (int r = 0; r < 5; ++r)
+                    for (int c = 0; c < 3; ++c)
+                        t->setText(r, c, QLocale().toString(r + c));
+                g = mw->dataPlotXYZ(t, 0, 1, 2, Graph3D::Scatter);
+            }
+            check232(g != nullptr, at + "no 3D graph");
+            if (!g)
+                continue;
+            const auto edit = [&](double v) { // the largest value of Z
+                if (m) {
+                    m->setCell(4, 4, v);
+                    m->notifyChanges();
+                } else {
+                    t->setText(4, 2, QLocale().toString(v));
+                    t->notifyChanges();
+                }
+                QApplication::processEvents();
+            };
+            edit(11.0);
+            check232(g->zStop() == 11.0, at + "an automatic range does not follow the data");
+            setRange(g, 2, QStringLiteral("-5"), QStringLiteral("20"));
+            setRange(g, 0, QStringLiteral("1"), QStringLiteral("3"));
+            QVector<double> want = ranges(g);
+            check232(want[0] == 1.0 && want[1] == 3.0 && want[4] == -5.0 && want[5] == 20.0,
+                     at + "the ranges were not set");
+            edit(12.0);
+            check232(ranges(g) == want, at + "a cell edit resets the ranges set by the user");
+
+            g->setPointsMesh();
+            edit(13.0);
+            check232(ranges(g) == want, at + "a cell edit after a new style resets the ranges");
+            const QString association = g->formula();
+            g->clearData(); // the source is deleted, and that is undone
+            check232(g->restoreData(t, m, association) && ranges(g) == want,
+                     at + "deleting the source and undoing that resets the ranges");
+
+            auto *copy = qobject_cast<Graph3D *>(mw->clone(g));
+            edit(14.0);
+            check232(copy && ranges(copy) == want, at + "the ranges of a duplicate are lost");
+            QTemporaryDir dir;
+            const QString path = dir.filePath(QStringLiteral("ranges.sciprj"));
+            mw->writeProjectFile(mw->projectFolder(), path);
+            ApplicationWindow *back = mw->openProject(path);
+            check232(back != nullptr, at + "the project does not open");
+            if (back) {
+                Graph3D *g2 = graph3D232(back, g->name());
+                if (m && back->matrix(m->name())) {
+                    back->matrix(m->name())->setCell(4, 4, 15.0);
+                    back->matrix(m->name())->notifyChanges();
+                } else if (t && back->table(t->name())) {
+                    back->table(t->name())->setText(4, 2, QStringLiteral("15"));
+                    back->table(t->name())->notifyChanges();
+                }
+                QApplication::processEvents();
+                check232(g2 && ranges(g2) == want, at + "the ranges are lost after reopening the project");
+                back->savedProject();
+                back->setOleEmbeddedMode(true);
+                delete back;
+            }
+
+            // Empty limits give the axis its automatic range back; the other one stays.
+            Plot3DDialog dlg(nullptr);
+            dlg.setPlot(g);
+            dlg.setScales(g->scaleLimits());
+            QObject::connect(&dlg, SIGNAL(updateScale(int, const QStringList &)), g,
+                             SLOT(updateScale(int, const QStringList &)));
+            for (QListWidget *axes : dlg.findChildren<QListWidget *>())
+                axes->setCurrentRow(2);
+            int empty = 0;
+            for (QLineEdit *e : dlg.findChildren<QLineEdit *>()) {
+                if (!e->placeholderText().isEmpty()) {
+                    e->clear();
+                    ++empty;
+                }
+            }
+            check232(empty == 2, at + "the limits of the 3D dialog were not found");
+            QMetaObject::invokeMethod(&dlg, "updatePlot");
+            check232(g->zStop() == 14.0 && g->xStart() == 1.0 && g->xStop() == 3.0,
+                     at + "empty limits do not give the automatic range");
+            edit(16.0);
+            check232(g->zStop() == 16.0 && g->xStop() == 3.0, at + "the automatic range does not follow the data");
+            for (Graph3D *w : { g, copy }) {
+                if (w) {
+                    w->askOnCloseEvent(false);
+                    w->close();
+                }
+            }
+        }
+    }
+
+    // --- 232u: the type of a 3D axis stays with a new range and new data (R5c lead-1) ---
+    // --- 232v: number of ticks and tick lengths stay with new data (R5c lead-2) ---
+    {
+        Matrix *m = matrix3D232(mw);
+        Graph3D *g = surface232(mw, m);
+        const auto edit = [&](double v) {
+            m->setCell(4, 4, v);
+            m->notifyChanges();
+            QApplication::processEvents();
+            Qwt3D::Axis &z = g->sp->coordinates()->axes[Qwt3D::Z1];
+            z.recalculateTics();
+            return z.majors();
+        };
+        const int majors = edit(11.0);
+        for (double v : { 13.0, 17.0, 21.0, 29.0, 37.0, 61.0, 99.0 })
+            edit(v);
+        check232(edit(11.0) == majors, "v: the ticks of a 3D axis multiply when the data change");
+
+        g->updateTickLength(2, 0.3 * (g->xStop() - g->xStart()), 0.0);
+        edit(12.0);
+        check232(std::fabs(g->axisTickLengths().value(4).toDouble() - 0.3 * (g->xStop() - g->xStart())) < 1e-9
+                         && std::fabs(g->axisTickLengths().value(5).toDouble()) < 1e-9,
+                 "v: a cell edit resets the tick lengths");
+        check232(std::fabs(g->axisTickLengths().value(0).toDouble() - 0.1 * (g->yStop() - g->yStart())) < 1e-9,
+                 "v: the other tick lengths changed");
+
+        const auto isLog = [&]() { // minor ticks at the logarithms of 2 .. 9
+            Qwt3D::Axis &z = g->sp->coordinates()->axes[Qwt3D::Z1];
+            z.recalculateTics();
+            const Qwt3D::TripleField &p = z.minorPositions();
+            double least = 1e300, most = 0.0;
+            for (size_t i = 1; i < p.size(); ++i) {
+                const double d = std::fabs(p[i].z - p[i - 1].z);
+                least = std::min(least, d);
+                most = std::max(most, d);
+            }
+            return p.size() > 3 && most > 2.5 * least;
+        };
+        const auto picture = [g]() {
+            QTemporaryDir dir;
+            const QString png = dir.filePath(QStringLiteral("type.png"));
+            g->exportImageChecked(png, 100, false, nullptr, 96);
+            return QImage(png);
+        };
+        const QImage linear = picture();
+        check232(!isLog(), "u: linear axis");
+        g->setScaleTypes({ QStringLiteral("0"), QStringLiteral("0"), QStringLiteral("1") });
+        check232(isLog(), "u: the type is not set");
+        const QImage powers = picture();
+        check232(!linear.isNull() && linear.size() == powers.size() && linear != powers,
+                 "u: the exported numbers are not those of the type");
+        g->updateScales(0.0, 4.0, 0.0, 4.0, 0.0, 3.0);
+        check232(isLog(), "u: a new range resets the type of the axis");
+        edit(3.0);
+        check232(isLog() && g->scaleLimits().value(14) == QLatin1String("1"),
+                 "u: a cell edit resets the type of the axis");
+        g->askOnCloseEvent(false);
+        g->close();
+    }
+
+    // --- 232w: projection and smooth lines survive a duplicate and the project (R5c lead-2) ---
+    // --- 232x: the preference "Autoscaling" applies to new 3D graphs (R5c lead-2) ---
+    {
+        Graph3D *ortho = surface232(mw, matrix3D232(mw));
+        Graph3D *perspective = surface232(mw, matrix3D232(mw));
+        ortho->setOrtho(true);
+        perspective->setOrtho(false);
+        ortho->setSmoothMesh(false);
+        auto *copy = qobject_cast<Graph3D *>(mw->clone(ortho));
+        check232(copy && copy->isOrthogonal() && !copy->sp->smoothDataMesh(), "w: duplicate");
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("look.sciprj"));
+        mw->writeProjectFile(mw->projectFolder(), path);
+        ApplicationWindow *back = mw->openProject(path);
+        check232(back != nullptr, "w: the project does not open");
+        if (back) {
+            QApplication::processEvents();
+            for (const char *order : { "opened", "activated" }) {
+                Graph3D *o = graph3D232(back, ortho->name()), *p = graph3D232(back, perspective->name());
+                check232(o && p && o->isOrthogonal() && !p->isOrthogonal(),
+                         QByteArray("w: the projections change when the windows are ") + order);
+                check232(o && p && !o->sp->smoothDataMesh() && p->sp->smoothDataMesh(), "w: smooth lines");
+                for (Graph3D *w : { p, o, p }) {
+                    if (w)
+                        back->activateSubWindow(w);
+                    QApplication::processEvents();
+                }
+            }
+            Graph3D *o = graph3D232(back, ortho->name()), *p = graph3D232(back, perspective->name());
+            if (o && p) { // the first updates the buttons, not the active graph
+                back->activateSubWindow(p);
+                back->customToolBars(p);
+                o->updatePoints(9.0, true);
+                check232(o->isOrthogonal() && !p->isOrthogonal(),
+                         "w: editing one 3D graph changes the projection of the active one");
+            }
+            back->savedProject();
+            back->setOleEmbeddedMode(true);
+            delete back;
+        }
+
+        const bool before = mw->autoscale3DPlots;
+        mw->autoscale3DPlots = false;
+        Matrix *m = matrix3D232(mw);
+        Graph3D *fixed = surface232(mw, m);
+        const double zoom = fixed->zoom();
+        fixed->updateZoom(0.5 * zoom);
+        m->setCell(4, 4, 12.0);
+        m->notifyChanges();
+        QApplication::processEvents();
+        check232(std::fabs(fixed->zoom() - 0.5 * zoom) < 1e-6 && fixed->zStop() == 12.0,
+                 "x: a graph made with autoscaling off is scaled by a cell edit");
+        mw->autoscale3DPlots = before;
+        for (Graph3D *w : { ortho, perspective, copy, fixed }) {
+            if (w) {
+                w->askOnCloseEvent(false);
+                w->close();
+            }
+        }
     }
 
     if (g232Failures == 0)

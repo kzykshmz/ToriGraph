@@ -8297,7 +8297,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             auto parsePair = [](const QJsonValue &v, const QString &nm, double &lo, double &hi) {
                 if (!v.isArray() || v.toArray().size() != 2)
                     throwInvalidParams(
-                            QStringLiteral("'%1' must be a 2-number array [min, max].").arg(nm));
+                            QStringLiteral("'%1' must be a 2-number array [min, max] or 'auto'.").arg(nm));
                 const QJsonArray a = v.toArray();
                 if (!a[0].isDouble() || a[0].isBool() || !a[1].isDouble() || a[1].isBool())
                     throwInvalidParams(
@@ -8308,12 +8308,21 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                     throwInvalidParams(
                             QStringLiteral("'%1' requires finite min < max.").arg(nm));
             };
-            const bool hasXRange = params.contains(QStringLiteral("x_range"))
-                    && !params.value(QStringLiteral("x_range")).isNull();
-            const bool hasYRange = params.contains(QStringLiteral("y_range"))
-                    && !params.value(QStringLiteral("y_range")).isNull();
-            const bool hasZRange = params.contains(QStringLiteral("z_range"))
-                    && !params.value(QStringLiteral("z_range")).isNull();
+            // "auto": the range of the data again, which follows them
+            const auto isAuto = [&](const QString &key) {
+                return params.value(key).toString() == QLatin1String("auto");
+            };
+            const auto hasRange = [&](const QString &key) {
+                return params.contains(key) && !params.value(key).isNull() && !isAuto(key);
+            };
+            const bool hasXRange = hasRange(QStringLiteral("x_range"));
+            const bool hasYRange = hasRange(QStringLiteral("y_range"));
+            const bool hasZRange = hasRange(QStringLiteral("z_range"));
+            const QStringList rangeKeys = { QStringLiteral("x_range"), QStringLiteral("y_range"),
+                                            QStringLiteral("z_range") };
+            if (g3d->userFunction() && std::any_of(rangeKeys.begin(), rangeKeys.end(), isAuto))
+                throwInvalidParams(QStringLiteral(
+                        "A 3D function graph has no data to take an 'auto' range from."));
             if (hasXRange)
                 parsePair(params.value(QStringLiteral("x_range")), QStringLiteral("x_range"), xl, xr);
             if (hasYRange)
@@ -8358,6 +8367,12 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 }
             }
             g3d->updateScales(xl, xr, yl, yr, zl, zr);
+            for (int axis = 0; axis < 3; ++axis) {
+                if (hasRange(rangeKeys[axis]))
+                    g3d->setUserRange(axis);
+                else if (isAuto(rangeKeys[axis]))
+                    g3d->setAutoRange(axis);
+            }
         }
 
         // After the ranges, which keep the shape of the box: these are the scales of the new ones.

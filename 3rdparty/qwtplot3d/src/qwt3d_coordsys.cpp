@@ -34,10 +34,7 @@ void CoordinateSystem::destroy()
 
 void CoordinateSystem::init(Triple first, Triple second)
 {
-    destroy();
-
-    for (unsigned i = 0; i != axes.size(); ++i)
-        axes[i].setScale(LINEARSCALE);
+    destroy(); // the axes keep the type of their scale
 
     Triple dv = second - first;
 

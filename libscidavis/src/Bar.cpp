@@ -60,6 +60,7 @@ void Bar::drawBegin()
 {
     diag_ = plot->markRadius(radius_);
     setDeviceLineWidth(static_cast<GLfloat>(plot->meshLineWidth()));
+    glDisable(GL_LINE_SMOOTH); // whatever was drawn before (a mesh leaves it on)
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1, 1);
 }

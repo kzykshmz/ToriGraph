@@ -25,6 +25,7 @@ void Axis::init()
     end_ = beg_;
 
     majorintervals_ = 0;
+    wantedmajors_ = 0;
     minorintervals_ = 0;
     setMajors(1);
     setMinors(1);
@@ -60,10 +61,8 @@ void Axis::setPosition(const Triple &beg, const Triple &end)
 
 void Axis::setMajors(int val)
 {
-    if (val == majorintervals_)
-        return;
-
     majorintervals_ = (val <= 0) ? 1 : val; // always >= 1
+    wantedmajors_ = majorintervals_;
 }
 
 /*!
@@ -186,7 +185,9 @@ bool Axis::prepTicCalculation(Triple &startpoint)
     autostop_ = stop_;
 
     if (autoScale()) {
-        setMajors(scale_->autoscale(autostart_, autostop_, start_, stop_, majors()));
+        // From the number that was asked for: that of the last range would grow with every new range.
+        majorintervals_ = qMax(
+                1, scale_->autoscale(autostart_, autostop_, start_, stop_, wantedmajors_));
         if (isPracticallyZero(autostart_, autostop_))
             return false;
     }
