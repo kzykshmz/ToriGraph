@@ -3614,7 +3614,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         || method == QStringLiteral("plot.violin")) {
         Table *t = resolveTable(d_app, params);
         QVector<int> statColIdxs;
-        QStringList cols;
+        QStringList cols, xColsLeftOut;
         const QJsonValue colsArrVal = params.contains(QStringLiteral("cols"))
                 ? params.value(QStringLiteral("cols"))
                 : params.value(QStringLiteral("y_cols"));
@@ -3634,11 +3634,16 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 if (t->colPlotDesignation(c) == SciDAVis::Y) {
                     statColIdxs.append(c);
                     cols << fullColumnName(t, c);
+                } else if (t->colPlotDesignation(c) == SciDAVis::X
+                           && t->column(c)->columnMode() == SciDAVis::ColumnMode::Numeric
+                           && countFiniteUnmaskedInTableColumn(t, c) > 0) {
+                    xColsLeftOut << t->colLabel(c);
                 }
             }
             if (cols.isEmpty() && t->numCols() > 0) {
                 statColIdxs.append(0);
                 cols << fullColumnName(t, 0);
+                xColsLeftOut.removeOne(t->colLabel(0));
             }
         }
         int totalStatFinite = 0;
@@ -4098,6 +4103,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             attachUndoGuard->commit();
         mlGuard.committed = true;
         outResult = serializeGraphInfo(ml);
+        if (!xColsLeftOut.isEmpty()) {
+            appendWarning(outResult,
+                          QStringLiteral("Not plotted: X column %1. Name the columns in 'cols' to "
+                                         "include it.")
+                                  .arg(xColsLeftOut.join(QStringLiteral(", "))));
+        }
         outResult[QStringLiteral("ok")] = true;
         return true;
     }

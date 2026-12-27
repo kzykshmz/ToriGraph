@@ -4235,6 +4235,22 @@ class Session:
             return self.create_table(obj, name=name).name
         return _name_of(obj)
 
+    def _ensure_samples_ref(self, obj: Any) -> Optional[str]:
+        """``_ensure_table_ref()`` for a plot of every column as a sample of its own.
+
+        The first column of inline data is a sample as well, not the X column (a named pandas
+        index stays X).
+        """
+        ref = self._ensure_table_ref(obj)
+        if ref is None or isinstance(obj, (str, TableProxy, BatchStepRef)):
+            return ref
+        if getattr(getattr(obj, "index", None), "name", None) is None:
+            tbl = TableProxy(self, ref)
+            first = tbl.info()["columns"][0]
+            if first["plot_designation"] == "X" and first["mode"] == "numeric":
+                tbl.set_meta(0, plot_designation="Y")
+        return ref
+
     # ------------------------------------------------------------------
     # 1. App / Project / Window / Action / Sample Datasets / Batch
     # ------------------------------------------------------------------
@@ -5262,7 +5278,9 @@ class Session:
         overlay_pdf: Optional[Union[bool, str]] = None,
         **kwargs: Any,
     ) -> GraphProxy:
-        tbl_ref = self._ensure_table_ref(table)
+        tbl_ref = (
+            self._ensure_samples_ref(table) if cols is None else self._ensure_table_ref(table)
+        )
         key = "cols" if isinstance(cols, (list, tuple)) else "col"
         params: Dict[str, Any] = {"table": tbl_ref, **kwargs}
         if graph_name is not None:
@@ -5282,6 +5300,7 @@ class Session:
         if overlay_pdf is not None:
             params["overlay_pdf"] = overlay_pdf
         res = self.call("plot.histogram", params)
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_box(
@@ -5295,7 +5314,9 @@ class Session:
         show_points: Optional[bool] = None,
         **kwargs: Any,
     ) -> GraphProxy:
-        tbl_ref = self._ensure_table_ref(table)
+        tbl_ref = (
+            self._ensure_samples_ref(table) if cols is None else self._ensure_table_ref(table)
+        )
         res = self.call(
             "plot.box",
             table=tbl_ref,
@@ -5306,6 +5327,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_violin(
@@ -5316,7 +5338,9 @@ class Session:
         graph_name: Optional[str] = None,
         **kwargs: Any,
     ) -> GraphProxy:
-        tbl_ref = self._ensure_table_ref(table)
+        tbl_ref = (
+            self._ensure_samples_ref(table) if cols is None else self._ensure_table_ref(table)
+        )
         res = self.call(
             "plot.violin",
             table=tbl_ref,
@@ -5325,6 +5349,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_pareto(
