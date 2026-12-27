@@ -59,6 +59,13 @@ public:
     FunctionType functionType() { return d_function_type; };
     void setFunctionType(const FunctionType &t) { d_function_type = t; };
 
+    //! Points of a Normal curve in steps of equal ratio instead of equal difference: a fit curve
+    //! made on a log10 X axis (steps of equal difference draw the first decades as one line).
+    void setLogSpacing(bool on) { d_log_spacing = on; }
+    bool logSpacing() const { return d_log_spacing; }
+    //! The X of point i of n points from 'from' to 'to'
+    static double sampleX(double from, double to, int i, int n, bool logSpacing);
+
     void copy(FunctionCurve *f);
 
     //! Returns a string that can be displayed in a plot legend
@@ -81,6 +88,7 @@ private:
     QString d_variable;
     QStringList d_formulas;
     double d_from, d_to;
+    bool d_log_spacing = false;
 };
 
 #endif

@@ -2313,9 +2313,9 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
             double x1 = *std::max_element(ctx.curvesX[size_t(m)].begin(),
                                           ctx.curvesX[size_t(m)].end());
             std::vector<double> xg(static_cast<size_t>(nGrid)), yg(static_cast<size_t>(nGrid));
-            double step = (x1 - x0) / double(nGrid - 1);
+            const bool logSpacing = logSpacedX(x0, x1, d_graph->curve(uniqueCurveTitles[m]));
             for (int i = 0; i < nGrid; ++i)
-                xg[size_t(i)] = x0 + i * step;
+                xg[size_t(i)] = FunctionCurve::sampleX(x0, x1, i, nGrid, logSpacing);
             if (ctx.evalCurveY(fittedParams[size_t(m)], xg, yg) && yg.size() == size_t(nGrid)) {
                 QString fitCurveName = d_graph->generateFunctionName(
                         QString("GlobalFit_%1").arg(uniqueCurveTitles[m]));
@@ -2323,6 +2323,7 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
                 fc->setPen(QPen(ColorButton::color((m + 1) % 10), 2));
                 fc->setData(xg.data(), yg.data(), nGrid);
                 fc->setRange(x0, x1);
+                fc->setLogSpacing(logSpacing);
                 // The curve is sampled again from its formula when a project is reopened: the
                 // formula carries this curve's parameter values as a single fit's does
                 // (Fit::insertFitFunctionCurve). With the bare expression the parameters were

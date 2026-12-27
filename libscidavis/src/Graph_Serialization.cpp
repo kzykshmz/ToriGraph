@@ -650,9 +650,10 @@ QString Graph::saveCurves()
                             + ",";
                     s += QString::number(fc->endRange(), 'g', QLocale::FloatingPointShortest)
                             + "\t";
-                    s += QString::number(fc->dataSize()) + "\t\t\t";
-                    // the 2 last tabs are legacy code, kept for compatibility with old project
-                    // files
+                    s += QString::number(fc->dataSize()) + "\t"
+                            + (fc->logSpacing() ? "log" : "") + "\t\t";
+                    // the 2 last fields are legacy code, kept for compatibility with old project
+                    // files; the first one now says that the points are spaced evenly in log10(x)
                 } else if (c->type() == Box) {
                     s += "curve\t" + QString::number(c->x(0)) + "\t" + c->title().text() + "\t";
                 } else if (dc) {

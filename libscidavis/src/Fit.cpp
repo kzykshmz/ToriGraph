@@ -4878,6 +4878,7 @@ void Fit::insertFitFunctionCurve(const QString &name, std::vector<double> &x,
     // "Set data by copying x- and y-values from specified memory blocks."
     c->setData(x.data(), y.data(), d_points);
     c->setRange(d_x.front(), d_x.back());
+    c->setLogSpacing(logSpacedX(d_x.front(), d_x.back()));
 
     QString formula;
     for (unsigned j = 0; j < d_p; j++)
@@ -4902,13 +4903,22 @@ Fit::~Fit()
     gsl_matrix_free(covar);
 }
 
+bool Fit::logSpacedX(double x0, double x1, const QwtPlotCurve *source) const
+{
+    if (!source)
+        source = d_curve;
+    if (!source || !d_graph || !d_graph->plotWidget() || !(x0 > 0.0) || !(x1 > 0.0)
+        || d_graph->curveIndex(const_cast<QwtPlotCurve *>(source)) < 0)
+        return false;
+    return Plot::isLog10ScaleEngine(d_graph->plotWidget()->axisScaleEngine(source->xAxis()));
+}
+
 void Fit::generateX(std::vector<double> &X) const
 {
     if (d_gen_function) {
-        double X0 = d_x.front();
-        double step = (d_points > 1) ? ((d_x.back() - X0) / (d_points - 1)) : 0.0;
+        const bool logSpacing = logSpacedX(d_x.front(), d_x.back());
         for (int i = 0; i < d_points; i++)
-            X[i] = X0 + i * step;
+            X[i] = FunctionCurve::sampleX(d_x.front(), d_x.back(), i, d_points, logSpacing);
     } else
         for (int i = 0; i < d_points; i++)
             X[i] = d_x[i];
@@ -5633,8 +5643,10 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
         c->setPen(QPen(col, 1, penStyle));
         c->setItemAttribute(QwtPlotItem::Legend, false);
         c->setData(Xb.data(), Yb.data(), int(Xb.size()));
-        if (!Xb.empty())
+        if (!Xb.empty()) {
             c->setRange(Xb.front(), Xb.back());
+            c->setLogSpacing(logSpacedX(Xb.front(), Xb.back()));
+        }
         attachToSourceAxes(c);
         d_graph->insertPlotItem(c, Graph::Line);
         d_graph->addFitCurve(c);

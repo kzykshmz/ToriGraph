@@ -70,6 +70,18 @@ void FunctionCurve::setRange(double from, double to)
     d_to = to;
 }
 
+double FunctionCurve::sampleX(double from, double to, int i, int n, bool logSpacing)
+{
+    if (n < 2)
+        return from;
+    if (!logSpacing || !(from > 0.0) || !(to > 0.0))
+        return from + i * ((to - from) / (n - 1));
+    if (i == 0 || i == n - 1)
+        return i == 0 ? from : to;
+    const double l0 = std::log10(from), l1 = std::log10(to);
+    return std::pow(10.0, l0 + (l1 - l0) * i / (n - 1));
+}
+
 void FunctionCurve::copy(FunctionCurve *f)
 {
     d_function_type = f->functionType();
@@ -77,6 +89,7 @@ void FunctionCurve::copy(FunctionCurve *f)
     d_formulas = f->formulas();
     d_from = f->startRange();
     d_to = f->endRange();
+    d_log_spacing = f->logSpacing();
 }
 
 QString FunctionCurve::legend() const
@@ -163,7 +176,7 @@ bool FunctionCurve::loadData(int points)
         // slightly other x than the curve that was saved.
         const double kNaN = std::numeric_limits<double>::quiet_NaN();
         for (int i = 0; i < points; i++) {
-            const double x = d_from + i * step;
+            const double x = sampleX(d_from, d_to, i, points, d_log_spacing);
             X[i] = std::isfinite(x) ? x : kNaN;
             if (!script->setDouble(x, varName.constData()) || !self) {
                 delete[] X;

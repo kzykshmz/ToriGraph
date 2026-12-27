@@ -2716,6 +2716,7 @@ void MultiPeakFit::insertPeakFunctionCurve(std::vector<double> &x, std::vector<d
     c->setPen(QPen(resolvedPeakComponentColor(peak), 2, Qt::DashLine));
     c->setData(x.data(), y.data(), d_points);
     c->setRange(d_x.front(), d_x.back());
+    c->setLogSpacing(logSpacedX(d_x.front(), d_x.back()));
 
     const bool hasSubBase = (d_baseline_subtracted && d_last_baseline.size() == d_x.size()
                              && !d_last_baseline.empty());
@@ -2787,9 +2788,7 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
              && d_baseline_mode != BaselineConstant);
 
     if (d_gen_function && !nonAnalyticSubBaseline) {
-        double step = (d_points > 1) ? ((d_x.back() - d_x.front()) / (d_points - 1)) : 0.0;
-        for (i = 0; i < d_points; i++)
-            X[i] = d_x[0] + i * step;
+        generateX(X);
 
         const std::vector<double> baseGrid = evaluateSubtractedBaselineOnGrid(X);
 
@@ -2866,15 +2865,7 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
         if (t)
             tableName = t->name();
 
-        if (d_gen_function) {
-            const double step =
-                    (d_points > 1) ? ((d_x.back() - d_x.front()) / (d_points - 1)) : 0.0;
-            for (i = 0; i < d_points; i++)
-                X[i] = d_x[0] + i * step;
-        } else {
-            for (i = 0; i < d_points; i++)
-                X[i] = d_x[i];
-        }
+        generateX(X);
         const std::vector<double> baseGrid = evaluateSubtractedBaselineOnGrid(X);
 
         for (i = 0; i < d_points; i++) {
@@ -3854,7 +3845,6 @@ Table *MultiPeakFit::batchAnalyzeCurves(ApplicationWindow *app, Graph *g,
         }
 
         mpf.setBaselineMode(baseMode);
-        mpf.optimizeShape();
         if (baseMode != BaselineZero)
             mpf.subtractBaselineFromData();
 
@@ -3864,6 +3854,7 @@ Table *MultiPeakFit::batchAnalyzeCurves(ApplicationWindow *app, Graph *g,
             mpf.guessInitialValues();
         }
 
+        mpf.optimizeShape();
         mpf.fit();
 
         const std::vector<double> &res = mpf.results();
