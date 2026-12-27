@@ -3459,10 +3459,43 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
         if (bestStart >= 0) {
             bool bestStartAllNumeric = false;
             int hdrStart = bestStart;
+            // Remarks behind the values ("Time (s),Load (N) / 0,0.1,start / 1,20.5"): the names
+            // are narrower than the block. A line of texts right above the block is taken for
+            // them if the columns without a name hold no numbers, or if other rows are as
+            // narrow as the names.
+            int narrowNames = 0;
+            {
+                int up = bestStart - 1;
+                while (up >= 0 && isCommentLineForSep(up, bestSep, false))
+                    --up;
+                if (up >= 0) {
+                    const SplitLineResult sr = splitLineEx(up, bestSep);
+                    const int w = sr.parts.size();
+                    int num = 0, txt = 0;
+                    rowStats(sr.parts, num, txt);
+                    if (w >= 2 && w < bestFields && num == 0 && txt == w) {
+                        bool numberBehind = false, narrowRow = false;
+                        int scanned = 0;
+                        for (int k = bestStart; k < lines.size() && scanned < 64; ++k, ++scanned) {
+                            if (isCommentLineForSep(k, bestSep, true)
+                                || isBangSemicolonComment(k, bestSep))
+                                continue;
+                            const SplitLineResult row = splitLineEx(k, bestSep);
+                            rowStats(row.parts.mid(w), num, txt);
+                            numberBehind = numberBehind || num > 0;
+                            narrowRow = narrowRow || row.rawFieldCount == w;
+                        }
+                        if (!numberBehind || narrowRow)
+                            narrowNames = w;
+                    }
+                }
+            }
             auto matchesBestWidth = [&](int idx) -> bool {
                 if (idx < 0 || isCommentLineForSep(idx, bestSep, false))
                     return false;
                 const SplitLineResult sr = splitLineEx(idx, bestSep);
+                if (narrowNames > 0 && idx < bestStart && sr.parts.size() == narrowNames)
+                    return true;
                 if (bestSep == QLatin1Char(' '))
                     return sr.parts.size() == bestFields;
                 // "x,y,z" above "1,2," rows (an empty last column): the raw width counts too
