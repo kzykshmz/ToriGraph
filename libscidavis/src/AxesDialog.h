@@ -479,4 +479,13 @@ protected:
     ShownDateTimeScale d_shownDateTimeScale[4];
 };
 
+//! Limits of a date/time axis as text, the way the Scale tab writes and reads them
+//! ("yyyy-MM-dd hh:mm:ss[.zzz]"; also used by the graph inspector).
+namespace AxisDateTimeText {
+bool isDateTimeType(Graph::AxisType type);
+//! Empty when \a value is no date that can be written.
+QString toText(Graph::AxisType type, const QString &formatInfo, double value);
+bool toValue(Graph::AxisType type, const QString &formatInfo, const QString &text, double *out);
+}
+
 #endif

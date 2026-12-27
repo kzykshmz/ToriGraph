@@ -431,6 +431,26 @@ bool dateTimeAxisTextToValue(Graph::AxisType type, const QString &formatInfo, co
 
 } // namespace
 
+bool AxisDateTimeText::isDateTimeType(Graph::AxisType type)
+{
+    return isDateTimeAxisType(type);
+}
+
+QString AxisDateTimeText::toText(Graph::AxisType type, const QString &formatInfo, double value)
+{
+    const QDateTime dt = dateTimeAxisValueToDateTime(type, formatInfo, value);
+    if (!dt.isValid())
+        return QString();
+    const bool withMs = type == Graph::AxisType::Time || dt.time().msec() != 0;
+    return dt.toString(withMs ? kScaleDateTimeTextFormatMs : kScaleDateTimeTextFormat);
+}
+
+bool AxisDateTimeText::toValue(Graph::AxisType type, const QString &formatInfo,
+                               const QString &text, double *out)
+{
+    return dateTimeAxisTextToValue(type, formatInfo, text, out);
+}
+
 AxesDialog::AxesDialog()
     : buttonApplyAllAxes(nullptr),
       axesList(nullptr),
@@ -3235,8 +3255,8 @@ void AxesDialog::updateScale()
         break;
     }
     default: {
-        boxStart->setText(formatLocaleScalar(astart, 12));
-        boxEnd->setText(formatLocaleScalar(aend, 12));
+        boxStart->setText(formatLocaleScalar(astart, 15));
+        boxEnd->setText(formatLocaleScalar(aend, 15));
     }
     }
 
@@ -4570,8 +4590,8 @@ void AxesDialog::updateAxisBreakPage(int row)
     }
 
     boxEnableAxisBreak->setChecked(spec.enabled);
-    boxBreakFrom->setText(formatLocaleScalar(spec.enabled ? spec.breakFrom : defFrom, 10));
-    boxBreakTo->setText(formatLocaleScalar(spec.enabled ? spec.breakTo : defTo, 10));
+    boxBreakFrom->setText(formatLocaleScalar(spec.enabled ? spec.breakFrom : defFrom, 15));
+    boxBreakTo->setText(formatLocaleScalar(spec.enabled ? spec.breakTo : defTo, 15));
     boxBreakPositionPct->setValue(qBound(10.0, spec.positionPct * 100.0, 90.0));
     boxBreakStepBefore->setText(formatLocaleScalar(spec.stepBefore, 10));
     boxBreakStepAfter->setText(formatLocaleScalar(spec.stepAfter, 10));

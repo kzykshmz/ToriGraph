@@ -9,16 +9,807 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "AxesDialog.h"
+#include "GraphInspectorDock.h"
+#include "Plot3DDialog.h"
+#include "Spectrogram.h"
+
+#include <QSpinBox>
+#include <QToolButton>
 
 namespace {
 int g236Failures = 0;
 
-[[maybe_unused]] void check236(bool ok, const char *what)
+void check236(bool ok, const QString &what)
 {
     if (ok)
         return;
     ++g236Failures;
-    std::cerr << "Suite 236 FAIL: " << what << std::endl;
+    std::cerr << "Suite 236 FAIL: " << what.toUtf8().constData() << std::endl;
+}
+
+void pump236(int ms = 60)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < ms)
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+}
+
+double lower236(Graph *g, int axis)
+{
+    const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(axis);
+    return qMin(sd->lowerBound(), sd->upperBound());
+}
+
+double upper236(Graph *g, int axis)
+{
+    const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(axis);
+    return qMax(sd->lowerBound(), sd->upperBound());
+}
+
+bool inverted236(Graph *g, int axis)
+{
+    return g->plotWidget()->axisScaleEngine(axis)->testAttribute(QwtScaleEngine::Inverted);
+}
+
+QString label236(Graph *g, int axis, double v)
+{
+    return g->plotWidget()->axisScaleDraw(axis)->label(v).text();
+}
+
+QString range236(Graph *g, int axis)
+{
+    return QStringLiteral("%1..%2").arg(lower236(g, axis), 0, 'g', 17).arg(upper236(g, axis), 0, 'g', 17);
+}
+
+//! Table with X = 1..n (or the date-times given) and the Y columns of \a ys.
+Table *table236(ApplicationWindow *w, const QVector<QVector<double>> &ys,
+                const QVector<QDateTime> &dates = {})
+{
+    const int n = ys.first().size();
+    Table *t = w->newTable(w->generateUniqueName(QStringLiteral("Data236")), n, 1 + ys.size());
+    if (!dates.isEmpty())
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::DateTime);
+    for (int r = 0; r < n; ++r) {
+        if (dates.isEmpty())
+            t->setCell(r, 0, r + 1);
+        else
+            t->column(0)->setDateTimeAt(r, dates.at(r));
+        for (int c = 0; c < ys.size(); ++c)
+            t->setCell(r, 1 + c, ys.at(c).at(r));
+    }
+    return t;
+}
+
+QVector<QDateTime> dates236(int n, int stepSeconds)
+{
+    QVector<QDateTime> out;
+    for (int i = 0; i < n; ++i)
+        out << QDateTime(QDate(2026, 3, 1), QTime(9, 0)).addSecs(qint64(i) * stepSeconds);
+    return out;
+}
+
+//! The inspector showing \a page of \a ml.
+GraphInspectorDock *dock236(ApplicationWindow *w, MultiLayer *ml,
+                            GraphInspectorDock::InspectorPageIndex page)
+{
+    GraphInspectorDock *dock = w->graphInspectorDock();
+    dock->show();
+    dock->setCollapsedRail(false);
+    w->activateSubWindow(ml);
+    dock->setTargetMultiLayer(ml, true);
+    dock->switchToInspectorPage(page);
+    pump236();
+    return dock;
+}
+
+void selectAxis236(GraphInspectorDock *dock, int axis)
+{
+    static const char *const names[4] = { "Left Y", "Right Y", "Bottom X", "Top X" };
+    for (QToolButton *b : dock->findChildren<QToolButton *>(QStringLiteral("InspectorAxisPillBtn"))) {
+        if (b->text() == GraphInspectorDock::tr(names[axis]))
+            b->click();
+    }
+    pump236();
+}
+
+void allPanels236(GraphInspectorDock *dock, bool on)
+{
+    const auto pills = dock->findChildren<QToolButton *>(QStringLiteral("InspectorScopePillBtn"));
+    if (pills.size() == 2)
+        pills.at(on ? 1 : 0)->click();
+}
+
+template <class T> T *field236(QWidget *dock, const char *name)
+{
+    T *w = dock->findChild<T *>(QLatin1String(name));
+    check236(w != nullptr, QStringLiteral("field %1 is missing").arg(QLatin1String(name)));
+    return w;
+}
+
+//! Type \a text in the field and press Enter.
+void enter236(QWidget *dock, const char *name, const QString &text)
+{
+    if (QLineEdit *ed = field236<QLineEdit>(dock, name)) {
+        ed->setText(text);
+        ed->setModified(true);
+        emit ed->textEdited(text);
+        emit ed->editingFinished();
+        pump236();
+    }
+}
+
+void combo236(QWidget *dock, const char *name, int data)
+{
+    if (QComboBox *cb = field236<QComboBox>(dock, name)) {
+        cb->setCurrentIndex(cb->findData(data));
+        pump236();
+    }
+}
+
+void click236(QWidget *dock, const char *name)
+{
+    if (QAbstractButton *b = field236<QAbstractButton>(dock, name)) {
+        b->click();
+        pump236();
+    }
+}
+
+//! Snapshot of the page without the size of its window, which Undo leaves alone.
+QString snapshot236(MultiLayer *ml)
+{
+    return ml->captureUndoSnapshot().remove(
+            QRegularExpression(QStringLiteral("<ToriWinSize[^>]*>")));
+}
+
+//! First difference between two snapshots of a page, empty when they are the same.
+QString difference236(const QString &before, const QString &now)
+{
+    const QStringList a = before.split(QLatin1Char('\n')), b = now.split(QLatin1Char('\n'));
+    for (int i = 0; i < qMax(a.size(), b.size()); ++i) {
+        if (a.value(i) != b.value(i))
+            return QStringLiteral("'%1' became '%2'").arg(a.value(i).left(160), b.value(i).left(160));
+    }
+    return QString();
+}
+
+int comboData236(QWidget *dock, const char *name)
+{
+    QComboBox *cb = field236<QComboBox>(dock, name);
+    return cb ? cb->currentData().toInt() : -1;
+}
+
+enum { Engineering236 = 4 };
+
+// 236a: the factor of the format "Engineering" is written on the axis, and goes with it.
+void engineering236(ApplicationWindow *w)
+{
+    const int y = QwtPlot::yLeft;
+    Table *t = table236(w, { { 10, 500, 800, 1500 }, { 1e-3, 2e-3, 3e-3, 4e-3 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+    selectAxis236(dock, y);
+    const QString plain = label236(g, y, 1500);
+
+    combo236(dock, "InspectorTickFormatCombo", Engineering236);
+    check236(label236(g, y, 1500) == QLatin1String("1.5k") && label236(g, y, 500) == QLatin1String("0.5k"),
+             QStringLiteral("236a: 1500 reads '%1'").arg(label236(g, y, 1500)));
+    check236(comboData236(dock, "InspectorTickFormatCombo") == Engineering236,
+             QStringLiteral("236a: the list does not show Engineering"));
+    dock->refreshAll(false);
+    check236(comboData236(dock, "InspectorTickFormatCombo") == Engineering236,
+             QStringLiteral("236a: the list lost Engineering"));
+
+    // The number of digits changes the digits only.
+    if (QSpinBox *prec = field236<QSpinBox>(dock, "InspectorTickPrecisionSpin"))
+        prec->setValue(3);
+    pump236();
+    check236(label236(g, y, 1500) == QLatin1String("1.5k")
+                     && comboData236(dock, "InspectorTickFormatCombo") == Engineering236,
+             QStringLiteral("236a: precision: 1500 reads '%1'").arg(label236(g, y, 1500)));
+
+    combo236(dock, "InspectorTickFormatCombo", Plot::Decimal);
+    check236(label236(g, y, 1500).startsWith(QLatin1String("1500")) && g->tickDivideFactor(y) == 1.0
+                     && g->tickSuffix(y).isEmpty(),
+             QStringLiteral("236a: Decimal after Engineering: 1500 reads '%1'").arg(label236(g, y, 1500)));
+    combo236(dock, "InspectorTickFormatCombo", Plot::Automatic);
+    check236(label236(g, y, 1500) == plain && label236(g, y, 1250) == QLatin1String("1250"),
+             QStringLiteral("236a: Automatic again: 1500 reads '%1', 1250 '%2'")
+                     .arg(label236(g, y, 1500), label236(g, y, 1250)));
+
+    // The unit written behind the numbers stays, and another factor takes the prefix away.
+    g->setTickLabelTransform(y, 1.0, QStringLiteral("~"), QStringLiteral("Pa"));
+    combo236(dock, "InspectorTickFormatCombo", Engineering236);
+    check236(label236(g, y, 1500) == QLatin1String("~1.5kPa"),
+             QStringLiteral("236a: with a unit: 1500 reads '%1'").arg(label236(g, y, 1500)));
+    if (QComboBox *div = field236<QComboBox>(dock, "InspectorTickDivideCombo")) {
+        div->setEditText(QStringLiteral("100"));
+        emit div->lineEdit()->editingFinished();
+        pump236();
+        check236(label236(g, y, 1500) == QLatin1String("~15Pa"),
+                 QStringLiteral("236a: divided by 100: 1500 reads '%1'").arg(label236(g, y, 1500)));
+    }
+    // A factor and a suffix of the user are not touched by the format.
+    g->setTickLabelTransform(y, 1000.0, QString(), QStringLiteral(" kPa"));
+    dock->refreshAll(false);
+    combo236(dock, "InspectorTickFormatCombo", Plot::Decimal);
+    check236(g->tickDivideFactor(y) == 1000.0 && g->tickSuffix(y) == QLatin1String(" kPa"),
+             QStringLiteral("236a: the format removed a factor of the user"));
+
+    // Small numbers, and hidden numbers stay hidden.
+    ml = w->multilayerPlot(t, { t->colName(2) }, Graph::Line);
+    g = ml->activeGraph();
+    dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+    selectAxis236(dock, y);
+    combo236(dock, "InspectorTickFormatCombo", Engineering236);
+    check236(label236(g, y, 2e-3) == QLatin1String("2.0m"),
+             QStringLiteral("236a: 0.002 reads '%1'").arg(label236(g, y, 2e-3)));
+    g->setTickLabelsOnAxis(y, false);
+    dock->refreshAll(false);
+    combo236(dock, "InspectorTickFormatCombo", Plot::Scientific);
+    check236(!g->hasTickLabelsOnAxis(y), QStringLiteral("236a: the format showed hidden numbers"));
+}
+
+// 236b: the number format does not turn the dates of an axis into day numbers.
+void dateFormat236(ApplicationWindow *w)
+{
+    const int x = QwtPlot::xBottom;
+    Table *t = table236(w, { { 1, 2, 3, 4 } }, dates236(4, 2400));
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    check236(g->axesType().value(x) == Graph::AxisType::DateTime, QStringLiteral("236b: setup"));
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+    selectAxis236(dock, x);
+    const QString before = snapshot236(ml);
+    QComboBox *fmt = field236<QComboBox>(dock, "InspectorTickFormatCombo");
+    QSpinBox *prec = field236<QSpinBox>(dock, "InspectorTickPrecisionSpin");
+    if (!fmt || !prec)
+        return;
+    check236(!fmt->isEnabled() && !prec->isEnabled(),
+             QStringLiteral("236b: number format offered on a date axis"));
+    combo236(dock, "InspectorTickFormatCombo", Plot::Decimal);
+    check236(g->axesType().value(x) == Graph::AxisType::DateTime
+                     && label236(g, x, lower236(g, x)).contains(QLatin1String("2026"))
+                     && snapshot236(ml) == before,
+             QStringLiteral("236b: the date axis reads '%1'").arg(label236(g, x, lower236(g, x))));
+    selectAxis236(dock, QwtPlot::yLeft);
+    check236(fmt->isEnabled() && prec->isEnabled(), QStringLiteral("236b: format of a number axis"));
+
+    // With "All Panels" the format goes to the number axes only.
+    Table *t2 = table236(w, { { 1, 2, 3, 4 } });
+    Graph *g2 = ml->addLayer();
+    g2->insertCurve(t2, t2->colName(1), Graph::Line);
+    ml->setActiveGraph(g2);
+    dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+    selectAxis236(dock, x);
+    allPanels236(dock, true);
+    combo236(dock, "InspectorTickFormatCombo", Plot::Decimal);
+    allPanels236(dock, false);
+    check236(g->axesType().value(x) == Graph::AxisType::DateTime
+                     && g2->plotWidget()->axisLabelFormat(x) == Plot::Decimal,
+             QStringLiteral("236b: All Panels changed the date axis"));
+}
+
+// 236c: what is not edited keeps its exact value, and a date axis is shown and typed as dates.
+void exactRange236(ApplicationWindow *w)
+{
+    const int x = QwtPlot::xBottom;
+    Table *t = table236(w, { { 1, 2, 3, 4 } }, dates236(4, 580));
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+    selectAxis236(dock, x);
+    const QString exact = range236(g, x);
+    const double hi = upper236(g, x);
+    click236(dock, "InspectorAxisReverseCheck");
+    check236(range236(g, x) == exact && inverted236(g, x),
+             QStringLiteral("236c: Reverse Axis: %1 became %2").arg(exact, range236(g, x)));
+    if (QLineEdit *lo = field236<QLineEdit>(dock, "InspectorAxisMinEdit"))
+        check236(lo->text().startsWith(QLatin1String("2026-03-01 0")),
+                 QStringLiteral("236c: Min of a date axis reads '%1'").arg(lo->text()));
+    enter236(dock, "InspectorAxisMinEdit", QStringLiteral("2026-03-01 08:30:00"));
+    check236(upper236(g, x) == hi && label236(g, x, lower236(g, x)).contains(QLatin1String("08:30:00")),
+             QStringLiteral("236c: typed date: %1, '%2'").arg(range236(g, x), label236(g, x, lower236(g, x))));
+    check236(g->axesType().value(x) == Graph::AxisType::DateTime, QStringLiteral("236c: axis type"));
+
+    Table *u = table236(w, { { 1, 2, 3 } });
+    for (int r = 0; r < 3; ++r)
+        u->setCell(r, 0, 1772355553.0 + 200 * r);
+    ml = w->multilayerPlot(u, { u->colName(1) }, Graph::Line);
+    g = ml->activeGraph();
+    g->setScale(x, 1772355553.0, 1772355953.0);
+    dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+    selectAxis236(dock, x);
+    const QString unix = range236(g, x);
+    if (QLineEdit *lo = field236<QLineEdit>(dock, "InspectorAxisMinEdit"))
+        check236(lo->text() == QLatin1String("1772355553"),
+                 QStringLiteral("236c: Min of 1772355553 reads '%1'").arg(lo->text()));
+    combo236(dock, "InspectorMinorTicksCombo", 4);
+    check236(range236(g, x) == unix && g->plotWidget()->axisMaxMinor(x) == 4,
+             QStringLiteral("236c: Minor Ticks: %1 became %2").arg(unix, range236(g, x)));
+    enter236(dock, "InspectorAxisMaxEdit", QStringLiteral("1772356000"));
+    check236(lower236(g, x) == 1772355553.0 && upper236(g, x) == 1772356000.0,
+             QStringLiteral("236c: Max changed Min: %1").arg(range236(g, x)));
+
+    // The same for the limits of an axis break.
+    g->setScale(x, 1772355553.0, 1772355953.0);
+    dock->refreshAll(false);
+    click236(dock, "InspectorAxisBreakCheck");
+    Graph::AxisBreakSpec brk = g->axisBreak(x);
+    check236(brk.enabled && std::fabs(brk.breakFrom - 1772355693.0) < 1e-3
+                     && std::fabs(brk.breakTo - 1772355813.0) < 1e-3,
+             QStringLiteral("236c: break %1..%2").arg(brk.breakFrom, 0, 'g', 17).arg(brk.breakTo, 0, 'g', 17));
+    enter236(dock, "InspectorBreakToEdit", QStringLiteral("1772355833"));
+    check236(g->axisBreak(x).breakFrom == brk.breakFrom && g->axisBreak(x).breakTo == 1772355833.0,
+             QStringLiteral("236c: a break limit was rounded"));
+    combo236(dock, "InspectorBreakScaleAfterCombo", 1);
+    check236(g->axisBreak(x).breakFrom == brk.breakFrom && g->axisBreak(x).breakTo == 1772355833.0,
+             QStringLiteral("236c: the scale of a break rounded its limits"));
+}
+
+// 236d: "All Panels" copies the property that was changed, nothing else.
+void allPanelsOne236(ApplicationWindow *w)
+{
+    const int y = QwtPlot::yLeft;
+    Table *t = table236(w, { { 0, 500, 800, 1600 }, { 1e-3, 2e-3, 3e-3, 4e-3 } });
+    auto fresh = [&](Graph **a, Graph **b) {
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        *a = ml->activeGraph();
+        (*a)->setScale(y, 0, 1600, 200);
+        *b = ml->addLayer();
+        (*b)->insertCurve(t, t->colName(2), Graph::Line);
+        (*b)->setScale(y, 0.0005, 0.0045);
+        ml->setActiveGraph(*b);
+        GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+        selectAxis236(dock, y);
+        allPanels236(dock, true);
+        return ml;
+    };
+    Graph *a = nullptr, *b = nullptr;
+    GraphInspectorDock *dock = w->graphInspectorDock();
+    MultiLayer *ml = nullptr;
+    auto kept = [&](const char *what) {
+        check236(range236(a, y) == QLatin1String("0..1600") && lower236(b, y) == 0.0005
+                         && upper236(b, y) == 0.0045,
+                 QStringLiteral("236d: %1: %2 and %3").arg(QLatin1String(what), range236(a, y), range236(b, y)));
+    };
+    ml = fresh(&a, &b);
+    const QString before = snapshot236(ml);
+    combo236(dock, "InspectorMinorTicksCombo", 4);
+    kept("Minor Ticks");
+    check236(a->plotWidget()->axisMaxMinor(y) == 4 && b->plotWidget()->axisMaxMinor(y) == 4
+                     && a->axisStep(y) == 200 && a->axisStep(y) != b->axisStep(y),
+             QStringLiteral("236d: Minor Ticks or the step of the panels"));
+    ml->undoStack()->undo();
+    pump236();
+    a = ml->layer(1);
+    b = ml->layer(2);
+    kept("Undo");
+    check236(snapshot236(ml) == before,
+             QStringLiteral("236d: Undo: ") + difference236(before, snapshot236(ml)));
+
+    ml = fresh(&a, &b);
+    click236(dock, "InspectorAxisReverseCheck");
+    kept("Reverse");
+    check236(inverted236(a, y) && inverted236(b, y), QStringLiteral("236d: Reverse"));
+
+    ml = fresh(&a, &b);
+    a->setScale(y, 1, 1600, 200);
+    combo236(dock, "InspectorAxisScaleCombo", 1);
+    check236(lower236(a, y) == 1 && upper236(a, y) == 1600 && lower236(b, y) == 0.0005
+                     && upper236(b, y) == 0.0045
+                     && Plot::isLog10ScaleEngine(a->plotWidget()->axisScaleEngine(y))
+                     && Plot::isLog10ScaleEngine(b->plotWidget()->axisScaleEngine(y)),
+             QStringLiteral("236d: Log10: %1 and %2").arg(range236(a, y), range236(b, y)));
+    check236(a->plotWidget()->axisScaleDiv(y)->ticks(QwtScaleDiv::MajorTick).size() >= 3,
+             QStringLiteral("236d: the linear step was taken as a step in decades"));
+
+    // One limit typed: the other limit stays that of each panel, when it can.
+    ml = fresh(&a, &b);
+    enter236(dock, "InspectorAxisMinEdit", QStringLiteral("-1"));
+    check236(range236(a, y) == QLatin1String("-1..1600") && lower236(b, y) == -1 && upper236(b, y) == 0.0045,
+             QStringLiteral("236d: Min: %1 and %2").arg(range236(a, y), range236(b, y)));
+
+    // Grid, tick length and format of the other panel are its own.
+    ml = fresh(&a, &b);
+    a->grid()->enableYMin(true);
+    b->grid()->enableYMin(false);
+    b->grid()->enableY(false);
+    a->grid()->enableY(false);
+    a->changeTicksLength(2, 9);
+    dock->refreshAll(false);
+    click236(dock, "InspectorMajorGridCheck");
+    check236(a->grid()->yEnabled() && b->grid()->yEnabled() && a->grid()->yMinEnabled()
+                     && !b->grid()->yMinEnabled(),
+             QStringLiteral("236d: the major grid changed the minor grid of a panel"));
+    if (QSpinBox *len = field236<QSpinBox>(dock, "InspectorMinorTickLengthSpin"))
+        len->setValue(1);
+    pump236();
+    check236(a->minorTickLength() == 1 && b->minorTickLength() == 1 && a->majorTickLength() == 9,
+             QStringLiteral("236d: the minor tick length changed the major one of a panel"));
+    a->setLabelsNumericFormat(y, Plot::Scientific, 3, QString());
+    if (QSpinBox *prec = field236<QSpinBox>(dock, "InspectorTickPrecisionSpin"))
+        prec->setValue(1);
+    pump236();
+    check236(a->plotWidget()->axisLabelFormat(y) == Plot::Scientific
+                     && a->plotWidget()->axisLabelPrecision(y) == 1,
+             QStringLiteral("236d: the precision changed the format of a panel"));
+
+    // An axis break is set within the range of each panel.
+    ml = fresh(&a, &b);
+    click236(dock, "InspectorAxisBreakCheck");
+    check236(a->axisBreak(y).enabled && b->axisBreak(y).enabled && a->axisBreak(y).breakFrom > 100
+                     && b->axisBreak(y).breakTo < 0.0045,
+             QStringLiteral("236d: axis break of the panels"));
+    allPanels236(dock, false);
+}
+
+// 236e: OK of the 3D options dialog applies what was changed on every axis and page.
+void surfaceDialog236(ApplicationWindow *w)
+{
+    auto start = [](Plot3DDialog *d) {
+        const QStringList axis = { QStringLiteral("0"), QStringLiteral("4"), QStringLiteral("5"),
+                                   QStringLiteral("5"), QStringLiteral("0") };
+        d->setScales(axis + axis + axis);
+        d->setAxesLabels({ QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z") });
+        const QString one = QStringLiteral("1");
+        d->setAxesTickLengths({ one, one, one, one, one, one });
+    };
+    Plot3DDialog d(w);
+    start(&d);
+    QMap<int, QStringList> scales;
+    QMap<int, QString> labels;
+    QMap<int, double> lengths;
+    QString title;
+    int general = 0;
+    QObject::connect(&d, &Plot3DDialog::updateScale, [&](int a, const QStringList &l) { scales[a] = l; });
+    QObject::connect(&d, &Plot3DDialog::updateLabel,
+                     [&](int a, const QString &s, const QFont &) { labels[a] = s; });
+    QObject::connect(&d, &Plot3DDialog::updateTickLength, [&](int a, double l, double) { lengths[a] = l; });
+    QObject::connect(&d, &Plot3DDialog::updateTitle,
+                     [&](const QString &s, const QColor &, const QFont &) { title = s; });
+    QObject::connect(&d, &Plot3DDialog::updateMeshLineWidth, [&](int) { ++general; });
+    auto *tabs = d.findChild<QTabWidget *>();
+    auto edits = [tabs](int page) {
+        QList<QLineEdit *> out;
+        for (QLineEdit *e : tabs->widget(page)->findChildren<QLineEdit *>())
+            if (!qobject_cast<QAbstractSpinBox *>(e->parentWidget()))
+                out << e;
+        return out;
+    };
+    auto *scaleList = tabs->widget(0)->findChild<QListWidget *>();
+    auto *axisList = tabs->widget(1)->findChild<QListWidget *>();
+    tabs->setCurrentIndex(0);
+    edits(0)[1]->setText(QStringLiteral("10"));
+    scaleList->setCurrentRow(1);
+    check236(edits(0)[1]->text() == QLatin1String("4"), QStringLiteral("236e: limits of Y"));
+    edits(0)[1]->setText(QStringLiteral("8"));
+    scaleList->setCurrentRow(0);
+    check236(edits(0)[1]->text() == QLatin1String("10"), QStringLiteral("236e: the entry for X was lost"));
+    tabs->setCurrentIndex(1);
+    edits(1)[0]->setText(QStringLiteral("Position"));
+    edits(1)[1]->setText(QStringLiteral("0.5"));
+    axisList->setCurrentRow(2);
+    edits(1)[0]->setText(QStringLiteral("Height"));
+    tabs->setCurrentIndex(2);
+    edits(2)[0]->setText(QStringLiteral("My title"));
+    check236(d.updatePlot(), QStringLiteral("236e: Apply failed"));
+    check236(scales.value(0).value(1) == QLatin1String("10") && scales.value(1).value(1) == QLatin1String("8"),
+             QStringLiteral("236e: X to %1, Y to %2").arg(scales.value(0).value(1), scales.value(1).value(1)));
+    check236(!scales.contains(2), QStringLiteral("236e: Z was not edited"));
+    check236(labels.value(0) == QLatin1String("Position") && labels.value(2) == QLatin1String("Height")
+                     && lengths.value(0) == 0.5,
+             QStringLiteral("236e: axis titles or tick lengths were lost"));
+    check236(title == QLatin1String("My title"), QStringLiteral("236e: title"));
+    check236(general == 0, QStringLiteral("236e: a page that was not changed was applied"));
+
+    // Applied once: a second Apply sends the current page only, with the values shown.
+    scales.clear();
+    labels.clear();
+    check236(d.updatePlot() && scales.isEmpty() && labels.isEmpty(),
+             QStringLiteral("236e: the same edits were applied twice"));
+    axisList->setCurrentRow(0);
+    check236(edits(1)[1]->text() == QLatin1String("0.5"), QStringLiteral("236e: tick length shown after Apply"));
+}
+
+// 236f: "Custom Z Range" starts from the exact colour range.
+void customZ236(ApplicationWindow *w)
+{
+    Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("Mat236")), 4, 5);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 5; ++c)
+            m->setCell(r, c, 101325.0 + 0.01 * (r * 5 + c));
+    MultiLayer *ml = w->plotSpectrogram(m, Graph::ColorMap);
+    Graph *g = ml->activeGraph();
+    auto *sp = dynamic_cast<Spectrogram *>(g->plotItem(0));
+    const QwtDoubleInterval was = sp->effectiveValueRange();
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabCurve);
+    click236(dock, "InspectorHeatmapCustomZCheck");
+    check236(sp->hasCustomValueRange() && sp->effectiveValueRange().minValue() == was.minValue()
+                     && sp->effectiveValueRange().maxValue() == was.maxValue(),
+             QStringLiteral("236f: heatmap %1..%2 became %3..%4")
+                     .arg(was.minValue(), 0, 'g', 17).arg(was.maxValue(), 0, 'g', 17)
+                     .arg(sp->effectiveValueRange().minValue(), 0, 'g', 17)
+                     .arg(sp->effectiveValueRange().maxValue(), 0, 'g', 17));
+    enter236(dock, "InspectorHeatmapZMaxEdit", QStringLiteral("101326.5"));
+    check236(sp->effectiveValueRange().minValue() == was.minValue()
+                     && sp->effectiveValueRange().maxValue() == 101326.5,
+             QStringLiteral("236f: Z Max of the heatmap"));
+
+    Table *t = table236(w, { { 1, 2, 3, 4 }, { 101325.01, 101325.05, 101325.1, 101325.18 } });
+    ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    g = ml->activeGraph();
+    auto *dc = dynamic_cast<DataCurve *>(g->curve(0));
+    DataCurve::PointColorMap pcm;
+    pcm.enabled = true;
+    pcm.zColumn = t->colName(2);
+    dc->setPointColorMap(pcm);
+    double lo = 0, hi = 0;
+    dc->pointColorRange(&lo, &hi);
+    dock = dock236(w, ml, GraphInspectorDock::PageTabCurve);
+    click236(dock, "InspectorPointMapCustomZCheck");
+    const DataCurve::PointColorMap now = dc->pointColorMap();
+    check236(!now.autoRange && now.zMin == lo && now.zMax == hi,
+             QStringLiteral("236f: points %1..%2 became %3..%4")
+                     .arg(lo, 0, 'g', 17).arg(hi, 0, 'g', 17).arg(now.zMin, 0, 'g', 17).arg(now.zMax, 0, 'g', 17));
+    enter236(dock, "InspectorPointMapZMaxEdit", QStringLiteral("101326"));
+    check236(dc->pointColorMap().zMin == lo && dc->pointColorMap().zMax == 101326,
+             QStringLiteral("236f: Z Max of the points"));
+}
+
+// 236g: a new range above the old one can be typed one limit at a time.
+void typedRange236(ApplicationWindow *w)
+{
+    const int y = QwtPlot::yLeft;
+    Table *t = table236(w, { { 1, 2, 3, 4 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    g->setScale(y, 0.5, 4.5);
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+    selectAxis236(dock, y);
+    QLineEdit *lo = field236<QLineEdit>(dock, "InspectorAxisMinEdit");
+    QLineEdit *hi = field236<QLineEdit>(dock, "InspectorAxisMaxEdit");
+    if (!lo || !hi)
+        return;
+    const int steps = ml->undoStack()->count();
+    enter236(dock, "InspectorAxisMinEdit", QStringLiteral("10"));
+    check236(range236(g, y) == QLatin1String("0.5..4.5") && lo->text() == QLatin1String("10")
+                     && lo->property("pendingEdit").toBool() && ml->undoStack()->count() == steps,
+             QStringLiteral("236g: Min above Max: %1, field '%2'").arg(range236(g, y), lo->text()));
+    enter236(dock, "InspectorAxisMaxEdit", QStringLiteral("20"));
+    check236(range236(g, y) == QLatin1String("10..20") && !lo->property("pendingEdit").toBool()
+                     && !hi->property("pendingEdit").toBool(),
+             QStringLiteral("236g: 10 and 20 typed: %1").arg(range236(g, y)));
+    enter236(dock, "InspectorAxisMaxEdit", QStringLiteral("5"));
+    enter236(dock, "InspectorAxisMinEdit", QStringLiteral("1"));
+    check236(range236(g, y) == QLatin1String("1..5"),
+             QStringLiteral("236g: 5 and 1 typed: %1").arg(range236(g, y)));
+
+    // A text that is no number is marked, said, and does not hinder the other controls.
+    w->statusBar()->clearMessage();
+    enter236(dock, "InspectorAxisMinEdit", QStringLiteral("1..5"));
+    check236(range236(g, y) == QLatin1String("1..5") && lo->property("pendingEdit").toBool()
+                     && w->statusBar()->currentMessage().contains(QLatin1String("1..5")),
+             QStringLiteral("236g: no hint for a wrong number"));
+    click236(dock, "InspectorAxisReverseCheck");
+    check236(inverted236(g, y) && range236(g, y) == QLatin1String("1..5")
+                     && lo->text() == QLatin1String("1") && !lo->property("pendingEdit").toBool(),
+             QStringLiteral("236g: a wrong number blocked Reverse Axis"));
+}
+
+// 236h: "Adjacent Col" does not take a measured series of the graph as the errors of its neighbour.
+void adjacentError236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 1, 2, 3, 4 }, { 5, 6, 7, 8 }, { 0.1, 0.1, 0.2, 0.2 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    auto pick = [&](int curve) {
+        Graph::GraphSelection sel;
+        sel.kind = Graph::GraphSelection::Curve;
+        sel.primaryId = curve;
+        g->setCurrentSelection(sel, false);
+        return dock236(w, ml, GraphInspectorDock::PageTabCurve);
+    };
+    GraphInspectorDock *dock = pick(0);
+    w->statusBar()->clearMessage();
+    click236(dock, "InspectorAdjacentErrorButton");
+    check236(g->curves() == 2, QStringLiteral("236h: a plotted series was used as errors"));
+    check236(!w->statusBar()->currentMessage().isEmpty(), QStringLiteral("236h: no message"));
+    // An ordinary column that is not plotted is used as before, and named.
+    dock = pick(1);
+    w->statusBar()->clearMessage();
+    click236(dock, "InspectorAdjacentErrorButton");
+    check236(g->curves() == 3 && w->statusBar()->currentMessage().contains(t->colName(3)),
+             QStringLiteral("236h: the column used is not named: '%1'").arg(w->statusBar()->currentMessage()));
+}
+
+// 236k: OK on the "Special Ticks" page of the axes dialog, with nothing changed there, keeps the
+// category names given to the axis: the axis went back to 1, 2, 3 when the project was opened.
+void specialTicksPage236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 1, 2, 3 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::VerticalBars);
+    Graph *g = ml->activeGraph();
+    g->setCategoryLabels(QwtPlot::xBottom,
+                         { QStringLiteral("Al"), QStringLiteral("Zn"), QStringLiteral("Mg") });
+    const QString before = snapshot236(ml);
+    check236(before.contains(QLatin1String("<ToriCategoryAxis")), QStringLiteral("236k: no names"));
+    AxesDialog dlg;
+    dlg.setGraph(g);
+    auto *page = dlg.findChild<QWidget *>(QStringLiteral("AxesDialogSpecialTicksPage"));
+    auto *tabs = dlg.findChild<QTabWidget *>();
+    check236(page && tabs, QStringLiteral("236k: page not found"));
+    if (!page || !tabs)
+        return;
+    tabs->setCurrentWidget(page);
+    QMetaObject::invokeMethod(&dlg, "updatePlot");
+    check236(snapshot236(ml).contains(QLatin1String("<ToriCategoryAxis")),
+             QStringLiteral("236k: category names lost: ") + difference236(before, snapshot236(ml)));
+}
+
+// 236i: the object list of a project opened in place shows the layers and curves.
+void openedInPlace236(ApplicationWindow *w, const QString &lang)
+{
+    Table *t = table236(w, { { 1, 2, 3, 4 }, { 5, 6, 7, 8 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::Line);
+    ml->addLayer()->insertCurve(t, t->colName(1), Graph::Line);
+    w->activateSubWindow(ml);
+    pump236();
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("in_place.sciprj"));
+    const QString name = ml->name();
+    check236(w->writeProjectFile(w->projectFolder(), path), QStringLiteral("236i: save"));
+
+    auto *fresh = new ApplicationWindow();
+    fresh->applyUserSettings();
+    fresh->switchToLanguage(lang);
+    fresh->resize(1280, 900);
+    fresh->show();
+    GraphInspectorDock *dock = fresh->graphInspectorDock();
+    dock->show();
+    pump236();
+    const QJsonObject reply = fresh->pythonAutomationServer()->handleRpcRequest(QJsonObject{
+            { "jsonrpc", "2.0" },
+            { "id", 1 },
+            { "method", "app.open_project" },
+            { "params", QJsonObject{ { "path", path }, { "force", true } } } });
+    check236(!reply.contains(QStringLiteral("error")), QStringLiteral("236i: open"));
+    pump236(200);
+    check236(dock->targetMultiLayer() && dock->targetMultiLayer()->name() == name,
+             QStringLiteral("236i: target of the inspector"));
+    QTreeWidgetItem *page = dock->objectTree()->topLevelItem(0);
+    check236(page && page->childCount() >= 2 && page->child(0)->childCount() > 0,
+             QStringLiteral("236i: the page has %1 rows").arg(page ? page->childCount() : -1));
+
+    // A page that is the target already gets its layers while its signals are blocked, as on
+    // loading, and is made the target again afterwards.
+    MultiLayer *loading = fresh->newGraph(QStringLiteral("Loading236"));
+    dock->setTargetMultiLayer(loading, true);
+    loading->blockSignals(true);
+    loading->addLayer();
+    loading->blockSignals(false);
+    dock->setTargetMultiLayer(loading);
+    int layers = 0;
+    for (QTreeWidgetItemIterator it(dock->objectTree()); *it; ++it)
+        layers += (*it)->text(0).startsWith(GraphInspectorDock::tr("Layer %1").section(QLatin1Char('%'), 0, 0));
+    check236(layers == 2, QStringLiteral("236i: %1 of 2 layers listed").arg(layers));
+
+    fresh->savedProject();
+    fresh->setOleEmbeddedMode(true);
+    delete fresh;
+}
+
+// 236j: each control of the Axis page changes its own property on every kind of axis, and one
+// Undo brings the page back.
+void axisSweep236(ApplicationWindow *w)
+{
+    const int x = QwtPlot::xBottom;
+    const QStringList kinds = { QStringLiteral("linear"), QStringLiteral("log"),
+                                QStringLiteral("reversed"), QStringLiteral("broken"),
+                                QStringLiteral("date"), QStringLiteral("category") };
+    const QStringList steps = { QStringLiteral("minor"), QStringLiteral("reverse"),
+                                QStringLiteral("precision"), QStringLiteral("grid"),
+                                QStringLiteral("direction"), QStringLiteral("length"),
+                                QStringLiteral("width"), QStringLiteral("title size"),
+                                QStringLiteral("max") };
+    for (const QString &kind : kinds) {
+        Table *t = kind == QLatin1String("date")
+                ? table236(w, { { 1, 2, 3, 4 } }, dates236(4, 577))
+                : table236(w, { { 1, 2, 3, 4 } });
+        if (kind == QLatin1String("category")) {
+            t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+            for (int r = 0; r < 4; ++r)
+                t->column(0)->setTextAt(r, QStringLiteral("S%1").arg(r + 1));
+        }
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        Graph *g = ml->activeGraph();
+        if (kind == QLatin1String("log"))
+            g->setScale(x, 0.123456789012, 987.654321098, 0, 5, 8, 1);
+        else if (kind == QLatin1String("reversed"))
+            g->setScale(x, 0.123456789012, 4.98765432109, 0.5, 5, 1, 0, true);
+        else if (kind == QLatin1String("linear") || kind == QLatin1String("broken"))
+            g->setScale(x, 0.123456789012, 4.98765432109, 0.5);
+        if (kind == QLatin1String("broken")) {
+            Graph::AxisBreakSpec brk;
+            brk.enabled = true;
+            brk.breakFrom = 1.23456789012;
+            brk.breakTo = 3.21098765432;
+            g->setAxisBreak(x, brk);
+        }
+        ml->undoStack()->clear();
+        GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+        selectAxis236(dock, x);
+        for (const QString &what : steps) {
+            g = ml->activeGraph();
+            const QString before = snapshot236(ml);
+            const int count = ml->undoStack()->index();
+            const QString range = range236(g, x);
+            const double top = upper236(g, x), bottom = lower236(g, x);
+            const bool inv = inverted236(g, x);
+            const auto type = g->axesType().value(x);
+            const double step = g->axisStep(x);
+            const Graph::AxisBreakSpec brk = g->axisBreak(x);
+            const QString label = label236(g, x, bottom);
+            const bool log = Plot::isLog10ScaleEngine(g->plotWidget()->axisScaleEngine(x));
+            auto bump = [&](const char *name) {
+                if (QSpinBox *b = field236<QSpinBox>(dock, name))
+                    b->setValue(b->value() + 1);
+                pump236();
+            };
+            if (what == QLatin1String("minor"))
+                combo236(dock, "InspectorMinorTicksCombo", kind == QLatin1String("log") ? 2 : 4);
+            else if (what == QLatin1String("reverse"))
+                click236(dock, "InspectorAxisReverseCheck");
+            else if (what == QLatin1String("precision")) {
+                if (!field236<QSpinBox>(dock, "InspectorTickPrecisionSpin")->isEnabled())
+                    continue;
+                field236<QSpinBox>(dock, "InspectorTickPrecisionSpin")->setValue(7);
+                pump236();
+            } else if (what == QLatin1String("grid"))
+                click236(dock, "InspectorMajorGridCheck");
+            else if (what == QLatin1String("direction")) {
+                auto *cb = dock->findChild<QComboBox *>(QStringLiteral("InspectorTickDirectionCombo"));
+                check236(cb != nullptr, QStringLiteral("236j: tick direction list"));
+                if (cb)
+                    cb->setCurrentIndex((cb->currentIndex() + 1) % 3);
+                pump236();
+            } else if (what == QLatin1String("length"))
+                bump("InspectorMajorTickLengthSpin");
+            else if (what == QLatin1String("width"))
+                bump("InspectorFrameLineWidthSpin");
+            else if (what == QLatin1String("title size")) {
+                if (auto *b = field236<QDoubleSpinBox>(dock, "InspectorAxisTitleSize"))
+                    b->setValue(b->value() + 1);
+                pump236();
+            } else if (kind == QLatin1String("date"))
+                enter236(dock, "InspectorAxisMaxEdit", QStringLiteral("2026-03-01 10:00:00"));
+            else
+                enter236(dock, "InspectorAxisMaxEdit", kind == QLatin1String("log") ? QStringLiteral("5000") : QStringLiteral("6.5"));
+            const QString at = QStringLiteral("236j: %1 on a %2 axis: ").arg(what, kind);
+            if (what == QLatin1String("max"))
+                check236(lower236(g, x) == bottom && upper236(g, x) != top, at + range236(g, x));
+            else
+                check236(range236(g, x) == range, at + range + QStringLiteral(" became ") + range236(g, x));
+            check236(inverted236(g, x) == (what == QLatin1String("reverse") ? !inv : inv), at + QStringLiteral("direction"));
+            check236(g->axesType().value(x) == type && g->axisStep(x) == step
+                             && log == Plot::isLog10ScaleEngine(g->plotWidget()->axisScaleEngine(x)),
+                     at + QStringLiteral("type or step changed (%1, %2)").arg(step).arg(g->axisStep(x)));
+            check236(g->axisBreak(x).enabled == brk.enabled && g->axisBreak(x).breakFrom == brk.breakFrom
+                             && g->axisBreak(x).breakTo == brk.breakTo,
+                     at + QStringLiteral("the break changed"));
+            if (kind == QLatin1String("date") || kind == QLatin1String("category"))
+                check236(label236(g, x, bottom) == label, at + label236(g, x, bottom));
+            check236(ml->undoStack()->index() == count + 1,
+                     at + QStringLiteral("%1 undo steps").arg(ml->undoStack()->index() - count));
+            ml->undoStack()->undo();
+            pump236();
+            check236(snapshot236(ml) == before,
+                     at + QStringLiteral("Undo: ") + difference236(before, snapshot236(ml)));
+            dock->refreshAll(false);
+        }
+    }
 }
 } // namespace
 
@@ -27,6 +818,31 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
     g236Failures = 0;
     if (!mw)
         return 1;
+
+    for (const QString &lang : { QStringLiteral("en"), QStringLiteral("ja") }) {
+        auto *w = new ApplicationWindow();
+        w->applyUserSettings();
+        w->switchToLanguage(lang);
+        w->resize(1280, 900);
+        w->show();
+        pump236();
+        engineering236(w);
+        dateFormat236(w);
+        exactRange236(w);
+        allPanelsOne236(w);
+        surfaceDialog236(w);
+        customZ236(w);
+        typedRange236(w);
+        adjacentError236(w);
+        specialTicksPage236(w);
+        axisSweep236(w);
+        openedInPlace236(w, lang);
+        w->savedProject();
+        w->setOleEmbeddedMode(true);
+        delete w;
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
 
     if (g236Failures == 0)
         std::cout << "[PASS] Suite 236 passed.\n";

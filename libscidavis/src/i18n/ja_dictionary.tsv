@@ -6549,6 +6549,12 @@ Arrow at End	終点に矢尻
 Arrow at Start	始点に矢尻
 Asymmetric (+ and − columns)	非対称(+ と − の 2 列)
 At least 3 values are needed; only %1 remained.	3 個以上の値が必要です(残ったのは %1 個)。
+"%1" is not a date and time like %2. The value was not changed.	「%1」は %2 のような日時として読めません。値は変えていません。
+"%1" is not a number. The value was not changed.	「%1」は数値として読めません。値は変えていません。
+The lower limit is not below the upper one: enter the other limit as well.	下限が上限より小さくありません。もう一方の値も入力してください。
+The numbers of this axis need no prefix such as k or m.	この軸の数値には k や m などの接頭語は要りません。
+The column to the right holds no errors of this curve. Use Add Error Bars... to choose an error column or percentage.	右隣の列はこの曲線の誤差の列ではありません。「エラーバーの追加...」から列または割合を指定してください。
+Error bars taken from column %1.	列 %1 の値をエラーバーにしました。
 Attach Adjacent Error Column (%1)	隣接するエラー列 (%1) をエラーバーとして追加
 Auto-Place Legend (Avoid Curves)	凡例を空き領域へ自動配置
 Auto-detect	自動判定 (Auto)

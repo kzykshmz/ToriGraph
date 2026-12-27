@@ -1233,10 +1233,13 @@ QWidget *GraphInspectorDock::buildAxisInspector()
 
     d_lbl_axis_min = new QLabel(page);
     d_edit_axis_min = new QLineEdit(page);
+    d_edit_axis_min->setObjectName(QStringLiteral("InspectorAxisMinEdit"));
     d_lbl_axis_max = new QLabel(page);
     d_edit_axis_max = new QLineEdit(page);
+    d_edit_axis_max->setObjectName(QStringLiteral("InspectorAxisMaxEdit"));
     d_lbl_axis_step = new QLabel(page);
     d_edit_axis_step = new QLineEdit(page);
+    d_edit_axis_step->setObjectName(QStringLiteral("InspectorAxisStepEdit"));
     wirePendingEditCue(d_edit_axis_min);
     dropTextUndoOnceApplied(d_edit_axis_min);
     wirePendingEditCue(d_edit_axis_max);
@@ -1252,11 +1255,11 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     rngGrid->addWidget(d_edit_axis_step, 2, 1);
 
     connect(d_edit_axis_min, &QLineEdit::editingFinished, this,
-            [this]() { applyAxisScaleFromUi(kMergeAxisScale, true); });
+            [this]() { applyAxisScaleFromUi(EditAxisRange, kMergeAxisScale); });
     connect(d_edit_axis_max, &QLineEdit::editingFinished, this,
-            [this]() { applyAxisScaleFromUi(kMergeAxisScale, true); });
+            [this]() { applyAxisScaleFromUi(EditAxisRange, kMergeAxisScale); });
     connect(d_edit_axis_step, &QLineEdit::editingFinished, this,
-            [this]() { applyAxisScaleFromUi(kMergeAxisScale, true); });
+            [this]() { applyAxisScaleFromUi(EditAxisRange, kMergeAxisScale); });
 
     d_btn_axis_autoscale = new QPushButton(page);
     d_btn_axis_autoscale->setMinimumHeight(26);
@@ -1280,12 +1283,13 @@ QWidget *GraphInspectorDock::buildAxisInspector()
 
     d_lbl_axis_scale_type = new QLabel(page);
     d_combo_axis_scale = new QComboBox(page);
+    d_combo_axis_scale->setObjectName(QStringLiteral("InspectorAxisScaleCombo"));
     d_combo_axis_scale->addItem(QString(), 0); // Linear
     d_combo_axis_scale->addItem(QString(), 1); // Log10
     connect(d_combo_axis_scale, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) {
                 if (!d_syncing_props)
-                    applyAxisScaleFromUi(-1);
+                    applyAxisScaleFromUi(EditAxisScaleType);
             });
     rngGrid->addWidget(d_lbl_axis_scale_type, 4, 0);
     rngGrid->addWidget(d_combo_axis_scale, 4, 1);
@@ -1302,7 +1306,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     connect(d_combo_minor_subdiv, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) {
                 if (!d_syncing_props)
-                    applyAxisScaleFromUi(-1);
+                    applyAxisScaleFromUi(EditAxisMinorTicks);
             });
     connect(d_combo_minor_subdiv->lineEdit(), &QLineEdit::editingFinished, this, [this]() {
         if (d_syncing_props || !d_combo_minor_subdiv)
@@ -1312,15 +1316,16 @@ QWidget *GraphInspectorDock::buildAxisInspector()
             return;
         const int typed = minorTickComboValue(d_combo_minor_subdiv, -1);
         if (typed >= 0 && typed != g->plotWidget()->axisMaxMinor(d_active_axis))
-            applyAxisScaleFromUi(-1);
+            applyAxisScaleFromUi(EditAxisMinorTicks);
     });
     rngGrid->addWidget(d_lbl_minor_subdiv, 5, 0);
     rngGrid->addWidget(d_combo_minor_subdiv, 5, 1);
 
     d_chk_axis_reverse = new QCheckBox(page);
+    d_chk_axis_reverse->setObjectName(QStringLiteral("InspectorAxisReverseCheck"));
     connect(d_chk_axis_reverse, &QCheckBox::toggled, this, [this](bool) {
         if (!d_syncing_props)
-            applyAxisScaleFromUi(-1);
+            applyAxisScaleFromUi(EditAxisReverse);
     });
     rngGrid->addWidget(d_chk_axis_reverse, 6, 0, 1, 2);
     lay->addLayout(rngGrid);
@@ -1651,6 +1656,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
 
     d_lbl_tick_dir = new QLabel(page);
     d_combo_tick_dir = new QComboBox(page);
+    d_combo_tick_dir->setObjectName(QStringLiteral("InspectorTickDirectionCombo"));
     d_combo_tick_dir->addItem(QString(), int(ScaleDraw::In));
     d_combo_tick_dir->addItem(QString(), int(ScaleDraw::Out));
     d_combo_tick_dir->addItem(QString(), int(ScaleDraw::Both));
@@ -1676,11 +1682,12 @@ QWidget *GraphInspectorDock::buildAxisInspector()
 
     d_lbl_tick_format = new QLabel(page);
     d_combo_tick_format = new QComboBox(page);
+    d_combo_tick_format->setObjectName(QStringLiteral("InspectorTickFormatCombo"));
     d_combo_tick_format->addItem(QString(), int(Plot::Automatic));    // 0: Automatic
     d_combo_tick_format->addItem(QString(), int(Plot::Decimal));      // 1: Decimal (0.00)
     d_combo_tick_format->addItem(QString(), int(Plot::Superscripts)); // 3: Scientific (10^x)
     d_combo_tick_format->addItem(QString(), int(Plot::Scientific));   // 2: Scientific (1E3)
-    d_combo_tick_format->addItem(QString(), 4);                       // 4: Engineering
+    d_combo_tick_format->addItem(QString(), kTickFormatEngineering); // 4: Engineering
     connect(d_combo_tick_format, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) {
                 if (!d_syncing_props)
@@ -1691,6 +1698,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
 
     d_lbl_tick_prec = new QLabel(page);
     d_spin_tick_prec = new QSpinBox(page);
+    d_spin_tick_prec->setObjectName(QStringLiteral("InspectorTickPrecisionSpin"));
     d_spin_tick_prec->setRange(-1, 9);
     d_spin_tick_prec->setValue(-1);
     connect(d_spin_tick_prec, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
@@ -1745,6 +1753,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
 
     // 4) Folded Advanced Section: Axis Break, Tick Length, Divide/Category & Grid
     d_chk_axis_break = new QCheckBox(page);
+    d_chk_axis_break->setObjectName(QStringLiteral("InspectorAxisBreakCheck"));
     lay->addWidget(d_chk_axis_break);
 
     QGridLayout *brkGrid = new QGridLayout();
@@ -1753,18 +1762,22 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     brkGrid->setVerticalSpacing(4);
     d_lbl_break_from = new QLabel(page);
     d_edit_break_from = new QLineEdit(page);
+    d_edit_break_from->setObjectName(QStringLiteral("InspectorBreakFromEdit"));
     d_lbl_break_to = new QLabel(page);
     d_edit_break_to = new QLineEdit(page);
+    d_edit_break_to->setObjectName(QStringLiteral("InspectorBreakToEdit"));
     wirePendingEditCue(d_edit_break_from);
     dropTextUndoOnceApplied(d_edit_break_from);
     wirePendingEditCue(d_edit_break_to);
     dropTextUndoOnceApplied(d_edit_break_to);
     d_lbl_break_scale_before = new QLabel(page);
     d_combo_break_scale_before = new QComboBox(page);
+    d_combo_break_scale_before->setObjectName(QStringLiteral("InspectorBreakScaleBeforeCombo"));
     d_combo_break_scale_before->addItem(QString(), 0); // Linear
     d_combo_break_scale_before->addItem(QString(), 1); // Log10
     d_lbl_break_scale_after = new QLabel(page);
     d_combo_break_scale_after = new QComboBox(page);
+    d_combo_break_scale_after->setObjectName(QStringLiteral("InspectorBreakScaleAfterCombo"));
     d_combo_break_scale_after->addItem(QString(), 0); // Linear
     d_combo_break_scale_after->addItem(QString(), 1); // Log10
     d_lbl_break_from->setVisible(false);
@@ -1799,21 +1812,21 @@ QWidget *GraphInspectorDock::buildAxisInspector()
         d_combo_break_scale_before->setEnabled(on);
         d_combo_break_scale_after->setEnabled(on);
         if (!d_syncing_props)
-            applyAxisBreakFromUi(false);
+            applyAxisBreakFromUi(EditBreakOnOff);
     });
     connect(d_edit_break_from, &QLineEdit::editingFinished, this,
-            [this]() { applyAxisBreakFromUi(true); });
+            [this]() { applyAxisBreakFromUi(EditBreakLimits); });
     connect(d_edit_break_to, &QLineEdit::editingFinished, this,
-            [this]() { applyAxisBreakFromUi(true); });
+            [this]() { applyAxisBreakFromUi(EditBreakLimits); });
     connect(d_combo_break_scale_before, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) {
                 if (!d_syncing_props)
-                    applyAxisBreakFromUi(false);
+                    applyAxisBreakFromUi(EditBreakScaleBefore);
             });
     connect(d_combo_break_scale_after, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) {
                 if (!d_syncing_props)
-                    applyAxisBreakFromUi(false);
+                    applyAxisBreakFromUi(EditBreakScaleAfter);
             });
 
     QGridLayout *advTickGrid = new QGridLayout();
@@ -1835,11 +1848,11 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     d_spin_tick_minor_len->setKeyboardTracking(false);
     connect(d_spin_tick_major_len, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
         if (!d_syncing_props)
-            applyTickLengthFromUi();
+            applyTickLengthFromUi(true);
     });
     connect(d_spin_tick_minor_len, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
         if (!d_syncing_props)
-            applyTickLengthFromUi();
+            applyTickLengthFromUi(false);
     });
     advTickGrid->addWidget(d_lbl_tick_major_len, 0, 0);
     advTickGrid->addWidget(d_spin_tick_major_len, 0, 1);
@@ -1877,6 +1890,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
 
     d_lbl_tick_divide = new QLabel(page);
     d_combo_tick_divide = new QComboBox(page);
+    d_combo_tick_divide->setObjectName(QStringLiteral("InspectorTickDivideCombo"));
     d_combo_tick_divide->setEditable(true);
     d_combo_tick_divide->addItems(QStringList()
                                   << QStringLiteral("1") << QStringLiteral("1000")
@@ -1906,8 +1920,10 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     advTickGrid->addWidget(d_combo_category_col, 5, 1);
 
     d_chk_major_grid = new QCheckBox(page);
+    d_chk_major_grid->setObjectName(QStringLiteral("InspectorMajorGridCheck"));
     d_chk_minor_grid = new QCheckBox(page);
-    auto applyGridToggle = [this]() {
+    d_chk_minor_grid->setObjectName(QStringLiteral("InspectorMinorGridCheck"));
+    auto applyGridToggle = [this](bool major) {
         const QVector<Graph *> targets = targetLayersForScope();
         if (d_syncing_props || !d_target_ml || targets.isEmpty())
             return;
@@ -1917,22 +1933,23 @@ QWidget *GraphInspectorDock::buildAxisInspector()
             if (!lg || !lg->grid())
                 continue;
             Grid *gr = lg->grid();
-            if (isX) {
+            if (isX && major)
                 gr->enableX(d_chk_major_grid->isChecked());
+            else if (isX)
                 gr->enableXMin(d_chk_minor_grid->isChecked());
-            } else {
+            else if (major)
                 gr->enableY(d_chk_major_grid->isChecked());
+            else
                 gr->enableYMin(d_chk_minor_grid->isChecked());
-            }
             lg->replot();
             emit lg->modifiedGraph();
         }
         d_target_ml->pushUndoSnapshot(tr("Toggle Axis Grid"), before);
     };
     connect(d_chk_major_grid, &QCheckBox::toggled, this,
-            [applyGridToggle](bool) { applyGridToggle(); });
+            [applyGridToggle](bool) { applyGridToggle(true); });
     connect(d_chk_minor_grid, &QCheckBox::toggled, this,
-            [applyGridToggle](bool) { applyGridToggle(); });
+            [applyGridToggle](bool) { applyGridToggle(false); });
 
     advTickGrid->addWidget(d_chk_major_grid, 6, 0);
     advTickGrid->addWidget(d_chk_minor_grid, 6, 1);
@@ -2823,6 +2840,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     errBtnRow->setContentsMargins(0, 0, 0, 0);
     errBtnRow->setSpacing(4);
     d_btn_err_adjacent = new QPushButton(d_curve_regular_wrap);
+    d_btn_err_adjacent->setObjectName(QStringLiteral("InspectorAdjacentErrorButton"));
     d_btn_err_dialog = new QPushButton(d_curve_regular_wrap);
     d_btn_err_adjacent->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     d_btn_err_dialog->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -3085,10 +3103,13 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     wirePendingEditCue(d_edit_pcm_cb_title);
     dropTextUndoOnceApplied(d_edit_pcm_cb_title);
     d_chk_pcm_custom_z = new QCheckBox(d_point_cmap_wrap);
+    d_chk_pcm_custom_z->setObjectName(QStringLiteral("InspectorPointMapCustomZCheck"));
     d_lbl_pcm_zmin = new QLabel(d_point_cmap_wrap);
     d_edit_pcm_zmin = new QLineEdit(d_point_cmap_wrap);
+    d_edit_pcm_zmin->setObjectName(QStringLiteral("InspectorPointMapZMinEdit"));
     d_lbl_pcm_zmax = new QLabel(d_point_cmap_wrap);
     d_edit_pcm_zmax = new QLineEdit(d_point_cmap_wrap);
+    d_edit_pcm_zmax->setObjectName(QStringLiteral("InspectorPointMapZMaxEdit"));
     wirePendingEditCue(d_edit_pcm_zmin);
     dropTextUndoOnceApplied(d_edit_pcm_zmin);
     wirePendingEditCue(d_edit_pcm_zmax);
@@ -3163,14 +3184,15 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         const bool customZ = d_chk_pcm_custom_z && d_chk_pcm_custom_z->isChecked();
         pcm.autoRange = !customZ;
         if (customZ && d_edit_pcm_zmin && d_edit_pcm_zmax) {
-            bool okLo = false, okHi = false;
-            double lo = QLocale::c().toDouble(d_edit_pcm_zmin->text().trimmed(), &okLo);
-            if (!okLo)
-                lo = QLocale().toDouble(d_edit_pcm_zmin->text().trimmed(), &okLo);
-            double hi = QLocale::c().toDouble(d_edit_pcm_zmax->text().trimmed(), &okHi);
-            if (!okHi)
-                hi = QLocale().toDouble(d_edit_pcm_zmax->text().trimmed(), &okHi);
-            if (okLo && okHi && std::isfinite(lo) && std::isfinite(hi) && hi != lo) {
+            double lo = 0.0, hi = 0.0;
+            if (fromZEdits) {
+                if (!readEditedValue(d_edit_pcm_zmin, &lo) || !readEditedValue(d_edit_pcm_zmax, &hi)
+                    || !rangeEditComplete(d_edit_pcm_zmin, d_edit_pcm_zmax, lo, hi))
+                    return;
+            } else if (dc->pointColorMap().autoRange) {
+                dc->pointColorRange(&lo, &hi); // the range shown so far
+            }
+            if (hi != lo) {
                 pcm.zMin = qMin(lo, hi);
                 pcm.zMax = qMax(lo, hi);
             }
@@ -3490,10 +3512,13 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     specGrid->addWidget(d_spin_spec_levels, 9, 1);
 
     d_chk_spec_custom_z = new QCheckBox(d_spectrogram_wrap);
+    d_chk_spec_custom_z->setObjectName(QStringLiteral("InspectorHeatmapCustomZCheck"));
     d_lbl_spec_zmin = new QLabel(d_spectrogram_wrap);
     d_edit_spec_zmin = new QLineEdit(d_spectrogram_wrap);
+    d_edit_spec_zmin->setObjectName(QStringLiteral("InspectorHeatmapZMinEdit"));
     d_lbl_spec_zmax = new QLabel(d_spectrogram_wrap);
     d_edit_spec_zmax = new QLineEdit(d_spectrogram_wrap);
+    d_edit_spec_zmax->setObjectName(QStringLiteral("InspectorHeatmapZMaxEdit"));
     wirePendingEditCue(d_edit_spec_zmin);
     dropTextUndoOnceApplied(d_edit_spec_zmin);
     wirePendingEditCue(d_edit_spec_zmax);
@@ -3526,11 +3551,15 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         const bool custom = d_chk_spec_custom_z->isChecked();
         d_edit_spec_zmin->setEnabled(custom);
         d_edit_spec_zmax->setEnabled(custom);
-        bool okMin = false, okMax = false;
-        double zMin = d_edit_spec_zmin->text().trimmed().toDouble(&okMin);
-        double zMax = d_edit_spec_zmax->text().trimmed().toDouble(&okMax);
-        if (custom && (!okMin || !okMax || !std::isfinite(zMin) || !std::isfinite(zMax)))
-            return;
+        double zMin = 0.0, zMax = 0.0;
+        if (custom && fromZEdits) {
+            if (!readEditedValue(d_edit_spec_zmin, &zMin) || !readEditedValue(d_edit_spec_zmax, &zMax)
+                || !rangeEditComplete(d_edit_spec_zmin, d_edit_spec_zmax, zMin, zMax))
+                return;
+        } else {
+            zMin = sp->effectiveValueRange().minValue(); // the range shown so far
+            zMax = sp->effectiveValueRange().maxValue();
+        }
         if (custom && zMax == zMin)
             zMax = zMin + 1.0;
         const QString before = d_target_ml->captureUndoSnapshot();

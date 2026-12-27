@@ -217,11 +217,22 @@ private:
     void syncLegendControls();
 
     void applyInsetRoiFromUi(bool fromEdits = true);
-    void applyAxisScaleFromUi(int mergeId = -1, bool fromRangeEdits = false);
-    void applyAxisBreakFromUi(bool fromBreakEdits = false);
+    //! What the user changed: only that is written, to each target layer.
+    enum AxisScaleEdit { EditAxisRange, EditAxisScaleType, EditAxisMinorTicks, EditAxisReverse };
+    enum AxisBreakEdit { EditBreakOnOff, EditBreakLimits, EditBreakScaleBefore, EditBreakScaleAfter };
+    void applyAxisScaleFromUi(AxisScaleEdit what, int mergeId = -1);
+    void applyAxisBreakFromUi(AxisBreakEdit what);
+    //! False (with the field marked and a message in the status bar) when the text of \a ed is
+    //! no number, or no date on a date/time axis.
+    bool readEditedValue(QLineEdit *ed, double *out,
+                         Graph::AxisType type = Graph::AxisType::Numeric,
+                         const QString &formatInfo = QString());
+    //! False when only one limit was edited and it lies beyond the other: the text then waits in
+    //! the field (marked, with a message) for the other limit.
+    bool rangeEditComplete(QLineEdit *loEdit, QLineEdit *hiEdit, double lo, double hi);
     void applyTickFormatFromUi(int mergeId = -1);
     void applyTickDivideFromUi(bool fromLineEdit = false);
-    void applyTickLengthFromUi();
+    void applyTickLengthFromUi(bool majorEdited);
     void updateTickLengthLimits();
     void syncLineWidthControls(Graph *g);
     void applyTickLineWidthFromUi();
