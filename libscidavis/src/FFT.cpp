@@ -77,10 +77,9 @@ void ensureUniformGridAndSampling(std::vector<double> &x, std::vector<double> &y
     if (m < 2)
         return;
 
-    // Finite samples in their original row order (kept for a uniform grid).
-    const std::vector<Sample> original = pts;
-
-    if (pts.back().x < pts.front().x)
+    // Ascending X: the frequencies are listed for a positive sampling interval.
+    const bool descending = pts.back().x < pts.front().x;
+    if (descending)
         std::reverse(pts.begin(), pts.end());
 
     bool sorted = true;
@@ -118,15 +117,14 @@ void ensureUniformGridAndSampling(std::vector<double> &x, std::vector<double> &y
 
     samplingOut = uniformDt;
     if (isUniform) {
-        if (m == n)
+        if (m == n && !descending)
             return; // nothing dropped: keep the data untouched
-        // Drop the non-finite rows, keeping the original order (ascending or descending).
         std::vector<double> newX(m);
         std::vector<double> newY(2 * m);
         for (size_t i = 0; i < m; ++i) {
-            newX[i] = original[i].x;
-            newY[2 * i] = original[i].re;
-            newY[2 * i + 1] = original[i].im;
+            newX[i] = pts[i].x;
+            newY[2 * i] = pts[i].re;
+            newY[2 * i + 1] = pts[i].im;
         }
         x = std::move(newX);
         yInterleaved = std::move(newY);

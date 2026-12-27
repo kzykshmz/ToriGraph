@@ -701,6 +701,18 @@ def test_kaplan_meier_reads_the_status_words_of_the_weibull_analysis(tg_app: tg.
     assert survival("broken", "run-out") is None
 
 
+def test_fft_of_reversed_rows_keeps_the_phase(tg_app: tg.Session) -> None:
+    """R5-metamorphic-5: evenly spaced X in descending order gave the phase of the reversed signal."""
+    x = [0.1 * i for i in range(32)]
+    y = [math.cos(2 * math.pi * 1.25 * v + 0.7) for v in x]
+    for rows in (list(range(32)), list(range(31, -1, -1))):
+        _, g = _plot(tg_app, [x[i] for i in rows], [y[i] for i in rows])
+        r = tg_app.fft(graph=g, normalize=False, shift=False)
+        cols = _columns(tg_app, r["table"])
+        assert cols[0][4] == pytest.approx(1.25)
+        assert cols[4][4] == pytest.approx(0.7, abs=1e-6), rows[0]
+
+
 # ------------------------------------------------------------------ round 5: merged graphs, scripts
 
 
