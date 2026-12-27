@@ -107,6 +107,9 @@ private:
     void Data2FloorG();
     void Isolines2FloorG();
     void setColorFromVertexG(int ix, int iy, bool skip = false);
+    bool isCurveG() const;
+    void beginClipping(bool z) const;
+    void endClipping() const;
 
     // mesh plot
 

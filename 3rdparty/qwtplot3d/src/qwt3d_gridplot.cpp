@@ -12,7 +12,9 @@ using namespace Qwt3D;
 
 void SurfacePlot::createDataG()
 {
+    beginClipping(false);
     createFloorData();
+    endClipping();
 
     if (plotStyle() == NOPLOT)
         return;
@@ -38,6 +40,25 @@ void SurfacePlot::createDataG()
     GLStateBewarer sb2(GL_LINE_SMOOTH, smoothDataMesh());
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
+    // A surface follows the top and the bottom of the box where its values are outside; a curve in
+    // space is cut there.
+    const bool curve = isCurveG();
+    const Triple lo = box().minVertex, hi = box().maxVertex;
+    auto vertex = [&](int c, int r) {
+        const double *v = actualDataG_->vertices[c][r];
+        worldVertex(v[0], v[1], curve ? v[2] : qBound(lo.z, v[2], hi.z));
+    };
+    // A cell with a missing corner is a hole.
+    auto isCell = [&](int c, int r) {
+        return c >= 0 && r >= 0 && c + step < actualDataG_->columns()
+                && r + step < actualDataG_->rows()
+                && std::isfinite(actualDataG_->vertices[c][r][2]
+                                 + actualDataG_->vertices[c + step][r][2]
+                                 + actualDataG_->vertices[c][r + step][2]
+                                 + actualDataG_->vertices[c + step][r + step][2]);
+    };
+    beginClipping(curve);
+
     int lastcol = actualDataG_->columns();
     int lastrow = actualDataG_->rows();
 
@@ -50,59 +71,111 @@ void SurfacePlot::createDataG()
             glColor4d(col.r, col.g, col.b, col.a);
         }
 
+        auto coloredVertex = [&](int c, int r) {
+            setColorFromVertexG(c, r, hl);
+            glNormal3dv(actualDataG_->normals[c][r]);
+            vertex(c, r);
+        };
         for (i = 0; i < lastcol - step; i += step) {
-            glBegin(GL_TRIANGLE_STRIP);
-            setColorFromVertexG(i, 0, hl);
-            glNormal3dv(actualDataG_->normals[i][0]);
-            glVertex3dv(actualDataG_->vertices[i][0]);
-
-            setColorFromVertexG(i + step, 0, hl);
-            glNormal3dv(actualDataG_->normals[i + step][0]);
-            glVertex3dv(actualDataG_->vertices[i + step][0]);
-
             for (j = 0; j < lastrow - step; j += step) {
-                setColorFromVertexG(i, j + step, hl);
-                glNormal3dv(actualDataG_->normals[i][j + step]);
-                glVertex3dv(actualDataG_->vertices[i][j + step]);
-
-                setColorFromVertexG(i + step, j + step, hl);
-                glNormal3dv(actualDataG_->normals[i + step][j + step]);
-                glVertex3dv(actualDataG_->vertices[i + step][j + step]);
+                if (!isCell(i, j))
+                    continue;
+                if (!isCell(i, j - step)) {
+                    glBegin(GL_TRIANGLE_STRIP);
+                    coloredVertex(i, j);
+                    coloredVertex(i + step, j);
+                }
+                coloredVertex(i, j + step);
+                coloredVertex(i + step, j + step);
+                if (!isCell(i, j + step))
+                    glEnd();
             }
-            glEnd();
         }
     }
 
     if (plotStyle() == FILLEDMESH || plotStyle() == WIREFRAME || plotStyle() == HIDDENLINE) {
         glColor4d(meshColor().r, meshColor().g, meshColor().b, meshColor().a);
 
-        if (step < actualDataG_->columns() && step < actualDataG_->rows()) {
-            glBegin(GL_LINE_LOOP);
-            for (i = 0; i < actualDataG_->columns() - step; i += step)
-                glVertex3dv(actualDataG_->vertices[i][0]);
-            for (j = 0; j < actualDataG_->rows() - step; j += step)
-                glVertex3dv(actualDataG_->vertices[i][j]);
-            for (; i >= 0; i -= step)
-                glVertex3dv(actualDataG_->vertices[i][j]);
-            for (; j >= 0; j -= step)
-                glVertex3dv(actualDataG_->vertices[0][j]);
-            glEnd();
+        // The lines from (i, j) to the next grid point that have a cell at least at one side
+        auto lineU = [&](int c, int r) { return isCell(c, r) || isCell(c, r - step); };
+        auto lineV = [&](int c, int r) { return isCell(c, r) || isCell(c - step, r); };
+        for (i = 0; i < lastcol; i += step) {
+            for (j = 0; j < lastrow; j += step) {
+                if (!lineV(i, j))
+                    continue;
+                if (!lineV(i, j - step)) {
+                    glBegin(GL_LINE_STRIP);
+                    vertex(i, j);
+                }
+                vertex(i, j + step);
+                if (!lineV(i, j + step))
+                    glEnd();
+            }
         }
-
-        // weaving
-        for (i = step; i < actualDataG_->columns() - step; i += step) {
-            glBegin(GL_LINE_STRIP);
-            for (j = 0; j < actualDataG_->rows(); j += step)
-                glVertex3dv(actualDataG_->vertices[i][j]);
-            glEnd();
-        }
-        for (j = step; j < actualDataG_->rows() - step; j += step) {
-            glBegin(GL_LINE_STRIP);
-            for (i = 0; i < actualDataG_->columns(); i += step)
-                glVertex3dv(actualDataG_->vertices[i][j]);
-            glEnd();
+        for (j = 0; j < lastrow; j += step) {
+            for (i = 0; i < lastcol; i += step) {
+                if (!lineU(i, j))
+                    continue;
+                if (!lineU(i - step, j)) {
+                    glBegin(GL_LINE_STRIP);
+                    vertex(i, j);
+                }
+                vertex(i + step, j);
+                if (!lineU(i + step, j))
+                    glEnd();
+            }
         }
     }
+    endClipping();
+}
+
+//! True for points in space (both rows are the same), false for a surface or a ribbon
+bool SurfacePlot::isCurveG() const
+{
+    if (actualDataG_->rows() != 2)
+        return false;
+    for (int i = 0; i < actualDataG_->columns(); ++i) {
+        for (int k = 0; k < 3; ++k) {
+            if (actualDataG_->vertices[i][0][k] != actualDataG_->vertices[i][1][k])
+                return false;
+        }
+    }
+    return true;
+}
+
+//! Cuts what is drawn until endClipping() at the sides of the box, and with \a z at its top and
+//! bottom, too, where the data exceed them.
+void SurfacePlot::beginClipping(bool z) const
+{
+    const Triple lo = box().minVertex, hi = box().maxVertex;
+    const Triple a = actualDataG_->hull().minVertex, b = actualDataG_->hull().maxVertex;
+    const double from[3] = { lo.x, lo.y, lo.z }, to[3] = { hi.x, hi.y, hi.z };
+    const double dataFrom[3] = { qMin(a.x, b.x), qMin(a.y, b.y), qMin(a.z, b.z) };
+    const double dataTo[3] = { qMax(a.x, b.x), qMax(a.y, b.y), qMax(a.z, b.z) };
+    auto half = [&](int axis) {
+        return to[axis] > from[axis] ? 0.5 * (to[axis] - from[axis]) : 1.0;
+    };
+    // The vertices are relative to the centre of the box. In units of the box the numbers are near
+    // 1 (OpenGL inverts the matrix in single precision).
+    glPushMatrix();
+    glScaled(half(0), half(1), half(2));
+    for (int axis = 0; axis < (z ? 3 : 2); ++axis) {
+        for (int side = 0; side < 2; ++side) {
+            if (side == 0 ? dataFrom[axis] >= from[axis] : dataTo[axis] <= to[axis])
+                continue;
+            GLdouble plane[4] = { 0.0, 0.0, 0.0, 1.0 + 1e-5 };
+            plane[axis] = side == 0 ? 1.0 : -1.0;
+            glClipPlane(GL_CLIP_PLANE0 + 2 * axis + side, plane);
+            glEnable(GL_CLIP_PLANE0 + 2 * axis + side);
+        }
+    }
+    glPopMatrix();
+}
+
+void SurfacePlot::endClipping() const
+{
+    for (int i = 0; i < 6; ++i)
+        glDisable(GL_CLIP_PLANE0 + i);
 }
 
 void SurfacePlot::setColorFromVertexG(int ix, int iy, bool skip)
@@ -382,9 +455,9 @@ bool SurfacePlot::loadFromData(Triple **data, unsigned int columns, unsigned int
     actualDataG_->setPeriodic(uperiodic, vperiodic);
     sewPeriodic(*actualDataG_);
 
+    createCoordinateSystem(); // the colours and the size of the marks depend on it
     updateData();
     updateNormals();
-    createCoordinateSystem();
 
     return true;
 }
@@ -404,9 +477,9 @@ bool SurfacePlot::loadFromData(double **data, unsigned int columns, unsigned int
     readIn(*actualDataG_, data, columns, rows, minx, maxx, miny, maxy);
     calcNormals(*actualDataG_);
 
+    createCoordinateSystem(); // the colours and the size of the marks depend on it
     updateData();
     updateNormals();
-    createCoordinateSystem();
 
     return true;
 }
@@ -435,25 +508,32 @@ void SurfacePlot::Data2FloorG()
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glPolygonMode(GL_FRONT_AND_BACK, GL_QUADS);
 
-    double zshift = actualData_p->hull().minVertex.z;
+    const double zshift = box().minVertex.z;
+    auto isCell = [&](int c, int r) {
+        return r >= 0 && r + step < actualDataG_->rows()
+                && std::isfinite(actualDataG_->vertices[c][r][2]
+                                 + actualDataG_->vertices[c + step][r][2]
+                                 + actualDataG_->vertices[c][r + step][2]
+                                 + actualDataG_->vertices[c + step][r + step][2]);
+    };
+    auto vertex = [&](int c, int r) {
+        setColorFromVertexG(c, r);
+        worldVertex(actualDataG_->vertices[c][r][0], actualDataG_->vertices[c][r][1], zshift);
+    };
     for (int i = 0; i < actualDataG_->columns() - step; i += step) {
-        glBegin(GL_TRIANGLE_STRIP);
-        setColorFromVertexG(i, 0);
-        glVertex3d(actualDataG_->vertices[i][0][0], actualDataG_->vertices[i][0][1], zshift);
-
-        setColorFromVertexG(i + step, 0);
-        glVertex3d(actualDataG_->vertices[i + step][0][0], actualDataG_->vertices[i + step][0][1],
-                   zshift);
         for (int j = 0; j < actualDataG_->rows() - step; j += step) {
-            setColorFromVertexG(i, j + step);
-            glVertex3d(actualDataG_->vertices[i][j + step][0],
-                       actualDataG_->vertices[i][j + step][1], zshift);
-
-            setColorFromVertexG(i + step, j + step);
-            glVertex3d(actualDataG_->vertices[i + step][j + step][0],
-                       actualDataG_->vertices[i + step][j + step][1], zshift);
+            if (!isCell(i, j))
+                continue;
+            if (!isCell(i, j - step)) {
+                glBegin(GL_TRIANGLE_STRIP);
+                vertex(i, j);
+                vertex(i + step, j);
+            }
+            vertex(i, j + step);
+            vertex(i + step, j + step);
+            if (!isCell(i, j + step))
+                glEnd();
         }
-        glEnd();
     }
 }
 
@@ -469,7 +549,7 @@ void SurfacePlot::Isolines2FloorG()
 
     int step = resolution();
 
-    double zshift = actualData_p->hull().minVertex.z;
+    const double zshift = box().minVertex.z;
 
     int cols = actualDataG_->columns();
     int rows = actualDataG_->rows();
@@ -482,7 +562,7 @@ void SurfacePlot::Isolines2FloorG()
     GLStateBewarer sb2(GL_LINE_SMOOTH, false);
 
     for (int k = 0; k != isolines(); ++k) {
-        double val = zshift + k * count;
+        double val = actualData_p->hull().minVertex.z + k * count;
 
         for (int i = 0; i < cols - step; i += step) {
             for (int j = 0; j < rows - step; j += step) {
@@ -502,6 +582,9 @@ void SurfacePlot::Isolines2FloorG()
                 t[3] = Triple(actualDataG_->vertices[i][j + step][0],
                               actualDataG_->vertices[i][j + step][1],
                               actualDataG_->vertices[i][j + step][2]);
+
+                if (!std::isfinite(t[0].z + t[1].z + t[2].z + t[3].z))
+                    continue;
 
                 double diff = 0;
                 for (int m = 0; m != 4; ++m) {
@@ -526,20 +609,20 @@ void SurfacePlot::Isolines2FloorG()
                     if (intersection.size() > 2) {
                         glBegin(GL_LINE_STRIP);
                         for (unsigned dd = 0; dd != intersection.size(); ++dd) {
-                            glVertex3d(intersection[dd].x, intersection[dd].y, zshift);
+                            worldVertex(intersection[dd].x, intersection[dd].y, zshift);
                         }
                         glEnd();
                         glBegin(GL_POINTS);
-                        glVertex3d(intersection[0].x, intersection[0].y, zshift);
+                        worldVertex(intersection[0].x, intersection[0].y, zshift);
                         glEnd();
                     } else if (intersection.size() == 2) {
                         glBegin(GL_LINES);
-                        glVertex3d(intersection[0].x, intersection[0].y, zshift);
-                        glVertex3d(intersection[1].x, intersection[1].y, zshift);
+                        worldVertex(intersection[0].x, intersection[0].y, zshift);
+                        worldVertex(intersection[1].x, intersection[1].y, zshift);
 
                         // small pixel gap problem (see OpenGL spec.)
-                        glVertex3d(intersection[1].x, intersection[1].y, zshift);
-                        glVertex3d(intersection[0].x, intersection[0].y, zshift);
+                        worldVertex(intersection[1].x, intersection[1].y, zshift);
+                        worldVertex(intersection[0].x, intersection[0].y, zshift);
                         glEnd();
                     }
 

@@ -536,7 +536,7 @@ void Graph3D::addData(Table *table, int xcol, int ycol)
 
     worksheet = table;
     int r = table->numRows();
-    int i, xmesh = 0, ymesh = 2;
+    int i, xmesh = 0;
     for (i = 0; i < r; i++) {
         if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !xColPtr->isMasked(i)
             && !yColPtr->isMasked(i) && std::isfinite(table->cell(i, xcol))
@@ -556,40 +556,22 @@ void Graph3D::addData(Table *table, int xcol, int ycol)
         return;
     }
 
-    double **data = Matrix::allocateMatrixData(xmesh, ymesh);
-    gsl_vector *x = gsl_vector_calloc(xmesh);
-    gsl_vector *y = gsl_vector_calloc(xmesh);
-    if (!data || !x || !y) {
-        if (x)
-            gsl_vector_free(x);
-        if (y)
-            gsl_vector_free(y);
-        if (data)
-            Matrix::freeMatrixData(data, xmesh);
-        return;
-    }
-
-    for (int j = 0; j < ymesh; j++) {
-        int k = 0;
-        for (i = 0; i < r && k < xmesh; i++) {
-            if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !xColPtr->isMasked(i)
-                && !yColPtr->isMasked(i)) {
-                const double xv = table->cell(i, xcol);
-                const double yv = table->cell(i, ycol);
-                if (!std::isfinite(xv) || !std::isfinite(yv))
-                    continue;
-                gsl_vector_set(x, k, xv);
-                gsl_vector_set(y, k, yv);
-                data[k][j] = yv;
-                k++;
-            }
+    double minx = std::numeric_limits<double>::infinity(), miny = minx;
+    double maxx = -minx, maxy = -minx;
+    for (i = 0; i < r; i++) {
+        if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !xColPtr->isMasked(i)
+            && !yColPtr->isMasked(i)) {
+            const double xv = table->cell(i, xcol);
+            const double yv = table->cell(i, ycol);
+            if (!std::isfinite(xv) || !std::isfinite(yv))
+                continue;
+            minx = std::min(minx, xv);
+            maxx = std::max(maxx, xv);
+            miny = std::min(miny, yv);
+            maxy = std::max(maxy, yv);
         }
     }
 
-    double minx = gsl_vector_min(x);
-    double maxx = gsl_vector_max(x);
-    double miny = gsl_vector_min(y);
-    double maxy = gsl_vector_max(y);
     const double quarterMax = 0.25 * std::numeric_limits<double>::max();
     if (!std::isfinite(minx) || !std::isfinite(maxx)) {
         minx = 0.0;
@@ -616,15 +598,13 @@ void Graph3D::addData(Table *table, int xcol, int ycol)
     widenFlatRange(legMin, legMax);
     sp->makeCurrent();
     sp->legend()->setLimits(legMin, legMax);
-    sp->loadFromData(data, xmesh, ymesh, minx, maxx, 0.0, maxz);
+    loadTableRows(table, xcol, -1, ycol, 0.0, maxz);
+    sp->createCoordinateSystem(Triple(minx, 0.0, sp->hull().minVertex.z),
+                               Triple(maxx, maxz, sp->hull().maxVertex.z));
     resetNonEmptyStyle(); // a NOPLOT left by an earlier degenerate table draws again
 
     if (d_autoscale)
         findBestLayout();
-
-    gsl_vector_free(x);
-    gsl_vector_free(y);
-    Matrix::freeMatrixData(data, xmesh);
 }
 
 void Graph3D::addData(Table *table, const QString &colName)
@@ -752,7 +732,7 @@ void Graph3D::addData(Table *table, const QString &xColName, const QString &yCol
     int r = table->numRows();
     plotAssociation = table->colName(xcol) + "(X)," + table->colName(ycol) + "(Y)";
 
-    int i, j, xmesh = 0, ymesh = 2;
+    int i, xmesh = 0;
     double xv, yv;
 
     for (i = 0; i < r; i++) {
@@ -779,35 +759,13 @@ void Graph3D::addData(Table *table, const QString &xColName, const QString &yCol
         return;
     }
 
-    double **data = Matrix::allocateMatrixData(xmesh, ymesh);
-    for (j = 0; j < ymesh; j++) {
-        int k = 0;
-        for (i = 0; i < r && k < xmesh; i++) {
-            if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !xColPtr->isMasked(i)
-                && !yColPtr->isMasked(i)) {
-                xv = table->cell(i, xcol);
-                yv = table->cell(i, ycol);
-                if (std::isfinite(xv) && std::isfinite(yv) && xv >= xl && xv <= xr) {
-                    if (yv > zr)
-                        data[k][j] = zr;
-                    else if (yv < zl)
-                        data[k][j] = zl;
-                    else
-                        data[k][j] = yv;
-                    k++;
-                }
-            }
-        }
-    }
     sp->makeCurrent();
     resetNonEmptyStyle();
-    sp->loadFromData(data, xmesh, ymesh, xl, xr, yl, yr);
+    loadTableRows(table, xcol, -1, ycol, yl, yr);
     sp->createCoordinateSystem(Triple(xl, yl, zl), Triple(xr, yr, zr));
     sp->legend()->setLimits(zl, zr);
     sp->legend()->setMajors(legendMajorTicks);
     updateBaseZoom(); // reopen / clone: the saved zoom is relative to this base
-
-    Matrix::freeMatrixData(data, xmesh);
 }
 
 void Graph3D::insertNewData(Table *table, const QString &colName)
@@ -970,7 +928,7 @@ void Graph3D::addData(Table *table, int xCol, int yCol, int zCol, double xl, dou
     s += table->colName(zCol) + "(Z)";
     plotAssociation = s;
 
-    int i, j, columns = 0;
+    int i, columns = 0;
     double xv, yv;
     for (i = 0; i < r; i++) {
         if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !zColPtr->isInvalid(i)
@@ -996,37 +954,41 @@ void Graph3D::addData(Table *table, int xCol, int yCol, int zCol, double xl, dou
         return;
     }
 
-    Qwt3D::Triple **data = allocateData(columns, 2);
-    for (j = 0; j < 2; j++) {
-        int k = 0;
-        for (i = 0; i < r && k < columns; i++) {
-            if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !zColPtr->isInvalid(i)
-                && !xColPtr->isMasked(i) && !yColPtr->isMasked(i) && !zColPtr->isMasked(i)) {
-                xv = table->cell(i, xCol);
-                yv = table->cell(i, yCol);
-                const double zv = table->cell(i, zCol);
-                if (std::isfinite(xv) && std::isfinite(yv) && std::isfinite(zv) && xv >= xl
-                    && xv <= xr && yv >= yl && yv <= yr) {
-                    if (zv > zr)
-                        data[k][j] = Triple(xv, yv, zr);
-                    else if (zv < zl)
-                        data[k][j] = Triple(xv, yv, zl);
-                    else
-                        data[k][j] = Triple(xv, yv, zv);
-                    k++;
-                }
-            }
-        }
-    }
     sp->makeCurrent();
     resetNonEmptyStyle();
-    sp->loadFromData(data, columns, 2, false, false);
+    loadTableRows(table, xCol, yCol, zCol);
     sp->createCoordinateSystem(Triple(xl, yl, zl), Triple(xr, yr, zr));
     sp->legend()->setLimits(zl, zr);
     sp->legend()->setMajors(legendMajorTicks);
     updateBaseZoom(); // reopen / clone: the saved zoom is relative to this base
+}
 
-    deleteData(data, columns);
+void Graph3D::loadTableRows(Table *table, int xCol, int yCol, int zCol, double yl, double yr)
+{
+    Column *xColPtr = table->column(xCol);
+    Column *yColPtr = yCol >= 0 ? table->column(yCol) : nullptr;
+    Column *zColPtr = table->column(zCol);
+    QVector<Triple> points;
+    for (int i = 0; i < table->numRows(); i++) {
+        if (xColPtr->isInvalid(i) || xColPtr->isMasked(i) || zColPtr->isInvalid(i)
+            || zColPtr->isMasked(i) || (yColPtr && (yColPtr->isInvalid(i) || yColPtr->isMasked(i))))
+            continue;
+        const Triple t(table->cell(i, xCol), yColPtr ? table->cell(i, yCol) : yl,
+                       table->cell(i, zCol));
+        if (std::isfinite(t.x) && std::isfinite(t.y) && std::isfinite(t.z))
+            points.append(t);
+    }
+    if (points.isEmpty())
+        return;
+
+    Qwt3D::Triple **data = allocateData(points.size(), 2);
+    for (int k = 0; k < points.size(); k++) {
+        data[k][0] = data[k][1] = points[k];
+        if (!yColPtr)
+            data[k][1].y = yr;
+    }
+    sp->loadFromData(data, points.size(), 2, false, false);
+    deleteData(data, points.size());
 }
 
 void Graph3D::updateData(Table *table)
@@ -1073,7 +1035,7 @@ void Graph3D::updateDataXY(Table *table, int xCol, int yCol)
         return;
 
     int r = table->numRows();
-    int i, j, xmesh = 0, ymesh = 2;
+    int i, xmesh = 0;
 
     for (i = 0; i < r; i++) {
         if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !xColPtr->isMasked(i)
@@ -1088,42 +1050,22 @@ void Graph3D::updateDataXY(Table *table, int xCol, int yCol)
         return;
     }
 
-    double **data = Matrix::allocateMatrixData(xmesh, ymesh);
-    gsl_vector *x = gsl_vector_alloc(xmesh);
-    gsl_vector *y = gsl_vector_alloc(xmesh);
-    if (!data || !x || !y) {
-        if (x)
-            gsl_vector_free(x);
-        if (y)
-            gsl_vector_free(y);
-        if (data)
-            Matrix::freeMatrixData(data, xmesh);
-        return;
-    }
-
-    for (j = 0; j < ymesh; j++) {
-        int k = 0;
-        for (i = 0; i < r && k < xmesh; i++) {
-            if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !xColPtr->isMasked(i)
-                && !yColPtr->isMasked(i)) {
-                double xv = table->cell(i, xCol);
-                double yv = table->cell(i, yCol);
-                if (!std::isfinite(xv) || !std::isfinite(yv))
-                    continue;
-
-                gsl_vector_set(x, k, xv);
-                gsl_vector_set(y, k, yv);
-
-                data[k][j] = yv;
-                k++;
-            }
+    double minx = std::numeric_limits<double>::infinity(), minz = minx;
+    double maxx = -minx, maxz = -minx;
+    for (i = 0; i < r; i++) {
+        if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !xColPtr->isMasked(i)
+            && !yColPtr->isMasked(i)) {
+            const double xv = table->cell(i, xCol);
+            const double yv = table->cell(i, yCol);
+            if (!std::isfinite(xv) || !std::isfinite(yv))
+                continue;
+            minx = std::min(minx, xv);
+            maxx = std::max(maxx, xv);
+            minz = std::min(minz, yv);
+            maxz = std::max(maxz, yv);
         }
     }
 
-    double minx = gsl_vector_min(x);
-    double maxx = gsl_vector_max(x);
-    double minz = gsl_vector_min(y);
-    double maxz = gsl_vector_max(y);
     const double quarterMax = 0.25 * std::numeric_limits<double>::max();
     if (!std::isfinite(minx) || !std::isfinite(maxx)) {
         minx = 0.0;
@@ -1153,13 +1095,12 @@ void Graph3D::updateDataXY(Table *table, int xCol, int yCol)
         miny = std::max(miny, -quarterMax);
         maxy = std::min(maxy, quarterMax);
     }
-    sp->loadFromData(data, xmesh, ymesh, minx, maxx, miny, maxy);
+    loadTableRows(table, xCol, -1, yCol, miny, maxy);
+    sp->createCoordinateSystem(Triple(minx, miny, sp->hull().minVertex.z),
+                               Triple(maxx, maxy, sp->hull().maxVertex.z));
+    widenFlatRange(minz, maxz);
     sp->legend()->setLimits(minz, maxz);
     sp->legend()->setMajors(legendMajorTicks);
-
-    gsl_vector_free(x);
-    gsl_vector_free(y);
-    Matrix::freeMatrixData(data, xmesh);
 }
 
 void Graph3D::updateDataXYZ(Table *table, int xCol, int yCol, int zCol)
@@ -1228,6 +1169,7 @@ void Graph3D::updateDataXYZ(Table *table, int xCol, int yCol, int zCol)
     resetNonEmptyStyle();
 
     sp->loadFromData(data, columns, 2, false, false);
+    widenFlatRange(minz, maxz);
     sp->legend()->setLimits(minz, maxz);
     sp->legend()->setMajors(legendMajorTicks);
 
@@ -1844,14 +1786,7 @@ void Graph3D::updateScale(int axis, const QStringList &options)
     if (limitsChanged) {
         *min = options[0].toDouble();
         *max = options[1].toDouble();
-        if (func) {
-            func->setDomain(xMin, xMax, yMin, yMax);
-            func->setMinZ(zMin);
-            func->setMaxZ(zMax);
-            func->create();
-            sp->createCoordinateSystem(Triple(xMin, yMin, zMin), Triple(xMax, yMax, zMax));
-        } else
-            updateScales(xMin, xMax, yMin, yMax, zMin, zMax);
+        updateScales(xMin, xMax, yMin, yMax, zMin, zMax);
         sp->legend()->setLimits(zMin, zMax);
     }
 
@@ -1897,6 +1832,8 @@ void Graph3D::updateScales(double xl, double xr, double yl, double yr, double zl
     if (!nonInteractive)
         QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
+    // The box keeps its shape and size in the picture, whatever the new ranges are.
+    const BoxLayout layout = boxLayout();
     if (func) {
         func->setDomain(xl, xr, yl, yr);
         func->setMinZ(zl);
@@ -1930,6 +1867,7 @@ void Graph3D::updateScales(double xl, double xr, double yl, double yr, double zl
         sp->legend()->setMajors(legendMajorTicks);
         update();
     }
+    setBoxLayout(layout);
 
     if (!nonInteractive)
         QApplication::restoreOverrideCursor();
@@ -1948,70 +1886,28 @@ void Graph3D::updateScalesFromMatrix(double xl, double xr, double yl, double yr,
     const int mRows = d_matrix->numRows();
 
     // A surface needs two rows and two columns (qwtplot3d spaces the grid by range / (n - 1)).
-    if (mCols < 2 || mRows < 2)
+    if (mCols < 2 || mRows < 2) {
+        sp->createCoordinateSystem(Triple(xl, yl, zl), Triple(xr, yr, zr));
+        sp->legend()->setLimits(zl, zr);
+        update();
         return;
+    }
 
-    double xStart = qMin(d_matrix->xStart(), d_matrix->xEnd());
-    double xEnd = qMax(d_matrix->xStart(), d_matrix->xEnd());
-    double yStart = qMin(d_matrix->yStart(), d_matrix->yEnd());
-    double yEnd = qMax(d_matrix->yStart(), d_matrix->yEnd());
-
-    double dx = fabs((xEnd - xStart) / double(mCols - 1));
-    double dy = fabs((yEnd - yStart) / double(mRows - 1));
-    if (!(dx > 0.0) || !std::isfinite(dx))
-        dx = fabs(xr - xl) / double(mCols - 1);
-    if (!(dy > 0.0) || !std::isfinite(dy))
-        dy = fabs(yr - yl) / double(mRows - 1);
-    if (!(dx > 0.0) || !std::isfinite(dx))
-        dx = 1.0;
-    if (!(dy > 0.0) || !std::isfinite(dy))
-        dy = 1.0;
-
-    const double rawNc = std::floor(fabs(xr - xl) / dx) + 1.0;
-    const double rawNr = std::floor(fabs(yr - yl) / dy) + 1.0;
-    int nc = std::isfinite(rawNc) ? qBound(2, int(qMin(rawNc, 4096.0)), 4096) : mCols;
-    int nr = std::isfinite(rawNr) ? qBound(2, int(qMin(rawNr, 4096.0)), 4096) : mRows;
-
-    // Sample the matrix where loadFromData() below puts the vertices (xl + i * (xr - xl) /
-    // (nc - 1)), and take the nearest matrix cell; the matrix puts column 0 at xStart() and
-    // row 0 at yStart().
-    const double gx = (xr - xl) / double(nc - 1);
-    const double gy = (yr - yl) / double(nr - 1);
-    const double mxs = d_matrix->xStart(), mxe = d_matrix->xEnd();
-    const double mys = d_matrix->yStart(), mye = d_matrix->yEnd();
-    const double epsX = 1e-9 * dx, epsY = 1e-9 * dy;
-
+    // The whole matrix at its own positions: what is outside the axis ranges is cut off when it is
+    // drawn. loadFromData() takes data[x index][y index]: x runs along the matrix columns.
     const double kNaN = std::numeric_limits<double>::quiet_NaN();
-    double **data_matrix = Matrix::allocateMatrixData(nc, nr);
-    for (int i = 0; i < nc; i++) {
-        const double x = xl + i * gx;
-        for (int j = 0; j < nr; j++) {
-            const double y = yl + j * gy;
-            if (x >= xStart - epsX && x <= xEnd + epsX && y >= yStart - epsY
-                && y <= yEnd + epsY) {
-                const int k = (mye != mys)
-                        ? qBound(0, qRound((y - mys) / (mye - mys) * (mRows - 1)), mRows - 1)
-                        : 0;
-                const int l = (mxe != mxs)
-                        ? qBound(0, qRound((x - mxs) / (mxe - mxs) * (mCols - 1)), mCols - 1)
-                        : 0;
-                double val = d_matrix->cell(k, l);
-                if (!std::isfinite(val))
-                    data_matrix[i][j] = kNaN;
-                else if (val > zr)
-                    data_matrix[i][j] = zr;
-                else if (val < zl)
-                    data_matrix[i][j] = zl;
-                else
-                    data_matrix[i][j] = val;
-            } else
-                data_matrix[i][j] = kNaN; // no data outside the matrix
+    double **data_matrix = Matrix::allocateMatrixData(mCols, mRows);
+    for (int c = 0; c < mCols; c++) {
+        for (int r = 0; r < mRows; r++) {
+            const double v = d_matrix->cell(r, c);
+            data_matrix[c][r] = std::isfinite(v) ? v : kNaN;
         }
     }
     sp->makeCurrent();
     resetNonEmptyStyle();
-    sp->loadFromData(data_matrix, nc, nr, xl, xr, yl, yr);
-    Matrix::freeMatrixData(data_matrix, nc);
+    sp->loadFromData(data_matrix, mCols, mRows, d_matrix->xStart(), d_matrix->xEnd(),
+                     d_matrix->yStart(), d_matrix->yEnd());
+    Matrix::freeMatrixData(data_matrix, mCols);
 
     sp->createCoordinateSystem(Triple(xl, yl, zl), Triple(xr, yr, zr));
     sp->legend()->setLimits(zl, zr);
@@ -2030,7 +1926,7 @@ void Graph3D::updateScales(double xl, double xr, double yl, double yr, double zl
         return;
 
     int r = worksheet->numRows();
-    int i, j, xmesh = 0, ymesh = 2;
+    int i, xmesh = 0;
     double xv, yv;
 
     for (i = 0; i < r; i++) {
@@ -2052,33 +1948,10 @@ void Graph3D::updateScales(double xl, double xr, double yl, double yr, double zl
         return;
     }
 
-    double **data = Matrix::allocateMatrixData(xmesh, ymesh);
-
-    for (j = 0; j < ymesh; j++) {
-        int k = 0;
-        for (i = 0; i < r && k < xmesh; i++) {
-            if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !xColPtr->isMasked(i)
-                && !yColPtr->isMasked(i)) {
-                xv = worksheet->cell(i, xcol);
-                yv = worksheet->cell(i, ycol);
-                if (std::isfinite(xv) && std::isfinite(yv) && xv >= xl && xv <= xr) {
-                    if (yv > zr)
-                        data[k][j] = zr;
-                    else if (yv < zl)
-                        data[k][j] = zl;
-                    else
-                        data[k][j] = yv;
-                    k++;
-                }
-            }
-        }
-    }
-
     sp->makeCurrent();
     resetNonEmptyStyle();
-    sp->loadFromData(data, xmesh, ymesh, xl, xr, yl, yr);
+    loadTableRows(worksheet, xcol, -1, ycol, yl, yr);
     sp->createCoordinateSystem(Triple(xl, yl, zl), Triple(xr, yr, zr));
-    Matrix::freeMatrixData(data, xmesh);
 }
 
 void Graph3D::updateScales(double xl, double xr, double yl, double yr, double zl, double zr,
@@ -2093,7 +1966,7 @@ void Graph3D::updateScales(double xl, double xr, double yl, double yr, double zl
         return;
 
     int r = worksheet->numRows();
-    int i, j, columns = 0;
+    int i, columns = 0;
     double xv, yv, zv;
     for (i = 0; i < r; i++) {
         if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !zColPtr->isInvalid(i)
@@ -2114,33 +1987,10 @@ void Graph3D::updateScales(double xl, double xr, double yl, double yr, double zl
         return;
     }
 
-    Qwt3D::Triple **data = allocateData(columns, 2);
-    for (j = 0; j < 2; j++) {
-        int k = 0;
-        for (i = 0; i < r && k < columns; i++) {
-            if (!xColPtr->isInvalid(i) && !yColPtr->isInvalid(i) && !zColPtr->isInvalid(i)
-                && !xColPtr->isMasked(i) && !yColPtr->isMasked(i) && !zColPtr->isMasked(i)) {
-                xv = worksheet->cell(i, xCol);
-                yv = worksheet->cell(i, yCol);
-                zv = worksheet->cell(i, zCol);
-                if (std::isfinite(xv) && std::isfinite(yv) && std::isfinite(zv) && xv >= xl
-                    && xv <= xr && yv >= yl && yv <= yr) {
-                    if (zv > zr)
-                        data[k][j] = Triple(xv, yv, zr);
-                    else if (zv < zl)
-                        data[k][j] = Triple(xv, yv, zl);
-                    else
-                        data[k][j] = Triple(xv, yv, zv);
-                    k++;
-                }
-            }
-        }
-    }
     sp->makeCurrent();
     resetNonEmptyStyle();
-    sp->loadFromData(data, columns, 2, false, false);
+    loadTableRows(worksheet, xCol, yCol, zCol);
     sp->createCoordinateSystem(Triple(xl, yl, zl), Triple(xr, yr, zr));
-    deleteData(data, columns);
 }
 
 void Graph3D::setTicks(const QStringList &options)
@@ -3291,10 +3141,15 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         const double ratio = qMax(std::fabs(lo), std::fabs(hi)) / span;
         return QString::number(v, 'g', qBound(4, int(std::ceil(std::log10(ratio))) + 3, 15));
     };
+    // Grey text as in the OpenGL picture: the coloured fringes of ClearType have no place in a
+    // figure, and differ with the settings of Windows.
+    const auto greyText = QFont::StyleStrategy(QFont::PreferAntialias | QFont::NoSubpixelAntialias);
     QFont numF = labelFont;
+    numF.setStyleStrategy(greyText);
     numF.setPointSizeF(qMax(8.0, 9.5 * renderScale));
     const QFontMetricsF numFm(numF);
     QFont lblF = labelFont;
+    lblF.setStyleStrategy(greyText);
     lblF.setPointSizeF(qMax(9.5, 11.0 * renderScale));
     const QFontMetricsF lblFm(lblF);
 
@@ -3896,6 +3751,7 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
 
     if (!title.trimmed().isEmpty()) {
         QFont tf = titleFnt;
+        tf.setStyleStrategy(greyText);
         tf.setPointSizeF(qMax(11.0, (tf.pointSizeF() > 0 ? tf.pointSizeF() : 14.0) * renderScale));
         p.setFont(tf);
         p.setPen(titleCol.isValid() ? titleCol : QColor(Qt::black));
@@ -4194,6 +4050,8 @@ bool Graph3D::exportVectorImpl(const QString &fileName, const QString &fileType,
     VectorWriter *gl2ps = (VectorWriter *)IO::outputHandler(format);
     if (gl2ps) {
         gl2ps->setTextMode(VectorWriter::NATIVE);
+        // Upright like the other formats: "landscape" turns an EPS on its side, and cuts an SVG.
+        gl2ps->setLandscape(VectorWriter::OFF);
     }
     const bool gl2psOk = IO::save(sp, fileName, format);
     if (format == QLatin1String("SVG") || fileName.endsWith(QLatin1String(".svg"), Qt::CaseInsensitive)) {
@@ -4776,7 +4634,7 @@ void Graph3D::setZoom(double val)
         return;
     double base = d_base_zoom;
     if (!(base > 0.0) || !std::isfinite(base)) {
-        const double d = (sp->hull().maxVertex - sp->hull().minVertex).length();
+        const double d = (sp->box().maxVertex - sp->box().minVertex).length();
         base = (d > 0.0 && std::isfinite(d)) ? (d / sqrt(3.0)) : 1.0;
         d_base_zoom = base;
     }
@@ -5483,10 +5341,47 @@ bool Graph3D::openColorMap(ColorVector &cv, QString fname)
 
 void Graph3D::updateBaseZoom()
 {
-    double d = (sp->hull().maxVertex - sp->hull().minVertex).length();
+    double d = (sp->box().maxVertex - sp->box().minVertex).length();
     if (!(d > 0.0) || !std::isfinite(d))
         d = sqrt(3.0);
     d_base_zoom = d / sqrt(3.0);
+}
+
+//! Length of an axis for its scale; findBestLayout() leaves the scale of a flat one at 1.
+static double spanOrOne(double span)
+{
+    return (span > 0.0 && std::isfinite(span)) ? span : 1.0;
+}
+
+Graph3D::BoxLayout Graph3D::boxLayout() const
+{
+    BoxLayout l;
+    const Triple span = sp->box().maxVertex - sp->box().minVertex;
+    l.side = Triple(spanOrOne(span.x) * sp->xScale(), spanOrOne(span.y) * sp->yScale(),
+                    spanOrOne(span.z) * sp->zScale());
+    // The ticks of X point along Y, those of Y and Z along X.
+    const int axes[3] = { X1, Y1, Z1 };
+    for (int i = 0; i < 3; ++i) {
+        sp->coordinates()->axes[axes[i]].ticLength(l.major[i], l.minor[i]);
+        const double scale = (i == 0) ? sp->yScale() : sp->xScale();
+        l.major[i] *= scale;
+        l.minor[i] *= scale;
+    }
+    l.zoom = (d_base_zoom > 0.0) ? sp->zoom() / d_base_zoom : 1.0;
+    return l;
+}
+
+void Graph3D::setBoxLayout(const BoxLayout &l)
+{
+    const Triple span = sp->box().maxVertex - sp->box().minVertex;
+    sp->setScale(l.side.x / spanOrOne(span.x), l.side.y / spanOrOne(span.y),
+                 l.side.z / spanOrOne(span.z));
+    for (int i = 0; i < 3; ++i) {
+        const double scale = (i == 0) ? sp->yScale() : sp->xScale();
+        updateTickLength(i, l.major[i] / scale, l.minor[i] / scale);
+    }
+    updateBaseZoom();
+    sp->setZoom(l.zoom * d_base_zoom);
 }
 
 void Graph3D::findBestLayout()

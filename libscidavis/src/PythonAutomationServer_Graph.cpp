@@ -8288,34 +8288,6 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             && !params.value(QStringLiteral("orthogonal")).isNull())
             g3d->setOrtho(optionalJsonBool(params, QStringLiteral("orthogonal"), true));
 
-        if (params.contains(QStringLiteral("scale"))
-            || params.contains(QStringLiteral("x_scale"))
-            || params.contains(QStringLiteral("y_scale"))
-            || params.contains(QStringLiteral("z_scale"))) {
-            double sx = g3d->xScale();
-            double sy = g3d->yScale();
-            double sz = g3d->zScale();
-            if (params.value(QStringLiteral("scale")).isArray()) {
-                const QJsonArray sa = params.value(QStringLiteral("scale")).toArray();
-                if (sa.size() != 3)
-                    throwInvalidParams(QStringLiteral("'scale' must be a 3-number array [sx, sy, sz]."));
-                sx = sa[0].toDouble(sx);
-                sy = sa[1].toDouble(sy);
-                sz = sa[2].toDouble(sz);
-            }
-            if (params.contains(QStringLiteral("x_scale")))
-                sx = params.value(QStringLiteral("x_scale")).toDouble(sx);
-            if (params.contains(QStringLiteral("y_scale")))
-                sy = params.value(QStringLiteral("y_scale")).toDouble(sy);
-            if (params.contains(QStringLiteral("z_scale")))
-                sz = params.value(QStringLiteral("z_scale")).toDouble(sz);
-            if (!std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(sz)
-                || sx <= 0.0 || sy <= 0.0 || sz <= 0.0) {
-                throwInvalidParams(QStringLiteral("3D axis scales must be finite positive numbers."));
-            }
-            g3d->setScale(sx, sy, sz);
-        }
-
         if (params.contains(QStringLiteral("x_range"))
             || params.contains(QStringLiteral("y_range"))
             || params.contains(QStringLiteral("z_range"))) {
@@ -8376,53 +8348,45 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             if (!hasZRange)
                 normalizeUnsetRange(zl, zr, zl, zl);
 
-            auto applyDirect3DCoordLimits = [&]() {
-                if (g3d->sp) {
-                    g3d->sp->makeCurrent();
-                    g3d->sp->createCoordinateSystem(Qwt3D::Triple(xl, yl, zl),
-                                                    Qwt3D::Triple(xr, yr, zr));
-                    if (g3d->sp->legend())
-                        g3d->sp->legend()->setLimits(zl, zr);
+            if (m3d && m3d->numCols() >= 2 && m3d->numRows() >= 2) {
+                const double dx = std::fabs(m3d->xEnd() - m3d->xStart()) / double(m3d->numCols() - 1);
+                const double dy = std::fabs(m3d->yEnd() - m3d->yStart()) / double(m3d->numRows() - 1);
+                if (dx > 0.0 && dy > 0.0
+                    && (!((xr - xl) / dx <= 4096.0) || !((yr - yl) / dy <= 4096.0))) {
+                    throwInvalidParams(
+                            QStringLiteral("Requested 3D matrix x_range/y_range exceeds maximum grid size (4096x4096)."));
                 }
-                g3d->update();
-            };
-
-            if (g3d->func) {
-                if (g3d->sp)
-                    g3d->sp->makeCurrent();
-                g3d->func->setDomain(xl, xr, yl, yr);
-                g3d->func->setMinZ(zl);
-                g3d->func->setMaxZ(zr);
-                g3d->func->create();
-                applyDirect3DCoordLimits();
-            } else if (m3d) {
-                const double mxSpan = std::fabs(m3d->xEnd() - m3d->xStart());
-                const double mySpan = std::fabs(m3d->yEnd() - m3d->yStart());
-                if (m3d->numCols() >= 2 && m3d->numRows() >= 2 && mxSpan > 0.0 && mySpan > 0.0) {
-                    const double dx = mxSpan / double(m3d->numCols() - 1);
-                    const double dy = mySpan / double(m3d->numRows() - 1);
-                    const double gridCols = (xr - xl) / dx;
-                    const double gridRows = (yr - yl) / dy;
-                    if (!std::isfinite(gridCols) || !std::isfinite(gridRows)
-                        || gridCols > 4096.0 || gridRows > 4096.0) {
-                        throwInvalidParams(
-                                QStringLiteral("Requested 3D matrix x_range/y_range exceeds maximum grid size (4096x4096)."));
-                    }
-                    if (gridCols >= 1.0 && gridRows >= 1.0)
-                        g3d->updateScales(xl, xr, yl, yr, zl, zr);
-                    else
-                        applyDirect3DCoordLimits();
-                } else {
-                    applyDirect3DCoordLimits();
-                }
-            } else if (g3d->getTable()) {
-                g3d->updateScales(xl, xr, yl, yr, zl, zr);
-                if (g3d->sp && g3d->sp->legend())
-                    g3d->sp->legend()->setLimits(zl, zr);
-                g3d->update();
-            } else {
-                applyDirect3DCoordLimits();
             }
+            g3d->updateScales(xl, xr, yl, yr, zl, zr);
+        }
+
+        // After the ranges, which keep the shape of the box: these are the scales of the new ones.
+        if (params.contains(QStringLiteral("scale"))
+            || params.contains(QStringLiteral("x_scale"))
+            || params.contains(QStringLiteral("y_scale"))
+            || params.contains(QStringLiteral("z_scale"))) {
+            double sx = g3d->xScale();
+            double sy = g3d->yScale();
+            double sz = g3d->zScale();
+            if (params.value(QStringLiteral("scale")).isArray()) {
+                const QJsonArray sa = params.value(QStringLiteral("scale")).toArray();
+                if (sa.size() != 3)
+                    throwInvalidParams(QStringLiteral("'scale' must be a 3-number array [sx, sy, sz]."));
+                sx = sa[0].toDouble(sx);
+                sy = sa[1].toDouble(sy);
+                sz = sa[2].toDouble(sz);
+            }
+            if (params.contains(QStringLiteral("x_scale")))
+                sx = params.value(QStringLiteral("x_scale")).toDouble(sx);
+            if (params.contains(QStringLiteral("y_scale")))
+                sy = params.value(QStringLiteral("y_scale")).toDouble(sy);
+            if (params.contains(QStringLiteral("z_scale")))
+                sz = params.value(QStringLiteral("z_scale")).toDouble(sz);
+            if (!std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(sz)
+                || sx <= 0.0 || sy <= 0.0 || sz <= 0.0) {
+                throwInvalidParams(QStringLiteral("3D axis scales must be finite positive numbers."));
+            }
+            g3d->setScale(sx, sy, sz);
         }
 
         if (params.contains(QStringLiteral("style"))

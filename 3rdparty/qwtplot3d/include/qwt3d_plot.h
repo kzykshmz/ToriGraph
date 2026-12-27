@@ -99,6 +99,10 @@ public:
     virtual bool degrade(Qwt3D::Enrichment *); //!< Remove an Enrichment
 
     Qwt3D::ParallelEpiped hull() const { return hull_; } //!< Returns rectangular hull
+    //! Returns the box of the coordinate system, which the user may have given other limits than hull()
+    Qwt3D::ParallelEpiped box() const;
+    //! Half the size of a mark in units of each axis; \a rel is relative to the diagonal of the box
+    Qwt3D::Triple markRadius(double rel) const;
 
     void showColorLegend(bool);
 
@@ -237,6 +241,7 @@ protected:
 
     void createCoordinateSystem();
     void setHull(Qwt3D::ParallelEpiped p) { hull_ = p; }
+    Qwt3D::Triple boxCenter() const; //!< The point that the OpenGL vertices are relative to
 
     bool initializedGL() const { return initializedGL_; }
 
@@ -317,6 +322,9 @@ private:
 
     bool initializedGL_;
     bool renderpixmaprequest_;
+
+    bool datadirty_; //!< The display list of the data has to be compiled again
+    void compileData();
 };
 
 } // ns

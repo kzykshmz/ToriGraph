@@ -14,6 +14,7 @@
 #include "ExtraPlotTypes.h"
 #include "Folder.h"
 #include "Graph.h"
+#include "Graph3D.h"
 #include "GraphStatsAndSurfaceFit.h"
 #include "Integration.h"
 #include "LayerDialog.h"
@@ -35,6 +36,7 @@
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QWheelEvent>
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_layout.h>
 #include <qwt_scale_div.h>
@@ -787,6 +789,47 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
             check232(c.line.isEmpty() ? !log.contains(fixedMark) : log.contains(c.line),
                      at + ": wrong note about the fixed shape");
         }
+    }
+
+    // --- 232r: a new axis range keeps the shape, the zoom and the tick lengths of a 3D box ---
+    // --- 232s: Shift+wheel and the wheel change the scale and the zoom by a factor ---
+    for (const char *formula : { "x+y", "1e6*(x+y)" }) {
+        const double top = QByteArray(formula).startsWith("1e6") ? 8e6 : 8.0;
+        Graph3D *g = mw->newPlot3D(QString::fromLatin1(formula), 0.0, 4.0, 0.0, 4.0, 0.0, top);
+        check232(g && g->sp, "r: no 3D graph");
+        if (!g || !g->sp)
+            continue;
+        g->findBestLayout();
+        g->updateZoom(0.7);
+        const auto look = [g]() { // sides of the box and tick lengths as they appear, and the zoom
+            const Qwt3D::Triple span = g->sp->hull().maxVertex - g->sp->hull().minVertex;
+            const QStringList ticks = g->axisTickLengths();
+            return QVector<double>{ span.x * g->xScale(), span.y * g->yScale(),
+                                    ticks.value(0).toDouble() * g->yScale(),
+                                    ticks.value(2).toDouble() * g->xScale(),
+                                    ticks.value(4).toDouble() * g->xScale(),
+                                    (g->zStop() - g->zStart()) * g->zScale(), g->zoom() };
+        };
+        const QVector<double> before = look();
+        g->updateScales(0.0, 4e-3, 0.0, 400.0, 0.0, 1000.0);
+        const QVector<double> after = look();
+        for (int i = 0; i < before.size(); ++i)
+            check232(std::fabs(after[i] - before[i]) < 1e-3 * std::fabs(before[i]),
+                     "r: the 3D box looks different with other axis ranges");
+
+        const auto wheel = [g](Qt::KeyboardModifiers mods) {
+            const QPointF c = g->sp->rect().center();
+            QWheelEvent e(c, g->sp->mapToGlobal(c.toPoint()), QPoint(), QPoint(0, 120), Qt::NoButton,
+                          mods, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(g->sp, &e);
+        };
+        const double scale = g->zScale(), zoom = g->zoom();
+        wheel(Qt::ShiftModifier);
+        check232(g->zScale() > 1.01 * scale && g->zScale() < 1.2 * scale, "s: Shift+wheel on a 3D graph");
+        wheel(Qt::NoModifier);
+        check232(g->zoom() > 1.01 * zoom && g->zoom() < 1.2 * zoom, "s: wheel on a 3D graph");
+        g->askOnCloseEvent(false);
+        g->close();
     }
 
     if (g232Failures == 0)

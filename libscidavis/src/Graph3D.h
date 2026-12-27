@@ -392,6 +392,21 @@ signals:
 private:
     Qwt3D::Triple **allocateData(int columns, int rows);
     void deleteData(Qwt3D::Triple **data, int columns);
+    //! Gives all valid rows of the table to the plot: as points in space or, with \a yCol < 0, as a
+    //! ribbon of the values \a zCol from \a yl to \a yr. The plot cuts them at the box of the axes.
+    void loadTableRows(Table *table, int xCol, int yCol, int zCol, double yl = 0.0,
+                       double yr = 0.0);
+
+    //! How the box looks, without the units of the axes: length of its sides, tick lengths, zoom
+    struct BoxLayout
+    {
+        Qwt3D::Triple side;
+        double major[3], minor[3];
+        double zoom;
+    };
+    BoxLayout boxLayout() const;
+    //! Gives the box of the present axis ranges this look
+    void setBoxLayout(const BoxLayout &l);
     //! Render the plot offscreen at export DPI (never shown on screen).
     QImage renderExportImage(int *effDpiOut, int dpiOverride = 0);
     bool exportVectorImpl(const QString &fileName, const QString &fileType, QString *errOut);

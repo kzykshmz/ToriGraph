@@ -56,51 +56,51 @@ void CrossHair::draw(Qwt3D::Triple const &pos)
     RGBA rgba = (*plot->dataColor())(pos);
     glColor4d(rgba.r, rgba.g, rgba.b, rgba.a);
 
-    double diag = (plot->hull().maxVertex - plot->hull().minVertex).length() * radius_;
+    const Triple d = plot->markRadius(radius_);
 
-    glVertex3d(pos.x - diag, pos.y, pos.z);
-    glVertex3d(pos.x + diag, pos.y, pos.z);
+    worldVertex(pos.x - d.x, pos.y, pos.z);
+    worldVertex(pos.x + d.x, pos.y, pos.z);
 
-    glVertex3d(pos.x, pos.y - diag, pos.z);
-    glVertex3d(pos.x, pos.y + diag, pos.z);
+    worldVertex(pos.x, pos.y - d.y, pos.z);
+    worldVertex(pos.x, pos.y + d.y, pos.z);
 
-    glVertex3d(pos.x, pos.y, pos.z - diag);
-    glVertex3d(pos.x, pos.y, pos.z + diag);
+    worldVertex(pos.x, pos.y, pos.z - d.z);
+    worldVertex(pos.x, pos.y, pos.z + d.z);
 
     // hull
 
     if (!boxed_)
         return;
 
-    glVertex3d(pos.x - diag, pos.y - diag, pos.z + diag);
-    glVertex3d(pos.x + diag, pos.y - diag, pos.z + diag);
-    glVertex3d(pos.x - diag, pos.y - diag, pos.z - diag);
-    glVertex3d(pos.x + diag, pos.y - diag, pos.z - diag);
+    worldVertex(pos.x - d.x, pos.y - d.y, pos.z + d.z);
+    worldVertex(pos.x + d.x, pos.y - d.y, pos.z + d.z);
+    worldVertex(pos.x - d.x, pos.y - d.y, pos.z - d.z);
+    worldVertex(pos.x + d.x, pos.y - d.y, pos.z - d.z);
 
-    glVertex3d(pos.x - diag, pos.y + diag, pos.z + diag);
-    glVertex3d(pos.x + diag, pos.y + diag, pos.z + diag);
-    glVertex3d(pos.x - diag, pos.y + diag, pos.z - diag);
-    glVertex3d(pos.x + diag, pos.y + diag, pos.z - diag);
+    worldVertex(pos.x - d.x, pos.y + d.y, pos.z + d.z);
+    worldVertex(pos.x + d.x, pos.y + d.y, pos.z + d.z);
+    worldVertex(pos.x - d.x, pos.y + d.y, pos.z - d.z);
+    worldVertex(pos.x + d.x, pos.y + d.y, pos.z - d.z);
 
-    glVertex3d(pos.x - diag, pos.y - diag, pos.z + diag);
-    glVertex3d(pos.x - diag, pos.y + diag, pos.z + diag);
-    glVertex3d(pos.x - diag, pos.y - diag, pos.z - diag);
-    glVertex3d(pos.x - diag, pos.y + diag, pos.z - diag);
+    worldVertex(pos.x - d.x, pos.y - d.y, pos.z + d.z);
+    worldVertex(pos.x - d.x, pos.y + d.y, pos.z + d.z);
+    worldVertex(pos.x - d.x, pos.y - d.y, pos.z - d.z);
+    worldVertex(pos.x - d.x, pos.y + d.y, pos.z - d.z);
 
-    glVertex3d(pos.x + diag, pos.y - diag, pos.z + diag);
-    glVertex3d(pos.x + diag, pos.y + diag, pos.z + diag);
-    glVertex3d(pos.x + diag, pos.y - diag, pos.z - diag);
-    glVertex3d(pos.x + diag, pos.y + diag, pos.z - diag);
+    worldVertex(pos.x + d.x, pos.y - d.y, pos.z + d.z);
+    worldVertex(pos.x + d.x, pos.y + d.y, pos.z + d.z);
+    worldVertex(pos.x + d.x, pos.y - d.y, pos.z - d.z);
+    worldVertex(pos.x + d.x, pos.y + d.y, pos.z - d.z);
 
-    glVertex3d(pos.x - diag, pos.y - diag, pos.z - diag);
-    glVertex3d(pos.x - diag, pos.y - diag, pos.z + diag);
-    glVertex3d(pos.x + diag, pos.y - diag, pos.z - diag);
-    glVertex3d(pos.x + diag, pos.y - diag, pos.z + diag);
+    worldVertex(pos.x - d.x, pos.y - d.y, pos.z - d.z);
+    worldVertex(pos.x - d.x, pos.y - d.y, pos.z + d.z);
+    worldVertex(pos.x + d.x, pos.y - d.y, pos.z - d.z);
+    worldVertex(pos.x + d.x, pos.y - d.y, pos.z + d.z);
 
-    glVertex3d(pos.x - diag, pos.y + diag, pos.z - diag);
-    glVertex3d(pos.x - diag, pos.y + diag, pos.z + diag);
-    glVertex3d(pos.x + diag, pos.y + diag, pos.z - diag);
-    glVertex3d(pos.x + diag, pos.y + diag, pos.z + diag);
+    worldVertex(pos.x - d.x, pos.y + d.y, pos.z - d.z);
+    worldVertex(pos.x - d.x, pos.y + d.y, pos.z + d.z);
+    worldVertex(pos.x + d.x, pos.y + d.y, pos.z - d.z);
+    worldVertex(pos.x + d.x, pos.y + d.y, pos.z + d.z);
 }
 
 /////////////////////////////////////////////////////////////////
@@ -153,7 +153,7 @@ void Dot::draw(Qwt3D::Triple const &pos)
 {
     RGBA rgba = (*plot->dataColor())(pos);
     glColor4d(rgba.r, rgba.g, rgba.b, rgba.a);
-    glVertex3d(pos.x, pos.y, pos.z);
+    worldVertex(pos.x, pos.y, pos.z);
 }
 
 /////////////////////////////////////////////////////////////////
@@ -209,7 +209,7 @@ void Cone::draw(Qwt3D::Triple const &pos)
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
 
-    glTranslatef(pos.x, pos.y, pos.z);
+    worldTranslate(pos.x, pos.y, pos.z);
 
     gluCylinder(hat, 0.0, radius_, radius_ * 2, quality_, 1);
     glTranslatef(0, 0, radius_ * 2);
@@ -294,7 +294,7 @@ void Arrow::draw(Qwt3D::Triple const &pos)
     Triple axis;
     double phi = calcRotation(axis, FreeVector(beg, end));
 
-    glTranslatef(beg.x, beg.y, beg.z);
+    worldTranslate(beg.x, beg.y, beg.z);
     glRotatef(phi, axis.x, axis.y, axis.z);
 
     double baseheight = (1 - rel_cone_length) * length;

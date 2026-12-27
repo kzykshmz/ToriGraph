@@ -44,10 +44,11 @@ public:
     void drawBegin();
     void drawEnd();
     void draw(Qwt3D::Triple const &);
+    bool standsOnFloor() const { return true; }
 
 private:
     double radius_;
-    double diag_;
+    Qwt3D::Triple diag_; //!< half the width, in units of each axis
 };
 
 #endif

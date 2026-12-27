@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import subprocess
 import warnings
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterator, List, Tuple
 
 import pytest
 
@@ -155,6 +156,40 @@ def test_strain_rate_sample_uses_superscripts(tg_app: tg.Session) -> None:
 Image = pytest.importorskip("PIL.Image")
 ImageChops = pytest.importorskip("PIL.ImageChops")
 
+
+@pytest.fixture(scope="session")
+def _software_3d(request: pytest.FixtureRequest, torigraph_exe: Path) -> Iterator[tg.Session]:
+    if os.environ.get("QT_OPENGL") == "software":
+        yield request.getfixturevalue("tg_app")
+        return
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("QT_OPENGL", "software")
+        with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+            yield app
+
+
+@pytest.fixture(scope="session")
+def _driver_3d(
+    _software_3d: tg.Session, torigraph_exe: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[tg.Session]:
+    with pytest.MonkeyPatch.context() as env:
+        env.delenv("QT_OPENGL", raising=False)
+        env.delenv("QT_OPENGL_DLL", raising=False)
+        with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+            tmp = tmp_path_factory.mktemp("renderer")
+            a, b = (_export3d(_plot3d(x, "surface"), tmp, whole=True) for x in (_software_3d, app))
+            if a.size == b.size and _differing(a, b) == 0:
+                pytest.skip("no usable OpenGL driver here: 3D graphs tested with the software renderer only")
+            yield app
+
+
+@pytest.fixture(params=["software", "driver"])
+def app_3d(request: pytest.FixtureRequest) -> tg.Session:
+    """ToriGraph with each way to draw 3D graphs: the software picture, which the test scripts
+    select with QT_OPENGL=software, and the OpenGL driver of the machine, which users get."""
+    return request.getfixturevalue("_software_3d" if request.param == "software" else "_driver_3d")
+
+
 STYLES_3D = ["surface", "m_scatter", "m_bars", "scatter", "bars", "trajectory", "ribbon", "function"]
 
 
@@ -183,9 +218,7 @@ def _export3d(g: tg.GraphProxy, tmp_path: Path, whole: bool = False) -> Any:
 
 
 def _data_mask(im: Any) -> Any:
-    """255 where the picture has a colour of the default map (blue to red): data.
-
-    The coloured fringes of subpixel-rendered axis numbers do not count."""
+    """255 where the picture has a colour of the default map (blue to red): data."""
     r, g, b = im.split()
     strong = ImageChops.add(r, b, scale=2).point(lambda v: 255 if v > 112 else 0)
     return ImageChops.darker(strong, g.point(lambda v: 255 if v < 80 else 0))
@@ -195,6 +228,23 @@ def _above_floor(im: Any) -> Any:
     """255 where the colour of the data is that of a value well above the bottom of the range."""
     r, g, _ = im.split()
     return ImageChops.darker(_data_mask(im), ImageChops.subtract(r, g).point(lambda v: 255 if v > 45 else 0))
+
+
+def _box(im: Any) -> Any:
+    """The part of the picture with black lines: the box with its numbers and labels."""
+    return im.convert("L").point(lambda v: 255 if v < 60 else 0).getbbox()
+
+
+def _line_mask(g: tg.GraphProxy, tmp_path: Path) -> Any:
+    """_data_mask of a trajectory, which the OpenGL driver draws in the (black) mesh colour."""
+    g.set_3d_options(coord_style="none")
+    im = _export3d(g, tmp_path)
+    g.set_3d_options(coord_style="box")
+    return im.convert("L").point(lambda v: 255 if v < 160 else 0)
+
+
+def _data3d(g: tg.GraphProxy, tmp_path: Path, style: str, driver: bool) -> Any:
+    return _line_mask(g, tmp_path) if driver and style == "trajectory" else _data_mask(_export3d(g, tmp_path))
 
 
 def _count(mask: Any) -> int:
@@ -223,13 +273,16 @@ def test_fit_layers_to_page_refits_a_fixed_frame(tg_app: tg.Session, tmp_path: P
 
 
 @pytest.mark.parametrize("style", STYLES_3D)
-def test_3d_export_does_not_depend_on_the_magnitude(tg_app: tg.Session, tmp_path: Path, style: str) -> None:
-    ref = _data_mask(_export3d(_plot3d(tg_app, style), tmp_path))
+def test_3d_export_does_not_depend_on_the_magnitude(
+    app_3d: tg.Session, tmp_path: Path, style: str, request: pytest.FixtureRequest
+) -> None:
+    driver = "driver" in request.node.callspec.id
+    ref = _data3d(_plot3d(app_3d, style), tmp_path, style, driver)
     size = _count(ref)
     assert size > 40
-    for scale in (1e-15, 1e-12, 1e-6, 1e6, 1e12, 1e15):
+    for scale in (1e-15, 1e6) if driver else (1e-15, 1e-12, 1e-6, 1e6, 1e12, 1e15):
         for sx, sz in ((scale, 1.0), (1.0, scale)):
-            mask = _data_mask(_export3d(_plot3d(tg_app, style, sx, sz), tmp_path))
+            mask = _data3d(_plot3d(app_3d, style, sx, sz), tmp_path, style, driver)
             # The numbers at the axes have other widths, which moves the box a little: compare the size.
             box, ref_box = mask.getbbox(), ref.getbbox()
             assert box, (sx, sz)
@@ -239,78 +292,90 @@ def test_3d_export_does_not_depend_on_the_magnitude(tg_app: tg.Session, tmp_path
 
 
 @pytest.mark.parametrize("style", STYLES_3D)
-def test_3d_ranges_limit_the_exported_data(tg_app: tg.Session, tmp_path: Path, style: str) -> None:
-    g = _plot3d(tg_app, style)
+def test_3d_ranges_limit_the_exported_data(
+    app_3d: tg.Session, tmp_path: Path, style: str, request: pytest.FixtureRequest
+) -> None:
+    driver = "driver" in request.node.callspec.id
+    g = _plot3d(app_3d, style)
     g.set_3d_options(z_range=[3.0, 6.0], x_range=[1.0, 3.0], legend=False)
-    im = _export3d(g, tmp_path, whole=True)
-    data = _data_mask(im).getbbox()
-    g.set_3d_options(transparency=0.0)
+    box = _box(_export3d(g, tmp_path, whole=True))
+    data = _data3d(g, tmp_path, style, driver).getbbox()
     # The box is the black part of the picture; data stay inside of it (points have a radius).
-    dark = im.convert("L").point(lambda v: 255 if v < 60 else 0)
-    box = dark.getbbox()
     assert data and data[0] >= box[0] - 8 and data[1] >= box[1] - 8
     assert data[2] <= box[2] + 8 and data[3] <= box[3] + 8
 
     # A range wider than the data moves the data away from the ends of the box.
-    g = _plot3d(tg_app, style)
-    full = _data_mask(_export3d(g, tmp_path)).getbbox()
+    g = _plot3d(app_3d, style)
+    full = _data3d(g, tmp_path, style, driver).getbbox()
     g.set_3d_options(z_range=[-40.0, 50.0])
-    wide = _data_mask(_export3d(g, tmp_path)).getbbox()
+    wide = _data3d(g, tmp_path, style, driver).getbbox()
     if style in ("m_bars", "bars"):  # they stand on the floor
         assert wide[1] > full[1]
     else:
         assert wide[3] - wide[1] < 0.8 * (full[3] - full[1])
 
 
-def test_3d_ribbon_fills_the_y_range(tg_app: tg.Session, tmp_path: Path) -> None:
+def test_3d_ribbon_fills_the_y_range(app_3d: tg.Session, tmp_path: Path) -> None:
     areas = []
     for top in (1.0, 500.0, 0.01):
-        t = tg_app.create_table({"x": list(range(11)), "z": [top * i / 10 for i in range(11)]})
-        im = _export3d(tg_app.plot_3d_xyz(t, 0, 1, 1, style="ribbon"), tmp_path)
+        t = app_3d.create_table({"x": list(range(11)), "z": [top * i / 10 for i in range(11)]})
+        im = _export3d(app_3d.plot_3d_xyz(t, 0, 1, 1, style="ribbon"), tmp_path)
         areas.append(_count(_data_mask(im)))
     assert max(areas) < 1.2 * min(areas), areas
 
 
 @pytest.mark.parametrize("style", ["surface", "bars", "scatter"])
-def test_3d_missing_cell_is_a_hole(tg_app: tg.Session, tmp_path: Path, style: str) -> None:
+def test_3d_missing_cell_is_a_hole(
+    app_3d: tg.Session, tmp_path: Path, style: str, request: pytest.FixtureRequest
+) -> None:
     def export(hole: bool) -> Any:
         cells = [[100.0 + c + 0.2 * r for c in range(12)] for r in range(12)]
         if hole:
             cells[5][5] = float("nan")
-        return _data_mask(_export3d(tg_app.plot_3d_matrix(tg_app.create_matrix(data=cells), style=style), tmp_path))
+        return _data_mask(_export3d(app_3d.plot_3d_matrix(app_3d.create_matrix(data=cells), style=style), tmp_path))
 
     full, hole = export(False), export(True)
     assert hole.getbbox() == full.getbbox()  # no spike to z = 0
-    assert _count(ImageChops.subtract(hole, full)) < 60  # only what the missing cell had hidden
+    # only what the missing cell had hidden (with the driver, also behind the black edges of a bar)
+    assert _count(ImageChops.subtract(hole, full)) < (100 if "driver" in request.node.callspec.id else 60)
     if style != "bars":  # a missing bar can be hidden by the bars in front of it
         assert _count(ImageChops.subtract(full, hole)) > 10
 
 
-def test_3d_function_undefined_region_is_not_drawn(tg_app: tg.Session, tmp_path: Path) -> None:
-    g = tg_app.plot_3d_function("100+sqrt(x)", -1.0, 1.0, 0.0, 1.0)
+def test_3d_function_undefined_region_is_not_drawn(app_3d: tg.Session, tmp_path: Path) -> None:
+    g = app_3d.plot_3d_function("100+sqrt(x)", -1.0, 1.0, 0.0, 1.0)
     im = _export3d(g, tmp_path)
-    data, box = _data_mask(im).getbbox(), im.convert("L").point(lambda v: 255 if v < 60 else 0).getbbox()
+    data, box = _data_mask(im).getbbox(), _box(im)
     assert data[3] <= box[3] and data[0] > box[0] + 0.2 * (box[2] - box[0])
 
 
-def test_3d_export_keeps_peaks_of_large_data(tg_app: tg.Session, tmp_path: Path) -> None:
+def test_3d_export_keeps_peaks_of_large_data(
+    app_3d: tg.Session, tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
+    driver = "driver" in request.node.callspec.id
     n = 5000
     for row in (2501, 2503, 4999):
         z = [1.0] * n
         z[0], z[row] = 0.0, 10.0
-        t = tg_app.create_table({"x": [i / n for i in range(n)], "y": [i / n for i in range(n)], "z": z})
+        t = app_3d.create_table({"x": [i / n for i in range(n)], "y": [i / n for i in range(n)], "z": z})
         for style in ("trajectory", "scatter", "bars", "ribbon"):
             col = 0 if style == "ribbon" else 1
-            im = _export3d(tg_app.plot_3d_xyz(t, 0, col, 2, style=style), tmp_path)
-            assert _count(_above_floor(im)) > 0, (row, style)
+            g = app_3d.plot_3d_xyz(t, 0, col, 2, style=style)
+            if driver and style == "trajectory":  # not coloured by height: rows of the picture that it reaches
+                box = _line_mask(g, tmp_path).getbbox()
+                assert box[3] - box[1] > 150, row
+                continue
+            assert _count(_above_floor(_export3d(g, tmp_path))) > 0, (row, style)
     for cell in (100, 102, 103, 105):
         rows = [[1.0] * 200 for _ in range(200)]
         rows[0][0], rows[cell][cell] = 0.0, 10.0
-        im = _export3d(tg_app.plot_3d_matrix(tg_app.create_matrix(data=rows)), tmp_path)
-        assert _count(_above_floor(im)) > 0, cell
+        g = app_3d.plot_3d_matrix(app_3d.create_matrix(data=rows))
+        if driver:  # its mesh lines are as wide as these cells and cover them
+            g.set_3d_options(style="filled")
+        assert _count(_above_floor(_export3d(g, tmp_path))) > 0, cell
 
 
-def test_3d_options_take_effect_in_the_export(tg_app: tg.Session, tmp_path: Path) -> None:
+def test_3d_options_take_effect_in_the_export(app_3d: tg.Session, tmp_path: Path) -> None:
     options: List[Dict[str, Any]] = [
         {"coord_style": "none"},
         {"coord_style": "frame"},
@@ -320,53 +385,143 @@ def test_3d_options_take_effect_in_the_export(tg_app: tg.Session, tmp_path: Path
         {"z_range": [0.0, 20.0]},
         {"x_range": [-2.0, 6.0]},
     ]
-    base = _export3d(_plot3d(tg_app, "surface"), tmp_path)
+    base = _export3d(_plot3d(app_3d, "surface"), tmp_path)
     for opt in options:
-        g = _plot3d(tg_app, "surface")
+        g = _plot3d(app_3d, "surface")
         g.set_3d_options(**opt)
         assert _differing(base, _export3d(g, tmp_path)) > 100, opt
 
 
-def test_3d_zoom_is_relative_for_large_data(tg_app: tg.Session, tmp_path: Path) -> None:
+def test_3d_zoom_is_relative_for_large_data(app_3d: tg.Session, tmp_path: Path) -> None:
     sizes = []
     for scale in (1.0, 1000.0):
-        g = _plot3d(tg_app, "surface", scale, scale)
+        g = _plot3d(app_3d, "surface", scale, scale)
         g.set_3d_options(zoom=0.4)
-        assert tg_app.call("graph.get_info", graph=g.name)["zoom"] == pytest.approx(0.4)
+        assert app_3d.call("graph.get_info", graph=g.name)["zoom"] == pytest.approx(0.4)
         sizes.append(_count(_data_mask(_export3d(g, tmp_path))))
     assert max(sizes) < 1.5 * min(sizes), sizes
 
 
-def test_3d_range_outside_the_matrix_adds_no_data(tg_app: tg.Session, tmp_path: Path) -> None:
+def test_3d_range_outside_the_matrix_adds_no_data(app_3d: tg.Session, tmp_path: Path) -> None:
     cells = [[100.0 + r + c for c in range(6)] for r in range(6)]
-    g = tg_app.plot_3d_matrix(tg_app.create_matrix(data=cells, x_min=0, x_max=5, y_min=0, y_max=5))
+    g = app_3d.plot_3d_matrix(app_3d.create_matrix(data=cells, x_min=0, x_max=5, y_min=0, y_max=5))
     g.set_3d_options(x_range=[-5.0, 10.0])
-    info = tg_app.call("graph.get_info", graph=g.name)
+    info = app_3d.call("graph.get_info", graph=g.name)
     assert (info["z_min"], info["z_max"]) == pytest.approx((100.0, 110.0))
     # a range without any matrix cell
     g.set_3d_options(x_range=[20.0, 30.0], legend=False)
     assert _count(_data_mask(_export3d(g, tmp_path))) == 0
 
 
-def test_3d_range_with_a_constant_column(tg_app: tg.Session, tmp_path: Path) -> None:
+def test_3d_range_with_a_constant_column(app_3d: tg.Session, tmp_path: Path) -> None:
     x = [float(i) for i in range(11)]
-    t = tg_app.create_table({"x": x, "y": [2.0] * 11, "z": [50 * v for v in x]})
-    g = tg_app.plot_3d_xyz(t, 0, 1, 2, style="scatter")
+    t = app_3d.create_table({"x": x, "y": [2.0] * 11, "z": [50 * v for v in x]})
+    g = app_3d.plot_3d_xyz(t, 0, 1, 2, style="scatter")
     g.set_3d_options(x_range=[2.0, 6.0], z_range=[100.0, 300.0])
-    info = tg_app.call("graph.get_info", graph=g.name)
+    info = app_3d.call("graph.get_info", graph=g.name)
     assert (info["x_min"], info["x_max"]) == pytest.approx((2.0, 6.0))
     assert info["y_min"] < 2.0 < info["y_max"]
     assert _count(_data_mask(_export3d(g, tmp_path))) > 40
 
 
-def test_3d_ribbon_says_that_y_is_not_used(tg_app: tg.Session) -> None:
-    t = tg_app.create_table({"x": [1, 2, 3], "y": [1, 5, 2], "c": [4, 4, 4], "z": [1, 2, 3]})
+def test_3d_ribbon_says_that_y_is_not_used(app_3d: tg.Session) -> None:
+    t = app_3d.create_table({"x": [1, 2, 3], "y": [1, 5, 2], "c": [4, 4, 4], "z": [1, 2, 3]})
     with pytest.warns(UserWarning, match="y_col 'y' is not used"):
-        tg_app.plot_3d_xyz(t, "x", "y", "z", style="ribbon")
+        app_3d.plot_3d_xyz(t, "x", "y", "z", style="ribbon")
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        tg_app.plot_3d_xyz(t, "x", "c", "z", style="ribbon")
-        tg_app.plot_3d_xyz(t, "x", "y", "z", style="trajectory")
+        app_3d.plot_3d_xyz(t, "x", "c", "z", style="ribbon")
+        app_3d.plot_3d_xyz(t, "x", "y", "z", style="trajectory")
+
+
+@pytest.mark.parametrize("style", ["surface", "bars", "ribbon", "function"])
+def test_3d_range_keeps_the_proportions_of_the_box(app_3d: tg.Session, tmp_path: Path, style: str) -> None:
+    def size(g: tg.GraphProxy) -> Tuple[int, int]:
+        b = _box(_export3d(g, tmp_path))
+        return b[2] - b[0], b[3] - b[1]
+
+    g = _plot3d(app_3d, style)
+    w, h = size(g)
+    for opt in ({"z_range": [-400.0, 500.0]}, {"x_range": [1.0, 1.02]}, {"z_range": [2.0, 3.0], "x_range": [-90.0, 90.0]}):
+        g.set_3d_options(**opt)
+        new_w, new_h = size(g)  # with the numbers, which have other widths
+        assert abs(new_w - w) < 0.25 * w and abs(new_h - h) < 0.15 * h, (opt, w, h, new_w, new_h)
+
+
+def test_3d_scale_applies_to_the_range_of_the_same_call(app_3d: tg.Session, tmp_path: Path) -> None:
+    images = []
+    for calls in ([{"z_range": [0.0, 90.0], "scale": [1, 1, 0.02]}], [{"z_range": [0.0, 90.0]}, {"scale": [1, 1, 0.02]}]):
+        g = _plot3d(app_3d, "surface")
+        for opt in calls:
+            g.set_3d_options(**opt)
+        images.append(_export3d(g, tmp_path))
+    assert _differing(*images) == 0
+
+
+def test_3d_text_is_grey_and_exports_repeat(app_3d: tg.Session, tmp_path: Path) -> None:
+    # Coloured fringes at the numbers differed with the text settings of Windows and from export to export.
+    g = _plot3d(app_3d, "surface")
+    first = _export3d(g, tmp_path)
+    assert all(_differing(first, _export3d(g, tmp_path)) == 0 for _ in range(3))
+    g.set_3d_options(x_range=[20.0, 30.0], legend=False)  # no data
+    r, gr, b = _export3d(g, tmp_path, whole=True).split()
+    assert ImageChops.lighter(ImageChops.difference(r, gr), ImageChops.difference(gr, b)).getextrema()[1] < 12
+
+
+def test_3d_copy_of_a_graph_looks_the_same(app_3d: tg.Session, tmp_path: Path) -> None:
+    """The frame of the colour bar had the line width left over from the previous picture."""
+    g = _plot3d(app_3d, "surface")
+    want = _export3d(g, tmp_path, whole=True)
+    copy = app_3d.call("app.clone_window", name=g.name)
+    got = _export3d(app_3d.graph(copy.get("name") or copy.get("window")), tmp_path, whole=True)
+    assert _differing(want, got) == 0
+
+
+@pytest.mark.parametrize("style", ["surface", "scatter"])
+def test_3d_small_range_far_from_zero(app_3d: tg.Session, tmp_path: Path, style: str) -> None:
+    sizes = []
+    for offset in (0.0, 2460000.0, 1.7e9):  # Julian day, seconds since 1970
+        x = [offset + i * 0.01 for i in range(11)]
+        if style == "surface":
+            cells = [[math.sin(r) * math.cos(c) for c in range(11)] for r in range(11)]
+            m = app_3d.create_matrix(data=cells, x_min=x[0], x_max=x[-1], y_min=x[0], y_max=x[-1])
+            g = app_3d.plot_3d_matrix(m)
+        else:
+            t = app_3d.create_table({"x": x, "z": [math.sin(i) for i in range(11)]})
+            g = app_3d.plot_3d_xyz(t, 0, 0, 1, style=style)
+        sizes.append(_count(_data_mask(_export3d(g, tmp_path))))
+    assert max(sizes) < 1.2 * min(sizes), sizes
+
+
+def test_3d_svg_shows_the_whole_picture(app_3d: tg.Session, tmp_path: Path) -> None:
+    g = _plot3d(app_3d, "scatter")
+    im = _export3d(g, tmp_path, whole=True)
+    out = tmp_path / "g3.svg"
+    g.export(str(out))
+    svg = out.read_text(encoding="utf-8")
+    view = [float(v) for v in re.search(r'viewBox="([^"]*)"', svg).group(1).split()]
+    assert view[2] / view[3] == pytest.approx(im.width / im.height, rel=0.01)  # was turned: the colour bar was cut off
+    if "<image" not in svg:
+        assert min(float(r) for r in re.findall(r'<circle[^>]* r="([^"]*)"', svg)) > 1.5  # were specks
+
+
+def test_3d_ribbon_uses_the_x_values(app_3d: tg.Session, tmp_path: Path) -> None:
+    images = []
+    for x in ([0.0, 1.0, 10.0], [0.0, 5.0, 10.0]):
+        t = app_3d.create_table({"x": x, "z": [0.0, 1.0, 0.0]})
+        images.append(_above_floor(_export3d(app_3d.plot_3d_xyz(t, 0, 1, 1, style="ribbon"), tmp_path)))
+    near, middle = (im.crop((0, 0, im.width, 140)).getbbox() for im in images)  # the ridge
+    assert middle[0] > near[0] + 25
+
+
+def test_3d_constant_data_have_a_box(app_3d: tg.Session, tmp_path: Path) -> None:
+    flat = app_3d.plot_3d_matrix(app_3d.create_matrix(data=[[5.0] * 5 for _ in range(5)]))
+    point = app_3d.plot_3d_xyz(app_3d.create_table({"x": [3], "y": [4], "z": [5]}), 0, 1, 2, style="bars")
+    b = _box(_export3d(_plot3d(app_3d, "surface"), tmp_path))
+    for g in (flat, point):
+        im = _export3d(g, tmp_path)
+        box = _box(im)
+        assert box[3] - box[1] > 0.8 * (b[3] - b[1]) and _count(_data_mask(im)) > 40
 
 
 # --------------------------------------------------------------------------- stack offsets

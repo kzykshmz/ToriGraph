@@ -5636,6 +5636,14 @@ Graph3D *ApplicationWindow::openSurfacePlot(ApplicationWindow *app, const QStrin
             plot->setScaleTypes(fList);
     }
 
+    if (xl == xr || yl == yr || zl == zr) {
+        // Older versions saved constant data with a flat axis and the scale 1 for it, which does
+        // not fit the range around the value that it is shown with.
+        const double zoom = plot->zoom();
+        plot->findBestLayout();
+        plot->setRelativeZoom(zoom);
+    }
+
     plot->update();
     plot->setIgnoreFonts(true);
     return plot;

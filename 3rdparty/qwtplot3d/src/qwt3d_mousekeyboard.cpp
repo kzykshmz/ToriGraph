@@ -78,26 +78,25 @@ void Plot3D::setScaleMouse(MouseState bstate, double accel, QPoint diff)
     double w = max(1, width());
     double h = max(1, height());
 
-    double relx = diff.x() * accel / w;
-    relx = exp(relx) - 1;
-    double relyz = diff.y() * accel / h;
-    relyz = exp(relyz) - 1;
+    // Factors: the scale is 1 / range, so a fixed step would be far too large or too small.
+    const double relx = exp(diff.x() * accel / w);
+    const double relyz = exp(-diff.y() * accel / h);
 
     double new_xscale = xScale();
     double new_yscale = yScale();
     double new_zscale = zScale();
 
     if (bstate == xscale_mstate_)
-        new_xscale = max(0.0, xScale() + relx);
+        new_xscale = xScale() * relx;
     if (bstate == yscale_mstate_)
-        new_yscale = max(0.0, yScale() - relyz);
+        new_yscale = yScale() * relyz;
     if (bstate == zscale_mstate_)
-        new_zscale = max(0.0, zScale() - relyz);
+        new_zscale = zScale() * relyz;
 
     setScale(new_xscale, new_yscale, new_zscale);
 
     if (bstate == zoom_mstate_)
-        setZoom(max(0.0, zoom() - relyz));
+        setZoom(zoom() * relyz);
 }
 
 void Plot3D::setShiftMouse(MouseState bstate, double accel, QPoint diff)
@@ -130,13 +129,12 @@ void Plot3D::wheelEvent(QWheelEvent *e)
 
     double accel = 0.05;
 
-    double step = accel * e->angleDelta().y() / WHEEL_DELTA;
-    step = exp(step) - 1;
+    const double step = exp(accel * e->angleDelta().y() / WHEEL_DELTA);
 
     if (e->modifiers() & Qt::ShiftModifier)
-        setScale(xScale(), yScale(), max(0.0, zScale() + step));
+        setScale(xScale(), yScale(), zScale() * step);
     else
-        setZoom(max(0.0, zoom() + step));
+        setZoom(zoom() * step);
 }
 
 /**
@@ -245,34 +243,32 @@ void Plot3D::setScaleKeyboard(KeyboardState kseq, double speed)
     double w = max(1, width());
     double h = max(1, height());
 
-    double relx = speed / w;
-    relx = exp(relx) - 1;
-    double relyz = speed / h;
-    relyz = exp(relyz) - 1;
+    const double relx = exp(speed / w); // factors, see setScaleMouse()
+    const double relyz = exp(speed / h);
 
     double new_xscale = xScale();
     double new_yscale = yScale();
     double new_zscale = zScale();
 
     if (kseq == xscale_kstate_[0])
-        new_xscale = max(0.0, xScale() + relx);
+        new_xscale = xScale() * relx;
     if (kseq == xscale_kstate_[1])
-        new_xscale = max(0.0, xScale() - relx);
+        new_xscale = xScale() / relx;
     if (kseq == yscale_kstate_[0])
-        new_yscale = max(0.0, yScale() - relyz);
+        new_yscale = yScale() / relyz;
     if (kseq == yscale_kstate_[1])
-        new_yscale = max(0.0, yScale() + relyz);
+        new_yscale = yScale() * relyz;
     if (kseq == zscale_kstate_[0])
-        new_zscale = max(0.0, zScale() - relyz);
+        new_zscale = zScale() / relyz;
     if (kseq == zscale_kstate_[1])
-        new_zscale = max(0.0, zScale() + relyz);
+        new_zscale = zScale() * relyz;
 
     setScale(new_xscale, new_yscale, new_zscale);
 
     if (kseq == zoom_kstate_[0])
-        setZoom(max(0.0, zoom() - relyz));
+        setZoom(zoom() / relyz);
     if (kseq == zoom_kstate_[1])
-        setZoom(max(0.0, zoom() + relyz));
+        setZoom(zoom() * relyz);
 }
 
 void Plot3D::setShiftKeyboard(KeyboardState kseq, double speed)

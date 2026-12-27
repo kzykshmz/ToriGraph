@@ -33,6 +33,8 @@ public:
     virtual void drawEnd() {}; //!< Empty per default. Can be overwritten.
     virtual void assign(Plot3D const &pl) { plot = &pl; } //!< Assign to existent plot;
     virtual TYPE type() const = 0; //!< Overwrite
+    //! True for bars: a value above the box ends at its top; other marks of such a value are left out
+    virtual bool standsOnFloor() const { return false; }
 
 protected:
     const Plot3D *plot;

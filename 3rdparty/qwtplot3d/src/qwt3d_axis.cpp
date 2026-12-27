@@ -172,8 +172,8 @@ void Axis::drawBase()
 {
     setDeviceLineWidth(lineWidth_);
     glBegin(GL_LINES);
-    glVertex3d(beg_.x, beg_.y, beg_.z);
-    glVertex3d(end_.x, end_.y, end_.z);
+    worldVertex(beg_.x, beg_.y, beg_.z);
+    worldVertex(end_.x, end_.y, end_.z);
     glEnd();
 }
 
@@ -267,10 +267,10 @@ Triple Axis::drawTic(Triple nadir, double length)
     double ilength = (symtics_) ? -length : 0.0;
 
     glBegin(GL_LINES);
-    glVertex3d(nadir.x + ilength * orientation_.x, nadir.y + ilength * orientation_.y,
-               nadir.z + ilength * orientation_.z);
-    glVertex3d(nadir.x + length * orientation_.x, nadir.y + length * orientation_.y,
-               nadir.z + length * orientation_.z);
+    worldVertex(nadir.x + ilength * orientation_.x, nadir.y + ilength * orientation_.y,
+                nadir.z + ilength * orientation_.z);
+    worldVertex(nadir.x + length * orientation_.x, nadir.y + length * orientation_.y,
+                nadir.z + length * orientation_.z);
     glEnd();
     return nadir;
 }

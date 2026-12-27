@@ -3,6 +3,8 @@
 #pragma warning(disable : 4786)
 #endif
 
+#include <algorithm>
+#include <cmath>
 #include "qwt3d_plot.h"
 #include "qwt3d_enrichment.h"
 
@@ -15,6 +17,7 @@ Plot3D::Plot3D(QWidget *parent) : QOpenGLWidget(parent)
 {
     initializedGL_ = false;
     renderpixmaprequest_ = false;
+    datadirty_ = true;
     xRot_ = yRot_ = zRot_ = 0.0; // default object rotation
 
     xShift_ = yShift_ = zShift_ = xVPShift_ = yVPShift_ = 0.0;
@@ -131,6 +134,9 @@ void Plot3D::initializeGL()
     setLightComponent(GL_SPECULAR, 1.0);
 
     initializedGL_ = true;
+    // The display lists of another context (the window was moved to another parent) are gone.
+    std::fill(displaylists_p.begin(), displaylists_p.end(), 0);
+    datadirty_ = true;
     if (renderpixmaprequest_) {
         updateData();
         renderpixmaprequest_ = false;
@@ -142,8 +148,14 @@ void Plot3D::initializeGL()
 */
 void Plot3D::paintGL()
 {
+    if (datadirty_)
+        compileData();
+
     glClearColor(bgcolor_.r, bgcolor_.g, bgcolor_.b, bgcolor_.a);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    // The picture stays opaque: blending would leave transparent pixels at antialiased or
+    // transparent parts, which then mix with whatever is behind the picture once more.
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
 
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
@@ -162,8 +174,12 @@ void Plot3D::paintGL()
     Triple beg = coordinates_p.first();
     Triple end = coordinates_p.second();
 
-    Triple center = beg + (end - beg) / 2;
+    Triple center = boxCenter();
+    // Everything is drawn in units of half the diagonal of the box: OpenGL calculates in single
+    // precision, and the picture must not depend on the magnitude of the data.
     double radius = (center - beg).length();
+    if (!(radius > 0.0))
+        radius = 1.0;
 
     glLoadIdentity();
 
@@ -171,18 +187,25 @@ void Plot3D::paintGL()
     glRotatef(yRot_, 0.0, 1.0, 0.0);
     glRotatef(zRot_, 0.0, 0.0, 1.0);
 
-    glScalef(zoom_ * xScale_, zoom_ * yScale_, zoom_ * zScale_);
+    glScaled(zoom_ * xScale_ / radius, zoom_ * yScale_ / radius, zoom_ * zScale_ / radius);
 
-    glTranslatef(xShift_ - center.x, yShift_ - center.y, zShift_ - center.z);
+    // The shift is in units of the axes: that of an ordinary plot (0.15) must not move a box of
+    // 1e-15 out of the picture. The centre of the box is the origin of the vertices.
+    auto shift = [](double val, double from, double to) {
+        const double limit = 0.15 * fabs(to - from);
+        return qBound(-limit, val, limit);
+    };
+    glTranslated(shift(xShift_, beg.x, end.x), shift(yShift_, beg.y, end.y),
+                 shift(zShift_, beg.z, end.z));
 
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
 
     if (beg != end) {
         if (ortho_) {
-            glOrtho(-radius, +radius, -radius, +radius, 0, 40 * radius);
+            glOrtho(-1.0, 1.0, -1.0, 1.0, 0.0, 40.0);
         } else {
-            glFrustum(-radius, +radius, -radius, +radius, 5 * radius, 400 * radius);
+            glFrustum(-1.0, 1.0, -1.0, 1.0, 5.0, 400.0);
         }
     } else {
         if (ortho_)
@@ -191,7 +214,9 @@ void Plot3D::paintGL()
             glFrustum(-1.0, 1.0, -1.0, 1.0, 10.0, 100.0);
     }
 
-    glTranslatef(xVPShift_ * 2 * radius, yVPShift_ * 2 * radius, -7 * radius);
+    if (beg != end)
+        glTranslated(xVPShift_ * 2, yVPShift_ * 2, -7.0);
+    glMatrixMode(GL_MODELVIEW);
 
     if (lighting_enabled_)
         glEnable(GL_NORMALIZE);
@@ -200,13 +225,16 @@ void Plot3D::paintGL()
         if (i != LegendObject)
             glCallList(displaylists_p[i]);
     }
-    coordinates_p.draw();
+    {
+        VertexOriginSetter origin(center.x, center.y, center.z);
+        coordinates_p.draw();
+    }
 
     if (lighting_enabled_)
         glDisable(GL_NORMALIZE);
 
-    glMatrixMode(GL_MODELVIEW);
     glPopMatrix();
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 }
 
 /*!
@@ -218,13 +246,57 @@ void Plot3D::resizeGL(int w, int h)
     paintGL();
 }
 
+//! Makes a range without extent (constant data) one around its value.
+static void widenFlatRange(double &from, double &to)
+{
+    if (!std::isfinite(from) || !std::isfinite(to)
+        || fabs(to - from) > 1e-12 * qMax(fabs(from), fabs(to)))
+        return;
+    const double pad = (from != 0.0) ? 0.1 * fabs(from) : 0.5;
+    from -= pad;
+    to += pad;
+}
+
 /*!
         Create a coordinate system with generating corners beg and end
 */
 void Plot3D::createCoordinateSystem(Triple beg, Triple end)
 {
-    if (beg != coordinates_p.first() || end != coordinates_p.second())
+    // A flat box has two axes at each place, and a single point none at all.
+    widenFlatRange(beg.x, end.x);
+    widenFlatRange(beg.y, end.y);
+    widenFlatRange(beg.z, end.z);
+    if (beg != coordinates_p.first() || end != coordinates_p.second()) {
         coordinates_p.init(beg, end);
+        datadirty_ = true; // the colours, the marks and the origin of the data depend on the box
+    }
+}
+
+ParallelEpiped Plot3D::box() const
+{
+    const Triple a = coordinates_p.first(), b = coordinates_p.second();
+    if (a == b) // not set yet
+        return hull();
+    return ParallelEpiped(Triple(qMin(a.x, b.x), qMin(a.y, b.y), qMin(a.z, b.z)),
+                          Triple(qMax(a.x, b.x), qMax(a.y, b.y), qMax(a.z, b.z)));
+}
+
+Triple Plot3D::boxCenter() const
+{
+    const Triple beg = coordinates_p.first();
+    return beg + (coordinates_p.second() - beg) / 2;
+}
+
+/*!
+        The mark is equally long along all axes on the screen, whatever their units are. (With the
+        same scale for all axes this is \a rel times the diagonal of the box.)
+*/
+Triple Plot3D::markRadius(double rel) const
+{
+    const Triple span = box().maxVertex - box().minVertex;
+    const double size =
+            rel * Triple(span.x * xScale_, span.y * yScale_, span.z * zScale_).length();
+    return Triple(size / xScale_, size / yScale_, size / zScale_);
 }
 
 /*!
@@ -418,15 +490,22 @@ void Plot3D::createEnrichments()
 }
 
 /*!
-  Update OpenGL data representation
+  Update OpenGL data representation (it is made when the plot is painted the next time)
 */
 void Plot3D::updateData()
 {
-    makeCurrent();
+    calculateHull();
+    datadirty_ = true;
+}
+
+//! Compiles the display list of the data for the current box and scales
+void Plot3D::compileData()
+{
+    datadirty_ = false;
+    const Triple center = boxCenter();
+    VertexOriginSetter origin(center.x, center.y, center.z);
     GLStateBewarer dt(GL_DEPTH_TEST, true);
     GLStateBewarer ls(GL_LINE_SMOOTH, true);
-
-    calculateHull();
 
     SaveGlDeleteLists(displaylists_p[DataObject], 1); // nur Daten
 

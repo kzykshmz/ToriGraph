@@ -18,7 +18,15 @@ an empty QString else.
 QString Scale::ticLabel(unsigned int idx) const
 {
     if (idx < majors_p.size()) {
-        return QString::number(majors_p[idx]);
+        // Six digits, or as many as it takes to tell the tics apart (1000.004 and 1000.006)
+        int digits = 6;
+        if (majors_p.size() > 1) {
+            const double step = fabs(majors_p[1] - majors_p[0]);
+            const double max = qMax(fabs(majors_p.front()), fabs(majors_p.back()));
+            if (step > 0.0 && max > step)
+                digits = qBound(6, int(ceil(log10(max / step))) + 2, 15);
+        }
+        return QString::number(majors_p[idx], 'g', digits);
     }
     return QString("");
 }
