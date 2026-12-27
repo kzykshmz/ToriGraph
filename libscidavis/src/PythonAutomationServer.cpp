@@ -1933,9 +1933,11 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Test parameter invariance across multiple curves using nested global F-test.",
       "graph:str=''; model:str='ExpDec1'; curves:list=null", "app.compare_datasets(graph=g, model='Gauss')" },
     { "analysis.analyze_peaks", "analysis",
-      "Session.analyze_peaks(*, graph=None, curve=None, profile='Gauss', peak_count=None, baseline='linear', plot_components=True)",
-      "Baseline-subtract and deconvolve multi-peak spectra (XRD, XPS, Raman, TDS) with baseline-aware component & envelope curves.",
-      "graph:str=''; curve:int|str=null; table:str=''; profile:str='Gauss'[Gauss|GaussAmp|Lorentz|PseudoVoigt|Voigt|PearsonVII|BiGaussian|EMG|LogNormal|DoniachSunjic]; peak_count:int=null; baseline:str='linear'[none|constant|linear|als|anchors]; plot_components:bool=true",
+      "Session.analyze_peaks(*, graph=None, curve=None, profile='Gauss', peak_count=None, baseline='linear', voigt_mu=None, pearson_m=None, plot_components=True)",
+      "Baseline-subtract and deconvolve multi-peak spectra (XRD, XPS, Raman, TDS) with baseline-aware component & envelope curves. "
+      "voigt_mu (Lorentz fraction of PseudoVoigt / Voigt, 0..1) and pearson_m (exponent of PearsonVII) fix the peak shape; "
+      "the shape, one for all peaks, is fitted when they are not given. The result has shape_param and shape_fixed.",
+      "graph:str=''; curve:int|str=null; table:str=''; profile:str='Gauss'[Gauss|GaussAmp|Lorentz|PseudoVoigt|Voigt|PearsonVII|BiGaussian|EMG|LogNormal|DoniachSunjic]; peak_count:int=null; baseline:str='linear'[none|constant|linear|als|anchors]; voigt_mu:float=null; pearson_m:float=null; plot_components:bool=true",
       "res = app.analyze_peaks(graph=g, profile='PseudoVoigt', baseline='als')" },
     { "analysis.batch_peaks", "analysis",
       "Session.batch_peaks(table=None, x_col=None, y_cols=None, *, profile='Gauss', baseline='linear')",

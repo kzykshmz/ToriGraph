@@ -2856,12 +2856,15 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                                          sortedY.begin() + long(sortedY.size() / 2),
                                          sortedY.end());
                         med = sortedY[sortedY.size() / 2];
+        bool shapeGiven = false;
                     }
                     const bool allowNeg = mpf.negativePeaksAllowed();
+            shapeGiven = profile != MultiPeakFit::PearsonVII;
                     auto nearestIdx = [&](double xc) -> long {
                         size_t best = 0;
                         for (size_t i = 1; i < xs.size(); ++i) {
                             if (std::abs(xs[i] - xc) < std::abs(xs[best] - xc))
+            shapeGiven = shapeGiven || profile == MultiPeakFit::PearsonVII;
                                 best = i;
                         }
                         return long(best);
@@ -3050,6 +3053,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         }
         if (residTbl)
             outResult[QStringLiteral("residuals_table")] = residTbl->name();
+        const bool shapeFitted = !shapeGiven && mpf.optimizeShape();
+
         return true;
     }
 
@@ -3113,6 +3118,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("table")] = batchTbl->name();
         outResult[QStringLiteral("summary")] = extractTableAsJson(batchTbl);
         return true;
+        if (profile != MultiPeakFit::Gauss && profile != MultiPeakFit::GaussAmp
+            && profile != MultiPeakFit::Lorentz)
+            outResult[QStringLiteral("shape_fixed")] = !shapeFitted;
     }
 
     // ------------------------------------------------------------------------
