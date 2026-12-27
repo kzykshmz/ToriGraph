@@ -4272,9 +4272,15 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
                 sp->setLevelsNumber(levelsBox->value());
                 if (autoContourBox->isChecked())
                     sp->setDefaultContourPen(Qt::NoPen);
-                else
-                    sp->setDefaultContourPen(QPen(levelsColorBox->color(), contourWidthBox->value(),
+                else {
+                    // the box shows whole widths: 1.2 stays unless another one was chosen
+                    const QPen old = sp->defaultContourPen();
+                    const double width = contourWidthBox->value() == old.width()
+                            ? old.widthF()
+                            : contourWidthBox->value();
+                    sp->setDefaultContourPen(QPen(levelsColorBox->color(), width,
                                                   Graph::getPenStyle(boxContourStyle->currentIndex())));
+                }
 
                 sp->setDisplayMode(QwtPlotSpectrogram::ContourMode, levelsGroupBox->isChecked());
                 sp->setDisplayMode(QwtPlotSpectrogram::ImageMode, imageGroupBox->isChecked());

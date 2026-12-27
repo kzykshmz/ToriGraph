@@ -1104,6 +1104,32 @@ void testLongWhiskersInRange227(ApplicationWindow *mw)
     close227(t);
 }
 
+//! Saves the project, opens it in a second window and closes that window after \a look.
+void reopened227(ApplicationWindow *mw, const QString &what,
+                 const std::function<void(ApplicationWindow *)> &look)
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("s227.sciprj"));
+    check227(mw->writeProjectFile(mw->projectFolder(), path), what + QStringLiteral(": save"));
+    ApplicationWindow *back = mw->openProject(path);
+    check227(back && back != mw, what + QStringLiteral(": reopen"));
+    if (!back || back == mw)
+        return;
+    look(back);
+    back->savedProject();
+    back->setOleEmbeddedMode(true);
+    delete back;
+}
+
+Graph *graph227(ApplicationWindow *app, const QString &name)
+{
+    for (MyWidget *w : app->windowsList())
+        if (auto *ml = qobject_cast<MultiLayer *>(w))
+            if (ml->name() == name)
+                return ml->activeGraph();
+    return nullptr;
+}
+
 // 227w: the confidence ellipse of a curve on the right axis belongs to the right axis
 void testEllipseAxes227(ApplicationWindow *mw)
 {
@@ -1126,6 +1152,58 @@ void testEllipseAxes227(ApplicationWindow *mw)
              QStringLiteral("227w: the left axis went from %1 to %2").arg(leftTop).arg(now));
     close227(ml);
     close227(t);
+}
+
+// 227y: the alignment of the title of a hidden axis, and the width of contour lines, are saved
+void testHiddenAxisTitleAndContourWidth227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Al"), { 0, 10 }, { 0, 10 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    Graph *g = ml->activeGraph();
+    g->setYAxisTitleAlignment(Qt::AlignLeft);
+    g->setXAxisTitleAlignment(Qt::AlignRight);
+    g->enableAxis(QwtPlot::yLeft, false);
+    g->enableAxis(QwtPlot::xBottom, false);
+
+    Matrix *m = mw->newMatrix(QStringLiteral("S227Con"), 6, 6);
+    for (int r = 0; r < 6; ++r)
+        for (int c = 0; c < 6; ++c)
+            m->setCell(r, c, r * c);
+    MultiLayer *mc = mw->plotSpectrogram(m, Graph::ContourMap);
+    const auto spec = [](Graph *gr) { return gr ? dynamic_cast<Spectrogram *>(gr->plotItem(0)) : nullptr; };
+    check227(spec(mc->activeGraph()), "227y: no contour graph");
+    spec(mc->activeGraph())->setDefaultContourPen(QPen(Qt::black, 1.2));
+
+    reopened227(mw, QStringLiteral("227y"), [&](ApplicationWindow *back) {
+        if (Graph *r = graph227(back, ml->name())) {
+            r->enableAxis(QwtPlot::yLeft, true);
+            r->enableAxis(QwtPlot::xBottom, true);
+            const int y = r->axisTitleAlignment(QwtPlot::yLeft), x = r->axisTitleAlignment(QwtPlot::xBottom);
+            check227((y & Qt::AlignHorizontal_Mask) == Qt::AlignLeft && (x & Qt::AlignHorizontal_Mask) == Qt::AlignRight,
+                     QStringLiteral("227y: titles aligned %1 and %2 when shown again").arg(y).arg(x));
+        } else {
+            check227(false, "227y: graph not reopened");
+        }
+        Spectrogram *sp = spec(graph227(back, mc->name()));
+        check227(sp && qAbs(sp->defaultContourPen().widthF() - 1.2) < 1e-9,
+                 QStringLiteral("227y: contour lines 1.2 wide reopened %1 wide").arg(sp ? sp->defaultContourPen().widthF() : -1.0));
+    });
+    {
+        PlotDialog dlg(true, mw);
+        dlg.setMultiLayer(mc);
+        dlg.selectCurve(0);
+        for (QTabWidget *tabs : dlg.findChildren<QTabWidget *>())
+            for (int i = 0; i < tabs->count(); ++i)
+                tabs->setCurrentIndex(i); // every page is applied
+        QMetaObject::invokeMethod(&dlg, "acceptParams", Qt::DirectConnection);
+        const QPen pen = spec(mc->activeGraph())->defaultContourPen();
+        check227(qAbs(pen.widthF() - 1.2) < 1e-9 && pen.style() == Qt::SolidLine,
+                 QStringLiteral("227y: contour lines %1 wide after OK in Plot Details").arg(pen.widthF()));
+    }
+    close227(ml);
+    close227(t);
+    close227(mc);
+    close227(m);
 }
 
 // 227z: the Intersect gadget gives the crossing of the data, also while the curves are stacked
@@ -1193,6 +1271,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testErrorBarsOfConvertedCurve227(mw);
     testLongWhiskersInRange227(mw);
     testEllipseAxes227(mw);
+    testHiddenAxisTitleAndContourWidth227(mw);
     testIntersectOfStackedCurves227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 

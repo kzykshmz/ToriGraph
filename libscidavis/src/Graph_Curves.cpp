@@ -3700,7 +3700,7 @@ void Graph::restoreSpectrogram(ApplicationWindow *app, const QStringList &lst)
                     if (!nextLine(s))
                         break;
                     s = s.trimmed();
-                    int width = s.remove("<PenWidth>").remove("</PenWidth>").toInt();
+                    double width = s.remove("<PenWidth>").remove("</PenWidth>").toDouble();
                     if (!nextLine(s))
                         break;
                     s = s.trimmed();

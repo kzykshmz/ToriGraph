@@ -447,15 +447,8 @@ QString Graph::saveAxesTitleAlignement()
 {
     QString s = "AxesTitleAlignment\t";
     QStringList axes;
-    int i;
-    for (i = 0; i < 4; i++)
-        axes << QString::number(Qt::AlignHCenter);
-
-    for (i = 0; i < 4; i++) {
-
-        if (d_plot->axisEnabled(i))
-            axes[i] = QString::number(d_plot->axisTitle(i).renderFlags());
-    }
+    for (int i = 0; i < 4; i++) // also of hidden axes: the title is kept as well
+        axes << QString::number(d_plot->axisTitle(i).renderFlags());
 
     s += axes.join("\t") + "\n";
     return s;
