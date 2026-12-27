@@ -1234,6 +1234,8 @@ public:
     int breakAxisMaxMajor(int axis);
     AxisBreakSpec axisBreak(int axis) const;
     void clearAxisBreak(int axis);
+    //! The break offered for an axis that has none: the middle of its range, on its own scale.
+    AxisBreakSpec defaultAxisBreak(int axis) const;
     //! Break spec kept while the current axis range cannot show it (drawing suspended).
     //! enabled==true means a suspended break exists and will be restored once valid again.
     AxisBreakSpec suspendedAxisBreak(int axis) const;

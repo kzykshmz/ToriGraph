@@ -4583,23 +4583,17 @@ void AxesDialog::updateAxisBreakPage(int row)
 
     const int qwtAxis = Graph::mapToQwtAxis(row);
     const Graph::AxisBreakSpec spec = d_graph->axisBreak(qwtAxis);
-    const QwtScaleDiv *scDiv = d_graph->plotWidget() ? d_graph->plotWidget()->axisScaleDiv(qwtAxis) : nullptr;
-    double defFrom = 0.0, defTo = 0.0;
-    if (scDiv) {
-        const double lo = std::min(scDiv->lowerBound(), scDiv->upperBound());
-        const double hi = std::max(scDiv->lowerBound(), scDiv->upperBound());
-        defFrom = lo + 0.35 * (hi - lo);
-        defTo = lo + 0.65 * (hi - lo);
-    }
+    // Without a break the fields offer one in the middle of the range, on the scale of the axis.
+    const Graph::AxisBreakSpec place = spec.enabled ? spec : d_graph->defaultAxisBreak(qwtAxis);
 
     boxEnableAxisBreak->setChecked(spec.enabled);
-    boxBreakFrom->setText(formatLocaleScalar(spec.enabled ? spec.breakFrom : defFrom, 15));
-    boxBreakTo->setText(formatLocaleScalar(spec.enabled ? spec.breakTo : defTo, 15));
+    boxBreakFrom->setText(formatLocaleScalar(place.breakFrom, 15));
+    boxBreakTo->setText(formatLocaleScalar(place.breakTo, 15));
     boxBreakPositionPct->setValue(qBound(10.0, spec.positionPct * 100.0, 90.0));
     boxBreakStepBefore->setText(formatLocaleScalar(spec.stepBefore, 10));
     boxBreakStepAfter->setText(formatLocaleScalar(spec.stepAfter, 10));
-    boxBreakTypeBefore->setCurrentIndex(spec.log10Before ? 1 : 0);
-    boxBreakTypeAfter->setCurrentIndex(spec.log10After ? 1 : 0);
+    boxBreakTypeBefore->setCurrentIndex(place.log10Before ? 1 : 0);
+    boxBreakTypeAfter->setCurrentIndex(place.log10After ? 1 : 0);
 
     const bool en = spec.enabled;
     boxBreakFrom->setEnabled(en);

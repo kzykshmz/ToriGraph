@@ -5089,6 +5089,25 @@ void Graph::refreshAxisBreakIndicator(int axis)
     sd->setAxisBreakIndicator(straddles, bf, bt, brk->log10Before, brk->log10After);
 }
 
+Graph::AxisBreakSpec Graph::defaultAxisBreak(int axis) const
+{
+    AxisBreakSpec spec;
+    const QwtScaleDiv *div = d_plot->axisScaleDiv(axis);
+    if (!div)
+        return spec;
+    const double lo = qMin(div->lowerBound(), div->upperBound());
+    const double hi = qMax(div->lowerBound(), div->upperBound());
+    if (lo > 0.0 && Plot::isLog10ScaleEngine(d_plot->axisScaleEngine(axis))) {
+        spec.breakFrom = lo * std::pow(hi / lo, 0.35);
+        spec.breakTo = lo * std::pow(hi / lo, 0.65);
+        spec.log10Before = spec.log10After = true;
+    } else {
+        spec.breakFrom = lo + 0.35 * (hi - lo);
+        spec.breakTo = lo + 0.65 * (hi - lo);
+    }
+    return spec;
+}
+
 void Graph::clearAxisBreak(int axis)
 {
     if (axis < 0 || axis >= QwtPlot::axisCnt)
