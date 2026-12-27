@@ -1359,8 +1359,26 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
             while (i < n && p[i] != QLatin1Char(' ') && p[i] != QLatin1Char('\t'))
                 ++i;
             double v = 0.0;
-            if (!tryParseAsciiDoubleSpan(p + s, i - s, v))
-                return false;
+            if (!tryParseAsciiDoubleSpan(p + s, i - s, v)) {
+                // Fortran drops the E of a three-digit exponent ("0.1234-102") and writes stars
+                // for a number wider than its field.
+                static const QRegularExpression noE(
+                        QStringLiteral("^([+-]?\\d*\\.\\d*)([+-]\\d{3})$"));
+                const QString tok(p + s, i - s);
+                const QRegularExpressionMatch m = noE.match(tok);
+                if (m.hasMatch()) {
+                    const QString withE = m.captured(1) + QLatin1Char('E') + m.captured(2);
+                    if (!tryParseAsciiDoubleSpan(withE.constData(), withE.size(), v)) {
+                        if (!m.captured(2).startsWith(QLatin1Char('-')))
+                            return false;
+                        v = 0.0; // below the smallest double
+                    }
+                } else if (tok.count(QLatin1Char('*')) == tok.size()) {
+                    v = std::numeric_limits<double>::quiet_NaN();
+                } else {
+                    return false;
+                }
+            }
             valsOut.append(v);
         }
         return !valsOut.isEmpty();
@@ -1457,7 +1475,16 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
                         pUp[r] += pv[2];
                         dUp[r] += pv[3];
                         hasPdos = true;
-                    } else if (pv.size() >= 10) {
+                    } else if (pv.size() == 13 || pv.size() == 37 || pv.size() == 65) {
+                        // non-collinear / spin-orbit: total, mx, my, mz of each of s, p, d or of
+                        // each s, py, pz, px, dxy, ... (, f)
+                        const bool lm = pv.size() > 13;
+                        const int pEnd = lm ? 4 : 2, dEnd = lm ? 9 : 3;
+                        sUp[r] += pv[1];
+                        for (int o = 1; o < dEnd; ++o)
+                            (o < pEnd ? pUp : dUp)[r] += pv[1 + 4 * o];
+                        hasPdos = true;
+                    } else if (pv.size() == 10 || pv.size() == 17) {
                         sUp[r] += pv[1];
                         pUp[r] += pv[2] + pv[3] + pv[4];
                         for (int k = 5; k < std::min(10, pv.size()); ++k)
@@ -1473,7 +1500,7 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
                         dUp[r] += pv[5];
                         dDw[r] += std::fabs(pv[6]);
                         hasPdos = true;
-                    } else if (pv.size() >= 19) {
+                    } else if (pv.size() == 19 || pv.size() == 33) {
                         sUp[r] += pv[1];
                         sDw[r] += std::fabs(pv[2]);
                         pUp[r] += pv[3] + pv[5] + pv[7];
@@ -1491,9 +1518,13 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
         auto makeCol = [&](const QString &shortNm, const QString &longNm, const QString &unit,
                            SciDAVis::PlotDesignation pd, const QVector<double> &src) -> Column * {
             std::unique_ptr<QVector<qreal>> vec(new QVector<qreal>(nActual, 0.0));
-            for (int r = 0; r < nActual; ++r)
+            AscendingRowRuns missing;
+            for (int r = 0; r < nActual; ++r) {
                 (*vec)[r] = src[r];
-            Column *c = new Column(shortNm, std::move(vec), IntervalAttribute<bool>());
+                if (std::isnan(src[r]))
+                    missing.add(r);
+            }
+            Column *c = new Column(shortNm, std::move(vec), missing.attribute());
             c->setLongName(longNm);
             c->setUnits(unit);
             c->setPlotDesignation(pd);
