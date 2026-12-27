@@ -7574,8 +7574,9 @@ void ApplicationWindow::plotScatterMatrix()
         showUxHint(tr("The worksheet '%1' has no Y columns to plot.").arg(t->name()));
         return;
     }
-    if (cols.size() > 6)
-        cols = cols.mid(0, 6);
+    QStringList leftOut;
+    while (cols.size() > 6)
+        leftOut.prepend(t->colLabel(t->colIndex(cols.takeLast())));
 
     int startRow = 0, endRow = 0;
     resolveSelectedRowRange(t, startRow, endRow);
@@ -7595,7 +7596,9 @@ void ApplicationWindow::plotScatterMatrix()
                 ag->insertCurvesList(t, QStringList() << cols[r], Graph::Histogram, 1, 3,
                                      startRow, endRow);
             } else {
-                ag->insertCurve(t, cols[c], cols[r], Graph::Scatter, startRow, endRow);
+                ag->insertCurvesList(t, QStringList() << cols[r], Graph::Scatter,
+                                     defaultCurveLineWidth, defaultSymbolSize, startRow, endRow,
+                                     cols[c]);
             }
             polishGraph(ag, (r == c) ? Graph::Histogram : Graph::Scatter);
             ag->scaleFonts(qBound(0.60, 1.0 - 0.08 * double(K - 2), 0.90));
@@ -7635,6 +7638,9 @@ void ApplicationWindow::plotScatterMatrix()
         d_graph_inspector_dock->setTargetMultiLayer(ml, true);
     updateUndoRedoActionsForActiveWindow();
     emit modified();
+    if (!leftOut.isEmpty())
+        showUxHint(tr("A scatter matrix shows up to 6 columns. Left out: %1")
+                           .arg(leftOut.join(QStringLiteral(", "))));
 }
 
 void ApplicationWindow::plotGroupedBox()
