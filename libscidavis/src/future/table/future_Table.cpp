@@ -1746,6 +1746,17 @@ void Table::recalculateSelectedCells()
 #endif
 }
 
+namespace {
+// Values written into cells replace the formulas of these cells, as typing a value does
+// (TableModel::setData); otherwise the next recalculation of the column brings the old
+// formula results back.
+void clearFormulasInRows(Column *col, int first, int last)
+{
+    if (!col->formulaIntervals().isEmpty())
+        col->setFormula(Interval<int>(first, last), QString());
+}
+} // namespace
+
 void Table::fillSelectedCellsWithRowNumbers()
 {
     if (!hasColumnSelection())
@@ -1768,6 +1779,7 @@ void Table::fillSelectedCellsWithRowNumbers()
                     col_ptr->replaceValues(runStart, run);
                     // the rows written hold a value now: a text left there before goes (R2A-02)
                     dropMixedCellTextsInRows(col_ptr, runStart, runStart + run.size() - 1);
+                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
                 }
                 runStart = -1;
                 run.clear();
@@ -1787,8 +1799,10 @@ void Table::fillSelectedCellsWithRowNumbers()
         case SciDAVis::ColumnMode::Text: {
             QStringList run;
             auto flushRun = [&]() {
-                if (runStart >= 0 && !run.isEmpty())
+                if (runStart >= 0 && !run.isEmpty()) {
                     col_ptr->replaceTexts(runStart, run);
+                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
+                }
                 runStart = -1;
                 run.clear();
             };
@@ -1839,6 +1853,7 @@ void Table::fillSelectedCellsWithRandomNumbers()
                     col_ptr->replaceValues(runStart, run);
                     // the rows written hold a value now: a text left there before goes (R2A-02)
                     dropMixedCellTextsInRows(col_ptr, runStart, runStart + run.size() - 1);
+                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
                 }
                 runStart = -1;
                 run.clear();
@@ -1864,8 +1879,10 @@ void Table::fillSelectedCellsWithRandomNumbers()
         case SciDAVis::ColumnMode::Text: {
             QStringList run;
             auto flushRun = [&]() {
-                if (runStart >= 0 && !run.isEmpty())
+                if (runStart >= 0 && !run.isEmpty()) {
                     col_ptr->replaceTexts(runStart, run);
+                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
+                }
                 runStart = -1;
                 run.clear();
             };
@@ -1891,8 +1908,10 @@ void Table::fillSelectedCellsWithRandomNumbers()
         case SciDAVis::ColumnMode::Day: {
             QList<QDateTime> run;
             auto flushRun = [&]() {
-                if (runStart >= 0 && !run.isEmpty())
+                if (runStart >= 0 && !run.isEmpty()) {
                     col_ptr->replaceDateTimes(runStart, run);
+                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
+                }
                 runStart = -1;
                 run.clear();
             };
@@ -1998,11 +2017,11 @@ void Table::clearSelectedColumns()
     beginMacro(QObject::tr("%1: clear selected column(s)").arg(name()));
 
     QList<Column *> list = d_view->selectedColumns();
-    if (d_view->formulaModeActive()) {
-        foreach (Column *ptr, list)
-            ptr->clearFormulas();
-    } else {
-        foreach (Column *ptr, list)
+    const bool formulaMode = d_view->formulaModeActive();
+    foreach (Column *ptr, list) {
+        if (!ptr->formulaIntervals().isEmpty())
+            ptr->clearFormulas(); // they would fill the cleared column again
+        if (!formulaMode)
             ptr->clear();
     }
 
@@ -2075,6 +2094,7 @@ void normalizeReplaceRowRuns(Column *col, const QVector<qreal> &values, const QV
         while (last + 1 < n && write.at(last + 1))
             ++last;
         col->replaceValues(row, values.mid(row, last - row + 1));
+        clearFormulasInRows(col, row, last);
         row = last + 1;
     }
 }
@@ -2296,10 +2316,12 @@ void Table::clearSelectedCells()
                 for (int j = 0; j < i.size(); j++)
                     empties << QString();
                 col_ptr->replaceTexts(i.start(), empties);
+                clearFormulasInRows(col_ptr, i.start(), i.end());
             } else {
                 for (int r = i.start(); r <= i.end(); ++r)
                     setMixedCellTextWithUndo(col_ptr, r, QString());
                 col_ptr->setInvalid(i, true);
+                clearFormulasInRows(col_ptr, i.start(), i.end());
             }
         }
         if (!formulaMode) {
