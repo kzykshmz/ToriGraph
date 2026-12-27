@@ -36,11 +36,14 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPair>
+#include <QRegularExpression>
 #include <QSet>
+#include <QTextDocument>
 #include <QVector>
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <typeinfo>
 
 #include <qwt_layout_metrics.h>
 #include <qwt_painter.h>
@@ -378,6 +381,7 @@ void ScaleDraw::setLabelFormat(char f, int prec)
 {
     d_fmt = f;
     d_prec = prec;
+    d_choice_made = false;
 }
 
 /*!
@@ -398,7 +402,227 @@ void ScaleDraw::labelFormat(char &f, int &prec) const
     prec = d_prec;
 }
 
+double tickLabelGapPx(double distPx, const QSizeF &a, const QSizeF &b, double rotationDeg,
+                      bool horizontalAxis)
+{
+    const double rot = std::abs(rotationDeg) * 3.14159265358979323846 / 180.0;
+    if (rotationDeg == 0.0)
+        return distPx
+                - 0.5 * (horizontalAxis ? a.width() + b.width() : a.height() + b.height());
+    // shares of the distance across and along the text
+    const double across = std::abs(horizontalAxis ? std::sin(rot) : std::cos(rot));
+    const double along = std::abs(horizontalAxis ? std::cos(rot) : std::sin(rot));
+    double gap = -std::numeric_limits<double>::max();
+    if (across > 1e-6)
+        gap = std::max(gap, distPx - 0.5 * (a.height() + b.height()) / across);
+    if (along > 1e-6)
+        gap = std::max(gap, distPx - std::max(a.width(), b.width()) / along);
+    return gap;
+}
+
+QString axisValueText(const QwtScaleDraw *axis, double value)
+{
+    const auto *sd = dynamic_cast<const ScaleDraw *>(axis);
+    return sd ? sd->valueText(value) : axis->label(value).text();
+}
+
+QString ScaleDraw::valueText(double value) const
+{
+    QString text = label(value).text();
+    if (!d_left_out.isEmpty() || !d_short_format.isEmpty()) {
+        QString shortFormat;
+        shortFormat.swap(d_short_format);
+        text = tickText(value).text();
+        d_short_format.swap(shortFormat);
+    }
+    return text;
+}
+
+QVector<ScaleDraw::TickLabel> ScaleDraw::tickLabels(const QFont &font, double lengthPx) const
+{
+    QVector<TickLabel> labels;
+    const double p1 = map().p1();
+    const double len = map().p2() - p1;
+    if (len == 0.0)
+        return labels;
+    const QwtScaleDiv &div = scaleDiv();
+    for (double v : div.ticks(QwtScaleDiv::MajorTick)) {
+        const QwtText text = div.contains(v) ? tickText(v) : QwtText();
+        const double px = (map().xTransform(v) - p1) / len * lengthPx;
+        if (text.isEmpty() || !std::isfinite(px))
+            continue;
+        QSizeF size = text.textSize(font);
+        if (Qt::mightBeRichText(text.text())) // the empty margin of a QTextDocument
+            size = QSizeF(qMax(1.0, size.width() - 8.0), qMax(1.0, size.height() - 8.0));
+        labels.append({ v, px, size });
+    }
+    std::sort(labels.begin(), labels.end(),
+              [](const TickLabel &a, const TickLabel &b) { return a.value < b.value; });
+    return labels;
+}
+
+bool ScaleDraw::labelsFit(const TickLabel &a, const TickLabel &b, double rotation,
+                          double minGap) const
+{
+    const bool horizontal = orientation() == Qt::Horizontal;
+    return tickLabelGapPx(std::fabs(b.px - a.px), a.size, b.size, rotation, horizontal)
+            >= (horizontal && rotation == 0.0 ? minGap : -1.5);
+}
+
+//! Labels side by side need about the width of a space between them.
+static double minTickLabelGap(const QFont &font)
+{
+    return qMax(3.0, 0.25 * QFontMetricsF(font).height());
+}
+
+bool ScaleDraw::tickLabelsFit(double rotation, const QFont &font, double lengthPx) const
+{
+    const QVector<TickLabel> labels = tickLabels(font, lengthPx);
+    const double minGap = minTickLabelGap(font);
+    for (int i = 0; i + 1 < labels.size(); ++i) {
+        if (!labelsFit(labels[i], labels[i + 1], rotation, minGap))
+            return false;
+    }
+    return true;
+}
+
+void ScaleDraw::chooseLabels() const
+{
+    const QwtScaleDiv &div = scaleDiv();
+    const QwtValueList &major = div.ticks(QwtScaleDiv::MajorTick);
+    const double key[8] = { div.lowerBound(),
+                            div.upperBound(),
+                            double(major.size()),
+                            major.isEmpty() ? 0.0 : major.first(),
+                            major.isEmpty() ? 0.0 : major.last(),
+                            map().p2() - map().p1(),
+                            labelRotation(),
+                            double(alignment()) };
+    if (d_choice_made && std::equal(key, key + 8, d_choice_key) && d_choice_font == d_axis_font)
+        return;
+    std::copy(key, key + 8, d_choice_key);
+    d_choice_font = d_axis_font;
+    d_choice_made = true;
+    d_left_out.clear();
+    d_short_format.clear();
+    const double length = std::fabs(key[5]);
+    if (!d_has_axis_font || length < 20.0 || major.size() < 2)
+        return;
+
+    const double rotation = labelRotation();
+    // A label may reach past the end of the axis by about the margin beside a frame.
+    const auto fitInside = [&]() {
+        for (const TickLabel &l : tickLabels(d_axis_font, length)) {
+            if (qMax(0.5 * l.size.width() - l.px, l.px + 0.5 * l.size.width() - length)
+                > 0.2 * length)
+                return false;
+        }
+        return tickLabelsFit(rotation, d_axis_font, length);
+    };
+    const bool sideBySide = orientation() == Qt::Horizontal && rotation == 0.0;
+    if (sideBySide ? fitInside() : tickLabelsFit(rotation, d_axis_font, length))
+        return;
+    QVector<double> values;
+    for (double v : major) {
+        if (div.contains(v))
+            values.append(v);
+    }
+    if (orientation() == Qt::Horizontal) // shorter texts make no room between lines
+        d_short_format = shortFormat(values);
+    if (sideBySide && !d_short_format.isEmpty() && !fitInside()) { // the time below the date
+        static const QRegularExpression gap(QStringLiteral("(?<=[dMy])\\s+(?=[hH])"));
+        if (!d_short_format.contains(QLatin1Char('\'')))
+            d_short_format.replace(gap, QStringLiteral("\n"));
+    }
+    if (tickLabelsFit(rotation, d_axis_font, length))
+        return;
+
+    const QVector<TickLabel> labels = tickLabels(d_axis_font, length);
+    const double minGap = minTickLabelGap(d_axis_font);
+    const int n = labels.size();
+    if (n < 2)
+        return;
+    double minDist = length, maxDist = 0.0;
+    for (int i = 0; i + 1 < n; ++i) {
+        const double dist = std::fabs(labels[i + 1].px - labels[i].px);
+        minDist = qMin(minDist, dist);
+        maxDist = qMax(maxDist, dist);
+    }
+    // At uneven ticks (1000/T, an axis break, a list of the user) a missing number cannot be read
+    // from its neighbours: all stay, and the layout check reports them.
+    if (maxDist > 1.1 * minDist)
+        return;
+    // Every k-th label: of numbers the round ones (0, 10000, 20000 of a step of 5000), of names
+    // and dates from the first one.
+    const double step = labels[1].value - labels[0].value;
+    const double index0 = labels[0].value / step;
+    const bool multiples = typeid(*this) == typeid(ScaleDraw) && std::fabs(index0) < 1e9
+            && std::fabs(index0 - std::round(index0)) < 1e-6
+            && std::fabs(labels[n - 1].value - labels[0].value - (n - 1) * step)
+                    < 1e-6 * std::fabs(step);
+    QVector<int> kept;
+    const auto tryEvery = [&](int k, int from) {
+        QVector<int> chosen;
+        for (int i = from; i < n; i += k) {
+            if (!chosen.isEmpty()
+                && !labelsFit(labels[chosen.last()], labels[i], rotation, minGap))
+                return false;
+            chosen.append(i);
+        }
+        if (chosen.size() < 2)
+            return false;
+        kept = chosen;
+        return true;
+    };
+    const auto isRound = [](int k) {
+        while (k % 10 == 0)
+            k /= 10;
+        return k == 1 || k == 2 || k == 4 || k == 5;
+    };
+    for (int k = 1; k < n && kept.isEmpty(); ++k) {
+        if (!multiples)
+            tryEvery(k, 0);
+        else if (isRound(k))
+            tryEvery(k, int(((-qint64(std::llround(index0))) % k + k) % k));
+    }
+    for (int k = 2; k < n && kept.isEmpty(); ++k) {
+        for (int from = 0; from < k && kept.isEmpty(); ++from)
+            tryEvery(k, from);
+    }
+    if (kept.isEmpty())
+        kept.append(n / 2);
+    for (int i = 0; i < n; ++i) {
+        if (!std::binary_search(kept.begin(), kept.end(), i))
+            d_left_out.append(labels[i].value);
+    }
+    std::sort(d_left_out.begin(), d_left_out.end());
+}
+
 QwtText ScaleDraw::label(double value) const
+{
+    chooseLabels();
+    if (!d_show_all && std::binary_search(d_left_out.begin(), d_left_out.end(), value))
+        return QwtText();
+    return tickText(value);
+}
+
+QString ScaleDraw::shortTimeFormat(const QString &format, const QVector<QTime> &times)
+{
+    static const QRegularExpression ms(QStringLiteral("[.:]z+"));
+    static const QRegularExpression seconds(QStringLiteral("(?<=m):s+(?![.:]z)"));
+    if (format.contains(QLatin1Char('\'')))
+        return format;
+    QString text = format;
+    if (std::all_of(times.begin(), times.end(), [](const QTime &t) { return t.msec() == 0; }))
+        text.remove(ms);
+    if (text.contains(QLatin1Char('h'), Qt::CaseInsensitive)
+        && std::all_of(times.begin(), times.end(),
+                       [](const QTime &t) { return t.second() == 0 && t.msec() == 0; }))
+        text.remove(seconds);
+    return text;
+}
+
+QwtText ScaleDraw::tickText(double value) const
 {
     double v = transformValue(value);
     if (!std::isfinite(v))
@@ -663,8 +887,10 @@ QFont ScaleDraw::axisFontHint() const
 
 void ScaleDraw::syncLayoutMetrics(int axisLengthPx, const QFont &font)
 {
-    if (d_cached_layout_len != axisLengthPx || !d_has_axis_font || d_axis_font != font) {
+    if (d_cached_layout_len != axisLengthPx || d_cached_rotation != labelRotation()
+        || !d_has_axis_font || d_axis_font != font) {
         d_cached_layout_len = axisLengthPx;
+        d_cached_rotation = labelRotation();
         d_axis_font = font;
         d_has_axis_font = true;
         invalidateCache();
@@ -673,8 +899,18 @@ void ScaleDraw::syncLayoutMetrics(int axisLengthPx, const QFont &font)
 
 int ScaleDraw::extent(const QPen &pen, const QFont &font) const
 {
-    const_cast<ScaleDraw *>(this)->syncLayoutMetrics(length(), font);
+    auto *self = const_cast<ScaleDraw *>(this);
+    self->syncLayoutMetrics(length(), font);
+    chooseLabels();
+    // Labels that are left out keep their room: otherwise a narrower column of numbers would make
+    // the frame larger, the labels would fit again, and the frame would never settle.
+    d_show_all = !d_left_out.isEmpty();
+    if (d_show_all)
+        self->QwtScaleDraw::invalidateCache();
     const int ext = QwtScaleDraw::extent(pen, font);
+    if (d_show_all)
+        self->QwtScaleDraw::invalidateCache();
+    d_show_all = false;
     if (d_colorbar_border) {
         const QwtMetricsMap map = QwtPainter::metricsMap();
         const int extra = map.isIdentity() ? 6 : map.screenToLayoutX(6);
@@ -687,6 +923,9 @@ void ScaleDraw::drawLabel(QPainter *painter, double value) const
 {
     if (painter)
         const_cast<ScaleDraw *>(this)->syncLayoutMetrics(length(), painter->font());
+    // Qwt clears the flags of the labels it caches; the time belongs below the middle of the date.
+    if (painter && d_short_format.contains(QLatin1Char('\n')))
+        const_cast<QwtText &>(tickLabel(painter->font(), value)).setRenderFlags(Qt::AlignHCenter);
     QwtScaleDraw::drawLabel(painter, value);
 }
 
@@ -809,7 +1048,7 @@ void ScaleDraw::drawBackbone(QPainter *painter) const
 
 QwtTextScaleDraw::QwtTextScaleDraw(const QMap<int, QString> &list) : labels(list) { }
 
-QwtText QwtTextScaleDraw::label(double value) const
+QwtText QwtTextScaleDraw::tickText(double value) const
 {
     if (!std::isfinite(value))
         return QwtText();
@@ -842,17 +1081,29 @@ QString TimeScaleDraw::origin()
     return t_origin.toString("hh:mm:ss.zzz");
 }
 
-QwtText TimeScaleDraw::label(double value) const
+QTime TimeScaleDraw::timeAt(double value) const
 {
     if (!std::isfinite(value) || value < -9e18 || value > 9e18)
-        return QwtText();
+        return QTime();
     // Compute in 64-bit ms modulo 24h before QTime::addMSecs(int) so spans >= 24.85 days never
     // overflow 32-bit int.
     constexpr qint64 kMsPerDay = 86400000LL;
     const qint64 ms = static_cast<qint64>(std::llround(value));
     const int dayMs = static_cast<int>(ms % kMsPerDay);
-    const QTime t = t_origin.addMSecs(dayMs);
-    return QwtText(t.toString(t_format));
+    return t_origin.addMSecs(dayMs);
+}
+
+QwtText TimeScaleDraw::tickText(double value) const
+{
+    return QwtText(timeAt(value).toString(shownFormat(t_format)));
+}
+
+QString TimeScaleDraw::shortFormat(const QVector<double> &ticks) const
+{
+    QVector<QTime> times;
+    for (double v : ticks)
+        times.append(timeAt(v));
+    return shortTimeFormat(t_format, times);
 }
 
 /*****************************************************************************
@@ -870,7 +1121,7 @@ QString DateScaleDraw::origin()
     return t_origin.toString();
 }
 
-QwtText DateScaleDraw::label(double value) const
+QwtText DateScaleDraw::tickText(double value) const
 {
     QDate t;
     if (t_origin.isValid())
@@ -896,10 +1147,10 @@ QString DateTimeScaleDraw::origin()
     return d_origin.toString(d_format);
 }
 
-QwtText DateTimeScaleDraw::label(double value) const
+QDateTime DateTimeScaleDraw::dateTimeAt(double value) const
 {
     if (!std::isfinite(value))
-        return QwtText();
+        return QDateTime();
 
     // ColumnMode::DateTime values (PlotCurve/VectorCurve/AxesDialog) are stored as absolute
     // Julian Days (>= ~1.72e6 for AD dates, ~2.44e6 around 1970..2030), while PlotCurve also
@@ -911,18 +1162,29 @@ QwtText DateTimeScaleDraw::label(double value) const
 
     if (d_origin.isValid() && value < kJulianDayAd1) {
         if (std::fabs(value) > 1e11)
-            return QwtText();
+            return QDateTime();
         const qint64 offsetMs = static_cast<qint64>(std::llround(value * kMsPerDay));
-        const QDateTime dt = d_origin.addMSecs(offsetMs);
-        return QwtText(dt.toString(d_format));
+        return d_origin.addMSecs(offsetMs);
     }
 
     const double epochDays = value - kJulianUnixEpoch;
     if (std::fabs(epochDays) > 1e11)
-        return QwtText();
+        return QDateTime();
     const qint64 epochMs = static_cast<qint64>(std::llround(epochDays * kMsPerDay));
-    const QDateTime dt = QDateTime::fromMSecsSinceEpoch(epochMs);
-    return QwtText(dt.toString(d_format));
+    return QDateTime::fromMSecsSinceEpoch(epochMs);
+}
+
+QwtText DateTimeScaleDraw::tickText(double value) const
+{
+    return QwtText(dateTimeAt(value).toString(shownFormat(d_format)));
+}
+
+QString DateTimeScaleDraw::shortFormat(const QVector<double> &ticks) const
+{
+    QVector<QTime> times;
+    for (double v : ticks)
+        times.append(dateTimeAt(v).time());
+    return shortTimeFormat(d_format, times);
 }
 
 /*****************************************************************************
@@ -933,7 +1195,7 @@ QwtText DateTimeScaleDraw::label(double value) const
 
 WeekDayScaleDraw::WeekDayScaleDraw(NameFormat format) : d_format(format) { }
 
-QwtText WeekDayScaleDraw::label(double value) const
+QwtText WeekDayScaleDraw::tickText(double value) const
 {
     int val = int(transformValue(value)) % 7;
 
@@ -967,7 +1229,7 @@ QwtText WeekDayScaleDraw::label(double value) const
 
 MonthScaleDraw::MonthScaleDraw(NameFormat format) : d_format(format) { }
 
-QwtText MonthScaleDraw::label(double value) const
+QwtText MonthScaleDraw::tickText(double value) const
 {
     int val = int(transformValue(value)) % 12;
 

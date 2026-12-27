@@ -290,6 +290,8 @@ public:
 
     QUndoStack *undoStack() const { return d_undo_stack; }
     bool isRestoringSnapshot() const { return d_is_restoring_snapshot; }
+    //! While a preset sets fonts, page and frame one after the other, the names keep their angle.
+    bool keepsLabelAngles() const { return d_keep_label_angles; }
     void beginSuppressUndo();
     void endSuppressUndo();
     bool isUndoSuppressed() const { return d_undo_suppress_depth > 0; }
@@ -661,6 +663,7 @@ private:
     //! px of the whole grid, empty when it fits); arrangeLayers(bool, bool) then widens the page.
     QSize d_arrange_overflow_px;
     bool d_growing_page_for_layout = false;
+    bool d_keep_label_angles = false;
     bool d_allow_page_growth_for_layout = false;
     QSizeF d_layout_page_grown_from;
     QPointer<QWidget> d_passthrough_source;

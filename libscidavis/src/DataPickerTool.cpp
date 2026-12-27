@@ -32,6 +32,7 @@
 #include "Graph.h"
 #include "MultiLayer.h"
 #include "Plot.h"
+#include "ScaleDraw.h"
 #include "FunctionCurve.h"
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
@@ -726,8 +727,8 @@ QwtText DataPickerTool::trackerText(const QwtDoublePoint &point) const
 {
     if (!plot() || !plot()->axisScaleDraw(xAxis()) || !plot()->axisScaleDraw(yAxis()))
         return QwtText();
-    return plot()->axisScaleDraw(xAxis())->label(point.x()).text() + ", "
-            + plot()->axisScaleDraw(yAxis())->label(point.y()).text();
+    return axisValueText(plot()->axisScaleDraw(xAxis()), point.x()) + ", "
+            + axisValueText(plot()->axisScaleDraw(yAxis()), point.y());
 }
 
 QString DataPickerTool::dataInfoText() const

@@ -850,7 +850,11 @@ bool hasSameAxisTickCollision(Graph *g, Plot *plt, int ax)
     for (double tv : sdiv->ticks(QwtScaleDiv::MajorTick)) {
         if (!std::isfinite(tv) || tv < lo - spanEps || tv > hi + spanEps)
             continue;
-        const QwtText qtLbl = sd->label(tv);
+        // wanted labels that are left out for lack of room count, see TICK_LABEL_COLLISION
+        const auto *all = g->wantsEveryTickLabel(ax) ? dynamic_cast<const ScaleDraw *>(sd) : nullptr;
+        QwtText qtLbl = sd->label(tv);
+        if (all && qtLbl.isEmpty())
+            qtLbl = all->tickText(tv);
         const QString lblText = qtLbl.text().trimmed();
         if (lblText.isEmpty())
             continue;
@@ -1524,24 +1528,6 @@ bool safeScaleMapTransform(const QwtScaleMap &map, double val, int &outPx)
 
 namespace rpc_internal {
 
-double tickLabelGapPx(double distPx, const QSizeF &a, const QSizeF &b, int rotationDeg,
-                      bool horizontalAxis)
-{
-    const double rot = std::abs(double(rotationDeg)) * 3.14159265358979323846 / 180.0;
-    if (rotationDeg == 0)
-        return distPx
-                - 0.5 * (horizontalAxis ? a.width() + b.width() : a.height() + b.height());
-    // shares of the distance across and along the text
-    const double across = std::abs(horizontalAxis ? std::sin(rot) : std::cos(rot));
-    const double along = std::abs(horizontalAxis ? std::cos(rot) : std::sin(rot));
-    double gap = -std::numeric_limits<double>::max();
-    if (across > 1e-6)
-        gap = std::max(gap, distPx - 0.5 * (a.height() + b.height()) / across);
-    if (along > 1e-6)
-        gap = std::max(gap, distPx - std::max(a.width(), b.width()) / along);
-    return gap;
-}
-
 QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJsonObject &params)
 {
     const double padFraction = std::clamp(
@@ -2177,10 +2163,11 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 // Rung 4a: Category axis -> rotate -35 deg first instead of dropping category labels
                 if (isCatAxis && horiz && allowTickRotation && g->labelsRotation(ax) == 0
                     && catLabels.size() <= 16) {
-                    g->setAxisLabelRotation(ax, -35);
+                    g->tiltCategoryLabels(ax);
                     g->replot();
                     actionsTaken.append(
-                            QStringLiteral("Rotated category tick labels -35 deg on layer %1 axis '%2'")
+                            QStringLiteral("Rotated category tick labels %1 deg on layer %2 axis '%3'")
+                                    .arg(g->labelsRotation(ax))
                                     .arg(li)
                                     .arg(axisKey));
                     continue;
@@ -2224,7 +2211,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     QStringList tickStrs;
                     for (double tv : sdiv->ticks(QwtScaleDiv::MajorTick)) {
                         if (tv >= loB - 1e-7 * spanB && tv <= hiB + 1e-7 * spanB) {
-                            const QString s = sd->label(tv).text().trimmed();
+                            const QString s = axisValueText(sd, tv).trimmed();
                             if (!s.isEmpty())
                                 tickStrs.append(s);
                         }
@@ -2331,7 +2318,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         int maxChars = 0;
                         static const QRegularExpression kTickHtmlStripRx(QStringLiteral("<[^>]*>"));
                         for (double tv : sdiv->ticks(QwtScaleDiv::MajorTick)) {
-                            const QwtText qtLbl = sd ? sd->label(tv) : QwtText(QString::number(tv, 'g', 6));
+                            const QwtText qtLbl = sd ? QwtText(axisValueText(sd, tv))
+                                                      : QwtText(QString::number(tv, 'g', 6));
                             QString plainTxt = qtLbl.text();
                             plainTxt.remove(kTickHtmlStripRx);
                             plainTxt = plainTxt.trimmed();
@@ -2450,10 +2438,11 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     }
                 }
                 if (sameAxisCollides && horiz && allowTickRotation && std::abs(g->labelsRotation(ax)) < 35) {
-                    g->setAxisLabelRotation(ax, -35);
+                    g->tiltCategoryLabels(ax);
                     g->replot();
                     actionsTaken.append(
-                            QStringLiteral("Rotated tick labels -35 deg on layer %1 axis '%2'")
+                            QStringLiteral("Rotated tick labels %1 deg on layer %2 axis '%3'")
+                                    .arg(g->labelsRotation(ax))
                                     .arg(li)
                                     .arg(axisKey));
                 } else if (sameAxisCollides && curAxPt > 7.0) {

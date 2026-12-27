@@ -62,6 +62,7 @@
 #include <QListWidget>
 #include <QPointer>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QShowEvent>
 #include <QSpinBox>
@@ -335,6 +336,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
 {
     const bool suppressUndo = property("torigraph_suppress_preset_undo").toBool();
     const QString beforeSnap = suppressUndo ? QString() : captureUndoSnapshot();
+    QScopedValueRollback<bool> keepLabelAngles(d_keep_label_angles, true);
     clearCtrlFontGestureBaseline();
     d_user_zoomed = false;
     d_applied_style_preset_id = spec.id;
@@ -979,7 +981,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                                 ? plot->plotLayout()->canvasRect().width()
                                 : qMax(140, qRound(0.70 * qMax(160, canvas ? canvas->width() : 321)));
                         if (sumCatW > qRound(0.84 * double(estW)))
-                            gr->setAxisLabelRotation(QwtPlot::xBottom, -35);
+                            gr->tiltCategoryLabels(QwtPlot::xBottom);
                         continue;
                     }
                     plot->setAxisMaxMinor(a, 0);
@@ -1034,7 +1036,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                                     : qMax(140,
                                            qRound(0.70 * qMax(160, canvas ? canvas->width() : 321)));
                             if (sumCatW > qRound(0.84 * double(estW)))
-                                gr->setAxisLabelRotation(QwtPlot::xBottom, -35);
+                                gr->tiltCategoryLabels(QwtPlot::xBottom);
                         }
                         const int opp = (a == QwtPlot::xBottom) ? QwtPlot::xTop
                                 : (a == QwtPlot::yLeft)         ? QwtPlot::yRight
@@ -1111,7 +1113,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                     int sumW = 0;
                     for (int ti = 0; ti < ticksList.size(); ++ti) {
                         const QString lbl = plot->axisScaleDraw(a)
-                                ? plot->axisScaleDraw(a)->label(ticksList[ti]).text()
+                                ? axisValueText(plot->axisScaleDraw(a), ticksList[ti])
                                 : QString::number(ticksList[ti], 'g', 6);
                         sumW += tfm.horizontalAdvance(lbl) + 4;
                     }
@@ -1314,13 +1316,16 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                     const int finalCw = qMax(60, pl->plotLayout()->canvasRect().width());
                     const int slotW = finalCw / qMax(1, cMap.size());
                     if (sumW > qRound(0.82 * double(finalCw)) || maxItemW + minGapPx > slotW) {
-                        gr->setAxisLabelRotation(QwtPlot::xBottom, -35);
+                        gr->tiltCategoryLabels(QwtPlot::xBottom);
                         pl->updateLayout();
                         anyPostRotated = true;
                     }
                 }
             }
         }
+        d_keep_label_angles = false;
+        for (Graph *gr : layersList())
+            anyPostRotated = (gr && gr->fitCategoryLabels()) || anyPostRotated;
         if (anyPostRotated) {
             if (isSquarePagePreset)
                 applySquareCanvasFrame70Percent();

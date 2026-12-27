@@ -70,6 +70,7 @@
 #include <algorithm>
 #include <limits>
 #include <mutex>
+#include <typeinfo>
 
 #include <QApplication>
 #include <QFontMetricsF>
@@ -1368,7 +1369,8 @@ void Graph::showAxis(int axis, AxisType type, const QString &formatInfo, Table *
             break;
         }
 
-        setAxisLabelRotation(axis, rotation);
+        if (rotation != labelsRotation(axis))
+            setAxisLabelRotation(axis, rotation);
     }
 
     sclDraw = (ScaleDraw *)d_plot->axisScaleDraw(axis);
@@ -1563,6 +1565,69 @@ void Graph::setLabelsDateTimeFormat(int axis, AxisType type, const QString &form
 
 void Graph::setAxisLabelRotation(int axis, int rotation)
 {
+    if (axis >= 0 && axis < QwtPlot::axisCnt)
+        d_label_rotation_set[axis] = true;
+    applyAxisLabelRotation(axis, rotation);
+}
+
+bool Graph::wantsEveryTickLabel(int axis) const
+{
+    const QwtScaleDraw *sd = d_plot->axisScaleDraw(axis);
+    return dynamic_cast<const QwtTextScaleDraw *>(sd)
+            || (d_user_step[axis] > 0.0 && sd && typeid(*sd) == typeid(ScaleDraw));
+}
+
+void Graph::tiltCategoryLabels(int axis)
+{
+    if (!dynamic_cast<const QwtTextScaleDraw *>(d_plot->axisScaleDraw(axis))) {
+        setAxisLabelRotation(axis, -35);
+        return;
+    }
+    d_label_rotation_set[axis] = false;
+    d_min_category_tilt[axis] = -35;
+    fitCategoryLabels();
+}
+
+bool Graph::fitCategoryLabels()
+{
+    bool changed = false;
+    for (int axis : { int(QwtPlot::xBottom), int(QwtPlot::xTop) }) {
+        if (d_label_rotation_set[axis])
+            continue;
+        const auto *sd = dynamic_cast<const QwtTextScaleDraw *>(d_plot->axisScaleDraw(axis));
+        const QwtScaleWidget *sw = d_plot->axisWidget(axis);
+        const int shown = labelsRotation(axis);
+        int tilt = 0;
+        if (sd && sw && d_plot->axisEnabled(axis)
+            && sd->hasComponent(QwtAbstractScaleDraw::Labels)) {
+            const double length = d_plot->plotLayout()->canvasRect().width();
+            // Turned back only with some room to spare: the angle changes the length itself.
+            const auto fits = [&](int angle) {
+                return sd->tickLabelsFit(angle, sw->font(), angle > shown ? 0.9 * length : length);
+            };
+            tilt = d_min_category_tilt[axis];
+            if (multiLayerParent() && multiLayerParent()->keepsLabelAngles()) {
+                tilt = qMin(tilt, shown);
+            } else {
+                if (tilt == 0 && !fits(0))
+                    tilt = -35;
+                if (tilt == -35 && !fits(-35))
+                    tilt = -90;
+            }
+        }
+        if (tilt != shown) {
+            LockedFrameKeeper keepFrame(multiLayerParent());
+            applyAxisLabelRotation(axis, tilt);
+            d_plot->updateLayout();
+            keepFrame.restore();
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+void Graph::applyAxisLabelRotation(int axis, int rotation)
+{
     if (axis == QwtPlot::xBottom) {
         if (rotation > 0)
             d_plot->setAxisLabelAlignment(axis, Qt::AlignRight | Qt::AlignVCenter);
@@ -1578,6 +1643,8 @@ void Graph::setAxisLabelRotation(int axis, int rotation)
         else if (rotation == 0)
             d_plot->setAxisLabelAlignment(axis, Qt::AlignHCenter | Qt::AlignTop);
     }
+    if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(axis)))
+        sd->invalidateCache(); // the angle decides which labels have room
     d_plot->setAxisLabelRotation(axis, (double)rotation);
 }
 
@@ -4088,7 +4155,7 @@ void Graph::setCustomTickLabels(int axis, const QVector<double> &positions,
             setLabelsNumericFormat(axis, d_plot->axisLabelFormat(axis),
                                    d_plot->axisLabelPrecision(axis), axesFormulas[axis]);
             if (labelsRotation(axis) != 0)
-                setAxisLabelRotation(axis, 0);
+                applyAxisLabelRotation(axis, 0);
             d_plot->setAxisMaxMajor(axis, 8);
             d_plot->setAxisMaxMinor(axis, 2);
             d_plot->setMinorTicksType(axis, ScaleDraw::In);
@@ -4115,7 +4182,7 @@ void Graph::setCustomTickLabels(int axis, const QVector<double> &positions,
     if (std::fabs(d_custom_tick_rotation[axis]) > 1e-6)
         setAxisLabelRotation(axis, qRound(d_custom_tick_rotation[axis]));
     else if (labelsRotation(axis) != 0)
-        setAxisLabelRotation(axis, 0);
+        applyAxisLabelRotation(axis, 0);
 
     syncCustomAndWeibullAxes();
 

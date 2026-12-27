@@ -156,7 +156,14 @@ public:
         const bool inv = testAttribute(QwtScaleEngine::Inverted);
         if (d_local_days && isDateRange(x1, x2)) {
             double d1 = toLocalDay(x1), d2 = toLocalDay(x2), step = stepSize;
+            const double first = std::floor(d1 + 1e-7), last = std::ceil(d2 - 1e-7);
+            const bool severalDays = hasSeveralMidnights(d1, d2);
             QwtLinearScaleEngine::autoScale(maxNumSteps, d1, d2, step);
+            if (step < 1.0 && severalDays) { // the same date at several ticks says nothing
+                d1 = first;
+                d2 = last;
+                step = 1.0;
+            }
             if (step >= 1.0) {
                 x1 = fromLocalDay(d1);
                 x2 = fromLocalDay(d2);
@@ -236,13 +243,23 @@ private:
             t = QDateTime(date, QTime::fromMSecsSinceStartOfDay(ms).addSecs(3600));
         return kUnixEpochJd + t.toMSecsSinceEpoch() / kMsPerDay;
     }
-    //! An invalid division if the automatic step is shorter than a day.
+    static bool hasSeveralMidnights(double d1, double d2)
+    {
+        return std::floor(qMax(d1, d2) + 1e-7) - std::ceil(qMin(d1, d2) - 1e-7) >= 1.0;
+    }
+    //! An invalid division if the range has no two midnights for ticks a day or more apart.
     QwtScaleDiv divideLocalDays(double x1, double x2, int maxMajSteps, int maxMinSteps,
                                 double stepSize) const
     {
-        const QwtScaleDiv days = QwtLinearScaleEngine::divideScale(
-                toLocalDay(x1), toLocalDay(x2), maxMajSteps, maxMinSteps, stepSize);
-        const QwtValueList major = days.ticks(QwtScaleDiv::MajorTick);
+        const double d1 = toLocalDay(x1), d2 = toLocalDay(x2);
+        QwtScaleDiv days = QwtLinearScaleEngine::divideScale(d1, d2, maxMajSteps, maxMinSteps,
+                                                             stepSize);
+        QwtValueList major = days.ticks(QwtScaleDiv::MajorTick);
+        if (stepSize == 0.0 && hasSeveralMidnights(d1, d2)
+            && (major.size() < 2 || std::fabs(major[1] - major[0]) < 1.0 - 1e-6)) {
+            days = QwtLinearScaleEngine::divideScale(d1, d2, maxMajSteps, maxMinSteps, 1.0);
+            major = days.ticks(QwtScaleDiv::MajorTick);
+        }
         if (major.size() < 2 || std::fabs(major[1] - major[0]) < 1.0 - 1e-6)
             return QwtScaleDiv();
         QwtValueList ticks[QwtScaleDiv::NTickTypes];
@@ -2498,7 +2515,26 @@ void Plot::updateLayout()
         setContentsMargins(0, 0, 0, 0);
     }
 
-    QwtPlot::updateLayout();
+    const auto bottomHeight = [this]() {
+        const QwtScaleWidget *sw = axisWidget(QwtPlot::xBottom);
+        return sw && axisEnabled(QwtPlot::xBottom) ? sw->scaleDraw()->extent(QPen(), sw->font()) : 0;
+    };
+    const auto layOutWidgets = [this]() {
+        QwtPlot::updateLayout();
+        for (int axis = 0; axis < QwtPlot::axisCnt; ++axis) {
+            QwtScaleWidget *sw = axisWidget(axis);
+            // A hidden widget (headless, export) gets its new length only when it is shown.
+            if (sw && axisEnabled(axis) && sw->testAttribute(Qt::WA_PendingResizeEvent)) {
+                QResizeEvent resized(sw->size(), sw->size());
+                QCoreApplication::sendEvent(sw, &resized);
+            }
+        }
+    };
+    const int heightBefore = bottomHeight();
+    layOutWidgets();
+    // The length of the axis decides whether date labels take one line or two.
+    if (bottomHeight() != heightBefore)
+        layOutWidgets();
 
     const double zoom = qMax(0.05, d_display_font_scale);
 
@@ -2897,6 +2933,7 @@ void Plot::replot()
     }
     updateLayout();
     if (Graph *g = qobject_cast<Graph *>(parent())) {
+        g->fitCategoryLabels();
         g->syncAutoAxisColors();
         g->syncPinnedLegendOnReplot();
         g->reinstallAxisEventFilters();

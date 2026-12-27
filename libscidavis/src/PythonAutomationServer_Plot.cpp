@@ -1026,6 +1026,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                     QString text;
                 };
                 QVector<TickBox> tickBoxes;
+                bool labelLeftOut = false;
                 if (plt && plt->axisScaleDiv(qwtAxis)) {
                     const QwtScaleDiv *sdiv = plt->axisScaleDiv(qwtAxis);
                     const double lo = std::min(sdiv->lowerBound(), sdiv->upperBound());
@@ -1049,6 +1050,13 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             lblText = qtLbl.text().trimmed();
                         }
                         lblArr.append(lblText);
+                        if (const auto *sd = dynamic_cast<const ScaleDraw *>(qwtSd);
+                            sd && showLabels && lblText.isEmpty()
+                            && g->wantsEveryTickLabel(qwtAxis)) {
+                            qtLbl = sd->tickText(tv);
+                            lblText = qtLbl.text().trimmed();
+                            labelLeftOut = labelLeftOut || !lblText.isEmpty();
+                        }
                         if (showLabels && !lblText.isEmpty()) {
                             const double px = double(plt->transform(qwtAxis, tv));
                             const QSizeF lsz = qtLbl.textSize(axFont);
@@ -1087,7 +1095,12 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             det[QStringLiteral("label_b")] = tickBoxes[ti + 1].text;
                             det[QStringLiteral("gap_px")] = safeJsonDouble(gap);
                             det[QStringLiteral("overlap_px")] = safeJsonDouble(std::max(0.0, -gap));
-                            const QString msg = (gap < 0.0)
+                            const QString msg = labelLeftOut
+                                    ? QStringLiteral("Tick labels '%1' and '%2' have no room side by side on layer %3 axis '%4': some labels are not drawn.")
+                                              .arg(tickBoxes[ti].text, tickBoxes[ti + 1].text)
+                                              .arg(li)
+                                              .arg(axisKey)
+                                    : (gap < 0.0)
                                     ? QStringLiteral("Tick labels '%1' and '%2' collide on layer %3 axis '%4' (overlap %5 px).")
                                               .arg(tickBoxes[ti].text, tickBoxes[ti + 1].text)
                                               .arg(li)
@@ -4197,7 +4210,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             g->enableAxis(QwtPlot::yRight, true);
             if (!sortedLabels.isEmpty()) {
                 invokeGraphSetCategoryLabels(d_app, g, QwtPlot::xBottom, sortedLabels);
-                g->setAxisLabelRotation(QwtPlot::xBottom, -35);
+                g->tiltCategoryLabels(QwtPlot::xBottom);
             }
             if (catCol >= 0) {
                 const QString xTitle = srcTable->column(catCol)

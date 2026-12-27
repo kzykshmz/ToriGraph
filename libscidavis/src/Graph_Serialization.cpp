@@ -2148,6 +2148,10 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
         if (g->d_weibull_prob_axis[a])
             setWeibullProbabilityAxis(a, true);
     }
+    for (int a = 0; a < 4; ++a) {
+        d_label_rotation_set[a] = g->d_label_rotation_set[a];
+        d_min_category_tilt[a] = g->d_min_category_tilt[a];
+    }
     setEnabledTickLabels(g->enabledTickLabels()); // setting category labels shows them
 
     if (g->d_is_polar) {

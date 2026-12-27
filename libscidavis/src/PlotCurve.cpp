@@ -47,6 +47,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
+#include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -257,6 +258,32 @@ bool DataCurve::updateData(Table *t, const QString &colName)
     return true;
 }
 
+//! Whether the date/time cells in \a rows are different days, all at midnight.
+static bool isWholeDays(const Column *col, const QList<int> &rows)
+{
+    QDate first;
+    bool several = false;
+    for (int row : rows) {
+        const QDateTime t = col->dateTimeAt(row);
+        if (!t.isValid() || t.time() != QTime(0, 0))
+            return false;
+        if (first.isNull())
+            first = t.date();
+        several = several || t.date() != first;
+    }
+    return several;
+}
+
+//! "yyyy-MM-dd hh:mm:ss.zzz" -> "yyyy-MM-dd"; other formats as they are.
+static QString dateOnlyFormat(const QString &format)
+{
+    static const QRegularExpression timeAfterDate(
+            QStringLiteral("^([^hHmsz']*d[^hHmsz']*?)\\s+[hH]{1,2}:m{1,2}(:s{1,2}([.:]z+)?)?"
+                           "(\\s*(ap|AP|a|A))?$"));
+    const QRegularExpressionMatch m = timeAfterDate.match(format);
+    return m.hasMatch() ? m.captured(1) : format;
+}
+
 QList<QVector<double>> DataCurve::convertData(const QList<Column *> &cols,
                                               const QList<int> &axes) const
 {
@@ -337,8 +364,11 @@ QList<QVector<double>> DataCurve::convertData(const QList<Column *> &cols,
                 }
             }
 
-            if (format.isEmpty())
+            if (format.isEmpty()) {
                 format = static_cast<DateTime2StringFilter *>(col->outputFilter())->format();
+                if (isWholeDays(col, valid_rows))
+                    format = dateOnlyFormat(format);
+            }
 
             reference_dates.push_back(QDate());
             reference_times.push_back(QTime());
