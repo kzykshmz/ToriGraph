@@ -99,6 +99,9 @@ public slots:
                  double yr, double zl, double zr);
 
     void clearData();
+    //! Shows the data again that clearData() took out: the worksheet columns \a association of
+    //! \a table, or \a matrix. False when a column of it is missing.
+    bool restoreData(Table *table, Matrix *matrix, const QString &association);
     bool hasData() { return sp->hasData(); };
 
     void updateData(Table *table);

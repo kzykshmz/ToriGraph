@@ -2998,6 +2998,16 @@ public:
         QHash<QwtPlotItem *, QPointer<future::Matrix>> matrices;
     };
     QList<Layer> layers;
+
+    //! what a 3D plot showed when it was cleared
+    struct Plot3D
+    {
+        QPointer<Graph3D> graph;
+        QPointer<Table> table;
+        QPointer<future::Matrix> matrix;
+        QString association;
+    };
+    QList<Plot3D> plots3D;
 };
 
 QObject *heldCurvesOwner(Table *t)
@@ -3095,6 +3105,54 @@ void takeSpectrogramsInto(const QList<MyWidget *> &windows, QObject *owner, Matr
     }
 }
 
+//! Notes in the holder of \a owner what the 3D plots for which \a uses is true show; the caller
+//! clears them then.
+template<typename Fn>
+void hold3DPlots(const QList<MyWidget *> &windows, QObject *owner, Fn &&uses)
+{
+    if (!owner)
+        return;
+    HeldRemovedCurves *held = HeldRemovedCurves::of(owner);
+    for (MyWidget *w : windows) {
+        auto *g = qobject_cast<Graph3D *>(w);
+        if (!g || !uses(g))
+            continue;
+        if (!held) {
+            held = new HeldRemovedCurves(owner);
+            heldCurvesOwners().append(QPointer<QObject>(owner));
+        }
+        HeldRemovedCurves::Plot3D p;
+        p.graph = g;
+        p.table = g->getTable();
+        if (g->matrix())
+            p.matrix = g->matrix()->d_future_matrix.data();
+        p.association = g->formula();
+        held->plots3D.append(p);
+    }
+}
+
+//! Fills the 3D plots of \a held whose table or matrix is back, and forgets those that cannot
+//! come back (their window or data deleted for good) or show something else by now.
+void restoreHeld3DPlots(HeldRemovedCurves *held)
+{
+    for (int i = held->plots3D.size() - 1; i >= 0; --i) {
+        const HeldRemovedCurves::Plot3D &p = held->plots3D.at(i);
+        Graph3D *g = p.graph.data();
+        if (g && !g->getTable() && !g->matrix() && !g->userFunction() && (p.table || p.matrix)) {
+            if (p.matrix) {
+                auto *view = static_cast<Matrix *>(p.matrix->view());
+                if (!p.matrix->parentAspect() || !view)
+                    continue;
+                g->restoreData(nullptr, view, p.association);
+            } else if (!p.table->d_future_table || !p.table->d_future_table->parentAspect()
+                       || !g->restoreData(p.table.data(), nullptr, p.association)) {
+                continue;
+            }
+        }
+        held->plots3D.removeAt(i);
+    }
+}
+
 //! Deletes the held curves in \a items, with the error bars of those curves (first, unlinked
 //! from a held curve that stays; a curve not held may be gone with a rebuilt layer, and it was
 //! unlinked from them when they were taken).
@@ -3186,7 +3244,8 @@ void restoreHeldCurves(QObject *owner, const QList<MyWidget *> &windows)
     if (!held)
         return;
     dropCurvesOfDeletedTables(held);
-    bool any = false;
+    restoreHeld3DPlots(held);
+    bool any = !held->plots3D.isEmpty();
     for (const HeldRemovedCurves::Layer &l : held->layers) {
         for (const Graph::TakenCurve &tc : l.taken.curves)
             any = any || tc.item;
@@ -3238,7 +3297,13 @@ void restoreHeldCurves(QObject *owner, const QList<MyWidget *> &windows)
         if (g)
             g->restoreTakenCurves(l.taken);
     }
-    delete held;
+    if (held->plots3D.isEmpty()) {
+        delete held;
+        return;
+    }
+    for (HeldRemovedCurves::Layer &l : held->layers)
+        Graph::discardTakenCurves(l.taken);
+    held->layers.clear();
 }
 
 } // namespace
@@ -3251,11 +3316,13 @@ void ApplicationWindow::takeCurvesOfRemovedTable(Table *t)
     for (int i = 0; i < t->numCols(); ++i)
         names << t->colName(i);
     takeCurvesInto(windowsList(), heldCurvesOwner(t), names);
+    hold3DPlots(windowsList(), heldCurvesOwner(t), [t](Graph3D *g) { return g->getTable() == t; });
 }
 
 void ApplicationWindow::takeSpectrogramsOfRemovedMatrix(Matrix *m, const QList<MyWidget *> &windows)
 {
     takeSpectrogramsInto(windows, heldCurvesOwner(m), m);
+    hold3DPlots(windows, heldCurvesOwner(m), [m](Graph3D *g) { return m && g->matrix() == m; });
 }
 
 void ApplicationWindow::takeCurvesOfRemovedColumn(Table *t, const QString &name)
@@ -3265,9 +3332,11 @@ void ApplicationWindow::takeCurvesOfRemovedColumn(Table *t, const QString &name)
     const int ci = t->colIndex(name);
     Column *col = (ci >= 0) ? t->column(ci) : nullptr;
     // held with the column (kept by the undo step that removes it); without it, with the table
-    takeCurvesInto(windowsList(), col ? static_cast<QObject *>(col) : heldCurvesOwner(t),
-                   QStringList() << name);
-    removeCurves(name); // what is left: 3D plots of the column
+    QObject *owner = col ? static_cast<QObject *>(col) : heldCurvesOwner(t);
+    takeCurvesInto(windowsList(), owner, QStringList() << name);
+    hold3DPlots(windowsList(), owner,
+                [&name](Graph3D *g) { return graph3DUsesColumnExact(g, name); });
+    removeCurves(name); // clears the 3D plots of the column
 }
 
 void ApplicationWindow::restoreCurvesOfReaddedTable(Table *t)

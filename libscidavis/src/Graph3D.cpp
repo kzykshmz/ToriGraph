@@ -2595,6 +2595,22 @@ void Graph3D::clearData()
     sp->update();
 }
 
+bool Graph3D::restoreData(Table *table, Matrix *matrix, const QString &association)
+{
+    int xCol = -1, yCol = -1, zCol = -1;
+    bool isXYZ = false;
+    if (!matrix && !parsePlotAssociationColumns(table, association, xCol, yCol, zCol, isXYZ))
+        return false;
+    plotAssociation = association;
+    d_matrix = matrix;
+    worksheet = matrix ? nullptr : table;
+    if (matrix)
+        updateMatrixData(matrix);
+    else
+        updateData(table);
+    return true;
+}
+
 void Graph3D::setBarsPlot()
 {
     if (pointStyle == VerticalBars)

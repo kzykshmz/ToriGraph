@@ -2020,6 +2020,93 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225x: a 3D plot is filled again when the column, the worksheet or the matrix it shows comes
+    // back with Undo
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        PythonAutomationServer *srv = app.pythonAutomationServer();
+        int id = 22600;
+        auto rpc = [&](const char *method, const QJsonObject &params) {
+            const QJsonObject resp = srv->handleRpcRequest(QJsonObject{
+                    { "jsonrpc", "2.0" }, { "id", ++id }, { "method", method }, { "params", params } });
+            const QString error = resp.value("error").toObject().value("message").toString();
+            if (!error.isEmpty())
+                std::cerr << "  [225x] " << method << ": " << error.toStdString() << std::endl;
+            check225(error.isEmpty(), "225x: the command");
+        };
+        auto shown = [&](const char *name) {
+            for (MyWidget *w : app.windowsList()) {
+                auto *g = qobject_cast<Graph3D *>(w);
+                if (g && g->name() == QLatin1String(name))
+                    return QStringLiteral("%1 %2 %3 %4..%5")
+                            .arg(g->hasData())
+                            .arg(g->getTable() ? g->getTable()->name() : QString(), g->formula())
+                            .arg(g->zStart())
+                            .arg(g->zStop());
+            }
+            return QString();
+        };
+        Table *t = table225(app, "Sheet3D", { "A", "B", "N" }, { 1, 2, 3, 4, 5 });
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 1, (r * r) % 7);
+            t->setCell(r, 2, 2 * r + 1);
+        }
+        const QString tn = t->name();
+        rpc("plot.3d_xyz", { { "table", tn }, { "x_col", "A" }, { "y_col", "B" }, { "z_col", "N" },
+                             { "style", "scatter" }, { "graph_name", "S3" } });
+        rpc("plot.3d_xyz", { { "table", tn }, { "x_col", "A" }, { "z_col", "N" },
+                             { "style", "ribbon" }, { "graph_name", "R3" } });
+        rpc("matrix.create", { { "name", "M3" },
+                               { "data", QJsonArray{ QJsonArray{ 1, 2, 3 }, QJsonArray{ 4, 5, 9 } } } });
+        rpc("plot.3d_matrix", { { "matrix", "M3" }, { "style", "surface" }, { "graph_name", "P3" } });
+        auto all = [&]() { return QStringList{ shown("S3"), shown("R3"), shown("P3") }; };
+        const QStringList before = all();
+        check225(before.filter(QRegularExpression("^1 ")).size() == 3, "225x: the 3D plots");
+        struct Step
+        {
+            const char *method;
+            QJsonObject params;
+            QList<int> cleared; // the plots it empties
+        };
+        const Step steps[] = {
+            { "table.remove_column", { { "table", tn }, { "col", "N" } }, { 0, 1 } },
+            { "table.remove_column", { { "table", tn }, { "col", "B" } }, { 0 } },
+            { "app.close_window", { { "name", tn } }, { 0, 1 } },
+            { "app.close_window", { { "name", "M3" } }, { 2 } },
+        };
+        for (const Step &s : steps) {
+            rpc(s.method, s.params);
+            for (int round = 0; round < 2; ++round) {
+                const QStringList out = all();
+                for (int i = 0; i < 3; ++i)
+                    check225(s.cleared.contains(i) ? out.at(i).startsWith("0 ")
+                                                   : out.at(i) == before.at(i),
+                             "225x: only the plots of the removed data are emptied");
+                rpc("app.undo", {});
+                if (all() != before)
+                    std::cerr << "  [225x] " << s.method << "\n    "
+                              << before.join(" | ").toStdString() << "\n    "
+                              << all().join(" | ").toStdString() << std::endl;
+                check225(all() == before, "225x: Undo must fill the 3D plots again");
+                if (round == 0)
+                    rpc("app.redo", {});
+            }
+        }
+        // two columns gone: the plot waits for both
+        rpc("table.remove_column", { { "table", tn }, { "col", "N" } });
+        rpc("table.remove_column", { { "table", tn }, { "col", "A" } });
+        rpc("app.undo", {});
+        check225(shown("S3").startsWith("0 "), "225x: one of the two columns is not enough");
+        rpc("app.undo", {});
+        check225(all() == before, "225x: both columns are back");
+        // the plot follows its data again
+        t->setCell(4, 2, 50.0);
+        check225(shown("S3") != before.at(0), "225x: an edit after Undo reaches the 3D plot");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;
