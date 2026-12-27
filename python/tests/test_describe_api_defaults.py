@@ -18,6 +18,7 @@ import torigraph as tg
 # defaults that only say how long / how fast to wait.
 NOT_COMPARED = {
     "app.batch",
+    "app.check_updates",
     "app.delete_style_preset",
     "app.grab_gui_diagnostic",
     "app.import_csv",
@@ -48,6 +49,7 @@ CALLS: Dict[str, Dict[str, Any]] = {
     "analysis.analyze_peaks": G,
     "analysis.batch_peaks": {**T, "x_col": "x", "y_cols": ["y", "y2"]},
     "analysis.compare_datasets": {**G, "model": "Gauss"},
+    "analysis.compare_models": {**G, "models": ["Linear", "Gauss"]},
     "analysis.fit_global": {**G, "model": "Gauss", "shared_params": []},
     "analysis.fit_implicit_odr": {**T, "x_col": "cos", "y_col": "sin"},
     "analysis.fit_linear": G,
@@ -65,6 +67,7 @@ CALLS: Dict[str, Dict[str, Any]] = {
     "curvemath.arrhenius": {"table": "Rates"},
     "curvemath.average_curves": G,
     "curvemath.bragg_convert": {"values": [43.32, 50.45, 74.13]},
+    "curvemath.differentiate": G,
     "curvemath.eis_fit": {"table": "Impedance"},
     "curvemath.eval": G,
     "curvemath.fill_between": G,
@@ -76,8 +79,10 @@ CALLS: Dict[str, Dict[str, Any]] = {
         "peak_temps": [285, 298, 312, 327],
     },
     "curvemath.kocks_mecking": G,
+    "curvemath.lookup_xy": {**G, "x": 3.1},
     "curvemath.normalize": G,
     "curvemath.offset_yield": G,
+    "curvemath.polygon_area": G,
     "curvemath.subtract_line": {**G, "x1": 0, "y1": 10, "x2": 10, "y2": 15},
     "curvemath.tauc": {"table": "Absorption"},
     "curvemath.vasp_band_dos": {"band_table": "T", "dos_table": "T"},
@@ -101,6 +106,9 @@ CALLS: Dict[str, Dict[str, Any]] = {
     "graph.apply_style_preset": G,
     "graph.arrange_layers": G,
     "graph.auto_layout": G,
+    "graph.auto_place_legend": G,
+    "graph.clear_reference_lines": G,
+    "graph.drop_columns": {**G, **T, "cols": ["e"]},
     "graph.export": {**G, "path": "defaults.png"},
     "graph.export_ole": G,
     "graph.fit_page_to_layers": G,
@@ -110,6 +118,7 @@ CALLS: Dict[str, Dict[str, Any]] = {
     "graph.merge_graphs": {"graphs": ["G", "Xrd"]},
     "graph.move_curve": {**G, "curve": 1},
     "graph.remove_marker": {**G, "id": 2},
+    "graph.set_3d_options": {"graph": "Surface", "colormap": "viridis"},
     "graph.set_aspect_ratio": G,
     "graph.set_axis": {**G, "title": "Strain"},
     "graph.set_axis_break": {**G, "start": 4, "end": 6},
@@ -118,6 +127,7 @@ CALLS: Dict[str, Dict[str, Any]] = {
     "graph.set_curve_style": {**G, "color": "#0072B2"},
     "graph.set_curve_visible": {**G, "curve": 0},
     "graph.set_grid": G,
+    "graph.set_legend": {**G, "position": "top_left"},
     "graph.set_page_size": {**G, "width": 120, "height": 80},
     "graph.set_panel_labels": G,
     "graph.set_stack_offsets": G,
@@ -142,6 +152,7 @@ CALLS: Dict[str, Dict[str, Any]] = {
     "plot.histogram": {**T, "cols": ["y", "y2"]},
     "plot.histogram_cumulative": T,
     "plot.matrix": M,
+    "plot.pareto": {"table": "Survival", "category_col": "t", "value_col": "event"},
     "plot.polar": T,
     "plot.pole_figure": {"table": "Pole"},
     "plot.remove_curve": G,
@@ -152,6 +163,7 @@ CALLS: Dict[str, Dict[str, Any]] = {
     "plot.xy": {**T, "x_col": "x", "y_cols": ["y"]},
     "signal.coherence": {**T, "x_col": "x", "y1_col": "y", "y2_col": "y2"},
     "signal.decimate": G,
+    "signal.envelope": G,
     "signal.fft": G,
     "signal.fft_filter": G,
     "signal.fsd": G,
@@ -275,10 +287,15 @@ def _fixture(app: tg.Session, method: str, base: Dict[str, Any]) -> None:
         m.set_formula("exp(-(x*x+y*y))")
         if "Map" in names:
             app.call("plot.matrix", matrix="M", graph_name="Map")
+    if "Surface" in names:
+        app.call("plot.3d_function", formula="sin(x)*cos(y)", graph_name="Surface")
     if "Book" in names:
         app.call("workbook.create", name="Book")
     if method == "graph.arrange_layers":
         app.call("graph.add_layer", graph="G")
+    elif method == "graph.clear_reference_lines":
+        app.call("graph.add_reference_line", graph="G", orientation="horizontal", value=5)
+        app.call("graph.add_shaded_band", graph="G", x=[0, 9], y_low=[2, 2], y_high=[5, 5])
     elif method == "graph.remove_marker":
         app.call("graph.add_text", graph="G", text="a", x=1, y=2)
     elif method == "graph.step_zoom_history":
