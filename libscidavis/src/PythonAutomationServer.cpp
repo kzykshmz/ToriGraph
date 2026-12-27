@@ -2395,6 +2395,27 @@ void validateParamsAgainstCatalogSchema(const QString &method, const QJsonObject
                             .arg(pName, method, typeSpec));
         }
     }
+
+    // table.get_info(name="Table1"): 'name' is no parameter of it, and without 'table' the call
+    // would answer for the active worksheet, which can be another one.
+    const QString target = method.section(QLatin1Char('.'), 0, 0);
+    if ((target == QLatin1String("table") || target == QLatin1String("matrix")
+         || target == QLatin1String("graph"))
+        && methodParams.contains(target)
+        && params.value(target).toString().trimmed().isEmpty()
+        && params.value(QStringLiteral("window")).toString().trimmed().isEmpty()) {
+        for (const char *key : { "name", "table", "matrix", "graph" }) {
+            const QString wrong = QLatin1String(key);
+            if (methodParams.contains(wrong) || params.value(wrong).toString().trimmed().isEmpty())
+                continue;
+            // (accepted by graph.apply_palette for 'palette')
+            if (wrong == QLatin1String("name") && methodParams.contains(QStringLiteral("palette")))
+                continue;
+            throwInvalidParams(QStringLiteral("'%1' is not a parameter of '%2'; name the window "
+                                              "with '%3'.")
+                                       .arg(wrong, method, target));
+        }
+    }
 }
 
 QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, bool standalone,
