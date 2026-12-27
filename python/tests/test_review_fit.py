@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import math
 import random
+import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -1087,3 +1089,37 @@ def test_fits_with_too_few_points_say_so(tg_app):
     t = _table(tg_app, X=[0, 1, 0, 1], Y=[0, 0, 1, 1], Z=[1, 2, 3, 5])
     res = tg_app.fit_surface_3d(model="gaussian2d", table=t, x_col="X", y_col="Y", z_col="Z")
     assert not res["ok"] and "7" in res["convergence_message"], res
+
+
+# Other names of a documented parameter
+ALIASES = {
+    "analysis.fit_global": {"shared"},
+    "analysis.fit_implicit_odr": {"shape"},
+    "analysis.fit_nonlinear": {"initial_values", "bootstrap_samples"},
+    "analysis.batch_peaks": {"baseline_mode"},
+}
+
+
+def test_describe_api_lists_every_parameter_of_the_fits(tg_app):
+    source = Path(__file__).parents[2] / "libscidavis/src/PythonAutomationServer_Analysis.cpp"
+    text = source.read_text(encoding="utf-8")
+    helpers = {
+        "resolveGraphAndCurveOrAutoPlot(": {"graph", "curve", "table", "x_col", "y_col"},
+        "resolveCurveXRange(": {"x_min", "x_max"},
+        "resolveMultiLayer(": {"graph"},
+        "resolveTable(": {"table"},
+    }
+    read = {}
+    for block in re.split(r"\n    if \(method == ", text)[1:]:
+        names = set(re.findall(r'params\s*(?:,|\.value\(|\.contains\()\s*QStringLiteral\("(\w+)"\)', block))
+        for helper, keys in helpers.items():
+            names |= keys if helper in block else set()
+        head = block[: block.index("{")]
+        for method in re.findall(r'"(analysis\.\w+)"', head):
+            read.setdefault(method, set()).update(names if head.count('"analysis.') == 1 else names - {"tau", "method"})
+    documented = {m["method"]: {p["name"] for p in m["params"]} for m in tg_app.describe_api()["methods"]}
+    assert len(read) > 15
+    missing = {
+        m: sorted(names - documented[m] - ALIASES.get(m, set())) for m, names in read.items() if m != "analysis.analyze_peaks"
+    }
+    assert not {m: names for m, names in missing.items() if names}
