@@ -798,3 +798,95 @@ def test_residuals_and_gadget_tables_are_written_in_one_go(tg_app):
     d = tg_app.table(res["table"]).get_data_dict()
     assert len(next(iter(d.values()))) == n
     assert took < 6
+
+
+FIT_X = [0.5 * i for i in range(21)]
+
+
+@pytest.mark.parametrize("model,free", [("Gauss", "xc"), ("Lorentz", "w"), ("Boltzmann", "x0")])
+@pytest.mark.parametrize("algorithm", ["", "simplex"])
+def test_parameters_without_influence_are_not_reported_as_exact(tg_app, model, free, algorithm):
+    t = _table(tg_app, X=FIT_X, Y=[5.0] * 21)
+    res = tg_app.fit_nonlinear(model, table=t, x_col="X", y_col="Y", plot_curve=False, algorithm=algorithm)
+    assert not res["converged"], res
+    assert res["errors"][free] is None, res
+    # the simplex may also run out of iterations on the flat valley
+    assert free in res["convergence_message"] or (algorithm and res["convergence_message"]), res
+
+
+def test_redundant_parameters_are_not_converged(tg_app):
+    rng = random.Random(3)
+    t = _table(tg_app, X=FIT_X, Y=[1 + 2 * v + 0.05 * rng.gauss(0, 1) for v in FIT_X])
+    kw = dict(table=t, x_col="X", y_col="Y", plot_curve=False)
+    res = tg_app.fit_nonlinear(formula="a*b*x+c", param_names=["a", "b", "c"], **kw)
+    assert not res["converged"], res
+    assert res["errors"]["a"] is None and res["errors"]["b"] is None
+    assert 0 < res["errors"]["c"] < 0.1  # determined, and its error as well
+    # one of the two fixed: an ordinary straight line
+    res = tg_app.fit_nonlinear(formula="a*b*x+c", param_names=["a", "b", "c"], fixed=["a"], **kw)
+    assert res["converged"], res
+    assert res["errors"]["b"] > 0
+
+
+@pytest.mark.parametrize("method", ["huber", "bisquare", "quantile"])
+def test_robust_line_far_from_x_zero_converges(tg_app, method):
+    rng = random.Random(3)
+    y = [1 + 2 * v + 0.05 * rng.gauss(0, 1) for v in FIT_X]
+    res = []
+    for offset in (0, 1e9):
+        kw = dict(table=_table(tg_app, X=[offset + v for v in FIT_X], Y=y), x_col="X", y_col="Y")
+        res.append(tg_app.fit_quantile(tau=0.5, **kw) if method == "quantile" else tg_app.fit_robust(method=method, **kw))
+        assert res[-1]["converged"], res[-1]
+    assert res[1]["slope"] == pytest.approx(res[0]["slope"], rel=1e-4)
+
+
+def test_polynomial_needs_enough_different_x_values(tg_app):
+    t = _table(tg_app, X=[1, 1, 1, 2, 2, 2, 2], Y=[1, 1.1, 0.9, 2, 2.1, 1.9, 2])
+    for order in (2, 3):
+        with pytest.raises(tg.ToriGraphError, match="distinct X"):
+            tg_app.fit_polynomial(order=order, table=t, x_col="X", y_col="Y")
+    t = _table(tg_app, X=[1, 1, 2, 2, 3, 3], Y=[1, 1.1, 2, 2.1, 2.9, 3])
+    assert tg_app.fit_polynomial(order=2, table=t, x_col="X", y_col="Y")["ok"]
+
+
+def test_collinear_predictors_have_no_standard_errors(tg_app):
+    rng = random.Random(3)
+    t = _table(
+        tg_app,
+        A=FIT_X,
+        B=[2 * v for v in FIT_X],
+        C=[rng.random() for _ in FIT_X],
+        K=[1.0] * 21,
+        Y=[1 + v + 0.1 * rng.gauss(0, 1) for v in FIT_X],
+    )
+    res = tg_app.fit_mlr(table=t, x_cols=["A", "B"], y_col="Y")
+    assert res["std_errors"][0] > 0
+    assert res["std_errors"][1:] == [None, None] and res["p_values"][1:] == [None, None], res
+    res = tg_app.fit_mlr(table=t, x_cols=["A", "K"], y_col="Y")
+    assert res["std_errors"][1] > 0
+    assert res["std_errors"][0] is None and res["std_errors"][2] is None, res
+    res = tg_app.fit_mlr(table=t, x_cols=["A", "C"], y_col="Y")
+    assert all(v > 0 for v in res["std_errors"]), res
+
+
+def test_logistic_fit_of_separated_groups_is_not_converged(tg_app):
+    t = _table(tg_app, A=FIT_X, Y=[0] * 10 + [1] * 11)
+    assert not tg_app.fit_logistic(t, "A", "Y")["converged"]
+
+
+def test_surface_fit_on_a_line_of_points_is_not_converged(tg_app):
+    rng = random.Random(3)
+    a = [0.5 * i for i in range(30)]
+    t = _table(tg_app, X=a, Y=a, Z=[v + 0.1 * rng.gauss(0, 1) for v in a])
+    kw = dict(table=t, x_col="X", y_col="Y", z_col="Z")
+    for model in ({"model": "plane"}, {"model": "custom", "formula": "z0+a*x+b*y", "param_names": ["z0", "a", "b"]}):
+        res = tg_app.fit_surface_3d(**model, **kw)
+        assert not res["converged"], res
+        assert res["errors"]["a"] is None and res["errors"]["b"] is None, res
+
+
+def test_global_fit_with_an_undetermined_parameter_is_not_converged(tg_app):
+    t = _table(tg_app, X=FIT_X, A=[5.0] * 21, B=[6.0] * 21)
+    g = tg_app.plot_xy(t, "X", ["A", "B"]).name
+    res = tg_app.fit_global(graph=g, model="Gauss", shared_params=["w"])
+    assert not res["converged"] and "w" in res["convergence_message"], res

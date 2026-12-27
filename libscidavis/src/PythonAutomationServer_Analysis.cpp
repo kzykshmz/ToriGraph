@@ -1322,7 +1322,16 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 throwInvalidParams(
                         QStringLiteral("Polynomial 'order' (%1) must be between 1 and 9.").arg(order));
         }
-        requireCurveMinPoints(g, curveTitle, order + 1, QStringLiteral("analysis.fit_polynomial"));
+        int distinctX = 0;
+        requireCurveMinPoints(g, curveTitle, order + 1, QStringLiteral("analysis.fit_polynomial"),
+                              &distinctX);
+        if (distinctX < order + 1)
+            throwInvalidParams(
+                    QStringLiteral("Polynomial fit (order %1) requires at least %2 distinct X values (curve '%3' has %4).")
+                            .arg(order)
+                            .arg(order + 1)
+                            .arg(curveTitle)
+                            .arg(distinctX));
         const bool showLegend = params.value(QStringLiteral("show_legend")).toBool(false);
         RpcPolynomialFit pf(d_app, g, order, showLegend);
         // Without show_legend the GUI preference "paste results to plot" must not add a text box.
@@ -2293,8 +2302,12 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         }
         const auto roc = computeRocMetricsDirect(yBin, probs);
 
-        outResult[QStringLiteral("ok")] = lr.converged;
+        // Separated groups still give a usable classification (AUC), but no finite coefficients.
+        outResult[QStringLiteral("ok")] = lr.converged || lr.separated;
         outResult[QStringLiteral("converged")] = lr.converged;
+        if (lr.separated)
+            outResult[QStringLiteral("convergence_message")] =
+                    PiecewiseAndRobustFit::logisticSeparationMessage();
         outResult[QStringLiteral("betas")] = toJsonArray(lr.betas);
         outResult[QStringLiteral("std_errors")] = toJsonArray(lr.stdErrors);
         outResult[QStringLiteral("wald_z")] = toJsonArray(lr.waldZ);
@@ -2339,6 +2352,12 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("t_values")] = toJsonArray(mlr.tValues);
         outResult[QStringLiteral("p_values")] = toJsonArray(mlr.pValues);
         outResult[QStringLiteral("vif")] = toJsonArray(mlr.vif);
+        if (!mlr.undetermined.isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray{
+                QObject::tr("The data do not determine %1 separately (collinear or constant "
+                            "predictors).")
+                        .arg(mlr.undetermined.join(QStringLiteral(", ")))
+            };
         outResult[QStringLiteral("r2")] = safeJsonDouble(mlr.rSquare);
         outResult[QStringLiteral("adj_r2")] = safeJsonDouble(mlr.adjRSquare);
         outResult[QStringLiteral("f_statistic")] = safeJsonDouble(mlr.fStatistic);

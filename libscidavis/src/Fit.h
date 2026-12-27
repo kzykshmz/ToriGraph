@@ -201,7 +201,8 @@ public:
     double pearsonR() const;
 
     //! Convergence state of the last iterative fit
-    enum ConvergenceState { Converged = 0, MaxIterationsReached = 1, NoProgress = 2 };
+    //! Undetermined: the solver stopped regularly, but the data do not determine every parameter
+    enum ConvergenceState { Converged = 0, MaxIterationsReached = 1, NoProgress = 2, Undetermined = 3 };
     ConvergenceState convergenceState() const { return d_convergence; }
     bool converged() const { return d_convergence == Converged; }
     //! Human readable non-convergence message (empty when converged)
@@ -218,6 +219,16 @@ public:
     bool parameterConfidenceInterval(int i, double level, double *lo, double *hi) const;
     //! Upper quantile of Student's t distribution: t such that P(T <= t) = p
     static double studentTQuantile(double p, int dof);
+    //! Columns of a Jacobian whose parameter the data do not determine: a column of zeros, or one
+    //! that the other columns replace up to relTol of its size (a and b of a*b*x). relTol goes
+    //! with the accuracy of the derivatives.
+    static std::vector<bool> undeterminedColumns(const gsl_matrix *J, double relTol);
+    //! Limits the difference step h of a parameter p that is a position far from 0 (a peak centre
+    //! of 1e9): 1e-6 |p| can be longer than the peak is wide. probe(step, change, bend, size)
+    //! gives the largest change of the model over p -+ step, the largest sum of both changes (0
+    //! for a linear model) and the largest value; false when the model cannot be evaluated.
+    static double limitedStep(double h,
+                              const std::function<bool(double, double &, double &, double &)> &probe);
     //! Scale-invariant stationarity test of an LM solver state (used to judge GSL_ENOPROG).
     //! kktSigns (optional, one entry per solver variable) marks variables held at a bound:
     //! +1 / -1 when the bound blocks the descent direction if sign * (J_j . f) >= 0, 0 for a
@@ -495,6 +506,15 @@ protected:
     ConvergenceState d_convergence = Converged;
     int d_last_iterations = 0;
     QStringList d_fit_notes;
+    //! Parameters the data do not determine: no standard error, and the fit is not converged
+    std::vector<bool> d_undetermined;
+    QStringList d_undetermined_names;
+    //! Relative accuracy of the derivatives, for undeterminedColumns()
+    double d_jacobian_accuracy = 1e-14;
+    void clearUndetermined();
+    void markUndeterminedFlags(const std::vector<bool> &flags);
+    void markUndetermined(int index, const QString &name);
+    bool isUndetermined(int index) const;
 
     //! Straight-line regressions store the signed Pearson r of the (possibly log) x-y data here
     bool d_straight_line_fit = false;

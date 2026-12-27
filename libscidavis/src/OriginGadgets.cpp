@@ -504,7 +504,8 @@ static int nlFitFdf(const gsl_vector *params, void *userData, gsl_vector *f, gsl
     return GSL_SUCCESS;
 }
 
-// convOut: 0 = converged, 1 = iteration budget exhausted, 2 = stalled away from a minimum
+// convOut: 0 = converged, 1 = iteration budget exhausted, 2 = stalled away from a minimum,
+// 3 = at a minimum, but the data do not determine every parameter (NaN in seOut)
 static bool runLmSolver(int modelType, const std::vector<double> &x, const std::vector<double> &y,
                         double xRef, std::vector<double> &pInOut,
                         std::vector<double> *seOut = nullptr, int *convOut = nullptr)
@@ -575,20 +576,29 @@ static bool runLmSolver(int modelType, const std::vector<double> &x, const std::
             const double fnrm = gsl_blas_dnrm2(solver->f);
             const double s2 = (n > p) ? ((fnrm * fnrm) / double(n - p)) : 0.0;
             gsl_matrix *cov = gsl_matrix_alloc(p, p);
+            std::vector<bool> undetermined(p, false);
 #if GSL_MAJOR_VERSION < 2
             gsl_multifit_covar(solver->J, 0.0, cov);
+            undetermined = Fit::undeterminedColumns(solver->J, 1e-10);
 #else
             gsl_matrix *J = gsl_matrix_alloc(n, p);
-            if (gsl_multifit_fdfsolver_jac(solver, J) == GSL_SUCCESS)
+            if (gsl_multifit_fdfsolver_jac(solver, J) == GSL_SUCCESS) {
                 gsl_multifit_covar(J, 0.0, cov);
-            else
+                undetermined = Fit::undeterminedColumns(J, 1e-10);
+            } else {
                 gsl_matrix_set_zero(cov);
+            }
             gsl_matrix_free(J);
 #endif
             for (size_t j = 0; j < p; ++j) {
                 const double cjj = gsl_matrix_get(cov, j, j);
-                if (std::isfinite(cjj) && cjj > 0.0 && s2 > 0.0)
+                if (undetermined[j]) {
+                    (*seOut)[j] = std::numeric_limits<double>::quiet_NaN();
+                    if (convOut && *convOut == 0)
+                        *convOut = 3;
+                } else if (std::isfinite(cjj) && cjj > 0.0 && s2 > 0.0) {
                     (*seOut)[j] = std::sqrt(cjj * s2);
+                }
             }
             gsl_matrix_free(cov);
         }
@@ -602,6 +612,8 @@ static bool runLmSolver(int modelType, const std::vector<double> &x, const std::
 static QString quickFitConvergenceMessage(int convState)
 {
     Fit::registerJapaneseStrings();
+    if (convState == 3)
+        return QObject::tr("Not converged (the data do not determine all parameters)");
     return (convState == 1)
             ? QObject::tr("Not converged (maximum iterations reached; check the initial values)")
             : QObject::tr("Not converged (no further improvement; check the initial values)");

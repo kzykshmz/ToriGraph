@@ -317,6 +317,9 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
             roi->setRoiRect(QRectF(0.0, 0.0, 15.0, 6.0));
             check223(std::isfinite(roi->primaryMetric()) && std::isfinite(roi->secondaryMetric()),
                      "223e: finite results for constant data");
+            check223(roi->summaryText().contains(QStringLiteral("Not converged"))
+                             || roi->summaryText().contains(QString::fromUtf8("未収束")),
+                     "223e: constant data do not determine the position or the width");
             RoiGadgetTool::clearGadget(g);
         }
     }

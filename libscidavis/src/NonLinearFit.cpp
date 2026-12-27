@@ -405,6 +405,7 @@ void NonLinearFit::init()
     d_fdf = user_fdf;
     d_fsimplex = user_d;
     d_explanation = tr("Non-linear");
+    d_jacobian_accuracy = 1e-9; // difference quotients
     d_init_err = false;
 }
 
@@ -1478,6 +1479,7 @@ struct GlobalFitContext
     std::vector<std::vector<double>> curvesY;
     std::vector<std::vector<double>> curvesSigma;
     std::vector<size_t> rowOffsets;
+    double xRange = 0.0; // of all curves
     std::vector<std::vector<double>> baseParams; // [M][P]
     std::vector<GlobalFitSlot> freeSlots;
     MyParser *parser = nullptr;
@@ -1529,6 +1531,31 @@ struct GlobalFitContext
             }
         } catch (...) {
             return false;
+        }
+        return true;
+    }
+
+    //! For Fit::limitedStep
+    bool probeStep(const std::vector<std::vector<double>> &params, const GlobalFitSlot &sl, double pk,
+                   double h, double &change, double &bend, double &size) const
+    {
+        std::vector<double> y0, yPlus, yMinus;
+        for (int m = std::max(0, sl.curveIdx); m <= (sl.curveIdx < 0 ? M - 1 : sl.curveIdx); ++m) {
+            std::vector<double> p = params[size_t(m)];
+            if (!evalCurveY(p, curvesX[size_t(m)], y0))
+                return false;
+            p[size_t(sl.paramIdx)] = pk + h;
+            if (!evalCurveY(p, curvesX[size_t(m)], yPlus))
+                return false;
+            p[size_t(sl.paramIdx)] = pk - h;
+            if (!evalCurveY(p, curvesX[size_t(m)], yMinus))
+                return false;
+            for (size_t i = 0; i < y0.size(); ++i) {
+                const double up = yPlus[i] - y0[i], down = yMinus[i] - y0[i];
+                change = std::max({ change, std::abs(up), std::abs(down) });
+                bend = std::max(bend, std::abs(up + down));
+                size = std::max(size, std::abs(y0[i]));
+            }
         }
         return true;
     }
@@ -1602,6 +1629,12 @@ struct GlobalFitContext
             double h = 1e-6 * std::max(std::abs(pk), 0.01 * sl.stepScale);
             if (h < 1e-12 && !ctx->stepResolved(params, sl, pk, h))
                 h = 1e-12;
+            // a position far from x = 0, see Fit::evaluate_df
+            if (ctx->xRange > 0.0 && std::abs(pk) > 10.0 * ctx->xRange)
+                h = Fit::limitedStep(h, [&](double step, double &change, double &bend,
+                                            double &size) {
+                    return ctx->probeStep(params, sl, pk, step, change, bend, size);
+                });
 
             int mStart = (sl.curveIdx < 0) ? 0 : sl.curveIdx;
             int mEnd = (sl.curveIdx < 0) ? (ctx->M - 1) : sl.curveIdx;
@@ -1890,6 +1923,7 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
     ctx.baseParams.assign(size_t(M), std::vector<double>(size_t(P), 1.0));
 
     d_convergence = Converged;
+    clearUndetermined();
     d_last_iterations = 0;
     d_fit_notes.clear();
     d_covar_scaled = false;
@@ -1928,6 +1962,8 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
         }
         ctx.rowOffsets[size_t(m)] = n_total;
         n_total += loader.x().size();
+        const auto xEnds = std::minmax_element(loader.x().begin(), loader.x().end());
+        ctx.xRange = std::max(ctx.xRange, *xEnds.second - *xEnds.first);
 
         loader.guessInitialValues();
         for (int j = 0; j < P; ++j) {
@@ -2199,6 +2235,17 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
             }
         }
         gsl_multifit_covar(J_u, 0.0, cov_p);
+        const std::vector<bool> undetermined = undeterminedColumns(J_u, d_jacobian_accuracy);
+        for (size_t k = 0; k < n_free; ++k) {
+            const GlobalFitSlot &sl = ctx.freeSlots[k];
+            if (!undetermined[k] || slotPinned[k])
+                continue;
+            markUndetermined(sl.curveIdx <= 0 ? sl.paramIdx : -1,
+                             (sl.curveIdx < 0) ? d_param_names[sl.paramIdx]
+                                               : QStringLiteral("%1 (%2)").arg(
+                                                       d_param_names[sl.paramIdx],
+                                                       uniqueCurveTitles[sl.curveIdx]));
+        }
 
         const int globalDof = int(n_active_total) - int(n_free);
         const bool scaleByResidual = (!allAssociatedErrors || d_scale_errors);
@@ -2209,7 +2256,8 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
         for (size_t k = 0; k < n_free; ++k) {
             const auto &sl = ctx.freeSlots[k];
             const double rawVar = gsl_matrix_get(cov_p, k, k);
-            const double se = (!slotPinned[k] && std::isfinite(scale) && std::isfinite(rawVar))
+            const double se = (!slotPinned[k] && !undetermined[k] && std::isfinite(scale)
+                               && std::isfinite(rawVar))
                     ? std::sqrt(std::max(0.0, scale * rawVar))
                     : nanVal;
             if (sl.curveIdx < 0) {

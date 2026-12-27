@@ -304,6 +304,7 @@ MultiPeakFit::MultiPeakFit(ApplicationWindow *parent, Graph *g, PeakProfile prof
     if (d_profile == DoniachSunjic)
         d_asym_alpha = 0.15;
 
+    d_jacobian_accuracy = 1e-10; // difference quotients in most profiles
     updateProfileFunctions();
     setNumPeaks(peaks);
 
@@ -611,7 +612,9 @@ int MultiPeakFit::custom_multi_peak_df(const gsl_vector *x, void *params, gsl_ma
             mp->evalSinglePeakMetrics(mp->peakProfileAt(pk), 1.0, w, unitFwhm, unitHeight, unitArea);
             hMin = (yScale > 0.0 && unitHeight > 0.0) ? 1e-9 * yScale / unitHeight : 1e-12;
         }
-        const double h = std::max(hMin, 1e-6 * std::abs(parBase[col]));
+        double h = std::max(hMin, 1e-6 * std::abs(parBase[col]));
+        if (col % 3 == 1)
+            h = std::min(h, 1e-2 * w); // a centre far from x = 0, measured in widths
         std::vector<double> parPlus = parBase;
         std::vector<double> parMinus = parBase;
         parPlus[col] += h;

@@ -1410,9 +1410,10 @@ void buildInitialSurfaceParameters(SurfaceEvalContext &ctx, std::vector<double> 
     }
 }
 
-// (J^T J)^-1 with the columns of J scaled to unit length for the rank test: gsl_multifit_covar
-// drops every column below epsrel times the largest one, which for unscaled columns depends on
-// the units of x and y and not only on whether the parameters are determined.
+// (J^T J)^-1 with the columns of J scaled to unit length: gsl_multifit_covar drops every column
+// below epsrel times the largest one, which for unscaled columns depends on the units of x and y.
+// Parameters that the data do not determine are found by Fit::undeterminedColumns instead: when a
+// column is dropped here, the errors of the others come out far too small.
 void surfaceCovariance(const gsl_matrix *J, gsl_matrix *covar)
 {
     const size_t n = J->size1;
@@ -1433,7 +1434,7 @@ void surfaceCovariance(const gsl_matrix *J, gsl_matrix *covar)
         for (size_t r = 0; r < n; ++r)
             gsl_vector_set(&col.vector, r, gsl_vector_get(&col.vector, r) / nrm);
     }
-    gsl_multifit_covar(scaled, 1e-8, covar);
+    gsl_multifit_covar(scaled, 0.0, covar);
     for (size_t a = 0; a < p; ++a) {
         for (size_t b = 0; b < p; ++b)
             gsl_matrix_set(covar, a, b, gsl_matrix_get(covar, a, b) / norms[a] / norms[b]);
@@ -1524,6 +1525,7 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
         bestP[j] = gsl_vector_get(solver->x, j);
 
     double jacMaxAbs = 0.0;
+    std::vector<bool> undetermined(p, false);
     gsl_matrix *covar = gsl_matrix_alloc(p, p);
     if (covar)
         gsl_matrix_set_zero(covar);
@@ -1539,6 +1541,7 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
             }
         }
         surfaceCovariance(solver->J, covar);
+        undetermined = Fit::undeterminedColumns(solver->J, 1e-9);
 #else
         gsl_matrix *J = gsl_matrix_alloc(n, p);
         if (!J) {
@@ -1553,6 +1556,7 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
                 }
             }
             surfaceCovariance(J, covar);
+            undetermined = Fit::undeterminedColumns(J, 1e-9);
             gsl_matrix_free(J);
         }
 #endif
@@ -1628,13 +1632,24 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
                 QObject::tr("Not converged (no further improvement; check the initial values)");
     else if (!out.converged)
         out.convergenceNote = QObject::tr("Fit failed (%1)").arg(QString::fromLatin1(gsl_strerror(status)));
+    QStringList undeterminedNames;
+    for (size_t j = 0; j < p; ++j) {
+        if (undetermined[j])
+            undeterminedNames << ctx.paramNames[static_cast<int>(j)];
+    }
+    if (out.converged && !undeterminedNames.isEmpty()) {
+        out.converged = false;
+        out.convergenceNote = QObject::tr("Not converged (the data do not determine %1; check the "
+                                          "model and the initial values)")
+                                      .arg(undeterminedNames.join(QStringLiteral(", ")));
+    }
     out.paramNames = ctx.paramNames;
     out.params.resize(static_cast<int>(p));
     out.errors.resize(static_cast<int>(p));
 
     for (size_t j = 0; j < p; ++j) {
         out.params[static_cast<int>(j)] = bestP[j];
-        if (!hasDof || !covarComputed) {
+        if (!hasDof || !covarComputed || undetermined[j]) {
             out.errors[static_cast<int>(j)] = nanVal;
         } else {
             double cjj = gsl_matrix_get(covar, j, j);
