@@ -205,7 +205,8 @@ void UndoHistoryDock::updateNotice()
         d_notice_label->setText(tr("The next Redo deletes the window again: %1")
                                         .arg(projectStack->redoText().trimmed()));
         d_notice_button->setText(tr("Redo"));
-        d_notice_button->setToolTip(tr("Delete the window again (Ctrl+Y)"));
+        d_notice_button->setToolTip(tr("Delete the window again (%1)")
+                                            .arg(d_app->shortcutText("actionRedo")));
         d_notice->show();
     } else {
         d_notice->hide();

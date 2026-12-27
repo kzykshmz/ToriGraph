@@ -5808,8 +5808,11 @@ bool ApplicationWindow::validFor3DPlot(Table *table)
             SafeModal::critical(this, tr("Error"),
                                   tr("You need at least two columns (X, Y, and Z) for a 3D plot!")
                                           + QStringLiteral("<p>")
-                                          + tr("Add columns via Table -> Add Column or paste data "
-                                               "from Excel."));
+                                          + (isOriginProUiStyle()
+                                                     ? tr("Add columns via Column -> Add Column or "
+                                                          "paste data from Excel.")
+                                                     : tr("Add columns via Table -> Add Column or "
+                                                          "paste data from Excel.")));
         }
         return false;
     }
@@ -5908,8 +5911,11 @@ bool ApplicationWindow::validFor2DPlot(Table *table, int type)
                 SafeModal::critical(this, tr("Error"),
                                       tr("You need at least two columns for this operation!")
                                               + QStringLiteral("<p>")
-                                              + tr("Paste X and Y data from Excel (Ctrl+V) or add "
-                                                   "a column (Home > More New > Add Column)."));
+                                              + (isOriginProUiStyle()
+                                                         ? tr("Paste X and Y data from Excel (Ctrl+V) or "
+                                                              "add a column (Column > Add Column).")
+                                                         : tr("Paste X and Y data from Excel (Ctrl+V) or add "
+                                                              "a column (Home > More New > Add Column).")));
             }
             return false;
         } else if (table->noXColumn()) {

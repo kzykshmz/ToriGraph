@@ -3265,8 +3265,13 @@ void ApplicationWindow::cutSelection()
                    || sel.kind == Graph::GraphSelection::Spectrogram) {
             if (statusBar())
                 statusBar()->showMessage(
-                        tr("Axes, error bars, and colormaps cannot be cut directly; click the "
-                           "layer background to cut the layer, or use Graph -> Add/Remove Curve."),
+                        isOriginProUiStyle()
+                                ? tr("Axes, error bars, and colormaps cannot be cut directly; click "
+                                     "the layer background to cut the layer, or use Graph -> Layer "
+                                     "Contents.")
+                                : tr("Axes, error bars, and colormaps cannot be cut directly; click "
+                                     "the layer background to cut the layer, or use Graph -> "
+                                     "Add/Remove Curve."),
                         8000);
             return;
         } else {

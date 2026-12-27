@@ -930,7 +930,6 @@ void registerApplicationWindowJapaneseStrings()
         add("Polygon Only", "ポリゴンのみ");
         add("Mesh & Filled Polygons", "メッシュ＋塗りつぶしポリゴン");
         add("Dots", "ドット");
-        add("Bars", "3Dバー");
         add("Cones", "コーン");
         add("Crosshairs", "クロスヘア");
         add("Floor Data Projection", "底面データ投影");
@@ -1673,7 +1672,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Work Hardening & Considere Analysis...", "加工硬化・Considèreくびれ解析...");
         add("Work Hardening / Considere Analysis...", "加工硬化・Considèreくびれ解析...");
         add("Work Hardening", "加工硬化");
-        add("True Stress-Strain, Hollomon n, Crussard-Jaoul & Considere Necking", "真応力-真ひずみ変換・Hollomon加工硬化指数 n・Kocks-Mecking・Considèreくびれ解析");
+        add("True Stress-Strain, Hollomon n, Kocks-Mecking & Considere Necking", "真応力-真ひずみ変換・Hollomon加工硬化指数 n・Kocks-Mecking・Considèreくびれ解析");
         add("&Kissinger / Thermal Desorption (TDS)...", "Kissinger昇温脱離 (TDS/DSC) 解析(&K)...");
         add("Kissinger / Thermal Desorption (TDS)...", "Kissinger昇温脱離 (TDS/DSC) 解析...");
         add("Kissinger TDS", "昇温脱離(TDS)");

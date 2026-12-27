@@ -232,6 +232,8 @@ private:
     void populateQuickPlotMenu();
     void populateAnalyzeMenu();
     void populatePresetsMenu();
+    //! Texts with the shortcuts of the interface in use.
+    void updateShortcutTexts();
 
     QPointer<ApplicationWindow> d_app;
     QPointer<ModernRibbonBar> d_ribbon;

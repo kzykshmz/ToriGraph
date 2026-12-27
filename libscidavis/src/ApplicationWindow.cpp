@@ -7554,8 +7554,11 @@ void ApplicationWindow::newGraphOrQuickPlot()
         }
     }
     newGraph();
-    showUxHint(tr("Select worksheet columns to plot, or use \"Add/Remove Curve (Ctrl+Shift+D)\" "
-                  "to add data to this graph."));
+    showUxHint(isOriginProUiStyle()
+                       ? tr("Select worksheet columns to plot, or use \"Layer Contents (F12)\" "
+                            "to add data to this graph.")
+                       : tr("Select worksheet columns to plot, or use \"Add/Remove Curve "
+                            "(Ctrl+Shift+D)\" to add data to this graph."));
 }
 
 OriginStyleUiManager *ApplicationWindow::originStyleUiManager() const

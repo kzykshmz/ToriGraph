@@ -212,6 +212,12 @@ public:
     OriginStyleUiManager *originStyleUiManager() const;
     UiStyle uiStyle() const { return d_ui_style; }
     bool isOriginProUiStyle() const { return d_ui_style == UiStyle::OriginPro; }
+    //! The shortcut the action \a objectName has in the interface style in use, "" for none.
+    QString shortcutText(const char *objectName) const
+    {
+        const QAction *act = findChild<QAction *>(QLatin1String(objectName));
+        return act ? act->shortcut().toString(QKeySequence::NativeText) : QString();
+    }
     QString defaultTableBaseName() const;
     QString defaultGraphBaseName() const;
     QString defaultMatrixBaseName() const;
