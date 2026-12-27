@@ -3223,6 +3223,8 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
         QVector<int> outside; // elements not inside the indexed area: always tested
         // per layer (layersToScore order): curves evaluateCollisionScore still walks itself
         QVector<QVector<int>> otherCurves;
+        // per layer: the other text boxes (measuring rich text for every candidate is slow)
+        QVector<QVector<QRectF>> textRects;
         struct Cell {
             QVector<int> singles; // elements (padded box) inside this cell only
             QVector<int> multis; // elements spanning several cells
@@ -3261,12 +3263,32 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
         stdGeom.elems.clear();
         stdGeom.outside.clear();
         stdGeom.otherCurves = QVector<QVector<int>>(layersToScore.size());
+        stdGeom.textRects = QVector<QVector<QRectF>>(layersToScore.size());
         double maxW = 1.0, maxH = 1.0;
         for (int li = 0; li < layersToScore.size(); ++li) {
             Graph *lg = layersToScore[li];
             Plot *lp = lg ? lg->plotWidget() : nullptr;
             if (!lp)
                 continue;
+            for (int tid : lg->d_texts) {
+                if (lg == this && tid == legendMarkerID)
+                    continue;
+                Legend *tm = dynamic_cast<Legend *>(lp->marker(tid));
+                if (tm && tm->isVisible()) {
+                    QRectF tmRect(tm->rect());
+                    if (tmRect.width() <= 2.0 || tmRect.height() <= 2.0) {
+                        const double tx = lp->canvasMap(tm->xAxis()).xTransform(tm->xValue());
+                        const double ty = lp->canvasMap(tm->yAxis()).xTransform(tm->yValue());
+                        QwtText qt(tm->text());
+                        qt.setFont(tm->font());
+                        const QSize tsz = qt.textSize();
+                        if (std::isfinite(tx) && std::isfinite(ty))
+                            tmRect = QRectF(tx, ty, qMax(8, tsz.width() + 8),
+                                            qMax(8, tsz.height() + 6));
+                    }
+                    stdGeom.textRects[li].append(tmRect);
+                }
+            }
             if (lp->canvas()) {
                 maxW = qMax(maxW, double(lp->canvas()->width()));
                 maxH = qMax(maxH, double(lp->canvas()->height()));
@@ -3713,26 +3735,10 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
             }
 
             // 6. Other text markers, image markers, arrow markers, and reference lines
-            for (int tid : lg->d_texts) {
-                if (lg == this && tid == legendMarkerID)
-                    continue;
-                Legend *tm = dynamic_cast<Legend *>(lp->marker(tid));
-                if (tm && tm->isVisible()) {
-                    QRectF tmRect(tm->rect());
-                    if (tmRect.width() <= 2.0 || tmRect.height() <= 2.0) {
-                        const double tx = lp->canvasMap(tm->xAxis()).xTransform(tm->xValue());
-                        const double ty = lp->canvasMap(tm->yAxis()).xTransform(tm->yValue());
-                        QwtText qt(tm->text());
-                        qt.setFont(tm->font());
-                        const QSize tsz = qt.textSize();
-                        if (std::isfinite(tx) && std::isfinite(ty))
-                            tmRect = QRectF(tx, ty, qMax(8, tsz.width() + 8),
-                                            qMax(8, tsz.height() + 6));
-                    }
-                    const QRectF inter = box.intersected(tmRect);
-                    if (!inter.isEmpty())
-                        cost += 380.0 + inter.width() * inter.height() * 1.2;
-                }
+            for (const QRectF &tmRect : stdGeom.textRects.value(li)) {
+                const QRectF inter = box.intersected(tmRect);
+                if (!inter.isEmpty())
+                    cost += 380.0 + inter.width() * inter.height() * 1.2;
             }
             for (int iid : lg->d_images) {
                 ImageMarker *im = dynamic_cast<ImageMarker *>(lp->marker(iid));

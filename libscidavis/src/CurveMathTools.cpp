@@ -2418,6 +2418,7 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
     Plot *pw = g->plotWidget();
     if (!pw || !pw->canvas())
         return;
+    const CanvasPaintPause noPaint(pw);
 
     g->replot();
     QRect cRect = pw->canvas()->rect();
@@ -2503,7 +2504,138 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
         // Legend::drawGeometry clamps against canvas right/bottom so growth shifts left/up.
         const double expW = std::max(double(bw), 1.12 * double(bw));
         const double expH = std::max(double(bh), 1.06 * double(bh));
-        auto evalCost = [&](int lx, int ty) -> double {
+        // What the box may cover, in canvas pixels: the same for every candidate.
+        QVector<QRectF> textRects;
+        for (int tid : g->textMarkerKeys()) {
+            Legend *tm = g->textMarker(tid);
+            if (tm && tm != box && tm != mainLeg && tm->isVisible())
+                textRects.append(QRectF(tm->rect()).adjusted(-3, -3, 3, 3));
+        }
+        QVector<QLineF> arrows;
+        for (int aid : g->lineMarkerKeys()) {
+            ArrowMarker *am = g->arrow(aid);
+            if (!am || !am->isVisible())
+                continue;
+            const QwtScaleMap xMap = pw->canvasMap(am->xAxis());
+            const QwtScaleMap yMap = pw->canvasMap(am->yAxis());
+            const QPointF sp = am->startPointCoord();
+            const QPointF ep = am->endPointCoord();
+            arrows.append(QLineF(xMap.xTransform(sp.x()), yMap.xTransform(sp.y()),
+                                 xMap.xTransform(ep.x()), yMap.xTransform(ep.y())));
+        }
+        struct ObstaclePoint {
+            double x, y;
+            int errorBarsEnd; // its error bars: from those of the point before up to here
+            bool joined; // a line leads from the point before to this one
+        };
+        struct ObstacleCurve {
+            QVector<ObstaclePoint> points;
+            QVector<QRectF> errorBars;
+            double symR = 4.0;
+            double pointCost = 0.0;
+            int stride = 1;
+        };
+        QVector<ObstacleCurve> obstacles;
+        for (int i = 0; i < g->curves(); ++i) {
+            QwtPlotCurve *c = g->curve(i);
+            if (!c || !g->isCurveVisible(i) || !c->isVisible()
+                || c->rtti() != QwtPlotItem::Rtti_PlotCurve)
+                continue;
+            const int nPts = c->dataSize();
+            if (nPts <= 0)
+                continue;
+            const auto *dc = dynamic_cast<const DataCurve *>(c);
+            const QwtScaleMap xMap = pw->canvasMap(c->xAxis());
+            const QwtScaleMap yMap = pw->canvasMap(c->yAxis());
+            const int stride = (nPts > 4000) ? std::max(1, nPts / 2000) : 1;
+            const int ct = g->curveType(i);
+            obstacles.append(ObstacleCurve());
+            ObstacleCurve &oc = obstacles.last();
+            oc.stride = stride;
+            if (ct == Graph::VerticalBars || ct == Graph::HorizontalBars
+                || ct == Graph::Histogram) {
+                const double basePx = (ct == Graph::HorizontalBars)
+                        ? xMap.xTransform(c->baseline())
+                        : yMap.xTransform(c->baseline());
+                for (int p = 0; p < nPts; p += stride) {
+                    if (dc && dc->isPointMasked(p))
+                        continue;
+                    const double vx = c->x(p), vy = c->y(p);
+                    if (!std::isfinite(vx) || !std::isfinite(vy))
+                        continue;
+                    const double px = xMap.xTransform(vx);
+                    const double py = yMap.xTransform(vy);
+                    if (!std::isfinite(px) || !std::isfinite(py))
+                        continue;
+                    const bool horizontal = (ct == Graph::HorizontalBars);
+                    oc.points.append({ horizontal ? basePx : px, horizontal ? py : basePx, 0, false });
+                    oc.points.append({ px, py, 0, true });
+                }
+                continue;
+            }
+
+            const bool hasSym = (c->symbol().style() != QwtSymbol::NoSymbol);
+            const bool hasLine = (c->style() != QwtPlotCurve::NoCurve);
+            if (hasSym)
+                oc.symR = std::max(4.0, 0.5 * std::max(c->symbol().size().width(),
+                                                       c->symbol().size().height()));
+            oc.pointCost = hasSym ? 90.0 : 50.0;
+            const QList<DataCurve *> errList =
+                    dc ? const_cast<DataCurve *>(dc)->errorBarsList() : QList<DataCurve *>();
+            const bool hasErr = !errList.isEmpty();
+            bool hasPrev = false;
+            for (int p = 0; p < nPts; p += stride) {
+                if (dc && dc->isPointMasked(p)) {
+                    hasPrev = false;
+                    continue;
+                }
+                const double vx = c->x(p), vy = c->y(p);
+                if (!std::isfinite(vx) || !std::isfinite(vy)) {
+                    hasPrev = false;
+                    continue;
+                }
+                const double px = xMap.xTransform(vx);
+                const double py = yMap.xTransform(vy);
+                if (!std::isfinite(px) || !std::isfinite(py)) {
+                    hasPrev = false;
+                    continue;
+                }
+                if (hasErr) {
+                    for (DataCurve *ebBase : errList) {
+                        auto *ec = dynamic_cast<QwtErrorPlotCurve *>(ebBase);
+                        if (!ec || p >= ec->dataSize())
+                            continue;
+                        const double ev = std::abs(ec->errorValue(p));
+                        if (!std::isfinite(ev) || ev <= 0.0)
+                            continue;
+                        const double halfCap = std::max(3.0, 0.5 * double(ec->capLength()));
+                        QRectF ebBox;
+                        if (ec->xErrors()) {
+                            const double pxLo = xMap.xTransform(
+                                    ec->minusSide() ? (vx - ev) : vx);
+                            const double pxHi = xMap.xTransform(
+                                    ec->plusSide() ? (vx + ev) : vx);
+                            ebBox = QRectF(std::min(pxLo, pxHi), py - halfCap,
+                                           std::max(1.0, std::abs(pxHi - pxLo)),
+                                           2.0 * halfCap + 1.0);
+                        } else {
+                            const double pyLo = yMap.xTransform(
+                                    ec->minusSide() ? (vy - ev) : vy);
+                            const double pyHi = yMap.xTransform(
+                                    ec->plusSide() ? (vy + ev) : vy);
+                            ebBox = QRectF(px - halfCap, std::min(pyLo, pyHi),
+                                           2.0 * halfCap + 1.0,
+                                           std::max(1.0, std::abs(pyHi - pyLo)));
+                        }
+                        oc.errorBars.append(ebBox);
+                    }
+                }
+                oc.points.append({ px, py, oc.errorBars.size(), hasLine && hasPrev });
+                hasPrev = true;
+            }
+        }
+
+        auto evalCost = [&](int lx, int ty, double pref) -> double {
             double cost = 0.0;
             const double effLeft = std::min(double(lx), double(cw - pad) - expW) - clearPad;
             const double effTop = std::min(double(ty), double(ch - pad) - expH) - clearPad;
@@ -2515,27 +2647,15 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
                 if (!inter.isEmpty())
                     cost += 200000.0 + inter.width() * inter.height() * 60.0;
             }
-            for (int tid : g->textMarkerKeys()) {
-                Legend *tm = g->textMarker(tid);
-                if (!tm || tm == box || tm == mainLeg || !tm->isVisible())
-                    continue;
-                const QRectF inter =
-                        testBox.intersected(QRectF(tm->rect()).adjusted(-3, -3, 3, 3));
+            for (const QRectF &textRect : textRects) {
+                const QRectF inter = testBox.intersected(textRect);
                 if (!inter.isEmpty())
                     cost += 80000.0 + inter.width() * inter.height() * 30.0;
             }
-            for (int aid : g->lineMarkerKeys()) {
-                ArrowMarker *am = g->arrow(aid);
-                if (!am || !am->isVisible())
-                    continue;
-                const QwtScaleMap xMap = pw->canvasMap(am->xAxis());
-                const QwtScaleMap yMap = pw->canvasMap(am->yAxis());
-                const QPointF sp = am->startPointCoord();
-                const QPointF ep = am->endPointCoord();
+            for (const QLineF &arrow : arrows) {
                 bool hit = false;
-                const double len = matSciClipSegmentLengthInRect(
-                        xMap.xTransform(sp.x()), yMap.xTransform(sp.y()),
-                        xMap.xTransform(ep.x()), yMap.xTransform(ep.y()), testBox, &hit);
+                const double len = matSciClipSegmentLengthInRect(arrow.x1(), arrow.y1(), arrow.x2(),
+                                                                 arrow.y2(), testBox, &hit);
                 if (hit)
                     cost += 18.0 + len * 2.0;
             }
@@ -2552,117 +2672,26 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
                         cost += 4000.0;
                 }
             }
-            for (int i = 0; i < g->curves(); ++i) {
-                QwtPlotCurve *c = g->curve(i);
-                if (!c || !g->isCurveVisible(i) || !c->isVisible()
-                    || c->rtti() != QwtPlotItem::Rtti_PlotCurve)
-                    continue;
-                const int nPts = c->dataSize();
-                if (nPts <= 0)
-                    continue;
-                const auto *dc = dynamic_cast<const DataCurve *>(c);
-                const QwtScaleMap xMap = pw->canvasMap(c->xAxis());
-                const QwtScaleMap yMap = pw->canvasMap(c->yAxis());
-                const int stride = (nPts > 4000) ? std::max(1, nPts / 2000) : 1;
-                const int ct = g->curveType(i);
-                if (ct == Graph::VerticalBars || ct == Graph::HorizontalBars
-                    || ct == Graph::Histogram) {
-                    const double basePx = (ct == Graph::HorizontalBars)
-                            ? xMap.xTransform(c->baseline())
-                            : yMap.xTransform(c->baseline());
-                    for (int p = 0; p < nPts; p += stride) {
-                        if (dc && dc->isPointMasked(p))
-                            continue;
-                        const double vx = c->x(p), vy = c->y(p);
-                        if (!std::isfinite(vx) || !std::isfinite(vy))
-                            continue;
-                        const double px = xMap.xTransform(vx);
-                        const double py = yMap.xTransform(vy);
-                        if (!std::isfinite(px) || !std::isfinite(py))
-                            continue;
+            for (const ObstacleCurve &oc : obstacles) {
+                const QRectF ptBox = testBox.adjusted(-oc.symR, -oc.symR, oc.symR, oc.symR);
+                for (int p = 0, e = 0; p < oc.points.size(); ++p) {
+                    const ObstaclePoint &pt = oc.points[p];
+                    if (ptBox.contains(QPointF(pt.x, pt.y)))
+                        cost += oc.pointCost * oc.stride;
+                    for (; e < pt.errorBarsEnd; ++e) {
+                        if (ptBox.intersects(oc.errorBars[e]))
+                            cost += 120.0 * oc.stride;
+                    }
+                    if (pt.joined) {
                         bool hit = false;
-                        const double len = (ct == Graph::HorizontalBars)
-                                ? matSciClipSegmentLengthInRect(basePx, py, px, py, testBox, &hit)
-                                : matSciClipSegmentLengthInRect(px, basePx, px, py, testBox, &hit);
+                        const double len = matSciClipSegmentLengthInRect(
+                                oc.points[p - 1].x, oc.points[p - 1].y, pt.x, pt.y, testBox, &hit);
                         if (hit)
-                            cost += (25.0 + len * 4.5) * stride;
+                            cost += (25.0 + len * 4.5) * oc.stride;
                     }
-                    continue;
                 }
-
-                const bool hasSym = (c->symbol().style() != QwtSymbol::NoSymbol);
-                const bool hasLine = (c->style() != QwtPlotCurve::NoCurve);
-                const double symR = hasSym
-                        ? std::max(4.0, 0.5
-                                                * std::max(c->symbol().size().width(),
-                                                           c->symbol().size().height()))
-                        : 4.0;
-                const QRectF ptBox = testBox.adjusted(-symR, -symR, symR, symR);
-                const QList<DataCurve *> errList =
-                        dc ? const_cast<DataCurve *>(dc)->errorBarsList() : QList<DataCurve *>();
-                const bool hasErr = !errList.isEmpty();
-                bool hasPrev = false;
-                double ppx = 0.0, ppy = 0.0;
-                for (int p = 0; p < nPts; p += stride) {
-                    if (dc && dc->isPointMasked(p)) {
-                        hasPrev = false;
-                        continue;
-                    }
-                    const double vx = c->x(p), vy = c->y(p);
-                    if (!std::isfinite(vx) || !std::isfinite(vy)) {
-                        hasPrev = false;
-                        continue;
-                    }
-                    const double px = xMap.xTransform(vx);
-                    const double py = yMap.xTransform(vy);
-                    if (!std::isfinite(px) || !std::isfinite(py)) {
-                        hasPrev = false;
-                        continue;
-                    }
-                    if (ptBox.contains(QPointF(px, py)))
-                        cost += (hasSym ? 90.0 : 50.0) * stride;
-                    if (hasErr) {
-                        for (DataCurve *ebBase : errList) {
-                            auto *ec = dynamic_cast<QwtErrorPlotCurve *>(ebBase);
-                            if (!ec || p >= ec->dataSize())
-                                continue;
-                            const double ev = std::abs(ec->errorValue(p));
-                            if (!std::isfinite(ev) || ev <= 0.0)
-                                continue;
-                            const double halfCap = std::max(3.0, 0.5 * double(ec->capLength()));
-                            QRectF ebBox;
-                            if (ec->xErrors()) {
-                                const double pxLo = xMap.xTransform(
-                                        ec->minusSide() ? (vx - ev) : vx);
-                                const double pxHi = xMap.xTransform(
-                                        ec->plusSide() ? (vx + ev) : vx);
-                                ebBox = QRectF(std::min(pxLo, pxHi), py - halfCap,
-                                               std::max(1.0, std::abs(pxHi - pxLo)),
-                                               2.0 * halfCap + 1.0);
-                            } else {
-                                const double pyLo = yMap.xTransform(
-                                        ec->minusSide() ? (vy - ev) : vy);
-                                const double pyHi = yMap.xTransform(
-                                        ec->plusSide() ? (vy + ev) : vy);
-                                ebBox = QRectF(px - halfCap, std::min(pyLo, pyHi),
-                                               2.0 * halfCap + 1.0,
-                                               std::max(1.0, std::abs(pyHi - pyLo)));
-                            }
-                            if (ptBox.intersects(ebBox))
-                                cost += 120.0 * stride;
-                        }
-                    }
-                    if (hasLine && hasPrev) {
-                        bool hit = false;
-                        const double len =
-                                matSciClipSegmentLengthInRect(ppx, ppy, px, py, testBox, &hit);
-                        if (hit)
-                            cost += (25.0 + len * 4.5) * stride;
-                    }
-                    ppx = px;
-                    ppy = py;
-                    hasPrev = true;
-                }
+                if (cost + pref >= outBestScore)
+                    break; // this candidate cannot win any more
             }
             return cost;
         };
@@ -2671,7 +2700,7 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
         outBestL = std::clamp(bRect.left(), minL, maxL);
         outBestT = std::clamp(bRect.top(), minT, maxT);
         for (const AnchorCand &ac : cands) {
-            const double sc = evalCost(ac.left, ac.top) + ac.pref;
+            const double sc = evalCost(ac.left, ac.top, ac.pref) + ac.pref;
             if (sc < outBestScore) {
                 outBestScore = sc;
                 outBestL = ac.left;
@@ -2928,6 +2957,7 @@ void healMatSciLegendOverlap(Graph *g)
     if (!g || !g->plotWidget() || !g->isLegendVisible() || !g->legend())
         return;
     Plot *plt = g->plotWidget();
+    const CanvasPaintPause noPaint(plt);
     Legend *leg = g->legend();
 
     auto measureHits = [&]() -> int {
@@ -3182,6 +3212,7 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
 {
     if (!g)
         return nullptr;
+    const CanvasPaintPause noPaint(g->plotWidget());
     const QwtScaleDiv *yDiv0 = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
     const double y0 = yDiv0->lowerBound();
     const double y1 = yDiv0->upperBound();

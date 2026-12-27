@@ -1031,7 +1031,17 @@ void FitDialog::showParametersTable()
     if (!app)
         return;
     tableName = app->generateUniqueName(tableName, false);
-    d_fitter->parametersTable(tableName);
+    markStaticResult(d_fitter->parametersTable(tableName));
+}
+
+void FitDialog::markStaticResult(Table *result)
+{
+    if (auto *app = qobject_cast<ApplicationWindow *>(parent())) {
+        RecalcManager::instance(app)->markStaticResultTable(
+                d_graph ? RecalcManager::sourceTableForCurve(d_graph, d_fitter->sourceDatasetLabel())
+                        : d_source_table.data(),
+                result, QString());
+    }
 }
 
 void FitDialog::showCovarianceMatrix()
@@ -1063,7 +1073,10 @@ void FitDialog::showResidualPlot()
                             tr("Please perform a fit first and try again."));
         return;
     }
-    d_fitter->createResidualPlotWindow();
+    MultiLayer *plot = d_fitter->createResidualPlotWindow();
+    Graph *g = plot ? plot->activeGraph() : nullptr;
+    if (auto *residuals = g ? dynamic_cast<DataCurve *>(g->curve(0)) : nullptr)
+        markStaticResult(residuals->table());
 }
 
 void FitDialog::showBootstrapDialog()

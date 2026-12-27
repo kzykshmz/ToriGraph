@@ -2864,9 +2864,6 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
         colSum->setPlotDesignation(SciDAVis::Y);
         colSum->setComment((d_peaks > 1) ? tr("Multi-Peak Fit") : (objectName() + tr("Fit")));
         columns << colSum;
-        Table *t = app->newHiddenTable(tableName, label, columns);
-        if (t)
-            tableName = t->name();
 
         generateX(X);
         const std::vector<double> baseGrid = evaluateSubtractedBaselineOnGrid(X);
@@ -2887,6 +2884,11 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
             Y[i] = yi + effPar[d_p - 1] + baseVal;
             columns.at(peaks_aux + 1)->setValueAt(i, Y[i]);
         }
+
+        // the values first: in a table every cell would be an undo step of its own (slow)
+        Table *t = app->newHiddenTable(tableName, label, columns);
+        if (t)
+            tableName = t->name();
 
         label = tableName + "_2";
         DataCurve *c = new DataCurve(t, tableName + "_" + columns.at(0)->name(), label);

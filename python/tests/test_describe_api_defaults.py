@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -366,22 +367,19 @@ def test_every_documented_default_is_well_formed(tg_app: tg.Session) -> None:
     assert not wrong, json.dumps(wrong, indent=1, ensure_ascii=False)
 
 
-def test_server_applies_every_documented_default(tg_app: tg.Session, tmp_path: Path) -> None:
-    specs = {s["method"]: s for s in tg_app.describe_api()["methods"]}
-    with_defaults = {m for m, s in specs.items() if _documented_defaults(s)}
-    assert with_defaults - set(CALLS) == NOT_COMPARED & with_defaults, "add new methods to CALLS"
-    wrong = {}
-    for method, base in CALLS.items():
-        extra = {
-            name: value
-            for name, value in _documented_defaults(specs[method]).items()
-            if name not in base and (method, name) not in SKIPPED_DEFAULTS
-        }
-        if not extra:
-            continue
+def _compare(
+    app: tg.Session, tmp_path: Path, work: List[Tuple[str, Dict[str, Any]]], wrong: Dict[str, str]
+) -> None:
+    """Take calls from the shared list until it is empty."""
+    tmp_path.mkdir()
+    while True:
         try:
-            omitted = _outcome(tg_app, tmp_path, method, base, {})
-            written = _outcome(tg_app, tmp_path, method, base, extra)
+            method, extra = work.pop()
+        except IndexError:
+            break
+        try:
+            omitted = _outcome(app, tmp_path, method, CALLS[method], {})
+            written = _outcome(app, tmp_path, method, CALLS[method], extra)
         except tg.TransportError:
             raise
         except tg.ToriGraphError as err:
@@ -389,5 +387,33 @@ def test_server_applies_every_documented_default(tg_app: tg.Session, tmp_path: P
             continue
         if omitted != written:
             wrong[method] = _difference(omitted, written)
-    tg_app.call("app.new_project", force=True)
+    app.call("app.new_project", force=True)
+
+
+def test_server_applies_every_documented_default(
+    tg_app: tg.Session, torigraph_exe: Path, tmp_path: Path
+) -> None:
+    specs = {s["method"]: s for s in tg_app.describe_api()["methods"]}
+    with_defaults = {m for m, s in specs.items() if _documented_defaults(s)}
+    assert with_defaults - set(CALLS) == NOT_COMPARED & with_defaults, "add new methods to CALLS"
+    work = []
+    for method, base in CALLS.items():
+        extra = {
+            name: value
+            for name, value in _documented_defaults(specs[method]).items()
+            if name not in base and (method, name) not in SKIPPED_DEFAULTS
+        }
+        if extra:
+            work.append((method, extra))
+    wrong: Dict[str, str] = {}
+    # some 140 projects are made twice: shared out among three applications
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as second, tg.launch(
+        exe_path=torigraph_exe, headless=True, language="ja"
+    ) as third, ThreadPoolExecutor(3) as pool:
+        runs = [
+            pool.submit(_compare, app, tmp_path / str(i), work, wrong)
+            for i, app in enumerate((tg_app, second, third))
+        ]
+        for run in runs:
+            run.result()
     assert not wrong, json.dumps(wrong, indent=1, ensure_ascii=False)

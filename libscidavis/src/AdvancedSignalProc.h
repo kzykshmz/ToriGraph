@@ -40,10 +40,13 @@ public:
         Fft2DMagnitudeAndPhase = 2
     };
 
+    //! resultTable (iirFilter, waveletDenoiseDWT, savitzkyGolayDerivative): the worksheet of an
+    //! earlier result; it gets the new data instead of a new worksheet and curve being made.
     static QwtPlotCurve *iirFilter(ApplicationWindow *app, Graph *g, const QString &curveTitle,
                                    IirDesign design, PassType pass, int order,
                                    double cutoffLowHz, double cutoffHighHz = 0.0,
-                                   bool zeroPhase = true, double rippleDb = 1.0);
+                                   bool zeroPhase = true, double rippleDb = 1.0,
+                                   Table *resultTable = nullptr);
     //! Cutoff frequencies iirFilter() accepts for this curve (1e-6 of the sampling rate up to just
     //! below Nyquist); iirFilter() returns nullptr outside. False: no usable sampling rate.
     static bool iirCutoffRange(Graph *g, const QString &curveTitle, double &minHz, double &maxHz);
@@ -61,7 +64,8 @@ public:
                                            const QString &curveTitle,
                                            WaveletType wtype = Daubechies4,
                                            int levels = 4, bool softThreshold = true,
-                                           double thresholdScale = 1.0);
+                                           double thresholdScale = 1.0,
+                                           Table *resultTable = nullptr);
     static Matrix *fft2D(ApplicationWindow *app, Matrix *srcMatrix, bool inverse = false,
                          bool shiftCenter = true);
     static Matrix *fft2D(ApplicationWindow *app, Matrix *srcMatrix, bool inverse,
@@ -78,7 +82,7 @@ public:
     static QwtPlotCurve *savitzkyGolayDerivative(ApplicationWindow *app, Graph *g,
                                                  const QString &curveTitle,
                                                  int derivOrder = 1, int windowPoints = 9,
-                                                 int polyOrder = 3);
+                                                 int polyOrder = 3, Table *resultTable = nullptr);
     static QwtPlotCurve *computePeakEnvelope(ApplicationWindow *app, Graph *g,
                                              const QString &curveTitle,
                                              EnvelopeType envType = EnvelopeBoth,

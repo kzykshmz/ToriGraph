@@ -600,6 +600,7 @@ double placeStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
     Plot *pw = g->plotWidget();
     if (!pw || !pw->canvas())
         return 0.0;
+    const CanvasPaintPause noPaint(pw);
 
     g->replot();
     QRect cRect = pw->canvas()->rect();
@@ -670,6 +671,13 @@ double placeStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
         const QRectF legRect =
                 (mainLeg && mainLeg != box) ? QRectF(mainLeg->rect()).adjusted(-5, -5, 5, 5) : QRectF();
 
+        QVector<QRectF> textRects;
+        for (int tid : g->textMarkerKeys()) {
+            Legend *tm = g->textMarker(tid);
+            if (tm && tm != box && tm != mainLeg && tm->isVisible())
+                textRects.append(QRectF(tm->rect()).adjusted(-3, -3, 3, 3));
+        }
+
         auto evalCost = [&](int lx, int ty) -> double {
             double cost = 0.0;
             const QRectF testBox(lx - 4.0, ty - 4.0, bw + 8.0, bh + 8.0);
@@ -678,11 +686,8 @@ double placeStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
                 if (!inter.isEmpty())
                     cost += 200000.0 + inter.width() * inter.height() * 60.0;
             }
-            for (int tid : g->textMarkerKeys()) {
-                Legend *tm = g->textMarker(tid);
-                if (!tm || tm == box || tm == mainLeg || !tm->isVisible())
-                    continue;
-                const QRectF inter = testBox.intersected(QRectF(tm->rect()).adjusted(-3, -3, 3, 3));
+            for (const QRectF &textRect : textRects) {
+                const QRectF inter = testBox.intersected(textRect);
                 if (!inter.isEmpty())
                     cost += 80000.0 + inter.width() * inter.height() * 30.0;
             }

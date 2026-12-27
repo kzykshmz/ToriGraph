@@ -2,7 +2,8 @@
     File                 : ole_test_suites_228.cpp
     Project              : ToriGraph
     --------------------------------------------------------------------
-    Description          : Regression suite 228: dialogs, ribbon, inspector and translation.
+    Description          : Regression suites 228, 240 and 241: dialogs, ribbon, inspector and
+                           translation.
                            One lettered block per fixed defect (228a, 228b, ...).
  ***************************************************************************/
 
@@ -75,13 +76,14 @@
 
 namespace {
 int g228Failures = 0;
+int g228Suite = 228;
 
 void check228(bool ok, const char *what)
 {
     if (ok)
         return;
     ++g228Failures;
-    std::cerr << "Suite 228 FAIL: " << what << std::endl;
+    std::cerr << "Suite " << g228Suite << " FAIL: " << what << std::endl;
 }
 
 void pump228(int ms = 60)
@@ -2071,11 +2073,12 @@ void quickStartFits228(ApplicationWindow *w)
     pump228();
 }
 
-} // namespace
-
-int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
+//! Runs the blocks of one suite in a window of each language.
+int run228(int suite, ApplicationWindow *mw,
+           const std::function<void(ApplicationWindow *, const QString &)> &blocks)
 {
     g228Failures = 0;
+    g228Suite = suite;
     if (!mw)
         return 1;
 
@@ -2087,6 +2090,25 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
 
     for (const QString &lang : { QStringLiteral("ja"), QStringLiteral("en") }) {
         ApplicationWindow *w = window228(lang);
+        blocks(w, lang);
+        close228(w);
+    }
+
+    mw->switchToLanguage(previousLanguage);
+    qApp->setProperty("torigraph_noninteractive", previousInteractive);
+    QApplication::setQuitOnLastWindowClosed(previousQuit);
+
+    if (g228Failures == 0)
+        std::cout << "[PASS] Suite " << suite << " passed.\n";
+    return g228Failures == 0 ? 0 : 1;
+}
+
+} // namespace
+
+// The blocks are shared out among three suites, which can run at the same time.
+int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
+{
+    return run228(228, mw, [](ApplicationWindow *w, const QString &lang) {
         if (lang == QLatin1String("ja")) {
             japaneseTexts228(w);
             japaneseMessages228(w);
@@ -2114,26 +2136,29 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         dataValueBoxes228(w);
         errorBars228(w);
         commaLists228(w);
+        if (lang == QLatin1String("en")) // no texts in it
+            colorAlpha228(w);
+    });
+}
+
+int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
+{
+    return run228(240, mw, [](ApplicationWindow *w, const QString &) {
         expDecay228(w);
         globalFitFields228(w);
         resultSheetBehind228(w);
         tallDialogs228(w);
         unreadableNumbers228(w);
+    });
+}
+
+int runSuite241ReviewGuiPlotButtons(ApplicationWindow *mw)
+{
+    return run228(241, mw, [](ApplicationWindow *w, const QString &lang) {
         plotNeedsWorksheet228(w);
         toolbarButtons228(w);
         quickStartFits228(w);
-        if (lang == QLatin1String("en")) { // no texts in these
-            colorAlpha228(w);
+        if (lang == QLatin1String("en")) // no texts in it
             dialogLosesWindow228(w);
-        }
-        close228(w);
-    }
-
-    mw->switchToLanguage(previousLanguage);
-    qApp->setProperty("torigraph_noninteractive", previousInteractive);
-    QApplication::setQuitOnLastWindowClosed(previousQuit);
-
-    if (g228Failures == 0)
-        std::cout << "[PASS] Suite 228 passed.\n";
-    return g228Failures == 0 ? 0 : 1;
+    });
 }

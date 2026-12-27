@@ -2907,6 +2907,21 @@ void Plot::replot()
         update();
 }
 
+CanvasPaintPause::CanvasPaintPause(Plot *plot)
+{
+    QWidget *canvas = plot ? plot->canvas() : nullptr;
+    if (!canvas || canvas->testAttribute(Qt::WA_ForceUpdatesDisabled))
+        return; // paused already
+    d_canvas = canvas;
+    canvas->setUpdatesEnabled(false);
+}
+
+CanvasPaintPause::~CanvasPaintPause()
+{
+    if (d_canvas)
+        d_canvas->setUpdatesEnabled(true);
+}
+
 void Plot::print(QPainter *painter, const QRect &plotRect, const QwtPlotPrintFilter &pfilter) const
 {
     const_cast<Plot *>(this)->updateLayout();
