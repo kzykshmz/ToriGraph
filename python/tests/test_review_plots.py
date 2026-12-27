@@ -616,3 +616,66 @@ def test_stacked_bars_fill_the_graph(tg_app: tg.Session, series: int, horizontal
 
 
 # --------------------------------------------------------------------------- result boxes
+
+
+@pytest.fixture(scope="module")
+def app_85mm(torigraph_exe: Path, tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """New graphs take the page of the last one: 85 mm wide, with the large fonts of the screen."""
+    ini = tmp_path_factory.mktemp("page85") / "settings.ini"
+    page = {
+        "HasSettings": "true",
+        "PageUnit": 1,
+        "PageWidth": 85,
+        "PageHeight": 85,
+        "PageDpi": 600,
+        "PageZoom": 1.6,
+    }
+    lines = [f"LastGraphSettings\\{key}={value}" for key, value in page.items()]
+    ini.write_text("\n".join(["[2DPlots]", *lines, ""]), encoding="utf-8")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TORIGRAPH_SETTINGS_INI", str(ini))
+        with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+            yield app
+
+
+def _result_graph(app: tg.Session, kind: str) -> str:
+    if kind.startswith("tauc"):
+        if kind == "tauc":
+            ev = [2.5 + i * 0.02 for i in range(76)]
+            y = [1e4 * math.sqrt(max(e - 3.2, 0.0)) / e + 1 for e in ev]
+            t = app.create_table({"nm": [1239.84 / e for e in ev], "a": y})
+            return app.tauc(t, "nm", "a")["graph"]
+        ev = [2.5 + i * 0.02 for i in range(76)]
+        t = app.create_table({"E": ev, "a": [1e3 * max(e - 3.0, 0) ** 2 / e + 1 for e in ev]})
+        return app.tauc(t, "E", "a", direct=False, x_is_wavelength_nm=False)["graph"]
+    if kind == "williamson_hall":
+        peaks = [(38.5, 100, 0.25), (44.7, 47, 0.28), (65.1, 22, 0.36), (78.2, 24, 0.42)]
+        x = [30 + i * 0.05 for i in range(1201)]
+        y = [2 + sum(h / (1 + 4 * ((v - c) / w) ** 2) for c, h, w in peaks) for v in x]
+        g = app.plot_xy(app.create_table({"x": x, "y": y}), "x", ["y"])
+        return app.analyze_xrd(g, 0)["wh_graph"]
+    if kind == "nyquist":
+        f = [10 ** (5 - i * 0.12) for i in range(56)]
+        z = [20 + 1 / (1 / 150 + (2j * math.pi * v) ** 0.9 * 2e-5) for v in f]
+        t = app.create_table({"f": f, "re": [a.real for a in z], "im": [a.imag for a in z]})
+        return app.eis_fit(t, "f", "re", "im")["nyquist_graph"]
+    e = [i * 0.0005 for i in range(300)]
+    s = [min(70000 * v, 280 + 250 * (1 - math.exp(-max(v - 0.004, 0) / 0.05))) for v in e]
+    s = [a if v < 0.14 else a - 6000 * (v - 0.14) for a, v in zip(s, e)]
+    g = app.plot_xy(app.create_table({"e": e, "s": s}), "e", ["s"])
+    if kind == "tensile":
+        g.analyze_tensile()
+        return g.name
+    return app.analyze_work_hardening(graph=g, plot_mode=kind)["graph"]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["tauc", "tauc_indirect", "williamson_hall", "nyquist", "considere", "kocks_mecking", "tensile"],
+)
+def test_result_box_and_legend_are_clear_of_the_data(app_85mm: tg.Session, kind: str) -> None:
+    g = app_85mm.graph(_result_graph(app_85mm, kind))
+    for restyle in (lambda: None, g.isij_style):
+        restyle()
+        codes = [d["code"] for d in g.diagnose_layout()]
+        assert not [c for c in codes if c.startswith(("CALLOUT", "LEGEND"))]

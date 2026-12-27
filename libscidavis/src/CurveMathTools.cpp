@@ -2916,15 +2916,12 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
         box->setOriginCoord(newX, newY);
 }
 
-void healMatSciLegendOverlap(Graph *g, Legend *excludeCallout = nullptr)
+void healMatSciLegendOverlap(Graph *g)
 {
     if (!g || !g->plotWidget() || !g->isLegendVisible() || !g->legend())
         return;
     Plot *plt = g->plotWidget();
     Legend *leg = g->legend();
-    const bool calloutWasVis = excludeCallout ? excludeCallout->isVisible() : false;
-    if (excludeCallout)
-        excludeCallout->setVisible(false);
 
     auto measureHits = [&]() -> int {
         plt->replot();
@@ -3003,11 +3000,6 @@ void healMatSciLegendOverlap(Graph *g, Legend *excludeCallout = nullptr)
         hits = measureHits();
     }
 
-    if (excludeCallout) {
-        excludeCallout->setVisible(calloutWasVis);
-        if (calloutWasVis)
-            placeCalloutAutoAvoidImpl(g, excludeCallout, 14, true, false);
-    }
     plt->replot();
     plt->updateLayout();
     plt->replot();
@@ -3079,6 +3071,105 @@ bool isMatSciCalloutClear(Graph *g, const Legend *box)
             && (!leg || !leg->rect().intersects(box->rect()));
 }
 
+//! Replot until the frame has the size that the new tick labels leave for it.
+void settleMatSciFrame(Graph *g)
+{
+    Plot *pw = g->plotWidget();
+    g->replot();
+    pw->updateLayout();
+    g->replot();
+}
+
+//! How much of the data the box and the legend cover: 0 when both are clear of it and of each other.
+int matSciCalloutOverlap(Graph *g, const Legend *box)
+{
+    settleMatSciFrame(g);
+    const Legend *leg = g->isLegendVisible() ? g->legend() : nullptr;
+    int overlap = g->countRectCurveOverlapSamples(box->rect(), 3);
+    if (!g->plotWidget()->canvas()->rect().contains(box->rect()))
+        overlap += 1000;
+    if (leg) {
+        overlap += g->countRectCurveOverlapSamples(leg->rect(), 3);
+        if (leg->rect().intersects(box->rect()))
+            overlap += 1000;
+    }
+    return overlap;
+}
+
+//! On the default 85 mm page the frame is narrower than some results even in the smallest font of
+//! the box: break the widest line before its bracket or after its comma until the box fits.
+void wrapMatSciCalloutToFrame(Graph *g, Legend *box)
+{
+    const QFont font = box->font();
+    QFont smallest = font;
+    smallest.setPointSize(7);
+    box->setFont(smallest);
+    settleMatSciFrame(g);
+    Plot *pw = g->plotWidget();
+    // the box is drawn clear of the inward ticks
+    const int ticks = qRound((g->majorTickLength() + 3) * std::max(1.0, pw->displayFontScale()));
+    while (box->rect().width() > pw->canvas()->width() - 2 * ticks) {
+        QStringList lines = box->text().split(QLatin1Char('\n'));
+        int widest = 0, width = -1;
+        for (int i = 0; i < lines.size(); ++i) {
+            const int w = QwtText(lines[i], QwtText::RichText).textSize(smallest).width();
+            if (w > width) {
+                width = w;
+                widest = i;
+            }
+        }
+        QString &line = lines[widest];
+        const int comma = line.lastIndexOf(QLatin1String(", "));
+        const int bracket = line.lastIndexOf(QLatin1String(" ("));
+        const int at = std::max(comma >= 0 ? comma + 1 : -1, bracket);
+        if (at <= 0)
+            break;
+        line = line.left(at) + QLatin1Char('\n') + line.mid(at).trimmed();
+        box->setText(lines.join(QLatin1Char('\n')));
+        g->replot();
+    }
+    box->setFont(font);
+}
+
+//! The box is the larger of the two: it chooses its place first, then the legend.
+void placeMatSciCalloutThenLegend(Graph *g, Legend *box, bool preferUpperRight)
+{
+    Legend *leg = g->isLegendVisible() ? g->legend() : nullptr;
+    if (leg)
+        leg->setVisible(false);
+    wrapMatSciCalloutToFrame(g, box); // longer tick labels may have made the frame narrower
+    placeCalloutAutoAvoidImpl(g, box, 14, false, preferUpperRight);
+    if (leg) {
+        leg->setVisible(true);
+        g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
+    }
+}
+
+//! For a range the program itself has fixed: lengthens it by the first of \a factors that lets the
+//! box and the legend stand clear of the data, else by the one that hides the least.
+void makeRoomForMatSciCallout(Graph *g, Legend *box, bool preferUpperRight,
+                              const QVector<double> &factors,
+                              const std::function<void(double)> &setRange)
+{
+    int bestOverlap = box ? matSciCalloutOverlap(g, box) : 0;
+    double best = 1.0;
+    for (double factor : factors) {
+        if (bestOverlap == 0)
+            return;
+        setRange(factor);
+        placeMatSciCalloutThenLegend(g, box, preferUpperRight);
+        const int overlap = matSciCalloutOverlap(g, box);
+        if (overlap < bestOverlap) {
+            bestOverlap = overlap;
+            best = factor;
+        }
+    }
+    if (bestOverlap > 0) {
+        setRange(best);
+        placeMatSciCalloutThenLegend(g, box, preferUpperRight);
+    }
+}
+
 Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
                             bool preferUpperRight = false)
 {
@@ -3106,20 +3197,18 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
     box->setTextColor(QColor(20, 30, 50));
     box->setFont(calloutFnt);
     box->setOriginCoord(x, y);
+    wrapMatSciCalloutToFrame(g, box);
 
     placeCalloutAutoAvoidImpl(g, box, 14, true, preferUpperRight);
+    if (matSciCalloutOverlap(g, box) > 0)
+        fitMatSciLegendToFrame(g);
 
     // Legend and box each made room for themselves above the data, more than both need together,
     // or the box made none and covers the data: take the shortest axis on which it does not.
     Plot *pw = g->plotWidget();
-    Legend *leg = g->isLegendVisible() ? g->legend() : nullptr;
-    const auto isClear = [&]() {
-        return isMatSciCalloutClear(g, box)
-                && (!leg || g->countRectCurveOverlapSamples(leg->rect(), 3) == 0);
-    };
     const double expanded = pw->axisScaleDiv(QwtPlot::yLeft)->upperBound();
     const bool tooLong = expanded > y0 + 1.6 * (y1 - y0);
-    if (y1 > y0 && major0.size() >= 2 && (tooLong || !isClear())
+    if (y1 > y0 && major0.size() >= 2 && (tooLong || matSciCalloutOverlap(g, box) > 0)
         && !g->isAxisUserLocked(QwtPlot::yLeft)
         && dynamic_cast<QwtLinearScaleEngine *>(pw->axisScaleEngine(QwtPlot::yLeft))) {
         const double step = std::fabs(major0[1] - major0[0]);
@@ -3127,26 +3216,27 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
             g->setScale(QwtPlot::yLeft, y0, top, 0.0, pw->axisMaxMajor(QwtPlot::yLeft),
                         pw->axisMaxMinor(QwtPlot::yLeft), 0, false);
             g->setAxisUserLocked(QwtPlot::yLeft, true); // the legend must not widen it again
-            // The box is the larger of the two: it chooses its place first.
-            if (leg)
-                leg->setVisible(false);
-            placeCalloutAutoAvoidImpl(g, box, 14, false, preferUpperRight);
-            if (leg) {
-                leg->setVisible(true);
-                g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
-            }
+            placeMatSciCalloutThenLegend(g, box, preferUpperRight);
             g->setAxisUserLocked(QwtPlot::yLeft, false);
         };
+        // If no height helps, the one that hides the least; at a draw it stays as it was.
+        double bestTop = expanded;
+        int bestOverlap = matSciCalloutOverlap(g, box);
         bool done = false;
         for (double factor : { 1.3, 1.6, 2.0, 2.5, 3.0, 4.0, 6.0 }) {
             const double top = y0 + std::ceil(factor * (y1 - y0) / step - 1e-9) * step;
-            if (done || (tooLong ? top >= expanded : factor > 2.5))
+            if (done || (top >= expanded && (bestOverlap == 0 || factor > 3.0)))
                 break;
             placeBelow(top);
-            done = isClear();
+            const int overlap = matSciCalloutOverlap(g, box);
+            done = overlap == 0;
+            if (overlap < bestOverlap) {
+                bestOverlap = overlap;
+                bestTop = top;
+            }
         }
         if (!done)
-            placeBelow(expanded); // no height helps: as it was
+            placeBelow(bestTop);
         if (pw->axisEnabled(QwtPlot::yRight))
             g->updateSecondaryAxis(QwtPlot::yRight);
         g->syncChildLinkedLayers();
@@ -3848,6 +3938,7 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
                     .arg(E[static_cast<size_t>(winner->i)], 0, 'f', 2)
                     .arg(E[static_cast<size_t>(winner->j)], 0, 'f', 2)
                     .arg(res.rSquare, 0, 'f', 4);
+            thinCrowdedMatSciTicks(g);
             addMatSciCalloutBox(g, xLo + 0.05 * eSpan, 0.72 * yMax, summary);
             thinCrowdedMatSciTicks(g);
             g->replot();
@@ -4648,12 +4739,12 @@ static CurveMathTools::EISResult analyzeEISImpl(
             const double isoSpan = rawSpan * 1.16;
             const double xMid = 0.5 * (xLo + xHi);
             const double isoXStart = xMid - 0.5 * isoSpan;
-            const double isoXEnd = xMid + 0.5 * isoSpan;
             const double isoYStart = yLo - 0.05 * isoSpan;
-            const double isoYEnd = isoYStart + isoSpan;
-
-            gNyq->setScale(QwtPlot::xBottom, isoXStart, isoXEnd);
-            gNyq->setScale(QwtPlot::yLeft, isoYStart, isoYEnd);
+            const auto setIsoSpan = [&](double span) {
+                gNyq->setScale(QwtPlot::xBottom, xMid - 0.5 * span, xMid + 0.5 * span);
+                gNyq->setScale(QwtPlot::yLeft, yLo - 0.05 * span, yLo + 0.95 * span);
+            };
+            setIsoSpan(isoSpan);
             gNyq->setXAxisTitle(QStringLiteral("<i>Z</i>' / \u03A9"));
             gNyq->setYAxisTitle(QStringLiteral("-<i>Z</i>'' / \u03A9"));
             gNyq->setTitle(QString());
@@ -4673,8 +4764,11 @@ static CurveMathTools::EISResult analyzeEISImpl(
                         .arg(res.cEff, 0, 'e', 2)
                         .arg(res.fPeakHz, 0, 'g', 4);
                 fitMatSciLegendToFrame(gNyq);
-                addMatSciCalloutBox(gNyq, isoXStart + 0.05 * isoSpan,
-                                    isoYStart + 0.93 * isoSpan, summary);
+                Legend *box = addMatSciCalloutBox(gNyq, isoXStart + 0.05 * isoSpan,
+                                                  isoYStart + 0.93 * isoSpan, summary);
+                // Both axes keep one scale, so room above the arc needs a longer X axis too.
+                makeRoomForMatSciCallout(gNyq, box, false, { 1.2, 1.4, 1.6 },
+                                         [&](double factor) { setIsoSpan(factor * isoSpan); });
             }
             gNyq->replot();
         }
@@ -10771,10 +10865,14 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
         const double hintX = kocksMeckingPlot
                 ? (0.06 * res.considereTrueStress)
                 : std::max(res.considereTrueStrain * 1.15, 0.72 * maxPlottedEps);
+        const double yLo = gp->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->lowerBound();
+        const double yHi = gp->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->upperBound();
         Legend *whBox = addMatSciCalloutBox(gp, hintX, 1.75 * res.considereTrueStress, summary,
                                             !kocksMeckingPlot);
-        if (kocksMeckingPlot)
-            healMatSciLegendOverlap(gp, whBox);
+        makeRoomForMatSciCallout(gp, whBox, !kocksMeckingPlot, { 1.3, 1.6, 2.0, 2.5, 3.0 },
+                                 [&](double factor) {
+                                     gp->setScale(QwtPlot::yLeft, yLo, yLo + factor * (yHi - yLo));
+                                 });
         gp->replot();
     }
 

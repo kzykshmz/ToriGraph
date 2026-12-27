@@ -411,9 +411,13 @@ Legend::DrawGeometry Legend::drawGeometry(const QwtScaleMap &xMap, const QwtScal
         const int clearR = qMax(0, devClearRB.x());
         const int clearB = qMax(0, devClearRB.y());
 
-        const int minX = canvasRect.left() + clearL;
+        // Without room for both tick clearances the box covers ticks on both sides rather than run
+        // past the right or bottom side of the frame.
+        const int minX = canvasRect.left()
+                + qBound(0, (canvasRect.width() - 1 - devW) / 2, clearL);
         const int maxX = qMax(minX, canvasRect.right() - devW - clearR);
-        const int minY = canvasRect.top() + clearT;
+        const int minY = canvasRect.top()
+                + qBound(0, (canvasRect.height() - 1 - devH) / 2, clearT);
         const int maxY = qMax(minY, canvasRect.bottom() - devH - clearB);
 
         devX = qBound(minX, x, maxX);
