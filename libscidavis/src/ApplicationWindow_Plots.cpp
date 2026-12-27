@@ -2161,6 +2161,8 @@ MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colLi
     return g;
 }
 
+static void resolveSelectedRowRange(Table *t, int &startRow, int &endRow);
+
 MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
 { // used when plotting from the panel menu
     Table *w = qobject_cast<Table *>(activeWindow());
@@ -2191,6 +2193,9 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
         break;
     }
 
+    int startRow = 0, endRow = 0;
+    resolveSelectedRowRange(w, startRow, endRow);
+
     int curves = (int)list.count();
     if (r < 0)
         r = curves;
@@ -2207,7 +2212,7 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
             if (ag) {
                 setPreferences(ag);
                 ag->insertCurvesList(w, QStringList(list[i]), style, defaultCurveLineWidth,
-                                     defaultSymbolSize);
+                                     defaultSymbolSize, startRow, endRow);
                 ag->newLegend();
                 ag->setAutoscaleFonts(false); // in order to avoid to small fonts
                 ag->setIgnoreResizeEvents(false);
@@ -2222,7 +2227,8 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
                 QStringList lst;
                 lst << list[i];
                 setPreferences(ag);
-                ag->insertCurvesList(w, lst, style, defaultCurveLineWidth, defaultSymbolSize);
+                ag->insertCurvesList(w, lst, style, defaultCurveLineWidth, defaultSymbolSize,
+                                     startRow, endRow);
                 ag->newLegend();
                 ag->setAutoscaleFonts(false); // in order to avoid to small fonts
                 ag->setIgnoreResizeEvents(false);
@@ -2242,7 +2248,7 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
         if (style == Graph::Pie || ag->isPiePlot()) {
             const QStringList pieCol =
                     (li < list.size()) ? (QStringList() << list.at(li)) : QStringList();
-            finalizePieGraphLegendAndLayout(ag, w, pieCol, 0, -1);
+            finalizePieGraphLegendAndLayout(ag, w, pieCol, startRow, endRow);
         }
     }
     g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
@@ -7517,7 +7523,10 @@ void ApplicationWindow::plotBubble()
     const QString sizeCol = numNonX.at(1);
     const QString zCol = (numNonX.size() >= 3) ? numNonX.at(2) : sizeCol;
 
-    MultiLayer *ml = ExtraPlotTypes::plotColorMappedScatter(this, t, xCol, yCol, zCol, sizeCol);
+    int startRow = 0, endRow = 0;
+    resolveSelectedRowRange(t, startRow, endRow);
+    MultiLayer *ml = ExtraPlotTypes::plotColorMappedScatter(
+            this, t, xCol, yCol, zCol, sizeCol, Spectrogram::PresetViridis, false, startRow, endRow);
     if (!ml)
         return;
     if (Graph *ag = ml->activeGraph()) {

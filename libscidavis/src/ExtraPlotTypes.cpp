@@ -767,7 +767,8 @@ void ExtraPlotTypes::showErrorBandDialog(ApplicationWindow *app)
 MultiLayer *ExtraPlotTypes::plotColorMappedScatter(ApplicationWindow *app, Table *t,
                                                    const QString &xCol, const QString &yCol,
                                                    const QString &zCol, const QString &sizeCol,
-                                                   int preset, bool reverse)
+                                                   int preset, bool reverse, int startRow,
+                                                   int endRow)
 {
     registerE11Translations();
     if (!app || !t)
@@ -789,7 +790,7 @@ MultiLayer *ExtraPlotTypes::plotColorMappedScatter(ApplicationWindow *app, Table
         return ml;
     const QString xFull = fullColumnName(t, cx);
     const QString yFull = fullColumnName(t, cy);
-    if (!g->insertCurve(t, xFull, yFull, Graph::Scatter))
+    if (!g->insertCurve(t, xFull, yFull, Graph::Scatter, startRow, endRow))
         return ml;
     const int idx = g->curves() - 1;
     // insertCurve(..., Scatter) は曲線の描き方（NoCurve）を適用しない。開き直しでは
