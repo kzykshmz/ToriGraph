@@ -3676,6 +3676,12 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         if (posStr == QStringLiteral("median"))
             pos = ExtraPlotTypes::MedianRank;
         else if (posStr == QStringLiteral("mean"))
+            if (hasZMin != hasZMax && zLo > zHi) {
+                throwInvalidParams(QStringLiteral("The color range would be empty: z_min = %1, "
+                                                  "z_max = %2. Give both limits.")
+                                           .arg(zLo)
+                                           .arg(zHi));
+            }
             pos = ExtraPlotTypes::MeanRank;
         else if (posStr == QStringLiteral("hazen"))
             pos = ExtraPlotTypes::Hazen;
@@ -3734,13 +3740,28 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         bool hasZRange = false;
         double parsedZMin = 0.0;
         double parsedZMax = 1.0;
-        if (params.contains(QStringLiteral("z_min")) && params.contains(QStringLiteral("z_max"))
-            && !params.value(QStringLiteral("z_min")).isNull()
-            && !params.value(QStringLiteral("z_max")).isNull()) {
-            const double zLo = parseFiniteCoordDouble(params.value(QStringLiteral("z_min")),
-                                                      QStringLiteral("z_min"));
-            const double zHi = parseFiniteCoordDouble(params.value(QStringLiteral("z_max")),
-                                                      QStringLiteral("z_max"));
+        const bool hasZMin = params.contains(QStringLiteral("z_min"))
+                && !params.value(QStringLiteral("z_min")).isNull();
+        const bool hasZMax = params.contains(QStringLiteral("z_max"))
+                && !params.value(QStringLiteral("z_max")).isNull();
+        if (hasZMin || hasZMax) {
+            // A limit that is not given comes from the data.
+            double dataLo = std::numeric_limits<double>::infinity();
+            double dataHi = -dataLo;
+            Column *cols[] = { t->column(xIdx), t->column(yIdx), t->column(zIdx) };
+            for (int r = 0; hasZMin != hasZMax && r < t->numRows(); ++r) {
+                bool plotted = true;
+                for (Column *c : cols) {
+                    plotted = plotted && c && c->columnMode() == SciDAVis::ColumnMode::Numeric
+                            && !c->isInvalid(r) && std::isfinite(c->valueAt(r));
+                }
+                if (!plotted)
+                    continue;
+                dataLo = std::min(dataLo, cols[2]->valueAt(r));
+                dataHi = std::max(dataHi, cols[2]->valueAt(r));
+            }
+            const double zLo = optionalJsonFiniteDouble(params, QStringLiteral("z_min"), dataLo);
+            const double zHi = optionalJsonFiniteDouble(params, QStringLiteral("z_max"), dataHi);
             validateFiniteCoordRange(zLo, zHi, QStringLiteral("Colorbar [z_min, z_max]"));
             parsedZMin = std::min(zLo, zHi);
             parsedZMax = std::max(zLo, zHi);
