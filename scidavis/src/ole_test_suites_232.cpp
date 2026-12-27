@@ -14,6 +14,7 @@
 #include "Folder.h"
 #include "Graph.h"
 #include "GraphStatsAndSurfaceFit.h"
+#include "Integration.h"
 #include "LayerDialog.h"
 #include "Legend.h"
 #include "Matrix.h"
@@ -328,6 +329,37 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         check232(near232(PlotCurve::dataPoint(kept, 0).y(), 3 * (first.x() - dx) + 2),
                  "e: table of the kept fit has shifted values");
         RoiGadgetTool::clearGadget(g);
+    }
+
+    // --- 232j: integration limits between two data points ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Int232"), 11, 2);
+        for (int r = 0; r < 11; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, r * r);
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        const auto area = [&](bool fromTable, double from, double to, Integration::InterpolationMethod m) {
+            Integration in(mw, ml->activeGraph());
+            in.setSilent(true);
+            in.setPlotResult(false);
+            if (fromTable)
+                in.setDataFromTable(t, t->colName(0), t->colName(1), 0, -1, from, to);
+            else
+                in.setDataFromCurve(t->colName(1), from, to);
+            in.setMethod(m);
+            return in.run() ? in.result() : -1.0;
+        };
+        for (bool fromTable : { false, true }) {
+            check232(std::fabs(area(fromTable, 2, 6, Integration::Linear) - 70.0) < 1e-9
+                             && std::fabs(area(fromTable, -3, 20, Integration::Linear) - 335.0) < 1e-9,
+                     "j: area between data points changed");
+            // trapezoids 1.5..2, 2..6, 6..6.5
+            check232(std::fabs(area(fromTable, 1.5, 6.5, Integration::Linear) - (1.625 + 70.0 + 19.625)) < 1e-9,
+                     "j: linear area does not reach the limits");
+            check232(std::fabs(area(fromTable, 1.5, 6.5, Integration::Akima) - (274.625 - 3.375) / 3.0) < 1e-9,
+                     "j: Akima area does not reach the limits");
+        }
     }
 
     if (g232Failures == 0)

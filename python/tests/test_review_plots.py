@@ -465,3 +465,22 @@ def test_valid_option_values_and_missing_file(torigraph_exe: Path, tmp_path: Pat
 def test_help_lists_the_existing_languages(torigraph_exe: Path) -> None:
     out = _run(torigraph_exe, "--help").stdout
     assert "'ja', 'en'" in out and "'fr'" not in out
+
+
+@pytest.mark.parametrize("method", ["linear", "cubic", "akima"])
+def test_integration_limits_between_the_data_points(tg_app: tg.Session, method: str) -> None:
+    x = [float(i) for i in range(11)]
+    t = tg_app.create_table({"x": x, "y": [2.0] * 11})
+    g = tg_app.plot_xy(t, "x", ["y"])
+    area = lambda lo, hi, **kw: tg_app.integrate_curve(  # noqa: E731
+        g, 0, x_min=lo, x_max=hi, method=method, **kw
+    )["area"]
+    assert area(1, 9) == pytest.approx(16.0)
+    assert area(0.5, 9.5) == pytest.approx(18.0)
+    assert area(-5, 20) == pytest.approx(20.0)  # not beyond the data
+    # The drawn integral reaches the limits as well.
+    assert area(0.5, 9.5, plot_curve=True) == pytest.approx(18.0)
+    drawn = tg_app.call("graph.get_info", graph=g.name)["layers"][0]["curves"][-1]
+    assert (drawn["x_min"], drawn["x_max"]) == pytest.approx((0.5, 9.5))
+
+
