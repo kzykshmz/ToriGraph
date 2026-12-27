@@ -1344,6 +1344,16 @@ bool Graph::insertCurve(Table *w, const QString &xColName, const QString &yColNa
         break;
     default:
         c = new DataCurve(w, xColName, yColName, startRow, endRow);
+        // As updateCurveLayout() does when a project is opened: callers that only set the symbol
+        // got points joined by a line until then.
+        if (style == Scatter) {
+            c->setStyle(QwtPlotCurve::NoCurve);
+        } else if (style == Spline) {
+            c->setCurveAttribute(QwtPlotCurve::Fitted, true);
+        } else if (style == VerticalSteps || style == HorizontalSteps) {
+            c->setStyle(QwtPlotCurve::Steps);
+            c->setCurveAttribute(QwtPlotCurve::Inverted, style == VerticalSteps);
+        }
         break;
     };
 

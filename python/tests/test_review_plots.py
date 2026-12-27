@@ -495,6 +495,37 @@ def test_curve_eval_says_why_there_is_no_result(tg_app: tg.Session) -> None:
     assert "20" in r["error"] and "23" in r["error"]
 
 
+def test_analysis_graphs_look_the_same_after_reopening(tg_app: tg.Session, tmp_path) -> None:
+    from PIL import Image, ImageChops
+
+    a = [9.1, 12.4, 10.7, 8.2, 11.5, 13.0, 9.9, 10.1]
+    b = [9.9, 12.1, 11.6, 8.8, 11.4, 13.9, 10.1, 10.9]
+    c = [3.0, 1.2, 2.2, 4.1, 0.7, 2.9, 1.1, 3.3]
+    t = tg_app.create_table({"a": a, "b": b, "c": c})
+    names = [
+        tg_app.bland_altman(t, "a", "b")["graph"],
+        tg_app.call("stats.clustering", table=t.name, k=2)["graph"],
+    ]
+
+    def shots(tag: str) -> list:
+        out = []
+        for i, name in enumerate(names):
+            p = tmp_path / f"{tag}{i}.png"
+            tg_app.call("graph.export", graph=name, path=str(p), dpi=100)
+            out.append(Image.open(p).convert("L"))
+        return out
+
+    before = shots("before")
+    prj = str(tmp_path / "reopen.sciprj")
+    tg_app.save_project(prj)
+    tg_app.open_project(prj)
+    for name, old, new in zip(names, before, shots("after")):
+        assert old.size == new.size
+        changed = sum(ImageChops.difference(old, new).histogram()[60:])
+        # The points of a scatter curve were joined by a line until the project was reopened.
+        assert changed < 40, f"{name}: {changed} pixels differ after reopening"
+
+
 def test_default_arrhenius_graph_is_readable(tg_app: tg.Session, tmp_path: Path) -> None:
     from PIL import Image
 

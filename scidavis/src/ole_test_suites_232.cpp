@@ -593,6 +593,30 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         check232(g->curves() == 2, "k: something was drawn");
     }
 
+    // --- 232l: a curve is drawn as its type says also before the project was saved and opened ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Style232"), 5, 2);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, r % 2);
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        Graph *g = ml->activeGraph();
+        for (int type : { int(Graph::Scatter), int(Graph::Line), int(Graph::Spline),
+                          int(Graph::HorizontalSteps), int(Graph::VerticalSteps) }) {
+            g->insertCurve(t, t->colName(0), t->colName(1), type);
+            const QwtPlotCurve *c = g->curve(g->curves() - 1);
+            const int style = c->style();
+            const bool fitted = c->testCurveAttribute(QwtPlotCurve::Fitted);
+            const bool inverted = c->testCurveAttribute(QwtPlotCurve::Inverted);
+            CurveLayout cl = g->initCurveLayout(type, 1);
+            g->updateCurveLayout(g->curves() - 1, &cl);
+            check232(c->style() == style && c->testCurveAttribute(QwtPlotCurve::Fitted) == fitted
+                             && c->testCurveAttribute(QwtPlotCurve::Inverted) == inverted,
+                     "l: insertCurve() draws the curve in another style than its type");
+        }
+    }
+
     // --- 232m: the average of curves of different length: no SD where there is one curve only ---
     {
         Table *t = mw->newTable(QStringLiteral("Avg232"), 5, 4);
