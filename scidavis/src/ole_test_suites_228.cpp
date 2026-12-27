@@ -1511,6 +1511,9 @@ void commaLists228(ApplicationWindow *w)
                          qPrintable(QStringLiteral("228w: 3D page %1, '%2': %3 message(s), %4")
                                             .arg(title, text).arg(said).arg(emitted)));
             }
+            // A wrong text left on a page is reported from every page (suite 236e): correct it.
+            box->setText(QStringLiteral("0.75"));
+            d.updatePlot();
         }
         check228(pages == 3, "228w: a page of the 3D dialog is missing");
     }

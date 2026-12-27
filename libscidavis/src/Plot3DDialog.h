@@ -94,8 +94,9 @@ public slots:
     void pickNumbersFont();
     void setNumbersFonts(const QFont &f) { numbersFont = f; };
 
+    //! \a type: index of the scale type, or the one shown when it is empty.
     QStringList scaleOptions(int axis, double start, double end, const QString &majors,
-                             const QString &minors);
+                             const QString &minors, const QString &type = QString());
     void setScales(const QStringList &list);
     void viewScaleLimits(int axis);
 
@@ -155,6 +156,9 @@ signals:
     void updateCross(double, double, bool, bool);
     void setDataColorMap(const QString &);
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private:
     void initScalesPage();
     void initAxesPage();
@@ -162,10 +166,32 @@ private:
     void initColorsPage();
     void initGeneralPage();
     double scaleFactor(int axis) const;
+    //! Contents of the pages whose entries are applied by OK / Apply only.
+    QVariantList pageEntries(const QWidget *page) const;
+    //! The user goes to another page: remember whether this one was changed.
+    void pageLeft();
+    //! Keep what the boxes of the axis shown say, before another axis is shown or for OK.
+    void storeScaleRow();
+    void storeAxisRow();
+    QStringList scaleRowShown() const;
+    QStringList axisRowShown() const;
+    bool applyScale(int axis);
+    bool applyAxis(int axis);
+    void showEntryError(QWidget *page, QListWidget *list, int axis, QLineEdit *box,
+                        const QString &caption, const QString &text);
 
     QPointer<Graph3D> d_plot;
     QFont titleFont, xAxisFont, yAxisFont, zAxisFont, numbersFont;
     QStringList labels, scales, tickLengths;
+    // Edits that wait for OK / Apply: the pages left with changes, and per axis on the Scale and
+    // Axis pages the entries typed (kept in the lists above) with what the boxes showed.
+    QWidget *d_page = nullptr;
+    QVariantList d_pageBefore;
+    QList<QWidget *> d_editedPages;
+    int d_scaleRow = 0, d_axisRow = 0;
+    QStringList d_scaleShownRow, d_axisShownRow;
+    bool d_scaleEdited[3] = { false, false, false };
+    bool d_axisEdited[3] = { false, false, false };
     QColor titleColor, meshColor, bgColor, axesColor, numColor, labelColor, gridColor;
     QColor fromColor, toColor; // custom data colors
 
