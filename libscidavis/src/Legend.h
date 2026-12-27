@@ -31,6 +31,7 @@
 
 #include <qfont.h>
 #include <qpen.h>
+#include <QTransform>
 
 #include <qwt_plot.h>
 #include <qwt_array.h>
@@ -132,7 +133,8 @@ public:
 
 private:
     struct DrawGeometry {
-        QRect layoutRect;
+        QRect layoutRect; //!< box around the text as drawn (turned by angle())
+        QRect textRect; //!< the text box before it is turned around the centre of layoutRect
         QwtArray<long> heights;
         int symbolLineLength = 0;
         bool intentionallyOutside = false;
@@ -141,6 +143,8 @@ private:
 
     DrawGeometry drawGeometry(const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                               const QRect &canvasRect) const;
+    //! Turns coordinates of the text box into those of the drawn text.
+    QTransform rotation(const QPointF &centre) const;
     QRect screenCanvasRect() const;
     //! The text of a cell label (isCellLabel()) with the font that fits its cell.
     QwtText cellLabelText(const QwtScaleMap &xMap, const QwtScaleMap &yMap) const;
@@ -169,7 +173,8 @@ protected:
     //! Frame type
     int d_frame;
 
-    //! Rotation angle: not implemented yet
+    //! Rotation in degrees, counterclockwise. The box around the turned text (rect()) keeps its
+    //! top left corner at the origin of the marker.
     int d_angle;
 
     //! Pointer to the QwtText object

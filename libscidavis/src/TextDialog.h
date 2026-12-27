@@ -69,7 +69,7 @@ public:
      * \sa setAlignment()
      */
     int alignment();
-    //! Return rotation angle (not yet implemented)
+    //! Return rotation angle in degrees, counterclockwise
     int angle();
 
 public slots:

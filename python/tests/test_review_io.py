@@ -698,6 +698,53 @@ def test_contours_follow_the_matrix_grid(fresh_app: tg.Session, tmp_path: Path) 
     assert drawn == len(centres)
 
 
+def test_text_angle_turns_the_text(fresh_app: tg.Session, tmp_path: Path) -> None:
+    """The angle was stored and saved but the text always stayed horizontal."""
+    np = pytest.importorskip("numpy")
+    image = pytest.importorskip("PIL.Image")
+    app = fresh_app
+    t = app.create_table({"x": [0.0, 1.0, 2.0], "y": [0.0, 0.0, 0.0]}, name="A")
+
+    def text_box(angle: float, name: str) -> Any:
+        g = app.plot_xy(t, "x", ["y"], graph_name=name)
+        g.set_axis("x", lim=(0, 10))
+        g.set_axis("y", lim=(0, 10))
+        g.set_legend(visible=False)
+        g.add_text("annealed 400 C", x=3.0, y=8.0, font_size=16, color="#ff0000", angle=angle)
+        path = tmp_path / f"{name}.png"
+        g.export(path, dpi=200)
+        a = np.asarray(image.open(path).convert("RGB")).astype(int)
+        ys, xs = np.where((a[:, :, 0] > 180) & (a[:, :, 1] < 90) & (a[:, :, 2] < 90))
+        return int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max()), a, name
+
+    def size(b: Any) -> tuple:
+        return b[1] - b[0], b[3] - b[2]
+
+    flat, up, down = text_box(0, "T0"), text_box(90, "T90"), text_box(270, "T270")
+    slanted = text_box(45, "T45")
+    w, h = size(flat)
+    assert w > 5 * h
+    for b in (up, down):
+        assert abs(size(b)[0] - h) <= 4 and abs(size(b)[1] - w) <= 4
+    assert 0.6 * w < size(slanted)[0] < w and 0.6 * w < size(slanted)[1] < w
+    # counterclockwise: the tall "l" and "d" near the end of the word point to the left at 90
+    # degrees, so turning the picture back clockwise gives the horizontal text again
+    def crop(b: Any) -> Any:
+        a = b[4][b[2] : b[3] + 1, b[0] : b[1] + 1]
+        return (a[:, :, 1] < 128).astype(float)
+
+    back = np.rot90(crop(up), -1)
+    ref = crop(flat)
+    rows, cols = min(back.shape[0], ref.shape[0]), min(back.shape[1], ref.shape[1])
+    assert np.abs(back[:rows, :cols] - ref[:rows, :cols]).mean() < 0.15
+    # the turned text is saved
+    prj = tmp_path / "angle.sciprj"
+    app.save_project(prj)
+    app.open_project(prj, force=True)
+    app.graph("T45").export(tmp_path / "again.png", dpi=200)
+    assert (tmp_path / "again.png").read_bytes() == (tmp_path / "T45.png").read_bytes()
+
+
 def test_pdf_text_has_the_size_of_its_font(fresh_app: tg.Session, tmp_path: Path) -> None:
     """Qt scales embedded outlines by 1 / ascent: Arial came out 10 % too large, Courier New and
     MS Gothic 16-20 %, Yu Gothic UI 23 % too small."""
