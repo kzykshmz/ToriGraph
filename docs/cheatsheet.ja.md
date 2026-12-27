@@ -70,7 +70,7 @@ GUI はインスペクタの **軸** タブ、または **書式 → 軸と目�
 | 桁数 | 小数点以下の桁数など。数値表記が `"auto"` のときは自動で決まる | `precision` | — | `tick_format="f", precision=2` |
 | 目盛りラベル | 数字を出すかどうか | `show_labels` | — | `show_labels=False` |
 | 目盛りの向き | 内向きにするか | `ticks_inward` | — | `ticks_inward=True` |
-| 角度（ダイアログ） | 数字の傾き（度） | `label_rotation` | — | `label_rotation=45` |
+| 角度（ダイアログ） | ラベルの傾き（度） | `label_rotation` | X 軸の項目名は、重なるときだけ -35° か -90° に傾く。自分で決めた角度は変わらない | `label_rotation=45` |
 | カテゴリ軸 | 数字の代わりに文字を並べる | `categories` | — | `categories=["A", "B", "C"]` |
 
 | 軸のほかの設定 | GUI | Python（既定値） |
@@ -112,7 +112,7 @@ GUI はインスペクタの **曲線** タブ、Python は `g.set_curve_style(0
 | データを避けて置く | 同「空白領域へ配置」 | `g.auto_place_legend()` | |
 | 凡例の列数・大きさ・枠 | インスペクタ **凡例** | `g.set_legend(columns=2, font_size=9, frame=False)` | |
 | 凡例を隠す | 同「凡例を表示」を外す | `g.set_legend(visible=False)` | |
-| 文字を置く | **挿入 → テキスト追加**（`6`） | `g.add_text("annealed", x=1.0, y=300)` | `font_size=11`, `angle=0`, `frame=0`。`x`, `y` は軸の値 |
+| 文字を置く | **挿入 → テキスト追加**（`6`） | `g.add_text("annealed", x=1.0, y=300)` | `font_size=11`, `angle=0`（反時計回りの度数）, `frame=0`。`x`, `y` は左上の位置（軸の値） |
 | 矢印を描く | **挿入 → 矢印を描画** | `g.add_arrow(1, 100, 2, 300)` | `width=1.0`, `end_arrow=True`, `start_arrow=False` |
 | 参照線 | インスペクタ **軸** の「参照線」 | `g.add_reference_line(235, orientation="horizontal", label="YS")` | `style` は `solid`, `dash`（既定）, `dot`, `dashdot` |
 | 帯を塗る | — | `g.add_shaded_band([0, 4], [200, 200], [260, 260])` | `color="#1E66B8"`, `alpha=55`（0〜255） |
@@ -125,6 +125,7 @@ GUI はインスペクタの **曲線** タブ、Python は `g.set_curve_style(0
 | したいこと | GUI | Python | 既定・選択肢 |
 |---|---|---|---|
 | ページ寸法を決める | **書式 → ページ設定...** | `g.set_page_size(85, 60, unit="mm", dpi=600)` | `unit` は `mm`（既定）, `cm`, `inch`, `px`。`dpi=300` |
+| グラフの枠の大きさを決める | インスペクタ **全体**「描画枠の大きさ (100 % 表示)」 | `g.set_page_size(85, 60, frame_width=50, frame_height=35)` | 単位は mm、5〜1000。目盛りや題の場所が足りないときは、小さく描かれる |
 | 縦横比を固定する | **書式 → グラフ縦横比** | `g.set_aspect_ratio(1.0)` | 1.0 = 正方形 |
 | 余白と重なりを自動で直す | **グラフ → 自動レイアウト** | `g.auto_layout()` | `dry_run=True` なら調べるだけ |
 | パネルを足す | **グラフ → 新しいレイヤ (軸)** | `g.add_layer()` | |
@@ -149,10 +150,12 @@ EPS と PS は書けません。Python で `.eps` を指定すると `fig1.eps.p
 
 | 項目（GUI） | 意味 | Python 引数 | 既定・範囲 |
 |---|---|---|---|
-| 出力解像度 (DPI) | 画像の細かさ | `dpi` | GUI は 600。Python はグラフのページの DPI（設定が初期状態なら 300、`isij_85mm` など 600 dpi のプリセットを当てると 600）。Python は 36〜2400 |
+| 出力解像度 (DPI) | 画像の細かさ | `dpi` | GUI は 600。Python はグラフのページの DPI（設定が初期状態なら 300、`isij_85mm` など 600 dpi のプリセットを当てると 600）。範囲は GUI が 72〜2400、Python が 36〜2400 |
 | 背景を透明にする | 白い背景を抜く | `transparent` | オフ |
 
-**画素数の目安**は「幅 mm ÷ 25.4 × dpi」です。85 mm・600 dpi なら約 2008 px、175 mm・600 dpi なら約 4134 px になります。
+**画素数の目安**は「幅 mm ÷ 25.4 × dpi」です。85 mm・600 dpi なら約 2008 px、175 mm・600 dpi なら約 4134 px になります。1 枚の画像は 2 億画素までなので、185 × 185 mm のページは 1941 dpi までです。上限を超えると、使える最大の dpi をメッセージで知らせます。
+
+**細かいヒートマップ**は細部まで書き出すため、PDF、SVG、EMF のファイルが数 MB になることがあります。
 
 ## 7. PowerPoint
 

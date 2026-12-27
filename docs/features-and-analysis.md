@@ -40,6 +40,11 @@ Select columns and use the **2D Graphs** toolbar, or right-click a column header
 
 You can add error bars, error bands, reference lines, shaded bands, text, arrows, images, a zoomed inset and axis breaks. See [sections 4 and 5 of the cheat sheet](cheatsheet.md#4-legend-and-annotations).
 
+**3D graphs**: double-click the graph to open its settings.
+
+- On the **Scale** page, a range that you type stays when the data change. Leave **From** and **To** empty to follow the data.
+- The axis type **10^n (data are log10)** only numbers the axis with powers of ten. For a logarithmic axis, first calculate the logarithm in a column, for example with `log(col("Z"))`.
+
 ## 2. Tables and column formulas
 
 Double-click the `F(x)=` row of a column header, or press `Ctrl+Q`, and type a formula.
@@ -160,7 +165,8 @@ Use the **Statistics** menu.
 | Normality, outliers | `normality`, `outlier` |
 | ANOVA (one-way, two-way) with multiple comparisons | `anova_oneway`, `anova_twoway` |
 | Nonparametric tests | `nonparametric` |
-| Compare two methods | `bland_altman`, `passing_bablok`, `paired_plot` |
+| Compare two methods | `bland_altman`, `passing_bablok` |
+| Before-after plot of paired samples | `paired_plot` |
 | Correlation, principal components, clustering | `correlation`, `pca`, `clustering` |
 | Confidence ellipse, ROC curve, survival curve | `confidence_ellipse`, `roc`, `kaplan_meier` |
 

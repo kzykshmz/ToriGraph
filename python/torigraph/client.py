@@ -2687,7 +2687,12 @@ class GraphProxy:
         dpi: int = 300,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        """Set the page size; ``frame_width`` / ``frame_height`` (mm) also fix the plot frame."""
+        """Set the page size.
+
+        ``frame_width`` and ``frame_height`` also fix the size of the plot frame. They are
+        always in mm (5 to 1000), whatever ``unit`` is. The frame is drawn smaller if the
+        page has no room for the labels.
+        """
         return self.session.call(
             "graph.set_page_size",
             graph=self.name,
@@ -3399,6 +3404,11 @@ class GraphProxy:
         y: Optional[float] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        """Add text; ``x``, ``y`` are the axis values of its top left corner.
+
+        ``angle`` turns the text counterclockwise, in degrees. ``x``, ``y`` is then the top
+        left corner of the box around the turned text.
+        """
         return self.session.call(
             "graph.add_text", graph=self.name, text=text, x=x, y=y, **kwargs
         )
@@ -3491,7 +3501,8 @@ class GraphProxy:
                 path is taken relative to the current directory of this Python process (it is
                 made absolute before it is sent, so ToriGraph's own working folder does not
                 matter; the same holds for every file path the SDK sends).
-            dpi: resolution for raster formats (36-2400). When omitted ToriGraph uses the
+            dpi: resolution for raster formats (36-2400; at most 200 million pixels in the
+                image, otherwise the error names the highest dpi). When omitted ToriGraph uses the
                 graph's page dpi (e.g. 600 for the ``isij_85mm`` preset), the same as the GUI;
                 300 for a page without one.
             transparent: transparent background for PNG/TIFF.
@@ -4215,7 +4226,7 @@ class Session:
 
         When an atomic batch fails and the workspace is rebuilt from its pre-batch snapshot, the
         result has ``rolled_back=True`` and ``undo_history_cleared=True``: the data is back, but the
-        Undo history from before the batch is gone.
+        Undo history from before the batch is gone. Otherwise each command is one undo step.
         """
         if commands is not None:
             res = self.call(
@@ -4295,7 +4306,11 @@ class Session:
         *,
         domain: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Return structured JSON-RPC 2.0 self-discovery catalog (all methods, by domain, or single method)."""
+        """Return structured JSON-RPC 2.0 self-discovery catalog (all methods, by domain, or single method).
+
+        ``aliases`` of a method lists the other parameter names it accepts. Parameters that are
+        neither listed nor aliases are ignored with a ``UserWarning``.
+        """
         return self.call("app.describe_api", method=method, domain=domain)
 
     def list_sample_datasets(
@@ -4541,7 +4556,7 @@ class Session:
         table: Optional[Union[str, TableProxy]] = None,
         matrix: Optional[Union[str, MatrixProxy]] = None,
     ) -> Dict[str, Any]:
-        """Undo the last operation.
+        """Undo the last operation. One call of an SDK method is one step.
 
         With ``window`` / ``graph`` / ``table`` / ``matrix``: on that window's Undo stack.
         Without: the latest step the calls made, across the graphs' stacks and the project

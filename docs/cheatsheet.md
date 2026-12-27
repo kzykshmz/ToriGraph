@@ -70,7 +70,7 @@ In the GUI use the **Axis** tab of the inspector, or **Format → Axes...**. In 
 | Precision | number of digits; the format `"auto"` chooses them by itself | `precision` | — | `tick_format="f", precision=2` |
 | Tick Labels | show the numbers or not | `show_labels` | — | `show_labels=False` |
 | Ticks | inward or not | `ticks_inward` | — | `ticks_inward=True` |
-| Angle (dialog) | rotation of the numbers in degrees | `label_rotation` | — | `label_rotation=45` |
+| Angle (dialog) | rotation of the labels in degrees | `label_rotation` | category names on the X axis are turned by -35° or -90° when they would overlap; an angle you set is kept | `label_rotation=45` |
 | Categories | text instead of numbers | `categories` | — | `categories=["A", "B", "C"]` |
 
 | Other axis settings | GUI | Python (defaults) |
@@ -112,7 +112,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 | Keep it off the data | same tab, "Place in Empty Space" | `g.auto_place_legend()` | |
 | Columns, size, frame | Inspector **Legend** | `g.set_legend(columns=2, font_size=9, frame=False)` | |
 | Hide the legend | same tab, clear "Show Legend" | `g.set_legend(visible=False)` | |
-| Add text | **Insert → Add Text** (`6`) | `g.add_text("annealed", x=1.0, y=300)` | `font_size=11`, `angle=0`, `frame=0`; `x`, `y` are axis values |
+| Add text | **Insert → Add Text** (`6`) | `g.add_text("annealed", x=1.0, y=300)` | `font_size=11`, `angle=0` (degrees, counterclockwise), `frame=0`; `x`, `y` are the axis values of the top left corner |
 | Draw an arrow | **Insert → Draw Arrow** | `g.add_arrow(1, 100, 2, 300)` | `width=1.0`, `end_arrow=True`, `start_arrow=False` |
 | Reference line | Inspector **Axis**, "Reference Lines" | `g.add_reference_line(235, orientation="horizontal", label="YS")` | `style` is `solid`, `dash` (default), `dot` or `dashdot` |
 | Shade a band | — | `g.add_shaded_band([0, 4], [200, 200], [260, 260])` | `color="#1E66B8"`, `alpha=55` (0 to 255) |
@@ -125,6 +125,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 | To do this | GUI | Python | Default / choices |
 |---|---|---|---|
 | Set the page size | **Format → Page Setup...** | `g.set_page_size(85, 60, unit="mm", dpi=600)` | `unit` is `mm` (default), `cm`, `inch` or `px`; `dpi=300` |
+| Set the size of the frame around the plot | Inspector **Overall**, "Plot Frame Size (at 100%)" | `g.set_page_size(85, 60, frame_width=50, frame_height=35)` | in mm, 5 to 1000; drawn smaller if the page has no room for the labels |
 | Fix the aspect ratio | **Format → Graph Aspect Ratio** | `g.set_aspect_ratio(1.0)` | 1.0 = square |
 | Fix margins and overlaps | **Graph → Automatic Layout** | `g.auto_layout()` | `dry_run=True` only reports |
 | Add a panel | **Graph → New Layer (Axes)** | `g.add_layer()` | |
@@ -149,10 +150,12 @@ EPS and PS cannot be written. If you ask Python for `.eps` you get a PDF named `
 
 | Item (GUI) | Meaning | Python argument | Default / range |
 |---|---|---|---|
-| Export DPI | resolution of the image | `dpi` | 600 in the GUI; in Python the page DPI of the graph (300 with fresh settings, 600 after a 600 dpi preset such as `isij_85mm`); Python accepts 36 to 2400 |
+| Export DPI | resolution of the image | `dpi` | 600 in the GUI; in Python the page DPI of the graph (300 with fresh settings, 600 after a 600 dpi preset such as `isij_85mm`); 72 to 2400 in the GUI, 36 to 2400 in Python |
 | Transparent background | drop the white background | `transparent` | off |
 
-**Image size in pixels** is width in mm ÷ 25.4 × dpi. 85 mm at 600 dpi gives about 2008 px, 175 mm at 600 dpi about 4134 px.
+**Image size in pixels** is width in mm ÷ 25.4 × dpi. 85 mm at 600 dpi gives about 2008 px, 175 mm at 600 dpi about 4134 px. An image can have at most 200 million pixels: a page of 185 × 185 mm can be saved with up to 1941 dpi. If the limit is passed, the message names the highest possible dpi.
+
+**Fine heat maps** are saved in full detail, so PDF, SVG and EMF files can have several MB.
 
 ## 7. PowerPoint
 

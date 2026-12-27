@@ -12,10 +12,10 @@ Find your problem in the table and follow the link.
 | A pasted graph does not open on double-click, or became a picture | [PowerPoint](#powerpoint) |
 | A file does not open, text is garbled, decimal commas or dates are read wrongly | [Loading data](#loading-data) |
 | The wheel does not zoom, you are stuck in a mode, a plot button shows only a message | [Using the window](#using-the-window) |
-| Text sizes or 3D graphs look wrong, a 3D box is as thin as a needle | [Display](#display) |
-| Saving fails, EPS is not written, you want to reset the settings | [Saving and settings](#saving-and-settings) |
+| Axis labels are missing, text sizes or 3D graphs look wrong | [Display](#display) |
+| Saving or exporting fails, EPS is not written, you want to reset the settings | [Saving and settings](#saving-and-settings) |
 | Python cannot start ToriGraph, or shows a warning | [Python](#python) |
-| Results differ from an older version, a formula column is empty | [Changes from older versions](#changes-from-older-versions) |
+| Results or pictures differ from an older version, a formula column is empty | [Changes from older versions](#changes-from-older-versions) |
 
 ## Installing and updating
 
@@ -93,6 +93,12 @@ No worksheet is active, the columns have no X and Y role, or the table is empty.
 
 ## Display
 
+**Some numbers, category names or dates on an axis are missing**
+There is no room for all of them, so only some of them are written. The tick marks and the data are complete. Make the page wider or the text smaller, or set a larger step.
+
+**The numbers on a 3D axis are far too large, such as 10^100**
+The axis type is "10^n (data are log10)", but the data are not logarithms. Double-click the graph and set the type to linear on the **Scale** page.
+
 **The box of a 3D graph is as thin as a needle**
 This could happen in 1.1.0 and earlier when an axis range was changed, and it is stored in the project. Choose **Graph → Fit frame to window** once and save.
 
@@ -112,6 +118,9 @@ Japanese text is drawn in BIZ UDPGothic. Japanese Windows 10 / 11 has it. On oth
 - For papers, export on a PC that has BIZ UDPGothic.
 
 ## Saving and settings
+
+**An export at a high resolution is refused**
+An image can have at most 200 million pixels. The message names the highest dpi that is possible for the page. PDF and SVG do not have this limit.
 
 **You chose EPS but got a PDF**
 EPS and PS are not supported. Use PDF, SVG or EMF.
@@ -136,6 +145,12 @@ The SDK and the program have different versions. Install the SDK of the same ver
 **"holds dates stored as text" appears**
 The points are evenly spaced, whatever the time between them. For a time axis, call `tbl.set_meta("Date", mode="datetime")` with the name of your column before plotting.
 
+**"'...' was ignored: it is not a parameter of ..." appears**
+ToriGraph does not know this argument, and the call was carried out without it. The message lists the valid names. Correct or remove the argument; if your script turns warnings into errors, it stops here.
+
+**`app.undo()` takes back more than before**
+One call of a method is now one step. Call `app.undo()` once for each call that you want to take back.
+
 **An analysis refuses to choose between two curves**
 The graph has two curves with the same Y column but different X columns. Plot the one you need in a separate graph.
 
@@ -150,6 +165,12 @@ When 1.1.0 or earlier opened a project, it could empty formula columns that use 
 
 **A curve over a histogram, or a band between two curves, does not follow the data**
 In projects saved by 1.1.0 or earlier it keeps its old shape. Make it again once.
+
+**Text in an old graph is turned, or text in a new PDF has another size**
+The angle of a text was stored but not drawn in 1.1.0 and earlier. Set the angle to 0 if you do not want it. In PDF files, Arial was about 10 % too large and Yu Gothic UI too small; it now has the size you set.
+
+**A range you set on a 3D axis goes back to the range of the data**
+Projects saved by 1.1.0 or earlier do not record that you set it. Set the range again once and save.
 
 The table below only matters if you used a version before 1.0.0.
 
