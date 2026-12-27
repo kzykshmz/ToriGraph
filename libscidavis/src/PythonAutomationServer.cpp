@@ -1220,7 +1220,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "path:str*; separator:str=''; encoding:str='auto'[auto|utf-8|shift_jis|utf-16]; header:bool=true; units_row:int|bool|null=null; skip_lines:int=0; strip_spaces:bool=true; simplify_spaces:bool=false; numeric:bool=true; with_comments:bool=false; name:str=''",
       "t = app.import_csv('tensile_sjis.csv', encoding='auto')" },
     { "app.import_opj", "app", "Session.import_opj(path, *, codec='')",
-      "Import an Origin .opj or Origin 2018+ .opju (ZIP or CPYUA) project file into the workspace.",
+      "Import an Origin .opj or Origin 2018+ .opju project file into the workspace. An .opju file gives its worksheets and matrices only; the result says what was left out in skipped_graphs, skipped_matrices, skipped_datasets and warnings.",
       "path:str*; codec:str=''", "app.import_opj('project.opju')" },
     { "app.import_xlsx", "app", "Session.import_xlsx(path, *, sheet=None, workbook=True)",
       "Import an Excel workbook (.xlsx/.xlsm) without Excel: every sheet (or only `sheet`) becomes a worksheet named <book>_<sheet>; a text first row becomes Long Name, a unit second row becomes Units, date-formatted cells become date/time columns.",

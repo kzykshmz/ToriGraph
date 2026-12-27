@@ -42,7 +42,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.open_project(path, append=False, *, force)`<br><sub>app.open_project</sub> | `.sciprj` / `.sciprj.gz` を開く。`append=True` で今のプロジェクトに追加（まだ保存していないプロジェクトは、追加しても無題のまま） |
 | `app.save_project(path, compress=False, *, snapshot=False)`<br><sub>app.save_project</sub> | プロジェクトを保存する。読み取り専用のファイルには上書きせず、エラーになる |
 | `app.import_csv(path, separator, skip_lines=0, header, with_comments=False, name, *, encoding="auto", units_row, numeric=True, strip_spaces=True, simplify_spaces)`<br><sub>app.import_csv</sub> | CSV・テキスト・`.xy`・`.ras`・`.uxd` を読む。文字コード、区切り、単位の行、コメントの行は自動で判定。`encoding`：`auto`、`utf-8`、`shift_jis`、`utf-16` |
-| `app.import_opj(path, codec)`<br><sub>app.import_opj</sub> | `.opj` / `.opju` を読む。`codec`（`"Shift-JIS"` など）は、UTF-8 として読めない文字列に使われる |
+| `app.import_opj(path, codec)`<br><sub>app.import_opj</sub> | `.opj` / `.opju` を読む（`.opju` はワークシートと行列だけ）。`.opju` の結果には、取り込まなかったものの数 `skipped_graphs`・`skipped_matrices`・`skipped_datasets` と `warnings` が入る。`codec`（`"Shift-JIS"` など）は、UTF-8 として読めない文字列に使われる |
 | `app.import_xlsx(path, sheet, *, workbook=True)`<br><sub>app.import_xlsx</sub> | Excel ブックを読む（Excel は不要） |
 | `app.list_sample_datasets(category)`<br><sub>app.list_sample_datasets</sub> | サンプルデータの一覧 |
 | `app.load_sample_dataset(dataset_id, *, id, name, auto_plot=True, plot, preset)`<br><sub>app.load_sample_dataset</sub> | サンプルデータを読み、必要なら作図する |

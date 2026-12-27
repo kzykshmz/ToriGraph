@@ -10,16 +10,20 @@ How to open `.opju` / `.opj` files made with Origin, and where to find the match
 
 Drop the `.opju` or `.opj` file onto the window, or choose **File → Import → Import Origin Project (.opj/.opju)...**. Origin itself is not needed.
 
-| What is imported | Notes |
-|---|---|
-| Folders, workbooks, worksheets, matrices, notes | |
-| Long Name, units, comments and role (X, Y, error) of each column | |
-| 2D graphs, also with several layers | curve type, colour, line and symbol, axis titles and ranges, logarithmic axes, grid, legend, annotations |
+What is imported depends on the file format.
 
+| | `.opj` | `.opju` |
+|---|---|---|
+| Worksheets with numbers and texts, matrices | yes | yes |
+| Long Name, units, comments and role (X, Y, error) of each column | yes | yes |
+| Folders, notes | yes | no |
+| 2D graphs, also with several layers (curve type, colour, line and symbol, axis titles and ranges, logarithmic axes, grid, legend, annotations) | yes | no |
+
+- Every sheet of a workbook becomes a table of its own: `Book1`, `Book1@2` and so on.
+- From an `.opju` file, column formulas, cell masks, the results log, the date and time formats and the X/Y ranges of matrices are not read either. Dates arrive as Origin's day numbers. A message after the import says what was left out; from Python, see `skipped_graphs`, `skipped_matrices`, `skipped_datasets` and `warnings` in the result of `app.import_opj`.
 - Custom templates, LabTalk scripts and special graph types are not reproduced as they are. Check the result after importing.
 - Missing cells of a matrix stay empty.
 - The original file is not changed. Your work is saved as a ToriGraph `.sciprj` file.
-- If an old `.opj` does not open well, save it as `.opju` in Origin first.
 - If you build ToriGraph yourself, reading `.opj` needs `-DORIGIN_IMPORT=ON` (the released version has it).
 
 The text encoding is detected. If the text is garbled, give the encoding from Python:

@@ -15,7 +15,7 @@ A free Windows program for making graphs for papers and slides, with curve fitti
 - Sets the size, fonts and line widths for journal columns and slides with one preset
 - Puts graphs into PowerPoint that you can double-click and edit again
 - Fits curves, separates peaks, and analyses tensile, XRD, TDS and other data
-- Reads Excel, CSV, instrument files and `.opju` / `.opj` projects
+- Reads Excel, CSV, instrument files, `.opj` projects and the data of `.opju` projects
 - Does the same work automatically from Python
 
 ## Install
