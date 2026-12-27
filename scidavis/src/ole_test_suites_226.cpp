@@ -1018,6 +1018,28 @@ void textSweep226()
     }
 }
 
+//! The first line of a log without a header line is data when it begins with a time stamp.
+void timeStampLog226()
+{
+    auto import = [](const QByteArray &text) {
+        return std::unique_ptr<future::Table>(AsciiTableImportFilter::importDroppedTextData(
+                text, QStringLiteral("L226"), QStringLiteral("log.csv")));
+    };
+    for (const QByteArray &text :
+         { QByteArray("2024-01-01 00:00:00,1.5\n2024-01-01 00:00:01,1.6\n2024-01-01 00:00:02,1.7\n"),
+           QByteArray("2024/1/5,1.5\n2024/1/6,1.6\n2024/1/7,1.7\n"),
+           QByteArray("00:00:01,1.5\n00:00:02,1.6\n00:00:03,1.7\n") }) {
+        const auto t = import(text);
+        check226(t && t->rowCount() == 3 && t->columnCount() == 2
+                         && t->column(1)->valueAt(0) == 1.5 && t->column(1)->valueAt(2) == 1.7,
+                 "226v: the first record is missing");
+    }
+    const auto t = import("Time,300\n00:00:01,1.5\n00:00:02,1.6\n");
+    check226(t && t->rowCount() == 2
+                     && (t->column(0)->name() == "Time" || t->column(0)->longName() == "Time"),
+             "226v: names");
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -1045,6 +1067,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     saveQti226();
     oversizedSheet226(mw);
     textSweep226();
+    timeStampLog226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;

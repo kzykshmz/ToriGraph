@@ -3803,6 +3803,76 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 }
             }
 
+            // A first record whose label is a word over a column of numbers ("Temperature,YS,UTS /
+            // C,MPa,MPa / RT,250,300 / 100,240,290") is not a row of names. That is certain below
+            // a row of units; right below the names the label has to read like one ("RT", "<20",
+            // "A-1") and the numbers have to fit those of the columns: "Month,2024" below
+            // "Operator,Tanaka" and "Run,1,2" below "Specimen,A,B" are names.
+            {
+                auto isLabelledRow = [&](int idx) -> bool {
+                    if (!matchesBestWidth(idx))
+                        return false;
+                    const QStringList cells = splitLineEx(idx, bestSep).rawParts.toList();
+                    int num = 0, txt = 0, firstNum = 0, firstTxt = 0;
+                    rowStats(cells, num, txt);
+                    rowStats(cells.mid(0, 1), firstNum, firstTxt);
+                    return firstTxt == 1 && txt == 1 && num >= 1;
+                };
+                auto readsLikeRecord = [&](int idx) -> bool {
+                    static const QRegularExpression recordLabel(
+                            QStringLiteral("^([<>~\\x{2248}\\x{2264}\\x{2265}]|\\d"
+                                           "|\\p{L}+[ _-]?\\d+$"
+                                           "|(rt|r\\.t\\.|aq|room temp.*|as[ -]\\p{L}.*|cent(er|re)|edge"
+                                           "|surface|core|\\x{5ba4}\\x{6e29}|\\x{5e38}\\x{6e29}"
+                                           "|\\x{4e2d}\\x{5fc3}|\\x{8868}\\x{9762})$)"),
+                            QRegularExpression::CaseInsensitiveOption);
+                    const QStringList cells = splitLineEx(idx, bestSep).rawParts.toList();
+                    if (!recordLabel.match(cells.value(0)).hasMatch())
+                        return false;
+                    for (int c = 1; c < cells.size(); ++c) {
+                        double v = 0.0;
+                        if (!tryParseLabDouble(cells[c], primaryLoc, hasDistinctNumericLocale, v))
+                            continue;
+                        double lo = 0.0, hi = 0.0;
+                        int scanned = 0;
+                        for (int k = bestStart; k < lines.size() && scanned < 64; ++k) {
+                            double d = 0.0;
+                            if (isCommentLineForSep(k, bestSep, true)
+                                || !tryParseLabDouble(splitLineEx(k, bestSep).rawParts.value(c),
+                                                      primaryLoc, hasDistinctNumericLocale, d))
+                                continue;
+                            lo = scanned ? std::min(lo, d) : d;
+                            hi = scanned ? std::max(hi, d) : d;
+                            ++scanned;
+                        }
+                        const double margin = std::max(std::abs(lo), std::abs(hi));
+                        if (scanned > 0 && (v < lo - margin || v > hi + margin))
+                            return false;
+                    }
+                    return true;
+                };
+                int top = bestStart;
+                bool likeRecords = true;
+                int up = bestStartAllNumeric ? prevNonCommentIdx(bestStart - 1) : -1;
+                while (up >= 0 && isLabelledRow(up)) {
+                    likeRecords = likeRecords && readsLikeRecord(up);
+                    top = up;
+                    up = prevNonCommentIdx(up - 1);
+                }
+                if (top < bestStart && up >= 0 && isPureTextRowWithFields(up)) {
+                    const int above = prevNonCommentIdx(up - 1);
+                    int named = 0;
+                    bool allEmpty = false;
+                    const bool belowUnits = above >= 0 && isPureTextRowWithFields(above)
+                            && nonEmptyCellCount(above) >= bestFields
+                            && analyzePreUnitRow(up, false, named, allEmpty) && named > 0;
+                    if (belowUnits || (likeRecords && nonEmptyCellCount(up) >= bestFields)) {
+                        bestStart = top;
+                        hdrStart = top;
+                    }
+                }
+            }
+
             // What the columns hold from the block on, for the rule of classifyRowBelowNames()
             QVector<AsciiTableImportFilter::ColumnContent> contentBelow;
             QVector<QStringList> labelsBelow;
@@ -4576,7 +4646,22 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 if (allDataLike && anyNumber && (row0Number || previewRecords.size() >= 2))
                     treatRow0AsData = true;
             }
-        }        if (!treatRow0AsData && previewRecords[0].size() >= 2 && !previewRecords[0][0].quoted
+        }
+        // A logger without a header line: a date or time above one of the same kind, with nothing
+        // but numbers beside it ("2024-01-01 00:00:00,1.5"), is the first record.
+        if (!treatRow0AsData && previewRecords.size() >= 2 && previewRecords[0].size() >= 2
+            && previewRecords[0].size() == previewRecords[1].size()) {
+            bool record = AsciiTableImportFilter::areTimeStamps(previewRecords[0][0].value,
+                                                                previewRecords[1][0].value);
+            bool anyNumber = false;
+            for (int c = 1; c < previewRecords[0].size() && record; ++c) {
+                bool isNum = false, isTok = false, isFloat = false;
+                record = classifyCell(previewRecords[0][c], isNum, isTok, isFloat);
+                anyNumber = anyNumber || isNum;
+            }
+            treatRow0AsData = record && anyNumber;
+        }
+        if (!treatRow0AsData && previewRecords[0].size() >= 2 && !previewRecords[0][0].quoted
             && previewRecords[0][0].value.trimmed().startsWith(QLatin1Char('#'))) {
             for (int c = 1; c < previewRecords[0].size(); ++c) {
                 const LabCsvCell &cell = previewRecords[0][c];
@@ -5985,6 +6070,18 @@ void AsciiTableImportFilter::splitHeaderNameAndUnits(const QString &rawHeader,
         if (outShortName.isEmpty())
             outShortName = base;
     }
+}
+
+bool AsciiTableImportFilter::areTimeStamps(const QString &first, const QString &second)
+{
+    static const QRegularExpression date(QStringLiteral(
+            "^(\\d{4}([-/])\\d{1,2}\\2\\d{1,2}|\\d{1,2}([-/])\\d{1,2}\\3\\d{4})"
+            "([T ]\\d{1,2}:\\d{2}(:\\d{2}([.,]\\d+)?)?(Z|[+-]\\d{2}:?\\d{2})?)?$"));
+    static const QRegularExpression time(
+            QStringLiteral("^\\d{1,3}:\\d{2}(:\\d{2}([.,]\\d+)?)?$"));
+    const QString a = first.trimmed(), b = second.trimmed();
+    return (date.match(a).hasMatch() && date.match(b).hasMatch())
+            || (time.match(a).hasMatch() && time.match(b).hasMatch());
 }
 
 bool AsciiTableImportFilter::isUxdCountsText(const QString &text, const QString &filePath)

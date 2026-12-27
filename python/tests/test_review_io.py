@@ -550,3 +550,72 @@ def test_damaged_table_in_a_folder_is_an_error(torigraph_exe: Path, tmp_path: Pa
         finally:
             if app.process is not None and app.process.poll() is None:
                 app.process.kill()
+
+
+@pytest.mark.parametrize("sep", [",", "\t", ";"])
+@pytest.mark.parametrize(
+    "rows, labels",
+    [
+        ("Temperature,YS,UTS|C,MPa,MPa|RT,250,300|100,240,290|200,200,250", ["RT", "100", "200"]),
+        ("Temperature,YS,UTS|C,MPa,MPa|LN2,350,400|RT,250,300|100,240,290", ["LN2", "RT", "100"]),
+        ("Temperature,YS|C,MPa|RT,250|100,240|200,200", ["RT", "100", "200"]),
+        ("Time,HV|h,HV|as-quenched,95|1,110|10,150", ["as-quenched", "1", "10"]),
+        ("T,YS,UTS|RT,250,300|100,240,290|200,200,250", ["RT", "100", "200"]),
+        ("T,c,d|<20,1,2|30,2,3|40,3,4", ["<20", "30", "40"]),
+    ],
+)
+def test_first_record_with_a_label_is_data(
+    fresh_app: tg.Session, tmp_path: Path, rows: str, labels: list, sep: str
+) -> None:
+    lines = rows.split("|")
+    f = tmp_path / "t.csv"
+    f.write_text("\n".join(lines).replace(",", sep) + "\n", encoding="utf-8")
+    t = fresh_app.import_csv(f)
+    records = [r.split(",") for r in lines[-3:]]
+    assert t.get_column(0) == labels
+    for c in range(1, len(records[0])):
+        assert t.get_column(c) == [float(r[c]) for r in records]
+    names = lines[0].split(",")
+    assert [t.get_meta(c)["long_name"] or t.get_meta(c)["name"] for c in range(len(names))] == names
+    if len(lines) == 5:
+        assert [t.get_meta(c)["units"] for c in range(len(names))] == lines[1].split(",")
+
+
+@pytest.mark.parametrize(
+    "text, names",
+    [
+        ("Operator,Tanaka\nMonth,2024\n1,100\n2,200\n3,300\n", ["Month", "2024"]),
+        ("El,2020,2021\n1,5,6\n2,7,8\n3,9,10\n", ["El", "2020", "2021"]),
+        ("Specimen,A,B\nRun,1,2\n0,10,20\n1,11,21\n2,12,22\n", ["Run", "1", "2"]),
+    ],
+)
+def test_numbers_above_the_data_remain_names(
+    fresh_app: tg.Session, tmp_path: Path, text: str, names: list
+) -> None:
+    f = tmp_path / "t.csv"
+    f.write_text(text, encoding="utf-8")
+    t = fresh_app.import_csv(f)
+    metas = [t.get_meta(c) for c in range(len(names))]
+    assert [m["long_name"] or m["name"] for m in metas] == names
+    assert len(t.get_column(0)) == 3
+
+
+@pytest.mark.parametrize(
+    "times, header",
+    [
+        (["2024-01-01 00:00:00", "2024-01-01 00:00:01", "2024-01-01 00:00:02"], ""),
+        (["2024/1/5", "2024/1/6", "2024/1/7"], ""),
+        (["00:00:01", "00:00:02", "00:00:03"], ""),
+        (["2024/1/5", "2024/1/6", "2024/1/7"], "Date,300,400\n"),
+        (["1", "2", "3"], "2024/1/5,2024/1/6,2024/1/7\n"),
+    ],
+)
+def test_time_stamps_without_a_header_are_data(
+    fresh_app: tg.Session, tmp_path: Path, times: list, header: str
+) -> None:
+    f = tmp_path / "log.csv"
+    f.write_text(header + "".join(f"{t},{i}.5,{i + 1}\n" for i, t in enumerate(times)))
+    t = fresh_app.import_csv(f)
+    assert t.get_column(1) == [0.5, 1.5, 2.5]
+    assert t.get_column(2) == [1.0, 2.0, 3.0]
+    assert len(t.get_column(0)) == 3
