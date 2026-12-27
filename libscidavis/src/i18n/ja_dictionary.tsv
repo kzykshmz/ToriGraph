@@ -8915,6 +8915,8 @@ The fit gave no usable result. Please check the start values and the range of th
 "%1" is not a number.	「%1」は数値ではありません。
 Peak %1: "%2" is not a number.	ピーク %1: 「%2」は数値ではありません。
 "%1" is not an anchor point (two numbers: x,y).	「%1」はアンカー点 (x,y の2つの数値) ではありません。
+There is no open window to arrange.	並べて表示するウィンドウがありません。
+This plot is made from a matrix. Click a matrix window first.	このグラフは行列から作成します。先に行列ウィンドウをクリックしてください。
 Points	点	Plot3DDialog
 Filter	フィルタ	ModernRibbonBar
 Contents	内容	ApplicationWindow

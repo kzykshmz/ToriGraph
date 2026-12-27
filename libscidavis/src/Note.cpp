@@ -143,6 +143,7 @@ void Note::restore(const QStringList &data)
     while (line != data.end() && *line != "</content>")
         text << unescapeNoteClosingTags(*line++);
     te->insertPlainText(text.join(QLatin1Char('\n')));
+    te->document()->clearUndoRedoStacks(); // opening is no edit: Undo must not erase the text
 }
 
 void Note::setAutoexec(bool exec)

@@ -130,6 +130,7 @@
 #include "GraphInspectorDock.h"
 #include "ModernUiTheme.h"
 #include "ModernRibbonAndHud.h"
+#include "ModernRibbonAndHud_Internal.h"
 #include "UxNavigation.h"
 #include "AutoUpdater.h"
 #include "PythonAutomationServer.h"
@@ -312,8 +313,10 @@ double inverseStandardNormalCDF(double p)
 
 void ApplicationWindow::plot3DRibbon()
 {
-    if (!activeWindow() || !activeWindow()->inherits("Table"))
+    if (!activeWindow() || !activeWindow()->inherits("Table")) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
         return;
+    }
 
     Table *table = static_cast<Table *>(activeWindow());
     if (table->selectedColumns().count() == 1) {
@@ -348,8 +351,10 @@ void ApplicationWindow::plot3DWireSurface()
 void ApplicationWindow::plot3DBars()
 {
     MyWidget *w = (MyWidget *)activeWindow();
-    if (!w)
+    if (!w) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
         return;
+    }
 
     if (w->inherits("Table")) {
         Table *table = static_cast<Table *>(w);
@@ -363,13 +368,17 @@ void ApplicationWindow::plot3DBars()
                                  tr("You must select exactly one column for plotting!"));
     } else if (w->inherits("Matrix"))
         plot3DMatrix(Qwt3D::USER);
+    else
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
 }
 
 void ApplicationWindow::plot3DScatter()
 {
     MyWidget *w = (MyWidget *)activeWindow();
-    if (!w)
+    if (!w) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
         return;
+    }
 
     if (w->inherits("Table")) {
         Table *table = static_cast<Table *>(w);
@@ -383,13 +392,17 @@ void ApplicationWindow::plot3DScatter()
                                  tr("You must select exactly one column for plotting!"));
     } else if (w->inherits("Matrix"))
         plot3DMatrix(Qwt3D::POINTS);
+    else
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
 }
 
 void ApplicationWindow::plot3DTrajectory()
 {
     MyWidget *w = (MyWidget *)activeWindow();
-    if (!w)
+    if (!w) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
         return;
+    }
 
     if (w->inherits("Table")) {
         Table *table = static_cast<Table *>(w);
@@ -401,13 +414,16 @@ void ApplicationWindow::plot3DTrajectory()
         } else if (!isNonInteractiveContext(this))
             SafeModal::warning(this, tr("Plot error"),
                                  tr("You must select exactly one column for plotting!"));
-    }
+    } else
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
 }
 
 void ApplicationWindow::plotPie()
 {
-    if (!activeWindow() || !activeWindow()->inherits("Table"))
+    if (!activeWindow() || !activeWindow()->inherits("Table")) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
         return;
+    }
 
     Table *table = static_cast<Table *>(activeWindow());
 
@@ -5441,8 +5457,10 @@ void ApplicationWindow::plot3DMatrix(int style)
     Matrix *mat = qobject_cast<Matrix *>(activeWindow());
     if (!mat)
         mat = qobject_cast<Matrix *>(d_workspace.activeSubWindow());
-    if (!mat)
+    if (!mat) {
+        showUxHint(tr("This plot is made from a matrix. Click a matrix window first."));
         return;
+    }
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString label = generateUniqueName(defaultGraphBaseName());
@@ -5467,6 +5485,8 @@ void ApplicationWindow::plotGrayScale()
 {
     if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
         plotSpectrogram(mat, Graph::GrayMap);
+    else
+        showUxHint(tr("This plot is made from a matrix. Click a matrix window first."));
 }
 
 MultiLayer *ApplicationWindow::plotGrayScale(Matrix *m)
@@ -5481,6 +5501,8 @@ void ApplicationWindow::plotContour()
 {
     if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
         plotSpectrogram(mat, Graph::ContourMap);
+    else
+        showUxHint(tr("This plot is made from a matrix. Click a matrix window first."));
 }
 
 MultiLayer *ApplicationWindow::plotContour(Matrix *m)
@@ -5495,6 +5517,8 @@ void ApplicationWindow::plotColorMap()
 {
     if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
         plotSpectrogram(mat, Graph::ColorMap);
+    else
+        showUxHint(tr("This plot is made from a matrix. Click a matrix window first."));
 }
 
 MultiLayer *ApplicationWindow::plotColorMap(Matrix *m)
@@ -5805,8 +5829,10 @@ static void syncSingleRightAxisColor(Graph *g)
 void ApplicationWindow::selectPlotType(int type)
 {
     MyWidget *aw = activeWindow();
-    if (!aw || aw->isHidden())
+    if (!aw || aw->isHidden()) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
         return;
+    }
 
     Table *table = qobject_cast<Table *>(aw);
     if (table) {
@@ -5823,8 +5849,10 @@ void ApplicationWindow::selectPlotType(int type)
             const QString before = ml->captureUndoSnapshot();
             g->setCurveType(g->curves() - 1, (Graph::CurveType)type);
             ml->pushUndoSnapshot(tr("Change Curve Plot Type"), before);
+            return;
         }
     }
+    showUxHint(tr("Please open or select a worksheet before creating a plot."));
 }
 
 MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *srcTable, int style)
@@ -7097,12 +7125,20 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
     return true;
 }
 
+//! The active worksheet, or the one behind the active graph. A matrix, a note or a 3D graph has
+//! none: nullptr, never the data of some other window (as for the Line button of the ribbon).
 static Table *resolvePlotSourceTable(ApplicationWindow *app, QMdiArea &workspace)
 {
-    Table *t = app ? qobject_cast<Table *>(app->activeWindow()) : nullptr;
-    if (!t)
-        t = qobject_cast<Table *>(workspace.activeSubWindow());
-    if (!t && app) {
+    MyWidget *active = app ? app->activeWindow() : nullptr;
+    if (!active)
+        active = qobject_cast<MyWidget *>(workspace.activeSubWindow());
+    Table *t = qobject_cast<Table *>(active);
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(active)) {
+        t = ModernRibbonHudInternal::sourceTableFromMultiLayer(ml);
+        if (!ModernRibbonHudInternal::isUsableRibbonWorksheet(app, t))
+            t = nullptr;
+    }
+    if (!active && app) {
         for (MyWidget *w : app->windowsList()) {
             Table *cand = qobject_cast<Table *>(w);
             if (cand && !cand->isHidden()) {
@@ -7645,15 +7681,7 @@ void ApplicationWindow::plotGroupedBox()
 
 void ApplicationWindow::plotPolarData()
 {
-    QPointer<Table> safeT = qobject_cast<Table *>(activeWindow());
-    if (!safeT) {
-        for (MyWidget *w : (current_folder ? current_folder->windowsList() : windowsList())) {
-            if (Table *cand = qobject_cast<Table *>(w)) {
-                safeT = cand;
-                break;
-            }
-        }
-    }
+    QPointer<Table> safeT = resolvePlotSourceTable(this, d_workspace);
     if (!safeT || safeT->numCols() < 2 || safeT->numRows() < 1) {
         showUxHint(tr("Polar plot requires a worksheet with at least one angle column and one radius column."));
         return;

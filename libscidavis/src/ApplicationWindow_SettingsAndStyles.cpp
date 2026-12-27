@@ -4784,11 +4784,18 @@ void ApplicationWindow::pasteGraphFormat()
         if (dstG && dstG->plotWidget()) {
             const QList<Graph::GraphSelection> targets = selectedObjectTargets(dstG);
             int appliedCount = 0;
-            for (const Graph::GraphSelection &t : targets) {
-                if (FormatPainter::instance()->applyTo(dstG, t))
-                    ++appliedCount;
+            // One Undo step for all targets
+            const QString before = dstMl->captureUndoSnapshot();
+            {
+                const ScopedMultiLayerUndoSuppressor oneStep(dstMl);
+                for (const Graph::GraphSelection &t : targets) {
+                    if (FormatPainter::instance()->applyTo(dstG, t))
+                        ++appliedCount;
+                }
             }
             if (appliedCount > 0) {
+                dstMl->pushUndoSnapshot(QCoreApplication::translate("FormatPainter", "Paste Format"),
+                                        before);
                 updateUndoRedoActionsForActiveWindow();
                 emit modified();
                 if (statusBar())

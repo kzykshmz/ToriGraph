@@ -6439,6 +6439,10 @@ void ApplicationWindow::tileWindowsSideBySide()
                  || qobject_cast<Note *>(sw))
             dataWins.append(sw);
     }
+    if (dataWins.isEmpty() && graphWins.isEmpty()) {
+        showUxHint(tr("There is no open window to arrange."));
+        return;
+    }
 
     const QSize vp = d_workspace.viewport() ? d_workspace.viewport()->size() : QSize();
     auto placeWin = [this](QMdiSubWindow *sw, int x, int y, int w, int h) {

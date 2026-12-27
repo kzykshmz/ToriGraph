@@ -1871,6 +1871,179 @@ void unreadableNumbers228(ApplicationWindow *w)
              qPrintable(QStringLiteral("228aa: Kissinger: a wrong rate shifts the pairs: %1").arg(log)));
 }
 
+// 228ab: plot commands without a worksheet to plot: a message, never the data of some other
+// worksheet of the project.
+void plotNeedsWorksheet228(ApplicationWindow *w)
+{
+    w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+    Table *first = table228(w, QStringLiteral("First228"), { { 1, 2, 3 }, { 10, 20, 30 } });
+    Table *second = table228(w, QStringLiteral("Second228"), { { 1, 2, 3 }, { 4, 5, 6 } });
+    Matrix *matrix = w->newMatrix(QStringLiteral("Matrix228"), 4, 4);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            matrix->setCell(r, c, r + c);
+    Note *note = w->newNote(QStringLiteral("Note228"));
+    note->askOnCloseEvent(false);
+    Graph3D *surface = w->newPlot3D(QStringLiteral("x+y"), 0, 1, 0, 1, 0, 2);
+    surface->askOnCloseEvent(false);
+    matrix->askOnCloseEvent(false);
+
+    auto click = [&](MyWidget *active, const std::function<void()> &run, const QString &name,
+                     bool mayPlot) {
+        w->activateSubWindow(active);
+        pump228(20);
+        w->statusBar()->clearMessage();
+        const int windows = w->windowsList().size();
+        bool dialog = false;
+        const QStringList messages = runDialog228(run, [&](QDialog *d) {
+            dialog = true;
+            d->reject();
+        });
+        pump228(10);
+        const bool plotted = w->windowsList().size() != windows;
+        const bool said = dialog || !messages.isEmpty()
+                || !w->statusBar()->currentMessage().isEmpty();
+        check228(plotted ? mayPlot : said,
+                 qPrintable(QStringLiteral("228ab: %1 with %2 active: %3")
+                                    .arg(name, active->name(),
+                                         plotted ? QStringLiteral("plots another window's data")
+                                                 : QStringLiteral("does nothing and says nothing"))));
+        for (QDialog *d : w->findChildren<QDialog *>())
+            if (d->isVisible())
+                d->close();
+        while (w->windowsList().size() > windows) {
+            MyWidget *made = w->windowsList().last();
+            made->askOnCloseEvent(false);
+            w->closeWindow(made);
+        }
+    };
+
+    // Every button of the 2D Graphs bar that a matrix or a worksheet leaves enabled.
+    auto *bar = w->findChild<QToolBar *>(QStringLiteral("OriginToolbar_2DGraphs"));
+    check228(bar, "228ab: 2D Graphs bar");
+    for (MyWidget *active : { static_cast<MyWidget *>(matrix), static_cast<MyWidget *>(first) }) {
+        for (QToolButton *b : bar ? bar->findChildren<QToolButton *>() : QList<QToolButton *>()) {
+            w->activateSubWindow(active);
+            pump228(20);
+            if (!b->isEnabled() || !b->objectName().startsWith(QLatin1String("OriginTb2D_")))
+                continue;
+            click(active, [b]() { b->click(); }, b->objectName(),
+                  active == first || b->objectName() == QLatin1String("OriginTb2D_HeatmapBtn"));
+        }
+    }
+    // The commands behind the menus and the ribbon.
+    for (MyWidget *active : { static_cast<MyWidget *>(matrix), static_cast<MyWidget *>(note),
+                              static_cast<MyWidget *>(surface) }) {
+        for (const char *slot :
+             { "plotStackedBars", "plotStackedBars100", "plotStackedHorizontalBars",
+               "plotStackedHorizontalBars100", "plotStackedArea", "plotBubble",
+               "plotScatterMatrix", "plotGroupedBox", "plotPie", "plot3DRibbon", "plot3DScatter",
+               "plot3DTrajectory" })
+            click(active, [&]() { QMetaObject::invokeMethod(w, slot); }, QLatin1String(slot),
+                  active == matrix && !qstrcmp(slot, "plot3DScatter")); // points of the matrix
+    }
+    for (const char *slot : { "plot3DWireframe", "plotGrayScale", "plotContour", "plotColorMap" })
+        click(first, [&]() { QMetaObject::invokeMethod(w, slot); }, QLatin1String(slot), false);
+
+    // A graph: its own worksheet, as for the other plot buttons.
+    Graph *g = plot228(w, second);
+    w->plotStackedBars();
+    MultiLayer *bars = qobject_cast<MultiLayer *>(w->activeWindow());
+    if (bars)
+        bars->askOnCloseEvent(false);
+    const QString plotted = bars && bars != g->multiLayerParent() && bars->activeGraph()->curves() > 0
+            ? bars->activeGraph()->curve(0)->title().text() : QString();
+    check228(plotted.startsWith(second->name()),
+             qPrintable(QStringLiteral("228ab: stacked bars from the graph of Second228 plot '%1'")
+                                .arg(plotted)));
+}
+
+// 228ac: toolbar buttons that did nothing or could not be undone as shown.
+void toolbarButtons228(ApplicationWindow *w)
+{
+    auto button = [w](const char *name) {
+        return w->findChild<QToolButton *>(QLatin1String(name));
+    };
+    // Sorting without a selected column says so, like the role buttons beside it.
+    Table *t = table228(w, QStringLiteral("Sort228"), { { 3, 1, 2 }, { 6, 5, 4 } });
+    w->activateSubWindow(t);
+    pump228(300);
+    for (const char *name : { "OriginTbCol_SortAscBtn", "OriginTbCol_SortDescBtn" }) {
+        w->statusBar()->clearMessage();
+        button(name)->click();
+        check228(!w->statusBar()->currentMessage().isEmpty() && t->cell(0, 0) == 3.0,
+                 qPrintable(QStringLiteral("228ac: %1 without a column says nothing")
+                                    .arg(QLatin1String(name))));
+    }
+
+    // Side by side in a folder without windows
+    Folder *folder = w->current_folder;
+    w->addFolder();
+    w->changeFolder(folder->folders().last(), true);
+    w->statusBar()->clearMessage();
+    w->tileWindowsSideBySide();
+    check228(!w->statusBar()->currentMessage().isEmpty(),
+             "228ac: side by side without a window says nothing");
+    w->changeFolder(folder, true);
+    w->activateSubWindow(t);
+    pump228();
+
+    // Opening a project is no edit of its notes: Undo must not erase them.
+    Note *note = w->newNote(QStringLiteral("Undo228"));
+    note->askOnCloseEvent(false);
+    note->restore({ QStringLiteral("AutoExec\t0"), QStringLiteral("<content>"),
+                    QStringLiteral("alpha"), QStringLiteral("beta"), QStringLiteral("</content>") });
+    w->activateSubWindow(note);
+    pump228();
+    check228(!note->textWidget()->document()->isUndoAvailable(),
+             "228ac: Undo erases the text of a note that was just opened");
+    w->undo();
+    check228(note->text() == QLatin1String("alpha\nbeta"),
+             "228ac: Undo changed a note nobody edited");
+
+    // One click on Paste Format is one Undo step, however many texts are selected.
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Paste228"));
+    Graph *g = ml->activeGraph();
+    ml->askOnCloseEvent(false);
+    w->activateSubWindow(ml);
+    for (int i = 0; i < 3; ++i) {
+        Legend text(g->plotWidget());
+        text.setText(QStringLiteral("t%1").arg(i));
+        text.setFont(QFont(QStringLiteral("Arial"), 10 + 4 * i));
+        text.setOriginCoord(1.0 + i, 1.0 + i);
+        g->insertTextMarker(&text);
+    }
+    auto sizes = [&]() {
+        QStringList s;
+        for (int k : g->textMarkerKeys())
+            if (g->textMarker(k)->text().startsWith(QLatin1Char('t')))
+                s << QString::number(g->textMarker(k)->font().pointSize());
+        return s.join(QLatin1Char(' '));
+    };
+    auto select = [&](int count) {
+        int n = 0;
+        for (int k : g->textMarkerKeys())
+            if (g->textMarker(k)->text().startsWith(QLatin1Char('t')) && n < count)
+                g->setSelectedMarker(k, n++ > 0);
+        pump228(20);
+    };
+    const QString before = sizes();
+    select(1);
+    button("OriginTbFmt_CopyFormatBtn")->click();
+    select(3);
+    const int steps = ml->undoStack()->index();
+    button("OriginTbFmt_PasteFormatBtn")->click();
+    const QString pasted = sizes();
+    check228(before == QLatin1String("10 14 18") && pasted == QLatin1String("10 10 10")
+                     && ml->undoStack()->index() == steps + 1,
+             qPrintable(QStringLiteral("228ac: Paste Format: '%1' -> '%2', %3 Undo step(s)")
+                                .arg(before, pasted).arg(ml->undoStack()->index() - steps)));
+    ml->undoStack()->undo();
+    g = ml->activeGraph();
+    check228(sizes() == before, qPrintable(QStringLiteral("228ac: Undo of Paste Format leaves '%1'")
+                                                   .arg(sizes())));
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -1919,6 +2092,8 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         resultSheetBehind228(w);
         tallDialogs228(w);
         unreadableNumbers228(w);
+        plotNeedsWorksheet228(w);
+        toolbarButtons228(w);
         if (lang == QLatin1String("en")) { // no texts in these
             colorAlpha228(w);
             dialogLosesWindow228(w);
