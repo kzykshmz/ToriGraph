@@ -827,6 +827,54 @@ void testTitleLongerThanAxis227(ApplicationWindow *mw)
     }
     close227(t);
 }
+// 227o: a frame preset keeps the axis a curve is read off
+void testFramePresetKeepsCurveAxes227(ApplicationWindow *mw)
+{
+    Table *t = mw->newTable(QStringLiteral("S227Frame"), 5, 3);
+    for (int r = 0; r < 5; ++r) {
+        t->setCell(r, 0, r - 2.0);
+        t->setCell(r, 1, r - 2.0);
+        t->setCell(r, 2, 100.0 * (r + 1));
+    }
+    t->column(2)->setPlotDesignation(SciDAVis::Y);
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1) << t->colName(2),
+                                        Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g && g->curves() == 2, "227o: line plot created");
+    if (!g || g->curves() != 2)
+        return;
+    const auto shown = [&](int axis) {
+        return g->plotWidget()->axisEnabled(axis) && g->hasTickLabelsOnAxis(axis)
+                && g->plotWidget()->getMajorTicksType().value(axis) != ScaleDraw::None;
+    };
+    for (bool dialog : { false, true }) {
+        for (bool second : { false, true }) { // the second curve on the right and top axes
+            g->curve(1)->setAxis(second ? QwtPlot::xTop : QwtPlot::xBottom,
+                                 second ? QwtPlot::yRight : QwtPlot::yLeft);
+            g->applyFramePreset(Graph::FrameBoxInwardTicks);
+            if (dialog) {
+                AxesDialog dlg;
+                dlg.setGraph(g);
+                QMetaObject::invokeMethod(&dlg, "applyPresetZeroCrossed");
+                dlg.updatePlot();
+            } else {
+                g->applyFramePreset(Graph::FrameZeroCrossed);
+            }
+            const QString how = QStringLiteral("227o: dialog %1, second axes %2: ")
+                                        .arg(dialog).arg(second);
+            check227(shown(QwtPlot::yLeft) && shown(QwtPlot::xBottom), how + "main axes hidden");
+            for (int axis : { QwtPlot::yRight, QwtPlot::xTop }) {
+                check227(g->plotWidget()->axisEnabled(axis) == second,
+                         how + QStringLiteral("axis %1 enabled = %2")
+                                       .arg(axis).arg(g->plotWidget()->axisEnabled(axis)));
+                check227(!second || shown(axis),
+                         how + QStringLiteral("axis %1 without numbers or ticks").arg(axis));
+            }
+        }
+    }
+    close227(ml);
+    close227(t);
+}
 
 // 227p: a value on a bin edge is counted in the bin above it, whatever the edge rounds to
 void testValuesOnBinEdges227(ApplicationWindow *mw)
@@ -1051,6 +1099,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testSmallCustomZRange227(mw);
     testGraphOfSmallValues227(mw);
     testTitleLongerThanAxis227(mw);
+    testFramePresetKeepsCurveAxes227(mw);
     testValuesOnBinEdges227(mw);
     testTickFormula227(mw);
     testFunctionFormulas227(mw);

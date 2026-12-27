@@ -636,6 +636,27 @@ void Legend::setNumColumns(int cols)
     d_num_columns = clamped;
 }
 
+QRect Legend::filledRect() const
+{
+    const QRect box = rect();
+    if (box.isEmpty() || !d_text || isCellLabel() || d_frame != None
+        || backgroundColor().alpha() > 0)
+        return box;
+    int width = 0;
+    for (const QString &line : filterVisibleLegendLines(d_plot, d_text->text())) {
+        if (d_num_columns > 1 || line.contains(QLatin1String("\\c{"))
+            || line.contains(QLatin1String("\\p{")) || line.contains(QLatin1String("\\l(")))
+            return box; // a legend
+        QwtText aux(parse(line));
+        aux.setFont(displayFont());
+        width = qMax(width, aux.textSize().width());
+    }
+    const double zScale = legendScreenZoomScale(d_plot);
+    const int lm = scaledLegendPx(left_margin, zScale);
+    const int tm = scaledLegendPx(top_margin, zScale);
+    return QRect(box.x() + lm, box.y() + tm, width, box.height() - 2 * tm) & box;
+}
+
 void Legend::computeCellsLayout(int baseX, int baseY, int symbolLineLength, QVector<int> &cellX,
                                 QVector<int> &cellCenterY, int &totalWidth, int &totalHeight) const
 {

@@ -2858,8 +2858,16 @@ bool MultiLayer::shareInnerAxes(int cols, bool shareX, bool shareY)
             hi = i ? qMax(hi, h) : h;
         }
         for (Graph *gr : group) {
-            if (sameRange)
-                break;
+            if (sameRange) {
+                // Only the outer panel shows numbers: a panel must not rescale alone later on.
+                // Categories have their own range.
+                const QwtScaleDiv keep = *gr->plotWidget()->axisScaleDiv(axis);
+                if (gr->axesType().value(axis) != Graph::AxisType::Txt) {
+                    gr->setAxisUserLocked(axis, true);
+                    gr->plotWidget()->setAxisScaleDiv(axis, keep);
+                }
+                continue;
+            }
             const Plot *pl = gr->plotWidget();
             const QwtScaleDiv *div = pl->axisScaleDiv(axis);
             gr->setScale(axis, lo, hi, 0.0, pl->axisMaxMajor(axis), pl->axisMaxMinor(axis),

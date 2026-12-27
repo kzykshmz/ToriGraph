@@ -1100,6 +1100,26 @@ def test_error_bars_need_a_numeric_column(rt: RoundTrip) -> None:
     assert g.add_error_bars("n")["ok"]
 
 
+def test_shared_axes_keep_one_range_after_an_edit(rt: RoundTrip) -> None:
+    """R4-graphcore-6: with equal ranges nothing tied the panel without numbers to the other."""
+    x, y = [1, 2, 3, 4, 5], [1, 3, 5, 7, 9.5]
+    rt.app.create_table("SA", data={"x": x, "y": y})
+    b = rt.app.create_table("SB", data={"x": x, "y": y[::-1]})
+    names = [rt.app.plot_xy(t, "x", ["y"]).name for t in ("SA", "SB")]
+    before = rt.axis(names[0], "y")
+    merged = rt.app.call(
+        "graph.merge_graphs", graphs=names, rows=1, cols=2, share_y=True, hide_inner_axes=True
+    )
+
+    def ranges() -> List[Any]:
+        layers = rt.app.graph(merged["name"]).inspect()["layers"]
+        return [[ly["axes"]["y"][k] for k in ("min", "max", "major_ticks")] for ly in layers]
+
+    assert ranges() == [[before[k] for k in ("min", "max", "major_ticks")]] * 2
+    b.set_column("y", [10 * v for v in y])
+    assert ranges()[0] == ranges()[1]
+
+
 def test_pole_figure_prints_a_small_maximum(rt: RoundTrip) -> None:
     """R4-graphcore-7: 'max = 0' beside a colour bar up to 0.45."""
     alpha = [a for a in range(0, 91, 10) for _ in range(0, 360, 30)]
@@ -1222,3 +1242,34 @@ def test_axis_break_keeps_its_ticks_after_an_edit(rt: RoundTrip) -> None:
     assert ticks("brk") == first
     t.set_cell(1, "y", 20)
     _assert_all(rt.after_each_way("brk", ticks), ticks("brk"))
+
+
+def test_text_beside_a_reference_line_cuts_only_its_own_width(rt: RoundTrip, tmp_path: Path) -> None:
+    """R4-workflow-6: one letter removed 11 mm of a dashed line."""
+    t = rt.app.create_table("Ref", data={"x": [0, 10], "y": [0, 400]})
+
+    def missing(graph: str, **kwargs: Any) -> float:
+        g = rt.app.plot_xy(t, "x", ["y"], style="line", graph_name=graph)
+        g.set_axis("x", min=0, max=10)
+        g.set_axis("y", min=0, max=400)
+        g.apply_style_preset("isij_85mm")
+        g.set_legend(visible=False)
+        g.add_reference_line(200, color="#ff0000", style="solid")
+        g.add_text("A", 2, 212, **kwargs)
+        f = tmp_path / f"{graph}.svg"
+        rt.app.call("graph.export", graph=graph, path=str(f))
+        runs = []
+        for tag in re.findall(r'<g[^>]*stroke="#ff0000".*?</g>', f.read_text("utf-8"), re.S):
+            for d in re.findall(r'(?:points| d)="([^"]*)"', tag):
+                xs = [float(v) for v in re.findall(r"(-?[\d.]+),-?[\d.]+", d)]
+                if len(xs) >= 2:
+                    runs.append((min(xs), max(xs)))
+        runs.sort()
+        assert runs, graph
+        total = max(r[1] for r in runs) - runs[0][0]
+        return 100 * sum(max(0.0, b[0] - a[1]) for a, b in zip(runs, runs[1:])) / total
+
+    assert 1 < missing("ref_plain") < 10
+    # with a frame or a background the whole box is left out, as before
+    assert missing("ref_framed", frame=True) > 15
+    assert missing("ref_filled", background_color="#ffffcc") > 15
