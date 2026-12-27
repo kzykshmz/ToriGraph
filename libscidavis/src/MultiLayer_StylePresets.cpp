@@ -1918,65 +1918,82 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                     legHits = measureLegHits();
                 }
             }
-            const int hitsBefore = legHits;
+            // the smallest range among those with the fewest hits
+            int fewestHits = legHits;
             const double yLo = plLeg->axisScaleDiv(QwtPlot::yLeft)->lowerBound();
-            const double yHi = plLeg->axisScaleDiv(QwtPlot::yLeft)->upperBound();
+            double yHi = plLeg->axisScaleDiv(QwtPlot::yLeft)->upperBound();
             for (int lPass = 0; lPass < 4 && legHits > 0
                  && expandPresetLinearYHeadroom(gr, headroomFor(gr, legPtr), 0.0);
                  ++lPass) {
                 gr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 6);
                 legHits = measureLegHits();
+                if (legHits < fewestHits) {
+                    fewestHits = legHits;
+                    yHi = plLeg->axisScaleDiv(QwtPlot::yLeft)->upperBound();
+                }
             }
-            if (legHits > 0 && legHits >= hitsBefore) { // e.g. on a curve of the right axis
+            if (yHi < plLeg->axisScaleDiv(QwtPlot::yLeft)->upperBound()) { // more did not help
                 gr->setScale(QwtPlot::yLeft, yLo, yHi, 0.0,
                              qMax(4, plLeg->axisMaxMajor(QwtPlot::yLeft)), 1, 0, false);
                 gr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 6);
             }
             plLeg->replot();
         };
-        if (autoLegendAllowed)
-            healLegendOverlap(gr->legend());
         const QVector<int> txtKeysPost = gr->textMarkerKeys();
-        for (int k = 0; k < txtKeysPost.size(); ++k) {
-            Legend *mrk = gr->textMarker(txtKeysPost[k]);
+        const auto isProgramCallout = [&](Legend *mrk) {
             if (!mrk || mrk == gr->legend() || !mrk->isVisible())
-                continue;
+                return false;
             const QString t = mrk->text().trimmed();
             if (t.isEmpty() || kPanelLabelMarkerRx.match(t).hasMatch())
-                continue;
+                return false;
             // Re-place only callouts the program made (marked when it placed them). The fit /
             // stats text is consulted only for a box whose mark is unknown, i.e. one read from
             // a project written before the mark was saved. A box the user wrote or moved (even
             // one reading "E = 70 ± 2 GPa") is the user's layout and keeps its place, font and
             // the axis range.
-            const bool isCallout =
-                    (mrk->isAutoCallout() && !ExtraPlotTypes::isPoleFigureSummary(gr, mrk))
+            return (mrk->isAutoCallout() && !ExtraPlotTypes::isPoleFigureSummary(gr, mrk))
                     || (mrk->autoCalloutMark() == Legend::AutoCalloutMark::Unknown
                         && isFitCalloutText(t));
-            if (isCallout) {
-                double cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
-                int calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);
-                for (int hPass = 0; hPass < 6 && (cScore >= 25.0 || calloutHits > 0); ++hPass) {
-                    const QRect crNow = gr->plotWidget()->plotLayout()->canvasRect();
-                    // an axis that starts at zero is not extended below it
-                    const bool below = mrk->rect().center().y() > crNow.center().y()
-                            && gr->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->lowerBound() != 0.0;
-                    const double room = headroomFor(gr, mrk);
-                    if (!expandPresetLinearYHeadroom(gr, below ? 0.0 : room, below ? room : 0.0))
-                        break;
-                    if (autoLegendAllowed) {
-                        const bool wasVis = mrk->isVisible();
-                        mrk->setVisible(false);
-                        healLegendOverlap(gr->legend());
-                        mrk->setVisible(wasVis);
-                    }
+        };
+        QVector<Legend *> callouts;
+        for (int key : txtKeysPost) {
+            if (isProgramCallout(gr->textMarker(key)))
+                callouts.append(gr->textMarker(key));
+        }
+        if (autoLegendAllowed) {
+            // the callouts find a new place below, so they do not keep the legend out of theirs
+            for (Legend *mrk : callouts)
+                mrk->setVisible(false);
+            healLegendOverlap(gr->legend());
+            for (Legend *mrk : callouts)
+                mrk->setVisible(true);
+        }
+        for (Legend *mrk : callouts) {
+            double cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
+            int calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);
+            for (int hPass = 0; hPass < 6 && (cScore >= 25.0 || calloutHits > 0); ++hPass) {
+                const QRect crNow = gr->plotWidget()->plotLayout()->canvasRect();
+                // an axis that starts at zero is not extended below it
+                const bool below = mrk->rect().center().y() > crNow.center().y()
+                        && gr->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->lowerBound() != 0.0;
+                const double room = headroomFor(gr, mrk);
+                if (!expandPresetLinearYHeadroom(gr, below ? 0.0 : room, below ? room : 0.0))
+                    break;
+                cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
+                calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);
+                if (autoLegendAllowed) {
+                    // The legend must not take the room just made for this box.
+                    const bool clear = cScore < 25.0 && calloutHits == 0;
+                    mrk->setVisible(clear);
+                    healLegendOverlap(gr->legend());
+                    mrk->setVisible(true);
                     cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
                     calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);
                 }
-                gr->syncCustomAndWeibullAxes();
-                gr->syncChildLinkedLayers();
-                gr->plotWidget()->replot();
             }
+            gr->syncCustomAndWeibullAxes();
+            gr->syncChildLinkedLayers();
+            gr->plotWidget()->replot();
         }
         if (*gr->plotWidget()->axisScaleDiv(QwtPlot::yLeft) != yForLabels
             && gr->placeAnchoredLabels(true)) // the lines and peaks have moved
