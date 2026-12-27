@@ -1683,9 +1683,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graphs:list[str]*; rows:int=0; cols:int=0; name:str=''; panel_labels:bool=true; close_sources:bool=false; width_mm:float=null; height_mm:float=null; dpi:int=null; preset:str=''; hide_inner_axes:bool=false; panel_placement:str='outside_top_left'",
       "merged = app.merge_graphs([g1, g2], rows=1, cols=2)" },
     { "graph.set_page_size", "graph",
-      "GraphProxy.set_page_size(width, height, unit='mm', dpi=300, *, page_view=None, zoom=None)",
-      "Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI. Settings that are left out in the RPC keep their current value.",
-      "graph:str=''; width:float*; height:float*; unit:str=null[mm|cm|inch|px]; dpi:int=null; page_view:bool=null; zoom:float=null; background_color:str=null; fit_layers:bool=true",
+      "GraphProxy.set_page_size(width, height, unit='mm', dpi=300, *, page_view=None, zoom=None, frame_width=None, frame_height=None)",
+      "Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI. Settings that are left out in the RPC keep their current value. frame_width and frame_height fix the size of the plot frame (the area enclosed by the axes) in mm.",
+      "graph:str=''; width:float*; height:float*; unit:str=null[mm|cm|inch|px]; dpi:int=null; page_view:bool=null; zoom:float=null; background_color:str=null; fit_layers:bool=true; frame_width:float=null; frame_height:float=null",
       "g.set_page_size(85, 65, unit='mm', dpi=600)" },
     { "graph.fit_page_to_layers", "graph", "GraphProxy.fit_page_to_layers(margin_px=14)",
       "Resize the page to tightly wrap all layers.", "graph:str=''; margin_px:int=14",
@@ -4896,8 +4896,15 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                          .arg(pyBool(ml->keepAspectRatio()), pyFormatNum(ml->targetAspectRatio()));
     // The panels were lined up without their curves and with other fonts, which may even have
     // enlarged the page: once more with everything in place.
-    if (panelsArranged && !wantStackedHistSquareFrame)
+    if (ml->hasFixedFrameSize()) {
+        // The size of the frame is a setting of its own, which no page size or preset tells.
+        const QSizeF frame = ml->frameSizeMm();
+        lines << QStringLiteral("%1, frame_width=%2, frame_height=%3)")
+                         .arg(pageSizeLine.left(pageSizeLine.size() - 1),
+                              pyFormatNum(frame.width()), pyFormatNum(frame.height()));
+    } else if (panelsArranged && !wantStackedHistSquareFrame) {
         lines << pageSizeLine;
+    }
 
     return finishScript();
 }

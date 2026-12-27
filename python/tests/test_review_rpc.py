@@ -653,3 +653,49 @@ def test_execute_option_reports_a_failing_script(torigraph_exe: Path, tmp_path: 
         [str(torigraph_exe), "--headless", "-x", str(script)], capture_output=True, timeout=60
     )
     assert res.returncode == 1 and b"bad.txt" in res.stderr
+
+
+# --------------------------------------------------------------------------- the frame of a redraw
+
+
+def _frames(app: tg.Session, graph: str) -> List[Any]:
+    layers = app.call("graph.inspect", graph=graph)["layers"]
+    return [la["canvas_rect_px"] for la in layers]
+
+
+@pytest.mark.parametrize("preset", ["isij_85mm", "lab_slide_83mm", "slide_28pt", None])
+@pytest.mark.parametrize("second", ["none", "right_axis", "linked_layer"])
+def test_redraw_script_keeps_the_frame(tg_app: tg.Session, second: str, preset: Any) -> None:
+    app = tg_app
+    try:
+        graph = _new_plot(app, "double_y" if second == "right_axis" else "line_symbol")
+        if second == "linked_layer":
+            app.call("graph.add_linked_layer", graph=graph)
+            app.call("plot.add_curve", graph=graph, table="C", x_col="x", y_col="y3", layer=1)
+        if preset:
+            app.call("graph.apply_style_preset", graph=graph, preset=preset)
+        else:
+            app.call("graph.set_page_size", graph=graph, width=120, height=80, unit="mm", dpi=300)
+        before = _frames(app, graph)
+        code = app.call("graph.to_python", graph=graph)["code"]
+        app.call("app.new_project", force=True)
+        _run_redraw_script(app, code)
+        after = _frames(app, graph)
+        assert len(after) == len(before)
+        for (x0, y0, w0, h0), (x1, y1, w1, h1) in zip(before, after):
+            # the size is stored to 0.1 mm; the place follows the axis labels as measured
+            assert max(abs(w1 - w0), abs(h1 - h0)) <= 1, (before, after)
+            assert max(abs(x1 - x0), abs(y1 - y0)) <= 4, (before, after)
+    finally:
+        app.call("app.new_project", force=True)
+
+
+def test_page_size_can_fix_the_frame(tg_app: tg.Session) -> None:
+    g = _new_plot(tg_app, "line_symbol")
+    tg_app.call(
+        "graph.set_page_size", graph=g, width=120, height=90, unit="mm", frame_width=60, frame_height=40
+    )
+    _, _, w, h = _frames(tg_app, g)[0]
+    assert abs(w - 60 * 96 / 25.4) <= 1 and abs(h - 40 * 96 / 25.4) <= 1
+    with pytest.raises(tg.RpcError, match="frame_width"):
+        tg_app.call("graph.set_page_size", graph=g, width=120, height=90, frame_width=0)

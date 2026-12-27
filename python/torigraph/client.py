@@ -2673,6 +2673,7 @@ class GraphProxy:
         dpi: int = 300,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        """Set the page size; ``frame_width`` / ``frame_height`` (mm) also fix the plot frame."""
         return self.session.call(
             "graph.set_page_size",
             graph=self.name,
