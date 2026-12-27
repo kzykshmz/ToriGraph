@@ -1180,7 +1180,7 @@ void ModernRibbonBar::buildAllTabs()
                         d_app->showUxHint(tr("Click a worksheet first to add a column."));
                         return;
                     }
-                    tbl->addCol();
+                    tbl->addColByUser();
                 });
         moreNewMenu->addSeparator();
         addRibbonMenuAction(
@@ -2439,7 +2439,7 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() { return tr("Append Y Column to Active Worksheet"); },
                 [this]() {
                     if (Table *tbl = resolvedWorksheetTarget())
-                        tbl->addCol();
+                        tbl->addColByUser();
                 }));
         d_btn_ws_reimport = addRibbonButton(
                 gCols, QStringLiteral("recalc-now"), [this]() { return tr("Re-import"); },

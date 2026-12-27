@@ -30,6 +30,8 @@
 #include "lib/XmlStreamReader.h"
 #include <QtDebug>
 
+#include <algorithm>
+
 XmlStreamReader::XmlStreamReader()
 {
     init();
@@ -123,6 +125,17 @@ double XmlStreamReader::readAttributeDouble(const QString &name, bool *ok)
         return 0;
     }
     return str.toDouble(ok);
+}
+
+QString XmlStreamReader::withoutIllegalCharacters(QString text)
+{
+    auto isIllegal = [](QChar ch) {
+        const ushort u = ch.unicode();
+        return (u < 0x20 && u != '\t' && u != '\n' && u != '\r') || u >= 0xfffe;
+    };
+    if (std::any_of(text.cbegin(), text.cend(), isIllegal))
+        text.truncate(int(std::remove_if(text.begin(), text.end(), isIllegal) - text.begin()));
+    return text;
 }
 
 bool XmlStreamReader::skipToEndElement()

@@ -60,7 +60,8 @@ AbstractAspect::~AbstractAspect()
 void AbstractAspect::writeCommentElement(QXmlStreamWriter *writer) const
 {
     writer->writeStartElement("comment");
-    QString temp = comment();
+    QString temp = XmlStreamReader::withoutIllegalCharacters(comment());
+    temp.replace(QLatin1String("\r\n"), QLatin1String("\n"));
     if (temp.contains(QLatin1Char('\\'))) {
         writer->writeAttribute(QStringLiteral("escape"), QStringLiteral("backslash"));
         temp.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));

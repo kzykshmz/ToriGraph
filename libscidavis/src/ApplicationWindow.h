@@ -244,6 +244,8 @@ public:
     PythonAutomationServer *pythonAutomationServer() const { return d_python_server; }
     Project *project() const { return d_project; }
     MyWidget *activeWindow() const;
+    //! Enables File > Re-import Source Data if the active worksheet was read from a file.
+    void updateReimportAction();
 
     void setHeadlessMode(bool headless);
     bool isHeadlessMode() const { return d_headless_mode; }
@@ -1316,6 +1318,8 @@ public slots:
     void saveFolderAsProject(Folder *f);
     //! Write a folder to the uncompressed project file fn; false if nothing was saved
     bool saveFolder(Folder *folder, const QString &fn);
+    //! A worksheet of \c folder that is too large to be read from a project again, or nullptr
+    static const Table *oversizedWorksheet(Folder *folder);
     //! Write a folder to projectPath (compressed if it ends in ".gz"); false on failure
     bool writeProjectFile(Folder *folder, const QString &projectPath);
     //! Turn auto-save recovery copies on (regular interactive sessions only; off by default so

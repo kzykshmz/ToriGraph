@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import stat
 import time
 import zipfile
@@ -355,3 +356,266 @@ def test_uxd_with_counts_only_gets_its_angles(fresh_app: tg.Session, tmp_path: P
     f.write_text("_START=10.000000\n_COUNTS\n" + "\n".join(lines) + "\n")
     with pytest.raises(tg.ToriGraphError, match="_STEPSIZE"):
         fresh_app.import_csv(f)
+
+
+def _set_formula(t: tg.Table, column: str, formula: str) -> None:
+    t.add_column(name=column)
+    t.set_formula(column, formula)
+
+
+@pytest.mark.parametrize("name", ["p.sciprj", "p.sciprj.gz"])
+@pytest.mark.parametrize("ref", ['col("T2/A")', 'tablecol("T2","A")', 'cell("T2/A",i)'])
+def test_formula_on_a_sheet_stored_later_survives_reopening(
+    fresh_app: tg.Session, tmp_path: Path, name: str, ref: str
+) -> None:
+    app = fresh_app
+    t1 = app.create_table({"A": [1.0, 2, 3]}, name="T1")
+    t2 = app.create_table({"A": [10.0, 20, 30]}, name="T2")
+    _set_formula(t1, "F", f"{ref}*2")
+    _set_formula(t1, "G", 'col("F")+1')
+    _set_formula(t2, "B", 'col("T1/A")+100')
+    prj = tmp_path / name
+    app.save_project(prj)
+
+    def check(first: str, second: str) -> None:
+        t1, t2 = app.table(first), app.table(second)
+        assert t1.get_column("F") == [20.0, 40.0, 60.0]
+        assert t1.get_column("G") == [21.0, 41.0, 61.0]
+        assert t2.get_column("B") == [101.0, 102.0, 103.0]
+        for t, c in ((t1, "F"), (t1, "G"), (t2, "B")):
+            assert not t.get_meta(c).get("formula_error")
+        # ... and the formulas still follow their source
+        t2.set_cell(0, "A", 50.0)
+        assert t1.get_column("F") == [100.0, 40.0, 60.0]
+        assert t1.get_column("G") == [101.0, 41.0, 61.0]
+
+    app.open_project(prj, force=True)
+    check("T1", "T2")
+    app.open_project(prj, append=True)
+    names = [w["name"] for w in app.list_windows("Table")]
+    assert len(names) == 4
+    check(*sorted(n for n in names if n not in ("T1", "T2")))
+
+
+def test_formula_on_a_missing_sheet_is_still_marked_after_reopening(
+    fresh_app: tg.Session, tmp_path: Path
+) -> None:
+    app = fresh_app
+    t1 = app.create_table({"A": [1.0, 2, 3]}, name="T1")
+    app.create_table({"A": [10.0, 20, 30]}, name="T2")
+    _set_formula(t1, "F", 'col("T2/A")*2')
+    app.close_window("T2")
+    prj = tmp_path / "p.sciprj"
+    app.save_project(prj)
+    app.open_project(prj, force=True)
+    assert app.table("T1").get_meta("F").get("formula_error")
+
+
+_ODD_TEXTS = {
+    **{f"control {c:02x}": f"a{chr(c)}b" for c in range(0x20)},
+    "delete": "a\x7f\x85b",
+    "no character": "a\ufffe\uffffb",
+    "byte order mark": "\ufeffab",
+    "supplementary": "\U0001f600\U00020bb7",
+    "line separators": "a\u2028b\u2029c",
+    "cdata end": "a]]>b]]&gt;",
+    "entities": "&amp;<b>&#9;\"'",
+    "end marks": "</comment></table></folder></note></log><open>1</open>",
+    "long": "x" * 200000,
+}
+
+
+@pytest.mark.parametrize("field", ["cell", "name", "units", "comment", "long_name"])
+def test_any_text_of_a_sheet_can_be_opened_again(
+    fresh_app: tg.Session, tmp_path: Path, field: str
+) -> None:
+    app = fresh_app
+    prj = tmp_path / "p.sciprj"
+    for what, text in _ODD_TEXTS.items():
+        app.new_project(force=True)
+        cells = ["p", text if field == "cell" else "q"]
+        t = app.create_table({"x": [1.0, 2.0], "s": cells}, name="T")
+        if field in ("name", "units", "comment", "long_name"):
+            try:
+                t.set_meta(1, **{field: text})
+            except tg.ToriGraphError:
+                continue  # refused, nothing to save
+        before = [t.get_meta(1).get(k) for k in ("name", "units", "comment", "long_name")]
+        cells = t.get_column(1)
+        app.save_project(prj)
+        try:
+            app.open_project(prj, force=True)
+        except tg.ToriGraphError as e:
+            pytest.fail(f"{field}, {what}: {e}")
+        t = app.table("T")
+        assert t.get_column(0) == [1.0, 2.0], what
+        # XML has no way to write most control characters; everything else is kept.
+        if not re.search("[\x00-\x08\x0b-\x1f\ufffe\uffff]", text):
+            after = [t.get_meta(1).get(k) for k in ("name", "units", "comment", "long_name")]
+            assert after == before, what
+            assert t.get_column(1) == cells, what
+
+
+def test_project_with_a_control_character_in_a_comment_opens(
+    fresh_app: tg.Session, tmp_path: Path
+) -> None:
+    """Such files were written by ToriGraph 1.1.0 and older."""
+    app = fresh_app
+    t = app.create_table({"x": [1.0, 2.0]}, name="T")
+    t.set_meta(0, comment="run QQ1")
+    app.call("matrix.create", name="M", rows=2, cols=2)
+    prj = tmp_path / "p.sciprj"
+    app.save_project(prj)
+    data = prj.read_bytes()
+    assert data.count(b"run QQ1") == 1
+    prj.write_bytes(data.replace(b"run QQ1", b"run \x0b\x011"))
+    app.open_project(prj, force=True)
+    assert app.table("T").get_column(0) == [1.0, 2.0]
+    assert app.table("T").get_meta(0)["comment"] == "run 1"
+
+
+_OLD_PROJECT = """{program} project file
+<scripting-lang>\tmuParser
+<windows>\t1
+<table>
+Table1\t3\t2\t2007-01-02 10:00:00
+geometry\t0\t0\t500\t350
+header\t1[X]\t2[Y]
+ColWidth\t100\t100
+<com>
+</com>
+ColType\t0;0/6\t0;0/6
+Comments\t\t
+WindowLabel\t\t2
+<data>
+0\t{0}\t{1}
+1\t{2}\t{3}
+2\t{4}\t{5}
+</data>
+</table>
+<log>
+</log>
+"""
+
+
+@pytest.mark.parametrize("sign", [".", ","])
+@pytest.mark.parametrize(
+    "program, ext",
+    [("SciDAVis 0.1.4", ".sciprj"), ("QtiPlot 0.8.9", ".qti"), ("QtiPlot 0.9.0", ".qti")],
+)
+def test_old_project_reads_both_decimal_signs(
+    fresh_app: tg.Session, tmp_path: Path, program: str, ext: str, sign: str
+) -> None:
+    numbers = ["1.5", "1.0e-3", "2.25", "1234.5", "3.125", "1.23400000000000e+03"]
+    prj = tmp_path / ("old" + ext)
+    text = _OLD_PROJECT.format(*[n.replace(".", sign) for n in numbers], program=program)
+    prj.write_text(text, encoding="utf-8", newline="\n")
+    fresh_app.open_project(prj, force=True)
+    t = fresh_app.table("Table1")
+    assert t.get_column(0) == [1.5, 2.25, 3.125]
+    assert t.get_column(1) == [0.001, 1234.5, 1234.0]
+
+
+def test_project_saved_over_a_qti_file_opens(fresh_app: tg.Session, tmp_path: Path) -> None:
+    """ToriGraph 1.1.0 and older wrote their own format into the .qti file on Ctrl+S."""
+    app = fresh_app
+    app.create_table({"x": [1.0, 2.0]}, name="T")
+    app.save_project(tmp_path / "p.sciprj")
+    qti = tmp_path / "p.qti"
+    qti.write_bytes((tmp_path / "p.sciprj").read_bytes())
+    app.open_project(qti, force=True)
+    assert app.table("T").get_column(0) == [1.0, 2.0]
+    app.open_project(qti, append=True)
+    assert len(app.list_windows("Table")) == 2
+
+
+def test_damaged_table_in_a_folder_is_an_error(torigraph_exe: Path, tmp_path: Path) -> None:
+    with tg.launch(exe_path=torigraph_exe, headless=True, rpc_timeout=20) as app:
+        for n in range(3):
+            app.create_table({"x": [1.0, 2.0], "y": [3.0, 4.0]}, name=f"T{n}")
+        prj = tmp_path / "p.sciprj"
+        app.save_project(prj)
+        app.new_project(force=True)
+        app.create_table({"x": [1.0, 2.0], "y": [3.0, 4.0]}, name="Top")
+        app.open_project(prj, append=True)  # goes into a folder of its own
+        app.save_project(prj)
+        windows = app.list_windows()
+        text = prj.read_text(encoding="utf-8")
+        at = text.rindex("<row ")
+        prj.write_text(text[:at] + "<rox " + text[at + 5 :], encoding="utf-8", newline="")
+        try:
+            with pytest.raises(tg.ToriGraphError, match="(?i)load"):
+                app.open_project(prj, force=True)
+            assert app.list_windows() == windows  # the project before is still there
+        finally:
+            if app.process is not None and app.process.poll() is None:
+                app.process.kill()
+
+
+@pytest.mark.parametrize("sep", [",", "\t", ";"])
+@pytest.mark.parametrize(
+    "rows, labels",
+    [
+        ("Temperature,YS,UTS|C,MPa,MPa|RT,250,300|100,240,290|200,200,250", ["RT", "100", "200"]),
+        ("Temperature,YS,UTS|C,MPa,MPa|LN2,350,400|RT,250,300|100,240,290", ["LN2", "RT", "100"]),
+        ("Temperature,YS|C,MPa|RT,250|100,240|200,200", ["RT", "100", "200"]),
+        ("Time,HV|h,HV|as-quenched,95|1,110|10,150", ["as-quenched", "1", "10"]),
+        ("T,YS,UTS|RT,250,300|100,240,290|200,200,250", ["RT", "100", "200"]),
+        ("T,c,d|<20,1,2|30,2,3|40,3,4", ["<20", "30", "40"]),
+    ],
+)
+def test_first_record_with_a_label_is_data(
+    fresh_app: tg.Session, tmp_path: Path, rows: str, labels: list, sep: str
+) -> None:
+    lines = rows.split("|")
+    f = tmp_path / "t.csv"
+    f.write_text("\n".join(lines).replace(",", sep) + "\n", encoding="utf-8")
+    t = fresh_app.import_csv(f)
+    records = [r.split(",") for r in lines[-3:]]
+    assert t.get_column(0) == labels
+    for c in range(1, len(records[0])):
+        assert t.get_column(c) == [float(r[c]) for r in records]
+    names = lines[0].split(",")
+    assert [t.get_meta(c)["long_name"] or t.get_meta(c)["name"] for c in range(len(names))] == names
+    if len(lines) == 5:
+        assert [t.get_meta(c)["units"] for c in range(len(names))] == lines[1].split(",")
+
+
+@pytest.mark.parametrize(
+    "text, names",
+    [
+        ("Operator,Tanaka\nMonth,2024\n1,100\n2,200\n3,300\n", ["Month", "2024"]),
+        ("El,2020,2021\n1,5,6\n2,7,8\n3,9,10\n", ["El", "2020", "2021"]),
+        ("Specimen,A,B\nRun,1,2\n0,10,20\n1,11,21\n2,12,22\n", ["Run", "1", "2"]),
+    ],
+)
+def test_numbers_above_the_data_remain_names(
+    fresh_app: tg.Session, tmp_path: Path, text: str, names: list
+) -> None:
+    f = tmp_path / "t.csv"
+    f.write_text(text, encoding="utf-8")
+    t = fresh_app.import_csv(f)
+    metas = [t.get_meta(c) for c in range(len(names))]
+    assert [m["long_name"] or m["name"] for m in metas] == names
+    assert len(t.get_column(0)) == 3
+
+
+@pytest.mark.parametrize(
+    "times, header",
+    [
+        (["2024-01-01 00:00:00", "2024-01-01 00:00:01", "2024-01-01 00:00:02"], ""),
+        (["2024/1/5", "2024/1/6", "2024/1/7"], ""),
+        (["00:00:01", "00:00:02", "00:00:03"], ""),
+        (["2024/1/5", "2024/1/6", "2024/1/7"], "Date,300,400\n"),
+        (["1", "2", "3"], "2024/1/5,2024/1/6,2024/1/7\n"),
+    ],
+)
+def test_time_stamps_without_a_header_are_data(
+    fresh_app: tg.Session, tmp_path: Path, times: list, header: str
+) -> None:
+    f = tmp_path / "log.csv"
+    f.write_text(header + "".join(f"{t},{i}.5,{i + 1}\n" for i, t in enumerate(times)))
+    t = fresh_app.import_csv(f)
+    assert t.get_column(1) == [0.5, 1.5, 2.5]
+    assert t.get_column(2) == [1.0, 2.0, 3.0]
+    assert len(t.get_column(0)) == 3

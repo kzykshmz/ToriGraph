@@ -467,7 +467,7 @@ FocusTableDrawer::FocusTableDrawer(ApplicationWindow *app, QWidget *parent)
     connect(d_btn_add_col, &QToolButton::clicked, this, [this]() {
         if (d_shutting_down || !d_current_table)
             return;
-        d_current_table->addCol(SciDAVis::Y);
+        d_current_table->addColByUser(SciDAVis::Y);
         syncGridFromTable();
     });
 

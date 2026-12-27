@@ -1888,6 +1888,14 @@ static QVector<int> collectFormulaColumnIndices(Table *tbl, int skipFirstCol, in
 
 static bool s_inCrossTableAutoRecalc = false;
 
+const char kLoadingProjectProperty[] = "_tg_loading_project"; // see Table::ProjectLoadBlocker
+
+bool isProjectLoading(const Table *tbl)
+{
+    const ApplicationWindow *aw = owningApplicationWindowForTable(tbl);
+    return aw && aw->property(kLoadingProjectProperty).toBool();
+}
+
 struct ScopedCrossTableRecalcGuard
 {
     ScopedCrossTableRecalcGuard() { s_inCrossTableAutoRecalc = true; }
@@ -2822,7 +2830,7 @@ void Table::scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount)
     if (d_future_table->isFormulaRecalcDeferred())
         return;
     // Masking rows does not change any formula result (formulas read masked cells too).
-    if (d_future_table->isMaskingChangeInProgress())
+    if (d_future_table->isMaskingChangeInProgress() || isProjectLoading(this))
         return;
 
     QUndoStack *us = d_future_table->undoStack();
@@ -2935,7 +2943,7 @@ void Table::scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount)
 void Table::autoRecalculateDependentColumns(int changedFirstCol, int changedCount)
 {
     if (!d_auto_recalc_formulas || d_in_auto_recalc || isUndoRedoReplaying() || !d_future_table
-        || !scriptEnv)
+        || !scriptEnv || isProjectLoading(this))
         return;
 
     const QVector<int> fCols = collectFormulaColumnIndices(this, changedFirstCol, changedCount);
@@ -3047,6 +3055,14 @@ void Table::saveToDevice(QIODevice *device, const QString &geometry)
         if (tmp_file.open())
             xml.setDevice(&tmp_file);
         d_future_table->save(&xml);
+        if (tmp_file.isOpen() && (xml.hasError() || !tmp_file.flush())) {
+            // The writer drops all text after half of a surrogate pair, which has no UTF-8 form,
+            // and the disk for temporary files may be full: a string takes everything.
+            tmp_file.close();
+            tmp_string.clear();
+            QXmlStreamWriter stringXml(&tmp_string);
+            d_future_table->save(&stringXml);
+        }
     }
 
     // write number of characters of QXmlStreamWriter's output
@@ -3277,6 +3293,12 @@ void Table::addCol(SciDAVis::PlotDesignation pd)
         column(d_future_table->columnCount() - 1)->setPlotDesignation(pd);
         d_future_table->endMacro();
     }
+}
+
+void Table::addColByUser(SciDAVis::PlotDesignation pd)
+{
+    if (d_future_table && d_future_table->canGrowTo(numRows(), qint64(numCols()) + 1))
+        addCol(pd);
 }
 
 void Table::addColumns(int c)
@@ -7483,6 +7505,33 @@ Table::RenamePropagationBlocker::~RenamePropagationBlocker()
 {
     if (d_table)
         --d_table->d_rename_propagation_blocked;
+}
+
+Table::ProjectLoadBlocker::ProjectLoadBlocker(ApplicationWindow *app) : d_app(app)
+{
+    if (d_app) {
+        d_previous = d_app->property(kLoadingProjectProperty);
+        d_app->setProperty(kLoadingProjectProperty, true);
+    }
+}
+
+Table::ProjectLoadBlocker::~ProjectLoadBlocker()
+{
+    if (d_app)
+        d_app->setProperty(kLoadingProjectProperty, d_previous);
+}
+
+void Table::markFormulaErrorsAfterLoad(const QList<Table *> &tables)
+{
+    QScopedValueRollback<bool> valGuard(s_validateFormulaErrorsOnly, true);
+    for (Table *t : tables) {
+        if (!t || !t->autoRecalcFormulas() || !t->scriptEnv)
+            continue;
+        bool hasCross = false;
+        const QVector<int> cols = collectFormulaColumnIndices(t, -1, 0, &hasCross);
+        if (hasCross)
+            t->evaluateCrossTableDag(cols, false);
+    }
 }
 
 quint64 Table::tableRenamePropagationCount()

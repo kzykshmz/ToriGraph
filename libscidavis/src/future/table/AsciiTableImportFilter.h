@@ -175,6 +175,9 @@ public:
     //! "n/a", "n.d.", "nd", "null", "#n/a", "#div/0!", "#value!", "#ref!", "#name?", "#num!",
     //! "#null!", "#getting_data", "#spill!", "#calc!", case-insensitive).
     static bool isMissingDataToken(const QString &raw);
+    //! Are both cells dates (with or without a time), or both times of day? The upper one is then
+    //! data, not the name of a column.
+    static bool areTimeStamps(const QString &first, const QString &second);
     //! Number of a cell as the text import reads it with the C locale: also full-width digits,
     //! point and signs ("２．５", "－３") and Fortran exponents ("1.0D+00", "2.5d-3").
     //! False for text and for values that are not finite. Shared with the JSON-RPC import.

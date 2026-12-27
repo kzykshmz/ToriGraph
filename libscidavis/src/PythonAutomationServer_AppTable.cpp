@@ -3533,6 +3533,12 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         QHash<MultiLayer *, QString> fastMlSnapshots;
         QHash<MultiLayer *, int> fastMlUndoIdx;
         QByteArray fullWorkspaceSnapshot;
+        // Empty if the snapshot could not be read again: the rollback then leaves the workspace.
+        auto workspaceSnapshot = [d_app]() {
+            return ApplicationWindow::oversizedWorksheet(d_app->projectFolder())
+                    ? QByteArray()
+                    : d_app->saveProjectToByteArray();
+        };
         bool needFullWorkspaceRestore = false;
         bool hadUntouchedSingleTable = false;
         QString untouchedTblName;
@@ -3652,12 +3658,12 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                         untouchedTblCols = t0->numCols();
                     } else {
                         sanitizeAllProjectFunctionCurves(d_app);
-                        fullWorkspaceSnapshot = d_app->saveProjectToByteArray();
+                        fullWorkspaceSnapshot = workspaceSnapshot();
                         needFullWorkspaceRestore = true;
                     }
                 } else {
                     sanitizeAllProjectFunctionCurves(d_app);
-                    fullWorkspaceSnapshot = d_app->saveProjectToByteArray();
+                    fullWorkspaceSnapshot = workspaceSnapshot();
                     needFullWorkspaceRestore = true;
                 }
             }
@@ -4248,6 +4254,14 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                                            "been changed.")
                                     .arg(finalPath));
 
+        if (const Table *big = ApplicationWindow::oversizedWorksheet(d_app->projectFolder()))
+            throwRpcRuntime(QStringLiteral("Worksheet '%1' (%2x%3) exceeds the 25,000,000 cells a "
+                                           "project file can hold per worksheet; the project was "
+                                           "not saved.")
+                                    .arg(big->d_future_table->name(),
+                                         QString::number(big->d_future_table->rowCount()),
+                                         QString::number(big->d_future_table->columnCount())));
+
         if (!snapshot)
             sanitizeAllProjectFunctionCurves(d_app);
 
@@ -4652,6 +4666,24 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             }
             if (allRow0Numeric && numTokens >= 1)
                 hasHeader = false;
+            // "2024-01-01 00:00:00,1.5" above another time stamp is a record too (as in the GUI)
+            if (hasHeader && records.size() >= 2 && records[0].size() >= 2
+                && records[0].size() == records[1].size()
+                && AsciiTableImportFilter::areTimeStamps(records[0][0].value,
+                                                         records[1][0].value)) {
+                bool onlyNumbers = true, anyNumber = false;
+                for (int c = 1; c < records[0].size() && onlyNumbers; ++c) {
+                    const ParsedCsvCell &cell = records[0][c];
+                    const QString tok = cell.value.trimmed();
+                    double dv = 0.0;
+                    const bool number = !cell.quoted && parseImportNumber(tok, decimalComma, dv);
+                    onlyNumbers = number
+                            || (!cell.quoted
+                                && (tok.isEmpty() || isImportMissingNumericCell(tok, false)));
+                    anyNumber = anyNumber || number;
+                }
+                hasHeader = !(onlyNumbers && anyNumber);
+            }
         }
 
         if (maxCols > 4096 || records.size() > 5000000

@@ -908,6 +908,182 @@ void damagedPresets226()
     check226(all.contains(stylePart), "226o: the damaged style presets are gone");
 }
 
+//! The files of "Export all tables" are separate also for names that Windows takes for the same.
+void exportedNames226()
+{
+    InteractiveHost226 host;
+    ApplicationWindow *w = host.w;
+    const QStringList names { "Data", "data", "DATA", "data_2" };
+    for (int i = 0; i < names.size(); ++i) {
+        Table *t = w->newTable(QStringLiteral("Tmp%1").arg(i), 1, 1);
+        t->setCell(0, 0, 100.0 + i);
+        t->setName(names[i]);
+        check226(t->name() == names[i], "226q: table name");
+    }
+    const QString out = host.dir.filePath("out");
+    QDir().mkpath(out);
+    qApp->setProperty("torigraph_noninteractive", true);
+    check226(w->exportTablesToDirectory(out, ",", false, false), "226q: export");
+    qApp->setProperty("torigraph_noninteractive", QVariant());
+    QStringList values;
+    for (const QFileInfo &fi : QDir(out).entryInfoList(QDir::Files))
+        values << QString::fromUtf8(readAll226(fi.absoluteFilePath())).trimmed();
+    values.sort();
+    check226(values == QStringList({ "100", "101", "102", "103" }),
+             "226q: a table is missing in the exported files");
+}
+
+//! File > Re-import Source Data is enabled as soon as a data file is open.
+void reimportAction226()
+{
+    InteractiveHost226 host;
+    ApplicationWindow *w = host.w;
+    w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+    const QString csv = host.dir.filePath("a226.csv");
+    check226(writeAll226(csv, "x,y\n1,2\n2,3\n"), "226r: write");
+    Table *t0 = w->newTable(QStringLiteral("T0"), 2, 2);
+    w->activateSubWindow(t0);
+    QCoreApplication::processEvents();
+    QAction *act = w->findChild<QAction *>(QStringLiteral("actionReimportData"));
+    check226(act && !act->isEnabled(), "226r: enabled for a sheet without a file");
+    check226(w->open(csv) != nullptr, "226r: open");
+    Table *t = qobject_cast<Table *>(w->activeWindow());
+    check226(t && t != t0 && t->hasImportSource(), "226r: the opened sheet is not active");
+    check226(act && act->isEnabled(), "226r: disabled right after opening a file");
+}
+
+//! Ctrl+S on a QtiPlot project asks for a new name; ToriGraph cannot write that format.
+void saveQti226()
+{
+    for (const char *name : { "old226.qti", "old226.qti.gz" }) {
+        InteractiveHost226 host;
+        const QString qti = host.dir.filePath(name);
+        const QByteArray content = "QtiPlot 0.8.9 project file\n";
+        check226(writeAll226(qti, content), "226s: write");
+        host.w->newTable(QStringLiteral("T"), 2, 2);
+        host.w->projectname = qti;
+        host.w->modifiedProject();
+        int asked = 0;
+        drive226("226s: save", [&]() { host.w->saveProject(); },
+                 [&](QDialog *dlg) {
+                     ++asked;
+                     dlg->reject();
+                 });
+        check226(asked == 1, "226s: Save did not ask for a name");
+        check226(readAll226(qti) == content, "226s: the QtiPlot project was overwritten");
+    }
+}
+
+//! A worksheet that a project could not be read with again is not saved, and the file stays.
+void oversizedSheet226(ApplicationWindow *mw)
+{
+    check226(future::Table::fitsProjectFile(25000000, 1)
+                     && !future::Table::fitsProjectFile(25000001, 1)
+                     && future::Table::fitsProjectFile(1, 65536)
+                     && !future::Table::fitsProjectFile(1, 65537)
+                     && future::Table::fitsProjectFile(1000000, 25)
+                     && !future::Table::fitsProjectFile(1000000, 26),
+             "226t: limits");
+    QTemporaryDir dir;
+    const QString prj = dir.filePath("big226.sciprj");
+    Table *t = mw->newTable(QStringLiteral("Big226"), 2, 1);
+    check226(mw->writeProjectFile(mw->projectFolder(), prj), "226t: first save");
+    const QByteArray content = readAll226(prj);
+    check226(t->d_future_table->canGrowTo(25000000, 1)
+                     && !t->d_future_table->canGrowTo(25000001, 1),
+             "226t: growth");
+    t->d_future_table->setRowCount(25000001);
+    check226(!t->d_future_table->canGrowTo(25000001, 2)
+                     && t->d_future_table->canGrowTo(25000001, 1),
+             "226t: growth of a large sheet");
+    t->addColByUser();
+    check226(t->numCols() == 1, "226t: Add Column on a large sheet");
+    bool saved = true;
+    QStringList messages;
+    drive226("226t: save", [&]() { saved = mw->writeProjectFile(mw->projectFolder(), prj); },
+             [](QDialog *dlg) { dlg->reject(); }, &messages);
+    check226(!saved, "226t: a sheet that cannot be opened was saved");
+    check226(messages.isEmpty() ? ApplicationWindow::isNonInteractiveContext(mw)
+                                : messages[0].contains("Big226"),
+             "226t: message to the user");
+    check226(readAll226(prj) == content, "226t: the project file was replaced");
+    close226(t);
+    check226(mw->writeProjectFile(mw->projectFolder(), prj), "226t: save again");
+}
+
+//! Whatever the texts of windows, folders, notes and the log are, the project opens again.
+void textSweep226()
+{
+    QStringList texts { "a\tb",  "a\nb",    "</folder>",  "<folder>\tx",      "</note>",
+                        "<log>", "</table>", "<b>&amp;]]>", "<open>1</open>", "<multiLayer>",
+                        "  x ",  "</content>", QString::fromUtf8("\xf0\x9f\x98\x80"),
+                        QString(200000, QLatin1Char('x')) };
+    QString controls;
+    for (int c = 0; c < 32; ++c)
+        controls += QStringLiteral("a") + QChar(c);
+    const int controlsAt = texts.size(); // from here on not all can be kept in XML
+    texts << controls << QStringLiteral("a") + QChar(0xfffe) + QStringLiteral("b")
+          << QStringLiteral("a") + QChar(0xd800) + QStringLiteral("b");
+    InteractiveHost226 host, reader;
+    qApp->setProperty("torigraph_noninteractive", true);
+    ApplicationWindow *w = host.w;
+    for (int i = 0; i < texts.size(); ++i) {
+        Table *t = w->newTable(QStringLiteral("T%1").arg(i), 1, 1);
+        t->setCell(0, 0, i + 0.5);
+        t->setWindowLabel(texts[i]);
+        w->newMatrix(QStringLiteral("M%1").arg(i), 1, 1)->setWindowLabel(texts[i]);
+        w->newGraph(QStringLiteral("G%1").arg(i))->setWindowLabel(texts[i]);
+        Note *n = w->newNote(QStringLiteral("N%1").arg(i));
+        n->setWindowLabel(texts[i]);
+        n->findChild<QTextEdit *>()->setPlainText(texts[i] + QStringLiteral("\nend"));
+        w->logInfo += texts[i] + QStringLiteral("\n");
+    }
+    const int windows = w->projectFolder()->windowCount(true);
+    for (const char *name : { "sweep226.sciprj", "sweep226.sciprj.gz" }) {
+        const QString prj = host.dir.filePath(name);
+        check226(w->writeProjectFile(w->projectFolder(), prj), "226u: save");
+    }
+    ApplicationWindow *r = reader.w;
+    check226(r->loadProject(host.dir.filePath("sweep226.sciprj")),
+             "226u: the saved project cannot be opened");
+    check226(r->projectFolder()->windowCount(true) == windows, "226u: number of windows");
+    int notes = 0;
+    for (MyWidget *win : r->projectFolder()->windowsList()) {
+        auto *note = qobject_cast<Note *>(win);
+        notes += note && note->text().endsWith("\nend");
+    }
+    check226(notes == texts.size(), "226u: text of the notes");
+    for (int i = 0; i < texts.size(); ++i) {
+        const std::string what = "226u: text " + std::to_string(i);
+        Table *t = r->table(QStringLiteral("T%1").arg(i));
+        check226(t && t->cell(0, 0) == i + 0.5, (what + ": cell").c_str());
+        if (t && i < controlsAt)
+            check226(t->windowLabel() == texts[i], (what + ": label").c_str());
+    }
+}
+
+//! The first line of a log without a header line is data when it begins with a time stamp.
+void timeStampLog226()
+{
+    auto import = [](const QByteArray &text) {
+        return std::unique_ptr<future::Table>(AsciiTableImportFilter::importDroppedTextData(
+                text, QStringLiteral("L226"), QStringLiteral("log.csv")));
+    };
+    for (const QByteArray &text :
+         { QByteArray("2024-01-01 00:00:00,1.5\n2024-01-01 00:00:01,1.6\n2024-01-01 00:00:02,1.7\n"),
+           QByteArray("2024/1/5,1.5\n2024/1/6,1.6\n2024/1/7,1.7\n"),
+           QByteArray("00:00:01,1.5\n00:00:02,1.6\n00:00:03,1.7\n") }) {
+        const auto t = import(text);
+        check226(t && t->rowCount() == 3 && t->columnCount() == 2
+                         && t->column(1)->valueAt(0) == 1.5 && t->column(1)->valueAt(2) == 1.7,
+                 "226v: the first record is missing");
+    }
+    const auto t = import("Time,300\n00:00:01,1.5\n00:00:02,1.6\n");
+    check226(t && t->rowCount() == 2
+                     && (t->column(0)->name() == "Time" || t->column(0)->longName() == "Time"),
+             "226v: names");
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -932,6 +1108,12 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     labDefaultsAfterFirstRun226();
     uxdCounts226();
     damagedPresets226();
+    exportedNames226();
+    reimportAction226();
+    saveQti226();
+    oversizedSheet226(mw);
+    textSweep226();
+    timeStampLog226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;

@@ -352,6 +352,111 @@ static bool headerHasFormulaLogBase10(const QString &headerLine)
             || headerLine.contains(QLatin1String("formula_log_base=10"));
 }
 
+namespace {
+//! The decimal sign of the cells of a project of QtiPlot 0.9.0 or SciDAVis 0.1.x: SciDAVis wrote
+//! the numbers as shown, in the locale of its user, and the file does not name the locale.
+//! \c file is read through a second handle. A null QChar if the cells do not tell ("3,125").
+QChar legacyDecimalSign(const QString &file)
+{
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly))
+        return QChar();
+    QTextStream t(&f);
+    t.setCodec(QTextCodec::codecForName("UTF-8"));
+    static const QRegularExpression number(
+            QStringLiteral("^[+-]?(\\d[\\d.,' \\x{a0}\\x{202f}]*)(e[+-]?\\d+)?$"),
+            QRegularExpression::CaseInsensitiveOption);
+    const QLatin1Char point('.'), comma(',');
+    int points = 0, commas = 0;
+    bool inData = false;
+    QStringList types; // of the columns; a matrix has none
+    while (!t.atEnd() && points + commas < 1000) {
+        const QString line = t.readLine();
+        if (line == QLatin1String("<table>") || line == QLatin1String("<matrix>")) {
+            types.clear();
+        } else if (line.startsWith(QLatin1String("ColType\t"))) {
+            types = line.split(QLatin1Char('\t')).mid(1);
+        } else if (line == QLatin1String("<data>") || line == QLatin1String("</data>")) {
+            inData = line.at(1) == QLatin1Char('d');
+        } else if (inData) {
+            const QStringList cells = line.split(QLatin1Char('\t')).mid(1);
+            for (int c = 0; c < cells.size(); ++c) {
+                if (types.value(c, QStringLiteral("0")).section(QLatin1Char(';'), 0, 0).toInt() != 0)
+                    continue;
+                const auto match = number.match(cells.at(c).trimmed());
+                const QString digits = match.captured(1);
+                const int nPoint = digits.count(point), nComma = digits.count(comma);
+                if (nPoint + nComma == 0)
+                    continue;
+                bool isPoint = digits.lastIndexOf(point) > digits.lastIndexOf(comma);
+                if (nPoint == 0 || nComma == 0) {
+                    if (nPoint + nComma > 1) { // "1,234,567"
+                        isPoint = !isPoint;
+                    } else {
+                        // "3,125" and "31,125" can be either
+                        const int at = digits.indexOf(isPoint ? point : comma);
+                        if (match.captured(2).isEmpty() && digits.size() - at - 1 == 3 && at <= 3
+                            && digits.at(0) != QLatin1Char('0'))
+                            continue;
+                    }
+                }
+                ++(isPoint ? points : commas);
+            }
+        }
+    }
+    if (points == commas)
+        return QChar();
+    return points > commas ? QChar(point) : QChar(comma);
+}
+
+//! Remembers the decimal sign of the project being read into \c app for legacyNumber().
+struct ScopedLegacyDecimalSign
+{
+    QPointer<ApplicationWindow> app;
+    ScopedLegacyDecimalSign(ApplicationWindow *a, int fileVersion, const QString &file) : app(a)
+    {
+        const QChar sign = (fileVersion >= 90 && fileVersion < 0x000200) ? legacyDecimalSign(file)
+                                                                        : QChar();
+        app->setProperty("_tg_legacy_decimal_sign", sign.isNull() ? QVariant() : QVariant(sign));
+    }
+    ~ScopedLegacyDecimalSign()
+    {
+        if (app)
+            app->setProperty("_tg_legacy_decimal_sign", QVariant());
+    }
+    ScopedLegacyDecimalSign(const ScopedLegacyDecimalSign &) = delete;
+    ScopedLegacyDecimalSign &operator=(const ScopedLegacyDecimalSign &) = delete;
+};
+
+//! The number in a cell of a project older than 0.2.0; \c ok is false if there is none.
+double legacyNumber(const ApplicationWindow *app, int fileVersion, QString cell, bool *ok)
+{
+    if (fileVersion < 90) // files up to QtiPlot 0.8.9: no group separators
+        return QLocale::c().toDouble(cell.replace(QLatin1Char(','), QLatin1Char('.')), ok);
+    const QVariant sign = app->property("_tg_legacy_decimal_sign");
+    if (!sign.isValid())
+        return QLocale().toDouble(cell, ok);
+    cell = cell.trimmed();
+    static const QRegularExpression grouped(
+            QStringLiteral("^([+-]?\\d{1,3})([.,' \\x{a0}\\x{202f}])(\\d{3})((?:\\2\\d{3})*)(?!\\d)"));
+    const auto match = grouped.match(cell);
+    if (match.hasMatch() && match.captured(2).at(0) != sign.toChar()) {
+        cell = match.captured(1) + match.captured(3)
+                + match.captured(4).remove(match.captured(2)) + cell.mid(match.capturedLength());
+    }
+    if (sign.toChar() == QLatin1Char(',')) {
+        if (cell.contains(QLatin1Char('.'))) {
+            *ok = false;
+            return 0.0;
+        }
+        cell.replace(QLatin1Char(','), QLatin1Char('.'));
+    }
+    QLocale c = QLocale::c();
+    c.setNumberOptions(QLocale::RejectGroupSeparator);
+    return c.toDouble(cell, ok);
+}
+} // namespace
+
 static int parseSchemaFileVersion(const QString &headerLine, const QString &fileType,
                                   const QStringList &vl, bool isQti)
 {
@@ -1806,6 +1911,14 @@ bool ApplicationWindow::isInternalHelperWindow(const MyWidget *w)
             || wname.startsWith(QLatin1String("GadgetFit_"));
 }
 
+void ApplicationWindow::updateReimportAction()
+{
+    if (!actionReimportData || !isOriginProUiStyle())
+        return;
+    const Table *t = qobject_cast<Table *>(activeWindow());
+    actionReimportData->setEnabled(t && t->hasImportSource());
+}
+
 bool ApplicationWindow::loadProject(const QString &fn)
 {
     return loadProjectImpl(fn, nullptr);
@@ -1890,9 +2003,9 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
 #endif
     while (vl.size() < 3)
         vl << QStringLiteral("0");
-    if (fn.endsWith(".qti", Qt::CaseInsensitive) || fn.endsWith(".qti.gz", Qt::CaseInsensitive)
-        || fn.endsWith(".qti~", Qt::CaseInsensitive)
-        || fn.endsWith(".qti.gz~", Qt::CaseInsensitive)) {
+    // The program in the header counts, not the extension: older versions of ToriGraph saved over
+    // an opened .qti file in their own format.
+    if (list[0] == QLatin1String("QtiPlot")) {
         d_file_version = parseSchemaFileVersion(s, list[0], vl, true);
         if (d_file_version > 90) {
             releaseProjectFileLock();
@@ -1906,6 +2019,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
     } else
         d_file_version = parseSchemaFileVersion(s, list[0], vl, false);
 
+    ScopedLegacyDecimalSign legacyDecimalGuard(this, d_file_version, file->fileName());
     const bool headerWrittenByToriGraph = headerHasFormulaLogBase10(s);
     ScopedLoadingLogBase logBaseGuard(this, headerWrittenByToriGraph ? 10 : 0);
 
@@ -1990,6 +2104,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
 
     BatchWindowUpdates batchGuard(this);
     ScopedSavedActiveCleanup savedActiveGuard(this);
+    std::optional<Table::ProjectLoadBlocker> recalcBlocker(std::in_place, this);
 
     Folder *cf = projectFolder();
     folders.blockSignals(true);
@@ -2145,12 +2260,16 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
         return false;
     }
 
-    // process the rest
-    t.seek(0);
+    // process the rest (not after a damaged table: the load fails, and in a stream left in the
+    // middle and rewound, pos() is wrong, so that applySecondPassFolderMarker() went round in
+    // circles)
+    const bool firstPassOk = !truncatedProject && !property("_tg_load_truncated").toBool();
+    if (firstPassOk)
+        t.seek(0);
     current_folder = projectFolder();
 
     MultiLayer *plot = 0;
-    while (!t.atEnd() && !wasProgressCanceled()) {
+    while (firstPassOk && !t.atEnd() && !wasProgressCanceled()) {
         s = t.readLine(1048576); // workaround for safely reading very big lines
         if (s.isNull())
             break;
@@ -2396,6 +2515,13 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
 
     blockSignals(false);
     renamedTables.clear();
+    recalcBlocker.reset();
+    QList<Table *> loadedTables;
+    for (MyWidget *w : windowsList()) {
+        if (Table *tbl = qobject_cast<Table *>(w))
+            loadedTables << tbl;
+    }
+    Table::markFormulaErrorsAfterLoad(loadedTables);
 
     if (!d_headless_mode && !d_ole_embedded && !m_batch && !isNonInteractiveContext(this))
         show();
@@ -2641,6 +2767,24 @@ void ApplicationWindow::openTemplate()
     }
 }
 
+const Table *ApplicationWindow::oversizedWorksheet(Folder *folder)
+{
+    if (!folder)
+        return nullptr;
+    for (MyWidget *w : folder->windowsList()) {
+        const Table *t = qobject_cast<Table *>(w);
+        if (t && t->d_future_table && !t->inherits("TableStatistics")
+            && !future::Table::fitsProjectFile(t->d_future_table->rowCount(),
+                                               t->d_future_table->columnCount()))
+            return t;
+    }
+    for (Folder *sub : folder->folders()) {
+        if (const Table *t = oversizedWorksheet(sub))
+            return t;
+    }
+    return nullptr;
+}
+
 QByteArray ApplicationWindow::saveProjectToByteArray()
 {
     QByteArray bytes;
@@ -2780,6 +2924,8 @@ bool ApplicationWindow::saveProject()
         || projectname.endsWith(".ogw", Qt::CaseInsensitive)
         || projectname.endsWith(".ogg", Qt::CaseInsensitive)
         || projectname.endsWith(".org", Qt::CaseInsensitive)
+        || projectname.endsWith(".qti", Qt::CaseInsensitive)
+        || projectname.endsWith(".qti.gz", Qt::CaseInsensitive)
         || projectname.endsWith("~")) {
         // An untitled (or foreign/backup-suffixed) project is only saved when the user picks a
         // valid target path; report that result so closing can proceed after a successful save.
@@ -3787,12 +3933,10 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
                 if (cell.isEmpty())
                     continue;
 
-                if (fileVersion < 90)
-                    safeW->setCell(row, col, QLocale::c().toDouble(cell));
-                else if (fileVersion >= 0x000100)
-                    safeW->setCell(row, col, QLocale().toDouble(cell));
-                else
-                    safeW->setText(row, col, cell);
+                bool okCell = false;
+                const double value = legacyNumber(safeApp.data(), fileVersion, cell, &okCell);
+                safeW->setCell(row, col,
+                               okCell ? value : std::numeric_limits<double>::quiet_NaN());
             }
             if (t.elapsed() > 1000) {
                 QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
@@ -3809,7 +3953,7 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
         QString xml(flist.at(index++));
         while (xml.length() < length && index < flist.size())
             xml += '\n' + flist.at(index++);
-        XmlStreamReader reader(xml);
+        XmlStreamReader reader(XmlStreamReader::withoutIllegalCharacters(xml));
         while (!reader.atEnd() && !reader.isStartElement())
             reader.readNext();
         QString xmlName = reader.attributes().value(QStringLiteral("name")).toString();
@@ -4041,12 +4185,17 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
                         if (cell.isEmpty())
                             continue;
 
-                        if (fileVersion < 90 && safeW->columnType(col) == SciDAVis::ColumnMode::Numeric)
-                            safeW->setCell(row, col, QLocale::c().toDouble(cell.replace(",", ".")));
-                        else if (fileVersion >= 0x000100 && safeW->columnType(col) == SciDAVis::ColumnMode::Numeric)
-                            safeW->setCell(row, col, QLocale().toDouble(cell));
-                        else
+                        if (safeW->columnType(col) != SciDAVis::ColumnMode::Numeric) {
                             safeW->setText(row, col, cell);
+                            continue;
+                        }
+                        bool okCell = false;
+                        const double value =
+                                legacyNumber(safeApp.data(), fileVersion, cell, &okCell);
+                        if (okCell)
+                            safeW->setCell(row, col, value);
+                        else // not a number: an empty cell that shows the text, never 0
+                            future::Table::setMixedCellText(safeW->column(col), row, cell);
                     }
                 }
                 if (t.elapsed() > 1000) {
@@ -4081,10 +4230,10 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
             tmp.setCodec(QTextCodec::codecForName("UTF-8"));
             int read = 0;
             while (length - read >= 1024) {
-                tmp << stream.read(1024);
+                tmp << XmlStreamReader::withoutIllegalCharacters(stream.read(1024));
                 read += 1024;
             }
-            tmp << stream.read(length - read);
+            tmp << XmlStreamReader::withoutIllegalCharacters(stream.read(length - read));
             tmp.flush();
             tmp_file.seek(0);
             stream.readLine(); // skip to next newline
@@ -4105,7 +4254,8 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
         const bool geomHidden =
                 geomLine.trimmed().split(QLatin1Char('\t')).contains(QLatin1String("hidden"));
 
-        XmlStreamReader reader(tmp_string);
+        // (ToriGraph 1.1.0 and older wrote control characters of a comment as they are)
+        XmlStreamReader reader(XmlStreamReader::withoutIllegalCharacters(tmp_string));
         if (tmp_file.isOpen())
             reader.setDevice(&tmp_file);
 
@@ -5936,10 +6086,7 @@ void ApplicationWindow::appendProject(const QString &fn)
 #endif
         while (verParts.size() < 3)
             verParts << QStringLiteral("0");
-        const int parsedVersion = (fn.endsWith(".qti", Qt::CaseInsensitive)
-                                   || fn.endsWith(".qti.gz", Qt::CaseInsensitive)
-                                   || fn.endsWith(".qti~", Qt::CaseInsensitive)
-                                   || fn.endsWith(".qti.gz~", Qt::CaseInsensitive))
+        const int parsedVersion = (hdrParts[0] == QLatin1String("QtiPlot"))
                 ? (100 * verParts[0].toInt() + 10 * verParts[1].toInt() + verParts[2].toInt())
                 : ((verParts[0].toInt() << 16) + (verParts[1].toInt() << 8) + verParts[2].toInt());
         if (!preflightScanLegacyProjectComplete(file, parsedVersion)) {
@@ -6105,6 +6252,7 @@ void ApplicationWindow::appendProject(const QString &fn)
             preExistingTables.insert(t);
     }
     ScopedAppendPreExistingTables appendPreExistingGuard(&preExistingTables);
+    std::optional<Table::ProjectLoadBlocker> recalcBlocker; // not for Origin projects
 
     if (fn.endsWith(".opju", Qt::CaseInsensitive)) {
         file->close();
@@ -6186,11 +6334,12 @@ void ApplicationWindow::appendProject(const QString &fn)
 #endif
         while (lst.size() < 3)
             lst << QStringLiteral("0");
-        const bool isQtiAppend =
-                fn.endsWith(".qti", Qt::CaseInsensitive) || fn.endsWith(".qti.gz", Qt::CaseInsensitive);
+        const bool isQtiAppend = appendFileType == QLatin1String("QtiPlot");
         d_file_version = parseSchemaFileVersion(s, appendFileType, lst, isQtiAppend);
 
         ScopedLoadingLogBase logBaseGuard(this, headerHasFormulaLogBase10(s) ? 10 : 0);
+        ScopedLegacyDecimalSign legacyDecimalGuard(this, d_file_version, file->fileName());
+        recalcBlocker.emplace(this);
 
         t.readLine();
         if (d_file_version < 73)
@@ -6628,6 +6777,16 @@ void ApplicationWindow::appendProject(const QString &fn)
     }
     blockSignals(false);
     renamedTables = QStringList();
+    if (recalcBlocker) {
+        recalcBlocker.reset();
+        QList<Table *> loadedTables;
+        for (MyWidget *w : windowsList()) {
+            Table *tbl = qobject_cast<Table *>(w);
+            if (tbl && !preExistingTables.contains(tbl))
+                loadedTables << tbl;
+        }
+        Table::markFormulaErrorsAfterLoad(loadedTables);
+    }
     modifiedProject();
     if (!nonInteractive)
         QApplication::restoreOverrideCursor();
@@ -6764,6 +6923,21 @@ bool ApplicationWindow::saveFolder(Folder *folder, const QString &fn)
  */
 bool ApplicationWindow::writeProjectFile(Folder *folder, const QString &projectPath)
 {
+    if (const Table *big = oversizedWorksheet(folder)) {
+        if (!isNonInteractiveContext(this)) {
+            SafeModal::critical(
+                    this, tr("Project not saved"),
+                    tr("<html>Worksheet <b>%1</b> has %2 rows and %3 columns. A project file "
+                       "holds at most 25,000,000 cells per worksheet and could not be opened "
+                       "again.<br><br>Please remove rows or columns, or export the worksheet as "
+                       "text and delete it from the project. The file on disk has not been "
+                       "changed.</html>")
+                            .arg(big->d_future_table->name().toHtmlEscaped(),
+                                 QString::number(big->d_future_table->rowCount()),
+                                 QString::number(big->d_future_table->columnCount())));
+        }
+        return false;
+    }
     // Replacing by rename also works on a file marked read-only and would drop the mark.
     const QFileInfo target(projectPath);
     if (target.exists() && !target.isWritable()) {

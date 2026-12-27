@@ -127,6 +127,23 @@ public:
         Table *d_table;
     };
     bool isRenamePropagationBlocked() const { return d_rename_propagation_blocked > 0; }
+    //! While a project is read into \c app, no formula column is recalculated: the file holds the
+    //! values, and the worksheets a formula refers to may not be there yet.
+    class ProjectLoadBlocker
+    {
+    public:
+        explicit ProjectLoadBlocker(ApplicationWindow *app);
+        ~ProjectLoadBlocker();
+        ProjectLoadBlocker(const ProjectLoadBlocker &) = delete;
+        ProjectLoadBlocker &operator=(const ProjectLoadBlocker &) = delete;
+
+    private:
+        QPointer<QObject> d_app;
+        QVariant d_previous;
+    };
+    //! Sets the error marks of the formula columns of \c tables, just read from a project, that
+    //! refer to other worksheets (or stand beside such a column); the values stay as they are.
+    static void markFormulaErrorsAfterLoad(const QList<Table *> &tables);
     //! Names of columns first .. first+count-1 (an empty entry for a missing column). Taken
     //! before columns are re-pointed through temporary names, for
     //! propagateRelabeledColumnNames().
@@ -287,6 +304,8 @@ public slots:
     void insertCol();
     void insertCols(int start, int count);
     void addCol(SciDAVis::PlotDesignation pd = SciDAVis::Y);
+    //! addCol() for a button or menu: refuses, with a hint, what a project file cannot hold.
+    void addColByUser(SciDAVis::PlotDesignation pd = SciDAVis::Y);
     void addColumns(int c);
     //@}
 

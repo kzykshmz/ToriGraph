@@ -8956,3 +8956,5 @@ Axis	軸	AxesDialog
 The plot is empty: a 3D plot needs a matrix with at least 2 rows and 2 columns.	グラフは空です。3D グラフには 2 行 2 列以上の行列が必要です。
 The plot is empty: a ribbon needs at least 2 rows with numbers in both columns.	グラフは空です。リボンには、両方の列に数値がある行が 2 行以上必要です。
 The plot is empty: no row has numbers in all of the columns X, Y and Z.	グラフは空です。X・Y・Z のすべての列に数値がある行がありません。
+<html>Worksheet <b>%1</b> has %2 rows and %3 columns. A project file holds at most 25,000,000 cells per worksheet and could not be opened again.<br><br>Please remove rows or columns, or export the worksheet as text and delete it from the project. The file on disk has not been changed.</html>	<html>ワークシート <b>%1</b> は %2 行 %3 列あります。プロジェクトファイルに保存できるのは 1 枚のワークシートにつき 25,000,000 セルまでで、保存しても開けなくなります。<br><br>行か列を減らすか、ワークシートをテキストに書き出してからプロジェクトから削除してください。ディスク上のファイルは変更していません。</html>
+Worksheet %1 cannot have %2 rows and %3 columns: a project file holds at most 25,000,000 cells per worksheet.	ワークシート %1 を %2 行 %3 列にはできません。プロジェクトファイルに保存できるのは 1 枚のワークシートにつき 25,000,000 セルまでです。
