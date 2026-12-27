@@ -1052,6 +1052,34 @@ void testErrorsFromText227(ApplicationWindow *mw)
     close227(ml);
     close227(t);
 }
+// 227t: a curve keeps its error bars when it is turned into bars and back
+void testErrorBarsOfConvertedCurve227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Conv"), { 1, 2, 3 }, { 10, 20, 15 });
+    t->addColumns(1);
+    for (int r = 0; r < 3; ++r)
+        t->setCell(r, 2, 0.5 + r);
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g && g->addErrorBars(t->colName(1), t, t->colName(2)), "227t: error bars added");
+    if (!g)
+        return;
+    for (int type : { Graph::VerticalBars, Graph::HorizontalBars, Graph::VerticalBars,
+                      Graph::LineSymbols }) {
+        const int now = CurveStyleOps::convertCurveTypeKeepingStyle(g, 0, Graph::CurveType(type));
+        check227(now == 0 && g->curves() == 2 && g->curveType(0) == type,
+                 "227t: type " + QString::number(type) + ": curve " + QString::number(now) + " of "
+                         + QString::number(g->curves()));
+        auto *er = dynamic_cast<QwtErrorPlotCurve *>(g->curve(1));
+        check227(er && er->masterCurve() == g->curve(0) && er->dataSize() == 3
+                         && er->x(1) == g->curve(0)->x(1) && er->y(1) == g->curve(0)->y(1)
+                         && er->errorValue(1) == 1.5
+                         && er->xErrors() == (type == Graph::HorizontalBars),
+                 "227t: type " + QString::number(type) + ": error bars of the converted curve");
+    }
+    close227(ml);
+    close227(t);
+}
 // 227u: the axis shows the whole whiskers of a box whose whiskers are a number of SD or SE
 void testLongWhiskersInRange227(ApplicationWindow *mw)
 {
@@ -1104,6 +1132,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testTickFormula227(mw);
     testFunctionFormulas227(mw);
     testErrorsFromText227(mw);
+    testErrorBarsOfConvertedCurve227(mw);
     testLongWhiskersInRange227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 

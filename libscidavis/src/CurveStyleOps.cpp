@@ -56,27 +56,11 @@ int convertCurveTypeKeepingStyle(Graph *g, int ci, Graph::CurveType target, bool
     if (!seriesCol.isValid())
         seriesCol = QColor(Qt::black);
 
-    // Bars are a different curve class: the curve is replaced and its error bars go, which moves
-    // the curve up by the error bars drawn before it.
-    int ebBefore = 0;
-    const bool barTransition = ((target == Graph::VerticalBars || target == Graph::HorizontalBars)
-                                != (oldType == Graph::VerticalBars
-                                    || oldType == Graph::HorizontalBars));
-    if (barTransition) {
-        if (auto *dc = dynamic_cast<DataCurve *>(cv)) {
-            for (DataCurve *eb : dc->errorBarsList()) {
-                const int ebi = g->curveIndex(eb);
-                if (ebi >= 0 && ebi < ci)
-                    ++ebBefore;
-            }
-        }
-    }
-
+    // Bars are a different curve class: the curve is replaced, at the same index.
     g->setCurveType(ci, target, true);
-    const int resolved = qBound(0, ci - ebBefore, qMax(0, g->curves() - 1));
-    cv = g->curve(resolved);
+    cv = g->curve(ci);
     if (!cv)
-        return resolved;
+        return ci;
     cv->setYAxis(savedYAxis);
 
     const bool usesLine = (target == Graph::Line || target == Graph::LineSymbols
@@ -119,7 +103,7 @@ int convertCurveTypeKeepingStyle(Graph *g, int ci, Graph::CurveType target, bool
         fillCol.setAlpha(65);
         cv->setBrush(QBrush(fillCol));
     }
-    return resolved;
+    return ci;
 }
 
 void applySeriesColor(QwtPlotCurve *cv, const QColor &chosen, bool linkSym)

@@ -582,24 +582,8 @@ void PlotDialog::changePlotType(int index)
 
         LayerItem *layerIt = dynamic_cast<LayerItem *>(item->parent());
         const int origIdx = item->plotItemIndex();
-        int ebBefore = 0;
-        if (DataCurve *dc =
-                    dynamic_cast<DataCurve *>(const_cast<QwtPlotItem *>(item->plotItem()))) {
-            const bool barTransition = ((new_curve_type == Graph::VerticalBars
-                                         || new_curve_type == Graph::HorizontalBars)
-                                        != (old_curve_type == Graph::VerticalBars
-                                            || old_curve_type == Graph::HorizontalBars));
-            if (barTransition) {
-                for (DataCurve *eb : dc->errorBarsList()) {
-                    const int ebi = graph->curveIndex(eb);
-                    if (ebi >= 0 && ebi < origIdx)
-                        ++ebBefore;
-                }
-            }
-        }
-
         graph->setCurveType(origIdx, (Graph::CurveType)new_curve_type);
-        const int resolvedIdx = qBound(0, origIdx - ebBefore, qMax(0, graph->curves() - 1));
+        const int resolvedIdx = qBound(0, origIdx, qMax(0, graph->curves() - 1));
         if (layerIt && (!item->isCurveAlive() || layerIt->childCount() != graph->curves())) {
             QSignalBlocker blocker(listBox);
             layerIt->rebuildCurvesList();

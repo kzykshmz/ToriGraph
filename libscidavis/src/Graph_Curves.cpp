@@ -709,11 +709,13 @@ void Graph::setCurveType(int curve_index, CurveType type, bool update)
         new_curve->setStackOffset(old_curve->stackOffsetX(), old_curve->stackOffsetY());
         new_curve->setStackNormalize01(old_curve->stackNormalize01());
         new_curve->setDropLineFlags(old_curve->dropLineFlags());
-        old_curve->clearErrorBars();
-        curve_index = plotItemIndex(old_curve);
-        if (curve_index < 0 || curve_index >= n_curves || curve_index >= c_type.size()) {
-            delete new_curve;
-            return;
+        // 誤差棒は値の向きについていく（横棒との行き来では縦と横が入れ替わる）
+        for (DataCurve *eb : old_curve->errorBarsList()) {
+            if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(eb)) {
+                if ((type == HorizontalBars) != (old_type == HorizontalBars))
+                    er->setXErrors(!er->xErrors());
+                er->setMasterCurve(new_curve); // read again by loadData() below
+            }
         }
 
         const int fitIdx = d_fit_curves.indexOf(old_curve);
