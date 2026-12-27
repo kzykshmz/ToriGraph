@@ -5400,7 +5400,7 @@ void Table::setText(int row, int col, const QString &text)
         d_future_table->endMacro();
 }
 
-void Table::importV0x0001XXHeader(QStringList header)
+void Table::importV0x0001XXHeader(QStringList header, bool keepUnderscores)
 {
     if (!d_future_table)
         return;
@@ -5410,7 +5410,9 @@ void Table::importV0x0001XXHeader(QStringList header)
         if (header[i].isEmpty())
             continue;
 
-        QString s = header[i].replace("_", "-");
+        QString s = header[i];
+        if (!keepUnderscores)
+            s.replace("_", "-");
         if (s.contains("[X]")) {
             col_label << s.remove("[X]");
             col_plot_type << SciDAVis::X;
@@ -5772,7 +5774,14 @@ void Table::restore(const QStringList &list_in)
         temp_list = (*iterator++).split("\t");
         if (!temp_list.isEmpty())
             temp_list.removeFirst();
-        importV0x0001XXHeader(temp_list);
+        // templates of the old format have no LongNames line; the names in the others are the
+        // ones their formulas use ("E_mod" with col("E_mod"))
+        const bool currentFormat =
+                std::any_of(list_in.cbegin(), list_in.cend(), [](const QString &line) {
+                    return line == QLatin1String("LongNames")
+                            || line.startsWith(QLatin1String("LongNames\t"));
+                });
+        importV0x0001XXHeader(temp_list, currentFormat);
     }
 
     if (iterator != list_in.end()) {

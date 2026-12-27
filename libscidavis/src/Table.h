@@ -269,7 +269,7 @@ public slots:
 
     void setColName(int col, const QString &text);
     void setHeader(QStringList header);
-    void importV0x0001XXHeader(QStringList header);
+    void importV0x0001XXHeader(QStringList header, bool keepUnderscores = false);
     void setText(int row, int col, const QString &text);
 
     void clearCell(int row, int col);
