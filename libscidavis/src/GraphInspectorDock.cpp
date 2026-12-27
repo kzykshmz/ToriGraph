@@ -2917,7 +2917,7 @@ void GraphInspectorDock::retranslateUi()
     if (d_qs_step3_lbl)
         d_qs_step3_lbl->setText(tr("Drag graph frame to resize; click axes or legend to edit"));
     if (d_btn_qs_import_csv) {
-        d_btn_qs_import_csv->setText(tr("Import Excel (.xlsx) / CSV..."));
+        d_btn_qs_import_csv->setText(tr("Import Excel / CSV..."));
         d_btn_qs_import_csv->setToolTip(
                 tr("Open an Excel workbook (.xlsx/.xlsm) or CSV/TSV data file into a worksheet"));
     }

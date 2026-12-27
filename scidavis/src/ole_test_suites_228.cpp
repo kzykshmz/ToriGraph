@@ -2044,6 +2044,30 @@ void toolbarButtons228(ApplicationWindow *w)
                                                    .arg(sizes())));
 }
 
+// 228ad: the cards of the Quick Start guide fit beside the scroll bar of the narrow inspector.
+void quickStartFits228(ApplicationWindow *w)
+{
+    const QSize size = w->size();
+    w->resize(1366, 768);
+    w->activateSubWindow(w->newMatrix(QStringLiteral("Quick228"), 4, 4));
+    pump228(200);
+    auto *panel = w->findChild<QWidget *>(QStringLiteral("InspectorQuickStartPanel"));
+    auto *scroll = panel ? panel->findChild<QScrollArea *>() : nullptr;
+    check228(scroll && scroll->isVisible(), "228ad: setup");
+    if (scroll && scroll->isVisible()) {
+        // The vertical scroll bar comes and goes with the height of the panel.
+        const int visible = scroll->viewport()->width()
+                - (scroll->verticalScrollBar()->isVisible()
+                           ? 0
+                           : scroll->verticalScrollBar()->sizeHint().width());
+        check228(scroll->widget()->minimumSizeHint().width() <= visible,
+                 qPrintable(QStringLiteral("228ad: the cards are %1 px wide, %2 px are visible")
+                                    .arg(scroll->widget()->minimumSizeHint().width()).arg(visible)));
+    }
+    w->resize(size);
+    pump228();
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -2094,6 +2118,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         unreadableNumbers228(w);
         plotNeedsWorksheet228(w);
         toolbarButtons228(w);
+        quickStartFits228(w);
         if (lang == QLatin1String("en")) { // no texts in these
             colorAlpha228(w);
             dialogLosesWindow228(w);
