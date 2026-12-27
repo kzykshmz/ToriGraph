@@ -1316,12 +1316,8 @@ void rewriteBareColumnShorthand(QString &expr, Table *table, QSet<QString> &assi
                 assignedVars.insert(ident);
                 continue;
             }
-            if (assignedVars.contains(ident) || ident == QLatin1String("i")
-                || ident == QLatin1String("j") || ident == QLatin1String("pi")
-                || ident == QLatin1String("Pi") || ident == QLatin1String("PI")
-                || ident == QLatin1String("e")) {
+            if (assignedVars.contains(ident) || isReservedFormulaName(ident))
                 continue;
-            }
             Column *col = table->d_future_table->column(ident, false);
             if (col) {
                 const QString rep = QStringLiteral("column(\"%1\")")
@@ -1406,6 +1402,13 @@ bool validateCompiledFormulaTokens(const QString &expr, const mu::Parser &parser
 }
 
 } // namespace
+
+bool isReservedFormulaName(const QString &ident)
+{
+    return ident == QLatin1String("i") || ident == QLatin1String("j")
+            || ident == QLatin1String("pi") || ident == QLatin1String("Pi")
+            || ident == QLatin1String("PI") || ident == QLatin1String("e");
+}
 
 QString formatMuParserError(const mu::ParserError &e)
 {

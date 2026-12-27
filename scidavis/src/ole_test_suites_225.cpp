@@ -1806,6 +1806,89 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225v: a renamed column keeps its formulas whatever the new and the old name look like
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        struct Case
+        {
+            const char *from;
+            const char *to;
+            const char *formula;
+            const char *renamed;
+        };
+        const Case cases[] = {
+            // names that are a constant or the row / column number when written alone
+            { "B", "e", "B*2", "col(\"e\")*2" },
+            { "B", "i", "B*2", "col(\"i\")*2" },
+            { "B", "j", "B*2", "col(\"j\")*2" },
+            { "B", "pi", "B*2", "col(\"pi\")*2" },
+            { "B", "Pi", "B*2", "col(\"Pi\")*2" },
+            { "B", "PI", "B*2", "col(\"PI\")*2" },
+            { "B", "i", "B[i]*2", "col(\"i\")[i]*2" },
+            { "e", "Q", "e[i]*2", "Q[i]*2" },
+            { "pi", "Q", "pi[i]*2", "Q[i]*2" },
+            { "B", "E", "B*2", "E*2" },
+            { "B", "Q", "B*2", "Q*2" },
+            // a variable of the formula
+            { "B", "x", "x=A*0, x+B*2", "x=A*0, x+col(\"x\")*2" },
+            // a name with '/' in cell()
+            { "I/A", "J", "cell(\"I/A\",i)*2", "cell(\"J\",i)*2" },
+            { "I/A", "J", "cell(i,\"I/A\")*2", "cell(i,\"J\")*2" },
+            { "I/A", "J", "Cell(i,\"I/A\")*2", "Cell(i,\"J\")*2" },
+            { "I/A", "J", "col(\"I/A\")+cell(\"I/A\",i)", "col(\"J\")+cell(\"J\",i)" },
+            { "I/A", "J/K", "cell(\"I/A\",i)*2", "cell(\"J\\/K\",i)*2" },
+            // a new name with quotes
+            { "B", "d \"in\"", "B*2", "col(\"d \\\"in\\\"\")*2" },
+            { "B", "d \"in\"", "col(\"B\")*2", "col(\"d \\\"in\\\"\")*2" },
+            { "B", "d \"in\"", "tablecol(\"%1\",\"B\")*2", "tablecol(\"%1\",\"d \\\"in\\\"\")*2" },
+        };
+        int k = 0;
+        for (const Case &c : cases) {
+            const QByteArray name = "Ren" + QByteArray::number(++k);
+            Table *t = table225(app, name.constData(), { "A", QString::fromLatin1(c.from), "F" },
+                                { 1, 2, 3 });
+            for (int r = 0; r < 3; ++r)
+                t->setCell(r, 1, 10 * (r + 1));
+            setFormula225(t, 2, QString::fromLatin1(c.formula).replace("%1", t->name()));
+            check225(equals225(t, 2, { 20, 40, 60 }, c.formula), "225v: before the rename");
+            t->setColName(1, QString::fromLatin1(c.to));
+            check225(t->column(2)->formula(0)
+                             == QString::fromLatin1(c.renamed).replace("%1", t->name()),
+                     "225v: the formula follows the renamed column");
+            t->recalculate(2, false);
+            check225(equals225(t, 2, { 20, 40, 60 }, c.renamed), "225v: after the rename");
+            t->setCell(1, 1, 25.0);
+            check225(equals225(t, 2, { 20, 50, 60 }, c.renamed), "225v: after an edit");
+        }
+        // a variable that has the old name is no reference to the column
+        Table *v = table225(app, "RenVar", { "A", "B", "F" }, { 1, 2, 3 });
+        setFormula225(v, 2, QStringLiteral("B=A*2, B+1"));
+        v->setColName(1, QStringLiteral("Q"));
+        v->recalculate(2, false);
+        check225(equals225(v, 2, { 3, 5, 7 }, "B=A*2, B+1"), "225v: a variable is not renamed");
+
+        // cell("I/A", i) reads the column "I/A": it is calculated after that column
+        Table *t = table225(app, "Dep", { "x", "F", "I/A" }, { 1, 2, 3 });
+        setFormula225(t, 2, QStringLiteral("x*2"));
+        setFormula225(t, 1, QStringLiteral("cell(\"I/A\",i)"));
+        t->setCell(1, 0, 10.0);
+        check225(equals225(t, 1, { 2, 20, 6 }, "cell(\"I/A\",i)"),
+                 "225v: cell(\"I/A\",i) must follow the column I/A");
+
+        // Undo of a faulty formula takes its error mark away
+        Table *u = table225(app, "ErrMark", { "A", "B" }, { 1, 2, 3 });
+        u->setCommand(1, QStringLiteral("col(\"Nope\")*2"));
+        check225(!u->column(1)->formulaError().isEmpty(), "225v: a faulty formula is marked");
+        Table::beginUndoRedoReplay();
+        u->d_future_table->undoStack()->undo();
+        Table::endUndoRedoReplay();
+        check225(u->column(1)->formulaIntervals().isEmpty() && u->column(1)->formulaError().isEmpty(),
+                 "225v: Undo of the formula takes the mark away");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;
