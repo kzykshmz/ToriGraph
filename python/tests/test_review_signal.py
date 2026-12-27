@@ -650,6 +650,57 @@ def test_masked_colour_value_does_not_stretch_the_colour_scale(tg_app: tg.Sessio
         assert (r["z_min"], r["z_max"]) == (10, 30), how
 
 
+def test_weibull_leaves_out_rows_without_a_status(tg_app: tg.Session) -> None:
+    """R5-metamorphic-4: a blank or masked status turned a censored specimen into a failure."""
+    times = [12.0, 15, 18, 20, 22, 25, 28, 30, 33, 40]
+    status: List[Any] = [1, 1, 1, 0, 1, 1, 1, 0, 1, 0]
+    words = {1: "Failure", 0: "Censored"}
+
+    def fit(how: str, text: bool) -> Dict[str, Any]:
+        n = 9 if how == "delete" else 10
+        s = [words[v] if text else v for v in status[:n]]
+        if how in ("blank", "unknown"):
+            s[9] = None if how == "blank" else "n/a"
+        t = tg_app.create_table(data={"X": times[:n], "E": s})
+        if how == "mask":
+            t.mask_rows([9], col="E")
+        return tg_app.weibull(t, "X", censor_col="E", mle=True, plot=False)
+
+    want = fit("delete", False)
+    assert want["censored_count"] == 2
+    for text in (False, True):
+        for how in ("delete", "blank", "mask") + (("unknown",) if text else ()):
+            got = fit(how, text)
+            assert got["beta"] == pytest.approx(want["beta"], rel=1e-9), (how, text)
+            assert got["eta"] == pytest.approx(want["eta"], rel=1e-9), (how, text)
+            assert got["censored_count"] == 2
+            assert len(got["notes"]) == len(want["notes"]) + (how != "delete"), (how, text)
+
+
+def test_kaplan_meier_reads_the_status_words_of_the_weibull_analysis(tg_app: tg.Session) -> None:
+    """'Failure'/'Censored' gave a flat curve S = 1 without a message."""
+    times = [12.0, 15, 18, 20, 22, 25, 28, 30, 33, 40]
+    status = [1, 1, 1, 0, 1, 1, 1, 0, 1, 0]
+
+    def survival(failed: Any, censored: Any) -> Optional[List[Optional[float]]]:
+        tg_app.new_project(force=True)
+        data = {"X": times, "E": [failed if v else censored for v in status]}
+        r = tg_app.kaplan_meier(tg_app.create_table(data=data, name="T"), "X", "E")
+        if not r["ok"]:
+            return None
+        name = next(
+            w["name"] for w in tg_app.list_windows() if w["type"] == "Table" and w["name"] != "T"
+        )
+        return _columns(tg_app, name)[1]
+
+    want = survival(1, 0)
+    assert want is not None and min(v for v in want if v is not None) < 0.5
+    for failed, censored in (("Failure", "Censored"), ("failed", "suspended"), ("dead", "alive")):
+        assert survival(failed, censored) == want, (failed, censored)
+    # words it does not know: no curve rather than S = 1
+    assert survival("broken", "run-out") is None
+
+
 # ------------------------------------------------------------------ round 5: merged graphs, scripts
 
 

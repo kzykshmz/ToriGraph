@@ -2670,6 +2670,7 @@ K-Means & Hierarchical Cluster Analysis	K-Means 法・階層的クラスター�
 K-Means Clustering	K-Means クラスタリング
 K-Means Clustering (k = %1, Silhouette = %2)	K-Means クラスタリング (k = %1, シルエット係数 = %2)
 K-Means Clustering...	K-Means クラスタリング...
+Kaplan-Meier: no event was found in the event column. Use 1 = event and 0 = censored.	カプラン・マイヤー: イベント列にイベントが見つかりません。1 = イベント、0 = 打切り で入力してください。
 Kaplan-Meier Survival	カプラン・マイヤー生存曲線
 Kaplan-Meier Survival (Log-Rank p = %1)	カプラン・マイヤー生存解析 (ログランク p = %1)
 Kaplan-Meier Survival Analysis	Kaplan-Meier生存時間解析
@@ -6431,6 +6432,7 @@ Font Size	フォントサイズ
 %1 with heating rate <= 0	昇温速度が 0 以下の %1 組
 %1 with non-positive rate (ln undefined)	速度が 0 以下で対数を取れない %1 行
 %1 with value <= 0 (ln undefined)	値が 0 以下で対数を取れない %1 行
+%1 without failure/censoring status	破壊・打切りの区分がない %1 行
 %1: %2 sheet(s) imported - %3	%1: %2 シートを読み込みました - %3
 %1: input prepared (%2): %3	%1: 入力を前処理しました (%2): %3
 %1: modify column properties	%1: 列プロパティを変更
