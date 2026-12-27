@@ -1091,36 +1091,198 @@ def test_fits_with_too_few_points_say_so(tg_app):
     assert not res["ok"] and "7" in res["convergence_message"], res
 
 
-# Other names of a documented parameter
+# Other name of a parameter -> the names of which one must be documented
 ALIASES = {
-    "analysis.fit_global": {"shared"},
-    "analysis.fit_implicit_odr": {"shape"},
-    "analysis.fit_nonlinear": {"initial_values", "bootstrap_samples"},
-    "analysis.analyze_peaks": {"baseline_mode", "num_peaks", "peaks", "plot_peaks"},
-    "analysis.batch_peaks": {"baseline_mode"},
+    "add_sd_band": "sd_band",
+    "after_col": "col_b",
+    "alpha": "transparency",
+    "alpha_col": "y_col",
+    "axis": "orientation",
+    "background_alpha bg_alpha": "background_alpha",
+    "band_path dos_path path": "eigenval_path doscar_path ole_path image_path",
+    "bands_table": "band_table",
+    "baseline_mode": "baseline",
+    "before_col": "col_a",
+    "bg_color": "background_color",
+    "bootstrap_samples": "bootstrap",
+    "by_col": "by",
+    "categories": "labels",
+    "category_col": "label_col",
+    "celsius": "temp_in_celsius",
+    "circuit fit_cpe": "model",
+    "clear_all": "all",
+    "cmap colormap palette": "palette colormap",
+    "col": "cols value_col by",
+    "col_a": "y1_col x_col",
+    "col_b": "y2_col y_col",
+    "col_gap": "col_spacing",
+    "col_names": "columns",
+    "color_tol": "tolerance",
+    "cols": "a_col u_col",
+    "colorbar": "legend",
+    "columns": "cols",
+    "comments": "with_comments",
+    "conf_level": "level",
+    "control_col control_group": "control",
+    "curve_index from_index": "curve curve_a",
+    "cutoff_high high_freq": "high_cutoff",
+    "cutoff_low low_freq": "cutoff",
+    "dataset name": "id",
+    "degrees units": "radians",
+    "delta": "direction",
+    "deriv_order": "order",
+    "direction": "mode",
+    "down_cols": "down_dos_cols",
+    "dt": "sampling",
+    "dx_col": "u_col",
+    "dy_col": "v_col",
+    "e_fermi": "fermi_energy",
+    "elastic_x_max": "elastic_max",
+    "elastic_x_min": "elastic_min",
+    "enabled": "keep",
+    "factor_a": "factor_a_col",
+    "factor_b": "factor_b_col",
+    "fill_head": "filled",
+    "formulas y_formula": "formula",
+    "frame_line_width": "axes_linewidth",
+    "from": "x_min start",
+    "fwhm": "gamma",
+    "gradient": "sequential",
+    "graph_name name window": "graph graph_name name table band_table matrix graphs palette",
+    "hide_inner_axes": "share_x",
+    "id": "marker_id",
+    "initial_values": "init_params",
+    "k_per_hour": "rate_in_k_per_hour",
+    "kind": "method",
+    "kocks_mecking_plot": "plot_mode",
+    "label title": "fit_label label",
+    "label_col": "category_col",
+    "label_rotation": "rotation",
+    "lambda_val": "lambda",
+    "line_style linestyle ls": "ls style",
+    "line_width linewidth lw width": "lw width",
+    "log_scale": "log",
+    "major_x": "x_major",
+    "major_y": "y_major",
+    "markersize ms symbol_size": "ms symbol_size",
+    "mask": "unmask",
+    "max": "bin_max",
+    "method post_hoc": "posthoc test",
+    "min": "bin_min",
+    "min_prominence": "prominence",
+    "minor_x": "x_minor",
+    "minor_y": "y_minor",
+    "n_points points": "samples window",
+    "norm_rect": "rect",
+    "nperseg": "segment_len",
+    "num_peaks peaks": "peak_count",
+    "offset_percent": "offset",
+    "order": "poly_order",
+    "output_path": "path",
+    "param": "sigma",
+    "pass_type type": "filter_type mode",
+    "filter_type": "mode",
+    "percent normalize_100": "percent_100",
+    "plot": "create_plot auto_plot",
+    "plot_peaks": "plot_components",
+    "position": "placement",
+    "rates": "heating_rates",
+    "response": "response_col",
+    "right_y": "link_y",
+    "rotation": "angle",
+    "row_gap": "row_spacing",
+    "separately": "only_column",
+    "shape": "model",
+    "shared": "shared_params",
+    "shift": "shift_center",
+    "spearman": "method",
+    "spectrum_cols": "y_cols",
+    "steps": "commands",
+    "symbol_fill": "symbol_hollow",
+    "symbol_type symbol_style marker": "marker symbol_style",
+    "table": "band_table tables",
+    "target_color": "color",
+    "temps": "peak_temps",
+    "text": "title",
+    "title": "label",
+    "to": "x_max end",
+    "up_cols": "dos_cols",
+    "url": "feed_url",
+    "use_mle": "mle",
+    "value_col": "col",
+    "values": "data",
+    "wavelength_nm energy_ev": "x_is_wavelength_nm",
+    "wh_plot": "create_wh_plot",
+    "with_labels": "header",
+    "x": "x_col",
+    "x_col": "k_col temp_col theta_col category_col",
+    "x_column": "x_col",
+    "x_expr": "x_formula",
+    "x_gap_pct x_offset_pct": "x_offset",
+    "x_title": "xlabel",
+    "y1_col y_left": "y_left_col",
+    "y2_col y_right": "y_right_col",
+    "y_col": "y_cols r_col real_col",
+    "y_cols": "cols band_cols r_cols",
+    "y_expr": "y_formula",
+    "y_gap_pct y_offset_pct": "y_offset",
+    "y_title": "ylabel",
+    "z_imag_col": "z_im_col",
+    "z_real_col": "z_re_col",
+    "zoom_rect": "x_min",
+}
+
+# Read by a handler that several methods share, but without effect on this one
+NOT_FOR = {
+    "analysis.fit_quantile": "method",
+    "analysis.fit_robust": "tau",
+    "graph.apply_series_scheme": "color label",
+    "plot.box": "bins bin_size bin_min bin_max min max stacked overlay_pdf",
+    "plot.violin": "bins bin_size bin_min bin_max min max stacked overlay_pdf notched whisker_mode",
+    "plot.histogram": "graph layer notched whisker_mode show_points",
+    "plot.stacked_bars": (  # styles of lines and points
+        "color label ls linestyle line_style lw linewidth line_width marker symbol_type symbol_style"
+        " ms markersize symbol_size style symbol_skip symbol_hollow symbol_fill x_err_col"
+    ),
 }
 
 
-def test_describe_api_lists_every_parameter_of_the_fits(tg_app):
-    source = Path(__file__).parents[2] / "libscidavis/src/PythonAutomationServer_Analysis.cpp"
-    text = source.read_text(encoding="utf-8")
-    helpers = {
-        "resolveGraphAndCurveOrAutoPlot(": {"graph", "curve", "table", "x_col", "y_col"},
-        "resolveCurveXRange(": {"x_min", "x_max"},
-        "resolveMultiLayer(": {"graph"},
-        "resolveTable(": {"table"},
+def test_describe_api_lists_every_parameter(tg_app):
+    sources = [
+        f.read_text(encoding="utf-8")
+        for f in sorted((Path(__file__).parents[2] / "libscidavis/src").glob("PythonAutomationServer*.cpp"))
+    ]
+    key = re.compile(
+        r'\bparams\s*(?:,|\.(?:value|contains)\()\s*QStringLiteral\(\s*"(\w+)"\s*\)'
+    )
+    # Functions that read parameters for several methods, and what they read
+    helper = re.compile(r"\n[\w:<>&* ]*?\b(\w+)\([^;{}]*QJsonObject &params\b[^;{}]*\)\n\{\n.*?\n\}", re.S)
+    bodies = {
+        m.group(1): m.group(0).split("\n{", 1)[1]
+        for text in sources
+        for m in helper.finditer(text)
+        if not m.group(1).startswith(("dispatch", "validateParams"))
     }
+
+    def keys(body, seen=()):
+        found = set(key.findall(body))
+        for name in set(bodies) - set(seen):
+            if re.search(rf"\b{name}\([^;]*?\bparams\b", body):
+                found |= keys(bodies[name], (*seen, name))
+        return found
+
     read = {}
-    for block in re.split(r"\n    if \(method == ", text)[1:]:
-        names = set(re.findall(r'params\s*(?:,|\.value\(|\.contains\()\s*QStringLiteral\("(\w+)"\)', block))
-        for helper, keys in helpers.items():
-            names |= keys if helper in block else set()
-        head = block[: block.index("{")]
-        for method in re.findall(r'"(analysis\.\w+)"', head):
-            read.setdefault(method, set()).update(names if head.count('"analysis.') == 1 else names - {"tau", "method"})
+    for text in sources:
+        for m in re.finditer(r"\n    if \((method ==[^{]*)\) \{\n.*?\n    \}", text, re.S):
+            for method in re.findall(r'"(\w+\.\w+)"', m.group(1)):
+                read.setdefault(method, set()).update(keys(m.group(0)))
     documented = {m["method"]: {p["name"] for p in m["params"]} for m in tg_app.describe_api()["methods"]}
-    assert len(read) > 15
-    missing = {
-        m: sorted(names - documented[m] - ALIASES.get(m, set())) for m, names in read.items()
-    }
-    assert not {m: names for m, names in missing.items() if names}
+    assert len(set(read) & set(documented)) > 200
+    missing = {}
+    for method in sorted(set(read) & set(documented)):
+        known = documented[method]
+        for name in sorted(read[method] - known - set(NOT_FOR.get(method, "").split())):
+            other = {v for k, vs in ALIASES.items() if name in k.split() for v in vs.split()}
+            if not other & known:
+                missing.setdefault(method, []).append(name)
+    assert not missing

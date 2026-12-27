@@ -5138,6 +5138,12 @@ class Session:
         percent_100: bool = False,
         **kwargs: Any,
     ) -> GraphProxy:
+        """Create a stacked bar chart, vertical or horizontal.
+
+        ``percent_100=True`` draws the shares on an axis of exactly 0 to 100 % and puts the
+        legend outside the frame.  Without it, a legend that would take too much of the graph
+        goes there as well.  ``legend=False`` hides the legend.
+        """
         tbl_ref = self._ensure_table_ref(table)
         res = self.call(
             "plot.stacked_bars",

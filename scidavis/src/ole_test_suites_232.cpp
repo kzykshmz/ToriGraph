@@ -20,14 +20,17 @@
 #include "Legend.h"
 #include "Matrix.h"
 #include "MultiLayer.h"
+#include "MultiPeakFit.h"
 #include "OriginGadgets.h"
 #include "Plot.h"
 #include "PlotCurve.h"
+#include "QwtBarCurve.h"
 #include "Spectrogram.h"
 #include "Table.h"
 
 #include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -60,6 +63,22 @@ double axisHigh(Graph *g, int axis)
 {
     const QwtScaleDiv *d = g->plotWidget()->axisScaleDiv(axis);
     return qMax(d->lowerBound(), d->upperBound());
+}
+
+bool legendCoversBars(Graph *g)
+{
+    const QRectF box = g->legend()->rect() & g->plotWidget()->canvas()->rect();
+    for (int i = 0; i < g->curves(); ++i) {
+        const auto *bars = dynamic_cast<const QwtBarCurve *>(g->curve(i));
+        if (!bars)
+            continue;
+        for (const QRectF &r : bars->barRects(g->plotWidget()->canvasMap(bars->xAxis()),
+                                              g->plotWidget()->canvasMap(bars->yAxis()))) {
+            if (r.normalized().intersects(box))
+                return true;
+        }
+    }
+    return false;
 }
 
 //! Presses OK in the dialog that  show opens, then Cancel. Returns the text of the message that
@@ -659,6 +678,115 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         check232(msg.contains(QLatin1Char('4')) && msg.contains(QLatin1Char('3'))
                          && mw->windowsList().size() == windows,
                  "n: rates and temperatures of different number were paired");
+    }
+
+    // --- 232p: the legend of stacked and grouped bars neither hides them nor squeezes them ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Bars232"), 4, 7);
+        for (int r = 0; r < 4; ++r) {
+            t->setCell(r, 0, r + 1);
+            for (int c = 1; c < 7; ++c)
+                t->setCell(r, c, 2 + (r + c) % 5);
+        }
+        for (int c = 1; c < 7; ++c)
+            t->setColName(c, QStringLiteral("Series number %1").arg(c));
+        for (int kind = 0; kind < 6; ++kind) {
+            const bool flat = kind % 2, percent = kind >= 2 && kind < 4, grouped = kind >= 4;
+            const QByteArray what = QByteArray("p: bar graph of kind ") + QByteArray::number(kind);
+            mw->activateSubWindow(t);
+            QStringList cols;
+            for (int c = 1; c < 7; ++c)
+                cols << t->colName(c);
+            MultiLayer *ml = nullptr;
+            if (grouped) {
+                ml = mw->multilayerPlot(t, cols, flat ? Graph::HorizontalBars : Graph::VerticalBars);
+            } else {
+                t->clearSelection();
+                if (percent)
+                    flat ? mw->plotStackedHorizontalBars100() : mw->plotStackedBars100();
+                else
+                    flat ? mw->plotStackedHorizontalBars() : mw->plotStackedBars();
+                ml = qobject_cast<MultiLayer *>(mw->d_workspace.activeSubWindow());
+            }
+            QApplication::processEvents();
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            check232(g && g->curves() == 6 && g->legend(), what + ": no graph");
+            if (!g || !g->legend())
+                continue;
+            const int value = flat ? QwtPlot::xBottom : QwtPlot::yLeft;
+            const int category = flat ? QwtPlot::yLeft : QwtPlot::xBottom;
+            const double data = percent ? 100.0 : (grouped ? 6.0 : 26.0);
+            for (int round = 0; round < 3; ++round) {
+                if (round == 1)
+                    ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+                if (round == 2)
+                    ml->applyStylePresetById(QStringLiteral("lab_slide_83mm"));
+                g->replot();
+                QApplication::processEvents();
+                const QByteArray at = what + ", round " + QByteArray::number(round);
+                check232(axisLow(g, value) == 0.0, at + ": the value axis does not begin at 0");
+                check232(percent ? axisHigh(g, value) == 100.0 : axisHigh(g, value) <= 1.75 * data,
+                         at + ": the value axis is much longer than the bars");
+                check232(axisHigh(g, category) - axisLow(g, category) <= 7.0,
+                         at + ": the axis of the 4 categories is much longer than the bars");
+                check232(!legendCoversBars(g),
+                         at + ": the legend covers the bars");
+                const QSize frame = g->plotWidget()->canvas()->size();
+                check232(frame.width() > 0.7 * frame.height(), at + ": the frame is squashed");
+            }
+        }
+    }
+
+    // (q) The Peak Analyzer keeps the shape of a Pearson VII peak, and of a pseudo-Voigt peak
+    // unless its box is ticked: the results log says so.
+    {
+        Table *t = mw->newTable(QStringLiteral("Peak232"), 201, 2);
+        for (int r = 0; r < 201; ++r) {
+            const double x = 0.1 * r;
+            t->setCell(r, 0, x);
+            t->setCell(r, 1, 1.0 + 50.0 / (1.0 + (x - 10.0) * (x - 10.0)));
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+        const auto text = [](const char *s) {
+            return QApplication::translate("ApplicationWindow", s).section(QLatin1Char('\n'), 0, 0);
+        };
+        struct Case
+        {
+            MultiPeakFit::PeakProfile profile;
+            bool tick;
+            QString line;
+        };
+        const QString fixedMu = text("Lorentz fraction (\xCE\xBC) = %1 (kept fixed, not fitted)\n");
+        const QString fixedM =
+                text("Pearson VII Shape Parameter (m) = %1 (kept fixed, not fitted)\n");
+        for (const Case &c : { Case{ MultiPeakFit::PseudoVoigt, false, fixedMu.arg(0.5) },
+                               Case{ MultiPeakFit::PseudoVoigt, true, QString() },
+                               Case{ MultiPeakFit::PearsonVII, false, fixedM.arg(2) },
+                               Case{ MultiPeakFit::Gauss, false, QString() } }) {
+            mw->activateSubWindow(ml);
+            const int before = mw->logInfo.size();
+            mw->showPeakAnalyzerDialog(int(c.profile));
+            QApplication::processEvents();
+            QDialog *dlg = nullptr;
+            for (QDialog *d : mw->findChildren<QDialog *>())
+                if (d->isVisible() && d->findChild<QDoubleSpinBox *>("peakTailTauSpin"))
+                    dlg = d;
+            check232(dlg != nullptr, "q: no Peak Analyzer");
+            if (!dlg)
+                break;
+            for (QCheckBox *box : dlg->findChildren<QCheckBox *>())
+                if (box->text() == text("Optimize Lorentz fraction \xCE\xBC freely during fit"))
+                    box->setChecked(c.tick);
+            dlg->accept();
+            QApplication::processEvents();
+            const QString log = mw->logInfo.mid(before);
+            const QByteArray at = QByteArray("q: profile ") + QByteArray::number(int(c.profile))
+                    + (c.tick ? ", fitted" : "");
+            check232(!log.isEmpty(), at + ": nothing in the results log");
+            const QString fixedMark = fixedMu.section(QStringLiteral("%1"), 1);
+            check232(c.line.isEmpty() ? !log.contains(fixedMark) : log.contains(c.line),
+                     at + ": wrong note about the fixed shape");
+        }
     }
 
     if (g232Failures == 0)

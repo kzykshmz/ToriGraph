@@ -562,3 +562,120 @@ def test_arrhenius_result_box_does_not_cover_the_data(tg_app: tg.Session) -> Non
         assert hi - lo < 12  # the data need 3.2
         codes = [w["code"] for w in g.inspect()["warnings"]]
         assert "CALLOUT_OVERLAPS_DATA" not in codes
+
+
+# --------------------------------------------------------------------------- legend of bar graphs
+
+
+NAMES = ["Alpha", "Beta phase", "Gamma", "Delta", "Epsilon", "Zeta"]
+
+
+def _bar_table(app: tg.Session, series: int, text: bool) -> tg.TableProxy:
+    cols: Dict[str, Any] = {"x": ["Al", "Zn", "Mg", "Cu"] if text else [1, 2, 3, 4]}
+    for k in range(series):
+        cols[NAMES[k]] = [3 + k, 5 - k * 0.5, 4 + (k % 3), 2 + k * 0.7]
+    return app.create_table(cols)
+
+
+@pytest.mark.parametrize("horizontal", [False, True])
+@pytest.mark.parametrize("series", [2, 3, 6])
+def test_percent_bars_have_an_axis_to_100_percent(
+    tg_app: tg.Session, series: int, horizontal: bool
+) -> None:
+    t = _bar_table(tg_app, series, text=series != 3)
+    value = "x" if horizontal else "y"
+    g = tg_app.plot_stacked_bars(t, "x", NAMES[:series], horizontal=horizontal, percent_100=True)
+    for restyle in (lambda: None, g.isij_style, g.lab_slide_style):
+        restyle()
+        assert _axis(tg_app, g.name, value) == (0.0, 100.0)
+        codes = [w["code"] for w in g.diagnose_layout()]
+        assert "LEGEND_OVERLAPS_DATA" not in codes and "LEGEND_CLIPPED" not in codes, codes
+
+
+@pytest.mark.parametrize("percent", [False, True])
+def test_stacked_bars_without_a_legend(tg_app: tg.Session, percent: bool) -> None:
+    t = _bar_table(tg_app, 3, text=True)
+    g = tg_app.plot_stacked_bars(t, "x", NAMES[:3], percent_100=percent, legend=False)
+    assert not g.info()["layers"][0]["legend_visible"]
+    lo, hi = _axis(tg_app, g.name, "y")
+    assert lo == 0.0
+    assert hi == 100.0 if percent else hi <= 1.45 * 14
+
+
+@pytest.mark.parametrize("horizontal", [False, True])
+@pytest.mark.parametrize("series", [2, 4, 6])
+def test_stacked_bars_fill_the_graph(tg_app: tg.Session, series: int, horizontal: bool) -> None:
+    t = _bar_table(tg_app, series, text=True)
+    top = max(sum(c) for c in zip(*[t.get_column(n) for n in NAMES[:series]]))
+    g = tg_app.plot_stacked_bars(t, "x", NAMES[:series], horizontal=horizontal)
+    for restyle in (lambda: None, g.isij_style):
+        restyle()
+        assert _axis(tg_app, g.name, "x" if horizontal else "y")[1] <= 1.7 * top
+        codes = [w["code"] for w in g.diagnose_layout()]
+        assert "LEGEND_OVERLAPS_DATA" not in codes, codes
+
+
+# --------------------------------------------------------------------------- result boxes
+
+
+@pytest.fixture(scope="module")
+def app_85mm(torigraph_exe: Path, tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """New graphs take the page of the last one: 85 mm wide, with the large fonts of the screen."""
+    ini = tmp_path_factory.mktemp("page85") / "settings.ini"
+    page = {
+        "HasSettings": "true",
+        "PageUnit": 1,
+        "PageWidth": 85,
+        "PageHeight": 85,
+        "PageDpi": 600,
+        "PageZoom": 1.6,
+    }
+    lines = [f"LastGraphSettings\\{key}={value}" for key, value in page.items()]
+    ini.write_text("\n".join(["[2DPlots]", *lines, ""]), encoding="utf-8")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TORIGRAPH_SETTINGS_INI", str(ini))
+        with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+            yield app
+
+
+def _result_graph(app: tg.Session, kind: str) -> str:
+    if kind.startswith("tauc"):
+        if kind == "tauc":
+            ev = [2.5 + i * 0.02 for i in range(76)]
+            y = [1e4 * math.sqrt(max(e - 3.2, 0.0)) / e + 1 for e in ev]
+            t = app.create_table({"nm": [1239.84 / e for e in ev], "a": y})
+            return app.tauc(t, "nm", "a")["graph"]
+        ev = [2.5 + i * 0.02 for i in range(76)]
+        t = app.create_table({"E": ev, "a": [1e3 * max(e - 3.0, 0) ** 2 / e + 1 for e in ev]})
+        return app.tauc(t, "E", "a", direct=False, x_is_wavelength_nm=False)["graph"]
+    if kind == "williamson_hall":
+        peaks = [(38.5, 100, 0.25), (44.7, 47, 0.28), (65.1, 22, 0.36), (78.2, 24, 0.42)]
+        x = [30 + i * 0.05 for i in range(1201)]
+        y = [2 + sum(h / (1 + 4 * ((v - c) / w) ** 2) for c, h, w in peaks) for v in x]
+        g = app.plot_xy(app.create_table({"x": x, "y": y}), "x", ["y"])
+        return app.analyze_xrd(g, 0)["wh_graph"]
+    if kind == "nyquist":
+        f = [10 ** (5 - i * 0.12) for i in range(56)]
+        z = [20 + 1 / (1 / 150 + (2j * math.pi * v) ** 0.9 * 2e-5) for v in f]
+        t = app.create_table({"f": f, "re": [a.real for a in z], "im": [a.imag for a in z]})
+        return app.eis_fit(t, "f", "re", "im")["nyquist_graph"]
+    e = [i * 0.0005 for i in range(300)]
+    s = [min(70000 * v, 280 + 250 * (1 - math.exp(-max(v - 0.004, 0) / 0.05))) for v in e]
+    s = [a if v < 0.14 else a - 6000 * (v - 0.14) for a, v in zip(s, e)]
+    g = app.plot_xy(app.create_table({"e": e, "s": s}), "e", ["s"])
+    if kind == "tensile":
+        g.analyze_tensile()
+        return g.name
+    return app.analyze_work_hardening(graph=g, plot_mode=kind)["graph"]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["tauc", "tauc_indirect", "williamson_hall", "nyquist", "considere", "kocks_mecking", "tensile"],
+)
+def test_result_box_and_legend_are_clear_of_the_data(app_85mm: tg.Session, kind: str) -> None:
+    g = app_85mm.graph(_result_graph(app_85mm, kind))
+    for restyle in (lambda: None, g.isij_style):
+        restyle()
+        codes = [d["code"] for d in g.diagnose_layout()]
+        assert not [c for c in codes if c.startswith(("CALLOUT", "LEGEND"))]
