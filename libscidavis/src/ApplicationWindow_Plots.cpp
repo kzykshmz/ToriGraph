@@ -6311,11 +6311,21 @@ void ApplicationWindow::refreshAllGraphsAutoAxisTitles()
         if (w && w->inherits("MultiLayer")) {
             MultiLayer *ml = static_cast<MultiLayer *>(w);
             const QWidgetList graphs = ml->graphPtrs();
+            LockedFrameKeeper keepFrames(ml);
+            bool titlesChanged = false;
             for (QWidget *gw : graphs) {
                 Graph *g = static_cast<Graph *>(gw);
-                if (g)
-                    g->refreshAutoAxisTitlesFromColumns();
+                if (!g)
+                    continue;
+                QString before[QwtPlot::axisCnt];
+                for (int a = 0; a < QwtPlot::axisCnt; ++a)
+                    before[a] = g->axisTitle(a);
+                g->refreshAutoAxisTitlesFromColumns();
+                for (int a = 0; a < QwtPlot::axisCnt; ++a)
+                    titlesChanged = titlesChanged || before[a] != g->axisTitle(a);
             }
+            if (titlesChanged)
+                keepFrames.restore();
         }
     }
 }

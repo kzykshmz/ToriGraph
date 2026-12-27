@@ -4368,7 +4368,7 @@ int parseAxisId(const QString &axisStr)
 }
 
 ScopedGraphUndoGuard::ScopedGraphUndoGuard(MultiLayer *m, const QString &lbl, bool wrapMacro)
-    : ml(m), label(lbl)
+    : ml(m), label(lbl), keepFrames(m)
     {
         if (ml && !ml->isRestoringSnapshot()) {
             BatchExecutionContext &bctx = rpcBatchContext();
@@ -4420,6 +4420,7 @@ void ScopedGraphUndoGuard::commit()
     {
         if (!ml || ml->isRestoringSnapshot())
             return;
+        keepFrames.restore();
         if (rpcBatchContext().active) {
             beforeSnap.clear();
             return;
