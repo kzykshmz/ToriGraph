@@ -1444,7 +1444,7 @@ void Graph::showAxisContextMenu(int axis)
             spec.color = QColor(30, 102, 184);
             spec.label = QStringLiteral("%1 = %2")
                                  .arg(isHoriz ? QStringLiteral("Y") : QStringLiteral("X"))
-                                 .arg(QLocale::c().toString(val, 'g', 4));
+                                 .arg(axisReadoutText(d_plot, mapAxis, val, 4));
             addReferenceLine(spec);
             setCurrentSelection(
                     { GraphSelection::ReferenceLine, int(d_ref_lines.size()) - 1, -1 });
@@ -2348,7 +2348,9 @@ public:
                 && spec.statMode.trimmed().compare("Constant", Qt::CaseInsensitive) != 0) {
                 displayLabel = QString("%1 = %2")
                                        .arg(localizedStatModeLabel(spec.statMode))
-                                       .arg(QLocale::c().toString(spec.value, 'g', 4));
+                                       .arg(axisReadoutText(plot(), spec.orientation == 0 ? QwtPlot::yLeft
+                                                                                       : QwtPlot::xBottom,
+                                                            spec.value, 4));
             }
 
             auto makeLabelQwtText = [&](double &twOut, double &thOut) -> QwtText {

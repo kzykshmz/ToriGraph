@@ -47,6 +47,7 @@
 
 #include <qwt_layout_metrics.h>
 #include <qwt_painter.h>
+#include <qwt_plot.h>
 #include <qwt_scale_map.h>
 #include <qwt_text.h>
 
@@ -424,6 +425,37 @@ QString axisValueText(const QwtScaleDraw *axis, double value)
 {
     const auto *sd = dynamic_cast<const ScaleDraw *>(axis);
     return sd ? sd->valueText(value) : axis->label(value).text();
+}
+
+QString axisReadoutText(const QwtPlot *plot, int axis, double value, int minDigits)
+{
+    const QwtScaleDraw *sd = plot ? plot->axisScaleDraw(axis) : nullptr;
+    if (std::isfinite(value)
+        && (dynamic_cast<const TimeScaleDraw *>(sd) || dynamic_cast<const DateScaleDraw *>(sd)
+            || dynamic_cast<const DateTimeScaleDraw *>(sd))) {
+        const QString text = axisValueText(sd, value).simplified();
+        if (!text.isEmpty())
+            return text;
+    }
+    int digits = minDigits;
+    const QwtScaleDiv *div = plot ? plot->axisScaleDiv(axis) : nullptr;
+    const double step = div ? std::fabs(div->range()) / 1000.0 : 0.0;
+    if (step > 0.0 && std::isfinite(step) && std::isfinite(value) && value != 0.0) {
+        const double needed = std::floor(std::log10(std::fabs(value))) - std::floor(std::log10(step)) + 1;
+        digits = int(qBound(double(minDigits), needed, 15.0));
+    }
+    return QString::number(value, 'g', digits);
+}
+
+QString axisReadoutSpan(const QwtPlot *plot, int axis, double span)
+{
+    const QwtScaleDraw *sd = plot ? plot->axisScaleDraw(axis) : nullptr;
+    const QString text = QString::number(span, 'g', 6);
+    if (dynamic_cast<const TimeScaleDraw *>(sd))
+        return text + QStringLiteral(" ms");
+    if (dynamic_cast<const DateScaleDraw *>(sd) || dynamic_cast<const DateTimeScaleDraw *>(sd))
+        return text + QStringLiteral(" d");
+    return text;
 }
 
 QString ScaleDraw::valueText(double value) const

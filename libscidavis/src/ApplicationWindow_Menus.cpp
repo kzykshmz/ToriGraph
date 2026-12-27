@@ -2771,12 +2771,12 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
 
     if (nearPtIdx >= 0 && clickedTableRow >= 0) {
         const int row1 = clickedTableRow + 1;
-        const QLocale loc;
         QAction *actOpenRow = curveMenu->addAction(
                 IconLoader::duotoneIcon(QStringLiteral("new-table"), 16),
                 tr("Open Worksheet Row %1 (X=%2, Y=%3)")
                         .arg(row1)
-                        .arg(loc.toString(nearX, 'g', 5), loc.toString(nearY, 'g', 5)));
+                        .arg(axisReadoutText(g->plotWidget(), dc->xAxis(), nearX, 5),
+                             axisReadoutText(g->plotWidget(), dc->yAxis(), nearY, 5)));
         connect(actOpenRow, &QAction::triggered, this, [this, curveKey, clickedTableRow]() {
             actionShowCurveWorksheet->setData(curveKey);
             actionShowCurveWorksheet->setProperty("_targetRow", clickedTableRow);

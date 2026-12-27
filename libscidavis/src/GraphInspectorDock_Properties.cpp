@@ -822,8 +822,8 @@ void GraphInspectorDock::syncCurveControls()
                 d_lbl_curve_pt_info->setText(
                         tr("Row %1: (%2, %3)")
                                 .arg(row1)
-                                .arg(cv->x(ptIdx), 0, 'g', 5)
-                                .arg(cv->y(ptIdx), 0, 'g', 5));
+                                .arg(axisReadoutText(g->plotWidget(), cv->xAxis(), cv->x(ptIdx), 5))
+                                .arg(axisReadoutText(g->plotWidget(), cv->yAxis(), cv->y(ptIdx), 5)));
             }
             if (d_btn_curve_pt_table)
                 d_btn_curve_pt_table->setEnabled(dc != nullptr);

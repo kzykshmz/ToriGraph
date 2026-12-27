@@ -2402,8 +2402,10 @@ void GraphMiniToolbar::rebuildCurrentButtons()
             QLabel *ptLbl = new QLabel(
                     tr("Row %1: (%2, %3)")
                             .arg(rowOneBased)
-                            .arg(c->x(d_curve_point_index), 0, 'g', 5)
-                            .arg(c->y(d_curve_point_index), 0, 'g', 5),
+                            .arg(axisReadoutText(d_graph->plotWidget(), c->xAxis(),
+                                                 c->x(d_curve_point_index), 5))
+                            .arg(axisReadoutText(d_graph->plotWidget(), c->yAxis(),
+                                                 c->y(d_curve_point_index), 5)),
                     this);
             ptLbl->setObjectName(QStringLiteral("MiniCurvePointReadout"));
             ptLbl->setStyleSheet(QStringLiteral(
@@ -3088,8 +3090,11 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                      tr("Toggle Horizontal / Vertical"), SLOT(onRefLineToggleOrientation()),
                      true, spec.orientation == 1)
                 ->setObjectName(QStringLiteral("MiniRefLineOrientation"));
-        const QString valTxt = spec.statMode.isEmpty() ? QString::number(spec.value, 'g', 5)
-                                                       : spec.statMode;
+        const QString valTxt = spec.statMode.isEmpty()
+                ? axisReadoutText(d_graph->plotWidget(),
+                                  spec.orientation == 0 ? QwtPlot::yLeft : QwtPlot::xBottom,
+                                  spec.value, 5)
+                : spec.statMode;
         QToolButton *valBtn = addActionBtn(valTxt, tr("Edit Reference Value..."),
                                            SLOT(onRefLineEditValue()));
         valBtn->setObjectName(QStringLiteral("MiniRefLineValue"));

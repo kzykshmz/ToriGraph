@@ -968,8 +968,10 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 QString info = QString("%1 [%2]: X=%3, Y=%4")
                                        .arg(toPlainStatusText(dispLabel))
                                        .arg(rowOneBased)
-                                       .arg(hitCurve->x(point), 0, 'g', 6)
-                                       .arg(hitCurve->y(point), 0, 'g', 6);
+                                       .arg(axisReadoutText(plotWidget, hitCurve->xAxis(),
+                                                            hitCurve->x(point)))
+                                       .arg(axisReadoutText(plotWidget, hitCurve->yAxis(),
+                                                            hitCurve->y(point)));
                 if (overlapCount > 1 && overlapPos >= 0)
                     info += QStringLiteral("  ")
                             + tr("(overlapping curves %1/%2: click the same place again for the "
@@ -1225,12 +1227,12 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                     spec.label = QStringLiteral("%1 = %2")
                                          .arg(spec.orientation == 0 ? QStringLiteral("Y")
                                                                     : QStringLiteral("X"))
-                                         .arg(QLocale::c().toString(newVal, 'g', 4));
+                                         .arg(axisReadoutText(plotWidget, mapAxis, newVal, 4));
                 }
                 g->updateReferenceLine(d_ref_line_index, spec);
                 const QString axisTag =
                         (spec.orientation == 0) ? QStringLiteral("Y") : QStringLiteral("X");
-                const QString valStr = QLocale::c().toString(newVal, 'g', 6);
+                const QString valStr = axisReadoutText(plotWidget, mapAxis, newVal);
                 emit g->cursorInfo(QStringLiteral("%1 = %2").arg(axisTag, valStr));
                 const QString tipHtml =
                         QStringLiteral("<span style='color:%1;'>&#9679;</span> <b>%2 = %3</b>")
@@ -1642,7 +1644,7 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                         rspec.label = QStringLiteral("%1 = %2")
                                               .arg(rspec.orientation == 0 ? QStringLiteral("Y")
                                                                           : QStringLiteral("X"))
-                                              .arg(QLocale::c().toString(nextVal, 'g', 4));
+                                              .arg(axisReadoutText(plotWidget, mapAxis, nextVal, 4));
                     }
                     g->updateReferenceLine(curSel.primaryId, rspec);
                     if (ml && !beforeSnap.isEmpty())
@@ -1981,8 +1983,8 @@ void CanvasPicker::showPendingHoverTooltip()
     const double xv = c->x(d_hover_pending_point);
     const double yv = c->y(d_hover_pending_point);
 
-    QString xStr = QLocale::c().toString(xv, 'g', 6);
-    QString yStr = QLocale::c().toString(yv, 'g', 6);
+    QString xStr = axisReadoutText(plotWidget, c->xAxis(), xv);
+    QString yStr = axisReadoutText(plotWidget, c->yAxis(), yv);
 
     if (dc) {
         const QList<DataCurve *> errList = const_cast<DataCurve *>(dc)->errorBarsList();
@@ -2053,8 +2055,10 @@ void CanvasPicker::updatePassiveHoverReadout(const QPoint &canvasPos)
         emit g->cursorInfo(QString("%1 [%2]: X=%3, Y=%4")
                                    .arg(toPlainStatusText(dispLabel))
                                    .arg(rowOneBased)
-                                   .arg(bestCurve->x(bestPoint), 0, 'g', 6)
-                                   .arg(bestCurve->y(bestPoint), 0, 'g', 6));
+                                   .arg(axisReadoutText(plotWidget, bestCurve->xAxis(),
+                                                        bestCurve->x(bestPoint)))
+                                   .arg(axisReadoutText(plotWidget, bestCurve->yAxis(),
+                                                        bestCurve->y(bestPoint))));
 
         // Passive tooltip + subtle hover ring activate within 10 px after 120 ms dwell
         if (vDist < 10 && QApplication::mouseButtons() == Qt::NoButton
@@ -2107,7 +2111,9 @@ void CanvasPicker::updatePassiveHoverReadout(const QPoint &canvasPos)
 
         const double vx = plotWidget->invTransform(xAxis, canvasPos.x());
         const double vy = plotWidget->invTransform(yAxis, canvasPos.y());
-        emit g->cursorInfo(QString("X=%1, Y=%2").arg(vx, 0, 'g', 6).arg(vy, 0, 'g', 6));
+        emit g->cursorInfo(QString("X=%1, Y=%2")
+                                   .arg(axisReadoutText(plotWidget, xAxis, vx))
+                                   .arg(axisReadoutText(plotWidget, yAxis, vy)));
     }
 }
 
