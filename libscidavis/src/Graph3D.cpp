@@ -4028,6 +4028,8 @@ bool Graph3D::exportVectorImpl(const QString &fileName, const QString &fileType,
     VectorWriter *gl2ps = (VectorWriter *)IO::outputHandler(format);
     if (gl2ps) {
         gl2ps->setTextMode(VectorWriter::NATIVE);
+        // Upright like the other formats: "landscape" turns an EPS on its side, and cuts an SVG.
+        gl2ps->setLandscape(VectorWriter::OFF);
     }
     const bool gl2psOk = IO::save(sp, fileName, format);
     if (format == QLatin1String("SVG") || fileName.endsWith(QLatin1String(".svg"), Qt::CaseInsensitive)) {

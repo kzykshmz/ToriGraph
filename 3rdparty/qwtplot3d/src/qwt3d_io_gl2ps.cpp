@@ -144,7 +144,6 @@ bool VectorWriter::operator()(Plot3D *plot, QString const &fname)
         plot->makeCurrent();
         if (!plot->initializedGL())
             plot->initializeGL();
-        plot->updateData();
     } else {
         QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
         fmt.setProfile(QSurfaceFormat::CompatibilityProfile);
@@ -160,17 +159,7 @@ bool VectorWriter::operator()(Plot3D *plot, QString const &fname)
         }
         usingOffscreen = true;
         plot->initializeGL();
-        GLStateBewarer dt(GL_DEPTH_TEST, true);
-        GLStateBewarer ls(GL_LINE_SMOOTH, true);
-        plot->calculateHull();
-        SaveGlDeleteLists(plot->displaylists_p[Plot3D::DataObject], 1);
-        plot->displaylists_p[Plot3D::DataObject] = glGenLists(1);
-        glNewList(plot->displaylists_p[Plot3D::DataObject], GL_COMPILE);
-        plot->createEnrichments();
-        plot->createData();
-        glEndList();
     }
-
     auto makeActiveCurrent = [&]() {
         if (usingOffscreen)
             offscreenContext->makeCurrent(offscreenSurface.get());
@@ -279,6 +268,7 @@ bool VectorWriter::operator()(Plot3D *plot, QString const &fname)
         gl2psBeginPage("---", utf8Producer.constData(), viewport, gl2ps_format_, sortmode, options,
                        GL_RGBA, 0, NULL, 0, 0, 0, bufsize, fp, utf8Fname.constData());
 
+        plot->updateData(); // the list of the data needs the line and point sizes for gl2ps
         plot->paintGL();
         glFlush();
         state = gl2psEndPage();
@@ -318,6 +308,7 @@ bool VectorWriter::operator()(Plot3D *plot, QString const &fname)
 
     Label::useDeviceFonts(false);
     cleanupOffscreen();
+    plot->updateData(); // and is compiled again for the screen
 
     return (state != GL2PS_ERROR && state != GL2PS_UNINITIALIZED);
 }
@@ -458,7 +449,7 @@ GLint Qwt3D::drawDeviceText(const char *str, const char *fontname, int fontsize,
         static_cast<GLfloat>(alpha)
     };
 
-    glRasterPos3d(adjpos.x, adjpos.y, adjpos.z);
+    worldRasterPos(adjpos.x, adjpos.y, adjpos.z);
     GLboolean rasterValid = GL_TRUE;
     glGetBooleanv(GL_CURRENT_RASTER_POSITION_VALID, &rasterValid);
     if (!rasterValid && std::isfinite(start.x) && std::isfinite(start.y)) {
