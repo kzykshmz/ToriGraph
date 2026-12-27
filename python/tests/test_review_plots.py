@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import warnings
@@ -368,6 +369,64 @@ def test_3d_ribbon_says_that_y_is_not_used(tg_app: tg.Session) -> None:
         tg_app.plot_3d_xyz(t, "x", "y", "z", style="trajectory")
 
 
+# --------------------------------------------------------------------------- stack offsets
+
+
+def _stack_graph(app: tg.Session) -> Any:
+    x = [0.05 * i for i in range(201)]
+    peak = [100 * math.exp(-0.5 * ((v - 5) / 0.4) ** 2) + 5 for v in x]
+    t = app.create_table({"x": x, "a": [2 * v + 1 for v in x], "b": [3 * v + 2 for v in x], "c": peak})
+    return app.plot_xy(t, "x", ["a", "b", "c"])
+
+
+@pytest.mark.parametrize(
+    "offsets", [{"y_offset_pct": 15, "x_offset_pct": 5}, {"y_offset_pct": 15, "normalize": True}]
+)
+def test_stack_offsets_do_not_enter_the_analysis(
+    tg_app: tg.Session, tmp_path: Path, offsets: Dict[str, Any]
+) -> None:
+    def results(g: Any) -> Dict[str, Any]:
+        fit = tg_app.fit_linear(graph=g, curve=1, x_min=1.0, x_max=9.0)
+        peak = tg_app.analyze_peaks(graph=g.name, curve=2)["peaks"][0]
+        xrd = tg_app.analyze_xrd(graph=g, curve=2)["peaks"][0]
+        return {
+            "intercept": fit["intercept"],
+            "slope": fit["slope"],
+            "area": tg_app.integrate_curve(g, 1)["area"],
+            "part": tg_app.integrate_curve(g, 1, x_min=2.0, x_max=8.0)["area"],
+            "centre": peak["center"],
+            "height": peak["height"],
+            "two_theta": xrd["two_theta_deg"],
+            "y(5)": tg_app.lookup_xy(graph=g, curve=2, x=5.0)["y"],
+            "x(17)": tg_app.lookup_xy(graph=g, curve=1, y=17.0)["x_values"][0],
+        }
+
+    plain = results(_stack_graph(tg_app))
+    assert plain["intercept"] == pytest.approx(2.0) and plain["area"] == pytest.approx(170.0)
+    g = _stack_graph(tg_app)
+    g.set_stack_offsets(**offsets)
+    assert results(g) == pytest.approx(plain, rel=1e-6)
+
+    # the fitted line lies on the shifted curve, also after saving and opening the project
+    def curves(graph: Any) -> List[Dict[str, Any]]:
+        info: Dict[str, Any] = tg_app.call("graph.get_info", graph=graph)
+        return [c for c in info["layers"][0]["curves"]]
+
+    drawn = curves(g.name)
+    path = tmp_path / "stack.sciprj"
+    tg_app.save_project(str(path))
+    tg_app.open_project(str(path))
+    again = curves(g.name)
+    assert len(drawn) == len(again) > 3
+    keys = ("x_min", "x_max", "y_min", "y_max")
+    for before, after in zip(drawn, again):
+        assert [after[k] for k in keys] == pytest.approx([before[k] for k in keys], abs=1e-6)
+    line, source = drawn[3], drawn[1]
+    slope = (source["y_max"] - source["y_min"]) / (source["x_max"] - source["x_min"])
+    shift = source["y_min"] - slope * source["x_min"]
+    assert line["y_min"] == pytest.approx(slope * line["x_min"] + shift, abs=1e-6)
+
+
 # --------------------------------------------------------------------------- command line
 
 
@@ -406,3 +465,100 @@ def test_valid_option_values_and_missing_file(torigraph_exe: Path, tmp_path: Pat
 def test_help_lists_the_existing_languages(torigraph_exe: Path) -> None:
     out = _run(torigraph_exe, "--help").stdout
     assert "'ja', 'en'" in out and "'fr'" not in out
+
+
+@pytest.mark.parametrize("method", ["linear", "cubic", "akima"])
+def test_integration_limits_between_the_data_points(tg_app: tg.Session, method: str) -> None:
+    x = [float(i) for i in range(11)]
+    t = tg_app.create_table({"x": x, "y": [2.0] * 11})
+    g = tg_app.plot_xy(t, "x", ["y"])
+    area = lambda lo, hi, **kw: tg_app.integrate_curve(  # noqa: E731
+        g, 0, x_min=lo, x_max=hi, method=method, **kw
+    )["area"]
+    assert area(1, 9) == pytest.approx(16.0)
+    assert area(0.5, 9.5) == pytest.approx(18.0)
+    assert area(-5, 20) == pytest.approx(20.0)  # not beyond the data
+    # The drawn integral reaches the limits as well.
+    assert area(0.5, 9.5, plot_curve=True) == pytest.approx(18.0)
+    drawn = tg_app.call("graph.get_info", graph=g.name)["layers"][0]["curves"][-1]
+    assert (drawn["x_min"], drawn["x_max"]) == pytest.approx((0.5, 9.5))
+
+
+def test_curve_eval_says_why_there_is_no_result(tg_app: tg.Session) -> None:
+    t1 = tg_app.create_table({"x": [0, 1, 2, 3], "y": [1, 2, 3, 4]})
+    t2 = tg_app.create_table({"x": [20, 21, 22, 23], "y": [1, 2, 3, 4]})
+    g = tg_app.plot_xy(t1, "x", ["y"])
+    g.add_curve(t2, "y", "x")
+    r = tg_app.curve_eval(g, 0, 1, op="-")
+    assert r["ok"] is False
+    # (the message is in the language of the interface)
+    assert "20" in r["error"] and "23" in r["error"]
+
+
+def test_analysis_graphs_look_the_same_after_reopening(tg_app: tg.Session, tmp_path) -> None:
+    from PIL import Image, ImageChops
+
+    a = [9.1, 12.4, 10.7, 8.2, 11.5, 13.0, 9.9, 10.1]
+    b = [9.9, 12.1, 11.6, 8.8, 11.4, 13.9, 10.1, 10.9]
+    c = [3.0, 1.2, 2.2, 4.1, 0.7, 2.9, 1.1, 3.3]
+    t = tg_app.create_table({"a": a, "b": b, "c": c})
+    names = [
+        tg_app.bland_altman(t, "a", "b")["graph"],
+        tg_app.call("stats.clustering", table=t.name, k=2)["graph"],
+    ]
+
+    def shots(tag: str) -> list:
+        out = []
+        for i, name in enumerate(names):
+            p = tmp_path / f"{tag}{i}.png"
+            tg_app.call("graph.export", graph=name, path=str(p), dpi=100)
+            out.append(Image.open(p).convert("L"))
+        return out
+
+    before = shots("before")
+    prj = str(tmp_path / "reopen.sciprj")
+    tg_app.save_project(prj)
+    tg_app.open_project(prj)
+    for name, old, new in zip(names, before, shots("after")):
+        assert old.size == new.size
+        changed = sum(ImageChops.difference(old, new).histogram()[60:])
+        # The points of a scatter curve were joined by a line until the project was reopened.
+        assert changed < 40, f"{name}: {changed} pixels differ after reopening"
+
+
+def test_default_arrhenius_graph_is_readable(tg_app: tg.Session, tmp_path: Path) -> None:
+    from PIL import Image
+
+    temps = [300, 350, 400, 450, 500]
+    t = tg_app.create_table(
+        {"T": temps, "k": [1e13 * math.exp(-80000 / (8.314 * v)) for v in temps]}
+    )
+    name = tg_app.arrhenius(t, temp_col="T", rate_col="k")["graph"]
+    # The data (ln k from -2 to 11) fill the graph, and the legend fits into it.
+    lo, hi = _axis(tg_app, name, "y")
+    assert hi - lo < 30
+    codes = [d["code"] for d in tg_app.graph(name).inspect()["warnings"]]
+    assert "LEGEND_CLIPPED" not in codes
+    p = tmp_path / "arrhenius.png"
+    tg_app.call("graph.export", graph=name, path=str(p), dpi=150)
+    img = Image.open(p).convert("L")
+    w, h = img.size
+    px = img.load()
+    lines = [x for x in range(w // 2) if sum(px[x, y] < 90 for y in range(h)) > 0.42 * h]
+    # Two frames side by side: the temperatures were not above their 1000/T.
+    assert lines and lines[-1] - lines[0] <= 3, lines
+
+
+def test_arrhenius_result_box_does_not_cover_the_data(tg_app: tg.Session) -> None:
+    """A clear place exists above the points; a style preset must not move the box onto them."""
+    name = tg_app.load_sample_dataset("arrhenius_diffusion", auto_plot=False)["table"]
+    cols = [c["name"] for c in tg_app.table(name).info()["columns"]]
+    g = tg_app.graph(
+        tg_app.arrhenius(table=name, temp_col=cols[0], rate_col=cols[1], celsius=False)["graph"]
+    )
+    for restyle in (lambda: None, g.isij_style, g.lab_slide_style):
+        restyle()
+        lo, hi = _axis(tg_app, g.name, "y")
+        assert hi - lo < 12  # the data need 3.2
+        codes = [w["code"] for w in g.inspect()["warnings"]]
+        assert "CALLOUT_OVERLAPS_DATA" not in codes

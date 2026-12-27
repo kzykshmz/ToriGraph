@@ -476,10 +476,26 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
     }
 }
 
+//! Data X of the start or the end marker of the range selector, i.e. without the stack offset
+//! that the marker is shown with.
+static double selectedDataX(const RangeSelectorTool *tool, bool end)
+{
+    const QwtPlotCurve *c = tool->selectedCurve();
+    const int i = tool->activePoint();
+    const int j = tool->inactivePoint();
+    if (c && PlotCurve::shownPoint(c, 0.0, 0.0).x() != 0.0 && qMin(i, j) >= 0
+        && qMax(i, j) < c->dataSize()) {
+        const double a = PlotCurve::dataPoint(c, i).x();
+        const double b = PlotCurve::dataPoint(c, j).x();
+        return end ? qMax(a, b) : qMin(a, b);
+    }
+    return end ? tool->maxXValue() : tool->minXValue();
+}
+
 double Graph::selectedXStartValue()
 {
     if (d_range_selector)
-        return d_range_selector->minXValue();
+        return selectedDataX(d_range_selector, false);
     else
         return 0;
 }
@@ -487,7 +503,7 @@ double Graph::selectedXStartValue()
 double Graph::selectedXEndValue()
 {
     if (d_range_selector)
-        return d_range_selector->maxXValue();
+        return selectedDataX(d_range_selector, true);
     else
         return 0;
 }
@@ -525,13 +541,13 @@ int Graph::curveIndex(QwtPlotCurve *c) const
 int Graph::range(const int index, double& start, double& end) const
 {
     if (d_range_selector && d_range_selector->selectedCurve() == curve(index)) {
-        start = d_range_selector->minXValue();
-        end = d_range_selector->maxXValue();
+        start = selectedDataX(d_range_selector, false);
+        end = selectedDataX(d_range_selector, true);
         return d_range_selector->dataSize();
     } else {
     QwtPlotCurve *c = curve(index);
         if (!c) return 0;
-        const PlotCurve::DataBounds data = PlotCurve::dataBounds(c);
+        const PlotCurve::DataBounds data = PlotCurve::rawDataBounds(c);
         start = data.minX;
         end = data.maxX;
         return c->dataSize();
@@ -706,8 +722,7 @@ void Graph::setCurveType(int curve_index, CurveType type, bool update)
         new_curve->setAxis(old_curve->xAxis(), old_curve->yAxis());
         new_curve->setPointColorMap(old_curve->pointColorMap());
         new_curve->setSymbolSkip(old_curve->symbolSkip());
-        new_curve->setStackOffset(old_curve->stackOffsetX(), old_curve->stackOffsetY());
-        new_curve->setStackNormalize01(old_curve->stackNormalize01());
+        new_curve->applyStackTransformOf(old_curve);
         new_curve->setDropLineFlags(old_curve->dropLineFlags());
         // 誤差棒は値の向きについていく（横棒との行き来では縦と横が入れ替わる）
         for (DataCurve *eb : old_curve->errorBarsList()) {
@@ -1379,6 +1394,16 @@ bool Graph::insertCurve(Table *w, const QString &xColName, const QString &yColNa
         break;
     default:
         c = new DataCurve(w, xColName, yColName, startRow, endRow);
+        // As updateCurveLayout() does when a project is opened: callers that only set the symbol
+        // got points joined by a line until then.
+        if (style == Scatter) {
+            c->setStyle(QwtPlotCurve::NoCurve);
+        } else if (style == Spline) {
+            c->setCurveAttribute(QwtPlotCurve::Fitted, true);
+        } else if (style == VerticalSteps || style == HorizontalSteps) {
+            c->setStyle(QwtPlotCurve::Steps);
+            c->setCurveAttribute(QwtPlotCurve::Inverted, style == VerticalSteps);
+        }
         break;
     };
 

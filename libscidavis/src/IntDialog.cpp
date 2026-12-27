@@ -116,7 +116,7 @@ void IntDialog::accept()
 
     double start = 0, stop = 0;
     QString errorText;
-    const PlotCurve::DataBounds data = PlotCurve::dataBounds(c);
+    const PlotCurve::DataBounds data = PlotCurve::rawDataBounds(c);
     const double minx = data.minX;
     const double maxx = data.maxX;
     ApplicationWindow *app = (ApplicationWindow *)parent();

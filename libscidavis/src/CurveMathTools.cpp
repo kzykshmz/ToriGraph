@@ -166,9 +166,11 @@ QwtPlotCurve *resolveCurve(Graph *g, const QString &curveTitle)
     return nullptr;
 }
 
+// The points in data coordinates; asShown: where the graph draws them (stack offset and 0-1
+// normalisation included).
 bool extractUnmaskedCurvePoints(Graph *g, const QString &curveTitle,
                                 std::vector<double> &xOut, std::vector<double> &yOut,
-                                bool sortByX, bool mergeDuplicateX = false)
+                                bool sortByX, bool mergeDuplicateX = false, bool asShown = false)
 {
     xOut.clear();
     yOut.clear();
@@ -196,11 +198,10 @@ bool extractUnmaskedCurvePoints(Graph *g, const QString &curveTitle,
                     continue;
             }
         }
-        const double xv = c->x(i);
-        const double yv = c->y(i);
-        if (!std::isfinite(xv) || !std::isfinite(yv))
+        const QPointF p = asShown ? QPointF(c->x(i), c->y(i)) : PlotCurve::dataPoint(c, i);
+        if (!std::isfinite(p.x()) || !std::isfinite(p.y()))
             continue;
-        pts.emplace_back(xv, yv);
+        pts.emplace_back(p.x(), p.y());
     }
 
     if (pts.empty())
@@ -348,7 +349,8 @@ void setFixedSampleAxisTitles(Graph *g, const QString &xTitle, const QString &yT
 }
 
 QwtPlotCurve *insertStyledCurve(Graph *g, Table *t, int xColIdx, int yColIdx, int nRows,
-                                const QPen &pen, const QwtPlotCurve *source = nullptr)
+                                const QPen &pen, const QwtPlotCurve *source = nullptr,
+                                bool sameUnits = true)
 {
     if (!g || !t || nRows <= 0)
         return nullptr;
@@ -357,25 +359,47 @@ QwtPlotCurve *insertStyledCurve(Graph *g, Table *t, int xColIdx, int yColIdx, in
     QwtPlotCurve *curve = g->curve(g->curves() - 1);
     if (curve) {
         curve->setPen(pen);
-        CurveMathTools::attachToSourceAxes(g, curve, source);
+        CurveMathTools::attachToSourceAxes(g, curve, source, sameUnits);
     }
     return curve;
 }
 
 } // namespace
 
-void CurveMathTools::attachToSourceAxes(Graph *g, QwtPlotCurve *result, const QwtPlotCurve *source)
+void CurveMathTools::attachToSourceAxes(Graph *g, QwtPlotCurve *result, const QwtPlotCurve *source,
+                                        bool sameUnits)
 {
     if (!g || !result || !source || result == source)
         return;
     // 元の曲線がこの層にあるときだけ合わせる（別の層の曲線や消えた曲線の軸は使わない）。
     if (g->curveIndex(const_cast<QwtPlotCurve *>(source)) < 0)
         return;
+    if (PlotCurve *pc = dynamic_cast<PlotCurve *>(result))
+        pc->followStackTransform(source, sameUnits);
     if (result->xAxis() == source->xAxis() && result->yAxis() == source->yAxis())
         return;
     result->setAxis(source->xAxis(), source->yAxis());
     // 挿入した直後は左軸の曲線だったので、左軸の自動の題が消えている。
     g->refreshAutoAxisTitlesFromColumns();
+}
+
+QString CurveMathTools::curvePairProblem(Graph *g, const QString &curveA, const QString &curveB)
+{
+    std::vector<double> xA, yA, xB, yB;
+    if (extractUnmaskedCurvePoints(g, curveA, xA, yA, true, true)
+        && extractUnmaskedCurvePoints(g, curveB, xB, yB, true, true) && !xA.empty() && !xB.empty()
+        && std::max(xA.front(), xB.front()) >= std::min(xA.back(), xB.back())) {
+        return trMath("The X ranges of the curves do not overlap: \"%1\" from %2 to %3, \"%4\" "
+                      "from %5 to %6.")
+                .arg(curveA)
+                .arg(xA.front())
+                .arg(xA.back())
+                .arg(curveB)
+                .arg(xB.front())
+                .arg(xB.back());
+    }
+    return trMath("No result can be computed from the points of \"%1\" and \"%2\".")
+            .arg(curveA, curveB);
 }
 
 QwtPlotCurve *CurveMathTools::simpleCurveMath(ApplicationWindow *app, Graph *g,
@@ -498,7 +522,7 @@ QwtPlotCurve *CurveMathTools::simpleCurveMath(ApplicationWindow *app, Graph *g,
     // 結果は A の曲線と同じ軸に付ける（右軸の曲線どうしの演算で左軸が広がらないように）。
     QwtPlotCurve *resCurve = insertStyledCurve(g, t, 0, 1, static_cast<int>(outX.size()),
                                                QPen(QColor(0, 114, 178), 2.0, Qt::SolidLine),
-                                               resolveCurve(g, curveA));
+                                               resolveCurve(g, curveA), false);
     g->updatePlot();
 
     app->updateLog(trMath("[%1] Curve Math (%2): %3 vs %4 -> %5 (%6 pts)\n")
@@ -529,6 +553,23 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
         return hasSlope ? (p1.y() + slope * (xv - p1.x())) : yConst;
     };
 
+    // The curve is shown with its stack offset (and possibly the 0-1 normalisation), and the line
+    // is given in those shown coordinates. false: the line cannot be mapped back to the data.
+    auto dataLine = [&](double shownX, double *y) -> bool {
+        const auto *pc = dynamic_cast<const PlotCurve *>(c);
+        *y = evalLine(shownX);
+        if (!pc || pc->displayToRaw(shownX, *y, nullptr, y))
+            return true;
+        if (app->statusBar()) {
+            app->statusBar()->showMessage(
+                    trMath("The original values of curve \"%1\" cannot be recovered from its 0-1 "
+                           "normalization; the result cannot be written to the worksheet.")
+                            .arg(curveTitle),
+                    8000);
+        }
+        return false;
+    };
+
     if (inPlace) {
         DataCurve *dc = dynamic_cast<DataCurve *>(c);
         Table *tbl = dc ? dc->table() : nullptr;
@@ -551,11 +592,8 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
                 }
                 return nullptr;
             }
-            // The curve shows its data with the stack offset (and possibly the 0-1
-            // normalisation) applied, and the line is given in those shown coordinates; the
-            // table holds the original values. The point and the line under it are both mapped
-            // back to the original coordinates, so the table gets y_raw - line_raw. All values
-            // are computed before the first write, so a refusal leaves the table as is.
+            // The table gets y_raw - line_raw. All values are computed before the first write,
+            // so a refusal leaves the table as is.
             QVector<QPair<int, double>> writes;
             writes.reserve(n);
             for (int i = 0; i < n; ++i) {
@@ -564,25 +602,13 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
                     continue;
                 if ((xCol && xCol->isMasked(row)) || yCol->isMasked(row))
                     continue;
-                const double xv = dc->x(i);
-                const double yv = dc->y(i);
-                if (!std::isfinite(xv) || !std::isfinite(yv))
+                const QPointF p = PlotCurve::dataPoint(dc, i);
+                if (!std::isfinite(p.x()) || !std::isfinite(p.y()))
                     continue;
-                double rawY = 0.0;
                 double rawLine = 0.0;
-                if (!dc->displayToRaw(xv, yv, nullptr, &rawY)
-                    || !dc->displayToRaw(xv, evalLine(xv), nullptr, &rawLine)) {
-                    if (app->statusBar()) {
-                        app->statusBar()->showMessage(
-                                trMath("The original values of curve \"%1\" cannot be recovered "
-                                       "from its 0-1 normalization; the result cannot be "
-                                       "written to the worksheet.")
-                                        .arg(curveTitle),
-                                8000);
-                    }
+                if (!dataLine(dc->x(i), &rawLine))
                     return nullptr;
-                }
-                const double outY = rawY - rawLine;
+                const double outY = p.y() - rawLine;
                 if (std::isfinite(outY))
                     writes.append(qMakePair(row, outY));
             }
@@ -608,8 +634,12 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
         return nullptr;
 
     std::vector<double> outY(xs.size());
-    for (size_t i = 0; i < xs.size(); ++i)
-        outY[i] = ys[i] - evalLine(xs[i]);
+    for (size_t i = 0; i < xs.size(); ++i) {
+        double rawLine = 0.0;
+        if (!dataLine(PlotCurve::shownPoint(c, xs[i], ys[i]).x(), &rawLine))
+            return nullptr;
+        outY[i] = ys[i] - rawLine;
+    }
 
     Table *t = createNumericTable(app, "SubLine",
                                   QStringList() << "X" << "SubtractedY",
@@ -625,23 +655,22 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
         Column *srcX = nullptr;
         Column *srcY = nullptr;
         srcDc->resolveColumns(srcX, srcY);
-        auto inherit = [](Column *dst, Column *src, bool keepUnits) {
+        auto inherit = [](Column *dst, Column *src) {
             if (!dst || !src)
                 return;
             const QString ln = src->longName().trimmed();
             dst->setLongName(ln.isEmpty() ? src->name().trimmed() : ln);
-            if (keepUnits)
-                dst->setUnits(src->units());
+            dst->setUnits(src->units());
         };
-        inherit(t->column(0), srcX, true);
-        // 0-1 正規化して表示している曲線は、Y の単位が元の列と違う
-        inherit(t->column(1), srcY, !srcDc->stackNormalize01());
+        inherit(t->column(0), srcX);
+        inherit(t->column(1), srcY);
         if (srcY && t->column(1))
             t->column(1)->setComment(QStringLiteral("SubtractedY"));
     }
 
     QwtPlotCurve *resCurve = insertStyledCurve(g, t, 0, 1, static_cast<int>(xs.size()),
-                                               QPen(QColor(0, 158, 115), 2.0, Qt::SolidLine), c);
+                                               QPen(QColor(0, 158, 115), 2.0, Qt::SolidLine), c,
+                                               false);
     g->updatePlot();
     return resCurve;
 }
@@ -714,6 +743,7 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
     const double rangeTol = 1e-12 * std::max(1e-300, xEnd - xStart);
 
     std::vector<double> gridX, meanY, sdY, plusSdY, minusSdY;
+    std::vector<int> noSdRows; // one curve only: the standard deviation is not 0 but unknown
     gridX.reserve(static_cast<size_t>(nGrid));
     meanY.reserve(static_cast<size_t>(nGrid));
     sdY.reserve(static_cast<size_t>(nGrid));
@@ -747,6 +777,8 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
                 sqSum += d * d;
             }
             sd = std::sqrt(sqSum / (cnt - 1.0));
+        } else {
+            noSdRows.push_back(static_cast<int>(gridX.size()));
         }
 
         gridX.push_back(xq);
@@ -769,6 +801,10 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
     if (!t)
         return nullptr;
 
+    for (int r : noSdRows)
+        for (int c : { 2, 3, 4 })
+            t->column(c)->setInvalid(r, true);
+
     if (outTable)
         *outTable = t;
 
@@ -782,7 +818,7 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
     QwtPlotCurve *meanCurve =
             insertStyledCurve(g, t, 0, 1, nOut, QPen(mainColor, 2.2, Qt::SolidLine), source);
 
-    if (addSdBand) {
+    if (addSdBand && noSdRows.size() < gridX.size()) {
         const QPen bandPen(QColor(213, 94, 0, 190), 1.4, Qt::DashLine);
         insertStyledCurve(g, t, 0, 3, nOut, bandPen, source);
         insertStyledCurve(g, t, 0, 4, nOut, bandPen, source);
@@ -866,7 +902,7 @@ QwtPlotCurve *CurveMathTools::normalizeCurve(ApplicationWindow *app, Graph *g,
 
     QwtPlotCurve *resCurve = insertStyledCurve(g, t, 0, 1, static_cast<int>(n),
                                                QPen(QColor(204, 121, 167), 2.0, Qt::SolidLine),
-                                               resolveCurve(g, curveTitle));
+                                               resolveCurve(g, curveTitle), false);
     g->updatePlot();
     return resCurve;
 }
@@ -1111,7 +1147,8 @@ QVector<QPointF> CurveMathTools::findCurveIntersections(Graph *g, const QString 
             mrk->setLineStyle(QwtPlotMarker::NoLine);
             mrk->setSymbol(QwtSymbol(QwtSymbol::Diamond, QBrush(QColor(220, 30, 30)),
                                      QPen(QColor(255, 255, 255), 1.5), QSize(10, 10)));
-            mrk->setValue(pt.x(), pt.y());
+            const QPointF shown = PlotCurve::shownPoint(resolveCurve(g, curveA), pt.x(), pt.y());
+            mrk->setValue(shown.x(), shown.y());
             mrk->attach(g->plotWidget());
         }
         g->replot();
@@ -1424,11 +1461,18 @@ void CurveMathTools::showCurveMathDialog(ApplicationWindow *app, Graph *g)
     QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
     QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    const int res = dlgGuard.ptr->exec();
-    if (!appGuard || !dlgGuard.ptr || !gGuard || res != QDialog::Accepted)
-        return;
-    simpleCurveMath(appGuard.data(), gGuard.data(), cbA->currentText(), cbB->currentText(),
-                    static_cast<MathOp>(cbOp->currentData().toInt()), chkUnion->isChecked());
+    for (;;) {
+        const int res = dlgGuard.ptr->exec();
+        if (!appGuard || !dlgGuard.ptr || !gGuard || res != QDialog::Accepted)
+            return;
+        if (simpleCurveMath(appGuard.data(), gGuard.data(), cbA->currentText(), cbB->currentText(),
+                            static_cast<MathOp>(cbOp->currentData().toInt()), chkUnion->isChecked()))
+            return;
+        SafeModal::warning(dlgGuard.ptr.data(), trMath("Simple Curve Math"),
+                           curvePairProblem(gGuard.data(), cbA->currentText(), cbB->currentText()));
+        if (!appGuard || !dlgGuard.ptr || !gGuard)
+            return;
+    }
 }
 
 void CurveMathTools::showSubtractLineDialog(ApplicationWindow *app, Graph *g)
@@ -1457,7 +1501,7 @@ void CurveMathTools::showSubtractLineDialog(ApplicationWindow *app, Graph *g)
     };
 
     std::vector<double> xs, ys;
-    extractUnmaskedCurvePoints(gGuard.data(), curves.first(), xs, ys, true, false);
+    extractUnmaskedCurvePoints(gGuard.data(), curves.first(), xs, ys, true, false, true);
     const double x1Init = xs.empty() ? 0.0 : xs.front();
     const double y1Init = ys.empty() ? 0.0 : ys.front();
     const double x2Init = xs.empty() ? 1.0 : xs.back();
@@ -1475,7 +1519,7 @@ void CurveMathTools::showSubtractLineDialog(ApplicationWindow *app, Graph *g)
                          if (!gGuard)
                              return;
                          std::vector<double> cx, cy;
-                         if (extractUnmaskedCurvePoints(gGuard.data(), name, cx, cy, true, false)
+                         if (extractUnmaskedCurvePoints(gGuard.data(), name, cx, cy, true, false, true)
                              && !cx.empty()) {
                              sbX1->setValue(cx.front());
                              sbY1->setValue(cy.front());
@@ -2969,11 +3013,81 @@ void healMatSciLegendOverlap(Graph *g, Legend *excludeCallout = nullptr)
     plt->replot();
 }
 
+//! On the default 85 mm page the legend in the size of the axis titles is wider than the frame: its
+//! end was cut off, and the room made for it squeezed the data into the lowest fifth of the graph.
+void fitMatSciLegendToFrame(Graph *g)
+{
+    if (!g || !g->isLegendVisible() || !g->legend() || !g->plotWidget())
+        return;
+    Legend *leg = g->legend();
+    g->replot();
+    const QSize frame = g->plotWidget()->canvas()->size();
+    QFont f = leg->font();
+    double pt = (f.pointSizeF() > 0.0) ? f.pointSizeF() : 0.0;
+    while (pt > 8.0
+           && (leg->rect().width() > 0.62 * frame.width() || leg->rect().height() > 0.3 * frame.height())) {
+        pt = std::max(8.0, pt - 1.0);
+        f.setPointSizeF(pt);
+        leg->setFont(f);
+        g->replot();
+    }
+}
+
+//! Fewer major ticks on the bottom and left axis until their labels no longer run together.
+void thinCrowdedMatSciTicks(Graph *g)
+{
+    Plot *pw = g->plotWidget();
+    for (int ax : { int(QwtPlot::xBottom), int(QwtPlot::yLeft) }) {
+        const bool horizontal = (ax == QwtPlot::xBottom);
+        for (int maxMajor = std::min(8, pw->axisMaxMajor(ax)); maxMajor >= 2; --maxMajor) {
+            const QwtScaleDiv *div = pw->axisScaleDiv(ax);
+            const QFont font = pw->axisWidget(ax)->font();
+            const QwtValueList major = div->ticks(QwtScaleDiv::MajorTick);
+            bool crowded = false;
+            for (int i = 0; i + 1 < major.size() && !crowded; ++i) {
+                const QSize a = pw->axisScaleDraw(ax)->label(major[i]).textSize(font);
+                const QSize b = pw->axisScaleDraw(ax)->label(major[i + 1]).textSize(font);
+                const double need = horizontal ? 0.5 * (a.width() + b.width()) + 6.0
+                                               : 0.4 * (a.height() + b.height());
+                crowded = std::abs(pw->transform(ax, major[i + 1]) - pw->transform(ax, major[i])) < need;
+            }
+            if (!crowded)
+                break;
+            const bool wasLocked = g->isAxisUserLocked(ax);
+            g->setScale(ax, div->lowerBound(), div->upperBound(), 0.0, maxMajor, pw->axisMaxMinor(ax));
+            g->setAxisUserLocked(ax, wasLocked);
+        }
+    }
+    // the Y labels changed the frame: the linked top layer has to follow it
+    g->replot();
+    g->syncChildLinkedLayers();
+    if (MultiLayer *ml = g->multiLayerParent()) {
+        for (Graph *layer : ml->layersList())
+            layer->replot();
+        ml->arrangeLayers(false, false);
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
+    }
+    g->replot();
+}
+
+// The box stands inside the frame and covers neither the data nor the legend.
+bool isMatSciCalloutClear(Graph *g, const Legend *box)
+{
+    const Legend *leg = g->isLegendVisible() ? g->legend() : nullptr;
+    return g->plotWidget()->canvas()->rect().contains(box->rect())
+            && g->countRectCurveOverlapSamples(box->rect(), 3) == 0
+            && (!leg || !leg->rect().intersects(box->rect()));
+}
+
 Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
                             bool preferUpperRight = false)
 {
     if (!g)
         return nullptr;
+    const QwtScaleDiv *yDiv0 = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
+    const double y0 = yDiv0->lowerBound();
+    const double y1 = yDiv0->upperBound();
+    const QwtValueList major0 = yDiv0->ticks(QwtScaleDiv::MajorTick);
     if (g->isLegendVisible() && g->legend())
         g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
 
@@ -2995,6 +3109,49 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
 
     placeCalloutAutoAvoidImpl(g, box, 14, true, preferUpperRight);
 
+    // Legend and box each made room for themselves above the data, more than both need together,
+    // or the box made none and covers the data: take the shortest axis on which it does not.
+    Plot *pw = g->plotWidget();
+    Legend *leg = g->isLegendVisible() ? g->legend() : nullptr;
+    const auto isClear = [&]() {
+        return isMatSciCalloutClear(g, box)
+                && (!leg || g->countRectCurveOverlapSamples(leg->rect(), 3) == 0);
+    };
+    const double expanded = pw->axisScaleDiv(QwtPlot::yLeft)->upperBound();
+    const bool tooLong = expanded > y0 + 1.6 * (y1 - y0);
+    if (y1 > y0 && major0.size() >= 2 && (tooLong || !isClear())
+        && !g->isAxisUserLocked(QwtPlot::yLeft)
+        && dynamic_cast<QwtLinearScaleEngine *>(pw->axisScaleEngine(QwtPlot::yLeft))) {
+        const double step = std::fabs(major0[1] - major0[0]);
+        const auto placeBelow = [&](double top) {
+            g->setScale(QwtPlot::yLeft, y0, top, 0.0, pw->axisMaxMajor(QwtPlot::yLeft),
+                        pw->axisMaxMinor(QwtPlot::yLeft), 0, false);
+            g->setAxisUserLocked(QwtPlot::yLeft, true); // the legend must not widen it again
+            // The box is the larger of the two: it chooses its place first.
+            if (leg)
+                leg->setVisible(false);
+            placeCalloutAutoAvoidImpl(g, box, 14, false, preferUpperRight);
+            if (leg) {
+                leg->setVisible(true);
+                g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
+            }
+            g->setAxisUserLocked(QwtPlot::yLeft, false);
+        };
+        bool done = false;
+        for (double factor : { 1.3, 1.6, 2.0, 2.5, 3.0, 4.0, 6.0 }) {
+            const double top = y0 + std::ceil(factor * (y1 - y0) / step - 1e-9) * step;
+            if (done || (tooLong ? top >= expanded : factor > 2.5))
+                break;
+            placeBelow(top);
+            done = isClear();
+        }
+        if (!done)
+            placeBelow(expanded); // no height helps: as it was
+        if (pw->axisEnabled(QwtPlot::yRight))
+            g->updateSecondaryAxis(QwtPlot::yRight);
+        g->syncChildLinkedLayers();
+    }
+
     int markerId = -1;
     for (int tid : g->textMarkerKeys()) {
         if (g->textMarker(tid) == box) {
@@ -3010,11 +3167,22 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
                              if (*guard || !gPtr)
                                  return;
                              Legend *liveBox = gPtr->textMarker(markerId);
-                             if (!liveBox || !liveBox->isVisible())
+                             if (!liveBox || !liveBox->isVisible() || liveBox->isPlacedByUser())
                                  return;
                              *guard = true;
+                             const bool wasClear = isMatSciCalloutClear(gPtr.data(), liveBox);
+                             const double prevX = liveBox->xValue();
+                             const double prevY = liveBox->yValue();
+                             const QFont prevFont = liveBox->font();
                              placeCalloutAutoAvoidImpl(gPtr.data(), liveBox, 14, false,
                                                        preferUpperRight);
+                             // A style preset places the box with narrower margins: do not take
+                             // it from there onto the data.
+                             if (wasClear && !isMatSciCalloutClear(gPtr.data(), liveBox)) {
+                                 liveBox->setFont(prevFont);
+                                 liveBox->setOriginCoord(prevX, prevY);
+                                 gPtr->plotWidget()->replot();
+                             }
                              *guard = false;
                          });
     }
@@ -3269,6 +3437,7 @@ CurveMathTools::ArrheniusResult CurveMathTools::createArrheniusPlot(
             g->setTitle(QString());
             if (g->legend())
                 g->legend()->setText(g->legendText());
+            g->plotWidget()->setAxisMaxMajor(QwtPlot::xBottom, 5);
             g->setAutoScale();
             applyArialToMatSciGraph(g);
 
@@ -3295,8 +3464,8 @@ CurveMathTools::ArrheniusResult CurveMathTools::createArrheniusPlot(
                 topLayer->replot();
             LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
             ml->setActiveGraph(g);
-
-            g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
+            fitMatSciLegendToFrame(g);
+            thinCrowdedMatSciTicks(g);
 
             const double xSpan = std::max(1e-9, colInvT.back() - colInvT.front());
             const auto yMM = std::minmax_element(colLnK.begin(), colLnK.end());
@@ -3322,6 +3491,7 @@ CurveMathTools::ArrheniusResult CurveMathTools::createArrheniusPlot(
             }
             addMatSciCalloutBox(g, colInvT.front() + 0.05 * xSpan,
                                 *yMM.first + 0.28 * ySpan, summary);
+            thinCrowdedMatSciTicks(g);
             g->replot();
             if (topLayer)
                 topLayer->replot();
@@ -3661,8 +3831,11 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
             g->setTitle(QString());
             if (g->legend())
                 g->legend()->setText(g->legendText());
+            g->plotWidget()->setAxisMaxMajor(QwtPlot::xBottom, 5);
             g->setAutoScale();
             applyArialToMatSciGraph(g);
+            fitMatSciLegendToFrame(g);
+            thinCrowdedMatSciTicks(g);
 
             const double eSpan = std::max(1e-6, xHi - xLo);
             const QString summary = QStringLiteral(
@@ -3676,6 +3849,7 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
                     .arg(E[static_cast<size_t>(winner->j)], 0, 'f', 2)
                     .arg(res.rSquare, 0, 'f', 4);
             addMatSciCalloutBox(g, xLo + 0.05 * eSpan, 0.72 * yMax, summary);
+            thinCrowdedMatSciTicks(g);
             g->replot();
         }
     }
@@ -3695,94 +3869,104 @@ QwtPlotCurve *CurveMathTools::fillBetweenCurves(ApplicationWindow *app, Graph *g
     if (!cA || !cB)
         return nullptr;
 
-    std::vector<double> xA, yA, xB, yB;
-    if (!extractUnmaskedCurvePoints(g, curveA, xA, yA, true, true)
-        || !extractUnmaskedCurvePoints(g, curveB, xB, yB, true, true))
-        return nullptr;
-    if (xA.size() < 2 || xB.size() < 2)
-        return nullptr;
+    // The band lies between the curves as the graph shows them; the difference A - B is one of the
+    // data, i.e. without a stack offset or a 0-1 normalisation.
+    auto sampleBoth = [&](bool asShown, std::vector<double> &xg, std::vector<double> &yAg,
+                          std::vector<double> &yBg) -> bool {
+        std::vector<double> xA, yA, xB, yB;
+        if (!extractUnmaskedCurvePoints(g, curveA, xA, yA, true, true, asShown)
+            || !extractUnmaskedCurvePoints(g, curveB, xB, yB, true, true, asShown))
+            return false;
+        if (xA.size() < 2 || xB.size() < 2)
+            return false;
 
-    const double ovLo = std::max(xA.front(), xB.front());
-    const double ovHi = std::min(xA.back(), xB.back());
-    if (!(ovHi > ovLo))
-        return nullptr;
-    const double xStart = ovLo;
-    const double xEnd = ovHi;
+        const double ovLo = std::max(xA.front(), xB.front());
+        const double ovHi = std::min(xA.back(), xB.back());
+        if (!(ovHi > ovLo))
+            return false;
+        const double xStart = ovLo;
+        const double xEnd = ovHi;
 
-    // Collect union X knots + dense sampling + exact intersection X points
-    std::vector<double> knots;
-    knots.reserve(xA.size() + xB.size() + 128);
-    knots.push_back(xStart);
-    knots.push_back(xEnd);
-    for (double xv : xA) {
-        if (xv >= xStart && xv <= xEnd)
-            knots.push_back(xv);
-    }
-    for (double xv : xB) {
-        if (xv >= xStart && xv <= xEnd)
-            knots.push_back(xv);
-    }
-    constexpr int kMinDense = 100;
-    for (int k = 1; k < kMinDense; ++k)
-        knots.push_back(xStart + (xEnd - xStart) * static_cast<double>(k) / kMinDense);
+        // Collect union X knots + dense sampling + exact intersection X points
+        std::vector<double> knots;
+        knots.reserve(xA.size() + xB.size() + 128);
+        knots.push_back(xStart);
+        knots.push_back(xEnd);
+        for (double xv : xA) {
+            if (xv >= xStart && xv <= xEnd)
+                knots.push_back(xv);
+        }
+        for (double xv : xB) {
+            if (xv >= xStart && xv <= xEnd)
+                knots.push_back(xv);
+        }
+        constexpr int kMinDense = 100;
+        for (int k = 1; k < kMinDense; ++k)
+            knots.push_back(xStart + (xEnd - xStart) * static_cast<double>(k) / kMinDense);
 
-    std::sort(knots.begin(), knots.end());
-    const double dedupEps = 1e-12 * std::max(1e-300, xEnd - xStart);
-    std::vector<double> baseGrid;
-    baseGrid.reserve(knots.size());
-    for (double xv : knots) {
-        if (baseGrid.empty() || xv - baseGrid.back() > dedupEps)
-            baseGrid.push_back(xv);
-    }
-    if (baseGrid.size() < 2)
-        return nullptr;
+        std::sort(knots.begin(), knots.end());
+        const double dedupEps = 1e-12 * std::max(1e-300, xEnd - xStart);
+        std::vector<double> baseGrid;
+        baseGrid.reserve(knots.size());
+        for (double xv : knots) {
+            if (baseGrid.empty() || xv - baseGrid.back() > dedupEps)
+                baseGrid.push_back(xv);
+        }
+        if (baseGrid.size() < 2)
+            return false;
 
-    // Insert exact crossover roots where (yA - yB) changes sign
-    std::vector<double> xg;
-    std::vector<double> yAg;
-    std::vector<double> yBg;
-    xg.reserve(baseGrid.size() + 16);
-    yAg.reserve(baseGrid.size() + 16);
-    yBg.reserve(baseGrid.size() + 16);
+        // Insert exact crossover roots where (yA - yB) changes sign
+        xg.reserve(baseGrid.size() + 16);
+        yAg.reserve(baseGrid.size() + 16);
+        yBg.reserve(baseGrid.size() + 16);
 
-    for (size_t k = 0; k < baseGrid.size(); ++k) {
-        const double x0 = baseGrid[k];
-        const double a0 = interpLinearSorted(xA, yA, x0);
-        const double b0 = interpLinearSorted(xB, yB, x0);
-        xg.push_back(x0);
-        yAg.push_back(a0);
-        yBg.push_back(b0);
+        for (size_t k = 0; k < baseGrid.size(); ++k) {
+            const double x0 = baseGrid[k];
+            const double a0 = interpLinearSorted(xA, yA, x0);
+            const double b0 = interpLinearSorted(xB, yB, x0);
+            xg.push_back(x0);
+            yAg.push_back(a0);
+            yBg.push_back(b0);
 
-        if (k + 1 < baseGrid.size()) {
-            const double x1 = baseGrid[k + 1];
-            const double a1 = interpLinearSorted(xA, yA, x1);
-            const double b1 = interpLinearSorted(xB, yB, x1);
-            const double d0 = a0 - b0;
-            const double d1 = a1 - b1;
-            if ((d0 < 0.0 && d1 > 0.0) || (d0 > 0.0 && d1 < 0.0)) {
-                const double t = d0 / (d0 - d1);
-                if (t > 1e-6 && t < 1.0 - 1e-6) {
-                    const double xc = x0 + t * (x1 - x0);
-                    const double yc = a0 + t * (a1 - a0);
-                    xg.push_back(xc);
-                    yAg.push_back(yc);
-                    yBg.push_back(yc);
+            if (k + 1 < baseGrid.size()) {
+                const double x1 = baseGrid[k + 1];
+                const double a1 = interpLinearSorted(xA, yA, x1);
+                const double b1 = interpLinearSorted(xB, yB, x1);
+                const double d0 = a0 - b0;
+                const double d1 = a1 - b1;
+                if ((d0 < 0.0 && d1 > 0.0) || (d0 > 0.0 && d1 < 0.0)) {
+                    const double t = d0 / (d0 - d1);
+                    if (t > 1e-6 && t < 1.0 - 1e-6) {
+                        const double xc = x0 + t * (x1 - x0);
+                        const double yc = a0 + t * (a1 - a0);
+                        xg.push_back(xc);
+                        yAg.push_back(yc);
+                        yBg.push_back(yc);
+                    }
                 }
             }
         }
-    }
+        return xg.size() >= 2;
+    };
 
-    const int m = static_cast<int>(xg.size());
-    if (m < 2)
+    std::vector<double> xg, yAg, yBg, xd, yAd, yBd;
+    if (!sampleBoth(true, xg, yAg, yBg) || !sampleBoth(false, xd, yAd, yBd))
         return nullptr;
 
-    QVector<double> vx(m), vyLow(m), vyHigh(m), vDiff(m);
+    const int m = static_cast<int>(xg.size());
+    QVector<double> vx(m), vyLow(m), vyHigh(m);
     for (int k = 0; k < m; ++k) {
         const size_t idx = static_cast<size_t>(k);
         vx[k] = xg[idx];
         vyLow[k] = std::min(yAg[idx], yBg[idx]);
         vyHigh[k] = std::max(yAg[idx], yBg[idx]);
-        vDiff[k] = yAg[idx] - yBg[idx];
+    }
+    const int mDiff = static_cast<int>(xd.size());
+    QVector<double> vxDiff(mDiff), vDiff(mDiff);
+    for (int k = 0; k < mDiff; ++k) {
+        const size_t idx = static_cast<size_t>(k);
+        vxDiff[k] = xd[idx];
+        vDiff[k] = yAd[idx] - yBd[idx];
     }
 
     const double minCurveZ = std::min(cA->z(), cB->z());
@@ -3797,7 +3981,7 @@ QwtPlotCurve *CurveMathTools::fillBetweenCurves(ApplicationWindow *app, Graph *g
     Column *colDiff = new Column(QStringLiteral("DiffAB"), SciDAVis::ColumnMode::Numeric);
     colX->setPlotDesignation(SciDAVis::X);
     colDiff->setPlotDesignation(SciDAVis::Y);
-    colX->replaceValues(0, vx);
+    colX->replaceValues(0, vxDiff);
     colDiff->replaceValues(0, vDiff);
 
     const QString hidName = app->generateUniqueName(QStringLiteral("FillBetween"));
@@ -3808,7 +3992,8 @@ QwtPlotCurve *CurveMathTools::fillBetweenCurves(ApplicationWindow *app, Graph *g
     hidTbl->setProperty("_tg_internal_helper", true);
 
     auto *diffCurve = new DataCurve(hidTbl, hidName + QStringLiteral("_") + colX->name(),
-                                    hidName + QStringLiteral("_") + colDiff->name(), 0, m - 1);
+                                    hidName + QStringLiteral("_") + colDiff->name(), 0,
+                                    mDiff - 1);
     diffCurve->setType(Graph::Line);
     diffCurve->setStyle(QwtPlotCurve::Lines);
     QColor diffStroke = fillColor;
@@ -3816,6 +4001,7 @@ QwtPlotCurve *CurveMathTools::fillBetweenCurves(ApplicationWindow *app, Graph *g
     diffCurve->setPen(QPen(diffStroke, 1.2, Qt::DashLine));
     diffCurve->setBrush(QBrush(Qt::NoBrush));
     diffCurve->loadData();
+    diffCurve->followStackTransform(cA, false);
     g->insertPlotItem(diffCurve, Graph::Line);
     diffCurve->setAxis(cA->xAxis(), cA->yAxis());
     diffCurve->setZ(minCurveZ - 0.15);
@@ -4486,6 +4672,7 @@ static CurveMathTools::EISResult analyzeEISImpl(
                         .arg(res.nCpe, 0, 'f', 3)
                         .arg(res.cEff, 0, 'e', 2)
                         .arg(res.fPeakHz, 0, 'g', 4);
+                fitMatSciLegendToFrame(gNyq);
                 addMatSciCalloutBox(gNyq, isoXStart + 0.05 * isoSpan,
                                     isoYStart + 0.93 * isoSpan, summary);
             }
@@ -4906,11 +5093,18 @@ void CurveMathTools::showFillBetweenDialog(ApplicationWindow *app, Graph *g)
     QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
     QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    const int res = dlgGuard.ptr->exec();
-    if (!appGuard || !dlgGuard.ptr || !targetGraph || res != QDialog::Accepted)
-        return;
-    fillBetweenCurves(appGuard.data(), targetGraph.data(), cbA->currentText(), cbB->currentText(),
-                      chosenColor);
+    for (;;) {
+        const int res = dlgGuard.ptr->exec();
+        if (!appGuard || !dlgGuard.ptr || !targetGraph || res != QDialog::Accepted)
+            return;
+        if (fillBetweenCurves(appGuard.data(), targetGraph.data(), cbA->currentText(),
+                              cbB->currentText(), chosenColor))
+            return;
+        SafeModal::warning(dlgGuard.ptr.data(), QObject::tr("Fill Area Between Curves"),
+                           curvePairProblem(targetGraph.data(), cbA->currentText(), cbB->currentText()));
+        if (!appGuard || !dlgGuard.ptr || !targetGraph)
+            return;
+    }
 }
 
 void CurveMathTools::showEISAnalyzerDialog(ApplicationWindow *app)
@@ -5380,8 +5574,9 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
                 continue;
             }
         }
-        const double xv = srcCurve->x(i);
-        const double yv = srcCurve->y(i);
+        const QPointF p = PlotCurve::dataPoint(srcCurve, i);
+        const double xv = p.x();
+        const double yv = p.y();
         if (std::isfinite(xv) && std::isfinite(yv))
             pts.push_back({ xv, yv });
         else
@@ -5943,9 +6138,11 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
     if (plotConstruction && app) {
         // Shaded band over the strain range used for the elastic fit (F3)
         if (res.elasticXMax > res.elasticXMin) {
-            const QVector<double> bx = { res.elasticXMin, res.elasticXMax };
-            const QVector<double> bLo = { 0.0, 0.0 };
-            const QVector<double> bHi = { res.utsY, res.utsY };
+            const QPointF b0 = PlotCurve::shownPoint(srcCurve, res.elasticXMin, 0.0);
+            const QPointF b1 = PlotCurve::shownPoint(srcCurve, res.elasticXMax, res.utsY);
+            const QVector<double> bx = { b0.x(), b1.x() };
+            const QVector<double> bLo = { b0.y(), b0.y() };
+            const QVector<double> bHi = { b1.y(), b1.y() };
             const QString bandTitle = QStringLiteral("_TensileElasticBand_")
                     + srcCurve->title().text();
             if (QwtPlotItem *band = targetGraph->addShadedBand(bx, bLo, bHi,
@@ -5980,6 +6177,7 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
             cOff->setStyle(QwtPlotCurve::Lines);
             cOff->setPen(QPen(QColor(220, 38, 38), 1.8, Qt::DashLine));
             cOff->loadData();
+            cOff->followStackTransform(srcCurve, true);
             targetGraph->insertPlotItem(cOff, Graph::Line);
             cOff->setAxis(srcCurve->xAxis(), srcCurve->yAxis());
             targetGraph->addFitCurve(cOff);
@@ -5991,7 +6189,8 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
 
         Graph::ReferenceLineSpec refSpec;
         refSpec.orientation = 0; // Horizontal Y
-        refSpec.value = res.offsetYieldY;
+        refSpec.value =
+                PlotCurve::shownPoint(srcCurve, res.offsetYieldX, res.offsetYieldY).y();
         refSpec.color = QColor(220, 38, 38, 195);
         refSpec.style = Qt::DotLine;
         refSpec.width = 1.3;
@@ -6002,7 +6201,7 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
                           .arg(fmtTensileStress(res.offsetYieldY, 1))
                           .arg(stressUnit);
         targetGraph->addReferenceLine(refSpec);
-        nextItems[QStringLiteral("refValue")] = res.offsetYieldY;
+        nextItems[QStringLiteral("refValue")] = refSpec.value;
     }
 
     if (addCallout) {
@@ -6034,8 +6233,8 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
         const double calloutX = std::min(minX + 0.52 * xSpanAll,
                                          std::max(res.offsetYieldX + 0.06 * xSpanAll,
                                                   minX + 0.28 * xSpanAll));
-        const double calloutY = 0.42 * res.utsY;
-        if (Legend *box = addMatSciCalloutBox(targetGraph, calloutX, calloutY, callout)) {
+        const QPointF calloutPos = PlotCurve::shownPoint(srcCurve, calloutX, 0.42 * res.utsY);
+        if (Legend *box = addMatSciCalloutBox(targetGraph, calloutPos.x(), calloutPos.y(), callout)) {
             for (int tid : targetGraph->textMarkerKeys()) {
                 if (targetGraph->textMarker(tid) == box) {
                     nextItems[QStringLiteral("calloutTid")] = qlonglong(tid);
@@ -6412,7 +6611,8 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
                 if (QwtPlotCurve *cv = resolveCurve(pg, cbCurve->currentText())) {
                     double loX = 1e300, hiX = -1e300, hiY = -1e300;
                     for (int i = 0; i < cv->dataSize(); ++i) {
-                        const double xv = cv->x(i), yv = cv->y(i);
+                        const QPointF p = PlotCurve::dataPoint(cv, i);
+                        const double xv = p.x(), yv = p.y();
                         if (!std::isfinite(xv) || !std::isfinite(yv))
                             continue;
                         loX = std::min(loX, xv);
@@ -9061,6 +9261,8 @@ CurveMathTools::KissingerResult CurveMathTools::analyzeKissinger(
             topLayer->replot();
         LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         ml->setActiveGraph(g);
+        fitMatSciLegendToFrame(g);
+        thinCrowdedMatSciTicks(g);
 
         const double xSpan = std::max(1e-9, colInvT.back() - colInvT.front());
         const auto yMM = std::minmax_element(colKissY.begin(), colKissY.end());
@@ -9085,6 +9287,7 @@ CurveMathTools::KissingerResult CurveMathTools::analyzeKissinger(
                                .arg(QObject::tr("%1 excluded").arg(res.excludedCount));
         }
         addMatSciCalloutBox(g, colInvT.front() + 0.05 * xSpan, *yMM.first + 0.25 * ySpan, summary);
+        thinCrowdedMatSciTicks(g);
         g->replot();
         if (topLayer)
             topLayer->replot();
@@ -9818,6 +10021,17 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
     } else {
         rates = parseCsvDoubles(leManualRates->text());
         peakTemps = parseCsvDoubles(leManualTemps->text());
+        if (rates.size() != peakTemps.size()) {
+            const QString msg = QObject::tr(
+                    "Kissinger: %1 heating rate(s) were given for %2 peak temperature(s). Enter exactly one heating rate per peak temperature, in the same order.")
+                                        .arg(rates.size())
+                                        .arg(peakTemps.size());
+            appGuard->updateLog(QStringLiteral("[%1] Kissinger\n  %2\n")
+                                        .arg(QLocale().toString(QDateTime::currentDateTime()), msg));
+            SafeModal::warning(appGuard.data(),
+                               QObject::tr("Kissinger TDS / DSC Activation Energy Analyzer"), msg);
+            return;
+        }
     }
 
     if (!inputNotes.isEmpty()) {
@@ -9917,8 +10131,9 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
             if (row >= 0 && ((xCol && xCol->isMasked(row)) || (yCol && yCol->isMasked(row))))
                 continue;
         }
-        const double xv = srcCurve->x(i);
-        const double yv = srcCurve->y(i);
+        const QPointF p = PlotCurve::dataPoint(srcCurve, i);
+        const double xv = p.x();
+        const double yv = p.y();
         if (!std::isfinite(xv) || !std::isfinite(yv))
             continue;
         engX.push_back(xv);
@@ -11324,8 +11539,9 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
     for (int i = 0; i < srcCurve->dataSize(); ++i) {
         if (dc && dc->isPointMasked(i))
             continue;
-        const double tt = srcCurve->x(i);
-        const double yy = srcCurve->y(i);
+        const QPointF p = PlotCurve::dataPoint(srcCurve, i);
+        const double tt = p.x();
+        const double yy = p.y();
         if (!std::isfinite(tt) || !std::isfinite(yy) || tt <= 0.5 || tt >= 179.5)
             continue;
         rawPts.emplace_back(tt, yy);
@@ -12593,6 +12809,7 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
         double maxApexRaw = *std::max_element(yRaw.begin(), yRaw.end());
         for (const InternalPeak &ipk : pks)
             maxApexRaw = std::max(maxApexRaw, ipk.rawApexY);
+        maxApexRaw = PlotCurve::shownPoint(srcCurve, 0.0, maxApexRaw).y();
 
         const QwtScaleDiv *yDiv = pw->axisScaleDiv(patternYAxis);
         const double curYLo = yDiv ? std::min(yDiv->lowerBound(), yDiv->upperBound()) : 0.0;
@@ -12658,6 +12875,8 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                 Legend *lbl = targetGraph->newLegend(ipk.pub.hklLabel);
                 if (!lbl)
                     continue;
+                // ours until the user drags it, but not a callout that a style preset may move
+                lbl->setAutoCalloutMark(Legend::AutoCalloutMark::Unknown);
                 lbl->setFrameStyle(Legend::None);
                 lbl->setBackgroundColor(QColor(255, 255, 255, 0));
                 lbl->setTextColor(QColor(20, 35, 65));
@@ -12673,7 +12892,8 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                     pins.append({ foundId, ipk.pub.twoThetaDeg, ipk.rawApexY, ipk.pub.hklLabel });
             }
 
-            auto syncHklPins = [gPtr = QPointer<Graph>(targetGraph), pins, patternYAxis]() {
+            auto syncHklPins = [gPtr = QPointer<Graph>(targetGraph), pins, patternYAxis,
+                                patternTitle = srcCurve->title().text()]() {
                 if (!gPtr || !gPtr->plotWidget() || !gPtr->plotWidget()->canvas())
                     return;
                 Plot *plotW = gPtr->plotWidget();
@@ -12687,7 +12907,7 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
 
                 for (const HklPin &pin : pins) {
                     Legend *lbl = gPtr->textMarker(pin.markerId);
-                    if (!lbl)
+                    if (!lbl || lbl->isPlacedByUser())
                         continue;
                     QFont lf = lbl->font();
                     if (lf.bold() || lf.pointSize() > 11) {
@@ -12699,8 +12919,10 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                     const QFontMetricsF fm(lf);
                     const double textW = fm.horizontalAdvance(pin.text);
                     const double textH = fm.height();
-                    const double pxApex = xMap.xTransform(pin.twoTheta);
-                    const double pyApex = yMap.xTransform(pin.apexY);
+                    const QPointF apex =
+                            PlotCurve::shownPoint(gPtr->curve(patternTitle), pin.twoTheta, pin.apexY);
+                    const double pxApex = xMap.xTransform(apex.x());
+                    const double pyApex = yMap.xTransform(apex.y());
                     const double maxOriginL = std::max(1.0, double(cw) - textW - 8.0);
                     const double boxLeftPx = std::clamp(pxApex - 0.5 * textW - 6.0, 1.0, maxOriginL);
                     double boxTopPx = std::max(3.0, pyApex - textH - 6.0);
@@ -12731,13 +12953,16 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
 
             if (!pins.isEmpty()) {
                 auto guard = std::make_shared<bool>(false);
+                // The legend is re-placed only as long as nobody moved it or chose a corner.
+                const QVariant autoAnchor = targetGraph->plotWidget()->property("_toriLegendAnchor");
                 QObject::connect(targetGraph, &Graph::modifiedGraph, targetGraph,
-                                 [gPtr = QPointer<Graph>(targetGraph), syncHklPins, guard]() {
+                                 [gPtr = QPointer<Graph>(targetGraph), syncHklPins, autoAnchor, guard]() {
                                      if (*guard || !gPtr)
                                          return;
                                      *guard = true;
                                      syncHklPins();
-                                     if (gPtr->isLegendVisible() && gPtr->legend())
+                                     if (gPtr->isLegendVisible() && gPtr->legend() && autoAnchor.isValid()
+                                         && gPtr->plotWidget()->property("_toriLegendAnchor") == autoAnchor)
                                          gPtr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
                                      *guard = false;
                                  });
@@ -12977,8 +13202,11 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
             const double xSpan = std::max(1e-6, colWhX.back() - colWhX.front());
             const auto yMM = std::minmax_element(colWhY.begin(), colWhY.end());
             const double ySpan = std::max(1e-6, *yMM.second - *yMM.first);
+            fitMatSciLegendToFrame(gw);
+            thinCrowdedMatSciTicks(gw);
             addMatSciCalloutBox(gw, colWhX.front() + 0.06 * xSpan,
                                 *yMM.first + 0.72 * ySpan, summary);
+            thinCrowdedMatSciTicks(gw);
             gw->replot();
         }
     }

@@ -123,7 +123,12 @@ protected:
     //! Puts a result item on the axes of the source curve ( source, or d_curve when null) when
     //! that curve lies on d_graph, so a result of a right- or top-axis curve does not land on the
     //! left/bottom axes and rescale them. Call it before Graph::insertPlotItem.
+    //! A result curve also takes over the stack offset / 0-1 normalisation of the source (its own
+    //! data stay unshifted), so it is drawn over the source curve.
     void attachToSourceAxes(QwtPlotItem *item, const QwtPlotCurve *source = nullptr) const;
+
+    //! false when the result is not in the Y units of the source curve (derivative, integral).
+    virtual bool resultHasSourceUnits() const { return true; }
 
     //! Performs checks and returns the index of the source data curve if OK, -1 otherwise
     int curveIndex(const QString &curveTitle, Graph *const g);

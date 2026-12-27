@@ -4127,8 +4127,10 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
             previewGuard.curve->setPen(pen);
             previewGuard.curve->attach(previewGuard.graph->plotWidget());
         }
-        if (QwtPlotCurve *srcC = previewGuard.graph->curve(targetCurve))
+        if (QwtPlotCurve *srcC = previewGuard.graph->curve(targetCurve)) {
             previewGuard.curve->setAxis(srcC->xAxis(), srcC->yAxis());
+            PlotCurve::toShown(srcC, px, py);
+        }
         previewGuard.curve->setData(px.data(), py.data(), static_cast<int>(px.size()));
         previewGuard.graph->replot();
     };

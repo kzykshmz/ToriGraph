@@ -1641,6 +1641,7 @@ void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml)
     const double zoom = qMax(0.25, ml->pageZoom());
     const double minClearancePx = 6.0 * zoom;
     const double fallbackClearancePx = 3.0 * zoom;
+    bool anyChanged = false;
 
     for (Graph *g : ml->layersList()) {
         if (!g || g->isHidden() || !g->linkedParentLayer() || !g->plotWidget())
@@ -1769,9 +1770,14 @@ void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml)
             plt->setAxisScaleDiv(ax, prunedDiv);
             layerChanged = true;
         }
-        if (layerChanged)
+        if (layerChanged) {
             plt->replot();
+            anyChanged = true;
+        }
     }
+    // A label at the end of the axis moved the frame of its layer: put it back on the parent's.
+    if (anyChanged)
+        ml->syncChildOverlayAndInsetGeometries();
 }
 
 } // namespace LayoutLint

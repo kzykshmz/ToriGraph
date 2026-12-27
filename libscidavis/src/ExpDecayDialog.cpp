@@ -177,15 +177,17 @@ void ExpDecayDialog::activateCurve(const QString &curveName)
     graph->range(graph->curveIndex(curveName), start, end);
     // all digits: a rounded-up start would leave out the first point
     boxStart->setText(QString::number(qMin(start, end), 'g', QLocale::FloatingPointShortest));
-    const PlotCurve::DataBounds data = PlotCurve::dataBounds(c);
+    const PlotCurve::DataBounds data = PlotCurve::rawDataBounds(c);
     fill(boxYOffset, QString::number(data.minY, 'g', precision));
     if (slopes < 2)
         fill(boxAmplitude, QString::number(data.maxY - data.minY, 'g', precision));
 
     std::vector<double> x;
-    for (int i = 0; i < c->dataSize(); ++i)
-        if (c->x(i) >= qMin(start, end))
-            x.push_back(c->x(i));
+    for (int i = 0; i < c->dataSize(); ++i) {
+        const double xv = PlotCurve::dataPoint(c, i).x();
+        if (xv >= qMin(start, end))
+            x.push_back(xv);
+    }
     const std::vector<double> times = guessLifetimes(x, qMax(1, slopes));
     fill(boxFirst, QString::number(times[0], 'g', precision));
     if (slopes > 1)
@@ -278,7 +280,7 @@ void ExpDecayDialog::fit()
             fitter->setInitialGuess(f.parameter, f.value);
 
     if (fitter->setDataFromCurve(boxName->currentText(), fields.last().value,
-                                 PlotCurve::dataBounds(c).maxX)) {
+                                 PlotCurve::rawDataBounds(c).maxX)) {
         fitter->setColor(btnColor->color());
         fitter->scaleErrors(app->fit_scale_errors);
         fitter->setOutputPrecision(app->fit_output_precision);

@@ -247,7 +247,12 @@ bool FunctionCurve::loadData(int points)
         delete[] Y;
         return false;
     }
+    d_applied_dx = 0.0;
+    d_applied_dy = 0.0;
+    d_raw_y_backup.clear();
     setData(X, Y, points);
+    if (d_norm01 || d_stack_dx != 0.0 || d_stack_dy != 0.0)
+        applyStackTransformToCurrentData();
     delete[] X;
     delete[] Y;
     return true;

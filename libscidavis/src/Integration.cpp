@@ -29,6 +29,8 @@
 #include "Integration.h"
 #include "MultiLayer.h"
 #include "Legend.h"
+#include "PlotCurve.h"
+#include "QwtHistogram.h"
 #include "RecalcEngine.h"
 
 #include "SafeModalDialog.h"
@@ -71,6 +73,51 @@ void Integration::init()
     d_result = NAN;
 }
 
+void Integration::setDataCurve(int curve, double start, double end)
+{
+    d_before.clear();
+    d_after.clear();
+    QPointer<Integration> self(this);
+    Filter::setDataCurve(curve, start, end);
+    if (!self || d_init_err || !d_curve)
+        return;
+    std::vector<double> x, y;
+    // (a point of a histogram is a bin, not a table row)
+    const auto *dc = dynamic_cast<const QwtHistogram *>(d_curve)
+            ? nullptr
+            : dynamic_cast<const DataCurve *>(d_curve);
+    for (int i = 0; i < d_curve->dataSize(); ++i) {
+        if (dc && dc->isPointMasked(i))
+            continue;
+        const QPointF p = PlotCurve::dataPoint(d_curve, i);
+        if (std::isfinite(p.x()) && std::isfinite(p.y())) {
+            x.push_back(p.x());
+            y.push_back(p.y());
+        }
+    }
+    setLimits(qMin(start, end), qMax(start, end), x, y);
+}
+
+void Integration::setLimits(double from, double to, const std::vector<double> &x,
+                            const std::vector<double> &y)
+{
+    d_before.clear();
+    d_after.clear();
+    if (d_x.empty())
+        return;
+    for (size_t i = 0; i < x.size() && i < y.size(); ++i) {
+        const QPointF p(x[i], y[i]);
+        if (p.x() < from && from < d_x.front() && (d_before.empty() || p.x() > d_before[0].x()))
+            d_before.assign(1, p);
+        if (p.x() > to && to > d_x.back() && (d_after.empty() || p.x() < d_after[0].x()))
+            d_after.assign(1, p);
+    }
+    if (!d_before.empty())
+        d_from = from;
+    if (!d_after.empty())
+        d_to = to;
+}
+
 bool Integration::setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
                                    int startRow, int endRow, double xFrom, double xTo)
 {
@@ -89,6 +136,12 @@ bool Integration::setDataFromTable(Table *t, const QString &xColName, const QStr
         return false;
     d_from = d_x.front();
     d_to = d_x.back();
+    std::vector<double> x, y;
+    std::vector<size_t> rows;
+    const double inf = std::numeric_limits<double>::infinity();
+    if (RecalcManager::readTableXYData(t, xColName, yColName, startRow, endRow, -inf, inf, false, x,
+                                       y, rows))
+        setLimits(qMin(xFrom, xTo), qMax(xFrom, xTo), x, y);
     return true;
 }
 
@@ -176,7 +229,20 @@ void Integration::output()
         return;
     }
 
-    if (d_x.size() < gsl_interp_type_min_size(method_t)) {
+    // The points to interpolate: with limits between two points also the ones just outside them.
+    std::vector<double> xs, ys;
+    for (const QPointF &p : d_before) {
+        xs.push_back(p.x());
+        ys.push_back(p.y());
+    }
+    xs.insert(xs.end(), d_x.begin(), d_x.end());
+    ys.insert(ys.end(), d_y.begin(), d_y.end());
+    for (const QPointF &p : d_after) {
+        xs.push_back(p.x());
+        ys.push_back(p.y());
+    }
+
+    if (xs.size() < gsl_interp_type_min_size(method_t)) {
         if (!isSilentOrNonInteractive()) {
             QPointer<Integration> self(this);
             SafeModal::critical(
@@ -190,7 +256,7 @@ void Integration::output()
         return;
     }
 
-    gsl_interp *interpolation = gsl_interp_alloc(method_t, d_x.size());
+    gsl_interp *interpolation = gsl_interp_alloc(method_t, xs.size());
     if (!interpolation) {
         d_init_err = true;
         return;
@@ -201,14 +267,25 @@ void Integration::output()
         d_init_err = true;
         return;
     }
-    if (gsl_interp_init(interpolation, d_x.data(), d_y.data(), d_x.size()) != 0) {
+    if (gsl_interp_init(interpolation, xs.data(), ys.data(), xs.size()) != 0) {
         gsl_interp_accel_free(acc);
         gsl_interp_free(interpolation);
         d_init_err = true;
         return;
     }
 
-    d_result = gsl_interp_eval_integ(interpolation, d_x.data(), d_y.data(), d_from, d_to, acc);
+    d_result = gsl_interp_eval_integ(interpolation, xs.data(), ys.data(), d_from, d_to, acc);
+
+    if (!d_before.empty()) {
+        d_y.insert(d_y.begin(), gsl_interp_eval(interpolation, xs.data(), ys.data(), d_from, acc));
+        d_x.insert(d_x.begin(), d_from);
+        d_before.clear();
+    }
+    if (!d_after.empty()) {
+        d_y.push_back(gsl_interp_eval(interpolation, xs.data(), ys.data(), d_to, acc));
+        d_x.push_back(d_to);
+        d_after.clear();
+    }
 
     if (d_plot_result) {
         if (d_method == Linear) {
@@ -218,7 +295,7 @@ void Integration::output()
             for (size_t i = 0; i < d_x.size(); ++i) {
                 cum[i] = (d_x[i] <= d_from)
                         ? 0.0
-                        : gsl_interp_eval_integ(interpolation, d_x.data(), d_y.data(), d_from,
+                        : gsl_interp_eval_integ(interpolation, xs.data(), ys.data(), d_from,
                                                 d_x[i], acc);
             }
             d_points = int(d_x.size());

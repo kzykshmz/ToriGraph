@@ -67,10 +67,16 @@ public:
 
 protected:
     bool isDataAcceptable() const override;
+    void setDataCurve(int curve, double start, double end) override;
+    bool resultHasSourceUnits() const override { return false; }
 
 private:
     void init();
     double trapezoid();
+    //! Limits between two data points: the area reaches up to the limits, not only to the first
+    //! and last point inside them. \a x, \a y: all points of the data.
+    void setLimits(double from, double to, const std::vector<double> &x,
+                   const std::vector<double> &y);
     QString logInfo() override;
     void output() override;
 
@@ -79,6 +85,9 @@ private:
 
     double d_result;
     bool d_plot_result = true;
+    //! The data point before the lower / after the upper limit (at most one each).
+    std::vector<QPointF> d_before;
+    std::vector<QPointF> d_after;
     std::vector<double> d_last_out_x;
     std::vector<double> d_last_out_y;
 };

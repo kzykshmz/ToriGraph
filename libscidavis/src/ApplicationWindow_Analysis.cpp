@@ -1866,6 +1866,20 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             return tc ? tc->yAxis() : QwtPlot::yLeft;
         }
 
+        // Anchors and picked peaks are kept in the data coordinates of the target curve, like the
+        // points of the fit; only what is drawn and what is clicked has its stack offset.
+        QPointF shown(const QPointF &data) const
+        {
+            return PlotCurve::shownPoint(targetPlotCurve(), data.x(), data.y());
+        }
+
+        QPointF dataAt(const QPoint &pos) const
+        {
+            Plot *plt = g->plotWidget();
+            return PlotCurve::dataAt(targetPlotCurve(), plt->invTransform(targetXAxis(), pos.x()),
+                                     plt->invTransform(targetYAxis(), pos.y()));
+        }
+
         bool targetCurveBounds(double &xMin, double &xMax) const
         {
             const QwtPlotCurve *tc = targetPlotCurve();
@@ -1876,8 +1890,9 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             for (int i = 0; i < tc->dataSize(); ++i) {
                 if (dc && dc->isPointMasked(i))
                     continue;
-                const double xv = tc->x(i);
-                const double yv = tc->y(i);
+                const QPointF p = PlotCurve::dataPoint(tc, i);
+                const double xv = p.x();
+                const double yv = p.y();
                 if (!std::isfinite(xv) || !std::isfinite(yv))
                     continue;
                 if (first) {
@@ -1902,8 +1917,9 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             for (int i = 0; i < tc->dataSize(); ++i) {
                 if (dc && dc->isPointMasked(i))
                     continue;
-                const double xv = tc->x(i);
-                const double yv = tc->y(i);
+                const QPointF p = PlotCurve::dataPoint(tc, i);
+                const double xv = p.x();
+                const double yv = p.y();
                 if (std::isfinite(xv) && std::isfinite(yv))
                     pts.push_back(QPointF(xv, yv));
             }
@@ -1941,8 +1957,9 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             int bestIdx = -1;
             double bestDist = maxDistPx;
             for (int i = 0; i < anchors.size(); ++i) {
-                const double px = plt->transform(xAx, anchors[i].x());
-                const double py = plt->transform(yAx, anchors[i].y());
+                const QPointF s = shown(anchors[i]);
+                const double px = plt->transform(xAx, s.x());
+                const double py = plt->transform(yAx, s.y());
                 const double dist = std::hypot(px - double(pos.x()), py - double(pos.y()));
                 if (dist <= bestDist) {
                     bestDist = dist;
@@ -2131,8 +2148,9 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                     bool okX = false;
                     const double xv = peakTable->item(r, 1)->text().toDouble(&okX);
                     if (okX && std::isfinite(xv)) {
-                        px.append(xv);
-                        py.append(snapYToTargetCurve(xv, 0.0));
+                        const QPointF s = shown(QPointF(xv, snapYToTargetCurve(xv, 0.0)));
+                        px.append(s.x());
+                        py.append(s.y());
                     }
                 }
                 showPickedPeaks = !px.isEmpty();
@@ -2175,15 +2193,16 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
 
             QVector<double> mx(anchors.size()), my(anchors.size());
             for (int i = 0; i < anchors.size(); ++i) {
-                mx[i] = anchors[i].x();
-                my[i] = anchors[i].y();
+                const QPointF s = shown(anchors[i]);
+                mx[i] = s.x();
+                my[i] = s.y();
             }
             anchorMarkersCurve->setData(mx.constData(), my.constData(), anchors.size());
             anchorMarkersCurve->setVisible(true);
 
             if (selectedAnchorIdx >= 0 && selectedAnchorIdx < anchors.size()) {
-                const double sx = anchors[selectedAnchorIdx].x();
-                const double sy = anchors[selectedAnchorIdx].y();
+                const double sx = mx[selectedAnchorIdx];
+                const double sy = my[selectedAnchorIdx];
                 activeAnchorMarkerCurve->setData(&sx, &sy, 1);
                 activeAnchorMarkerCurve->setVisible(true);
             } else {
@@ -2199,6 +2218,11 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             }
             QVector<double> bx, by;
             evaluateAnchorBaselineSamples(anchors, useCubicSpline(), xMin, xMax, 256, bx, by);
+            for (int i = 0; i < bx.size(); ++i) {
+                const QPointF s = shown(QPointF(bx[i], by[i]));
+                bx[i] = s.x();
+                by[i] = s.y();
+            }
             if (!bx.isEmpty()) {
                 liveBaselineCurve->setData(bx.constData(), by.constData(), bx.size());
                 liveBaselineCurve->setVisible(true);
@@ -2497,11 +2521,9 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
         if (manualPeakPickActive) {
             if (ev->type() == QEvent::ContextMenu)
                 return true;
-            Plot *plt = st->g->plotWidget();
-            const int xAx = st->targetXAxis();
             if (ev->type() == QEvent::MouseButtonPress) {
                 QMouseEvent *me = static_cast<QMouseEvent *>(ev);
-                const double xv = plt->invTransform(xAx, me->pos().x());
+                const double xv = st->dataAt(me->pos()).x();
                 if (me->button() == Qt::LeftButton && std::isfinite(xv)) {
                     const double yv = st->snapYToTargetCurve(xv, 0.0);
                     if (st->addManualPeakFn)
@@ -2522,10 +2544,6 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
         if (ev->type() == QEvent::ContextMenu)
             return true;
 
-        Plot *plt = st->g->plotWidget();
-        const int xAx = st->targetXAxis();
-        const int yAx = st->targetYAxis();
-
         if (ev->type() == QEvent::MouseButtonPress) {
             QMouseEvent *me = static_cast<QMouseEvent *>(ev);
             st->lastMousePos = me->pos();
@@ -2544,8 +2562,9 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                         st->canvas->setCursor(Qt::ClosedHandCursor);
                     st->updateCanvasOverlays();
                 } else {
-                    const double xv = plt->invTransform(xAx, me->pos().x());
-                    const double freeY = plt->invTransform(yAx, me->pos().y());
+                    const QPointF clicked = st->dataAt(me->pos());
+                    const double xv = clicked.x();
+                    const double freeY = clicked.y();
                     const bool freeMode = (me->modifiers() & Qt::ShiftModifier) != 0;
                     const double yv = freeMode ? freeY : st->snapYToTargetCurve(xv, freeY);
                     if (std::isfinite(xv) && std::isfinite(yv)) {
@@ -2596,8 +2615,9 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                     return true;
                 st->dragNewlyAdded = false;
 
-                const double xv = plt->invTransform(xAx, me->pos().x());
-                const double freeY = plt->invTransform(yAx, me->pos().y());
+                const QPointF dragged = st->dataAt(me->pos());
+                const double xv = dragged.x();
+                const double freeY = dragged.y();
                 const double yv = (me->modifiers() & Qt::ShiftModifier)
                         ? st->snapYToTargetCurve(xv, freeY)
                         : freeY;
@@ -3213,13 +3233,8 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             return false;
         }
 
-        // The curve shows its data with the stack offset (and possibly the 0-1 normalisation)
-        // applied, and the baseline was found on those shown values; the table holds the
-        // original values. Both the point and the baseline under it are mapped back to the
-        // original coordinates, so the table gets y_raw - baseline_raw (no offset baked in, and
-        // the normalisation's scale undone). The fixed zero baseline means y = 0 of the data.
-        // All values are computed before the first write, so a refusal leaves the table as is.
-        const bool zeroBaseline = (bf.baselineMode() == MultiPeakFit::BaselineZero);
+        // The fitter works on the data of the curve, without its stack offset and 0-1
+        // normalisation: so does the subtraction (nothing of the display goes into the table).
         QVector<QPair<int, double>> writes;
         writes.reserve(dc->dataSize());
         for (int pt = 0; pt < dc->dataSize(); ++pt) {
@@ -3228,25 +3243,10 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                 continue;
             if ((xCol && xCol->isMasked(row)) || srcYCol->isMasked(row))
                 continue;
-            const double xv = dc->x(pt);
-            const double yv = dc->y(pt);
-            if (!std::isfinite(xv) || !std::isfinite(yv))
+            const QPointF p = PlotCurve::dataPoint(dc, pt);
+            if (!std::isfinite(p.x()) || !std::isfinite(p.y()))
                 continue;
-            double rawY = 0.0;
-            double rawBase = 0.0;
-            if (!dc->displayToRaw(xv, yv, nullptr, &rawY)
-                || (!zeroBaseline && !dc->displayToRaw(xv, evalBaseAtX(xv), nullptr, &rawBase))) {
-                if (st->app->statusBar()) {
-                    st->app->statusBar()->showMessage(
-                            ApplicationWindow::tr("The original values of curve \"%1\" cannot be "
-                                                  "recovered from its 0-1 normalization; the "
-                                                  "result cannot be written to the worksheet.")
-                                    .arg(curveName),
-                            8000);
-                }
-                return false;
-            }
-            const double outY = rawY - rawBase;
+            const double outY = p.y() - evalBaseAtX(p.x());
             if (std::isfinite(outY))
                 writes.append(qMakePair(row, outY));
         }
@@ -3835,8 +3835,9 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                 if (nPts >= 3) {
                     QVector<double> xv(nPts), yv(nPts);
                     for (int k = 0; k < nPts; ++k) {
-                        xv[k] = srcCurve->x(k);
-                        yv[k] = srcCurve->y(k);
+                        const QPointF p = PlotCurve::dataPoint(srcCurve, k);
+                        xv[k] = p.x();
+                        yv[k] = p.y();
                     }
                     std::unique_ptr<Graph> probeGr(new Graph(nullptr, nullptr, Qt::Widget));
                     QwtPlotCurve *probeCurve = new QwtPlotCurve(targetCurve);

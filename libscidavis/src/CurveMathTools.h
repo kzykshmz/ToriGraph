@@ -40,6 +40,9 @@ public:
         DivideByRefX = 6
     };
 
+    //! Why no result came out of the points of two curves: X ranges that do not overlap, or no
+    //! finite value. For the message after simpleCurveMath() / fillBetweenCurves() returned null.
+    static QString curvePairProblem(Graph *g, const QString &curveA, const QString &curveB);
     static QwtPlotCurve *simpleCurveMath(ApplicationWindow *app, Graph *g,
                                          const QString &curveA, const QString &curveB,
                                          MathOp op, bool useUnionGrid = false);
@@ -64,7 +67,11 @@ public:
                                                double refValue = 0.0);
     //! Puts a result curve on the axes of the curve it was computed from (only when that curve is
     //! in g), so the result of a right-axis curve does not land on the left axis and widen it.
-    static void attachToSourceAxes(Graph *g, QwtPlotCurve *result, const QwtPlotCurve *source);
+    //! The result (in data coordinates) also gets the stack offset / 0-1 normalisation of source;
+    //! sameUnits is false for a result not in the Y units of source, see
+    //! PlotCurve::followStackTransform().
+    static void attachToSourceAxes(Graph *g, QwtPlotCurve *result, const QwtPlotCurve *source,
+                                   bool sameUnits = true);
     static QVector<QPointF> findCurveIntersections(Graph *g, const QString &curveA,
                                                    const QString &curveB,
                                                    bool markOnGraph = true,

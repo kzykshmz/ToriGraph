@@ -3161,6 +3161,7 @@ No line	線なし
 No match found	一致する項目が見つかりません
 No numeric worksheets are open.	数値データを含むワークシートが開かれていません。
 No release notes provided for this version.	このバージョンのリリースノートはありません。
+No result can be computed from the points of "%1" and "%2".	"%1" と "%2" の点からは結果を計算できません。
 No to A&ll	すべていいえ(&L)
 No to All	すべていいえ
 No unmasked points in ROI	ROI内にマスク解除データ点がありません
@@ -6125,6 +6126,7 @@ This release does not publish a SHA-256 checksum, so ToriGraph cannot verify the
 This release does not publish a SHA-256 checksum, so automatic installation is blocked.	このリリースには SHA-256 チェックサムが公開されていないため、自動インストールをブロックしました。
 PowerPoint Paste Scale (%):	PowerPoint 貼付倍率 (%):
 The PowerPoint link currently points to another ToriGraph installation (%1) instead of this program (%2). Double-clicking the graph in PowerPoint will open that copy.	PowerPoint 連携の登録先が、現在起動中のプログラム (%2) ではなく別の場所の ToriGraph (%1) を指しています。PowerPoint 上でグラフをダブルクリックすると、そちらのプログラムが開きます。
+The X ranges of the curves do not overlap: "%1" from %2 to %3, "%4" from %5 to %6.	曲線の X 範囲が重なっていません: "%1" は %2 から %3、"%4" は %5 から %6 です。
 The embedded project data exceeds the 128 MB PowerPoint limit (%1 MB).	埋め込むプロジェクトデータが PowerPoint の上限 128 MB を超えています (%1 MB)。
 Do&n't Save	保存しない(&N)
 Area	面グラフ	CurvesDialog
@@ -6842,6 +6844,7 @@ Keep Fit	グラフへ確定
 Kissinger Analysis (TDS/DSC)...	Kissinger解析 (TDS/DSC)...
 Kissinger input taken from peak-fit centres (peak %1): %2.	Kissinger の入力にピーク分離の中心温度 (ピーク %1) を使いました: %2。
 Kissinger: %1 heating rate(s) were given for %2 peak-fit source(s). Enter exactly one heating rate per source, in this order: %3.	Kissinger: ピーク分離の結果 %2 件に対して昇温速度が %1 個指定されました。結果 1 件につき昇温速度を 1 個ずつ、次の順に入力してください: %3。解析は行っていません。
+Kissinger: %1 heating rate(s) were given for %2 peak temperature(s). Enter exactly one heating rate per peak temperature, in the same order.	Kissinger: ピーク温度 %2 個に対して昇温速度が %1 個指定されました。ピーク温度 1 個につき昇温速度を 1 個ずつ、同じ順に入力してください。解析は行っていません。
 Kissinger: %1 heating rate(s) were given for %2 peak-fit source(s); the extra entries were ignored.	Kissinger: ピーク分離の結果 %2 件に対して昇温速度が %1 個指定されました。余った分は使っていません。
 Kissinger: %1 heating rate(s) were given for %2 selected TDS column(s); the extra entries were ignored.	Kissinger: 選んだ TDS 曲線の列 %2 本に対して昇温速度が %1 個指定されました。余った分は使っていません。
 Kissinger: %1 of %2 pair(s) excluded (%3).	Kissinger: %2 組中 %1 組を除外しました (%3)。

@@ -1016,9 +1016,33 @@ void PlotCurve::applyStackTransformToCurrentData()
     if (d_norm01) {
         if (d_raw_y_backup.size() != n)
             d_raw_y_backup = ys;
-        double minY = 0.0;
-        double span = 0.0;
-        stackNormalizeRange(&minY, &span);
+        // Masked points do not set the range, unless there are no others.
+        const auto *self = dynamic_cast<const DataCurve *>(this);
+        Column *xCol = nullptr;
+        Column *yCol = nullptr;
+        if (self && self->hasAnyMaskedPoints())
+            self->resolveColumns(xCol, yCol);
+        double minY = 1e300;
+        double maxY = -1e300;
+        const auto scan = [&](bool masked) {
+            for (int i = 0; i < n; ++i) {
+                if (std::isfinite(ys[i])
+                    && (masked || !self || !self->isPointMaskedFast(i, xCol, yCol))) {
+                    minY = qMin(minY, ys[i]);
+                    maxY = qMax(maxY, ys[i]);
+                }
+            }
+        };
+        scan(false);
+        if (!(maxY >= minY))
+            scan(true);
+        double span = (maxY > minY) ? (maxY - minY) : 0.0;
+        if (d_norm_src_span > 0.0) {
+            minY = d_norm_src_min;
+            span = d_norm_src_span;
+        }
+        d_norm_min = minY;
+        d_norm_span = (maxY >= minY || d_norm_src_span > 0.0) ? span : -1.0;
         for (int i = 0; i < n; ++i) {
             if (std::isfinite(ys[i]))
                 ys[i] = (span > 1e-300) ? ((ys[i] - minY) / span) : 0.0;
@@ -1051,6 +1075,10 @@ void PlotCurve::copyStackTransform(const PlotCurve *src)
     d_applied_dx = src->d_applied_dx;
     d_applied_dy = src->d_applied_dy;
     d_norm01 = src->d_norm01;
+    d_norm_src_min = src->d_norm_src_min;
+    d_norm_src_span = src->d_norm_src_span;
+    d_norm_min = src->d_norm_min;
+    d_norm_span = src->d_norm_span;
     d_raw_y_backup = src->d_raw_y_backup;
 
     if (DataCurve *dc = dynamic_cast<DataCurve *>(this)) {
@@ -1061,35 +1089,22 @@ void PlotCurve::copyStackTransform(const PlotCurve *src)
     }
 }
 
+void PlotCurve::applyStackTransformOf(const PlotCurve *src)
+{
+    setStackNormalizeSource(src->d_norm_src_min, src->d_norm_src_span);
+    setStackNormalize01(src->d_norm01);
+    setStackOffset(src->d_stack_dx, src->d_stack_dy);
+}
+
 bool PlotCurve::stackNormalizeRange(double *minY, double *span) const
 {
-    if (!d_norm01 || d_raw_y_backup.isEmpty() || d_raw_y_backup.size() != dataSize())
-        return false;
-    const auto *dc = dynamic_cast<const DataCurve *>(this);
-    Column *xCol = nullptr;
-    Column *yCol = nullptr;
-    if (dc && dc->hasAnyMaskedPoints())
-        dc->resolveColumns(xCol, yCol);
-    double lo = 1e300;
-    double hi = -1e300;
-    const auto scan = [&](bool masked) {
-        for (int i = 0; i < d_raw_y_backup.size(); ++i) {
-            const double v = d_raw_y_backup[i];
-            if (std::isfinite(v) && (masked || !dc || !dc->isPointMaskedFast(i, xCol, yCol))) {
-                lo = qMin(lo, v);
-                hi = qMax(hi, v);
-            }
-        }
-    };
-    scan(false);
-    if (!(hi >= lo))
-        scan(true); // only masked points
-    if (!(hi >= lo))
+    if (!d_norm01 || d_raw_y_backup.isEmpty() || d_raw_y_backup.size() != dataSize()
+        || d_norm_span < 0.0)
         return false;
     if (minY)
-        *minY = lo;
+        *minY = d_norm_min;
     if (span)
-        *span = (hi > lo) ? (hi - lo) : 0.0;
+        *span = d_norm_span;
     return true;
 }
 
@@ -1122,6 +1137,90 @@ bool PlotCurve::displayToRaw(double dispX, double dispY, double *rawX, double *r
     return true;
 }
 
+//! shown - offset without the rounding error of the addition: 0.1 shown at 0.6 is 0.1 again and
+//! not 0.0999..98, which a range starting at 0.1 would leave out.
+static double withoutOffset(double shown, double offset)
+{
+    const double v = shown - offset;
+    const double size = qMax(std::fabs(shown), std::fabs(offset));
+    if (offset == 0.0 || !std::isfinite(v) || !(size > 1e-280))
+        return v;
+    const double unit = std::pow(10.0, 14.0 - std::floor(std::log10(size)));
+    const double r = std::isfinite(unit) ? std::round(v * unit) / unit : v;
+    return (r + offset == shown) ? r : v; // more digits than that: keep them
+}
+
+QPointF PlotCurve::dataPoint(const QwtPlotCurve *c, int i)
+{
+    const double sx = c->x(i);
+    const double sy = c->y(i);
+    const auto *pc = dynamic_cast<const PlotCurve *>(c);
+    if (!pc)
+        return QPointF(sx, sy);
+    // The kept values, not the scaling undone: they are exact, and exist for a flat curve too.
+    const double y = (pc->d_norm01 && pc->d_raw_y_backup.size() == pc->dataSize())
+            ? pc->d_raw_y_backup.at(i)
+            : withoutOffset(sy, pc->d_applied_dy);
+    return QPointF(withoutOffset(sx, pc->d_applied_dx), y);
+}
+
+QPointF PlotCurve::shownPoint(const QwtPlotCurve *c, double x, double y)
+{
+    const auto *pc = dynamic_cast<const PlotCurve *>(c);
+    if (!pc)
+        return QPointF(x, y);
+    double lo = 0.0;
+    double span = 0.0;
+    if (pc->stackNormalizeRange(&lo, &span))
+        y = (span > 1e-300) ? (y - lo) / span : 0.0;
+    return QPointF(x + pc->d_applied_dx, y + pc->d_applied_dy);
+}
+
+QPointF PlotCurve::dataAt(const QwtPlotCurve *c, double x, double y)
+{
+    const auto *pc = dynamic_cast<const PlotCurve *>(c);
+    if (!pc)
+        return QPointF(x, y);
+    double lo = 0.0;
+    double span = 0.0;
+    y = withoutOffset(y, pc->d_applied_dy);
+    if (pc->stackNormalizeRange(&lo, &span))
+        y = lo + y * span;
+    return QPointF(withoutOffset(x, pc->d_applied_dx), y);
+}
+
+void PlotCurve::toShown(const QwtPlotCurve *c, std::vector<double> &x, std::vector<double> &y)
+{
+    for (size_t i = 0; i < x.size() && i < y.size(); ++i) {
+        const QPointF p = shownPoint(c, x[i], y[i]);
+        x[i] = p.x();
+        y[i] = p.y();
+    }
+}
+
+void PlotCurve::setStackNormalizeSource(double minY, double span)
+{
+    const bool ok = std::isfinite(minY) && std::isfinite(span) && span > 1e-300;
+    d_norm_src_min = ok ? minY : 0.0;
+    d_norm_src_span = ok ? span : 0.0;
+}
+
+void PlotCurve::followStackTransform(const QwtPlotCurve *srcCurve, bool sameScale)
+{
+    const auto *src = dynamic_cast<const PlotCurve *>(srcCurve);
+    if (!src || src == this)
+        return;
+    if (src->d_norm01) {
+        double lo = 0.0;
+        double span = 0.0;
+        if (sameScale && src->stackNormalizeRange(&lo, &span))
+            setStackNormalizeSource(lo, span);
+        setStackNormalize01(true);
+    }
+    if (src->d_stack_dx != 0.0 || src->d_stack_dy != 0.0)
+        setStackOffset(src->d_stack_dx, src->d_stack_dy);
+}
+
 void PlotCurve::setSymbolSkip(int everyN)
 {
     const int clamped = qMax(0, everyN);
@@ -1136,13 +1235,15 @@ int PlotCurve::symbolSkip() const
     return d_symbol_skip;
 }
 
-PlotCurve::DataBounds PlotCurve::dataBounds(const QwtPlotCurve *c)
+template<typename PointAt>
+static PlotCurve::DataBounds finiteBounds(const QwtPlotCurve *c, PointAt pointAt)
 {
     bool any = false;
     double minX = 0.0, maxX = 0.0, minY = 0.0, maxY = 0.0;
     for (int i = 0; i < int(c->dataSize()); ++i) {
-        const double vx = c->x(i);
-        const double vy = c->y(i);
+        const QPointF p = pointAt(i);
+        const double vx = p.x();
+        const double vy = p.y();
         if (!std::isfinite(vx) || !std::isfinite(vy))
             continue;
         minX = any ? qMin(minX, vx) : vx;
@@ -1154,6 +1255,16 @@ PlotCurve::DataBounds PlotCurve::dataBounds(const QwtPlotCurve *c)
     if (!any)
         return { c->minXValue(), c->maxXValue(), c->minYValue(), c->maxYValue() };
     return { minX, maxX, minY, maxY };
+}
+
+PlotCurve::DataBounds PlotCurve::dataBounds(const QwtPlotCurve *c)
+{
+    return finiteBounds(c, [c](int i) { return QPointF(c->x(i), c->y(i)); });
+}
+
+PlotCurve::DataBounds PlotCurve::rawDataBounds(const QwtPlotCurve *c)
+{
+    return finiteBounds(c, [c](int i) { return dataPoint(c, i); });
 }
 
 QwtDoubleRect PlotCurve::boundingRect() const

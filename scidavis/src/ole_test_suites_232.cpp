@@ -9,25 +9,35 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Convolution.h"
+#include "CurveMathTools.h"
 #include "ExtraPlotTypes.h"
 #include "Folder.h"
 #include "Graph.h"
 #include "GraphStatsAndSurfaceFit.h"
+#include "Integration.h"
 #include "LayerDialog.h"
 #include "Legend.h"
 #include "Matrix.h"
 #include "MultiLayer.h"
+#include "OriginGadgets.h"
 #include "Plot.h"
+#include "PlotCurve.h"
 #include "Spectrogram.h"
 #include "Table.h"
 
 #include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_layout.h>
 #include <qwt_scale_div.h>
 
 #include <cmath>
+#include <functional>
 
 namespace {
 int g232Failures = 0;
@@ -50,6 +60,42 @@ double axisHigh(Graph *g, int axis)
 {
     const QwtScaleDiv *d = g->plotWidget()->axisScaleDiv(axis);
     return qMax(d->lowerBound(), d->upperBound());
+}
+
+//! Presses OK in the dialog that  show opens, then Cancel. Returns the text of the message that
+//! came in between (empty: none) and whether the dialog was open again after it.
+QString messageAfterOk(const std::function<void()> &show, bool *openAgain,
+                       const std::function<void(QDialog *)> &fill = nullptr)
+{
+    QString text;
+    int step = 0;
+    *openAgain = false;
+    const QVariant before = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    QTimer timer;
+    timer.setInterval(30);
+    QObject::connect(&timer, &QTimer::timeout, [&]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (auto *box = qobject_cast<QMessageBox *>(modal)) {
+            text = box->text();
+            box->reject();
+        } else if (auto *dlg = qobject_cast<QDialog *>(modal)) {
+            auto *buttons = dlg->findChild<QDialogButtonBox *>();
+            if (step++ == 0 && buttons && buttons->button(QDialogButtonBox::Ok)) {
+                if (fill)
+                    fill(dlg);
+                buttons->button(QDialogButtonBox::Ok)->click();
+            } else {
+                *openAgain = true;
+                dlg->reject();
+            }
+        }
+    });
+    timer.start();
+    show();
+    timer.stop();
+    qApp->setProperty("torigraph_noninteractive", before);
+    return text;
 }
 
 //! Every number of a correlation matrix is inside its cell and centred there.
@@ -275,6 +321,344 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
             check232(std::fabs(axisHigh(g, QwtPlot::xBottom) - 0.84) < 1e-9,
                      "d: time axis does not follow times below 1");
         }
+    }
+
+    // --- 232e: the stack offset is a display setting: the gadgets read the values of the data ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Stack232"), 11, 3);
+        for (int r = 0; r < 11; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, 2 * r + 1);
+            t->setCell(r, 2, 3 * r + 2);
+        }
+        MultiLayer *ml = mw->multilayerPlot(
+                t, QStringList() << t->colName(1) << t->colName(2), Graph::Line);
+        Graph *g = ml->activeGraph();
+        g->setStackOffsets(1, 15.0, 5.0);
+        const auto *pc = dynamic_cast<const PlotCurve *>(g->curve(1));
+        const double dx = pc ? pc->x(0) : 0.0;
+        const double dy = pc ? pc->y(0) - 2.0 : 0.0;
+        check232(dx > 0.1 && dy > 1.0, "e: test set-up");
+        auto near232 = [](double a, double b) { return std::fabs(a - b) < 1e-6; };
+
+        DeltaCursorTool *delta = DeltaCursorTool::attach(mw, g);
+        delta->setTargetCurve(t->colName(2));
+        delta->setCursorPositions(2.0 + dx, 8.0 + dx);
+        const DeltaCursorTool::Readout r = delta->currentReadout();
+        check232(near232(r.x1, 2) && near232(r.y1, 8) && near232(r.x2, 8) && near232(r.y2, 26)
+                         && near232(r.area, 102) && near232(r.minY, 8) && near232(r.maxY, 26),
+                 "e: delta cursors read shifted values");
+
+        VerticalCursorTool *cursor = VerticalCursorTool::attachCursor(mw, g, false);
+        cursor->setCursorX(5.0 + dx);
+        const auto values = cursor->interpolatedValues();
+        check232(values.size() == 2 && near232(values.at(1).second, 17),
+                 "e: vertical cursor reads shifted values");
+
+        RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::Integrate);
+        roi->setTargetCurve(t->colName(2));
+        roi->setRoiRect(QRectF(2.0 + dx, dy, 6.0, 40.0));
+        roi->setIntegrateBaseline(RoiGadgetTool::BaseYZero);
+        check232(near232(roi->primaryMetric(), 102), "e: ROI integral uses shifted values");
+        roi->setGadgetMode(RoiGadgetTool::RegionStats);
+        check232(near232(roi->primaryMetric(), 17), "e: ROI mean uses shifted values");
+        roi->setGadgetMode(RoiGadgetTool::QuickFit);
+        roi->keepFittedCurveOnGraph();
+        const QwtPlotCurve *kept = g->curve(g->curves() - 1);
+        const QPointF first(kept->x(0), kept->y(0));
+        check232(g->curves() == 3 && near232(first.y() - dy, 3 * (first.x() - dx) + 2),
+                 "e: kept fit is not drawn on the shifted curve");
+        check232(near232(PlotCurve::dataPoint(kept, 0).y(), 3 * (first.x() - dx) + 2),
+                 "e: table of the kept fit has shifted values");
+        RoiGadgetTool::clearGadget(g);
+    }
+
+    // --- 232f: a result box dragged by the user stays where it is ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Arr232"), 5, 2);
+        for (int r = 0; r < 5; ++r) {
+            const double temp = 300.0 + 50.0 * r;
+            t->setCell(r, 0, temp);
+            t->setCell(r, 1, 1e13 * std::exp(-80000.0 / (8.314 * temp)));
+        }
+        const auto res = CurveMathTools::createArrheniusPlot(mw, t, t->colName(0), t->colName(1));
+        Graph *g = res.plot ? res.plot->activeGraph() : nullptr;
+        check232(g != nullptr, "f: no Arrhenius graph");
+        if (g) {
+            Legend *box = nullptr;
+            for (int id : g->textMarkerKeys()) {
+                if (Legend *m = g->textMarker(id))
+                    if (m != g->legend() && m->text().contains(QLatin1String("mol")))
+                        box = m;
+            }
+            check232(box != nullptr, "f: no result box");
+            if (box) {
+                box->setOriginCoord(1.6, 2.0);
+                box->setAutoCallout(false); // what a drag or an arrow key does
+                emit g->modifiedGraph();
+                check232(std::fabs(box->xValue() - 1.6) < 1e-9 && std::fabs(box->yValue() - 2.0) < 1e-9,
+                         "f: result box jumped back");
+            }
+
+            // 232g: and the default graph is readable
+            check232(axisHigh(g, QwtPlot::yLeft) - axisLow(g, QwtPlot::yLeft) < 1.7 * 16.0,
+                     "g: Y axis much longer than the data");
+            Plot *p = g->plotWidget();
+            const QwtValueList major = p->axisScaleDiv(QwtPlot::xBottom)->ticks(QwtScaleDiv::MajorTick);
+            const int labelWidth = p->axisScaleDraw(QwtPlot::xBottom)
+                                           ->label(2.5)
+                                           .textSize(p->axisWidget(QwtPlot::xBottom)->font())
+                                           .width();
+            check232(major.size() >= 2
+                             && p->transform(QwtPlot::xBottom, major[1]) - p->transform(QwtPlot::xBottom, major[0])
+                                     > labelWidth,
+                     "g: X tick labels run into each other");
+            check232(g->legend() && g->legend()->rect().width() < p->canvas()->width(),
+                     "g: legend wider than the frame");
+            for (Graph *layer : res.plot->layersList()) {
+                if (layer->linkedParentLayer() != g)
+                    continue;
+                const auto frame = [&res](Graph *l) {
+                    const QwtPlotCanvas *c = l->plotWidget()->canvas();
+                    return QRect(c->mapTo(res.plot, QPoint(0, 0)), c->size());
+                };
+                const QRect a = frame(g), b = frame(layer);
+                check232(std::abs(a.left() - b.left()) <= 1 && std::abs(a.right() - b.right()) <= 1,
+                         "g: the frame of the temperature axis is beside that of the graph");
+            }
+        }
+    }
+
+    // --- 232h: hkl labels and the legend of an XRD pattern stay where the user puts them ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Xrd232"), 401, 2);
+        for (int r = 0; r < 401; ++r) {
+            const double x = 30.0 + 0.1 * r;
+            double y = 10.0;
+            for (double c : { 38.47, 44.72, 65.10 })
+                y += 500.0 * std::exp(-0.5 * std::pow((x - c) / 0.2, 2));
+            t->setCell(r, 0, x);
+            t->setCell(r, 1, y);
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        Graph *g = ml->activeGraph();
+        const QVector<int> before = g->textMarkerKeys();
+        const auto res = CurveMathTools::analyzeXRD(mw, g, t->colName(1), 1.540598, 0.05, 0.9,
+                                                    QStringLiteral("fcc"), true, false, false);
+        Legend *hkl = nullptr;
+        for (int id : g->textMarkerKeys())
+            if (!before.contains(id) && g->textMarker(id) != g->legend())
+                hkl = g->textMarker(id);
+        check232(res.valid && hkl != nullptr, "h: no hkl label");
+        // Each label stands at its peak, also after the axis range changed.
+        const auto atPeaks = [&]() {
+            for (double c : { 38.47, 44.72, 65.10 }) {
+                bool found = false;
+                for (int id : g->textMarkerKeys()) {
+                    const Legend *l = g->textMarker(id);
+                    const double px = g->plotWidget()->transform(QwtPlot::xBottom, c);
+                    found = found || (!before.contains(id) && l != g->legend()
+                                      && std::fabs(l->rect().center().x() - px) < 12.0);
+                }
+                if (!found)
+                    return false;
+            }
+            return true;
+        };
+        check232(atPeaks(), "h: hkl labels are not at their peaks");
+        g->setScale(QwtPlot::xBottom, 20.0, 90.0);
+        g->replot();
+        emit g->modifiedGraph();
+        g->replot();
+        check232(atPeaks(), "h: hkl labels do not follow the axis");
+        if (hkl) {
+            hkl->setOriginCoord(50.0, 300.0);
+            hkl->setAutoCallout(false);
+            emit g->modifiedGraph();
+            check232(std::fabs(hkl->xValue() - 50.0) < 1e-9 && std::fabs(hkl->yValue() - 300.0) < 1e-9,
+                     "h: hkl label jumped back");
+        }
+        if (g->legend()) {
+            g->placeLegendAnchor(Graph::LegendBottomLeft, nullptr, 12);
+            const QPoint pos = g->legend()->rect().topLeft();
+            emit g->modifiedGraph();
+            check232(g->legend()->rect().topLeft() == pos, "h: legend jumped back");
+        }
+    }
+
+    // --- 232o: the label of a significance bracket follows the axes until the user drags it ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Bracket232"), 6, 2);
+        for (int r = 0; r < 6; ++r) {
+            t->setCell(r, 0, 10.0 + 0.1 * r);
+            t->setCell(r, 1, 20.0 + 0.1 * r);
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(0) << t->colName(1), Graph::Box);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        const QVector<int> before = g ? g->textMarkerKeys() : QVector<int>();
+        GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(
+                mw, t, QStringList() << t->colName(0) << t->colName(1), g);
+        Legend *stars = nullptr;
+        for (int id : g ? g->textMarkerKeys() : QVector<int>())
+            if (!before.contains(id) && g->textMarker(id) != g->legend())
+                stars = g->textMarker(id);
+        check232(stars != nullptr, "o: no bracket label");
+        if (stars) {
+            const auto centred = [&]() { // groups at 1 and 2
+                return std::fabs(stars->rect().center().x() - g->plotWidget()->transform(QwtPlot::xBottom, 1.5)) < 12.0;
+            };
+            check232(centred(), "o: bracket label is not over the middle of its bracket");
+            g->setScale(QwtPlot::xBottom, 0.0, 8.0);
+            g->replot();
+            emit g->modifiedGraph();
+            g->replot();
+            check232(centred(), "o: bracket label does not follow the axis");
+            stars->setOriginCoord(3.0, 12.0);
+            stars->setAutoCallout(false);
+            emit g->modifiedGraph();
+            check232(std::fabs(stars->xValue() - 3.0) < 1e-9, "o: bracket label jumped back");
+        }
+    }
+
+    // --- 232i: convolution returns one value per row, without the FFT padding ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Conv232"), 100, 2);
+        for (int r = 0; r < 100; ++r)
+            t->setCell(r, 0, 1.0);
+        t->setCell(0, 1, 1.0);
+        t->setCell(1, 1, 2.0);
+        t->setCell(2, 1, 1.0);
+        Convolution conv(mw, t, t->colName(0), t->colName(1));
+        check232(conv.run() && t->numCols() == 4, "i: convolution failed");
+        check232(t->numRows() == 100, "i: source table lengthened");
+        bool same = t->numCols() == 4;
+        for (int r = 0; same && r < 100; ++r) {
+            const double want = (r == 0 || r == 99) ? 3.0 : 4.0;
+            same = std::fabs(t->cell(r, 3) - want) < 1e-9 && t->cell(r, 2) == r + 1;
+        }
+        check232(same, "i: values differ from the direct sum");
+    }
+
+    // --- 232j: integration limits between two data points ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Int232"), 11, 2);
+        for (int r = 0; r < 11; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, r * r);
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        const auto area = [&](bool fromTable, double from, double to, Integration::InterpolationMethod m) {
+            Integration in(mw, ml->activeGraph());
+            in.setSilent(true);
+            in.setPlotResult(false);
+            if (fromTable)
+                in.setDataFromTable(t, t->colName(0), t->colName(1), 0, -1, from, to);
+            else
+                in.setDataFromCurve(t->colName(1), from, to);
+            in.setMethod(m);
+            return in.run() ? in.result() : -1.0;
+        };
+        for (bool fromTable : { false, true }) {
+            check232(std::fabs(area(fromTable, 2, 6, Integration::Linear) - 70.0) < 1e-9
+                             && std::fabs(area(fromTable, -3, 20, Integration::Linear) - 335.0) < 1e-9,
+                     "j: area between data points changed");
+            // trapezoids 1.5..2, 2..6, 6..6.5
+            check232(std::fabs(area(fromTable, 1.5, 6.5, Integration::Linear) - (1.625 + 70.0 + 19.625)) < 1e-9,
+                     "j: linear area does not reach the limits");
+            check232(std::fabs(area(fromTable, 1.5, 6.5, Integration::Akima) - (274.625 - 3.375) / 3.0) < 1e-9,
+                     "j: Akima area does not reach the limits");
+        }
+    }
+
+    // --- 232k: two curves without a common X range: a message, and the dialog stays open ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Apart232"), 5, 4);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, 1.0);
+            t->setCell(r, 2, r + 20);
+            t->setCell(r, 3, 2.0);
+        }
+        t->setColPlotDesignation(2, SciDAVis::X);
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        Graph *g = ml->activeGraph();
+        g->insertCurve(t, t->colName(2), t->colName(3), Graph::Line);
+        bool again = false;
+        const QString math = messageAfterOk([&]() { CurveMathTools::showCurveMathDialog(mw, g); }, &again);
+        check232(math.contains(QLatin1String("20")) && math.contains(QLatin1String("24")) && again,
+                 "k: Simple Curve Math closed without a message");
+        const QString fill = messageAfterOk([&]() { CurveMathTools::showFillBetweenDialog(mw, g); }, &again);
+        check232(fill.contains(QLatin1String("20")) && fill.contains(QLatin1String("24")) && again,
+                 "k: Fill Area Between Curves closed without a message");
+        check232(g->curves() == 2, "k: something was drawn");
+    }
+
+    // --- 232l: a curve is drawn as its type says also before the project was saved and opened ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Style232"), 5, 2);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, r % 2);
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        Graph *g = ml->activeGraph();
+        for (int type : { int(Graph::Scatter), int(Graph::Line), int(Graph::Spline),
+                          int(Graph::HorizontalSteps), int(Graph::VerticalSteps) }) {
+            g->insertCurve(t, t->colName(0), t->colName(1), type);
+            const QwtPlotCurve *c = g->curve(g->curves() - 1);
+            const int style = c->style();
+            const bool fitted = c->testCurveAttribute(QwtPlotCurve::Fitted);
+            const bool inverted = c->testCurveAttribute(QwtPlotCurve::Inverted);
+            CurveLayout cl = g->initCurveLayout(type, 1);
+            g->updateCurveLayout(g->curves() - 1, &cl);
+            check232(c->style() == style && c->testCurveAttribute(QwtPlotCurve::Fitted) == fitted
+                             && c->testCurveAttribute(QwtPlotCurve::Inverted) == inverted,
+                     "l: insertCurve() draws the curve in another style than its type");
+        }
+    }
+
+    // --- 232m: the average of curves of different length: no SD where there is one curve only ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Avg232"), 5, 4);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, 1.0);
+            t->setCell(r, 2, r + 10);
+            t->setCell(r, 3, 3.0);
+        }
+        t->setColPlotDesignation(2, SciDAVis::X);
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        Graph *g = ml->activeGraph();
+        g->insertCurve(t, t->colName(2), t->colName(3), Graph::Line);
+        Table *avg = nullptr;
+        CurveMathTools::averageMultipleCurves(mw, g, QStringList(), 15, true, &avg);
+        check232(avg && avg->numRows() == 10, "m: average of two curves that do not overlap");
+        if (avg)
+            check232(avg->text(0, 1).toDouble() == 1.0 && avg->text(9, 1).toDouble() == 3.0
+                             && avg->text(0, 2).isEmpty() && avg->text(9, 3).isEmpty(),
+                     "m: a standard deviation of one curve is given");
+        check232(g->curves() == 3, "m: a band without a standard deviation is drawn");
+    }
+
+    // --- 232n: Kissinger dialog with fewer heating rates than temperatures ---
+    {
+        bool again = false;
+        const int windows = mw->windowsList().size();
+        const QString msg = messageAfterOk(
+                [&]() { CurveMathTools::showKissingerDialog(mw); }, &again, [](QDialog *dlg) {
+                    for (QComboBox *cb : dlg->findChildren<QComboBox *>())
+                        if (cb->findData(2) >= 0 && cb->isVisible()
+                            && cb->itemText(cb->findData(2)).contains(QStringLiteral("Tp"))) {
+                            cb->setCurrentIndex(cb->findData(2));
+                            break;
+                        }
+                    for (QLineEdit *le : dlg->findChildren<QLineEdit *>())
+                        if (le->isVisible() && le->text() == QLatin1String("100, 200, 400"))
+                            le->setText(QStringLiteral("100, 200, 300, 400"));
+                });
+        check232(msg.contains(QLatin1Char('4')) && msg.contains(QLatin1Char('3'))
+                         && mw->windowsList().size() == windows,
+                 "n: rates and temperatures of different number were paired");
     }
 
     if (g232Failures == 0)

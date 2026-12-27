@@ -232,11 +232,10 @@ QwtPlotCurve *createNormalizedCurveOnGraph(ApplicationWindow *app, Graph *g,
                     || (yMaskCol && yMaskCol->isMasked(row))))
                 continue;
         }
-        double vx = src->x(i);
-        double vy = src->y(i);
-        if (std::isfinite(vx) && std::isfinite(vy)) {
-            xs.push_back(vx);
-            ys.push_back(vy);
+        const QPointF p = PlotCurve::dataPoint(src, i);
+        if (std::isfinite(p.x()) && std::isfinite(p.y())) {
+            xs.push_back(p.x());
+            ys.push_back(p.y());
         }
     }
     const int n = static_cast<int>(xs.size());
@@ -303,6 +302,7 @@ QwtPlotCurve *createNormalizedCurveOnGraph(ApplicationWindow *app, Graph *g,
     dc->setPen(QPen(QColor(25, 130, 75), 2));
     // 元の曲線と同じ軸に付ける（右軸の曲線の正規化が左軸に付いて左軸を広げないように）。
     dc->setAxis(src->xAxis(), src->yAxis());
+    dc->followStackTransform(src, false);
     g->insertPlotItem(dc, Graph::Line);
     g->updatePlot();
     return dc;
@@ -2761,8 +2761,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
         std::vector<double> xv(static_cast<size_t>(nPts), 0.0);
         std::vector<double> yv(static_cast<size_t>(nPts), 0.0);
         for (int i = 0; i < nPts; ++i) {
-            xv[size_t(i)] = newPrimary->x(i);
-            yv[size_t(i)] = newPrimary->y(i);
+            const QPointF p = PlotCurve::dataPoint(newPrimary, i);
+            xv[size_t(i)] = p.x();
+            yv[size_t(i)] = p.y();
         }
         syncXYResultTable(safeResultTable, xv, yv);
     } else if (safeResultTable) {
@@ -4793,7 +4794,7 @@ void XFunctionDialogFrame::updateRangeFromCurrentSelection()
             if (d_graph->rangeSelectorsEnabled()) {
                 if (QwtPlotCurve *c = d_graph->curve(ci)) {
                     if (c->dataSize() > 0) {
-                        const PlotCurve::DataBounds data = PlotCurve::dataBounds(c);
+                        const PlotCurve::DataBounds data = PlotCurve::rawDataBounds(c);
                         wholeCurve = qMin(s, e) <= data.minX && qMax(s, e) >= data.maxX;
                     }
                 }

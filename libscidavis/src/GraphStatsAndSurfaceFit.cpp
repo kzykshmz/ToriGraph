@@ -789,7 +789,7 @@ void attachStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
             if (*guard || !gPtr)
                 return;
             Legend *liveBox = gPtr->textMarker(markerId);
-            if (!liveBox || !liveBox->isVisible())
+            if (!liveBox || !liveBox->isVisible() || liveBox->isPlacedByUser())
                 return;
             *guard = true;
             placeStatsCalloutAutoAvoid(gPtr.data(), liveBox, marginPx);
@@ -2598,11 +2598,10 @@ QwtPlotCurve *GraphStatsAndSurfaceFit::addConfidenceEllipse(ApplicationWindow *a
                     continue;
             }
         }
-        double px = src->x(i);
-        double py = src->y(i);
-        if (std::isfinite(px) && std::isfinite(py)) {
-            xs.push_back(px);
-            ys.push_back(py);
+        const QPointF p = PlotCurve::dataPoint(src, i);
+        if (std::isfinite(p.x()) && std::isfinite(p.y())) {
+            xs.push_back(p.x());
+            ys.push_back(p.y());
         }
     }
 
@@ -2688,6 +2687,7 @@ QwtPlotCurve *GraphStatsAndSurfaceFit::addConfidenceEllipse(ApplicationWindow *a
     DataCurve *ellipseCurve = new DataCurve(backing, tblName + "_" + colX->name(),
                                             tblName + "_" + colY->name());
     ellipseCurve->setData(ex.data(), ey.data(), kPts);
+    ellipseCurve->followStackTransform(src, true);
     QColor c = predictionEllipse ? QColor(30, 110, 200) : QColor(210, 40, 40);
     ellipseCurve->setPen(QPen(c, 2, predictionEllipse ? Qt::DashLine : Qt::SolidLine));
     QColor fillC = c;
@@ -6602,6 +6602,8 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
         Legend *lbl = addTextLabelOnGraph(annotateGraph, 0.5 * (xLeft + xRight), yBar, lblTxt,
                                           bracketColor, false, 0);
         if (lbl) {
+            // ours until the user drags it, but not a callout that a style preset may move
+            lbl->setAutoCalloutMark(Legend::AutoCalloutMark::Unknown);
             int foundId = -1;
             for (int tid : annotateGraph->textMarkerKeys()) {
                 if (annotateGraph->textMarker(tid) == lbl) {
@@ -6647,7 +6649,7 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
         }
         for (const BracketLabelBinding &bb : bindings) {
             Legend *lbl = gPtr->textMarker(bb.markerId);
-            if (!lbl)
+            if (!lbl || lbl->isPlacedByUser())
                 continue;
             QFont lf = lbl->font();
             if (lf.bold()) {

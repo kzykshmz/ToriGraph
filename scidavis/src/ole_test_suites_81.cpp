@@ -149,8 +149,9 @@ int runSuite81NumericalTransformCorrectness(ApplicationWindow *mw)
         Convolution cv(mw, t, t->name() + "_Sig", t->name() + "_Resp");
         CHECK81(!cv.error(), "81a: Convolution init error");
         CHECK81(cv.run(), "81a: Convolution run failed");
-        const std::vector<double> got = suite81Column(t, colsBefore + 1, 16);
-        std::vector<double> expect(16, 0.0);
+        CHECK81(t->numRows() == 12, "81: the result must not lengthen the table by the FFT padding");
+        const std::vector<double> got = suite81Column(t, colsBefore + 1, 12);
+        std::vector<double> expect(12, 0.0);
         expect[5] = 1.0; // delta at 3 shifted by +2
         const double err = suite81MaxAbsDiff(got, expect);
         std::cout << "[INFO] 81a conv(delta@3, [0,0,0,0,1]) = " << suite81Str(got) << "\n";
@@ -166,8 +167,9 @@ int runSuite81NumericalTransformCorrectness(ApplicationWindow *mw)
         const int cols2 = t2->numCols();
         Convolution cv2(mw, t2, t2->name() + "_Sig", t2->name() + "_Resp");
         CHECK81(cv2.run(), "81a: general convolution run failed");
-        const std::vector<double> got2 = suite81Column(t2, cols2 + 1, 16);
-        const std::vector<double> exp2 = suite81CircularConv(sig2, 16, resp2);
+        const std::vector<double> got2 = suite81Column(t2, cols2 + 1, 12);
+        std::vector<double> exp2 = suite81CircularConv(sig2, 16, resp2);
+        exp2.resize(12);
         const double err2 = suite81MaxAbsDiff(got2, exp2);
         CHECK81(err2 < 1e-9, "81a: general m=5 convolution differs from the direct sum (max err "
                                      << err2 << ")");
@@ -184,8 +186,9 @@ int runSuite81NumericalTransformCorrectness(ApplicationWindow *mw)
         const int colsBefore = t->numCols();
         Convolution cv(mw, t, t->name() + "_Sig", t->name() + "_Resp");
         CHECK81(cv.run(), "81b: Convolution run failed");
-        const std::vector<double> got = suite81Column(t, colsBefore + 1, 16);
-        std::vector<double> expect(16, 0.0);
+        CHECK81(t->numRows() == 12, "81: the result must not lengthen the table by the FFT padding");
+        const std::vector<double> got = suite81Column(t, colsBefore + 1, 12);
+        std::vector<double> expect(12, 0.0);
         expect[4] = 1.0;
         const double err = suite81MaxAbsDiff(got, expect);
         std::cout << "[INFO] 81b conv(delta@3, [0,0,1]) = " << suite81Str(got) << "\n";
@@ -204,8 +207,9 @@ int runSuite81NumericalTransformCorrectness(ApplicationWindow *mw)
         const int colsBefore = t->numCols();
         Deconvolution dcv(mw, t, t->name() + "_Sig", t->name() + "_Resp");
         CHECK81(dcv.run(), "81c: Deconvolution run failed");
-        const std::vector<double> got = suite81Column(t, colsBefore + 1, 16);
-        std::vector<double> expect(16, 0.0);
+        CHECK81(t->numRows() == 12, "81: the result must not lengthen the table by the FFT padding");
+        const std::vector<double> got = suite81Column(t, colsBefore + 1, 12);
+        std::vector<double> expect(12, 0.0);
         expect[4] = 1.0;
         const double err = suite81MaxAbsDiff(got, expect);
         std::cout << "[INFO] 81c deconv(delta@5, [0,0,1]) = " << suite81Str(got) << "\n";
@@ -416,8 +420,9 @@ int runSuite81NumericalTransformCorrectness(ApplicationWindow *mw)
             const int colsBefore = t->numCols();
             Convolution cv(mw, t, t->name() + "_Sig", t->name() + "_Resp");
             CHECK81(cv.run(), tag << ": Convolution run failed");
-            const std::vector<double> conv = suite81Column(t, colsBefore + 1, 16);
-            const std::vector<double> convExp = suite81CircularConv(sig, 16, resp);
+            const std::vector<double> conv = suite81Column(t, colsBefore + 1, 12);
+            std::vector<double> convExp = suite81CircularConv(sig, 16, resp);
+            convExp.resize(12);
             CHECK81(suite81MaxAbsDiff(conv, convExp) < 1e-9,
                     tag << ": convolution differs from the direct sum");
 
@@ -430,10 +435,10 @@ int runSuite81NumericalTransformCorrectness(ApplicationWindow *mw)
             Deconvolution dcv(mw, t2, t2->name() + "_Sig", t2->name() + "_Resp");
             CHECK81(!dcv.error(), tag << ": Deconvolution init error");
             CHECK81(dcv.run(), tag << ": Deconvolution run failed");
-            const std::vector<double> got = suite81Column(t2, cols2 + 1, 16);
+            const std::vector<double> got = suite81Column(t2, cols2 + 1, 12);
             std::cout << "[INFO] " << tag << " deconv(conv(delta@5)) = " << suite81Str(got) << "\n";
 
-            bool allFinite = got.size() == 16;
+            bool allFinite = got.size() == 12;
             size_t argmax = 0;
             for (size_t i = 0; i < got.size(); ++i) {
                 if (!std::isfinite(got[i]))
@@ -444,8 +449,8 @@ int runSuite81NumericalTransformCorrectness(ApplicationWindow *mw)
             CHECK81(allFinite, tag << ": deconvolution output must be finite, got " << suite81Str(got));
             CHECK81(argmax == size_t(p),
                     tag << ": deconvolution peak must stay at row " << p << ", got " << argmax);
-            std::vector<double> expect(16);
-            for (int j = 0; j < 16; ++j)
+            std::vector<double> expect(12);
+            for (int j = 0; j < 12; ++j)
                 expect[size_t(j)] = (j == p ? 1.0 : 0.0) - (((j - p) % 2 == 0) ? 1.0 : -1.0) / 16.0;
             const double err = suite81MaxAbsDiff(got, expect);
             CHECK81(err < 1e-9, tag << ": deconvolution must recover the delta minus its Nyquist "

@@ -121,6 +121,8 @@ public:
     //! origin is the cell centre; the text is centred there and drawn no larger than the cell.
     enum class AutoCalloutMark { User = 0, Auto = 1, Unknown = 2, Cell = 3 };
     AutoCalloutMark autoCalloutMark() const { return d_auto_callout; }
+    //! Dragged, nudged or aligned by the user: automatic placement leaves it where it is.
+    bool isPlacedByUser() const { return d_auto_callout == AutoCalloutMark::User; }
     void setAutoCalloutMark(AutoCalloutMark m) { d_auto_callout = m; }
     bool isCellLabel() const { return d_auto_callout == AutoCalloutMark::Cell; }
     //! The font a cell label is drawn with at 100 % page zoom.
