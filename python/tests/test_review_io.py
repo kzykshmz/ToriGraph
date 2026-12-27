@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import os
 import re
 import stat
@@ -619,3 +620,78 @@ def test_time_stamps_without_a_header_are_data(
     assert t.get_column(1) == [0.5, 1.5, 2.5]
     assert t.get_column(2) == [1.0, 2.0, 3.0]
     assert len(t.get_column(0)) == 3
+
+
+def _picture(path: Path) -> Any:
+    np = pytest.importorskip("numpy")
+    image = pytest.importorskip("PIL.Image")
+    return np.asarray(image.open(path).convert("RGB")).astype(int)
+
+
+def test_heatmap_export_keeps_every_cell(fresh_app: tg.Session, tmp_path: Path) -> None:
+    """The image was sampled at 96 dpi whatever the export DPI: most single cells were lost."""
+    np = pytest.importorskip("numpy")
+    app = fresh_app
+    n = 600
+    z = np.zeros((n, n))
+    spots = [(40 + 52 * i + (7 * i + 3 * j) % 9, 40 + 52 * j + (5 * j + 2 * i) % 9)
+             for i in range(11) for j in range(11)]
+    for r, c in spots:
+        z[r, c] = 1.0
+    g = app.plot_matrix(app.create_matrix(z.tolist(), name="Spots"), style="heatmap",
+                        show_colorbar=False)
+    g.apply_style_preset("isij_85mm")
+
+    def seen(dpi: int, threshold: int) -> int:
+        """Cells with a pixel at least this far from the background colour of the heatmap."""
+        path = tmp_path / f"s{dpi}.png"
+        g.export(path, dpi=dpi)
+        far = np.abs(_picture(path) - np.array([68, 1, 84])).sum(2)
+        rows, cols = np.where((far < 3).sum(1) > 200)[0], np.where((far < 3).sum(0) > 200)[0]
+        top, bottom, left, right = rows[0], rows[-1], cols[0], cols[-1]
+        found = 0
+        near = 8 * dpi // 600  # the axis line covers the edge: 13 pixels at 1200 dpi
+        for r, c in spots:
+            x = left + (right - left) * c / (n - 1)
+            y = bottom - (bottom - top) * r / (n - 1)
+            part = far[int(y) - near : int(y) + near + 1, int(x) - near : int(x) + near + 1]
+            found += bool(part.max() > threshold)
+        return found
+
+    assert seen(600, 90) == len(spots)
+    assert seen(1200, 180) == len(spots)
+    # vector formats embed the picture with at least the matrix resolution
+    g.export(tmp_path / "s.pdf")
+    pdf = (tmp_path / "s.pdf").read_bytes()
+    assert max(int(m) for m in re.findall(rb"/Width (\d+)", pdf)) >= n
+    assert b"/DCTDecode" not in pdf  # JPEG mixes the colours of neighbouring cells
+    g.export(tmp_path / "s.svg")
+    sizes = [int.from_bytes(base64.b64decode(m[:64])[16:20], "big")
+             for m in re.findall(rb"base64,([^\"]+)", (tmp_path / "s.svg").read_bytes())]
+    assert max(sizes) >= n
+
+
+def test_contours_follow_the_matrix_grid(fresh_app: tg.Session, tmp_path: Path) -> None:
+    """Contours used half the canvas in 96 dpi pixels as grid: narrow peaks lost their lines."""
+    np = pytest.importorskip("numpy")
+    app = fresh_app
+    n = 400
+    y, x = np.indices((n, n))
+    z = np.zeros((n, n))
+    centres = [(22 + 40 * i + (3 * i + j) % 5, 22 + 40 * j + (2 * j + i) % 5)
+               for i in range(10) for j in range(10)]
+    for r, c in centres:
+        z += np.exp(-((y - r) ** 2 + (x - c) ** 2) / 2.0)
+    g = app.plot_matrix(app.create_matrix(z.tolist(), name="Peaks"), style="contour", levels=3,
+                        show_colorbar=False)
+    g.apply_style_preset("isij_85mm")
+    g.export(tmp_path / "c.png", dpi=600)
+    ink = _picture(tmp_path / "c.png").sum(2) < 600
+    rows, cols = np.where(ink.mean(1) > 0.5)[0], np.where(ink.mean(0) > 0.5)[0]
+    top, bottom, left, right = rows[0], rows[-1], cols[0], cols[-1]
+    drawn = 0
+    for r, c in centres:
+        px = left + (right - left) * c / (n - 1)
+        py = bottom - (bottom - top) * r / (n - 1)
+        drawn += bool(ink[int(py) - 12 : int(py) + 13, int(px) - 12 : int(px) + 13].any())
+    assert drawn == len(centres)

@@ -52,7 +52,10 @@ public:
                        // emulating them, which rasterised the whole primitive - the outline
                        // included - at the logical (screen) resolution, so hatched bars pasted
                        // into PowerPoint had blurred 96 dpi edges.
-                       | QPaintEngine::PatternBrush | QPaintEngine::PatternTransform),
+                       | QPaintEngine::PatternBrush | QPaintEngine::PatternTransform
+                       // The same for images: without it QPainter resamples a scaled image (heat
+                       // map, colour bar, inserted picture) to the logical resolution first.
+                       | QPaintEngine::PixmapTransform),
           m_gfx(gfx),
           m_logicalPx(logicalPx),
           m_targetPxF(targetPxF),
@@ -1277,12 +1280,31 @@ public:
         if (sca <= 0)
             return;
 
-        const QImage sub = sr.isValid() && !sr.isEmpty() ? pm.copy(sr.toRect()) : pm;
+        QImage sub = sr.isValid() && !sr.isEmpty() ? pm.copy(sr.toRect()) : pm;
         if (sub.isNull())
             return;
 
-        const Gdiplus::PointF pTL = mapPointF(r.topLeft());
-        const Gdiplus::PointF pBR = mapPointF(r.bottomRight());
+        Gdiplus::PointF pTL = mapPointF(r.topLeft());
+        Gdiplus::PointF pBR = mapPointF(r.bottomRight());
+        if (m_transform.type() > QTransform::TxScale || m_transform.m11() < 0.0
+            || m_transform.m22() < 0.0) {
+            // turned or mirrored: the image itself is turned, into the box around the result
+            QTransform turn = QTransform::fromScale(r.width() / sub.width(),
+                                                    r.height() / sub.height())
+                    * m_transform;
+            const double enlarge = std::sqrt(std::fabs(turn.determinant()));
+            if (enlarge > 0.0)
+                turn *= QTransform::fromScale(1.0 / enlarge, 1.0 / enlarge);
+            sub = sub.convertToFormat(QImage::Format_ARGB32_Premultiplied)
+                          .transformed(turn, Qt::SmoothTransformation);
+            const QRectF box = m_transform.mapRect(r);
+            pTL = Gdiplus::PointF(static_cast<Gdiplus::REAL>(box.left() * m_scaleX),
+                                  static_cast<Gdiplus::REAL>(box.top() * m_scaleY));
+            pBR = Gdiplus::PointF(static_cast<Gdiplus::REAL>(box.right() * m_scaleX),
+                                  static_cast<Gdiplus::REAL>(box.bottom() * m_scaleY));
+            if (sub.isNull())
+                return;
+        }
         const Gdiplus::REAL fx = std::min(pTL.X, pBR.X);
         const Gdiplus::REAL fy = std::min(pTL.Y, pBR.Y);
         const Gdiplus::REAL fw = std::max(1.0f, std::fabs(pBR.X - pTL.X));
