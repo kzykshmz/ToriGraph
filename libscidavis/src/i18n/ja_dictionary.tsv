@@ -7869,6 +7869,7 @@ Graph title	グラフタイトル	LayoutLint
 Panel label	パネルラベル	LayoutLint
 %1 extends beyond the page	%1がページからはみ出しています	LayoutLint
 %1 is cut off	%1が見切れています	LayoutLint
+%1 is longer than its axis	%1が軸より長くなっています	LayoutLint
 %1 overlap each other	%1どうしが重なっています	LayoutLint
 %1 overlaps %2	%1と%2が重なっています	LayoutLint
 %1 overlaps %2 outside the plot frame	%1が描画枠の外の%2に重なっています	LayoutLint

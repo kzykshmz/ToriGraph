@@ -1889,6 +1889,8 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                         .arg(pLayer)
                                         .arg(axKey, reason == QLatin1String("outside_page")
                                                             ? QStringLiteral("outside page bounds")
+                                                            : p.element.longTitle
+                                                            ? QStringLiteral("longer than its axis")
                                                             : QStringLiteral("clipped by axis bounds")),
                                 det);
                     }
@@ -3460,6 +3462,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 g->setScale(QwtPlot::yRight, yMin - 0.05 * span, yMax + 0.05 * span);
             }
             g->setAutoScale();
+            if (g->fitTickLabelsToPlot())
+                g->setAutoScale();
             if (!g->isAxisColorManual(QwtPlot::yRight)
                 && !g->hasColorScaleOnAxis(QwtPlot::yRight)) {
                 g->setAxisColorAuto(QwtPlot::yRight, true);
@@ -4337,6 +4341,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                             : ((colDesc.size() > 20)
                                        ? colDesc
                                        : QStringLiteral("Sample Quantiles of %1").arg(colDesc)));
+            g->fitTitlesToPlot();
             if (Legend *leg = g->legend())
                 leg->setText(QStringLiteral("\\c{1}Sample Quantiles\n\\c{2}Normal Reference"));
             g->placeLegendAnchor(Graph::LegendTopLeft);

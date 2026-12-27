@@ -276,52 +276,14 @@ protected:
             return;
 
         QPainter painter(this);
-        const double zoom = qMax(0.05, d_plot->displayFontScale());
         for (int a = 0; a < QwtPlot::axisCnt; ++a) {
-            if (!d_plot->axisEnabled(a))
-                continue;
             const QwtScaleWidget *sw = d_plot->axisWidget(a);
-            if (!sw || !sw->isVisible() || sw->title().isEmpty() || !sw->scaleDraw())
+            if (!sw || !sw->isVisibleTo(d_plot)) // also for a picture of a hidden window
                 continue;
-            const QPointF shift = sw->property("_toriAxisTitleShift").toPointF();
-            if (std::hypot(shift.x(), shift.y()) <= 1e-4)
-                continue;
-
-            QRect r = sw->rect();
-            if (sw->scaleDraw()->orientation() == Qt::Horizontal) {
-                r.setLeft(r.left() + sw->startBorderDist());
-                r.setWidth(r.width() - sw->endBorderDist());
-            } else {
-                r.setTop(r.top() + sw->startBorderDist());
-                r.setHeight(r.height() - sw->endBorderDist());
-            }
-
-            int colorBarW = 0;
-            if (sw->isColorBarEnabled() && sw->colorBarInterval().isValid())
-                colorBarW = sw->colorBarWidth() + sw->spacing();
-            const int titleOffset = sw->margin() + sw->spacing() + colorBarW
-                    + sw->scaleDraw()->extent(QPen(Qt::black, sw->penWidth()), sw->font());
-
-            QRect tr = r;
-            switch (sw->alignment()) {
-            case QwtScaleDraw::LeftScale:
-                tr.setRight(r.right() - titleOffset);
-                break;
-            case QwtScaleDraw::RightScale:
-                tr.setLeft(r.left() + titleOffset);
-                break;
-            case QwtScaleDraw::BottomScale:
-                tr.setTop(r.top() + titleOffset);
-                break;
-            case QwtScaleDraw::TopScale:
-            default:
-                tr.setBottom(r.bottom() - titleOffset);
-                break;
-            }
-
-            tr.translate(sw->pos());
-            tr.translate(qRound(shift.x() * zoom), qRound(shift.y() * zoom));
-            sw->drawTitle(&painter, sw->alignment(), tr);
+            bool beyond = false;
+            const QRect tr = d_plot->axisTitleScreenRect(a, &beyond);
+            if (beyond)
+                sw->drawTitle(&painter, sw->alignment(), tr);
         }
     }
 
@@ -377,6 +339,75 @@ protected:
 private:
     Plot *d_plot = nullptr;
 };
+
+//! The room for the title of \a sw, given the room along its axis. A title longer than the axis
+//! gets room past the ends of the axis, moved so that it stays inside \a area (the plot); the
+//! painter would cut it at the ends of \a room. \a avoid: boxes a vertical title keeps clear of if
+//! it can.
+QRect axisTitleRoom(const QwtScaleWidget *sw, const QRect &room, const QRect &area,
+                    const QVector<QRect> &avoid = QVector<QRect>())
+{
+    const QwtScaleDraw::Alignment align = sw->alignment();
+    const bool horizontal = align == QwtScaleDraw::BottomScale || align == QwtScaleDraw::TopScale;
+    const int have = horizontal ? room.width() : room.height();
+    const int text = sw->title().textSize(sw->font()).width();
+    int need = text + qMax(4, text / 25); // printed text may be a little wider
+    if (need <= have)
+        return room;
+    need += (need - have) & 1; // keeps a centred title where it was
+
+    const int flags = sw->title().renderFlags();
+    const bool upwards = align == QwtScaleDraw::LeftScale;
+    const int start = horizontal ? room.left() : room.top();
+    int pos = start + (have - need) / 2;
+    if (flags & (upwards ? Qt::AlignRight : Qt::AlignLeft))
+        pos = start;
+    else if (flags & (upwards ? Qt::AlignLeft : Qt::AlignRight))
+        pos = start + have - need;
+
+    const auto keepWithin = [&pos, need](int from, int to) { // [from, to)
+        if (need > to - from)
+            return false;
+        pos = qBound(from, pos, to - need);
+        return true;
+    };
+    if (horizontal) {
+        if (!keepWithin(area.left(), area.right() + 1))
+            pos = area.left() + (area.width() - need) / 2;
+        return QRect(pos, room.top(), need, room.height());
+    }
+    const int h = sw->title().textSize(sw->font()).height();
+    const QRect column(upwards ? room.left() : room.right() + 1 - h, area.top(), h, area.height());
+    int top = area.top();
+    int bottom = area.bottom() + 1;
+    for (const QRect &other : avoid) {
+        if (!other.intersects(column))
+            continue;
+        if (other.center().y() < room.center().y())
+            top = qMax(top, other.bottom() + 1);
+        else
+            bottom = qMin(bottom, other.top());
+    }
+    if (!keepWithin(top, bottom) && !keepWithin(area.top(), area.bottom() + 1))
+        pos = area.top() + (area.height() - need) / 2;
+    return QRect(room.left(), pos, room.width(), need);
+}
+
+//! The box of an x axis title that is longer than its axis (null otherwise).
+QRect longXTitleBox(const QwtScaleWidget *sw, const QRect &room, const QRect &area)
+{
+    if (!sw || room.isNull())
+        return QRect();
+    QRect box = axisTitleRoom(sw, room, area);
+    if (box == room)
+        return QRect();
+    const int h = sw->title().textSize(sw->font()).height();
+    if (sw->alignment() == QwtScaleDraw::TopScale)
+        box.setHeight(qMin(h, box.height()));
+    else
+        box.setTop(qMax(box.top(), box.bottom() + 1 - h));
+    return box;
+}
 } // namespace
 
 double Plot::printDeviceScale()
@@ -2447,10 +2478,12 @@ void Plot::updateLayout()
             sw->setGeometry(gRect);
             sw->raise();
         }
-        const QPointF atShift = sw->property("_toriAxisTitleShift").toPointF();
-        if (!sw->title().isEmpty() && std::hypot(atShift.x(), atShift.y()) > 1e-4)
-            anyShiftedAxisTitle = true;
         sw->update();
+    }
+    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+        bool beyond = false;
+        axisTitleScreenRect(a, &beyond);
+        anyShiftedAxisTitle = anyShiftedAxisTitle || beyond;
     }
 
     const QPointF titleShift = property("_toriPlotTitleShift").toPointF();
@@ -2490,6 +2523,67 @@ void Plot::updateLayout()
 
     if (g)
         g->updateSelectionOverlayGeometry();
+}
+
+QRect Plot::axisTitleScreenRect(int axis, bool *beyond) const
+{
+    *beyond = false;
+    // the title as QwtScaleWidget::draw() places it
+    const auto roomOf = [this](int a) {
+        const QwtScaleWidget *sw = axisWidget(a);
+        if (!axisEnabled(a) || !sw || !sw->scaleDraw() || sw->title().isEmpty())
+            return QRect();
+        QRect r = sw->rect();
+        if (sw->scaleDraw()->orientation() == Qt::Horizontal) {
+            r.setLeft(r.left() + sw->startBorderDist());
+            r.setWidth(r.width() - sw->endBorderDist());
+        } else {
+            r.setTop(r.top() + sw->startBorderDist());
+            r.setHeight(r.height() - sw->endBorderDist());
+        }
+        int colorBarW = 0;
+        if (sw->isColorBarEnabled() && sw->colorBarInterval().isValid())
+            colorBarW = sw->colorBarWidth() + sw->spacing();
+        const int titleOffset = sw->margin() + sw->spacing() + colorBarW
+                + sw->scaleDraw()->extent(QPen(Qt::black, sw->penWidth()), sw->font());
+        switch (sw->alignment()) {
+        case QwtScaleDraw::LeftScale:
+            r.setRight(r.right() - titleOffset);
+            break;
+        case QwtScaleDraw::RightScale:
+            r.setLeft(r.left() + titleOffset);
+            break;
+        case QwtScaleDraw::BottomScale:
+            r.setTop(r.top() + titleOffset);
+            break;
+        case QwtScaleDraw::TopScale:
+        default:
+            r.setBottom(r.bottom() - titleOffset);
+            break;
+        }
+        return r.translated(sw->pos());
+    };
+
+    const QRect room = roomOf(axis);
+    if (room.isNull())
+        return QRect();
+    const QwtScaleWidget *sw = axisWidget(axis);
+    const QRect area = contentsRect();
+    QRect tr = axisTitleRoom(sw, room, area);
+    if (tr != room && (axis == yLeft || axis == yRight)) {
+        const QRect graphTitle = title().isEmpty() ? QRect() : titleLabel()->geometry();
+        tr = axisTitleRoom(sw, room, area,
+                           { graphTitle, longXTitleBox(axisWidget(xBottom), roomOf(xBottom), area),
+                             longXTitleBox(axisWidget(xTop), roomOf(xTop), area) });
+    }
+    const QPointF shift = sw->property("_toriAxisTitleShift").toPointF();
+    const bool shifted = std::hypot(shift.x(), shift.y()) > 1e-4;
+    *beyond = shifted || tr != room;
+    if (shifted) {
+        const double zoom = qMax(0.05, d_display_font_scale);
+        tr.translate(qRound(shift.x() * zoom), qRound(shift.y() * zoom));
+    }
+    return tr;
 }
 
 void Plot::printTitle(QPainter *painter, const QRect &rect) const
@@ -2581,13 +2675,35 @@ void Plot::printScale(QPainter *painter, int axisId, int startDist, int endDist,
 
     // Center the printed axis title over the active [startDist, endDist]-inset scale span,
     // matching QwtScaleWidget::draw() on screen instead of centering across un-inset scaleRect.
-    QRect titleRect = adjRect;
-    if (axisId == xTop || axisId == xBottom) {
-        titleRect.setLeft(adjRect.left() + startDist);
-        titleRect.setWidth(qMax(1, adjRect.width() - startDist - endDist));
-    } else {
-        titleRect.setTop(adjRect.top() + startDist);
-        titleRect.setHeight(qMax(1, adjRect.height() - startDist - endDist));
+    const auto titleRoom = [](int axis, const QRect &scale, int start, int end) {
+        QRect r = scale;
+        if (axis == xTop || axis == xBottom) {
+            r.setLeft(scale.left() + start);
+            r.setWidth(qMax(1, scale.width() - start - end));
+        } else {
+            r.setTop(scale.top() + start);
+            r.setHeight(qMax(1, scale.height() - start - end));
+        }
+        return r;
+    };
+    QRect titleRect = titleRoom(axisId, adjRect, startDist, endDist);
+    if (!sw->title().isEmpty() && !d_print_rect.isNull()) {
+        const QRect area = QwtPainter::metricsMap().deviceToLayout(d_print_rect);
+        QVector<QRect> avoid;
+        if (axisId == yLeft || axisId == yRight) {
+            if (!title().isEmpty())
+                avoid << plotLayout()->titleRect();
+            for (int x : { xBottom, xTop }) {
+                const QwtScaleWidget *xw = axisWidget(x);
+                if (!axisEnabled(x) || !xw || xw->title().isEmpty())
+                    continue;
+                int start = 0, end = 0;
+                xw->getBorderDistHint(start, end);
+                avoid << longXTitleBox(
+                        xw, titleRoom(x, plotLayout()->scaleRect(x), start, end), area);
+            }
+        }
+        titleRect = axisTitleRoom(sw, titleRect, area, avoid);
     }
     const QPointF titleShift = sw->property("_toriAxisTitleShift").toPointF();
     if (std::hypot(titleShift.x(), titleShift.y()) > 1e-4)
@@ -2854,7 +2970,11 @@ void Plot::print(QPainter *painter, const QRect &plotRect, const QwtPlotPrintFil
         }
     } symbolPenGuard(itemList());
 
+    d_print_rect = plotRect.width() > outsideRightMargin
+            ? plotRect.adjusted(0, 0, -qMax(0, outsideRightMargin), 0)
+            : plotRect;
     QwtPlot::print(painter, innerRect, pfilter);
+    d_print_rect = QRect();
 }
 
 QwtPlotCurve *Plot::curve(int index)
@@ -3804,8 +3924,9 @@ bool Plot::eventFilter(QObject *object, QEvent *e)
         for (int a = 0; a < QwtPlot::axisCnt; ++a) {
             QwtScaleWidget *sw = axisWidget(a);
             if (sw && object == sw) {
-                const QPointF shift = sw->property("_toriAxisTitleShift").toPointF();
-                if (std::hypot(shift.x(), shift.y()) > 1e-4) {
+                bool beyond = false;
+                axisTitleScreenRect(a, &beyond);
+                if (beyond) { // PlotAxisTitleOverlay draws the title
                     QPaintEvent *pe = static_cast<QPaintEvent *>(e);
                     if (pe->rect().isValid()) {
                         QPainter painter(sw);

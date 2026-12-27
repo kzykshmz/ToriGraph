@@ -882,6 +882,12 @@ public slots:
     //@{
     void setTitle(const QString &t);
     void setTitleFont(const QFont &fnt);
+    //! For graphs the program makes with its own titles: reduces the title fonts until the graph
+    //! title takes two lines and the axis titles fit the layer beside the other titles.
+    void fitTitlesToPlot();
+    //! For a new graph: reduces the tick label fonts while wide labels (1.6e+07) leave the canvas
+    //! too small a part of the layer. Returns true if a font changed.
+    bool fitTickLabelsToPlot();
     void setTitleColor(const QColor &c);
     void setTitleAlignment(int align);
 

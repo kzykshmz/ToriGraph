@@ -933,3 +933,30 @@ def test_a_clone_has_the_same_automatic_ticks(rt: RoundTrip, kind: str) -> None:
 
     assert rt.axis("tk", "y")["major_ticks"] == list(range(10))
     _assert_all(rt.after_each_way("tk", ticks), ticks("tk"))
+
+
+@pytest.mark.parametrize("case", ["double_y", "color_scatter", "density", "error_bars"])
+@pytest.mark.parametrize("scale", [1e6, 1e7, 1e-9])
+def test_wide_tick_labels_leave_room_for_the_canvas(rt: RoundTrip, case: str, scale: float) -> None:
+    """R4 lead-3: labels like 1.6e+07 left a canvas of a few pixels and an x axis 0..200."""
+    make = _SCALE_CASES[case][0]
+    axis = make(rt.app, 1.0, 1.0).inspect()["layers"][0]["axes"]["x"]
+    rt.app.new_project(force=True)
+    info = make(rt.app, 1.0, scale).inspect()
+    layer = info["layers"][0]
+    width, height = layer["canvas_rect_px"][2:]
+    assert width >= 0.3 * info["page"]["width_px"], layer["canvas_rect_px"]
+    assert height >= 0.3 * info["page"]["height_px"], layer["canvas_rect_px"]
+    if case != "density":  # its x axis is scaled as well
+        got = layer["axes"]["x"]
+        assert (got["min"], got["max"]) == (axis["min"], axis["max"])
+
+
+def test_default_fonts_stay_when_the_labels_are_short(rt: RoundTrip) -> None:
+    """R4 lead-3: only labels that leave no room get smaller."""
+    fonts = []
+    for case in ("line", "double_y", "color_scatter"):
+        g = _SCALE_CASES[case][0](rt.app, 1.0, 1.0)
+        fonts.append(rt.axis(g.name, "y")["numbers_font_pt"])
+        rt.app.new_project(force=True)
+    assert fonts[0] == fonts[1] == fonts[2]

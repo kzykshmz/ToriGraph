@@ -829,6 +829,8 @@ MultiLayer *ExtraPlotTypes::plotColorMappedScatter(ApplicationWindow *app, Table
     g->syncPointColorBar();
     refreshLegend(g);
     g->replot();
+    if (g->fitTickLabelsToPlot())
+        g->setAutoScale();
     // newGraph() は曲線の無い空のレイヤーで凡例を作るため、凡例は既定の尺度
     // のデータ座標で左上に置かれる。曲線とカラーバーで尺度が決まった後も
     // そのままだと、凡例がページのはるか外に出る。plot_xy の newLegend と同じ規則で
@@ -1420,6 +1422,7 @@ ExtraPlotTypes::plotProbability(ApplicationWindow *app, Table *t, const QString 
 
     g->setXAxisTitle(columnAxisTitle(c, g));
     g->setYAxisTitle(trE11("Cumulative probability, F (%)"));
+    g->fitTitlesToPlot();
     g->setTitle(QString());
     refreshLegend(g);
     g->placeLegendAnchor(Graph::LegendTopLeft);
@@ -2334,6 +2337,7 @@ ExtraPlotTypes::plotDensity2D(ApplicationWindow *app, Table *t, const QString &x
     storeExtraTag(g, QStringLiteral("ToriDensity2D"),
                   buildDensity2DTag(m, t, cx, cy, binsX, binsY, widthX, widthY, logColor, true, r));
     g->replot();
+    g->fitTickLabelsToPlot();
     emit g->modifiedGraph();
     return r;
 }

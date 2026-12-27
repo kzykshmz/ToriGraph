@@ -347,7 +347,8 @@ QString describeImpl(const Problem &p, bool withLayer, bool english)
         s = t("%1 extends beyond the page").arg(a);
         break;
     case ProblemKind::Clipped:
-        s = t("%1 is cut off").arg(a);
+        s = p.element.longTitle ? t("%1 is longer than its axis").arg(a)
+                                : t("%1 is cut off").arg(a);
         break;
     case ProblemKind::Overlap:
         s = (p.element.kind == p.other.kind) ? t("%1 overlap each other").arg(a)
@@ -567,6 +568,19 @@ QVector<TextElement> collectElements(MultiLayer *ml, QRect *pageOut)
                         titleClip.setBottom(swRect.bottom() - effEnd);
                     }
                     e.clip = titleClip.intersected(plotRect);
+                    const bool horiz = (a == QwtPlot::xBottom || a == QwtPlot::xTop);
+                    e.longTitle = horiz ? e.rect.width() > e.clip.width()
+                                    && e.rect.width() <= plotRect.width()
+                                        : e.rect.height() > e.clip.height()
+                                    && e.rect.height() <= plotRect.height();
+                    if (e.longTitle) { // Plot moves it along the axis to keep it in the layer
+                        if (horiz)
+                            e.rect.moveLeft(qBound(plotRect.left(), e.rect.left(),
+                                                   plotRect.right() + 1 - e.rect.width()));
+                        else
+                            e.rect.moveTop(qBound(plotRect.top(), e.rect.top(),
+                                                  plotRect.bottom() + 1 - e.rect.height()));
+                    }
                 }
                 e.text = shortText(sw->title().text());
                 out.append(e);

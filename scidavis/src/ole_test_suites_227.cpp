@@ -12,6 +12,7 @@
 #include "AssociationsDialog.h"
 #include "CurvesDialog.h"
 #include "ExpDecayDialog.h"
+#include "GraphStatsAndSurfaceFit.h"
 #include "IntDialog.h"
 #include "RangeSelectorTool.h"
 
@@ -690,6 +691,135 @@ void testGraphOfSmallValues227(ApplicationWindow *mw)
         close227(t);
     }
 }
+
+//! Extent of the red pixels along the vertical (horizontal) direction.
+int redExtent227(const QImage &img, bool vertical)
+{
+    int lo = INT_MAX, hi = -1;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor c = img.pixelColor(x, y);
+            if (c.red() > 150 && c.green() < 110 && c.blue() < 110) {
+                lo = qMin(lo, vertical ? y : x);
+                hi = qMax(hi, vertical ? y : x);
+            }
+        }
+    }
+    return hi < 0 ? 0 : hi - lo + 1;
+}
+
+//! The title of the axis, drawn in red, is as long in print and on the screen as its text.
+void checkWholeTitle227(Graph *g, int axis)
+{
+    Plot *p = g->plotWidget();
+    const bool vertical = axis == QwtPlot::yLeft || axis == QwtPlot::yRight;
+    const QColor color = g->axisTitleColor(axis);
+    g->setAxisTitleColor(axis, QColor(255, 0, 0));
+    p->updateLayout();
+    const QwtScaleWidget *sw = p->axisWidget(axis);
+    const int length = sw->title().textSize(sw->font()).width();
+    QImage printed(p->size(), QImage::Format_RGB32);
+    printed.fill(Qt::white);
+    QPainter painter(&printed);
+    p->print(&painter, p->rect());
+    painter.end();
+    const int extents[] = { redExtent227(printed, vertical),
+                            redExtent227(p->grab().toImage(), vertical) };
+    for (int k = 0; k < 2; ++k)
+        check227(extents[k] > length - 10,
+                 QStringLiteral("227n: '%1' of %2 px is %3 over %4 px")
+                         .arg(sw->title().text().left(40)).arg(length)
+                         .arg(k == 0 ? "printed" : "shown").arg(extents[k]));
+    g->setAxisTitleColor(axis, color);
+}
+
+// 227n: a title longer than its axis is drawn past the ends of the axis, not cut off there
+void testTitleLongerThanAxis227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Title"), { 1, 2, 3 }, { 1, 2, 3 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227n: line plot created");
+    if (!g)
+        return;
+    if (g->hasLegend())
+        g->removeLegend();
+    Plot *p = g->plotWidget();
+    g->setIgnoreResizeEvents(false);
+    g->setAutoscaleFonts(false);
+    g->resize(400, 400);
+    p->resize(400, 400);
+    QFont numbers(QStringLiteral("Arial"));
+    numbers.setPointSizeF(30); // leaves room beside the ends of both axes
+    for (int axis : { QwtPlot::yLeft, QwtPlot::xBottom })
+        g->setAxisFont(axis, numbers);
+    for (int axis : { QwtPlot::yLeft, QwtPlot::xBottom }) {
+        const bool vertical = axis == QwtPlot::yLeft;
+        const int other = vertical ? QwtPlot::xBottom : QwtPlot::yLeft;
+        g->setAxisTitle(other, QString());
+        QFont font(QStringLiteral("Arial"));
+        font.setPointSizeF(20);
+        g->setAxisTitleFont(axis, font);
+        QString text = QStringLiteral("I");
+        const auto measure = [&] {
+            g->setAxisTitle(axis, text);
+            p->updateLayout();
+            return p->axisWidget(axis)->title().textSize(p->axisWidget(axis)->font()).width();
+        };
+        const auto axisLength = [&] {
+            const QRect canvas = p->plotLayout()->canvasRect();
+            return vertical ? canvas.height() : canvas.width();
+        };
+        while (measure() < axisLength() + 20 && text.size() < 200)
+            text += QStringLiteral("I");
+        const int length = measure();
+        check227(length > axisLength() && length < (vertical ? p->height() : p->width()),
+                 "227n: the title fits only the layer");
+
+        checkWholeTitle227(g, axis);
+        g->setAxisTitle(axis, QString());
+    }
+    close227(ml);
+    close227(t);
+
+    // graphs with titles of the program: every title fits the layer in both languages
+    t = table227(mw, QStringLiteral("S227Km"), { 2, 3, 3, 5, 8 }, { 1, 1, 0, 1, 1 });
+    const QVector<MultiLayer *> graphs = {
+        GraphStatsAndSurfaceFit::plotKaplanMeier(mw, t, t->colName(0), t->colName(1)),
+        GraphStatsAndSurfaceFit::plotPairedComparison(mw, t, t->colName(0), t->colName(1), false,
+                                                      nullptr),
+    };
+    for (MultiLayer *made : graphs) {
+        Graph *mg = made ? made->activeGraph() : nullptr;
+        check227(mg != nullptr, "227n: analysis graph created");
+        if (!mg)
+            continue;
+        Plot *mp = mg->plotWidget();
+        mp->updateLayout();
+        for (int axis : { QwtPlot::yLeft, QwtPlot::xBottom }) {
+            const QwtScaleWidget *sw = mp->axisWidget(axis);
+            const int length = sw->title().textSize(sw->font()).width();
+            const int room = axis == QwtPlot::yLeft ? mp->height() - mp->plotLayout()->titleRect().height()
+                                                    : mp->width();
+            check227(length <= room,
+                     QStringLiteral("227n: '%1' needs %2 of %3 px in %4")
+                             .arg(sw->title().text()).arg(length).arg(room).arg(made->name()));
+        }
+        check227(mp->plotLayout()->canvasRect().height() > mp->height() / 4,
+                 QStringLiteral("227n: the canvas of %1 is %2 of %3 px high")
+                         .arg(made->name())
+                         .arg(mp->plotLayout()->canvasRect().height())
+                         .arg(mp->height()));
+        // a small layer, where the frame is shorter than the Y title
+        made->setPageSizePhysical(85.0, 85.0, MultiLayer::UnitMm);
+        mg->setIgnoreResizeEvents(false);
+        mg->setAutoscaleFonts(false);
+        made->arrangeLayers(false, false);
+        checkWholeTitle227(mg, QwtPlot::yLeft);
+        close227(made);
+    }
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -713,6 +843,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testStackedAreaWithoutX227(mw);
     testSmallCustomZRange227(mw);
     testGraphOfSmallValues227(mw);
+    testTitleLongerThanAxis227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)
