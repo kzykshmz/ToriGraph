@@ -183,6 +183,128 @@ bool isPresetManagedValue(double v, const QVector<double> &managed)
     }
     return false;
 }
+
+//! True if \a content, the text in the parentheses at the end of an axis title, is a unit such as
+//! "MPa", "J/(mol K)", "10<sup>-3</sup> s<sup>-1</sup>" or "mass%". Only a unit may be written as
+//! "Quantity / Unit": "Yield / theoretical", "PC1 / 50.0%" or "Difference / A - B" read as divisions.
+bool isUnitExpression(const QString &content)
+{
+    if (content.contains(QLatin1String("<sub"), Qt::CaseInsensitive))
+        return false;
+    static const QRegularExpression kSupOpenRx(QStringLiteral("<sup\\b[^>]*>"),
+                                               QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression kTagRx(QStringLiteral("<[^>]+>"));
+    QString s = content;
+    s.replace(kSupOpenRx, QStringLiteral("^"));
+    s.remove(kTagRx);
+    // One spelling for exponents (⁻¹ -> ^-1), minus signs, micro, ohm and angstrom.
+    static const QString kSupChars = QStringLiteral("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺");
+    QString t;
+    bool inSup = false;
+    for (const QChar c : qAsConst(s)) {
+        const int sup = kSupChars.indexOf(c);
+        if (sup >= 0) {
+            if (!inSup)
+                t += QLatin1Char('^');
+            t += QLatin1Char("0123456789-+"[sup]);
+        } else {
+            t += c;
+        }
+        inSup = sup >= 0;
+    }
+    t.replace(QChar(0x2212), QLatin1Char('-'));
+    t.replace(QChar(0x00B5), QChar(0x03BC));
+    t.replace(QChar(0x2126), QChar(0x03A9));
+    t.replace(QChar(0x212B), QChar(0x00C5));
+    t = t.simplified();
+
+    // electrode potentials: "V vs. SHE"
+    static const QRegularExpression kVersusRx(QStringLiteral("^(\\S+) vs\\.? \\S.*$"));
+    const QRegularExpressionMatch versus = kVersusRx.match(t);
+    if (versus.hasMatch())
+        t = versus.captured(1);
+    // "in %", hydrogen, signal to noise
+    if (t.startsWith(QLatin1String("in ")) || t == QLatin1String("H") || t == QLatin1String("S/N"))
+        return false;
+
+    static const QRegularExpression kWholeRx(QStringLiteral(
+            "^(?:(?:mass|weight|wt|at|vol|mol|area)\\.? ?(?:%|ppm|ppb)|% ?(?:RH|IACS|EL)"
+            "|(?:質量|重量|原子|体積|面積|モル) ?%"
+            "|(?:HV|Hv|HK|HBW|HBS|HB|HRA|HRB|HRC) ?[\\d./]*"
+            "|[kM]?(?:N|gf)-m{1,2}|[kM]?W-h|MS/c?m)$"));
+    if (kWholeRx.match(t).hasMatch())
+        return true;
+
+    // Exponents: "^-1", "^1/2" or "^(1/2)"; without "^" a negative digit, or 2, 3 and 1/2 of a
+    // length or time. "A-1" alone is rather the name of a specimen.
+    static const QRegularExpression kCaretRx(QStringLiteral(
+            "(?<=[^\\s\\d^])\\^(?:\\([+-]?[\\d./]+\\)|[+-]?\\d+(?:\\.\\d+|/\\d+)?)"));
+    static const QRegularExpression kNegativeRx(
+            QStringLiteral("(?<=[A-Za-z\\x{00C5}\\x{03A9}])-\\d(?![\\dA-Za-z])"));
+    static const QRegularExpression kPowerOfLengthRx(
+            QStringLiteral("(?<=m|in|ft|s|\\x{00C5})(?:[23]|1/2|½)(?![\\dA-Za-z.])"));
+    static const QRegularExpression kSpecimenRx(QStringLiteral("^[A-JL-Z]-\\d$"));
+    t.remove(kCaretRx);
+    if (!kSpecimenRx.match(t).hasMatch())
+        t.remove(kNegativeRx);
+    t.remove(kPowerOfLengthRx);
+
+    static const QRegularExpression kSiRx(QStringLiteral(
+            "^(?:[kdcmμunpf]?m|[kmμunp]?g|[mμunpf]?s|[kmμunpf]?A|[mμun]?K|[kmμunp]?mol"
+            "|[mkMGTP]?Hz|[mμunkM]?N|[kM]?Nm|[mμuhkMGT]?Pa|[mμunpfkMG]?J|[mμunkMGT]?W|[mμunpk]?C"
+            "|[mμunkM]?V|[mμunpf]?F|[mμunkMGT]?Ω|[mμukMG]?ohm|[mμunk]?S|[mμunk]?T|[mμun]?H"
+            "|[dcmμunk]?[lL]|[mμukMGT]?eV|[mk]?bar|k?cal|[mμun]?rad|m?sr|[kMGT]?Wh|m?Ah|[mμun]M"
+            "|[km]?cd|k?l[mx]|[kMGT]?Bq|[mμuk]?(?:Gy|Sv)|k?Oe|[km]G|dBm?|k?gf|tf|[kM]?psi|[kM]si)$"));
+    static const QSet<QString> kNames =
+            QStringLiteral("% ‰ ppm ppb ppt wppm appm ppmw wtppm min h hr hrs hour hours d day days "
+                           "week weeks month months yr year years sec second seconds minute minutes "
+                           "deg degree degrees ° °C °F ℃ ℉ Å angstrom in inch inches ft mil lb lbf atm "
+                           "torr mTorr mmHg rpm cycle cycles count counts cts cps kcps Mcps CPS px "
+                           "pixel pixels voxel voxels pt dyn erg sccm slm Ry hartree μB με "
+                           "microstrain MRD mrd HU 秒 分 時間 日 週 月 年 度 個 回 本 点 枚 件 人 円 画素 "
+                           "ピクセル ボクセル カウント サイクル")
+                    .split(QLatin1Char(' '))
+                    .toSet();
+    // these name a unit only next to another one: "eV/atom", but "Size (grain)"
+    static const QSet<QString> kCounted =
+            QStringLiteral("per atom atoms ion ions cell cells grain grains particle particles e "
+                           "electron electrons state states point points f.u. sq □ mol-H 原子")
+                    .split(QLatin1Char(' '))
+                    .toSet();
+    static const QRegularExpression kFactorRx(
+            QStringLiteral("^[x×]?\\d+(?:\\.\\d+)?(\\^[+-]?\\d+)?$"));
+    static const QRegularExpression kTokenRx(QStringLiteral("[^\\s()/*·⋅•・∙√]+"));
+    bool hasUnit = false;
+    QRegularExpressionMatchIterator it = kTokenRx.globalMatch(t);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        QString name = m.captured();
+        if (name == QLatin1String("x") || name == QStringLiteral("×"))
+            continue;
+        const QRegularExpressionMatch factor = kFactorRx.match(name);
+        if (factor.hasMatch()) {
+            // "10^3 MPa", "×1000 counts" and "1/s" have a factor, "10 nm" and "day 1" a value.
+            const QString before = t.left(m.capturedStart()).trimmed();
+            const bool power = !factor.captured(1).isEmpty();
+            if (!power && name.at(0).isDigit() && !before.endsWith(QLatin1Char('/'))
+                && !before.endsWith(QStringLiteral("×"))
+                && !t.mid(m.capturedEnd()).trimmed().startsWith(QLatin1Char('/')))
+                return false;
+            hasUnit = hasUnit || power;
+            continue;
+        }
+        if (kCounted.contains(name))
+            continue;
+        if (name.endsWith(QLatin1Char('.')))
+            name.chop(1);
+        // long names with any capitals; "In" and "Pt" are elements
+        if (!kSiRx.match(name).hasMatch() && !kNames.contains(name)
+            && !(name.size() > 3 && kNames.contains(name.toLower())))
+            return false;
+        hasUnit = true;
+    }
+    return hasUnit;
+}
 } // namespace
 
 void MultiLayer::applyStylePreset(StylePreset preset)
@@ -600,25 +722,10 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                     if (openIdx >= 2 && tr.at(openIdx - 1).isSpace()) {
                         const QString base = tr.left(openIdx).trimmed();
                         const QString unit = tr.mid(openIdx + 1, tr.size() - openIdx - 2).trimmed();
-                        QString plainUnit = unit;
-                        plainUnit.remove(QRegularExpression(QStringLiteral("<[^>]+>")));
-                        const QString uLow = plainUnit.trimmed().toLower();
                         static const QRegularExpression kTemperCodeRx(
                                 QStringLiteral("^(?:T\\d+|O|F|H\\d+|RRA)$"));
-                        const bool keepParen = base.isEmpty() || unit.isEmpty()
-                                || plainUnit == QLatin1String("-")
-                                || plainUnit == QStringLiteral("\u2013")
-                                || plainUnit == QStringLiteral("\u2014")
-                                || plainUnit == QStringLiteral("\u2212")
-                                || uLow == QLatin1String("none")
-                                || uLow == QLatin1String("dimensionless")
-                                || uLow == QLatin1String("a.u.") || uLow == QLatin1String("a.u")
-                                || uLow == QLatin1String("au")
-                                || uLow == QLatin1String("arb. units")
-                                || uLow == QLatin1String("arb. unit")
-                                || uLow == QLatin1String("arb.units")
-                                || uLow == QLatin1String("arbitrary units")
-                                || kTemperCodeRx.match(plainUnit.trimmed()).hasMatch();
+                        const bool keepParen = base.isEmpty() || !isUnitExpression(unit)
+                                || kTemperCodeRx.match(unit).hasMatch();
                         if (!keepParen)
                             s = base + QStringLiteral(" / ") + unit;
                     }
