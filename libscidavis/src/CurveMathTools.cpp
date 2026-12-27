@@ -8516,7 +8516,7 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
                 g->legend()->setText(g->legendText());
             g->applyFramePreset(Graph::FrameBoxInwardTicks);
             g->setScale(QwtPlot::xBottom, 0.0, 460.0);
-            g->setScale(QwtPlot::yLeft, 0.0, 11.0);
+            g->setScale(QwtPlot::yLeft, 0.0, 13.0); // room for the legend above the tips
             applyArialToMatSciGraph(g);
             g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
             g->replot();
@@ -8609,7 +8609,7 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
                 g->legend()->setText(g->legendText());
             g->applyFramePreset(Graph::FrameBoxInwardTicks);
             g->setScale(QwtPlot::xBottom, -1.2, 1.2);
-            g->setScale(QwtPlot::yLeft, -520.0, 520.0);
+            g->setScale(QwtPlot::yLeft, -520.0, 800.0); // room for the legend above the loops
             applyArialToMatSciGraph(g);
             g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
             g->replot();
