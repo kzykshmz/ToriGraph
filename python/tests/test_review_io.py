@@ -485,3 +485,26 @@ def test_project_saved_over_a_qti_file_opens(fresh_app: tg.Session, tmp_path: Pa
     assert app.table("T").get_column(0) == [1.0, 2.0]
     app.open_project(qti, append=True)
     assert len(app.list_windows("Table")) == 2
+
+
+def test_damaged_table_in_a_folder_is_an_error(torigraph_exe: Path, tmp_path: Path) -> None:
+    with tg.launch(exe_path=torigraph_exe, headless=True, rpc_timeout=20) as app:
+        for n in range(3):
+            app.create_table({"x": [1.0, 2.0], "y": [3.0, 4.0]}, name=f"T{n}")
+        prj = tmp_path / "p.sciprj"
+        app.save_project(prj)
+        app.new_project(force=True)
+        app.create_table({"x": [1.0, 2.0], "y": [3.0, 4.0]}, name="Top")
+        app.open_project(prj, append=True)  # goes into a folder of its own
+        app.save_project(prj)
+        windows = app.list_windows()
+        text = prj.read_text(encoding="utf-8")
+        at = text.rindex("<row ")
+        prj.write_text(text[:at] + "<rox " + text[at + 5 :], encoding="utf-8", newline="")
+        try:
+            with pytest.raises(tg.ToriGraphError, match="(?i)load"):
+                app.open_project(prj, force=True)
+            assert app.list_windows() == windows  # the project before is still there
+        finally:
+            if app.process is not None and app.process.poll() is None:
+                app.process.kill()

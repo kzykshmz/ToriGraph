@@ -2146,12 +2146,16 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
         return false;
     }
 
-    // process the rest
-    t.seek(0);
+    // process the rest (not after a damaged table: the load fails, and in a stream left in the
+    // middle and rewound, pos() is wrong, so that applySecondPassFolderMarker() went round in
+    // circles)
+    const bool firstPassOk = !truncatedProject && !property("_tg_load_truncated").toBool();
+    if (firstPassOk)
+        t.seek(0);
     current_folder = projectFolder();
 
     MultiLayer *plot = 0;
-    while (!t.atEnd() && !wasProgressCanceled()) {
+    while (firstPassOk && !t.atEnd() && !wasProgressCanceled()) {
         s = t.readLine(1048576); // workaround for safely reading very big lines
         if (s.isNull())
             break;
