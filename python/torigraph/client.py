@@ -4366,6 +4366,11 @@ class Session:
     def import_opj(
         self, path: Union[str, os.PathLike[str]], codec: Optional[str] = ""
     ) -> Dict[str, Any]:
+        """Import an Origin .opj or .opju project into the workspace.
+
+        An .opju file gives its worksheets and matrices only; its result says what was left out:
+        ``skipped_graphs``, ``skipped_matrices``, ``skipped_datasets`` and ``warnings``.
+        """
         return self.call("app.import_opj", path=_abs_path(path), codec=(codec or ""))
 
     def import_xlsx(

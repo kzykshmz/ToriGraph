@@ -34,6 +34,7 @@
 #include "ApplicationWindow.h"
 #include "ImportOPJU.h"
 #include <OriginFile.h>
+#include <QSet>
 #include <QTextCodec>
 
 #include <functional>
@@ -88,8 +89,8 @@ private:
     bool setCodec(const QString &codecName);
     QString decodeMbcs(char const *const input) const;
     int translateOrigin2ScidavisLineStyle(int linestyle);
-    QString parseOriginText(const QString &str);
-    QString parseOriginTags(const QString &str);
+    QString parseOriginText(const QString &str) const;
+    QString parseOriginTags(const QString &str) const;
     QString resolveOriginLegendPlaceholders(const QString &str,
                                             const Origin::GraphLayer &layer,
                                             const QVector<int> &curveIdxMap) const;
@@ -97,6 +98,7 @@ private:
     int xoffset;
     int d_table_visible_count = 0;
     ApplicationWindow *mw;
+    QSet<const MyWidget *> d_windows_before; //!< the windows the project had before the import
     QTextCodec *d_codec; // the codec object is owned by Qt, this is actually a weak pointer.
 };
 

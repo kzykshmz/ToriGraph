@@ -42,7 +42,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.open_project(path, append=False, *, force)`<br><sub>app.open_project</sub> | Open a .sciprj/.sciprj.gz project (or append it as a subfolder when `append=True`; an untitled project then stays untitled). |
 | `app.save_project(path, compress=False, *, snapshot=False)`<br><sub>app.save_project</sub> | Save the current project to .sciprj or gzip-compressed .sciprj.gz. A read-only file is not overwritten (error). |
 | `app.import_csv(path, separator, skip_lines=0, header, with_comments=False, name, *, encoding="auto", units_row, numeric=True, strip_spaces=True, simplify_spaces)`<br><sub>app.import_csv</sub> | Read CSV, text, `.xy`, `.ras` or `.uxd`. Encoding, separator, unit row and comment row are detected. `encoding`: `auto`, `utf-8`, `shift_jis`, `utf-16`. |
-| `app.import_opj(path, codec)`<br><sub>app.import_opj</sub> | Read an `.opj` or `.opju` project. `codec` (such as `"Shift-JIS"`) applies to texts that are not valid UTF-8. |
+| `app.import_opj(path, codec)`<br><sub>app.import_opj</sub> | Read an `.opj` or `.opju` project; from `.opju` only worksheets and matrices. The result of an `.opju` import has `skipped_graphs`, `skipped_matrices`, `skipped_datasets` and `warnings`. `codec` (such as `"Shift-JIS"`) applies to texts that are not valid UTF-8. |
 | `app.import_xlsx(path, sheet, *, workbook=True)`<br><sub>app.import_xlsx</sub> | Read an Excel workbook (Excel is not needed). |
 | `app.list_sample_datasets(category)`<br><sub>app.list_sample_datasets</sub> | List the sample data sets. |
 | `app.load_sample_dataset(dataset_id, *, id, name, auto_plot=True, plot, preset)`<br><sub>app.load_sample_dataset</sub> | Load a sample data set and plot it if wanted. |

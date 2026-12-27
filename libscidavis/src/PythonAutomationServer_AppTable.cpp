@@ -4096,6 +4096,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             outResult[QStringLiteral("graphs")] = stats.graphsImported;
             outResult[QStringLiteral("notes")] = stats.notesImported;
             outResult[QStringLiteral("folders")] = stats.foldersImported;
+            outResult[QStringLiteral("skipped_graphs")] = stats.graphsSkipped;
+            outResult[QStringLiteral("skipped_matrices")] = stats.matricesSkipped;
+            outResult[QStringLiteral("skipped_datasets")] = stats.datasetsSkipped;
+            outResult[QStringLiteral("warnings")] = QJsonArray::fromStringList(stats.warnings);
             outResult[QStringLiteral("window_count")] = winAfter;
             return true;
         }
@@ -4737,6 +4741,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             outResult[QStringLiteral("graphs")] = stats.graphsImported;
             outResult[QStringLiteral("notes")] = stats.notesImported;
             outResult[QStringLiteral("folders")] = stats.foldersImported;
+            outResult[QStringLiteral("skipped_graphs")] = stats.graphsSkipped;
+            outResult[QStringLiteral("skipped_matrices")] = stats.matricesSkipped;
+            outResult[QStringLiteral("skipped_datasets")] = stats.datasetsSkipped;
+            outResult[QStringLiteral("warnings")] = QJsonArray::fromStringList(stats.warnings);
             outResult[QStringLiteral("window_count")] = d_app->windowsList().size();
             return true;
         }

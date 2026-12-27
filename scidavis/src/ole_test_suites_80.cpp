@@ -239,24 +239,21 @@ struct AxesDialogProbe80 : public AxesDialog
     }
 };
 
+// 01..7F = that many literal bytes, 80..BF = (c & 3F) + 3 zeros (as Origin writes it)
 static QByteArray encodeCpyuaZeroRle80(const QByteArray &raw)
 {
     QByteArray out;
     int i = 0;
     while (i < raw.size()) {
-        if (raw[i] == '\0') {
-            int run = 0;
-            while (i + run < raw.size() && raw[i + run] == '\0' && run < 127)
-                ++run;
-            out.append(static_cast<char>(0x80U | static_cast<unsigned char>(run)));
+        int run = 0;
+        while (i + run < raw.size() && raw[i + run] == '\0' && run < 66)
+            ++run;
+        if (run >= 3) {
+            out.append(static_cast<char>(0x80U | static_cast<unsigned char>(run - 3)));
             i += run;
         } else {
-            int run = 0;
-            while (i + run < raw.size() && raw[i + run] != '\0' && run < 127)
-                ++run;
-            out.append(static_cast<char>(static_cast<unsigned char>(run)));
-            out.append(raw.constData() + i, run);
-            i += run;
+            out.append('\x01');
+            out.append(raw[i++]);
         }
     }
     return out;
@@ -286,7 +283,7 @@ static QByteArray buildSyntheticCpyuaSkippedBuffer80()
     //   Dataset 1: Book80_A ([1,2,3], oneBasedId=1)
     //   Dataset 2: Book80_Skip (non-0x05 skipped payload, oneBasedId=2)
     //   Dataset 3: Book80_B ([10,20,30], oneBasedId=3)
-    //   Workbook:  Book80 (rleLen >= 64, winDec == 540B)
+    //   Workbook:  Book80 (195-byte window header)
     //   Column 1:  dsId=2, name="A", desig=0x00(Y) -> hits skipped ds 2 -> resyncs to ds 1 (seqShift=1)
     //   Column 2:  dsId=3, name="B", desig=0x03(X) -> 3-seqShift=2 hits skipped ds 2 -> resyncs to ds 3
     QByteArray buf("CPYUA  2024\0", 12);
@@ -312,11 +309,13 @@ static QByteArray buildSyntheticCpyuaSkippedBuffer80()
     };
 
     auto appendDatasetBlock = [&](const QByteArray &fullName, const QByteArray &payload) {
-        QByteArray hdr(114, '\0');
-        hdr[2] = '\x01';
-        hdr[3] = '\xFA';
-        const int nameOff = hdr.size() - 53;
-        const int copyLen = std::min(fullName.size(), 21);
+        QByteArray hdr(147, '\0');
+        hdr[0x16] = '\x21';
+        hdr[0x17] = '\x61'; // text & numeric
+        hdr[0x19] = hdr[0x21] = '\x03'; // rows, used rows
+        hdr[0x3D] = '\x0A';
+        const int nameOff = 0x58;
+        const int copyLen = std::min(fullName.size(), 24);
         for (int i = 0; i < copyLen; ++i)
             hdr[nameOff + i] = fullName[i];
         const QByteArray rleHdr = encodeCpyuaZeroRle80(hdr);
@@ -339,40 +338,33 @@ static QByteArray buildSyntheticCpyuaSkippedBuffer80()
 
     buf.append("\x00\x00\x00\x00\x00\x0A", 6);
 
-    // Workbook header (winDec=540B, rleLen >= 64)
-    QByteArray winRaw(540, '\0');
+    // Workbook header
+    QByteArray winRaw(195, '\0');
     winRaw[2] = 'B';
     winRaw[3] = 'o';
     winRaw[4] = 'o';
     winRaw[5] = 'k';
     winRaw[6] = '8';
     winRaw[7] = '0';
-    winRaw[57] = 'O';
-    winRaw[58] = 'r';
-    winRaw[59] = 'i';
-    winRaw[60] = 'g';
-    winRaw[61] = 'i';
-    winRaw[62] = 'n';
-    for (int k = 120; k < 210; ++k)
-        winRaw[k] = static_cast<char>('A' + (k % 26));
+    winRaw[0x45] = 'O';
+    winRaw[0x46] = 'r';
+    winRaw[0x47] = 'i';
+    winRaw[0x48] = 'g';
+    winRaw[0x49] = 'i';
+    winRaw[0x4A] = 'n';
     const QByteArray rleWin = encodeCpyuaZeroRle80(winRaw);
     buf.append('\x80');
     buf.append(static_cast<char>(rleWin.size()));
     buf.append(rleWin);
 
     auto appendColMeta = [&](quint16 dsId, unsigned char desigByte, char colCh) {
-        QByteArray colRaw(468, '\0');
+        QByteArray colRaw(519, '\0');
         colRaw[0] = '\x10';
-        colRaw[1] = static_cast<char>(dsId & 0xFFU);
-        colRaw[2] = static_cast<char>((dsId >> 8) & 0xFFU);
-        colRaw[8] = static_cast<char>(desigByte);
-        colRaw[9] = colCh;
-        for (int k = 300; k < 325; ++k)
-            colRaw[k] = 'P'; // ensure 16 <= rleCol.size() <= 200 (ImportOPJU.cpp:3548, 3611)
-        QByteArray rleCol;
-        rleCol.append('\x01'); // 1-byte literal header required by ImportOPJU.cpp:3553-3554
-        rleCol.append('\x10');
-        rleCol.append(encodeCpyuaZeroRle80(colRaw.mid(1)));
+        colRaw[4] = static_cast<char>(dsId & 0xFFU);
+        colRaw[5] = static_cast<char>((dsId >> 8) & 0xFFU);
+        colRaw[0x11] = static_cast<char>(desigByte);
+        colRaw[0x12] = colCh;
+        const QByteArray rleCol = encodeCpyuaZeroRle80(colRaw);
         buf.append('\x80');
         buf.append(static_cast<char>(rleCol.size()));
         buf.append(rleCol);

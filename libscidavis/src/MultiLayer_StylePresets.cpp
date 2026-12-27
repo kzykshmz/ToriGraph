@@ -89,6 +89,7 @@
 #include "EmfPaintDevice.h"
 #endif
 #include "Plot.h"
+#include "Grid.h"
 #include "IconLoader.h"
 #include "Legend.h"
 #include "ArrowMarker.h"
@@ -2871,8 +2872,22 @@ MultiLayer::GraphStylePresetSpec MultiLayer::captureStylePresetSpec(const QStrin
         s.formatIsijUnitSlash = (g->axisUnitFormat() == Column::UnitFormat::ISIJSlash);
         const bool topOn = g->plotWidget() && g->plotWidget()->axisEnabled(QwtPlot::xTop);
         const bool rightOn = g->plotWidget() && g->plotWidget()->axisEnabled(QwtPlot::yRight);
-        s.framePreset = (topOn && rightOn) ? static_cast<int>(Graph::FrameBoxInwardTicks)
-                                           : static_cast<int>(Graph::FrameOpenL);
+        // see Graph::applyFramePreset
+        Plot *framePlot = g->plotWidget();
+        Grid *zeroLines = g->grid();
+        auto plainAxis = [framePlot](int axis) {
+            return framePlot->getMajorTicksType().value(axis, ScaleDraw::In) == ScaleDraw::None;
+        };
+        if (framePlot && zeroLines && zeroLines->xZeroLineEnabled() && zeroLines->yZeroLineEnabled()
+            && !g->isAxisBackboneVisible(QwtPlot::xBottom)
+            && !g->isAxisBackboneVisible(QwtPlot::yLeft))
+            s.framePreset = static_cast<int>(Graph::FrameZeroCrossed);
+        else if (!topOn || !rightOn)
+            s.framePreset = static_cast<int>(Graph::FrameOpenL);
+        else if (plainAxis(QwtPlot::xTop) || plainAxis(QwtPlot::yRight))
+            s.framePreset = static_cast<int>(Graph::FrameBoxPlainOpposite);
+        else
+            s.framePreset = static_cast<int>(Graph::FrameBoxInwardTicks);
         for (int cIdx = 0; cIdx < g->curves(); ++cIdx) {
             QwtPlotCurve *c = g->curve(cIdx);
             if (!c || c->rtti() != QwtPlotItem::Rtti_PlotCurve)
