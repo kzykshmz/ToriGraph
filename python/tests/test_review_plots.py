@@ -985,6 +985,27 @@ def test_labels_stay_beside_the_object_they_name(
         for i, a in enumerate(boxes):
             for b in boxes[:i]:
                 assert a[0] >= b[2] or b[0] >= a[2] or a[1] >= b[3] or b[1] >= a[3], (when, a, b)
+        # drawn there, too: a box alone says nothing about the picture
+        page = g.inspect()["page"]
+        picture = tmp_path / "labels.png"
+        g.export(picture, dpi=150)
+        with Image.open(picture) as im:
+            grey = im.convert("L")
+        px, py, pw, ph = 0, 0, page["width_px"], page["height_px"]
+        if page["unit"] == "px":  # such a page is cut to its layers
+            rects = [la["layer_rect_px"] for la in g.inspect()["layers"]]
+            px, py = min(q[0] for q in rects), min(q[1] for q in rects)
+            pw, ph = max(q[0] + q[2] for q in rects) - px, max(q[1] + q[3] for q in rects) - py
+        fx, fy = grey.width / pw, grey.height / ph
+        for m, _x, _y in points:
+            left, top, bw, bh = m["bbox_px"]
+            # the middle of the box, without the line or peak beside it
+            x1, x2 = left - px + 0.2 * bw, left - px + 0.8 * bw
+            # the margins of the box grow with the page zoom, those of the picture do not
+            y1, y2 = top - py + 0.3 * bh, top - py + (1.0 if kind == "xrd" else 0.7) * bh
+            box = grey.crop((int(x1 * fx), int(y1 * fy), int(x2 * fx), int(y2 * fy)))
+            ink = sum(box.histogram()[:200]) / (box.width * box.height)
+            assert ink > 0.05, f"{when}: {m['text']} is not drawn ({ink:.3f})"
         marks = layer["text_markers"]
         assert len({m["font_size"] for m in marks}) == 1, when
         if kind != "xrd":

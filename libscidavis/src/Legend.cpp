@@ -339,6 +339,7 @@ Legend::DrawGeometry Legend::drawGeometry(const QwtScaleMap &xMap, const QwtScal
                 anchoredTopLeft(map.deviceToLayout(QPoint(x, y)), canvas, height);
         geo.heights = itemsHeight(topLeft.y(), geo.symbolLineLength, width, height);
         geo.layoutRect = QRect(topLeft, QSize(width, height));
+        geo.textRect = geo.layoutRect; // what draw() uses
         // A label is shown together with its object.
         const QRect shown = canvasRect.adjusted(-2, -2, 2, 2);
         geo.valid = width > 0 && height > 0 && y >= shown.top() && y <= shown.bottom()
