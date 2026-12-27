@@ -749,6 +749,13 @@ _SCALE_CASES: Dict[str, Tuple[Callable[..., Any], str, str]] = {
         "y",
     ),
     "auto_layout": (_then(_line, lambda g, sx, sy: g.auto_layout()), "x", "y"),
+    "paired": (
+        lambda app, sx, sy: app.graph(
+            app.paired_plot(_values(app, sy), "v", "w", graph_name="paired")["graph"]
+        ),
+        "1",
+        "y",
+    ),
 }
 
 
