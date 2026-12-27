@@ -244,6 +244,8 @@ public:
     PythonAutomationServer *pythonAutomationServer() const { return d_python_server; }
     Project *project() const { return d_project; }
     MyWidget *activeWindow() const;
+    //! Enables File > Re-import Source Data if the active worksheet was read from a file.
+    void updateReimportAction();
 
     void setHeadlessMode(bool headless);
     bool isHeadlessMode() const { return d_headless_mode; }

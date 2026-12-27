@@ -933,6 +933,25 @@ void exportedNames226()
              "226q: a table is missing in the exported files");
 }
 
+//! File > Re-import Source Data is enabled as soon as a data file is open.
+void reimportAction226()
+{
+    InteractiveHost226 host;
+    ApplicationWindow *w = host.w;
+    w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+    const QString csv = host.dir.filePath("a226.csv");
+    check226(writeAll226(csv, "x,y\n1,2\n2,3\n"), "226r: write");
+    Table *t0 = w->newTable(QStringLiteral("T0"), 2, 2);
+    w->activateSubWindow(t0);
+    QCoreApplication::processEvents();
+    QAction *act = w->findChild<QAction *>(QStringLiteral("actionReimportData"));
+    check226(act && !act->isEnabled(), "226r: enabled for a sheet without a file");
+    check226(w->open(csv) != nullptr, "226r: open");
+    Table *t = qobject_cast<Table *>(w->activeWindow());
+    check226(t && t != t0 && t->hasImportSource(), "226r: the opened sheet is not active");
+    check226(act && act->isEnabled(), "226r: disabled right after opening a file");
+}
+
 //! Ctrl+S on a QtiPlot project asks for a new name; ToriGraph cannot write that format.
 void saveQti226()
 {
@@ -1090,6 +1109,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     uxdCounts226();
     damagedPresets226();
     exportedNames226();
+    reimportAction226();
     saveQti226();
     oversizedSheet226(mw);
     textSweep226();

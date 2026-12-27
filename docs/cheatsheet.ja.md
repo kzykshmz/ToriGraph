@@ -297,7 +297,7 @@ Resolution=600
 | 開く / 保存 / 別名で保存 | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | 同じ |
 | 元に戻す / やり直し | `Ctrl+Z` / `Ctrl+Shift+Z` | 同じ（`Ctrl+Y` でもやり直し） |
 | CSV・テキストを読み込む | `Ctrl+K` | `Ctrl+Alt+I` |
-| 元のファイルから読み込み直す | `Ctrl+4` | `Ctrl+4` |
+| 元のファイルから読み込み直す | `Ctrl+4` | — |
 | 検索・置換 | `Ctrl+F` | — |
 | オプション | `Ctrl+U` | — |
 | コマンドを名前で探す | `Ctrl+Alt+K` | `Ctrl+K` |

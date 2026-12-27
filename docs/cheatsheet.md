@@ -297,7 +297,7 @@ Resolution=600
 | Open / Save / Save as | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | same |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Shift+Z` | same (`Ctrl+Y` also redoes) |
 | Import CSV or text | `Ctrl+K` | `Ctrl+Alt+I` |
-| Re-import the source file | `Ctrl+4` | `Ctrl+4` |
+| Re-import the source file | `Ctrl+4` | — |
 | Find and replace | `Ctrl+F` | — |
 | Options | `Ctrl+U` | — |
 | Find a command by name | `Ctrl+Alt+K` | `Ctrl+K` |

@@ -5074,6 +5074,9 @@ void Table::setImportSource(const QString &path, const QString &sheet, const QSt
     d_import_column_count = importColumnCount;
     if (action_reimport_source)
         action_reimport_source->setEnabled(!d_import_source_path.isEmpty());
+    if (ApplicationWindow *app =
+                d_view ? qobject_cast<ApplicationWindow *>(d_view->window()) : nullptr)
+        app->updateReimportAction();
 }
 
 void Table::save(QXmlStreamWriter *writer) const

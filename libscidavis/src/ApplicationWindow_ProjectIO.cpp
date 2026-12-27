@@ -1911,6 +1911,14 @@ bool ApplicationWindow::isInternalHelperWindow(const MyWidget *w)
             || wname.startsWith(QLatin1String("GadgetFit_"));
 }
 
+void ApplicationWindow::updateReimportAction()
+{
+    if (!actionReimportData || !isOriginProUiStyle())
+        return;
+    const Table *t = qobject_cast<Table *>(activeWindow());
+    actionReimportData->setEnabled(t && t->hasImportSource());
+}
+
 bool ApplicationWindow::loadProject(const QString &fn)
 {
     return loadProjectImpl(fn, nullptr);
