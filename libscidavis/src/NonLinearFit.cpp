@@ -1700,6 +1700,7 @@ struct ImplicitODRContext
     std::vector<double> workRPlus;
     std::vector<double> workRMinus;
     mutable std::vector<double> workGrad2;
+    bool commonWeight = false; // see evalResiduals
 
     bool checkTimedOut()
     {
@@ -1788,6 +1789,13 @@ struct ImplicitODRContext
             // The small term keeps points with a vanishing gradient finite; it is measured
             // against the gradients of F, which go with the units of the data.
             const double tiny = 1e-16 * std::min(1.0, maxGrad2);
+            // F/|grad F| has a pole where the gradient vanishes, for a circle at its centre: the
+            // solver does not get past a data point there. The mean gradient for all points has
+            // none; its solution is a start value, not the result.
+            if (commonWeight) {
+                const double mean = std::accumulate(workGrad2.begin(), workGrad2.end(), 0.0);
+                std::fill(workGrad2.begin(), workGrad2.end(), mean / double(n));
+            }
             for (size_t i = 0; i < n; ++i) {
                 if (resOut[i] == 1e25)
                     continue;
@@ -1810,6 +1818,8 @@ struct ImplicitODRContext
         const double ckk = gsl_matrix_get(cov, k, k);
         if (n <= freeSlots.size() || !(ckk > 0.0) || !std::isfinite(ckk))
             return true; // undefined anyway
+        if (ssr == 0.0)
+            return true; // every point exactly on the curve
         const double sigma2 = ssr / double(n - freeSlots.size());
         const double predicted = 0.01 * sigma2;
         std::vector<double> p = pOpt, r0, r;
@@ -1818,8 +1828,10 @@ struct ImplicitODRContext
         if (!evalResiduals(pOpt, r0) || !evalResiduals(p, r))
             return false;
         double rounding = 0.0, reach = 0.0;
+        // a residual of zero may come out as zero again, but it is not more exact than that
+        const double last = std::numeric_limits<double>::epsilon() * std::min(extentX, extentY);
         for (size_t i = 0; i < n; ++i) {
-            rounding += std::abs(r0[i]) * std::abs(r[i] - r0[i]);
+            rounding += std::abs(r0[i]) * std::max(std::abs(r[i] - r0[i]), last);
             reach = std::max({ reach, std::abs((*X)[i]), std::abs((*Y)[i]) });
         }
         if (rounding > ssr && ssr > double(n) * std::pow(1e-12 * reach, 2))
@@ -1865,6 +1877,20 @@ struct ImplicitODRContext
         ctx->workPMinus = ctx->workP;
         if (!ctx->evalResiduals(ctx->workP, ctx->workR))
             return GSL_EINVAL;
+        // the shorter axis: distances to the curve are of that size when the axes differ
+        const double extent = std::min(ctx->extentX, ctx->extentY);
+        // changes of the residuals below this are rounding, more so far from the origin
+        double resolved = 1e-12 * extent;
+        double noise = 0.0;
+        for (double &v : ctx->workPPlus)
+            v *= 1.0 + 8.0 * std::numeric_limits<double>::epsilon();
+        if (ctx->evalResiduals(ctx->workPPlus, ctx->workRPlus)) {
+            for (size_t i = 0; i < ctx->n; ++i)
+                noise = std::max(noise, std::abs(ctx->workRPlus[i] - ctx->workR[i]));
+            if (noise < 1e-6 * extent)
+                resolved = std::max(resolved, 2.0 * noise);
+        }
+        ctx->workPPlus = ctx->workP;
         for (size_t k = 0; k < ctx->freeSlots.size(); ++k) {
             if (ctx->checkTimedOut())
                 return GSL_EBADFUNC;
@@ -1873,12 +1899,11 @@ struct ImplicitODRContext
             double pk = sl.mapUtoP(uk);
             double dpdu = sl.dPdU(uk);
             const size_t pIdx = size_t(sl.paramIdx);
-            // the shorter axis: distances to the curve are of that size when the axes differ
-            const double extent = std::min(ctx->extentX, ctx->extentY);
             double h = 1e-5 * std::max(std::abs(pk), 0.01 * sl.refScale);
             if (!(h > 0.0))
                 h = 1e-5 * std::min(1.0, extent);
             bool okEval = false;
+            double change = 0.0;
             for (int tries = 0;; ++tries) {
                 ctx->workPPlus[pIdx] = pk + h;
                 ctx->workPMinus[pIdx] = pk - h;
@@ -1887,13 +1912,22 @@ struct ImplicitODRContext
                 // The residuals are distances: a change near the rounding of the data (a centre
                 // at 1e-17) needs a longer step. Not so a step beyond the data, where both sides
                 // are the same but far from the residuals here.
-                double change = 0.0;
+                change = 0.0;
                 for (size_t i = 0; okEval && i < ctx->n; ++i)
                     change = std::max({ change, std::abs(ctx->workRPlus[i] - ctx->workRMinus[i]),
                                         std::abs(ctx->workRPlus[i] - ctx->workR[i]) });
-                if (!okEval || change >= 1e-12 * extent || tries >= 12)
+                if (!okEval || change >= resolved || tries >= 12)
                     break;
-                h *= (change > 1e-14 * extent) ? 1e-10 * extent / change : 1e4;
+                h *= (change > 1e-2 * resolved) ? 100.0 * resolved / change : 1e4;
+            }
+            if (okEval && change < resolved) {
+                // No step has an effect: the angle of an ellipse with equal axes. A slope made of
+                // rounding would send the parameter to 1e40.
+                ctx->workPPlus[pIdx] = ctx->workP[pIdx];
+                ctx->workPMinus[pIdx] = ctx->workP[pIdx];
+                for (size_t i = 0; i < ctx->n; ++i)
+                    gsl_matrix_set(J, i, k, 0.0);
+                continue;
             }
             // A centre far from the origin, or the angle of a long ellipse, needs a shorter step.
             if (okEval) {
@@ -1913,6 +1947,9 @@ struct ImplicitODRContext
                         change = std::max({ change, std::abs(up), std::abs(down) });
                         bend = std::max(bend, std::abs(up + down));
                     }
+                    // rounding is not a curvature, and gets no smaller with a shorter step
+                    if (bend <= 8.0 * noise)
+                        bend = 0.0;
                     size = extent;
                     return true;
                 });
@@ -2806,43 +2843,101 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
         }
 
         const int effMaxIter = std::max(1, d_max_iterations);
-        int iter = 0;
-        bool deltaConverged = false;
         int hardErrorStatus = GSL_SUCCESS;
-        for (iter = 0; iter < effMaxIter; ++iter) {
-            if (ctx.checkTimedOut())
-                break;
-            status = gsl_multifit_fdfsolver_iterate(s);
-            if (ctx.timedOut)
-                break;
-            if (status) {
-                if (status == GSL_ETOLF || status == GSL_ETOLX || status == GSL_ETOLG) {
-                    deltaConverged = true;
-                } else if (status == GSL_ENOPROG) {
-                    const std::vector<int> kkt = slotKktSigns(ctx.freeSlots, s->x);
-                    if (!lmGradientIsStationary(s, 1e-4, &kkt))
+        // Iterates from s->x, sets d_convergence and hardErrorStatus, returns the iterations.
+        auto iterate = [&]() {
+            d_convergence = Converged;
+            for (int i = 0; i < effMaxIter; ++i) {
+                if (ctx.checkTimedOut())
+                    return i;
+                status = gsl_multifit_fdfsolver_iterate(s);
+                if (ctx.timedOut)
+                    return i;
+                if (status) {
+                    if (status == GSL_ENOPROG) {
+                        const std::vector<int> kkt = slotKktSigns(ctx.freeSlots, s->x);
+                        if (!lmGradientIsStationary(s, 1e-4, &kkt))
+                            d_convergence = NoProgress;
+                    } else if (status != GSL_ETOLF && status != GSL_ETOLX && status != GSL_ETOLG) {
                         d_convergence = NoProgress;
-                    deltaConverged = (d_convergence == Converged);
-                } else {
-                    d_convergence = NoProgress;
-                    hardErrorStatus = status;
+                        hardErrorStatus = status;
+                    }
+                    return i + 1;
                 }
-                ++iter;
-                break;
+                const std::vector<int> kkt = slotKktSigns(ctx.freeSlots, s->x);
+                if (lmStepConverged(s, s->dx, s->x, d_tolerance, &kkt))
+                    return i + 1;
             }
-            const std::vector<int> kkt = slotKktSigns(ctx.freeSlots, s->x);
-            if (lmStepConverged(s, s->dx, s->x, d_tolerance, &kkt)) {
-                deltaConverged = true;
-                ++iter;
-                break;
+            d_convergence = MaxIterationsReached;
+            return effMaxIter;
+        };
+        int iter = iterate();
+        int lastRun = iter;
+
+        // No better than a straight line: a circle that grew without end stops as one, too
+        auto poor = [&]() {
+            double ssrHere = 0.0, mx = 0.0, my = 0.0, sxx = 0.0, syy = 0.0, sxy = 0.0;
+            gsl_blas_ddot(s->f, s->f, &ssrHere);
+            for (size_t i = 0; i < n; ++i) {
+                mx += (*ctx.X)[i] / double(n);
+                my += (*ctx.Y)[i] / double(n);
+            }
+            for (size_t i = 0; i < n; ++i) {
+                const double dx = (*ctx.X)[i] - mx, dy = (*ctx.Y)[i] - my;
+                sxx += dx * dx;
+                syy += dy * dy;
+                sxy += dx * dy;
+            }
+            const double lineSsr = 0.5 * (sxx + syy - std::hypot(sxx - syy, 2.0 * sxy));
+            return ssrHere > 0.1 * lineSsr
+                    && ssrHere > double(n) * std::pow(1e-9 * std::min(ctx.extentX, ctx.extentY), 2);
+        };
+        if (!ctx.timedOut && hardErrorStatus == GSL_SUCCESS
+            && (d_convergence != Converged || poor())) {
+            // Again from the start with one weight for all points (see evalResiduals)
+            const ConvergenceState firstState = d_convergence;
+            double firstSsr = 0.0;
+            gsl_blas_ddot(s->f, s->f, &firstSsr);
+            std::vector<double> firstU(n_free);
+            for (size_t k = 0; k < n_free; ++k)
+                firstU[k] = gsl_vector_get(s->x, k);
+            int more = 0;
+            ctx.commonWeight = true;
+            if (gsl_multifit_fdfsolver_set(s, &fdf, u_init) == GSL_SUCCESS)
+                more = iterate();
+            ctx.commonWeight = false;
+            gsl_vector_memcpy(u_init, s->x);
+            double ssrNow = std::numeric_limits<double>::infinity();
+            if (!ctx.timedOut && hardErrorStatus == GSL_SUCCESS
+                && gsl_multifit_fdfsolver_set(s, &fdf, u_init) == GSL_SUCCESS) {
+                lastRun = iterate();
+                more += lastRun;
+                gsl_blas_ddot(s->f, s->f, &ssrNow);
+            }
+            const bool better = !ctx.timedOut && hardErrorStatus == GSL_SUCCESS
+                    && (firstState == Converged
+                                ? d_convergence == Converged && ssrNow < 0.5 * firstSsr
+                                : ssrNow < firstSsr
+                                        || (d_convergence == Converged
+                                            && ssrNow <= firstSsr * (1.0 + 1e-6)));
+            if (better) {
+                iter += more;
+            } else {
+                if (ctx.timedOut) {
+                    ctx.timedOut = false;
+                    solverTimer.restart();
+                }
+                d_convergence = firstState;
+                lastRun = iter;
+                for (size_t k = 0; k < n_free; ++k)
+                    gsl_vector_set(u_init, k, firstU[k]);
+                hardErrorStatus = gsl_multifit_fdfsolver_set(s, &fdf, u_init);
             }
         }
-        if (!deltaConverged && d_convergence == Converged)
-            d_convergence = MaxIterationsReached;
 
         std::vector<int> sides(n_free, 0);
         if (!ctx.timedOut && hardErrorStatus == GSL_SUCCESS)
-            sides = settleAtBounds(s, &fdf, slotBox(ctx.freeSlots), effMaxIter - iter, &iter);
+            sides = settleAtBounds(s, &fdf, slotBox(ctx.freeSlots), effMaxIter - lastRun, &iter);
         d_last_iterations = iter;
 
         if (ctx.timedOut || hardErrorStatus != GSL_SUCCESS) {

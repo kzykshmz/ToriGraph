@@ -986,9 +986,85 @@ def test_global_fit_with_an_undetermined_parameter_is_not_converged(tg_app):
     assert not res["converged"] and "w" in res["convergence_message"], res
 
 
+def _arc(n, a, b, theta, noise=0.0, turn=2 * math.pi, seed=1, xc=2.0, yc=1.0, phase=0.0):
+    """n points on an ellipse; the last one ends the arc unless the whole outline is covered."""
+    rng = random.Random(seed)
+    x, y = [], []
+    for i in range(n):
+        v = phase + turn * i / (n if turn > 6 else n - 1)
+        u, w = a * math.cos(v), b * math.sin(v)
+        x.append(xc + u * math.cos(theta) - w * math.sin(theta) + noise * rng.gauss(0, 1))
+        y.append(yc + u * math.sin(theta) + w * math.cos(theta) + noise * rng.gauss(0, 1))
+    return x, y
+
+
 def _odr(app, xy, **kw):
     t = _table(app, X=xy[0], Y=xy[1])
     return app.fit_implicit_odr(table=t, x_col="X", y_col="Y", plot_curve=False, **kw)
+
+
+@pytest.mark.parametrize("n,r,xc,yc,phase", [(8, 1, 2, 1, 0), (12, 5, 0, 0, 0.3), (12, 1, 1e5, -3e4, 0.3), (6, 1e-6, 3e-6, 0, 0)])
+def test_ellipse_fit_of_an_exact_circle_has_no_angle(tg_app, n, r, xc, yc, phase):
+    res = _odr(tg_app, _arc(n, r, r, 0, xc=xc, yc=yc, phase=phase), model="ellipse")
+    p, e = res["params"], res["errors"]
+    assert (p["a"] / r, p["b"] / r) == pytest.approx((1, 1), abs=1e-6), res
+    assert ((p["xc"] - xc) / r, (p["yc"] - yc) / r) == pytest.approx((0, 0), abs=1e-6), res
+    assert abs(p["theta"]) < 10, res  # was 1e43
+    assert e["theta"] is None and all(e[k] is not None for k in ("xc", "yc", "a", "b")), res
+    assert not res["converged"] and "theta" in res["convergence_message"], res
+
+
+CIRCLE = {"formula": "(x-a)^2+(y-b)^2-r^2", "param_names": ["a", "b", "r"]}
+
+
+@pytest.mark.parametrize("init", [None, {"a": 2, "b": 1, "r": 1}, {"a": 1, "b": 0.5}, {"r": 1.2}])
+def test_four_exact_points_determine_a_circle(tg_app, init):
+    kw = {} if init is None else {"initial_values": init}
+    models = [CIRCLE] if init else [CIRCLE, {"model": "circle"}]
+    for model in models:
+        res = _odr(tg_app, ([3, 2, 1, 2], [1, 2, 1, 0]), **model, **kw)
+        assert res["converged"] and not res["convergence_message"], res
+        assert sorted(res["params"].values()) == pytest.approx([1, 1, 2], abs=1e-9), res
+        assert all(v is not None and v < 1e-6 for v in res["errors"].values()), res
+
+
+def test_exact_line_from_the_exact_start(tg_app):
+    x = [0.25 * i for i in range(41)]
+    res = _odr(
+        tg_app, (x, [1 + 2 * v for v in x]), formula="y-m*x-q", param_names=["m", "q"], initial_values={"m": 2, "q": 1}
+    )
+    assert res["converged"] and res["errors"] == {"m": 0, "q": 0}, res
+
+
+@pytest.mark.parametrize("slope", [2e3, 2e-3])
+@pytest.mark.parametrize("start", [None, 1, 20, 100])
+def test_implicit_line_with_axes_of_different_units(tg_app, slope, start):
+    x = [2.5 * i / slope for i in range(41)]
+    kw = {} if start is None else {"initial_values": {"m": start * slope / 2e3, "q": start}}
+    res = _odr(tg_app, (x, [1 + slope * v for v in x]), formula="y-m*x-q", param_names=["m", "q"], **kw)
+    assert res["converged"], res  # "depends on the initial values", or converged at the start slope
+    assert (res["params"]["m"] / slope, res["params"]["q"]) == pytest.approx((1, 1), abs=1e-6), res
+
+
+@pytest.mark.parametrize("start", [(1, 0.5, 1.2), (1, 0.5, 1), (0.5, 0.5, 1.2), (3, 2, 1.2), (2, 0, 1), (10, 10, 1)])
+def test_circle_is_found_when_the_centre_has_to_pass_a_point(tg_app, start):
+    for seed in range(8):
+        xy = _arc(12, 1, 1, 0, noise=0.01, seed=seed, phase=0.1 * seed)
+        res = _odr(tg_app, xy, **CIRCLE, initial_values=dict(zip("abr", start)))
+        assert res["converged"], (seed, res)
+        p = res["params"]
+        assert (p["a"], p["b"], abs(p["r"])) == pytest.approx((2, 1, 1), abs=0.03), (seed, res)
+
+
+@pytest.mark.parametrize("turn", [2.2, 3.1])
+def test_ellipse_from_a_short_arc(tg_app, turn):
+    for seed in range(1, 7):
+        res = _odr(tg_app, _arc(40, 4, 1.5, 0.6, noise=0.02, turn=turn, seed=seed), model="ellipse")
+        assert res["converged"] and res["r2"] > 0.9998, (seed, res)  # 0.996 in the wrong minimum
+        axes = sorted([res["params"]["a"], res["params"]["b"]])
+        errors = res["errors"]
+        assert axes[1] == pytest.approx(4, abs=5 * max(errors["a"], errors["b"])), (seed, res)
+        assert axes[0] == pytest.approx(1.5, abs=5 * max(errors["a"], errors["b"])), (seed, res)
 
 
 def test_fits_with_too_few_points_say_so(tg_app):
