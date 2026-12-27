@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ast
+import base64
 import os
 import re
 import stat
 import time
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any, Dict, Iterator
 
@@ -619,3 +621,160 @@ def test_time_stamps_without_a_header_are_data(
     assert t.get_column(1) == [0.5, 1.5, 2.5]
     assert t.get_column(2) == [1.0, 2.0, 3.0]
     assert len(t.get_column(0)) == 3
+
+
+def _picture(path: Path) -> Any:
+    np = pytest.importorskip("numpy")
+    image = pytest.importorskip("PIL.Image")
+    return np.asarray(image.open(path).convert("RGB")).astype(int)
+
+
+def test_heatmap_export_keeps_every_cell(fresh_app: tg.Session, tmp_path: Path) -> None:
+    """The image was sampled at 96 dpi whatever the export DPI: most single cells were lost."""
+    np = pytest.importorskip("numpy")
+    app = fresh_app
+    n = 600
+    z = np.zeros((n, n))
+    spots = [(40 + 52 * i + (7 * i + 3 * j) % 9, 40 + 52 * j + (5 * j + 2 * i) % 9)
+             for i in range(11) for j in range(11)]
+    for r, c in spots:
+        z[r, c] = 1.0
+    g = app.plot_matrix(app.create_matrix(z.tolist(), name="Spots"), style="heatmap",
+                        show_colorbar=False)
+    g.apply_style_preset("isij_85mm")
+
+    def seen(dpi: int, threshold: int) -> int:
+        """Cells with a pixel at least this far from the background colour of the heatmap."""
+        path = tmp_path / f"s{dpi}.png"
+        g.export(path, dpi=dpi)
+        far = np.abs(_picture(path) - np.array([68, 1, 84])).sum(2)
+        rows, cols = np.where((far < 3).sum(1) > 200)[0], np.where((far < 3).sum(0) > 200)[0]
+        top, bottom, left, right = rows[0], rows[-1], cols[0], cols[-1]
+        found = 0
+        near = 8 * dpi // 600  # the axis line covers the edge: 13 pixels at 1200 dpi
+        for r, c in spots:
+            x = left + (right - left) * c / (n - 1)
+            y = bottom - (bottom - top) * r / (n - 1)
+            part = far[int(y) - near : int(y) + near + 1, int(x) - near : int(x) + near + 1]
+            found += bool(part.max() > threshold)
+        return found
+
+    assert seen(600, 90) == len(spots)
+    assert seen(1200, 180) == len(spots)
+    # vector formats embed the picture with at least the matrix resolution
+    g.export(tmp_path / "s.pdf")
+    pdf = (tmp_path / "s.pdf").read_bytes()
+    assert max(int(m) for m in re.findall(rb"/Width (\d+)", pdf)) >= n
+    assert b"/DCTDecode" not in pdf  # JPEG mixes the colours of neighbouring cells
+    g.export(tmp_path / "s.svg")
+    sizes = [int.from_bytes(base64.b64decode(m[:64])[16:20], "big")
+             for m in re.findall(rb"base64,([^\"]+)", (tmp_path / "s.svg").read_bytes())]
+    assert max(sizes) >= n
+
+
+def test_contours_follow_the_matrix_grid(fresh_app: tg.Session, tmp_path: Path) -> None:
+    """Contours used half the canvas in 96 dpi pixels as grid: narrow peaks lost their lines."""
+    np = pytest.importorskip("numpy")
+    app = fresh_app
+    n = 400
+    y, x = np.indices((n, n))
+    z = np.zeros((n, n))
+    centres = [(22 + 40 * i + (3 * i + j) % 5, 22 + 40 * j + (2 * j + i) % 5)
+               for i in range(10) for j in range(10)]
+    for r, c in centres:
+        z += np.exp(-((y - r) ** 2 + (x - c) ** 2) / 2.0)
+    g = app.plot_matrix(app.create_matrix(z.tolist(), name="Peaks"), style="contour", levels=3,
+                        show_colorbar=False)
+    g.apply_style_preset("isij_85mm")
+    g.export(tmp_path / "c.png", dpi=600)
+    ink = _picture(tmp_path / "c.png").sum(2) < 600
+    rows, cols = np.where(ink.mean(1) > 0.5)[0], np.where(ink.mean(0) > 0.5)[0]
+    top, bottom, left, right = rows[0], rows[-1], cols[0], cols[-1]
+    drawn = 0
+    for r, c in centres:
+        px = left + (right - left) * c / (n - 1)
+        py = bottom - (bottom - top) * r / (n - 1)
+        drawn += bool(ink[int(py) - 12 : int(py) + 13, int(px) - 12 : int(px) + 13].any())
+    assert drawn == len(centres)
+
+
+def test_text_angle_turns_the_text(fresh_app: tg.Session, tmp_path: Path) -> None:
+    """The angle was stored and saved but the text always stayed horizontal."""
+    np = pytest.importorskip("numpy")
+    image = pytest.importorskip("PIL.Image")
+    app = fresh_app
+    t = app.create_table({"x": [0.0, 1.0, 2.0], "y": [0.0, 0.0, 0.0]}, name="A")
+
+    def text_box(angle: float, name: str) -> Any:
+        g = app.plot_xy(t, "x", ["y"], graph_name=name)
+        g.set_axis("x", lim=(0, 10))
+        g.set_axis("y", lim=(0, 10))
+        g.set_legend(visible=False)
+        g.add_text("annealed 400 C", x=3.0, y=8.0, font_size=16, color="#ff0000", angle=angle)
+        path = tmp_path / f"{name}.png"
+        g.export(path, dpi=200)
+        a = np.asarray(image.open(path).convert("RGB")).astype(int)
+        ys, xs = np.where((a[:, :, 0] > 180) & (a[:, :, 1] < 90) & (a[:, :, 2] < 90))
+        return int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max()), a, name
+
+    def size(b: Any) -> tuple:
+        return b[1] - b[0], b[3] - b[2]
+
+    flat, up, down = text_box(0, "T0"), text_box(90, "T90"), text_box(270, "T270")
+    slanted = text_box(45, "T45")
+    w, h = size(flat)
+    assert w > 5 * h
+    for b in (up, down):
+        assert abs(size(b)[0] - h) <= 4 and abs(size(b)[1] - w) <= 4
+    assert 0.6 * w < size(slanted)[0] < w and 0.6 * w < size(slanted)[1] < w
+    # counterclockwise: the tall "l" and "d" near the end of the word point to the left at 90
+    # degrees, so turning the picture back clockwise gives the horizontal text again
+    def crop(b: Any) -> Any:
+        a = b[4][b[2] : b[3] + 1, b[0] : b[1] + 1]
+        return (a[:, :, 1] < 128).astype(float)
+
+    back = np.rot90(crop(up), -1)
+    ref = crop(flat)
+    rows, cols = min(back.shape[0], ref.shape[0]), min(back.shape[1], ref.shape[1])
+    assert np.abs(back[:rows, :cols] - ref[:rows, :cols]).mean() < 0.15
+    # the turned text is saved
+    prj = tmp_path / "angle.sciprj"
+    app.save_project(prj)
+    app.open_project(prj, force=True)
+    app.graph("T45").export(tmp_path / "again.png", dpi=200)
+    assert (tmp_path / "again.png").read_bytes() == (tmp_path / "T45.png").read_bytes()
+
+
+def test_pdf_text_has_the_size_of_its_font(fresh_app: tg.Session, tmp_path: Path) -> None:
+    """Qt scales embedded outlines by 1 / ascent: Arial came out 10 % too large, Courier New and
+    MS Gothic 16-20 %, Yu Gothic UI 23 % too small."""
+    app = fresh_app
+    t = app.create_table({"x": [0.0, 1.0], "y": [0.0, 0.0]}, name="F")
+    g = app.plot_xy(t, "x", ["y"], graph_name="Fonts")
+    # ascent in em; the text size written must be this part of the 40 pt (53.3 px) asked for
+    ascents = {"Arial": 0.905, "Courier New": 0.833, "Times New Roman": 0.891, "Meiryo": 1.060,
+               "MS Gothic": 0.859, "Yu Gothic UI": 1.079, "BIZ UDPGothic": 0.8795}
+    for i, (family, ascent) in enumerate(ascents.items()):
+        g.add_text("HHH", x=0.1, y=0.0, font_size=40, font_family=family)
+        path = tmp_path / f"f{i}.pdf"
+        g.export(path)
+        app.undo(graph="Fonts")
+        pdf = path.read_bytes()
+        sizes = []
+        for m in re.finditer(rb"stream\r?\n", pdf):
+            try:
+                text = zlib.decompressobj().decompress(pdf[m.end() :])
+            except zlib.error:
+                continue
+            sizes += [float(v) for v in re.findall(rb"/F\d+ ([\d.]+) Tf", text)]
+        assert abs(max(sizes) / (ascent * 40 * 96 / 72) - 1) < 0.01, (family, max(sizes))
+
+
+def test_export_names_the_reason_of_a_failure(fresh_app: tg.Session, tmp_path: Path) -> None:
+    app = fresh_app
+    t = app.create_table({"x": [0.0, 1.0], "y": [0.0, 1.0]}, name="R")
+    g = app.plot_xy(t, "x", ["y"])
+    g.set_page_size(300, 200, unit="mm", dpi=300)
+    with pytest.raises(tg.ToriGraphError, match="too large"):
+        g.export(tmp_path / "big.png", dpi=2400)
+    assert not list(tmp_path.glob("*.png"))

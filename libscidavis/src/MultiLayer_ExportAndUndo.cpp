@@ -1156,6 +1156,10 @@ void MultiLayer::printAllLayers(QPainter *painter)
     const int originX = pageRect.left() + (pageRect.width() - drawW) / 2;
     const int originY = pageRect.top() + (pageRect.height() - drawH) / 2;
 
+    // the page colour, as in the exports: light text on a dark page would be lost on white paper
+    if (d_page_bg_color.isValid() && d_page_bg_color.alpha() > 0)
+        painter->fillRect(QRect(originX, originY, drawW, drawH), d_page_bg_color);
+
     const QList<Graph *> ordered = orderedLayersForRender();
     for (Graph *gr : ordered) {
         if (!gr || !gr->plotWidget())

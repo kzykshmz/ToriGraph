@@ -35,6 +35,7 @@
 #include <QFontMetricsF>
 #include <QPainter>
 #include <QPolygon>
+#include <QtMath>
 #include <QMessageBox>
 #include <cmath>
 #include <limits>
@@ -324,6 +325,7 @@ Legend::DrawGeometry Legend::drawGeometry(const QwtScaleMap &xMap, const QwtScal
         const QSize size = cellLabelText(xMap, yMap).textSize();
         const QPoint centre = map.deviceToLayout(QPoint(x, y));
         geo.layoutRect = QRect(centre - QPoint(size.width() / 2, size.height() / 2), size);
+        geo.textRect = geo.layoutRect;
         geo.valid = !size.isEmpty() && canvasRect.contains(QPoint(x, y));
         return geo;
     }
@@ -350,8 +352,17 @@ Legend::DrawGeometry Legend::drawGeometry(const QwtScaleMap &xMap, const QwtScal
     geo.heights = itemsHeight(map.deviceToLayoutY(y), geo.symbolLineLength, width, height);
     geo.layoutRect =
             QRect(map.deviceToLayout(QPoint(x, y)), QSize(qMax(0, width), qMax(0, height)));
+    geo.textRect = geo.layoutRect;
     if (width <= 0 || height <= 0)
         return geo;
+
+    const bool rotated = d_angle % 360 != 0;
+    const QSize textSize(width, height);
+    if (rotated) {
+        const QRectF box = rotation(QPointF()).mapRect(QRectF(QPointF(), QSizeF(textSize)));
+        width = qCeil(box.width() - 1e-6);
+        height = qCeil(box.height() - 1e-6);
+    }
 
     geo.intentionallyOutside = canvasRect.isValid()
             && (x >= canvasRect.right() - 2 || y >= canvasRect.bottom() - 2
@@ -410,7 +421,7 @@ Legend::DrawGeometry Legend::drawGeometry(const QwtScaleMap &xMap, const QwtScal
                 sideHasInwardTicks(QwtPlot::xBottom, QwtPlot::xTop) ? layInB : layPlainY;
 
         int clampWidth = width;
-        if (d_frame == None && d_num_columns <= 1) {
+        if (d_frame == None && d_num_columns <= 1 && !rotated) {
             const int trailLayout = scaledLegendLayoutX(left_margin + 8, zScale, map);
             const int minClampW = qMax(1, scaledLegendLayoutX(16, zScale, map));
             clampWidth = qMax(minClampW, width - trailLayout);
@@ -441,14 +452,32 @@ Legend::DrawGeometry Legend::drawGeometry(const QwtScaleMap &xMap, const QwtScal
 
         devX = qBound(minX, x, maxX);
         devY = qBound(minY, y, maxY);
-        if (devY != y)
+        if (devY != y && !rotated)
             geo.heights =
                     itemsHeight(map.deviceToLayoutY(devY), geo.symbolLineLength, width, height);
     }
 
     geo.layoutRect = QRect(map.deviceToLayout(QPoint(devX, devY)), QSize(width, height));
+    geo.textRect = geo.layoutRect;
+    if (rotated) {
+        geo.textRect = QRect(geo.layoutRect.topLeft()
+                                     + QPoint((width - textSize.width()) / 2,
+                                              (height - textSize.height()) / 2),
+                             textSize);
+        int w = 0, h = 0;
+        geo.heights = itemsHeight(geo.textRect.y(), geo.symbolLineLength, w, h);
+    }
     geo.valid = width > 0 && height > 0;
     return geo;
+}
+
+QTransform Legend::rotation(const QPointF &centre) const
+{
+    QTransform t;
+    t.translate(centre.x(), centre.y());
+    t.rotate(-d_angle); // painter angles are clockwise
+    t.translate(-centre.x(), -centre.y());
+    return t;
 }
 
 void Legend::draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
@@ -465,25 +494,31 @@ void Legend::draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
         QwtMetricsMap prev;
         ~ScopedMetricsMapRestore() { QwtPainter::setMetricsMap(prev); }
     } metricsGuard{ savedMetricsMap };
-    QwtPainter::setMetricsMap(plot(), p->device());
+    // The layout to device mapping of QwtPainter only knows painters that are moved, not turned:
+    // turned text is laid out in device units.
+    const bool rotated = d_angle % 360 != 0;
+    QwtPainter::setMetricsMap(rotated ? p->device() : plot(), p->device());
 
     const DrawGeometry geo = drawGeometry(xMap, yMap, canvasRect);
     if (!geo.valid)
         return;
 
+    p->save();
+    if (rotated)
+        p->setTransform(rotation(QRectF(geo.textRect).center()), true);
     if (isCellLabel()) {
-        QwtPainter::fillRect(p, geo.layoutRect, d_text->backgroundBrush());
-        cellLabelText(xMap, yMap).draw(p, geo.layoutRect);
+        QwtPainter::fillRect(p, geo.textRect, d_text->backgroundBrush());
+        cellLabelText(xMap, yMap).draw(p, geo.textRect);
+        p->restore();
         return;
     }
 
-    p->save();
     if (p->hasClipping() && geo.intentionallyOutside)
         p->setClipping(false);
 
-    drawFrame(p, d_frame, geo.layoutRect);
-    drawSymbols(p, geo.layoutRect, geo.heights, geo.symbolLineLength);
-    drawLegends(p, geo.layoutRect, geo.heights, geo.symbolLineLength);
+    drawFrame(p, d_frame, geo.textRect);
+    drawSymbols(p, geo.textRect, geo.heights, geo.symbolLineLength);
+    drawLegends(p, geo.textRect, geo.heights, geo.symbolLineLength);
     p->restore();
 }
 
@@ -743,7 +778,14 @@ QRect Legend::filledRect() const
     const double zScale = legendScreenZoomScale(d_plot);
     const int lm = scaledLegendPx(left_margin, zScale);
     const int tm = scaledLegendPx(top_margin, zScale);
-    return QRect(box.x() + lm, box.y() + tm, width, box.height() - 2 * tm) & box;
+    if (d_angle % 360 == 0)
+        return QRect(box.x() + lm, box.y() + tm, width, box.height() - 2 * tm) & box;
+    ScopedScreenMetricsMap screenMetrics;
+    const QRect text = drawGeometry(d_plot->canvasMap(xAxis()), d_plot->canvasMap(yAxis()),
+                                    screenCanvasRect())
+                               .textRect;
+    const QRectF letters(text.x() + lm, text.y() + tm, width, text.height() - 2 * tm);
+    return rotation(QRectF(text).center()).mapRect(letters).toAlignedRect() & box;
 }
 
 void Legend::computeCellsLayout(int baseX, int baseY, int symbolLineLength, QVector<int> &cellX,
@@ -828,7 +870,7 @@ void Legend::computeCellsLayout(int baseX, int baseY, int symbolLineLength, QVec
     totalHeight = 2 * tm + sumH;
 }
 
-int Legend::itemIndexAt(const QPoint &canvasPos) const
+int Legend::itemIndexAt(const QPoint &clickPos) const
 {
     if (!d_plot || !d_text)
         return -1;
@@ -843,8 +885,10 @@ int Legend::itemIndexAt(const QPoint &canvasPos) const
     const QwtScaleMap &xMap = d_plot->canvasMap(xAxis());
     const QwtScaleMap &yMap = d_plot->canvasMap(yAxis());
     const DrawGeometry geo = drawGeometry(xMap, yMap, screenCanvasRect());
-    const int baseX = geo.layoutRect.x();
-    const int baseY = geo.layoutRect.y();
+    const QPoint canvasPos =
+            rotation(QRectF(geo.textRect).center()).inverted().map(QPointF(clickPos)).toPoint();
+    const int baseX = geo.textRect.x();
+    const int baseY = geo.textRect.y();
     const double zScale = legendScreenZoomScale(d_plot);
     const int lm = scaledLegendPx(left_margin, zScale);
     const int tm = scaledLegendPx(top_margin, zScale);
@@ -896,9 +940,9 @@ int Legend::itemIndexAt(const QPoint &canvasPos) const
     for (int r = 0; r < rows; ++r)
         sumH += rowHeights[r];
 
-    const QRect fullRect = geo.layoutRect.isEmpty()
+    const QRect fullRect = geo.textRect.isEmpty()
             ? QRect(baseX, baseY, 2 * lm + sumW + (cols - 1) * colGap, 2 * tm + sumH)
-            : geo.layoutRect;
+            : geo.textRect;
     if (!fullRect.adjusted(-4, -4, 4, 4).contains(canvasPos))
         return -1;
 

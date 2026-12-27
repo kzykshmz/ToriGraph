@@ -219,9 +219,9 @@ public:
     //! Post-process QSvgGenerator XML to inject standard SVG <clipPath> wrappers around each
     //! plot's clipped canvas items (sentinels emitted by Plot::drawItems) and upgrade to SVG 1.1.
     static void injectSvgClipPaths(QByteArray &svg);
-    //! Post-process Qt5 QPdfEngine PDF output so CJK fonts whose embedded TrueType outlines were
-    //! scaled by 1000/ascent (e.g. BIZ UDPGothic /DW 1137) use matching scaled Tf sizes without
-    //! overlapping glyphs, while keeping /ToUnicode maps intact.
+    //! Post-process Qt5 QPdfEngine PDF output: the embedded TrueType outlines of every font are
+    //! scaled by 1000/ascent (e.g. Arial 1.10, BIZ UDPGothic 1.14, Yu Gothic UI 0.93), so give
+    //! the text a matching Tf size. /ToUnicode maps stay intact.
     static bool postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut = nullptr);
 
 protected:

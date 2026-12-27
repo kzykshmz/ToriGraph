@@ -34,10 +34,12 @@
 #include "ScaleDraw.h"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include <math.h>
 #include <qpen.h>
 #include <qmessagebox.h>
 #include <QFont>
+#include <QPaintEngine>
 #include <QPainter>
 #include <QRegularExpression>
 
@@ -1125,6 +1127,44 @@ void Spectrogram::syncColorAxisEngine()
     }
 }
 
+void Spectrogram::draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
+                       const QRect &canvasRect) const
+{
+    if (!painter || !painter->device())
+        return;
+    // Exports lay the graph out in 96 dpi units and scale the painter, so a raster of the size
+    // of the canvas rectangle would have 96 dpi whatever the export DPI.
+    const QTransform t = painter->deviceTransform();
+    double sx = std::hypot(t.m11(), t.m12());
+    double sy = std::hypot(t.m21(), t.m22());
+    const QPaintEngine *engine = painter->paintEngine();
+    const QPaintEngine::Type type = engine ? engine->type() : QPaintEngine::Raster;
+    d_vector_output = type == QPaintEngine::Pdf || type == QPaintEngine::SVG
+            || type == QPaintEngine::Picture || type == QPaintEngine::User;
+    if (d_vector_output) {
+        constexpr double kVectorImageDpi = 600.0;
+        sx *= kVectorImageDpi / qMax(1, painter->device()->logicalDpiX());
+        sy *= kVectorImageDpi / qMax(1, painter->device()->logicalDpiY());
+    }
+    // An image file does not grow with the number of lines; a vector file and the time to
+    // repaint the screen do.
+    const int device = painter->device()->devType();
+    d_max_contour_points =
+            (device == QInternal::Image || (device == QInternal::Printer && !d_vector_output))
+            ? 8000000
+            : 200000;
+    if (std::isfinite(sx) && std::isfinite(sy))
+        d_output_scale = QSizeF(qMax(1.0, sx), qMax(1.0, sy));
+
+    painter->save();
+    // Qt writes images to PDF as JPEG otherwise, which mixes the colours of neighbouring cells.
+    painter->setRenderHint(QPainter::LosslessImageRendering, true);
+    QwtPlotSpectrogram::draw(painter, xMap, yMap, canvasRect);
+    painter->restore();
+    d_output_scale = QSizeF(1.0, 1.0);
+    d_vector_output = false;
+}
+
 QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                                 const QwtDoubleRect &area) const
 {
@@ -1142,9 +1182,14 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
     QRect rect = transform(xMap, yMap, area);
     QwtScaleMap xxMap = xMap;
     QwtScaleMap yyMap = yMap;
+    const MatrixData *md = dynamic_cast<const MatrixData *>(&data());
     const QSize res = data().rasterHint(area);
     if (res.isValid()) {
-        rect.setSize(rect.size().boundedTo(res));
+        QSize raster(qRound(rect.width() * d_output_scale.width()),
+                     qRound(rect.height() * d_output_scale.height()));
+        if (d_vector_output && md)
+            raster = raster.expandedTo(md->cellsIn(area).boundedTo(QSize(2048, 2048)));
+        rect.setSize(raster.boundedTo(res));
         int px1 = rect.x();
         int px2 = rect.x() + rect.width();
         if (xMap.p1() > xMap.p2())
@@ -1182,6 +1227,22 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
     QwtRasterData &rd = const_cast<QwtRasterData &>(data());
     rd.initRaster(area, rect.size());
     const QwtColorMap &cm = colorMap();
+    if (md) {
+        QVector<double> xEdges(rect.width() + 1), yEdges(rect.height() + 1);
+        for (int i = 0; i < xEdges.size(); ++i)
+            xEdges[i] = xxMap.invTransform(rect.left() + i);
+        for (int i = 0; i < yEdges.size(); ++i)
+            yEdges[i] = yyMap.invTransform(rect.top() + i);
+        const auto putRow = [&](int row, const QVector<double> &values) {
+            QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(row));
+            for (const double v : values)
+                *line++ = std::isfinite(v) ? (cm.rgb(intensityRange, v) | 0xFF000000u) : 0u;
+        };
+        if (md->cellMeans(xEdges, yEdges, putRow)) {
+            rd.discardRaster();
+            return image;
+        }
+    }
     for (int y = rect.top(); y <= rect.bottom(); y++) {
         const double ty = yyMap.invTransform(y + 0.5);
         QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y - rect.top()));
@@ -1196,15 +1257,156 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
 }
 
 QwtRasterData::ContourLines Spectrogram::renderContourLines(const QwtDoubleRect &rect,
-                                                            const QSize &raster) const
+                                                            const QSize &canvasRaster) const
 {
-    if (!drawsMissingCellsTransparent())
-        return QwtPlotSpectrogram::renderContourLines(rect, raster);
-    int flags = QwtRasterData::IgnoreOutOfRange;
-    if (testConrecAttribute(QwtRasterData::IgnoreAllVerticesOnLevel))
-        flags |= QwtRasterData::IgnoreAllVerticesOnLevel;
-    MaskedContourData masked(data());
-    return masked.contourLines(rect, raster, contourLevels(), flags);
+    const auto linesOn = [&](const QSize &raster) {
+        if (!drawsMissingCellsTransparent())
+            return QwtPlotSpectrogram::renderContourLines(rect, raster);
+        int flags = QwtRasterData::IgnoreOutOfRange;
+        if (testConrecAttribute(QwtRasterData::IgnoreAllVerticesOnLevel))
+            flags |= QwtRasterData::IgnoreAllVerticesOnLevel;
+        MaskedContourData masked(data());
+        return masked.contourLines(rect, raster, contourLevels(), flags);
+    };
+
+    QSize raster = canvasRaster;
+    QwtRasterData::ContourLines lines = linesOn(raster);
+    const MatrixData *md = dynamic_cast<const MatrixData *>(&data());
+    if (!md)
+        return lines;
+    // canvasRaster is at most half the canvas in painter units: refine it to the matrix grid as
+    // far as the output resolves that, so that narrow peaks keep their contours. Noise has a
+    // line in almost every cell; there the grid stays coarser instead of drawing millions.
+    const QSize output(qRound(2.0 * canvasRaster.width() * d_output_scale.width()),
+                       qRound(2.0 * canvasRaster.height() * d_output_scale.height()));
+    const QSize finest = canvasRaster.expandedTo(md->cellsIn(rect).boundedTo(output));
+    while (raster != finest) {
+        raster = (2 * raster).boundedTo(finest);
+        QwtRasterData::ContourLines finer = linesOn(raster);
+        int points = 0;
+        for (const QPolygonF &level : qAsConst(finer))
+            points += level.size();
+        if (points > d_max_contour_points)
+            break;
+        lines = std::move(finer);
+    }
+    return lines;
+}
+
+QSize MatrixData::cellsIn(const QwtDoubleRect &area) const
+{
+    const QwtDoubleRect br = boundingRect();
+    const auto count = [](double part, double whole, int n) {
+        const double f = whole > 0.0 ? part / whole : 1.0;
+        return qBound(1, std::isfinite(f) ? int(std::ceil(qBound(0.0, f, 1.0) * n)) : n, qMax(1, n));
+    };
+    return QSize(count(area.width(), br.width(), n_cols), count(area.height(), br.height(), n_rows));
+}
+
+namespace {
+
+//! The cells that make up one raster pixel along one axis
+struct AxisSample
+{
+    int first = 0;
+    std::vector<double> weights;
+    bool interpolate = false; //!< a position between two cells instead of a mean
+
+    template <typename Cell>
+    double combine(const Cell &cell) const
+    {
+        if (interpolate) {
+            const double a = cell(first), b = cell(first + 1);
+            // next to a missing cell the nearest cell decides, as in MatrixData::value()
+            if (!std::isfinite(a) || !std::isfinite(b))
+                return weights[1] < 0.5 ? a : b;
+            return a * weights[0] + b * weights[1];
+        }
+        double sum = 0.0, total = 0.0;
+        for (size_t k = 0; k < weights.size(); ++k) {
+            const double v = cell(first + int(k));
+            if (std::isfinite(v)) {
+                sum += weights[k] * v;
+                total += weights[k];
+            }
+        }
+        return total > 0.0 ? sum / total : std::numeric_limits<double>::quiet_NaN();
+    }
+};
+
+//! One sample per pixel between \a edges; \a skips is set when a pixel holds more than one cell.
+std::vector<AxisSample> axisSamples(const QVector<double> &edges, double start, double end,
+                                    int count, bool blocks, bool &skips)
+{
+    std::vector<AxisSample> samples(size_t(qMax(0, edges.size() - 1)));
+    const double cellsPerUnit = count > 1 ? double(count - 1) / (end - start) : 0.0;
+    for (size_t i = 0; i < samples.size(); ++i) {
+        const double a = (edges[int(i)] - start) * cellsPerUnit;
+        const double b = (edges[int(i) + 1] - start) * cellsPerUnit;
+        if (!std::isfinite(a) || !std::isfinite(b))
+            return {};
+        AxisSample &s = samples[i];
+        // cell k reaches from k - 0.5 to k + 0.5
+        const double lo = qBound(-0.5, qMin(a, b), count - 0.5);
+        const double hi = qBound(-0.5, qMax(a, b), count - 0.5);
+        if (hi - lo > 1.0 + 1e-6) {
+            skips = true;
+            s.first = qBound(0, int(std::floor(lo + 0.5)), count - 1);
+            const int last = qBound(s.first, int(std::ceil(hi - 0.5)), count - 1);
+            for (int k = s.first; k <= last; ++k)
+                s.weights.push_back(qMax(0.0, qMin(hi, k + 0.5) - qMax(lo, k - 0.5)));
+            continue;
+        }
+        const double c = qBound(0.0, 0.5 * a + 0.5 * b, double(count - 1));
+        s.first = int(std::floor(blocks ? c + 0.5 : c));
+        const double t = blocks ? 0.0 : c - s.first;
+        s.interpolate = t > 0.0;
+        s.weights = s.interpolate ? std::vector<double>{ 1.0 - t, t } : std::vector<double>{ 1.0 };
+    }
+    return samples;
+}
+
+} // namespace
+
+bool MatrixData::cellMeans(const QVector<double> &xEdges, const QVector<double> &yEdges,
+                           const std::function<void(int, const QVector<double> &)> &rowDone) const
+{
+    if (d_data.isEmpty() || n_rows <= 0 || n_cols <= 0)
+        return false;
+    const bool blocks = (d_flags & FlagCellBlocks) != 0;
+    bool skips = false;
+    const std::vector<AxisSample> cols = axisSamples(xEdges, x_start, x_end, n_cols, blocks, skips);
+    const std::vector<AxisSample> rows = axisSamples(yEdges, y_start, y_end, n_rows, blocks, skips);
+    if (!skips || cols.empty() || rows.empty())
+        return false;
+
+    // Matrix rows already reduced to the raster columns; only those of the current pixel row stay.
+    std::vector<std::vector<double>> reduced(static_cast<size_t>(n_rows));
+    int keptFirst = 0, keptEnd = 0;
+    QVector<double> out(int(cols.size()));
+    for (size_t y = 0; y < rows.size(); ++y) {
+        const AxisSample &rs = rows[y];
+        const int end = rs.first + int(rs.weights.size());
+        for (int r = keptFirst; r < keptEnd; ++r) {
+            if (r < rs.first || r >= end)
+                std::vector<double>().swap(reduced[size_t(r)]);
+        }
+        keptFirst = rs.first;
+        keptEnd = end;
+        for (int r = rs.first; r < end; ++r) {
+            std::vector<double> &line = reduced[size_t(r)];
+            if (!line.empty())
+                continue;
+            const double *cells = d_data.constData() + qint64(r) * n_cols;
+            line.reserve(cols.size());
+            for (const AxisSample &cs : cols)
+                line.push_back(cs.combine([cells](int c) { return cells[c]; }));
+        }
+        for (int x = 0; x < out.size(); ++x)
+            out[x] = rs.combine([&](int r) { return reduced[size_t(r)][size_t(x)]; });
+        rowDone(int(y), out);
+    }
+    return true;
 }
 
 double MatrixData::value(double x, double y) const

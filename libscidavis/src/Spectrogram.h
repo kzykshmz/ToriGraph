@@ -37,6 +37,7 @@
 #include <qwt_plot_spectrogram.h>
 #include <qwt_color_map.h>
 #include <cmath>
+#include <functional>
 #include <limits>
 
 class MatrixData;
@@ -132,6 +133,10 @@ public:
 
     ColorMapPolicy colorMapPolicy() { return color_map_policy; };
 
+    //! Draws the image and the contour lines at the resolution of the output (export DPI)
+    void draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
+              const QRect &canvasRect) const override;
+
 protected:
     void drawContourLines(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                           const QwtRasterData::ContourLines &lines) const override;
@@ -174,6 +179,13 @@ protected:
     bool d_cell_blocks = false;
     double d_contour_width_limit = 0.0;
     bool d_log_engine_applied = false;
+
+    //! Output pixels per painter unit of the running draw()
+    mutable QSizeF d_output_scale = QSizeF(1.0, 1.0);
+    //! The running draw() writes to a vector format, whose reader scales the image later
+    mutable bool d_vector_output = false;
+    //! Most contour points the running draw() may use to refine the contour grid
+    mutable int d_max_contour_points = 200000;
 
     QwtLinearColorMap color_map;
     QwtLinearColorMap d_base_custom_map;
@@ -335,12 +347,23 @@ public:
 
     virtual QSize rasterHint(const QwtDoubleRect &) const override
     {
-        const qint64 w = qBound<qint64>(1, static_cast<qint64>(n_cols) * 4LL, 1024);
-        const qint64 h = qBound<qint64>(1, static_cast<qint64>(n_rows) * 4LL, 1024);
-        return QSize(static_cast<int>(w), static_cast<int>(h));
+        // four samples per cell; a large matrix gets fewer, but never less than one
+        const int w = qBound(1, 4 * qMin(n_cols, 1024), 4096);
+        const int h = qBound(1, 4 * qMin(n_rows, 1024), 4096);
+        return QSize(w, h).expandedTo(QSize(n_cols, n_rows));
     }
 
+    //! Number of cells (columns, rows) inside \a area
+    QSize cellsIn(const QwtDoubleRect &area) const;
+
     virtual double value(double x, double y) const override;
+
+    //! Mean of the cells under each raster pixel, for a raster coarser than the matrix, where
+    //! value() at the pixel centres would skip cells. \a xEdges and \a yEdges are the pixel
+    //! borders in axis coordinates. Hands each row to \a rowDone(row, values); missing pixels
+    //! are NaN. Returns false when no pixel holds more than one cell (use value() then).
+    bool cellMeans(const QVector<double> &xEdges, const QVector<double> &yEdges,
+                   const std::function<void(int, const QVector<double> &)> &rowDone) const;
 
 private:
     //! Guarded pointer to the source data matrix
