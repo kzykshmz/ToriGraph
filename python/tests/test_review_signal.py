@@ -582,6 +582,29 @@ def _wls(x: Sequence[float], y: Sequence[float], w: Sequence[float]) -> Tuple[fl
     return slope, my - slope * mx
 
 
+def test_statistical_weights_do_not_depend_on_the_unit_of_y(tg_app: tg.Session) -> None:
+    """R5-metamorphic-2: every |Y| < 1 got the weight 1 when the largest |Y| was 1 or more."""
+    x = [0.6 * i for i in range(25)]
+    y = [20 * math.exp(-v / 3) * (1 + e) for v, e in zip(x, _noise(25, 0.05, seed=4))]
+    slope, intercept = _wls(x, y, [1 / abs(v) for v in y])
+    for k in (1.0, 0.1, 1e-3, 1e3):
+        t = _table(tg_app, X=x, Y=[k * v for v in y])
+        r = tg_app.fit_linear(table=t, x_col="X", y_col="Y", weighting="statistical")
+        assert r["slope"] / k == pytest.approx(slope, rel=1e-6), k
+        assert r["intercept"] / k == pytest.approx(intercept, rel=1e-6), k
+
+
+def test_statistical_weight_of_zero_counts(tg_app: tg.Session) -> None:
+    x = [float(i) for i in range(10)]
+    counts = [0.0, 1.0, 0.0, 2.0, 5.0, 4.0, 9.0, 7.0, 12.0, 10.0]
+    slope, intercept = _wls(x, counts, [1 / max(v, 1.0) for v in counts])
+    for k in (1.0, 1e-3, 50.0):
+        t = _table(tg_app, X=x, Y=[k * v for v in counts])
+        r = tg_app.fit_linear(table=t, x_col="X", y_col="Y", weighting="statistical")
+        assert r["slope"] / k == pytest.approx(slope, rel=1e-6), k
+        assert r["intercept"] / k == pytest.approx(intercept, rel=1e-6), k
+
+
 # ------------------------------------------------------------------ round 5: merged graphs, scripts
 
 
