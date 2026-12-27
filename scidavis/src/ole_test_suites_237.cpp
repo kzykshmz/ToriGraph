@@ -2,7 +2,8 @@
     File                 : ole_test_suites_237.cpp
     Project              : ToriGraph
     --------------------------------------------------------------------
-    Description          : Regression suite 237: automatic recalculation of analysis results.
+    Description          : Regression suites 237, 238, 239 and 242: automatic recalculation of
+                           analysis results.
                            237a: every analysis that registers a recalculation link: with the
                                  data unchanged the numbers, curves, texts and report sheet stay
                                  as they were; with changed data they equal a fresh analysis with
@@ -13,10 +14,15 @@
                                  older function names.
                            237d: a value written into a formula cell stays (Replace, Delete, Cut,
                                  fill, normalize).
+                           237e: how often the graph is drawn in a recalculation; Undo steps of a
+                                 fit of several peaks.
+                           237f: worksheets a recalculation does not update are marked.
+                           237g: a filtered signal stays in its worksheet.
  ***************************************************************************/
 
 #include "ole_test_common.h"
 
+#include "AdvancedSignalProc.h"
 #include "ApplicationWindow.h"
 #include "FitDialog.h"
 #include "FunctionCurve.h"
@@ -51,13 +57,14 @@
 
 namespace {
 int g237Failures = 0;
+int g237Suite = 237;
 
 void check237(bool ok, const QString &what)
 {
     if (ok)
         return;
     ++g237Failures;
-    std::cerr << "Suite 237 FAIL: " << what.toStdString() << std::endl;
+    std::cerr << "Suite " << g237Suite << " FAIL: " << what.toStdString() << std::endl;
 }
 
 void pump237(int ms = 30)
@@ -123,6 +130,7 @@ Table *data237(ApplicationWindow *w, const QString &name, Data237 kind)
     t->setColName(1, "Y");
     t->setColName(2, "S");
     t->setColPlotDesignation(0, SciDAVis::X);
+    QVector<qreal> xs, ys, errors;
     for (int r = 0; r < n; ++r) {
         const double x = 0.25 * r;
         double y = 0.0;
@@ -138,10 +146,14 @@ Table *data237(ApplicationWindow *w, const QString &name, Data237 kind)
         case Step: y = 1 + 9 / (1 + std::exp(-(x - 7) / 0.9)) + 0.1 * noise237(r); break;
         }
         const bool bad = r % 9 == 4;
-        t->setCell(r, 0, x);
-        t->setCell(r, 1, bad ? y + 0.6 : y);
-        t->setCell(r, 2, bad ? 5.0 : 0.1 + 0.01 * (r % 4));
+        xs << x;
+        ys << (bad ? y + 0.6 : y);
+        errors << (bad ? 5.0 : 0.1 + 0.01 * (r % 4));
     }
+    // whole columns: every cell would be an undo step of its own (slow)
+    t->column(0)->replaceValues(0, xs);
+    t->column(1)->replaceValues(0, ys);
+    t->column(2)->replaceValues(0, errors);
     return t;
 }
 
@@ -263,10 +275,11 @@ QStringList numbers237(const QString &s)
     return out;
 }
 
-Result237 result237(ApplicationWindow *w, Graph *g, const QString &tableName)
+//! link: the link of a worksheet without a graph (g is null)
+Result237 result237(ApplicationWindow *w, Graph *g, const QString &tableName, int link = -1)
 {
     Result237 r;
-    for (int i = 0; i < g->curves(); ++i) {
+    for (int i = 0; g && i < g->curves(); ++i) {
         QwtPlotCurve *c = g->curve(i);
         // a curve drawn from a hidden worksheet is named after that worksheet
         r.curveTitles << (dynamic_cast<FunctionCurve *>(c)
@@ -278,7 +291,7 @@ Result237 result237(ApplicationWindow *w, Graph *g, const QString &tableName)
         r.curves << v;
         r.pens << c->pen().color().name() + QString::number(c->pen().style());
     }
-    for (int k : g->textMarkerKeys()) {
+    for (int k : g ? g->textMarkerKeys() : QVector<int>()) {
         Legend *m = g->textMarker(k);
         if (m == g->legend())
             r.legend = m->text().replace(tableName, "@");
@@ -287,11 +300,11 @@ Result237 result237(ApplicationWindow *w, Graph *g, const QString &tableName)
     }
     RecalcManager *rm = RecalcManager::instance(w);
     QList<Table *> sheets;
-    for (int id : rm->linkIds(g))
+    for (int id : g ? rm->linkIds(g) : QVector<int>{ link })
         sheets << rm->linkResultTable(id);
     // the hidden worksheet of a derivative, which is drawn on a graph of its own
     static const QRegularExpression plotTable("plotTable=\"([^\"]+)\"");
-    const auto match = plotTable.match(rm->saveLinksXmlForGraph(g));
+    const auto match = plotTable.match(g ? rm->saveLinksXmlForGraph(g) : QString());
     if (match.hasMatch())
         sheets << w->table(match.captured(1));
     for (Table *s : sheets) {
@@ -302,6 +315,8 @@ Result237 result237(ApplicationWindow *w, Graph *g, const QString &tableName)
                     r.sheet << "-";
                 else if (col->columnMode() == SciDAVis::ColumnMode::Text)
                     r.sheet << col->textAt(row).replace(tableName, "@");
+                else if (col->columnMode() == SciDAVis::ColumnMode::DateTime)
+                    r.sheet << QString::number(col->dateTimeAt(row).toMSecsSinceEpoch());
                 else
                     r.sheet << QString::number(col->valueAt(row), 'g', 15);
             }
@@ -371,6 +386,8 @@ struct Case237
     Data237 data;
     Run237 run;
     double freshTol = 1e-4; // a fresh fit starts elsewhere: equal within the convergence only
+    bool worksheet = false; // run without a graph
+    std::function<void(Table *)> prepare; // changes the data before the analysis
 };
 
 Run237 fit237(const FitOpts237 &o)
@@ -500,6 +517,125 @@ QVector<Case237> cases237()
                       RecalcManager::repeatForAllCurves(w, g, op);
                   } });
     }
+    using Signal = AdvancedSignalProc;
+    auto signal = [&](const QString &name, const std::function<void(ApplicationWindow *, Graph *, const QString &)> &run) {
+        c.append({ name, TwoPeaks, [run](ApplicationWindow *w, Graph *g, Table *t) { run(w, g, t->name() + "_Y"); } });
+    };
+    signal("IirLow", [](ApplicationWindow *w, Graph *g, const QString &curve) {
+        Signal::iirFilter(w, g, curve, Signal::Butterworth, Signal::LowPass, 3, 0.8, 0.0, true, 1.0);
+    });
+    signal("IirBand", [](ApplicationWindow *w, Graph *g, const QString &curve) {
+        Signal::iirFilter(w, g, curve, Signal::ChebyshevI, Signal::BandPass, 2, 0.2, 1.1, false, 0.5);
+    });
+    signal("SavGolDeriv", [](ApplicationWindow *w, Graph *g, const QString &curve) {
+        Signal::savitzkyGolayDerivative(w, g, curve, 2, 7, 3);
+    });
+    signal("Wavelet", [](ApplicationWindow *w, Graph *g, const QString &curve) {
+        Signal::waveletDenoiseDWT(w, g, curve, Signal::Haar, 3, false, 0.7);
+    });
+    return c;
+}
+
+//! Settings of a worksheet analysis that are not part of a theme.
+struct Input237
+{
+    QString from, to; // X range
+    int firstRow = 0, lastRow = 0;
+};
+
+void setInput237(QDialog &dlg, const Input237 &in)
+{
+    auto rows = dlg.findChildren<QSpinBox *>(QRegularExpression("^xfRow(From|To)Spin_"));
+    auto range = dlg.findChildren<QLineEdit *>(QRegularExpression("^xf(From|To)Edit_"));
+    check237(rows.size() == 2 && range.size() == 2, "worksheet dialog: input fields");
+    if (rows.size() != 2 || range.size() != 2)
+        return;
+    if (in.lastRow > 0) {
+        rows[0]->setValue(in.firstRow);
+        rows[1]->setValue(in.lastRow);
+    }
+    if (!in.from.isEmpty()) {
+        range[0]->setText(in.from);
+        range[1]->setText(in.to);
+    }
+}
+
+template<class Dialog>
+Run237 sheet237(const QVariantMap &settings, const Input237 &in = Input237())
+{
+    return [settings, in](ApplicationWindow *w, Graph *, Table *t) {
+        Dialog dlg(w, nullptr, t, w);
+        dlg.applySettings(settings);
+        setInput237(dlg, in);
+        dlg.accept();
+    };
+}
+
+template<class Dialog, class... Method>
+Run237 sheetLegacy237(const QVariantMap &settings, const Input237 &in = Input237(), Method... method)
+{
+    return [=](ApplicationWindow *w, Graph *, Table *t) {
+        Dialog dlg(method..., w);
+        dlg.setSourceTable(t);
+        dlg.applySettings(settings);
+        setInput237(dlg, in);
+        dlg.accept();
+    };
+}
+
+//! Analyses of worksheet columns without a graph.
+QVector<Case237> worksheetCases237()
+{
+    QVector<Case237> c;
+    auto add = [&](const QString &name, Data237 data, const Run237 &run,
+                   const std::function<void(Table *)> &prepare = {}) {
+        c.append({ name, data, run, 1e-9, true, prepare });
+    };
+    auto gaps = [](Table *t) {
+        t->column(1)->setInvalid(8, true);
+        t->column(1)->setMasked(33, true);
+        t->column(0)->setInvalid(40, true);
+        t->setNumRows(70);
+    };
+    auto backwards = [](Table *t) {
+        for (int r = 0; r < t->numRows(); ++r)
+            t->setCell(r, 0, 15.0 - 0.25 * ((r * 7) % t->numRows()));
+    };
+    auto dates = [](Table *t) {
+        t->setColumnType(0, SciDAVis::ColumnMode::DateTime);
+        for (int r = 0; r < t->numRows(); ++r)
+            t->column(0)->setDateTimeAt(r, QDateTime(QDate(2026, 3, 1), QTime(0, 0)).addSecs(3600 * r));
+    };
+    const Input237 range{ "2.1", "9.9", 0, 0 };
+    const Input237 rows{ "", "", 6, 48 };
+    add("wLinear", Line, sheet237<LinearFitXDialog>({ { "apparent", false } }));
+    add("wLinearRange", Line, sheet237<LinearFitXDialog>({ { "apparent", false } }, range), gaps);
+    add("wLinearDates", Line, sheet237<LinearFitXDialog>({ { "apparent", false } }), dates);
+    add("wApparent", Decay, sheet237<LinearFitXDialog>({ { "apparent", true } }, rows));
+    add("wPoly", Parabola, sheetLegacy237<PolynomFitDialog>({ { "order", 3 } }));
+    add("wPolyRows", Parabola, sheetLegacy237<PolynomFitDialog>({ { "order", 2 } }, rows), gaps);
+    for (int method : { 0, 1, 2 }) {
+        add(QString("wInteg%1").arg(method), Parabola,
+            sheet237<IntegrationXDialog>({ { "method", method } }, method == 1 ? range : Input237()),
+            method == 2 ? std::function<void(Table *)>(gaps) : backwards);
+        add(QString("wInterp%1").arg(method), TwoPeaks,
+            sheetLegacy237<InterpolationDialog>({ { "method", method }, { "points", 40 + method } },
+                                                method == 1 ? range : Input237()),
+            method == 2 ? std::function<void(Table *)>(gaps) : backwards);
+    }
+    add("wInterpDates", TwoPeaks, sheetLegacy237<InterpolationDialog>({ { "method", 0 }, { "points", 33 } }), dates);
+    add("wDiff", Parabola, sheet237<DifferentiationXDialog>({}));
+    add("wDiffRows", Parabola, sheet237<DifferentiationXDialog>({}, rows), gaps);
+    add("wDiffDates", Parabola, sheet237<DifferentiationXDialog>({}), dates);
+    const QVariantMap smooth{ { "leftPoints", 3 }, { "rightPoints", 4 }, { "polyOrder", 2 },
+                              { "lowessSpan", 0.15 }, { "whittakerLambda", 30.0 } };
+    for (int method = SmoothFilter::SavitzkyGolay; method <= SmoothFilter::Whittaker; ++method) {
+        QVariantMap s = smooth;
+        s["method"] = method;
+        add(QString("wSmooth%1").arg(method), TwoPeaks,
+            sheetLegacy237<SmoothCurveDialog>(s, method == SmoothFilter::FFT ? range : Input237(), method),
+            method == SmoothFilter::Average ? std::function<void(Table *)>(gaps) : nullptr);
+    }
     return c;
 }
 
@@ -521,47 +657,57 @@ void run237a(const QString &lang, const QVector<Case237> &cases)
         for (const Case237 &c : cases) {
             const bool paste = (++k % 2) == 1; // results on the graph for every second analysis
             w->pasteFitResultsToPlot = paste;
+            RecalcManager *rm = RecalcManager::instance(w);
+            const QVector<int> before = rm->linkIds(nullptr);
             Table *t = data237(w, QString("T%1x").arg(k), c.data);
-            Graph *g = plot237(w, t);
-            if (!g)
+            if (c.prepare)
+                c.prepare(t);
+            Graph *g = c.worksheet ? nullptr : plot237(w, t);
+            if (!g && !c.worksheet)
                 return check237(false, c.name + ": no graph");
-            const int curvesBefore = g->curves();
+            const int curvesBefore = g ? g->curves() : 0;
             c.run(w, g, t);
             pump237(5);
-            RecalcManager *rm = RecalcManager::instance(w);
-            const QVector<int> ids = rm->linkIds(g);
+            QVector<int> ids;
+            for (int id : rm->linkIds(g))
+                if (!before.contains(id))
+                    ids << id;
             if (ids.size() != 1) {
                 check237(false, QString("%1: %2 links").arg(c.name).arg(ids.size()));
                 continue;
             }
-            const Result237 orig = result237(w, g, t->name());
-            check237(g->curves() > curvesBefore || !orig.sheet.isEmpty(), c.name + ": no result");
+            const Result237 orig = result237(w, g, t->name(), ids[0]);
+            check237((g && g->curves() > curvesBefore) || !orig.sheet.isEmpty(), c.name + ": no result");
 
             rm->recalculateAll(g);
-            QString d = diff237(orig, result237(w, g, t->name()), 1e-9);
+            QString d = diff237(orig, result237(w, g, t->name(), ids[0]), 1e-9);
             check237(d.isEmpty(), c.name + " (unchanged data) " + d);
             check237(rm->lastErrorForLink(ids[0]).isEmpty(), c.name + ": " + rm->lastErrorForLink(ids[0]));
 
             edit237(t);
             pump237(5);
-            const Result237 re = result237(w, g, t->name());
+            const Result237 re = result237(w, g, t->name(), ids[0]);
             Table *t2 = data237(w, QString("F%1x").arg(k), c.data);
+            if (c.prepare)
+                c.prepare(t2);
             edit237(t2);
-            Graph *g2 = plot237(w, t2);
+            Graph *g2 = c.worksheet ? nullptr : plot237(w, t2);
             c.run(w, g2, t2);
             pump237(5);
-            d = diff237(re, result237(w, g2, t2->name()), c.freshTol);
+            d = diff237(re, result237(w, g2, t2->name(), rm->linkIds(g2).last()), c.freshTol);
             check237(d.isEmpty(), c.name + " (changed data / fresh analysis) " + d);
             w->pasteFitResultsToPlot = false;
 
             t->setCell(20, 1, t->cell(20, 1) - 0.9);
             pump237(5);
-            first[c.name] = result237(w, g, t->name());
+            first[c.name] = result237(w, g, t->name(), ids[0]);
             d = diff237(orig, first[c.name], 1e-9);
             check237(d.isEmpty(), c.name + " (edit taken back) " + d);
             edited[c.name] = re;
-            g2->multiLayerParent()->askOnCloseEvent(false);
-            g2->multiLayerParent()->close();
+            if (g2) {
+                g2->multiLayerParent()->askOnCloseEvent(false);
+                g2->multiLayerParent()->close();
+            }
             t2->askOnCloseEvent(false);
             t2->close();
         }
@@ -571,6 +717,7 @@ void run237a(const QString &lang, const QVector<Case237> &cases)
         Win237 win(lang);
         ApplicationWindow *w = win.w;
         check237(w->loadProject(path), "reopen");
+        QVector<int> sheetLinks = RecalcManager::instance(w)->linkIds(nullptr);
         for (int k = 1; k <= cases.size(); ++k) {
             const QString name = cases[k - 1].name;
             Table *t = w->table(QString("T%1x").arg(k));
@@ -582,16 +729,18 @@ void run237a(const QString &lang, const QVector<Case237> &cases)
                 if (lg && t && lg->curve(0) && lg->curve(0)->title().text() == t->name() + "_Y")
                     g = lg;
             }
-            if (!t || !g || !edited.contains(name)) {
+            const bool worksheet = cases[k - 1].worksheet && !sheetLinks.isEmpty();
+            const int link = worksheet && edited.contains(name) ? sheetLinks.takeFirst() : -1;
+            if (!t || !(g || worksheet) || !edited.contains(name)) {
                 check237(!edited.contains(name), name + ": not in the reopened project");
                 continue;
             }
             rm->recalculateAll(g);
-            QString d = diff237(first[name], result237(w, g, t->name()), 1e-7);
+            QString d = diff237(first[name], result237(w, g, t->name(), link), 1e-7);
             check237(d.isEmpty(), name + " (reopened, unchanged data) " + d);
             edit237(t);
             pump237(5);
-            d = diff237(edited[name], result237(w, g, t->name()), 1e-7);
+            d = diff237(edited[name], result237(w, g, t->name(), link), 1e-7);
             check237(d.isEmpty(), name + " (reopened, changed data) " + d);
         }
     }
@@ -730,6 +879,160 @@ void run237b(const QString &lang)
     check237(titles.filter(QRegularExpression("[123]$")).size() == 3, "b: peak names " + titles.join(", "));
 }
 
+//! Counts how often a widget is drawn.
+struct Paints237 : QObject
+{
+    int n = 0;
+    bool eventFilter(QObject *, QEvent *e) override
+    {
+        n += e->type() == QEvent::Paint;
+        return false;
+    }
+    int take() { return std::exchange(n, 0); }
+};
+
+//! Steps of a recalculation that used to take many seconds, counted instead of timed.
+void run237e(const QString &lang)
+{
+    Win237 win(lang);
+    ApplicationWindow *w = win.w;
+    RecalcManager *rm = RecalcManager::instance(w);
+    w->pasteFitResultsToPlot = true;
+    for (const Case237 &c : cases237()) {
+        if (c.name != "Chosen") // its text with the results has no place beside the data
+            continue;
+        Table *t = data237(w, "Slow", c.data);
+        Graph *g = plot237(w, t);
+        c.run(w, g, t);
+        Paints237 paints;
+        g->plotWidget()->canvas()->installEventFilter(&paints);
+        rm->recalculateAll(g);
+        const int one = paints.take();
+        check237(one <= 20, QString("e: the graph is drawn %1 times in one recalculation").arg(one));
+        {
+            RecalcManager::ScopedDeferAutoRecalc defer(rm);
+            for (int r = 0; r < 20; ++r)
+                t->setCell(r, 1, t->cell(r, 1) * 1.02);
+        }
+        const int many = paints.take();
+        check237(many <= 200, QString("e: the graph is drawn %1 times for an edit of 20 cells").arg(many));
+    }
+
+    // the fitted curves of several peaks are one step for Undo, not one for every value
+    Table *t = data237(w, "Steps", TwoPeaks);
+    Graph *g = plot237(w, t);
+    w->generateUniformFitPoints = false;
+    w->d_workspace.setActiveSubWindow(g->multiLayerParent());
+    QUndoStack *us = t->d_future_table->undoStack();
+    us->clear();
+    w->runAutoPeakFit(int(MultiPeakFit::Gauss), 2, false, true, false);
+    check237(g->curves() == 4 && us->count() < 20, QString("e: %1 Undo steps for %2 curves")
+                                                           .arg(us->count()).arg(g->curves()));
+}
+
+//! The worksheets beside the fitted curve do not contradict it after a recalculation.
+void run237f(const QString &lang)
+{
+    Win237 win(lang);
+    ApplicationWindow *w = win.w;
+    auto newTables = [&](const QList<MyWidget *> &before) {
+        QList<Table *> out;
+        for (MyWidget *m : w->windowsList())
+            if (!before.contains(m) && qobject_cast<Table *>(m))
+                out << static_cast<Table *>(m);
+        return out;
+    };
+    auto stale = [](Table *s) { return s->windowLabel().contains("[Stale"); };
+
+    // the residuals and the integrated peaks of an automatic peak fit
+    Table *t = data237(w, "Rest", TwoPeaks);
+    Graph *g = plot237(w, t);
+    w->d_workspace.setActiveSubWindow(g->multiLayerParent());
+    QList<MyWidget *> before = w->windowsList();
+    w->runAutoPeakFit(int(MultiPeakFit::Gauss), 2, false, true, true, true, QString(), 0.08, 0.5, 2.0,
+                      int(MultiPeakFit::BaselineConstant), 0.0, 0.0, false, true);
+    Table *summary = RecalcManager::instance(w)->linkResultTable(RecalcManager::instance(w)->linkIds(g).value(0));
+    QList<Table *> made = newTables(before);
+    check237(made.size() == 3 && made.contains(summary), QString("f: %1 result worksheets").arg(made.size()));
+    RecalcManager::instance(w)->recalculateAll(g);
+    for (Table *s : made)
+        check237(!stale(s), "f: up to date worksheet marked: " + s->windowLabel());
+    edit237(t);
+    pump237();
+    for (Table *s : made)
+        check237(stale(s) == (s != summary), "f: " + s->name() + " after the edit: " + s->windowLabel());
+
+    // the residual plot and the parameters worksheet of the Fit dialog
+    Table *d = data237(w, "Dlg", Decay);
+    Graph *gd = plot237(w, d);
+    FitDialog dlg(w);
+    dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+    dlg.setGraph(gd);
+    check237(selectModel237(dlg, "ExpDec1"), "f: model");
+    dlg.showFitPage();
+    dlg.findChild<QPushButton *>("fitConvergeButton")->click();
+    before = w->windowsList();
+    QMetaObject::invokeMethod(&dlg, "showResidualPlot");
+    QMetaObject::invokeMethod(&dlg, "showParametersTable");
+    made = newTables(before);
+    check237(made.size() == 2, QString("f: %1 worksheets of the fit dialog").arg(made.size()));
+    edit237(d);
+    pump237();
+    for (Table *s : made)
+        check237(stale(s), "f: " + s->name() + " does not say that it is out of date");
+    dlg.close();
+}
+
+//! A filtered signal stays in its worksheet when it is recalculated.
+void run237g(const QString &lang)
+{
+    using Signal = AdvancedSignalProc;
+    Win237 win(lang);
+    ApplicationWindow *w = win.w;
+    int k = 0;
+    for (const auto &filter : QVector<std::function<QwtPlotCurve *(Graph *, const QString &)>>{
+                 [w](Graph *g, const QString &curve) {
+                     return Signal::iirFilter(w, g, curve, Signal::Butterworth, Signal::LowPass, 3, 0.8, 0.0);
+                 },
+                 [w](Graph *g, const QString &curve) { return Signal::savitzkyGolayDerivative(w, g, curve); },
+                 [w](Graph *g, const QString &curve) { return Signal::waveletDenoiseDWT(w, g, curve); } }) {
+        const QString what = QString("g%1: ").arg(++k);
+        Table *t = data237(w, QString("Sig%1x").arg(k), TwoPeaks);
+        Graph *g = plot237(w, t);
+        auto *curve = dynamic_cast<DataCurve *>(filter(g, t->name() + "_Y"));
+        QPointer<Table> out = curve ? curve->table() : nullptr;
+        if (!out) {
+            check237(false, what + "no result");
+            continue;
+        }
+        const QString name = out->name();
+        MultiLayer *second = w->multilayerPlot(out, QStringList{ out->colName(1) }, Graph::Line);
+        out->addCol();
+        out->setCell(3, 2, 42.0);
+        w->activateSubWindow(t);
+        const double old = curve->y(21);
+        edit237(t);
+        pump237();
+        check237(out && w->table(name) == out && out->cell(3, 2) == 42.0,
+                 what + "the worksheet with the result was replaced");
+        check237(w->activeWindow() == t, what + "the edit made another window active");
+        DataCurve *now = g->curves() == 2 ? dynamic_cast<DataCurve *>(g->curve(1)) : nullptr;
+        check237(now && now->table() == out && std::fabs(now->y(21) - old) > 1e-3, what + "not recalculated");
+        if (now)
+            check237(second->activeGraph()->curve(0)->y(20) == now->y(20), what + "the second graph is out of date");
+        // more data
+        t->setNumRows(70);
+        for (int r = 61; r < 70; ++r) {
+            t->setCell(r, 0, 0.25 * r);
+            t->setCell(r, 1, 1.0);
+        }
+        pump237();
+        check237(out && out->numRows() == 70 && g->curve(1)->dataSize() == 70
+                         && second->activeGraph()->curve(0)->dataSize() == 70,
+                 what + "rows added");
+    }
+}
+
 void run237c(const QString &lang)
 {
     Win237 win(lang);
@@ -859,24 +1162,61 @@ void run237d(const QString &lang)
         dlg->close();
     });
 }
-} // namespace
 
-int runSuite237ReviewRecalcLinks(ApplicationWindow *mw)
+//! Runs the blocks of one suite.
+int run237(int suite, ApplicationWindow *mw, const std::function<void()> &blocks)
 {
     g237Failures = 0;
+    g237Suite = suite;
     if (!mw)
         return 1;
-
-    // a few analyses at a time: every open window makes the next one slower
-    const QVector<Case237> cases = cases237();
-    for (int first = 0; first < cases.size(); first += 14)
-        run237a("en", cases.mid(first, 14));
-    run237b("ja");
-    run237c("en");
-    run237c("ja");
-    run237d("en");
-
+    blocks();
     if (g237Failures == 0)
-        std::cout << "[PASS] Suite 237 passed.\n";
+        std::cout << "[PASS] Suite " << suite << " passed.\n";
     return g237Failures == 0 ? 0 : 1;
+}
+} // namespace
+
+// The cases are shared out among several suites, which can run at the same time. A few analyses at
+// a time: every open window makes the next one slower.
+int runSuite237ReviewRecalcLinks(ApplicationWindow *mw)
+{
+    return run237(237, mw, [] {
+        const QVector<Case237> cases = cases237();
+        run237a("en", cases.mid(0, 8));
+        run237a("en", cases.mid(8, 7));
+        run237c("en");
+        run237d("en");
+    });
+}
+
+int runSuite238ReviewRecalcCurves(ApplicationWindow *mw)
+{
+    return run237(238, mw, [] {
+        const QVector<Case237> cases = cases237();
+        run237a("en", cases.mid(15, 8));
+        run237a("en", cases.mid(23, 7));
+        run237b("ja");
+    });
+}
+
+int runSuite239ReviewRecalcFilters(ApplicationWindow *mw)
+{
+    return run237(239, mw, [] {
+        const QVector<Case237> cases = cases237();
+        run237a("en", cases.mid(30, 8));
+        run237a("en", cases.mid(38));
+        run237c("ja");
+    });
+}
+
+int runSuite242ReviewRecalcSheets(ApplicationWindow *mw)
+{
+    return run237(242, mw, [] {
+        run237a("en", worksheetCases237());
+        run237e("en");
+        run237f("en");
+        run237f("ja");
+        run237g("en");
+    });
 }
