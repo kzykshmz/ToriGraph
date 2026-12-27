@@ -484,6 +484,17 @@ def test_integration_limits_between_the_data_points(tg_app: tg.Session, method: 
     assert (drawn["x_min"], drawn["x_max"]) == pytest.approx((0.5, 9.5))
 
 
+def test_curve_eval_says_why_there_is_no_result(tg_app: tg.Session) -> None:
+    t1 = tg_app.create_table({"x": [0, 1, 2, 3], "y": [1, 2, 3, 4]})
+    t2 = tg_app.create_table({"x": [20, 21, 22, 23], "y": [1, 2, 3, 4]})
+    g = tg_app.plot_xy(t1, "x", ["y"])
+    g.add_curve(t2, "y", "x")
+    r = tg_app.curve_eval(g, 0, 1, op="-")
+    assert r["ok"] is False
+    # (the message is in the language of the interface)
+    assert "20" in r["error"] and "23" in r["error"]
+
+
 def test_default_arrhenius_graph_is_readable(tg_app: tg.Session, tmp_path: Path) -> None:
     from PIL import Image
 

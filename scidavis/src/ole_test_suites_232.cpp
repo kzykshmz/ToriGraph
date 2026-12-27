@@ -27,12 +27,17 @@
 #include "Table.h"
 
 #include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_layout.h>
 #include <qwt_scale_div.h>
 
 #include <cmath>
+#include <functional>
 
 namespace {
 int g232Failures = 0;
@@ -55,6 +60,42 @@ double axisHigh(Graph *g, int axis)
 {
     const QwtScaleDiv *d = g->plotWidget()->axisScaleDiv(axis);
     return qMax(d->lowerBound(), d->upperBound());
+}
+
+//! Presses OK in the dialog that  show opens, then Cancel. Returns the text of the message that
+//! came in between (empty: none) and whether the dialog was open again after it.
+QString messageAfterOk(const std::function<void()> &show, bool *openAgain,
+                       const std::function<void(QDialog *)> &fill = nullptr)
+{
+    QString text;
+    int step = 0;
+    *openAgain = false;
+    const QVariant before = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    QTimer timer;
+    timer.setInterval(30);
+    QObject::connect(&timer, &QTimer::timeout, [&]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (auto *box = qobject_cast<QMessageBox *>(modal)) {
+            text = box->text();
+            box->reject();
+        } else if (auto *dlg = qobject_cast<QDialog *>(modal)) {
+            auto *buttons = dlg->findChild<QDialogButtonBox *>();
+            if (step++ == 0 && buttons && buttons->button(QDialogButtonBox::Ok)) {
+                if (fill)
+                    fill(dlg);
+                buttons->button(QDialogButtonBox::Ok)->click();
+            } else {
+                *openAgain = true;
+                dlg->reject();
+            }
+        }
+    });
+    timer.start();
+    show();
+    timer.stop();
+    qApp->setProperty("torigraph_noninteractive", before);
+    return text;
 }
 
 //! Every number of a correlation matrix is inside its cell and centred there.
@@ -527,6 +568,29 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
             check232(std::fabs(area(fromTable, 1.5, 6.5, Integration::Akima) - (274.625 - 3.375) / 3.0) < 1e-9,
                      "j: Akima area does not reach the limits");
         }
+    }
+
+    // --- 232k: two curves without a common X range: a message, and the dialog stays open ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Apart232"), 5, 4);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, 1.0);
+            t->setCell(r, 2, r + 20);
+            t->setCell(r, 3, 2.0);
+        }
+        t->setColPlotDesignation(2, SciDAVis::X);
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        Graph *g = ml->activeGraph();
+        g->insertCurve(t, t->colName(2), t->colName(3), Graph::Line);
+        bool again = false;
+        const QString math = messageAfterOk([&]() { CurveMathTools::showCurveMathDialog(mw, g); }, &again);
+        check232(math.contains(QLatin1String("20")) && math.contains(QLatin1String("24")) && again,
+                 "k: Simple Curve Math closed without a message");
+        const QString fill = messageAfterOk([&]() { CurveMathTools::showFillBetweenDialog(mw, g); }, &again);
+        check232(fill.contains(QLatin1String("20")) && fill.contains(QLatin1String("24")) && again,
+                 "k: Fill Area Between Curves closed without a message");
+        check232(g->curves() == 2, "k: something was drawn");
     }
 
     if (g232Failures == 0)

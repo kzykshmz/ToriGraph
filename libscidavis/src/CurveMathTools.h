@@ -40,6 +40,9 @@ public:
         DivideByRefX = 6
     };
 
+    //! Why no result came out of the points of two curves: X ranges that do not overlap, or no
+    //! finite value. For the message after simpleCurveMath() / fillBetweenCurves() returned null.
+    static QString curvePairProblem(Graph *g, const QString &curveA, const QString &curveB);
     static QwtPlotCurve *simpleCurveMath(ApplicationWindow *app, Graph *g,
                                          const QString &curveA, const QString &curveB,
                                          MathOp op, bool useUnionGrid = false);

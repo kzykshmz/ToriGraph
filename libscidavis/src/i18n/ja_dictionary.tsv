@@ -3161,6 +3161,7 @@ No line	線なし
 No match found	一致する項目が見つかりません
 No numeric worksheets are open.	数値データを含むワークシートが開かれていません。
 No release notes provided for this version.	このバージョンのリリースノートはありません。
+No result can be computed from the points of "%1" and "%2".	"%1" と "%2" の点からは結果を計算できません。
 No to A&ll	すべていいえ(&L)
 No to All	すべていいえ
 No unmasked points in ROI	ROI内にマスク解除データ点がありません
@@ -6124,6 +6125,7 @@ This release does not publish a SHA-256 checksum, so ToriGraph cannot verify the
 This release does not publish a SHA-256 checksum, so automatic installation is blocked.	このリリースには SHA-256 チェックサムが公開されていないため、自動インストールをブロックしました。
 PowerPoint Paste Scale (%):	PowerPoint 貼付倍率 (%):
 The PowerPoint link currently points to another ToriGraph installation (%1) instead of this program (%2). Double-clicking the graph in PowerPoint will open that copy.	PowerPoint 連携の登録先が、現在起動中のプログラム (%2) ではなく別の場所の ToriGraph (%1) を指しています。PowerPoint 上でグラフをダブルクリックすると、そちらのプログラムが開きます。
+The X ranges of the curves do not overlap: "%1" from %2 to %3, "%4" from %5 to %6.	曲線の X 範囲が重なっていません: "%1" は %2 から %3、"%4" は %5 から %6 です。
 The embedded project data exceeds the 128 MB PowerPoint limit (%1 MB).	埋め込むプロジェクトデータが PowerPoint の上限 128 MB を超えています (%1 MB)。
 Do&n't Save	保存しない(&N)
 Area	面グラフ	CurvesDialog

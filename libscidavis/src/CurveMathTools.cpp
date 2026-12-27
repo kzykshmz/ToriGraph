@@ -383,6 +383,25 @@ void CurveMathTools::attachToSourceAxes(Graph *g, QwtPlotCurve *result, const Qw
     g->refreshAutoAxisTitlesFromColumns();
 }
 
+QString CurveMathTools::curvePairProblem(Graph *g, const QString &curveA, const QString &curveB)
+{
+    std::vector<double> xA, yA, xB, yB;
+    if (extractUnmaskedCurvePoints(g, curveA, xA, yA, true, true)
+        && extractUnmaskedCurvePoints(g, curveB, xB, yB, true, true) && !xA.empty() && !xB.empty()
+        && std::max(xA.front(), xB.front()) >= std::min(xA.back(), xB.back())) {
+        return trMath("The X ranges of the curves do not overlap: \"%1\" from %2 to %3, \"%4\" "
+                      "from %5 to %6.")
+                .arg(curveA)
+                .arg(xA.front())
+                .arg(xA.back())
+                .arg(curveB)
+                .arg(xB.front())
+                .arg(xB.back());
+    }
+    return trMath("No result can be computed from the points of \"%1\" and \"%2\".")
+            .arg(curveA, curveB);
+}
+
 QwtPlotCurve *CurveMathTools::simpleCurveMath(ApplicationWindow *app, Graph *g,
                                               const QString &curveA, const QString &curveB,
                                               MathOp op, bool useUnionGrid)
@@ -1350,11 +1369,18 @@ void CurveMathTools::showCurveMathDialog(ApplicationWindow *app, Graph *g)
     QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
     QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    const int res = dlgGuard.ptr->exec();
-    if (!appGuard || !dlgGuard.ptr || !gGuard || res != QDialog::Accepted)
-        return;
-    simpleCurveMath(appGuard.data(), gGuard.data(), cbA->currentText(), cbB->currentText(),
-                    static_cast<MathOp>(cbOp->currentData().toInt()), chkUnion->isChecked());
+    for (;;) {
+        const int res = dlgGuard.ptr->exec();
+        if (!appGuard || !dlgGuard.ptr || !gGuard || res != QDialog::Accepted)
+            return;
+        if (simpleCurveMath(appGuard.data(), gGuard.data(), cbA->currentText(), cbB->currentText(),
+                            static_cast<MathOp>(cbOp->currentData().toInt()), chkUnion->isChecked()))
+            return;
+        SafeModal::warning(dlgGuard.ptr.data(), trMath("Simple Curve Math"),
+                           curvePairProblem(gGuard.data(), cbA->currentText(), cbB->currentText()));
+        if (!appGuard || !dlgGuard.ptr || !gGuard)
+            return;
+    }
 }
 
 void CurveMathTools::showSubtractLineDialog(ApplicationWindow *app, Graph *g)
@@ -4959,11 +4985,18 @@ void CurveMathTools::showFillBetweenDialog(ApplicationWindow *app, Graph *g)
     QObject::connect(btns, &QDialogButtonBox::accepted, dlgGuard.ptr.data(), &QDialog::accept);
     QObject::connect(btns, &QDialogButtonBox::rejected, dlgGuard.ptr.data(), &QDialog::reject);
 
-    const int res = dlgGuard.ptr->exec();
-    if (!appGuard || !dlgGuard.ptr || !targetGraph || res != QDialog::Accepted)
-        return;
-    fillBetweenCurves(appGuard.data(), targetGraph.data(), cbA->currentText(), cbB->currentText(),
-                      chosenColor);
+    for (;;) {
+        const int res = dlgGuard.ptr->exec();
+        if (!appGuard || !dlgGuard.ptr || !targetGraph || res != QDialog::Accepted)
+            return;
+        if (fillBetweenCurves(appGuard.data(), targetGraph.data(), cbA->currentText(),
+                              cbB->currentText(), chosenColor))
+            return;
+        SafeModal::warning(dlgGuard.ptr.data(), QObject::tr("Fill Area Between Curves"),
+                           curvePairProblem(targetGraph.data(), cbA->currentText(), cbB->currentText()));
+        if (!appGuard || !dlgGuard.ptr || !targetGraph)
+            return;
+    }
 }
 
 void CurveMathTools::showEISAnalyzerDialog(ApplicationWindow *app)

@@ -529,6 +529,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("ok")] = (outC != nullptr);
         if (outC)
             outResult[QStringLiteral("output_curve")] = outC->title().text();
+        else
+            outResult[QStringLiteral("error")] = CurveMathTools::curvePairProblem(g, cA, cB);
         return true;
     }
 
