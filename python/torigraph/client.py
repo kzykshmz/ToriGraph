@@ -1909,6 +1909,9 @@ class TableProxy:
         A key that names an existing column overwrites that column; the other keys are added as
         new columns at the end. When no key names an existing column (e.g. a new table with the
         default column names), the columns are written from the left and renamed to the keys.
+
+        Rows written into a column with a formula lose the formula, so a recalculation keeps
+        the values.
         """
         req_order = column_order if column_order is not None else columns
         (
@@ -4945,7 +4948,8 @@ class Session:
         ``table.set_meta(x_col, mode="datetime")`` before plotting.
 
         Args:
-            y_err_col, x_err_col, y_err_cols: error-bar columns (worksheet mode).
+            y_err_col, x_err_col, y_err_cols: error-bar columns (worksheet mode); a text
+                column is an error.
             style: ``"line"``, ``"scatter"``, ``"line_symbol"`` (default), ``"spline"``,
                 ``"vertical_bars"``, ``"horizontal_bars"``, ``"area"``,
                 ``"vertical_steps"``, ``"horizontal_steps"``, ``"drop_lines"``.
@@ -6953,7 +6957,10 @@ class Session:
         reverse: Optional[bool] = None,
         **kwargs: Any,
     ) -> GraphProxy:
-        """Scatter plot coloured by a Z column (Viridis by default) with a colour bar."""
+        """Scatter plot coloured by a Z column (Viridis by default) with a colour bar.
+
+        ``z_min`` / ``z_max`` set the colour range; a limit not given comes from the data.
+        """
         tbl_ref = self._ensure_table_ref(table) if table is not None else None
         res = self.call(
             "plot.color_scatter",
