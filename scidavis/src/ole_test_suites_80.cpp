@@ -1217,7 +1217,7 @@ int runSuite80Round4P0P1RegressionGate(ApplicationWindow *mw)
         }
 
         // P0-1 + P0-2 ASan regression: Auto-recalc OpIIRFilter alongside ROI Mask Region & Clear
-        // All Masks + Project Undo after IIR output table cell edit & Auto recalc retirement.
+        // All Masks + Project Undo after IIR output table cell edit & Auto recalc.
         {
             Table *tIir = w80->newTable(24, 2, "T80IIR", "IIR80");
             for (int r = 0; r < 24; ++r) {
@@ -1252,9 +1252,9 @@ int runSuite80Round4P0P1RegressionGate(ApplicationWindow *mw)
             QCoreApplication::processEvents();
             CHECK_COND(!tIir->column(1)->isMasked(0), "80b-iir: clearAllMasksOnGraph failed");
 
-            // P0-2 ASan: Edit a cell in retired IIR output table -> edit source (Auto recalc
-            // suppresses undo and retires output table) -> press Undo twice (touches column on
-            // retired table) -> Redo + undoStack->clear() without UAF!
+            // P0-2 ASan: Edit a cell in the IIR output table -> edit source (Auto recalc suppresses
+            // undo and rewrites the output table) -> press Undo twice (touches a column of the
+            // output table) -> Redo + undoStack->clear() without UAF!
             DataCurve *iirDc = nullptr;
             for (int i = 0; i < gIir->curves(); ++i) {
                 auto *dc = dynamic_cast<DataCurve *>(gIir->curve(i));
@@ -1264,8 +1264,8 @@ int runSuite80Round4P0P1RegressionGate(ApplicationWindow *mw)
                 }
             }
             CHECK_COND(iirDc && iirDc->table(), "80b-iir: could not find current IIR output table");
-            QPointer<Table> retiredOutTbl(iirDc->table());
-            QTableView *tvOut = retiredOutTbl->findChild<QTableView *>();
+            QPointer<Table> outTbl(iirDc->table());
+            QTableView *tvOut = outTbl->findChild<QTableView *>();
             CHECK_COND(tvOut && tvOut->model(), "80b-iir: IIR output table view/model null");
             w80->project()->undoStack()->clear();
             CHECK_COND(tvOut->model()->setData(tvOut->model()->index(2, 1),
@@ -1284,14 +1284,17 @@ int runSuite80Round4P0P1RegressionGate(ApplicationWindow *mw)
             QCoreApplication::processEvents();
             CHECK_COND(std::fabs(tIir->cell(3, 1) - 4.0) < 1e-6,
                        "80b-iir: first Undo did not restore source cell");
-            w80->undo(); // P0-2 critical step: undoes cell edit in retired IIR output table!
+            w80->undo(); // P0-2 critical step: undoes cell edit in the IIR output table!
             QCoreApplication::processEvents();
             w80->redo();
             QCoreApplication::processEvents();
             w80->project()->undoStack()->clear();
             QCoreApplication::processEvents();
-            CHECK_COND(retiredOutTbl.isNull(),
-                       "80b-iir: retired output table leaked after Project::undoStack()->clear()");
+            // The recalculation writes into the worksheet of the first result, which stays the one
+            // the curve is drawn from (see block g of suite 242).
+            const auto *shown = dynamic_cast<DataCurve *>(gIir->curve(gIir->curves() - 1));
+            CHECK_COND(outTbl && shown && shown->table() == outTbl,
+                       "80b-iir: the curve does not show the IIR output table any more");
             rm->removeLinksForGraph(gIir);
         }
 

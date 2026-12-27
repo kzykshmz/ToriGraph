@@ -605,6 +605,25 @@ Table *buildSignalTable(ApplicationWindow *app, const QString &prefix,
     return t;
 }
 
+//! Writes a new result into the worksheet of the previous one, so that its name, columns added by
+//! the user and graphs drawn from it stay. Returns the curve of g that shows it.
+QwtPlotCurve *rewriteSignalTable(Graph *g, Table *t, const std::vector<double> &x,
+                                 const std::vector<double> &y)
+{
+    if (!t || t->numCols() < 2 || x.empty())
+        return nullptr;
+    t->setNumRows(static_cast<int>(x.size()));
+    t->column(0)->replaceValues(0, QVector<qreal>::fromStdVector(x));
+    t->column(1)->replaceValues(0, QVector<qreal>::fromStdVector(y));
+    g->updatePlot();
+    for (int i = 0; i < g->curves(); ++i) {
+        auto *dc = dynamic_cast<DataCurve *>(g->curve(i));
+        if (dc && dc->table() == t && dc->title().text() == t->colName(1))
+            return dc;
+    }
+    return nullptr;
+}
+
 void runComplexFft1D(std::vector<double> &interleaved, size_t n, bool inverse)
 {
     if (n <= 1)
@@ -1711,7 +1730,7 @@ QwtPlotCurve *AdvancedSignalProc::iirFilter(ApplicationWindow *app, Graph *g,
                                             const QString &curveTitle,
                                             IirDesign design, PassType pass, int order,
                                             double cutoffLowHz, double cutoffHighHz,
-                                            bool zeroPhase, double rippleDb)
+                                            bool zeroPhase, double rippleDb, Table *resultTable)
 {
     if (!app || !g)
         return nullptr;
@@ -1722,6 +1741,8 @@ QwtPlotCurve *AdvancedSignalProc::iirFilter(ApplicationWindow *app, Graph *g,
                                   zeroPhase, rippleDb, t, filtered, fs))
         return nullptr;
     reportSignalPrep(app, trSig("IIR Digital Filter"), curveTitle, s_lastSignalPrepNote);
+    if (resultTable)
+        return rewriteSignalTable(g, resultTable, t, filtered);
     const int n = static_cast<int>(filtered.size());
 
     Table *tbl = buildSignalTable(app, "IIRFilter",
@@ -2043,7 +2064,8 @@ Matrix *AdvancedSignalProc::waveletCWT(ApplicationWindow *app, Graph *g,
 QwtPlotCurve *AdvancedSignalProc::waveletDenoiseDWT(ApplicationWindow *app, Graph *g,
                                                     const QString &curveTitle,
                                                     WaveletType wtype, int levels,
-                                                    bool softThreshold, double thresholdScale)
+                                                    bool softThreshold, double thresholdScale,
+                                                    Table *resultTable)
 {
     if (!app || !g)
         return nullptr;
@@ -2053,6 +2075,8 @@ QwtPlotCurve *AdvancedSignalProc::waveletDenoiseDWT(ApplicationWindow *app, Grap
                                      t, denoised))
         return nullptr;
     reportSignalPrep(app, QStringLiteral("DWT"), curveTitle, s_lastSignalPrepNote);
+    if (resultTable)
+        return rewriteSignalTable(g, resultTable, t, denoised);
     const int n = static_cast<int>(denoised.size());
 
     Table *tbl = buildSignalTable(app, "WaveletDenoise",
@@ -3153,7 +3177,7 @@ void AdvancedSignalProc::showPsdCoherenceDialog(ApplicationWindow *app, Graph *g
 QwtPlotCurve *AdvancedSignalProc::savitzkyGolayDerivative(ApplicationWindow *app, Graph *g,
                                                           const QString &curveTitle,
                                                           int derivOrder, int windowPoints,
-                                                          int polyOrder)
+                                                          int polyOrder, Table *resultTable)
 {
     if (!app || !g)
         return nullptr;
@@ -3162,6 +3186,8 @@ QwtPlotCurve *AdvancedSignalProc::savitzkyGolayDerivative(ApplicationWindow *app
     int d = 1;
     if (!computeSavGolDerivVector(g, curveTitle, derivOrder, windowPoints, polyOrder, xs, deriv, &d))
         return nullptr;
+    if (resultTable)
+        return rewriteSignalTable(g, resultTable, xs, deriv);
     const int n = static_cast<int>(xs.size());
 
     const QString colLabel = (d == 1) ? QStringLiteral("dYdX")

@@ -1807,6 +1807,19 @@ bool RecalcManager::executeLink(RecalcLink &link)
         hasRange = xFrom < xTo;
     }
 
+    // The worksheet of a filtered signal is a normal window that the user may have extended or
+    // plotted elsewhere: it stays and gets the new data, as long as it has the two result columns.
+    Table *signalTable = nullptr;
+    if ((link.op == OpIIRFilter || link.op == OpSavGolDeriv || link.op == OpWaveletDenoise)
+        && oldOutTable && oldOutTable != srcTbl && oldOutTable->numCols() >= 2
+        && oldOutTable->column(0)->columnMode() == SciDAVis::ColumnMode::Numeric
+        && oldOutTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+        auto *oldDc = static_cast<DataCurve *>(g->curve(oldOutTitle));
+        if (oldDc->xColumnName() == oldOutTable->colName(0)
+            && oldDc->title().text() == oldOutTable->colName(1))
+            signalTable = oldOutTable;
+    }
+
     std::function<void()> discardRunCurves; // removes the curves drawn since beforeKeys
     std::unique_ptr<Fit> linkFit;
     // Runs the fit of the link and takes over its results. A link made by this version has the
@@ -2288,7 +2301,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         if (!AdvancedSignalProc::iirFilter(
                     app, g, srcCurve, static_cast<AdvancedSignalProc::IirDesign>(design),
                     static_cast<AdvancedSignalProc::PassType>(pass), order, fLow, fHigh,
-                    zeroPhase, rippleDb)) {
+                    zeroPhase, rippleDb, signalTable)) {
             return false;
         }
         break;
@@ -2298,7 +2311,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         int windowPoints = std::max(3, link.params.value(QStringLiteral("windowPoints"), 9).toInt());
         int polyOrder = std::max(1, link.params.value(QStringLiteral("polyOrder"), 3).toInt());
         if (!AdvancedSignalProc::savitzkyGolayDerivative(app, g, srcCurve, derivOrder, windowPoints,
-                                                         polyOrder)) {
+                                                         polyOrder, signalTable)) {
             return false;
         }
         break;
@@ -2312,7 +2325,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         double scale = link.params.value(QStringLiteral("thresholdScale"), 1.0).toDouble();
         if (!AdvancedSignalProc::waveletDenoiseDWT(
                     app, g, srcCurve, static_cast<AdvancedSignalProc::WaveletType>(wtype), levels,
-                    soft, scale)) {
+                    soft, scale, signalTable)) {
             return false;
         }
         break;
@@ -2469,7 +2482,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
     }
 
-    if (!opOk || (addedCurves.isEmpty() && !allowNoCurve)) {
+    if (!opOk || (addedCurves.isEmpty() && !allowNoCurve && !signalTable)) {
         // Failure: discard whatever the failed run left behind and keep the old output intact.
         if (g) {
             discardRunCurves();
@@ -2513,7 +2526,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         return mrk;
     };
 
-    if (addedCurves.isEmpty() && allowNoCurve) {
+    if (addedCurves.isEmpty()) {
         link.lastError.clear();
         updateSummaryMarker();
         // The derivative drawn on a graph of its own reads a hidden table: rewrite it so that
@@ -2544,6 +2557,8 @@ bool RecalcManager::executeLink(RecalcLink &link)
         } else if (safeResultTable && link.op == OpSmooth && !smoothOutX.empty()) {
             syncXYResultTable(safeResultTable, smoothOutX, smoothOutY);
         }
+        if (signalTable)
+            finalizeRecalcGraphLayout(g, nullptr, false, QPoint());
         if (g)
             g->replot();
         return true;
