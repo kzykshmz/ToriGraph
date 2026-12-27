@@ -25,6 +25,7 @@
 #include "future/core/datatypes/DateTime2StringFilter.h"
 #include "future/core/datatypes/Double2StringFilter.h"
 #include "future/core/datatypes/NumericDateTimeBaseFilter.h"
+#include "future/table/AsciiTableImportFilter.h"
 
 #include <qwt_plot_curve.h>
 #include <qwt_symbol.h>
@@ -48,6 +49,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTextCodec>
+#include <QVariantMap>
 #include <QVector>
 #include <QXmlStreamReader>
 
@@ -79,6 +81,10 @@ void registerOpjuTranslations()
             "%1 件の行列ウィンドウはスキップされました");
         reg("%1 dataset(s) could not be decoded and were skipped",
             "%1 件のデータセットはデコードできずスキップされました");
+        reg("Not read from .opju files: graphs, notes, folders, results log, column formulas, cell "
+            "masks, date and time formats and the X/Y ranges of matrices",
+            ".opju から読み込まれないもの: グラフ、ノート、フォルダー、結果ログ、列の数式、セルのマスク、"
+            "日付と時刻の表示形式、行列の X/Y 範囲");
     });
 }
 
@@ -393,6 +399,7 @@ struct OpjuColumn
     // Inline parsed values
     QVector<double> numericValues;
     QVector<QString> textValues;
+    QVariantMap mixedTexts; // row -> text of the empty cells of a numeric column
     bool hasNumeric = false;
     bool hasText = false;
     QByteArray inlineBinary;
@@ -2968,6 +2975,8 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
         Table *table = mw->newTable(tblName, maxRows, colCount);
         if (!table)
             continue;
+        if (table->name() != tblName) // the curves of the file refer to the Origin name
+            mw->renamedTables << tblName << table->name();
 
         if (!ws.label.isEmpty())
             table->setWindowLabel(ws.label);
@@ -2981,6 +2990,11 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
             table->setAutoRecalcFormulas(false);
         bool sheetHasFormula = false;
 
+        // free the names of the new table ("A", "B" ...): a sheet with the columns B, A got "B 1"
+        for (int j = 0; j < colCount; ++j) {
+            if (Column *col = ws.columns[j].shortName.isEmpty() ? nullptr : table->column(j))
+                col->setName(QStringLiteral("~%1").arg(j));
+        }
         for (int j = 0; j < colCount; ++j) {
             const OpjuColumn &src = ws.columns[j];
             Column *col = table->column(j);
@@ -3035,11 +3049,11 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                 // (on 1970-01-01, as before).
                 const double dayOffset =
                         (src.dataType == OpjuDataType::Time) ? 0.0 : kJulianDayUnixEpoch;
-                for (int r = 0; r < nRows; ++r) {
-                    const double v = src.numericValues[r];
-                    if (!isOriginMissingDouble(v))
-                        col->setValueAt(r, v - dayOffset);
-                }
+                QVector<double> days = src.numericValues.mid(0, nRows);
+                for (double &v : days)
+                    v = isOriginMissingDouble(v) ? std::numeric_limits<double>::quiet_NaN()
+                                                 : v - dayOffset;
+                ImportOPJU::setImportedNumbers(col, days);
                 col->setColumnMode(SciDAVis::ColumnMode::DateTime);
                 setDateFormat(col);
                 populatedDate = true;
@@ -3092,19 +3106,20 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                         (src.dataType == OpjuDataType::Text) || (src.hasText && !src.hasNumeric);
                 if (useText) {
                     col->setColumnMode(SciDAVis::ColumnMode::Text);
-                    const int nRows = std::min(src.textValues.size(), maxRows);
-                    for (int r = 0; r < nRows; ++r) {
-                        if (!src.textValues[r].isEmpty())
-                            col->setTextAt(r, src.textValues[r]);
-                    }
+                    QStringList texts;
+                    for (const QString &text : src.textValues.mid(0, maxRows))
+                        texts << (text.isEmpty() ? QString() : text);
+                    ImportOPJU::setImportedTexts(col, texts);
                 } else {
                     col->setColumnMode(SciDAVis::ColumnMode::Numeric);
-                    const int nRows = std::min(src.numericValues.size(), maxRows);
-                    for (int r = 0; r < nRows; ++r) {
-                        const double v = src.numericValues[r];
-                        if (!isOriginMissingDouble(v))
-                            col->setValueAt(r, v);
+                    QVector<double> values = src.numericValues.mid(0, maxRows);
+                    for (double &v : values) {
+                        if (isOriginMissingDouble(v))
+                            v = std::numeric_limits<double>::quiet_NaN();
                     }
+                    ImportOPJU::setImportedNumbers(col, values);
+                    if (!src.mixedTexts.isEmpty() && table->d_future_table)
+                        table->d_future_table->setMixedCellTextsMapWithUndo(col, src.mixedTexts);
                     if (src.decimalPlaces >= 0 || src.numericFormat != 0) {
                         if (auto *flt = dynamic_cast<Double2StringFilter *>(col->outputFilter())) {
                             char fmt = 'g';
@@ -3162,6 +3177,8 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
             ++stats.matricesSkipped;
             continue;
         }
+        if (mat->name() != m.name)
+            mw->renamedTables << m.name << mat->name();
         if (!m.label.isEmpty())
             mat->setWindowLabel(m.label);
         if (!m.formula.isEmpty())
@@ -3445,9 +3462,11 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
             ++graphVisCount;
             ml->show();
             ml->arrangeLayers(true, true);
+            ml->fitLayersToPage(); // arrangeLayers() leaves layers larger than the page
         } else {
             ml->show();
             ml->arrangeLayers(true, true);
+            ml->fitLayersToPage(); // arrangeLayers() leaves layers larger than the page
             mw->hideWindow(ml);
         }
         if (!g.folderPath.isEmpty())
@@ -3494,29 +3513,39 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
 
 // ---------------------------------------------------------------------------
 // Native OriginPro 2018-2026 CPYUA Binary .opju Parser
-// (Zero-RLE headers + Burtscher FPC 0x05 datasets + 0x1D4 column metadata)
+//
+// <"CPYUA ..."> <u32 S> 0A <S bytes> 0A <5 bytes>, then the datasets, "00 00 00 00 00 0A", then the
+// windows. A header block is <80> <LEB128 length> <run-length coded bytes>. A dataset is a header
+// block, a descriptor <18> <u64 size> <u64 packed size> <8 bytes> 0A, the cells and 4 blobs
+// (<LEB128 length> <bytes> [0A when not empty]; the first is a storage tree).
 // ---------------------------------------------------------------------------
-bool decodeCpyuaZeroRle(const QByteArray &src, qint64 offset, qint64 compLen, QByteArray &out)
+
+//! Run-length code of the header blocks: 01..7F = that many literal bytes, 80..BF = (c & 3F) + 3
+//! zero bytes, C0..FF = (c & 3F) + 3 copies of the next byte.
+bool decodeCpyuaRle(const QByteArray &src, qint64 offset, qint64 compLen, QByteArray &out)
 {
     out.clear();
-    if (offset < 0 || compLen < 0 || offset + compLen > src.size())
+    if (offset < 0 || compLen < 0 || compLen > src.size() || offset > src.size() - compLen)
         return false;
     const auto *p = reinterpret_cast<const unsigned char *>(src.constData() + offset);
     qint64 i = 0;
-    constexpr int kMaxDecoded = 1024 * 1024;
+    constexpr int kMaxDecoded = 64 * 1024;
     while (i < compLen) {
-        const unsigned char b = p[i++];
-        if (b & 0x80U) {
-            const int zeros = static_cast<int>(b & 0x7FU);
-            if (out.size() + zeros > kMaxDecoded)
+        const unsigned char c = p[i++];
+        const int count = (c & 0x80U) ? static_cast<int>(c & 0x3FU) + 3 : static_cast<int>(c);
+        if (count == 0 || out.size() + count > kMaxDecoded)
+            return false;
+        if (c < 0x80U) {
+            if (i + count > compLen)
                 return false;
-            out.append(zeros, '\0');
+            out.append(reinterpret_cast<const char *>(p + i), count);
+            i += count;
+        } else if (c < 0xC0U) {
+            out.append(count, '\0');
         } else {
-            const int lit = static_cast<int>(b);
-            if (i + lit > compLen || out.size() + lit > kMaxDecoded)
+            if (i >= compLen)
                 return false;
-            out.append(reinterpret_cast<const char *>(p + i), lit);
-            i += lit;
+            out.append(count, static_cast<char>(p[i++]));
         }
     }
     return true;
@@ -3683,247 +3712,274 @@ bool decodeCpyuaFpcChunk(const unsigned char *buf, qint64 len, qint64 &pos, int 
     return true;
 }
 
-//! Decodes a 0x05 numeric dataset payload into at most \c maxValues values (and never more than
-//! kMaxWorksheetRows). When the payload holds more than \c maxValues values but no more than
-//! kMaxWorksheetRows, \c *budgetExceeded is set: the caller's parse-wide cell budget is spent.
-bool decodeCpyuaNumericPayload(const QByteArray &pay, QVector<double> &outValues,
-                               quint64 maxValues = static_cast<quint64>(kMaxWorksheetRows),
-                               bool *budgetExceeded = nullptr, qint64 *decodedCount = nullptr)
+//! The cells of one CPYUA dataset. \c texts is empty for a dataset without text cells; otherwise it
+//! has one entry per row (null = no text in that cell) and \c numbers is NaN there.
+struct CpyuaCells
 {
-    outValues.clear();
-    if (decodedCount)
-        *decodedCount = 0;
-    struct DecodedCountGuard
+    QVector<double> numbers;
+    QVector<QString> texts;
+    //! cells that may still be decoded; \c budgetExceeded is set when only this limit is too small
+    //! (a dataset longer than a worksheet is just not readable)
+    quint64 maxCells = static_cast<quint64>(kMaxWorksheetRows);
+    bool budgetExceeded = false;
+
+    bool fits(quint64 add)
     {
-        const QVector<double> &values;
-        qint64 *out;
-        ~DecodedCountGuard()
-        {
-            if (out)
-                *out = values.size();
-        }
-    } countGuard { outValues, decodedCount };
-    if (pay.size() < 4 || static_cast<unsigned char>(pay[0]) != 0x05U)
-        return false;
-
-    const auto *buf = reinterpret_cast<const unsigned char *>(pay.constData());
-    const qint64 len = pay.size();
-    qint64 pos = 1;
-    quint64 totalRows = 0;
-    if (!readLeb128(buf, len, pos, totalRows))
-        return false;
-    const quint64 worksheetRows = static_cast<quint64>(kMaxWorksheetRows);
-    const quint64 maxRows = std::min(worksheetRows, maxValues);
-    // true when \c add more values do not fit; flags the budget when only it is too small
-    auto overLimit = [&](quint64 add) -> bool {
-        const quint64 have = static_cast<quint64>(outValues.size());
-        if (add <= maxRows && have + add <= maxRows)
+        const quint64 have = static_cast<quint64>(numbers.size());
+        const quint64 sheetRows = static_cast<quint64>(kMaxWorksheetRows);
+        if (add > sheetRows || have + add > sheetRows)
             return false;
-        if (budgetExceeded && maxRows < worksheetRows && add <= worksheetRows
-            && have + add <= worksheetRows)
-            *budgetExceeded = true;
-        return true;
-    };
-    if (overLimit(totalRows))
+        if (have + add <= maxCells)
+            return true;
+        budgetExceeded = true;
         return false;
-    outValues.reserve(static_cast<int>(std::min<quint64>(totalRows, 1000000ULL)));
+    }
+    void appendText(const QString &text)
+    {
+        while (texts.size() < numbers.size())
+            texts.append(QString());
+        texts.append(text);
+        numbers.append(std::numeric_limits<double>::quiet_NaN());
+    }
+    void truncate(int rows)
+    {
+        if (rows < numbers.size())
+            numbers.resize(rows);
+        if (rows < texts.size())
+            texts.resize(rows);
+    }
+};
 
-    const double qnan = std::numeric_limits<double>::quiet_NaN();
-    CpyuaFpcTables fpcTables; // allocated by the first FPC run, reused by the next ones
-    while (pos + 2 <= len) {
-        const quint16 marker = static_cast<quint16>(buf[pos])
-                | (static_cast<quint16>(buf[pos + 1]) << 8);
-        if (marker == 0xFACEU) {
-            pos += 2;
-            break;
+//! The text pool of a dataset whose text cells are offsets (payload type 04).
+struct CpyuaTextPool
+{
+    QByteArray bytes; //!< NUL-separated strings; the offset 1 is the first byte
+    QHash<quint64, QString> cache;
+
+    //! offset 0 = empty cell. Only the start of a string is accepted (a file could otherwise ask
+    //! for every tail of one long string).
+    bool textAt(quint64 offset, const QString &hint, QString &out)
+    {
+        out = QString();
+        if (offset == 0)
+            return true;
+        if (offset > static_cast<quint64>(bytes.size()))
+            return false;
+        const int start = static_cast<int>(offset) - 1;
+        if (start > 0 && bytes[start - 1] != '\0')
+            return false;
+        const auto it = cache.constFind(offset);
+        if (it != cache.constEnd()) {
+            out = it.value();
+            return true;
         }
-        if (marker == 0xFFFFU) {
-            pos += 2;
-            quint64 cnt = 0;
-            if (!readLeb128(buf, len, pos, cnt) || pos >= len)
+        int end = bytes.indexOf('\0', start);
+        if (end < 0)
+            end = bytes.size();
+        out = decodeTextBytes(bytes.mid(start, end - start), hint);
+        cache.insert(offset, out);
+        return true;
+    }
+};
+
+//! LZ4 block (no frame) of a known decoded size.
+bool decodeLz4Block(const unsigned char *src, qint64 len, qint64 outSize, QByteArray &out)
+{
+    out.clear();
+    if (outSize < 0 || outSize > 256LL * 1024 * 1024 || outSize > 255 * len + 64)
+        return false;
+    out.reserve(static_cast<int>(outSize));
+    qint64 i = 0;
+    auto readLength = [&](qint64 base, qint64 &length) {
+        length = base;
+        if (base != 15)
+            return true;
+        while (i < len) {
+            const unsigned char b = src[i++];
+            length += b;
+            if (b != 255U)
+                return length <= outSize;
+        }
+        return false;
+    };
+    while (i < len) {
+        const unsigned char token = src[i++];
+        qint64 count = 0;
+        if (!readLength(token >> 4, count) || count > len - i || out.size() + count > outSize)
+            return false;
+        out.append(reinterpret_cast<const char *>(src + i), static_cast<int>(count));
+        i += count;
+        if (i == len)
+            break; // the last sequence has no match
+        if (len - i < 2)
+            return false;
+        const int distance = src[i] | (src[i + 1] << 8);
+        i += 2;
+        if (!readLength(token & 0x0F, count))
+            return false;
+        count += 4;
+        if (distance == 0 || distance > out.size() || out.size() + count > outSize)
+            return false;
+        for (qint64 k = 0; k < count; ++k)
+            out.append(out.at(out.size() - distance));
+    }
+    return out.size() == outSize;
+}
+
+//! Reads the text pool from the storage tree of a dataset; \c pool stays empty when there is none.
+void readCpyuaTextPool(const QByteArray &storage, CpyuaTextPool &pool)
+{
+    const QByteArray key("_MSER_STRINGS_PSET");
+    const int at = storage.indexOf(key);
+    if (at < 0)
+        return;
+    // <05 01> <LEB128 size> <1 byte>, then `size` bytes: <u32 decoded size> <LZ4 block>
+    const auto *buf = reinterpret_cast<const unsigned char *>(storage.constData());
+    const qint64 len = storage.size();
+    qint64 pos = at + key.size();
+    quint64 size = 0;
+    quint32 decodedSize = 0;
+    if (pos + 2 > len || buf[pos] != 0x05U || buf[pos + 1] != 0x01U)
+        return;
+    pos += 2;
+    if (!readLeb128(buf, len, pos, size) || size < 5 || size >= static_cast<quint64>(len - pos)
+        || !readU32LE(storage, pos + 1, decodedSize))
+        return;
+    QByteArray decoded;
+    if (!decodeLz4Block(buf + pos + 5, static_cast<qint64>(size) - 4, decodedSize, decoded))
+        return;
+    constexpr int kPoolHeader = 24;
+    pool.bytes = decoded.mid(kPoolHeader);
+}
+
+//! Decodes \c count cells of a tag stream: an odd tag t = (t + 1) / 2 cells one by one, an even
+//! tag = t / 2 copies of the next cell.
+bool decodeCpyuaNumberRun(const unsigned char *buf, qint64 len, qint64 &pos, quint64 count,
+                          CpyuaCells &out, CpyuaFpcTables &fpcTables)
+{
+    const double qnan = std::numeric_limits<double>::quiet_NaN();
+    quint64 got = 0;
+    while (got < count) {
+        quint64 tag = 0;
+        if (!readLeb128(buf, len, pos, tag) || tag == 0)
+            return false;
+        const quint64 rc = (tag >> 1) + (tag & 1ULL);
+        if (!out.fits(rc))
+            return false;
+        if ((tag & 1ULL) && rc > 1) {
+            if (pos >= len)
                 return false;
-            const unsigned char kind = buf[pos++];
-            Q_UNUSED(kind);
-            quint64 got = 0;
-            while (got < cnt && pos < len) {
-                quint64 tag = 0;
-                if (!readLeb128(buf, len, pos, tag))
-                    return false;
-                if (tag == 1ULL) {
-                    if (overLimit(1))
-                        return false;
-                    double v = qnan;
-                    if (!readCpyuaConstDouble(buf, len, pos, v))
-                        return false;
-                    outValues.append(v);
-                    got += 1;
-                } else if (tag & 1ULL) {
-                    const quint64 rc = (tag + 1ULL) >> 1;
-                    if (pos >= len || overLimit(rc))
-                        return false;
-                    const int preds = static_cast<int>(buf[pos++]);
-                    if (!decodeCpyuaFpcChunk(buf, len, pos, static_cast<int>(rc), preds, outValues,
-                                             fpcTables))
-                        return false;
-                    got += rc;
-                } else {
-                    const quint64 rc = tag >> 1;
-                    double v = qnan;
-                    if (overLimit(rc) || !readCpyuaConstDouble(buf, len, pos, v))
-                        return false;
-                    for (quint64 k = 0; k < rc; ++k)
-                        outValues.append(v);
-                    got += rc;
-                }
-            }
+            const int preds = static_cast<int>(buf[pos++]);
+            if (!decodeCpyuaFpcChunk(buf, len, pos, static_cast<int>(rc), preds, out.numbers,
+                                     fpcTables))
+                return false;
         } else {
-            // Single-row literal entry: <kind:1B> <0x00:1B> <constDouble>
-            if (overLimit(1))
-                return false;
-            const unsigned char kind = buf[pos];
-            if ((kind != 0x00U && kind != 0x01U) || buf[pos + 1] != 0x00U)
-                return false;
-            pos += 2;
             double v = qnan;
             if (!readCpyuaConstDouble(buf, len, pos, v))
                 return false;
-            outValues.append(kind == 0x01U ? qnan : v);
+            for (quint64 k = 0; k < rc; ++k)
+                out.numbers.append(v);
         }
+        got += rc;
     }
-    return !outValues.isEmpty() || totalRows == 0;
+    return got == count;
 }
 
-// Best-effort decoder for non-0x05 CPYUA dataset payloads (e.g. text columns).
-// Returns true when at least one printable text cell was recovered (D4-8).
-bool decodeCpyuaTextPayload(const QByteArray &pay, const QString &encodingHint,
-                            QVector<QString> &outTexts,
-                            quint64 maxValues = static_cast<quint64>(kMaxWorksheetRows),
-                            bool *budgetExceeded = nullptr, qint64 *decodedCount = nullptr)
+//! A text cell: <LEB128 length> <bytes>, or an offset into \c pool.
+bool readCpyuaText(const QByteArray &data, qint64 &pos, CpyuaTextPool *pool, const QString &hint,
+                   QString &out)
 {
-    outTexts.clear();
-    if (decodedCount)
-        *decodedCount = 0;
-    if (pay.isEmpty())
+    const auto *buf = reinterpret_cast<const unsigned char *>(data.constData());
+    quint64 v = 0;
+    if (!readLeb128(buf, data.size(), pos, v))
         return false;
-
-    int end = pay.size();
-    if (end >= 2 && static_cast<unsigned char>(pay[end - 2]) == 0xCEU
-        && static_cast<unsigned char>(pay[end - 1]) == 0xFAU) {
-        end -= 2; // strip trailing 0xFACE marker
-    }
-    while (end > 0 && pay[end - 1] == '\0')
-        --end;
-    if (end <= 0)
+    if (pool)
+        return pool->textAt(v, hint, out);
+    if (v > static_cast<quint64>(data.size() - pos))
         return false;
+    out = v ? decodeTextBytes(data.mid(static_cast<int>(pos), static_cast<int>(v)), hint)
+            : QString();
+    pos += static_cast<qint64>(v);
+    return true;
+}
 
-    int start = 0;
+//! The same tag stream as decodeCpyuaNumberRun(), of text cells.
+bool decodeCpyuaTextRun(const QByteArray &pay, qint64 &pos, quint64 count, CpyuaTextPool *pool,
+                        const QString &hint, CpyuaCells &out)
+{
     const auto *buf = reinterpret_cast<const unsigned char *>(pay.constData());
-    if (buf[0] < 0x20U && buf[0] != '\t' && buf[0] != '\r' && buf[0] != '\n') {
-        qint64 p = 1;
-        quint64 totalRows = 0;
-        if (readLeb128(buf, end, p, totalRows) && totalRows <= 50000000ULL && p <= end) {
-            if (p + 2 <= end && (static_cast<quint16>(buf[p]) | (static_cast<quint16>(buf[p + 1]) << 8)) == 0xFFFFU) {
-                qint64 p2 = p + 2;
-                quint64 cnt = 0;
-                if (readLeb128(buf, end, p2, cnt) && p2 < end)
-                    p = p2 + 1;
-            }
-            start = static_cast<int>(p);
-        }
-    }
-    if (start >= end)
-        return false;
-
-    auto isPrintableCell = [](const QString &s) -> bool {
-        if (s.isEmpty())
+    quint64 got = 0;
+    while (got < count) {
+        quint64 tag = 0;
+        if (!readLeb128(buf, pay.size(), pos, tag) || tag == 0)
             return false;
-        for (const QChar ch : s) {
-            const ushort u = ch.unicode();
-            if (u == 0xFFFD || (u < 0x20 && u != '\t'))
+        const quint64 rc = (tag >> 1) + (tag & 1ULL);
+        if (!out.fits(rc))
+            return false;
+        QString text;
+        for (quint64 k = 0; k < rc; ++k) {
+            if ((k == 0 || (tag & 1ULL)) && !readCpyuaText(pay, pos, pool, hint, text))
+                return false;
+            out.appendText(text);
+        }
+        got += rc;
+    }
+    return got == count;
+}
+
+//! Decodes the packed cells of a dataset: <05 | 04> <LEB128 rows>, then one tag stream of numbers,
+//! or for a text & numeric column (\c mixed) entries of FF FF <LEB128 count> <kind> <tag stream>
+//! and <kind> 00 <cell>, closed by CE FA. kind 0 = numbers, 1 = texts (type 04: pool offsets).
+bool decodeCpyuaPayload(const QByteArray &pay, bool mixed, CpyuaTextPool &pool,
+                        const QString &textHint, CpyuaCells &out)
+{
+    const auto *buf = reinterpret_cast<const unsigned char *>(pay.constData());
+    const qint64 len = pay.size();
+    if (len < 2 || (buf[0] != 0x05U && buf[0] != 0x04U))
+        return false;
+    CpyuaTextPool *textPool = buf[0] == 0x04U ? &pool : nullptr;
+    qint64 pos = 1;
+    quint64 totalRows = 0;
+    if (!readLeb128(buf, len, pos, totalRows) || !out.fits(totalRows))
+        return false;
+    out.numbers.reserve(static_cast<int>(std::min<quint64>(totalRows, 1000000ULL)));
+
+    CpyuaFpcTables fpcTables; // allocated by the first FPC run, reused by the next ones
+    if (!mixed)
+        return !textPool && decodeCpyuaNumberRun(buf, len, pos, totalRows, out, fpcTables);
+
+    while (pos + 2 <= len) {
+        if (buf[pos] == 0xCEU && buf[pos + 1] == 0xFAU)
+            return static_cast<quint64>(out.numbers.size()) == totalRows;
+        const bool run = buf[pos] == 0xFFU && buf[pos + 1] == 0xFFU;
+        quint64 count = 1;
+        if (run) {
+            pos += 2;
+            if (!readLeb128(buf, len, pos, count) || pos >= len)
                 return false;
         }
-        return true;
-    };
-
-    const qint64 worksheetRows = static_cast<qint64>(kMaxWorksheetRows);
-    const qint64 maxRows = static_cast<qint64>(
-            std::min<quint64>(static_cast<quint64>(worksheetRows), maxValues));
-    const QByteArray slice = pay.mid(start, end - start);
-    QVector<QString> cells;
-    int nonEmptyCount = 0;
-    auto recordFailure = [&](bool hitBudget) -> bool {
-        if (hitBudget && budgetExceeded && maxRows < worksheetRows)
-            *budgetExceeded = true;
-        if (decodedCount)
-            *decodedCount = cells.size();
-        return false;
-    };
-    if (slice.contains('\0')) {
-        int pos = 0;
-        const int sliceLen = slice.size();
-        while (pos <= sliceLen) {
-            if (cells.size() >= maxRows)
-                return recordFailure(true);
-            int nul = slice.indexOf('\0', pos);
-            if (nul < 0)
-                nul = sliceLen;
-            const int partLen = nul - pos;
-            if (partLen <= 0) {
-                cells.append(QString());
-            } else {
-                const QString s = decodeTextBytes(
-                        QByteArray::fromRawData(slice.constData() + pos, partLen), encodingHint);
-                if (!isPrintableCell(s))
-                    return recordFailure(false);
-                cells.append(s);
-                ++nonEmptyCount;
-            }
-            if (nul == sliceLen)
-                break;
-            pos = nul + 1;
-        }
-    } else {
-        const QString all = decodeTextBytes(slice, encodingHint);
-        int pos = 0;
-        const int allLen = all.size();
-        while (pos <= allLen) {
-            if (cells.size() >= maxRows) {
-                // Do not trip the cap on the trailing empty segment after a final '\n' / '\r\n'.
-                if (pos == allLen && allLen > 0 && all.at(allLen - 1) == QLatin1Char('\n'))
-                    break;
-                return recordFailure(true);
-            }
-            int nl = all.indexOf(QLatin1Char('\n'), pos);
-            int lineEnd = (nl < 0) ? allLen : nl;
-            if (lineEnd > pos && all.at(lineEnd - 1) == QLatin1Char('\r'))
-                --lineEnd;
-            const int lineLen = lineEnd - pos;
-            if (lineLen <= 0) {
-                cells.append(QString());
-            } else {
-                const QString ln = all.mid(pos, lineLen);
-                if (!isPrintableCell(ln))
-                    return recordFailure(false);
-                cells.append(ln);
-                ++nonEmptyCount;
-            }
-            if (nl < 0)
-                break;
-            pos = nl + 1;
+        const unsigned char kind = buf[pos++];
+        if (kind > 0x01U || (!run && buf[pos++] != 0x00U))
+            return false;
+        if (run) {
+            if (kind == 0x01U ? !decodeCpyuaTextRun(pay, pos, count, textPool, textHint, out)
+                              : !decodeCpyuaNumberRun(buf, len, pos, count, out, fpcTables))
+                return false;
+        } else if (!out.fits(1)) {
+            return false;
+        } else if (kind == 0x01U) {
+            QString text;
+            if (!readCpyuaText(pay, pos, textPool, textHint, text))
+                return false;
+            out.appendText(text);
+        } else {
+            double v = std::numeric_limits<double>::quiet_NaN();
+            if (!readCpyuaConstDouble(buf, len, pos, v))
+                return false;
+            out.numbers.append(v);
         }
     }
-    const qint64 decodedBeforeTrim = cells.size();
-    while (!cells.isEmpty() && cells.last().isEmpty())
-        cells.removeLast();
-    if (nonEmptyCount <= 0 || cells.isEmpty()) {
-        if (decodedCount)
-            *decodedCount = decodedBeforeTrim;
-        return false;
-    }
-    if (decodedCount)
-        *decodedCount = cells.size();
-    outTexts = cells;
-    return true;
+    return false;
 }
 
 // Windows code page number -> QTextCodec name hint for decodeTextBytes(). 0 (or an unknown
@@ -3956,6 +4012,43 @@ QString cpyuaCodecHint(int codePage)
     return QString();
 }
 
+//! The cells of a column with texts as in the .opj import: it is Text, unless its texts are missing
+//! value tokens ("--") or at least 5 cells and 90 % of the cells are numbers; then the texts are kept
+//! as the texts of empty cells.
+void fillCpyuaColumnCells(const CpyuaCells &cells, OpjuColumn &col)
+{
+    int numberCells = 0, textCells = 0, missingTexts = 0;
+    for (int r = 0; r < cells.numbers.size(); ++r) {
+        const QString text = cells.texts.value(r);
+        if (std::isfinite(cells.numbers[r]))
+            ++numberCells;
+        else if (!text.isEmpty())
+            ++(AsciiTableImportFilter::isMissingDataToken(text) ? missingTexts : textCells);
+    }
+    const bool setAsText = textCells > 0
+            ? (numberCells < 5 || qint64(numberCells) * 10 < qint64(numberCells + textCells) * 9)
+            : (missingTexts > 0 && numberCells == 0);
+    if (!setAsText) {
+        col.dataType = OpjuDataType::Double;
+        col.hasNumeric = true;
+        col.numericValues = cells.numbers;
+        for (int r = 0; r < cells.texts.size(); ++r) {
+            if (!cells.texts[r].trimmed().isEmpty())
+                col.mixedTexts.insert(QString::number(r), cells.texts[r]);
+        }
+        return;
+    }
+    col.dataType = OpjuDataType::Text;
+    col.hasText = true;
+    col.textValues = cells.texts;
+    col.textValues.resize(cells.numbers.size());
+    const QLocale locale;
+    for (int r = 0; r < cells.numbers.size(); ++r) {
+        if (std::isfinite(cells.numbers[r]))
+            col.textValues[r] = locale.toString(cells.numbers[r], 'g', 16);
+    }
+}
+
 // `codePage` selects the 8-bit text encoding of column names / comments (Windows code page
 // number, e.g. 932 = Shift-JIS); 0 keeps the automatic detection used so far.
 bool parseCpyuaOpjuBuffer(const QByteArray &data, OpjuProject &proj, QString *outErr,
@@ -3968,18 +4061,25 @@ bool parseCpyuaOpjuBuffer(const QByteArray &data, OpjuProject &proj, QString *ou
             *outErr = QObject::tr("Invalid CPYUA .opju header.");
         return false;
     }
+    const auto *bytes = reinterpret_cast<const unsigned char *>(data.constData());
+    const qint64 fileSize = data.size();
 
-    // Locate standard Origin global header marker: 0x7c 0x00 0x00 0x00 0x0a
-    const QByteArray ghMarker("\x7c\x00\x00\x00\x0a", 5);
-    const int ghPos = data.indexOf(ghMarker);
-    if (ghPos < 0) {
+    // The global header <u32 size> 0A: 0x7C bytes in recent files, 0x7B in older ones.
+    qint64 pos = -1;
+    for (int at = data.indexOf(QByteArray("\0\0\0\x0a", 4)); at >= 0;
+         at = data.indexOf(QByteArray("\0\0\0\x0a", 4), at + 1)) {
+        const int size = at > 0 ? bytes[at - 1] : 0;
+        if (size >= 0x70 && size <= 0x90) {
+            pos = static_cast<qint64>(at) + 4 + size + 1 + 5;
+            break;
+        }
+    }
+    if (pos < 0) {
         if (outErr)
             *outErr = QObject::tr("Could not locate Origin global header in CPYUA .opju file.");
         return false;
     }
-
-    qint64 pos = static_cast<qint64>(ghPos) + 5 + 0x7C + 1 + 5;
-    if (pos >= data.size()) {
+    if (pos >= fileSize) {
         if (outErr)
             *outErr = QObject::tr("Truncated CPYUA .opju file after global header.");
         return false;
@@ -3991,244 +4091,195 @@ bool parseCpyuaOpjuBuffer(const QByteArray &data, OpjuProject &proj, QString *ou
     struct RawCpyuaDataset
     {
         int oneBasedId = 0;
-        QString fullName;
+        QString fullName; // "Book_Col", "Book_Col@2" (second sheet) or the name of a matrix
         QString tableName;
         QString colName;
-        QVector<double> values;
-        QVector<QString> textValues;
-        bool hasNumeric = false;
-        bool isText = false;
+        int sheet = 1;
+        CpyuaCells cells;
         bool skipped = false;
-        bool hasHeaderName = false;
         bool hasMetadata = false;
+        int order = std::numeric_limits<int>::max(); // position of its column in the window
+        bool isMatrix = false;
+        int matrixCols = 0, matrixRows = 0;
         SciDAVis::PlotDesignation designation = SciDAVis::Y;
         QString longName;
         QString units;
         QString comment;
     };
-
     QVector<RawCpyuaDataset> datasets;
-    static const QRegularExpression kDsNameRe(QStringLiteral("[A-Za-z0-9_@.\\-]{2,}"));
 
-    // 1. Walk sequential dataset list (0x80 zero-RLE header + 0x18 or raw data block).
-    //    An unknown tag (`tag != 0x18U`) or non-0x05 block is safely skipped/decoded by size or
-    //    bounds-checked resync to the next valid dataset header instead of terminating the walk.
-    auto isDatasetHeaderAt = [&data](qint64 p) -> bool {
-        if (p < 0 || p + 3 > data.size()
-            || static_cast<unsigned char>(data[static_cast<int>(p)]) != 0x80U) {
-            return false;
-        }
-        const int hl = static_cast<unsigned char>(data[static_cast<int>(p + 1)]);
-        if (hl < 12 || hl > 220 || p + 2 + hl >= data.size())
-            return false;
-        QByteArray tmp;
-        if (!decodeCpyuaZeroRle(data, p + 2, hl, tmp))
-            return false;
-        // Dataset headers decode to ~114-120 bytes (Window headers are ~538, Column headers ~468).
-        if (tmp.size() < 80 || tmp.size() > 240)
-            return false;
-        const unsigned char nextTag = static_cast<unsigned char>(data[static_cast<int>(p + 2 + hl)]);
-        if (nextTag == 0x18U)
-            return true;
-        if (tmp.size() >= 4 && static_cast<unsigned char>(tmp[2]) == 0x01U
-            && static_cast<unsigned char>(tmp[3]) == 0xFAU)
-            return true;
-        if (tmp.size() > 0x30) {
-            const QString hdrAscii = QString::fromLatin1(tmp.constData() + 0x30, tmp.size() - 0x30);
-            if (kDsNameRe.match(hdrAscii).hasMatch())
-                return true;
-        }
-        return false;
+    // <80> <LEB128 length> <run-length coded bytes>; returns the position after it, or -1
+    auto readHeaderBlock = [&](qint64 p, QByteArray &decoded) -> qint64 {
+        if (p < 0 || p + 3 > fileSize || bytes[p] != 0x80U)
+            return -1;
+        qint64 q = p + 1;
+        quint64 packed = 0;
+        if (!readLeb128(bytes, fileSize, q, packed) || packed < 12 || packed > 4096
+            || !decodeCpyuaRle(data, q, static_cast<qint64>(packed), decoded))
+            return -1;
+        return q + static_cast<qint64>(packed);
     };
-    auto isDatasetListEndAt = [&data](qint64 p) -> bool {
-        return p >= 0 && p + 6 <= data.size() && data[static_cast<int>(p)] == '\0'
-                && data[static_cast<int>(p + 1)] == '\0' && data[static_cast<int>(p + 2)] == '\0'
-                && data[static_cast<int>(p + 3)] == '\0' && data[static_cast<int>(p + 4)] == '\0'
-                && data[static_cast<int>(p + 5)] == '\x0A';
+    // <LEB128 length> <bytes> [0A when not empty]; returns the position after it, or -1
+    auto readBlob = [&](qint64 p, QByteArray *blob) -> qint64 {
+        quint64 length = 0;
+        if (p < 0 || !readLeb128(bytes, fileSize, p, length)
+            || length > static_cast<quint64>(fileSize - p))
+            return -1;
+        if (blob)
+            *blob = data.mid(static_cast<int>(p), static_cast<int>(length));
+        p += static_cast<qint64>(length);
+        if (length == 0)
+            return p;
+        return (p < fileSize && bytes[p] == 0x0AU) ? p + 1 : -1;
     };
-    // Finds the next valid dataset header strictly after `from` (stopping at the end-of-dataset
-    // marker before Window/Column metadata); returns -1 when there is none.
-    auto findNextDatasetHeader = [&](qint64 from, qint64 *outEndMarker = nullptr) -> qint64 {
-        for (qint64 p = from + 1; p + 3 < data.size(); ++p) {
-            if (isDatasetListEndAt(p)) {
-                if (outEndMarker)
-                    *outEndMarker = p;
-                return -1;
-            }
-            if (isDatasetHeaderAt(p))
-                return p;
-        }
-        return -1;
+    constexpr int kDatasetHeader = 0x93;
+    constexpr int kDatasetName = 0x58, kDatasetNameLen = 25;
+    auto fixedText = [&textHint](const QByteArray &block, int from, int maxLen) -> QString {
+        const QByteArray field = block.mid(from, maxLen);
+        const int nul = field.indexOf('\0');
+        return decodeTextBytes(nul < 0 ? field : field.left(nul), textHint).trimmed();
+    };
+    auto readDatasetHeader = [&](qint64 p, QByteArray &hdr) -> qint64 {
+        const qint64 after = readHeaderBlock(p, hdr);
+        // <18> <24 bytes> 0A follows
+        return (after > 0 && hdr.size() == kDatasetHeader && after + 26 <= fileSize
+                && bytes[after] == 0x18U && bytes[after + 25] == 0x0AU
+                && static_cast<unsigned char>(hdr[kDatasetName]) > 0x20U)
+                ? after
+                : -1;
     };
 
-    int dsSeq = 0;
-    qint64 lastGoodEnd = pos; // end of the last processed dataset block
-    while (pos + 2 < data.size() && static_cast<unsigned char>(data[static_cast<int>(pos)]) == 0x80U) {
+    // 1. The datasets. One that cannot be decoded keeps its slot (the windows refer to datasets by
+    //    number); after one whose extent is not known, the walk resumes at the next dataset header.
+    qint64 metaStart = pos;
+    while (pos + 2 < fileSize && bytes[pos] == 0x80U) {
         const qint64 blockStart = pos;
-        const int hdrLen = static_cast<unsigned char>(data[static_cast<int>(pos + 1)]);
-        QByteArray hdrDec;
-        bool blockOk = decodeCpyuaZeroRle(data, pos + 2, hdrLen, hdrDec);
-        if (blockOk && hdrDec.size() >= 380) {
-            // Reached a Window/Column header block rather than a ~114-120B dataset header.
-            break;
-        }
-        qint64 payloadPos = 0;
-        quint64 compSz = 0;
-        qint64 blockEnd = 0;
-        if (blockOk) {
-            const qint64 afterHdr = pos + 2 + hdrLen;
-            if (afterHdr >= data.size()) {
-                blockOk = false;
-            } else {
-                const unsigned char tag =
-                        static_cast<unsigned char>(data[static_cast<int>(afterHdr)]);
-                if (tag == 0x18U
-                    || (tag >= 0x10U && tag < 0x80U && afterHdr + 1 + tag < data.size()
-                        && static_cast<unsigned char>(data[static_cast<int>(afterHdr + 1 + tag)])
-                                == 0x0AU)) {
-                    // <tag:1B> <meta:tag B (8B uncomp + 8B comp + ...)> <0x0A> <payload> <4B maskSz> <mask>
-                    const qint64 bodyPos = afterHdr + 1;
-                    const int descLen = static_cast<int>(tag);
-                    quint64 uncompSz = 0;
-                    blockOk = bodyPos + descLen + 1 <= data.size()
-                            && readU64LE(data, bodyPos, uncompSz)
-                            && readU64LE(data, bodyPos + 8, compSz);
-                    Q_UNUSED(uncompSz);
-                    if (blockOk) {
-                        payloadPos = bodyPos + descLen + 1;
-                        blockOk = compSz <= static_cast<quint64>(data.size() - payloadPos);
+        QByteArray hdr;
+        const qint64 afterHdr = readDatasetHeader(pos, hdr);
+        RawCpyuaDataset ds;
+        ds.oneBasedId = datasets.size() + 1;
+        qint64 end = -1;
+        if (afterHdr > 0) {
+            ds.fullName = fixedText(hdr, kDatasetName, kDatasetNameLen);
+            const auto *h = reinterpret_cast<const unsigned char *>(hdr.constData());
+            const bool isTextType = (h[0x16] & 0x20U) != 0U;
+            const bool mixed = (h[0x17] & 0x01U) != 0U;
+            const int valueSize = h[0x3D];
+            quint32 usedRows = 0;
+            readU32LE(hdr, 0x21, usedRows);
+            quint64 packedSize = 0;
+            readU64LE(data, afterHdr + 9, packedSize);
+            const qint64 payloadPos = afterHdr + 26;
+            qint64 afterPayload = -1;
+            bool decoded = false;
+            CpyuaCells &cells = ds.cells;
+            cells.maxCells = static_cast<quint64>(cellsLeft);
+
+            constexpr quint64 kNotPacked = 0x2222222222222222ULL;
+            if (packedSize == kNotPacked) {
+                // <05> <LEB128 rows>, then the cells: texts, or a tag stream of integers
+                qint64 p = payloadPos;
+                quint64 rows = 0;
+                bool ok = p < fileSize && bytes[p] == 0x05U
+                        && readLeb128(bytes, fileSize, ++p, rows) && cells.fits(rows);
+                decoded = ok;
+                if (ok && isTextType) {
+                    QString text;
+                    for (quint64 r = 0; ok && r < rows; ++r) {
+                        ok = readCpyuaText(data, p, nullptr, textHint, text);
+                        if (ok)
+                            cells.appendText(text);
                     }
-                    if (blockOk) {
-                        quint32 maskSz = 0;
-                        blockEnd = payloadPos + static_cast<qint64>(compSz);
-                        blockOk = readU32LE(data, blockEnd, maskSz)
-                                && blockEnd + 4 + static_cast<qint64>(maskSz) <= data.size();
-                        if (blockOk)
-                            blockEnd += 4 + static_cast<qint64>(maskSz);
-                    }
-                } else if (afterHdr + 5 <= data.size()
-                           && static_cast<unsigned char>(data[static_cast<int>(afterHdr + 4)])
-                                   == 0x0AU) {
-                    // Raw Origin block framing: <uint32_le rawSz> <0x0A> <payload> [<4B maskSz> <mask>]
-                    quint32 rawSz = 0;
-                    blockOk = readU32LE(data, afterHdr, rawSz)
-                            && static_cast<qint64>(rawSz) <= (data.size() - (afterHdr + 5));
-                    if (blockOk) {
-                        payloadPos = afterHdr + 5;
-                        compSz = rawSz;
-                        blockEnd = payloadPos + static_cast<qint64>(compSz);
-                        quint32 maskSz = 0;
-                        if (blockEnd + 4 <= data.size() && readU32LE(data, blockEnd, maskSz)
-                            && blockEnd + 4 + static_cast<qint64>(maskSz) <= data.size()) {
-                            const qint64 withMask = blockEnd + 4 + static_cast<qint64>(maskSz);
-                            if (withMask == data.size() || isDatasetHeaderAt(withMask)
-                                || isDatasetListEndAt(withMask)) {
-                                blockEnd = withMask;
+                } else if (ok && (valueSize == 2 || valueSize == 4)) {
+                    const bool isUnsigned = h[0x3F] == 8U;
+                    while (ok && static_cast<quint64>(cells.numbers.size()) < rows) {
+                        quint64 tag = 0;
+                        ok = readLeb128(bytes, fileSize, p, tag) && tag != 0;
+                        const quint64 rc = (tag >> 1) + (tag & 1ULL);
+                        ok = ok && rc <= rows - static_cast<quint64>(cells.numbers.size());
+                        double v = 0.0;
+                        for (quint64 k = 0; ok && k < rc; ++k) {
+                            if (k == 0 || (tag & 1ULL)) {
+                                if (valueSize == 2) {
+                                    quint16 raw = 0;
+                                    ok = readU16LE(data, p, raw);
+                                    p += 2;
+                                    v = isUnsigned ? double(raw) : double(static_cast<qint16>(raw));
+                                } else {
+                                    quint64 raw = 0;
+                                    ok = readLeb128(bytes, fileSize, p, raw);
+                                    // only 0 has been seen: how the sign is coded is not known
+                                    decoded = decoded && raw == 0;
+                                }
                             }
+                            cells.numbers.append(v);
                         }
                     }
                 } else {
-                    blockOk = false;
+                    ok = false;
                 }
+                afterPayload = ok ? p : -1;
+                decoded = decoded && ok;
+            } else if (packedSize <= static_cast<quint64>(fileSize - payloadPos)) {
+                afterPayload = payloadPos + static_cast<qint64>(packedSize);
             }
-        }
-        if (!blockOk) {
-            // Unknown tag or unframed block: resync to the next valid dataset header.
-            qint64 endMarker = -1;
-            const qint64 next = findNextDatasetHeader(blockStart, &endMarker);
-            ++dsSeq;
-            RawCpyuaDataset skippedDs;
-            skippedDs.oneBasedId = dsSeq;
-            skippedDs.skipped = true;
-            datasets.append(skippedDs);
-            if (next < 0) {
-                if (endMarker >= 0)
-                    lastGoodEnd = endMarker;
-                break;
+            QByteArray storage;
+            end = readBlob(afterPayload, &storage);
+            for (int k = 0; k < 3; ++k)
+                end = readBlob(end, nullptr);
+            if (end > 0 && packedSize != kNotPacked) {
+                CpyuaTextPool pool;
+                readCpyuaTextPool(storage, pool);
+                // complex numbers (valueSize 16 without texts) are not read
+                decoded = (mixed || valueSize == 8)
+                        && decodeCpyuaPayload(data.mid(static_cast<int>(payloadPos),
+                                                       static_cast<int>(packedSize)),
+                                              mixed, pool, textHint, cells);
             }
-            pos = next;
-            lastGoodEnd = pos;
-            continue;
-        }
-
-        const QByteArray payload = data.mid(static_cast<int>(payloadPos), static_cast<int>(compSz));
-        pos = blockEnd;
-        lastGoodEnd = pos;
-
-        ++dsSeq;
-        RawCpyuaDataset ds;
-        ds.oneBasedId = dsSeq;
-
-        // Extract dataset name: in CPYUA 114-120 byte headers, the 22-byte null-terminated name
-        // field sits at offset (hdrDec.size() - 53) right before 0xCA 0x10; fall back to regex
-        // scan from offset 0x30.
-        if (hdrDec.size() >= 64) {
-            const int fixedOff = hdrDec.size() - 53;
-            int nul = hdrDec.indexOf('\0', fixedOff);
-            if (nul < 0 || nul > fixedOff + 22)
-                nul = std::min(hdrDec.size(), fixedOff + 22);
-            if (nul > fixedOff) {
-                const QString cand =
-                        decodeTextBytes(hdrDec.mid(fixedOff, nul - fixedOff), textHint).trimmed();
-                if (cand.contains(QLatin1Char('_'))) {
-                    ds.fullName = cand;
-                    ds.hasHeaderName = true;
-                }
+            cellsLeft -= cells.numbers.size();
+            if (cells.budgetExceeded || cellsLeft < 0) {
+                if (outErr)
+                    *outErr = QObject::tr("The CPYUA .opju file holds more than %1 data cells and "
+                                          "cannot be imported.")
+                                      .arg(g_opjuParseCellBudget);
+                return false;
             }
-        }
-        if (ds.fullName.isEmpty() && hdrDec.size() > 0x30) {
-            const QString hdrText = decodeTextBytes(hdrDec.mid(0x30), textHint);
-            const QRegularExpressionMatch m = kDsNameRe.match(hdrText);
-            if (m.hasMatch()) {
-                ds.fullName = m.captured(0);
-                ds.hasHeaderName = true;
-            }
-        }
-        if (ds.fullName.isEmpty())
-            ds.fullName = QStringLiteral("Book1_Col%1").arg(dsSeq);
-
-        const int usPos = ds.fullName.lastIndexOf(QLatin1Char('_'));
-        if (usPos > 0 && usPos + 1 < ds.fullName.size()) {
-            ds.tableName = ds.fullName.left(usPos);
-            ds.colName = ds.fullName.mid(usPos + 1);
+            ds.skipped = !decoded || end < 0;
+            if (ds.skipped)
+                cells = CpyuaCells {};
+            // The rows past the last used one are the empty rest of the sheet, stored as zeros.
+            else if (usedRows <= static_cast<quint32>(cells.numbers.size()))
+                cells.truncate(static_cast<int>(usedRows));
         } else {
-            ds.tableName = QStringLiteral("Book1");
-            ds.colName = ds.fullName;
-        }
-
-        bool budgetExceeded = false;
-        bool numOk = false;
-        bool textOk = false;
-        qint64 numDecoded = 0;
-        qint64 textDecoded = 0;
-        if ((numOk = decodeCpyuaNumericPayload(payload, ds.values, static_cast<quint64>(cellsLeft),
-                                               &budgetExceeded, &numDecoded))) {
-            ds.hasNumeric = true;
-        } else if (!budgetExceeded
-                   && (textOk = decodeCpyuaTextPayload(
-                               payload, textHint, ds.textValues,
-                               static_cast<quint64>(std::max<qint64>(0, cellsLeft - numDecoded)),
-                               &budgetExceeded, &textDecoded))) {
-            ds.isText = true;
-            ds.values.clear(); // what the numeric decoder read before it gave up
-        } else {
-            // Non-0x05 block with no decodable numeric/text payload: keep dataset slot for ID
-            // alignment and continue to subsequent datasets instead of aborting (D4-8).
             ds.skipped = true;
-            ds.values.clear();
         }
-        cellsLeft -= (numOk ? ds.values.size() : numDecoded)
-                + (textOk ? ds.textValues.size() : textDecoded);
-        if (budgetExceeded || cellsLeft < 0) {
-            if (outErr)
-                *outErr = QObject::tr("The CPYUA .opju file holds more than %1 data cells and "
-                                      "cannot be imported.")
-                                  .arg(g_opjuParseCellBudget);
-            return false;
+
+        const int underscore = ds.fullName.lastIndexOf(QLatin1Char('_'));
+        ds.tableName = underscore > 0 ? ds.fullName.left(underscore) : ds.fullName;
+        ds.colName = underscore > 0 ? ds.fullName.mid(underscore + 1) : ds.fullName;
+        const int sheetMark = ds.colName.lastIndexOf(QLatin1Char('@'));
+        if (sheetMark > 0) {
+            bool isNumber = false;
+            const int sheet = ds.colName.mid(sheetMark + 1).toInt(&isNumber);
+            if (isNumber && sheet > 0) {
+                ds.sheet = sheet;
+                ds.colName.truncate(sheetMark);
+            }
+        }
+
+        if (end < 0) {
+            QByteArray next;
+            for (qint64 p = blockStart + 1; end < 0 && p + 3 < fileSize; ++p) {
+                if (bytes[p] == 0x80U && readDatasetHeader(p, next) > 0)
+                    end = p;
+            }
         }
         datasets.append(ds);
+        metaStart = end > 0 ? end : blockStart + 1;
+        if (end < 0)
+            break;
+        pos = end;
     }
-    pos = lastGoodEnd;
 
     if (datasets.isEmpty()) {
         if (outErr)
@@ -4236,175 +4287,118 @@ bool parseCpyuaOpjuBuffer(const QByteArray &data, OpjuProject &proj, QString *ou
         return false;
     }
 
-    // 2. Scan post-dataset Window/Column section for 468-byte (0x1D4) column info records
-    //    Format: 0x80 <len> <zero-RLE -> 468 bytes starting with 0x10, uint16 ds_id, ..., byte desig, shortName>
-    //    Followed optionally by: 0x00 <totalLen> <strLen> "LongName\r\nUnits\r\nComments\0"
-    QHash<int, int> idToIndex;
-    for (int i = 0; i < datasets.size(); ++i)
-        idToIndex.insert(datasets[i].oneBasedId, i);
-
-    const qint64 metaStart = pos;
-    QSet<QString> seenCpyuaGraphNames;
-    QSet<QString> seenCpyuaMatrixNames;
-    QString curWorkbookName;
+    // 2. The windows: a window block (195 bytes), then per sheet a layer block (361 or 385 bytes)
+    //    and per column a record (515 or 519 bytes) <10> .. <u16 dataset number at 4> ..
+    //    <designation at 0x11> <short name at 0x12>, a storage blob and the label blob
+    //    <length> "Long Name\r\nUnits\r\nComments".
+    QSet<QString> dataWindowNames;
+    for (const RawCpyuaDataset &ds : datasets)
+        dataWindowNames.insert(ds.tableName.toLower());
+    QSet<QString> graphNames;
+    QString windowName;
+    int windowMatrices = 0;
+    int layerIndex = 0, layerCols = 0, layerRows = 0;
+    int columnOrder = 0;
     int seqShift = 0;
 
-    auto datasetMatchesColumnName = [](const RawCpyuaDataset &cand, const QString &winName,
-                                       const QString &sn) -> bool {
-        if (cand.skipped || !cand.hasHeaderName || sn.isEmpty())
+    auto isColumnOf = [](const RawCpyuaDataset &cand, const QString &window, const QString &sn) {
+        if (cand.fullName.isEmpty())
             return false;
-        if (!winName.isEmpty()) {
-            const QString expectedFull = winName + QLatin1Char('_') + sn;
-            if (cand.fullName.compare(expectedFull, Qt::CaseInsensitive) == 0)
-                return true;
-            if (cand.fullName.size() >= 20
-                && expectedFull.startsWith(cand.fullName, Qt::CaseInsensitive))
-                return true;
-        }
-        if (cand.colName.compare(sn, Qt::CaseInsensitive) == 0)
+        if (cand.tableName.compare(window, Qt::CaseInsensitive) == 0
+            && cand.colName.compare(sn, Qt::CaseInsensitive) == 0)
             return true;
-        if (cand.fullName.endsWith(QLatin1Char('_') + sn, Qt::CaseInsensitive))
-            return true;
-        return cand.fullName.size() >= 20
-                && sn.startsWith(cand.colName, Qt::CaseInsensitive);
+        // the name field of a dataset holds 24 characters
+        return cand.fullName.size() >= kDatasetNameLen - 1
+                && (window + QLatin1Char('_') + sn).startsWith(cand.fullName, Qt::CaseInsensitive);
     };
 
-    for (qint64 p = metaStart; p + 4 < data.size(); ++p) {
-        if (static_cast<unsigned char>(data[static_cast<int>(p)]) != 0x80U)
+    QByteArray block;
+    for (qint64 p = metaStart; p + 4 < fileSize; ++p) {
+        if (bytes[p] != 0x80U)
             continue;
-        const int ln = static_cast<unsigned char>(data[static_cast<int>(p + 1)]);
-        if (ln < 16 || ln > 240 || p + 2 + ln > data.size())
+        const qint64 after = readHeaderBlock(p, block);
+        if (after < 0)
+            continue;
+        const auto *b = reinterpret_cast<const unsigned char *>(block.constData());
+
+        if (block.size() >= 180 && block.size() <= 220 && b[0] == 0 && b[1] == 0 && b[2] > 0x20U) {
+            const QString name = fixedText(block, 2, 25);
+            const QString templateName = fixedText(block, 0x45, 32);
+            if (name.isEmpty() || templateName.isEmpty())
+                continue;
+            windowName = name;
+            windowMatrices = 0;
+            layerIndex = layerCols = layerRows = 0;
+            if (!dataWindowNames.contains(name.toLower())
+                && templateName.compare(QLatin1String("ORIGIN"), Qt::CaseInsensitive) != 0)
+                graphNames.insert(name.toLower());
+            p = after - 1;
+            continue;
+        }
+        if (block.size() >= 340 && block.size() <= 400) {
+            ++layerIndex;
+            layerCols = b[0x2B] | (b[0x2C] << 8);
+            layerRows = b[0x52] | (b[0x53] << 8);
+            continue;
+        }
+        if (block.size() < 500 || block.size() > 540 || b[0] != 0x10U)
             continue;
 
-        // Check non-column window header blocks (~538B Workbook, ~729B Graph, Matrix) so CPYUA
-        // imports report skipped graph/matrix windows instead of silently dropping them.
-        if (static_cast<unsigned char>(data[static_cast<int>(p + 2)]) != 0x01U
-            || static_cast<unsigned char>(data[static_cast<int>(p + 3)]) != 0x10U) {
-            if (ln >= 64) {
-                QByteArray winDec;
-                if (decodeCpyuaZeroRle(data, p + 2, ln, winDec) && winDec.size() >= 500
-                    && winDec.size() <= 920 && winDec[0] == '\0' && winDec[1] == '\0'
-                    && static_cast<unsigned char>(winDec[2]) >= 0x20U && winDec.size() > 60
-                    && winDec[56] == '\0') {
-                    int nameEnd = 2;
-                    bool nameCtrlClean = true;
-                    while (nameEnd < std::min(winDec.size(), 56) && winDec[nameEnd] != '\0') {
-                        const unsigned char ch = static_cast<unsigned char>(winDec[nameEnd]);
-                        if (ch < 0x20U || ch == 0x7FU) {
-                            nameCtrlClean = false;
-                            break;
-                        }
-                        ++nameEnd;
-                    }
-                    int tplEnd = 57;
-                    bool tplAscii = true;
-                    while (tplEnd < std::min(winDec.size(), 96) && winDec[tplEnd] != '\0') {
-                        const unsigned char ch = static_cast<unsigned char>(winDec[tplEnd]);
-                        if (ch < 0x20U || ch >= 0x7FU) {
-                            tplAscii = false;
-                            break;
-                        }
-                        ++tplEnd;
-                    }
-                    if (nameCtrlClean && nameEnd > 2 && nameEnd < 56 && tplAscii
-                        && tplEnd > 57 && tplEnd < 96) {
-                        const QString winName =
-                                decodeTextBytes(winDec.mid(2, nameEnd - 2), textHint).trimmed();
-                        const QString tplName =
-                                QString::fromLatin1(winDec.constData() + 57, tplEnd - 57).trimmed();
-                        const QByteArray tailSlice = data.mid(
-                                static_cast<int>(p + 2 + ln),
-                                static_cast<int>(std::min<qint64>(1024, data.size() - (p + 2 + ln))));
-                        if (!winName.isEmpty()
-                            && (tplName.contains(QLatin1String("MATRIX"), Qt::CaseInsensitive)
-                                || tplName.compare(QLatin1String("ORIGINM"), Qt::CaseInsensitive)
-                                        == 0)) {
-                            seenCpyuaMatrixNames.insert(winName.toLower());
-                        } else if (!winName.isEmpty()
-                                   && tplName.compare(QLatin1String("ORIGIN"), Qt::CaseInsensitive)
-                                           != 0
-                                   && (winDec.size() >= 640
-                                       || tailSlice.contains("AxesDlgSettings")
-                                       || tailSlice.contains("Page>"))) {
-                            seenCpyuaGraphNames.insert(winName.toLower());
-                        } else if (!winName.isEmpty()) {
-                            curWorkbookName = winName;
-                        }
-                    }
+        const int dsId = b[4] | (b[5] << 8);
+        const QString sn = fixedText(block, 0x12, 12);
+        int target = dsId - 1;
+        if (target >= 0 && target < datasets.size()
+            && (datasets[target].fullName.compare(windowName, Qt::CaseInsensitive) == 0
+                || datasets[target].fullName.compare(windowName + QLatin1Char('_') + sn,
+                                                     Qt::CaseInsensitive)
+                        == 0)
+            && !windowName.isEmpty() && !datasets[target].hasMetadata
+            && static_cast<qint64>(layerCols) * layerRows > 0
+            && (sn.isEmpty() || windowMatrices > 0)) {
+            // the values of a matrix object: the dataset has the name of the window
+            RawCpyuaDataset &ds = datasets[target];
+            ds.hasMetadata = true;
+            ds.isMatrix = true;
+            ds.matrixCols = layerCols;
+            ds.matrixRows = layerRows;
+            ds.tableName = windowName;
+            ds.sheet = ++windowMatrices;
+            p = after - 1;
+            continue;
+        }
+        if (sn.isEmpty())
+            continue; // a curve of a graph
+
+        const bool exact = target >= 0 && target < datasets.size()
+                && isColumnOf(datasets[target], windowName, sn);
+        if (exact && datasets[target].hasMetadata)
+            continue;
+        if (!exact) {
+            // the numbers are shifted when a damaged part of the file hid some datasets
+            target = dsId - seqShift - 1;
+            if (target < 0 || target >= datasets.size() || datasets[target].hasMetadata
+                || !isColumnOf(datasets[target], windowName, sn)) {
+                target = -1;
+                for (int j = 0; j < datasets.size() && j < dsId && target < 0; ++j) {
+                    if (!datasets[j].hasMetadata && isColumnOf(datasets[j], windowName, sn))
+                        target = j;
                 }
-            }
-            continue;
-        }
-
-        if (ln > 200)
-            continue;
-
-        QByteArray colDec;
-        if (!decodeCpyuaZeroRle(data, p + 2, ln, colDec))
-            continue;
-        if (colDec.size() < 400 || colDec.size() > 520
-            || static_cast<unsigned char>(colDec[0]) != 0x10U) {
-            continue;
-        }
-
-        quint16 dsId = 0;
-        if (!readU16LE(colDec, 1, dsId))
-            continue;
-
-        // Extract short name at offset 9..24 before lookup so resync skips >1 dataset cannot
-        // shift 0x1D4 metadata onto a later column.
-        int nameEnd = 9;
-        while (nameEnd < std::min(colDec.size(), 24) && colDec[nameEnd] != '\0')
-            ++nameEnd;
-        const QString sn = (nameEnd > 9)
-                ? decodeTextBytes(colDec.mid(9, nameEnd - 9), textHint).trimmed()
-                : QString();
-
-        int targetIdx = idToIndex.value(static_cast<int>(dsId) - seqShift, -1);
-        if (targetIdx >= 0) {
-            const RawCpyuaDataset &cand = datasets[targetIdx];
-            if (cand.skipped || cand.hasMetadata
-                || (!sn.isEmpty() && cand.hasHeaderName
-                    && !datasetMatchesColumnName(cand, curWorkbookName, sn))) {
-                targetIdx = -1;
-            }
-        }
-        if (targetIdx < 0 && !sn.isEmpty()) {
-            const QString expectedFull =
-                    curWorkbookName.isEmpty() ? QString() : (curWorkbookName + QLatin1Char('_') + sn);
-            int fallbackIdx = -1;
-            for (int j = 0; j < datasets.size(); ++j) {
-                const RawCpyuaDataset &cand = datasets[j];
-                if (cand.skipped || cand.hasMetadata || cand.oneBasedId > static_cast<int>(dsId))
+                if (target < 0)
                     continue;
-                if (!expectedFull.isEmpty()
-                    && cand.fullName.compare(expectedFull, Qt::CaseInsensitive) == 0) {
-                    targetIdx = j;
-                    break;
-                }
-                if (fallbackIdx < 0 && datasetMatchesColumnName(cand, curWorkbookName, sn))
-                    fallbackIdx = j;
+                seqShift = dsId - datasets[target].oneBasedId;
             }
-            if (targetIdx < 0)
-                targetIdx = fallbackIdx;
-            if (targetIdx >= 0)
-                seqShift = static_cast<int>(dsId) - datasets[targetIdx].oneBasedId;
         }
-        if (targetIdx < 0)
-            continue;
 
-        RawCpyuaDataset &ds = datasets[targetIdx];
-        if (ds.hasMetadata)
-            continue;
+        RawCpyuaDataset &ds = datasets[target];
         ds.hasMetadata = true;
-
-        const unsigned char desigByte = static_cast<unsigned char>(colDec[8]);
-        switch (desigByte) {
+        ds.order = columnOrder++;
+        ds.tableName = windowName;
+        ds.colName = sn;
+        if (ds.fullName.size() >= kDatasetNameLen - 1 && layerIndex > 0)
+            ds.sheet = layerIndex; // the sheet number may be cut off
+        switch (b[0x11]) {
         case 0x03U:
             ds.designation = SciDAVis::X;
-            break;
-        case 0x00U:
-            ds.designation = SciDAVis::Y;
             break;
         case 0x05U:
             ds.designation = SciDAVis::Z;
@@ -4424,45 +4418,65 @@ bool parseCpyuaOpjuBuffer(const QByteArray &data, OpjuProject &proj, QString *ou
             break;
         }
 
-        if (!sn.isEmpty())
-            ds.colName = sn;
-
-        // Trailing LongName\r\nUnits\r\nComments string immediately after zero-RLE block
-        const qint64 tail = p + 2 + ln;
-        if (tail + 3 < data.size() && data[static_cast<int>(tail)] == '\0') {
-            const int totalLen = static_cast<unsigned char>(data[static_cast<int>(tail + 1)]);
-            const int strLen = static_cast<unsigned char>(data[static_cast<int>(tail + 2)]);
-            if (totalLen > 0 && strLen > 0 && strLen <= totalLen
-                && tail + 3 + strLen <= data.size()) {
-                const QString metaStr = decodeTextBytes(
-                        data.mid(static_cast<int>(tail + 3), strLen), textHint);
-                const QStringList parts = metaStr.split(QStringLiteral("\r\n"));
-                if (!parts.isEmpty())
-                    ds.longName = parts[0].trimmed();
-                if (parts.size() >= 2)
-                    ds.units = parts[1].trimmed();
-                if (parts.size() >= 3)
-                    ds.comment = parts.mid(2).join(QLatin1Char(' ')).trimmed();
+        QByteArray label;
+        const qint64 afterLabel = readBlob(readBlob(after, nullptr), &label);
+        if (afterLabel > 0 && !label.isEmpty()) {
+            qint64 at = 0;
+            quint64 length = 0;
+            if (readLeb128(reinterpret_cast<const unsigned char *>(label.constData()), label.size(),
+                           at, length)
+                && length <= static_cast<quint64>(label.size() - at)) {
+                QByteArray text = label.mid(static_cast<int>(at), static_cast<int>(length));
+                const int nul = text.indexOf('\0');
+                if (nul >= 0)
+                    text.truncate(nul);
+                const QStringList parts =
+                        decodeTextBytes(text, textHint).split(QStringLiteral("\r\n"));
+                ds.longName = parts.value(0).trimmed();
+                ds.units = parts.value(1).trimmed();
+                ds.comment = QStringList(parts.mid(2)).join(QLatin1Char(' ')).trimmed();
             }
         }
+        p = after - 1;
     }
-    proj.skippedGraphs += seenCpyuaGraphNames.size();
-    proj.skippedMatrices += seenCpyuaMatrixNames.size();
+    proj.skippedGraphs += graphNames.size();
 
-    // 3. Group datasets into Worksheets preserving appearance order
+    // 3. One worksheet per sheet of a workbook ("Book1", "Book1@2" as in the .opj import) with the
+    //    columns in the order of the window, and the matrices.
+    std::stable_sort(datasets.begin(), datasets.end(),
+                     [](const RawCpyuaDataset &a, const RawCpyuaDataset &b) {
+                         return a.order < b.order;
+                     });
     QHash<QString, int> wsIdxByName;
-    for (const RawCpyuaDataset &ds : datasets) {
+    for (RawCpyuaDataset &ds : datasets) {
+        const QString resolved = ds.sheet > 1
+                ? QStringLiteral("%1@%2").arg(ds.tableName).arg(ds.sheet)
+                : ds.tableName;
+        if (ds.isMatrix) {
+            if (ds.skipped
+                || static_cast<qint64>(ds.matrixCols) * ds.matrixRows < ds.cells.numbers.size()) {
+                ++proj.skippedMatrices;
+                continue;
+            }
+            OpjuMatrix mat;
+            mat.name = resolved;
+            mat.rows = ds.matrixRows;
+            mat.cols = ds.matrixCols;
+            mat.values = ds.cells.numbers;
+            proj.matrices.append(mat);
+            continue;
+        }
         if (ds.skipped) {
             ++proj.skippedDatasets;
             continue;
         }
-        const QString key = ds.tableName.toLower();
+        const QString key = resolved.toLower();
         int wsIdx = wsIdxByName.value(key, -1);
         if (wsIdx < 0) {
             OpjuWorksheet ws;
             ws.workbookName = ds.tableName;
-            ws.sheetName = QStringLiteral("Sheet1");
-            ws.resolvedName = ds.tableName;
+            ws.sheetName = QStringLiteral("Sheet%1").arg(ds.sheet);
+            ws.resolvedName = resolved;
             wsIdx = proj.worksheets.size();
             proj.worksheets.append(ws);
             wsIdxByName.insert(key, wsIdx);
@@ -4481,26 +4495,17 @@ bool parseCpyuaOpjuBuffer(const QByteArray &data, OpjuProject &proj, QString *ou
         col.longName = ds.longName;
         col.units = ds.units;
         col.comment = ds.comment;
-        if (ds.hasMetadata) {
+        fillCpyuaColumnCells(ds.cells, col);
+        if (ds.hasMetadata)
             col.designation = ds.designation;
-        } else if (ds.isText) {
+        else if (col.hasText)
             col.designation = SciDAVis::noDesignation;
-        } else {
+        else
             col.designation = wsHasNumericX ? SciDAVis::Y : SciDAVis::X;
-        }
-        if (ds.isText) {
-            col.dataType = OpjuDataType::Text;
-            col.hasText = true;
-            col.textValues = ds.textValues;
-        } else {
-            col.dataType = OpjuDataType::Double;
-            col.hasNumeric = true;
-            col.numericValues = ds.values;
-        }
         ws.columns.append(col);
     }
 
-    if (proj.worksheets.isEmpty()) {
+    if (proj.worksheets.isEmpty() && proj.matrices.isEmpty()) {
         if (outErr)
             *outErr = QObject::tr("No readable datasets found in CPYUA .opju file.");
         return false;
@@ -4516,6 +4521,40 @@ void torigraphSetOpjuParseCellBudgetForTesting(qint64 cells);
 void torigraphSetOpjuParseCellBudgetForTesting(qint64 cells)
 {
     g_opjuParseCellBudget = cells > 0 ? cells : kMaxOpjuParseCells;
+}
+
+void ImportOPJU::setImportedNumbers(Column *col, const QVector<double> &values)
+{
+    QVector<double> cells = values;
+    QList<Interval<int>> empty;
+    for (int r = 0; r < cells.size(); ++r) {
+        if (std::isfinite(cells[r]))
+            continue;
+        const int from = r;
+        for (; r < cells.size() && !std::isfinite(cells[r]); ++r)
+            cells[r] = 0.0;
+        empty << Interval<int>(from, r - 1);
+    }
+    col->replaceValues(0, cells);
+    if (cells.size() < col->rowCount())
+        empty << Interval<int>(cells.size(), col->rowCount() - 1);
+    col->replaceInvalidIntervals(empty);
+}
+
+void ImportOPJU::setImportedTexts(Column *col, const QStringList &texts)
+{
+    QList<Interval<int>> empty;
+    for (int r = 0; r < texts.size(); ++r) {
+        const int from = r;
+        while (r < texts.size() && texts[r].isNull())
+            ++r;
+        if (r > from)
+            empty << Interval<int>(from, r - 1);
+    }
+    col->replaceTexts(0, texts);
+    if (texts.size() < col->rowCount())
+        empty << Interval<int>(texts.size(), col->rowCount() - 1);
+    col->replaceInvalidIntervals(empty);
 }
 
 double ImportOPJU::originDateToPlotCoordinate(double originDate)
@@ -4666,7 +4705,10 @@ bool ImportOPJU::importFile(ApplicationWindow *app, const QString &fileName, QSt
     }
 
     ImportStats stats;
+    // Names given to windows whose Origin name is taken are only valid for this file (importOPJ).
+    app->renamedTables.clear();
     const bool ok = materializeProject(app, project, stats);
+    app->renamedTables.clear();
     if (stats.graphsSkipped > 0)
         stats.warnings << QObject::tr(
                                   "%1 graph window(s) were skipped (unsupported binary "
@@ -4677,6 +4719,10 @@ bool ImportOPJU::importFile(ApplicationWindow *app, const QString &fileName, QSt
     if (stats.datasetsSkipped > 0)
         stats.warnings << QObject::tr("%1 dataset(s) could not be decoded and were skipped")
                                   .arg(stats.datasetsSkipped);
+    if (stats.isCpyuaContainer)
+        stats.warnings << QObject::tr("Not read from .opju files: graphs, notes, folders, results "
+                                      "log, column formulas, cell masks, date and time formats and "
+                                      "the X/Y ranges of matrices");
 
     const QString joinedWarn = stats.warnings.join(QLatin1Char('\n'));
     app->setProperty("torigraph_last_opju_warnings", joinedWarn);

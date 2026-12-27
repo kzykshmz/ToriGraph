@@ -139,23 +139,22 @@ QString withAttr159(QString xml, const QString &attr, const QString &value)
 }
 
 // ---- CPYUA builders (same container layout as Suite 80) -----------------------------------
+// 01..7F = that many literal bytes, 80..BF = (c & 3F) + 3 zeros (as Origin writes it)
 QByteArray encodeZeroRle159(const QByteArray &raw)
 {
     QByteArray out;
     int i = 0;
     while (i < raw.size()) {
         int run = 0;
-        if (raw[i] == '\0') {
-            while (i + run < raw.size() && raw[i + run] == '\0' && run < 127)
-                ++run;
-            out.append(static_cast<char>(0x80U | static_cast<unsigned char>(run)));
+        while (i + run < raw.size() && raw[i + run] == '\0' && run < 66)
+            ++run;
+        if (run >= 3) {
+            out.append(static_cast<char>(0x80U | static_cast<unsigned char>(run - 3)));
+            i += run;
         } else {
-            while (i + run < raw.size() && raw[i + run] != '\0' && run < 127)
-                ++run;
-            out.append(static_cast<char>(static_cast<unsigned char>(run)));
-            out.append(raw.constData() + i, run);
+            out.append('\x01');
+            out.append(raw[i++]);
         }
-        i += run;
     }
     return out;
 }
@@ -216,12 +215,21 @@ QByteArray cpyuaFile159(const QByteArray &book, const QList<QPair<QByteArray, QB
     buf.append(QByteArray(0x7C + 1 + 5, '\0'));
     for (const auto &ds : sets) {
         const QByteArray fullName = book + '_' + ds.first;
-        QByteArray hdr(114, '\0');
-        hdr[2] = '\x01';
-        hdr[3] = '\xFA';
-        const int nameOff = hdr.size() - 53;
-        for (int i = 0; i < std::min(fullName.size(), 21); ++i)
-            hdr[nameOff + i] = fullName[i];
+        quint64 rows = 0; // <05> <LEB128 rows>
+        for (int k = 1, shift = 0; k < ds.second.size(); ++k, shift += 7) {
+            const unsigned char b = static_cast<unsigned char>(ds.second[k]);
+            rows |= static_cast<quint64>(b & 0x7FU) << shift;
+            if (!(b & 0x80U))
+                break;
+        }
+        QByteArray hdr(147, '\0');
+        hdr[0x16] = '\x21';
+        hdr[0x17] = '\x61'; // text & numeric
+        hdr[0x3D] = '\x0A';
+        for (int b = 0; b < 4; ++b)
+            hdr[0x19 + b] = hdr[0x21 + b] = static_cast<char>((rows >> (8 * b)) & 0xFFU);
+        for (int i = 0; i < std::min(fullName.size(), 24); ++i)
+            hdr[0x58 + i] = fullName[i];
         const QByteArray rleHdr = encodeZeroRle159(hdr);
         buf.append('\x80');
         buf.append(static_cast<char>(rleHdr.size()));
@@ -236,30 +244,23 @@ QByteArray cpyuaFile159(const QByteArray &book, const QList<QPair<QByteArray, QB
     }
     buf.append("\x00\x00\x00\x00\x00\x0A", 6);
 
-    QByteArray winRaw(540, '\0');
+    QByteArray winRaw(195, '\0');
     for (int i = 0; i < book.size() && i < 20; ++i)
         winRaw[2 + i] = book[i];
     const char origin[] = "Origin";
     for (int i = 0; i < 6; ++i)
-        winRaw[57 + i] = origin[i];
-    for (int k = 120; k < 210; ++k)
-        winRaw[k] = static_cast<char>('A' + (k % 26));
+        winRaw[0x45 + i] = origin[i];
     const QByteArray rleWin = encodeZeroRle159(winRaw);
     buf.append('\x80');
     buf.append(static_cast<char>(rleWin.size()));
     buf.append(rleWin);
     for (int i = 0; i < sets.size(); ++i) {
-        QByteArray colRaw(468, '\0');
+        QByteArray colRaw(519, '\0');
         colRaw[0] = '\x10';
-        colRaw[1] = static_cast<char>((i + 1) & 0xFF);
-        colRaw[8] = static_cast<char>(i == 0 ? 0x03 : 0x00); // X, then Y
-        colRaw[9] = sets.at(i).first.isEmpty() ? 'A' : sets.at(i).first.at(0);
-        for (int k = 300; k < 325; ++k)
-            colRaw[k] = 'P';
-        QByteArray rleCol;
-        rleCol.append('\x01');
-        rleCol.append('\x10');
-        rleCol.append(encodeZeroRle159(colRaw.mid(1)));
+        colRaw[4] = static_cast<char>((i + 1) & 0xFF);
+        colRaw[0x11] = static_cast<char>(i == 0 ? 0x03 : 0x00); // X, then Y
+        colRaw[0x12] = sets.at(i).first.isEmpty() ? 'A' : sets.at(i).first.at(0);
+        const QByteArray rleCol = encodeZeroRle159(colRaw);
         buf.append('\x80');
         buf.append(static_cast<char>(rleCol.size()));
         buf.append(rleCol);

@@ -51,6 +51,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include "Matrix.h"
 #include "ColorButton.h"
@@ -145,6 +146,23 @@ ImportOPJ::ImportOPJ(ApplicationWindow *app, const QString &filename, const QStr
     : parse_error(-1), xoffset(0), mw(app), d_codec(nullptr)
 {
     setCodec(codec);
+    // The names given to windows whose Origin name is taken are only valid for this file: left
+    // behind, they redirected every later use of the user's own "Book1" to the imported one.
+    struct RenamedTablesScope
+    {
+        QPointer<ApplicationWindow> app;
+        explicit RenamedTablesScope(ApplicationWindow *a) : app(a) { clear(); }
+        ~RenamedTablesScope() { clear(); }
+        void clear()
+        {
+            if (app)
+                app->renamedTables.clear();
+        }
+    } renamedTablesScope(mw);
+    if (mw) {
+        for (MyWidget *w : mw->windowsList())
+            d_windows_before.insert(w);
+    }
     try {
         if (mw)
             mw->setStatusBarText(QObject::tr("Import start ..."));
@@ -252,6 +270,20 @@ bool ImportOPJ::createProjectTree(const OriginFile &opj)
                 item->folder()->setName(rootName);
         }
     }
+    // An imported window of the base folder by its Origin name; not one the project had before.
+    auto importedWindow = [&](const QString &originName, const char *type) -> MyWidget * {
+        for (MyWidget *w : baseFolder->windowsList()) {
+            if (!w->inherits(type) || d_windows_before.contains(w))
+                continue;
+            QString name = w->name();
+            const int renamed = mw->renamedTables.indexOf(name);
+            if (renamed > 0 && renamed % 2 == 1)
+                name = mw->renamedTables.at(renamed - 1);
+            if (name.section(QLatin1Char('@'), 0, 0) == originName)
+                return w;
+        }
+        return nullptr;
+    };
     QHash<tree<Origin::ProjectNode>::iterator, Folder *> parent;
     parent[root] = baseFolder;
     {
@@ -306,7 +338,7 @@ bool ImportOPJ::createProjectTree(const OriginFile &opj)
                     nodetype = "Unknown";
                     break;
                 }
-                MyWidget *w = baseFolder->window(name, nodetype);
+                MyWidget *w = importedWindow(name, nodetype);
                 while (w) { // Origin window names are unique, but we need to loop on all sheets of
                             // Excel windows
                     Folder *f = parent.value(projectTree->parent(sib));
@@ -316,7 +348,7 @@ bool ImportOPJ::createProjectTree(const OriginFile &opj)
                     baseFolder->removeWindow(w);
                     f->addWindow(w);
                     f->setActiveWindow(w);
-                    w = baseFolder->window(name, nodetype);
+                    w = importedWindow(name, nodetype);
                 }
             }
         }
@@ -368,11 +400,14 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
     int columnCount = static_cast<int>(columnCount64);
     int maxrows = static_cast<int>(maxrows64);
 
-    Table *table = mw->newTable(decodeMbcs(spread.name.c_str()), maxrows, columnCount);
+    const QString originName = decodeMbcs(spread.name.c_str());
+    Table *table = mw->newTable(originName, maxrows, columnCount);
     if (!table)
         return false;
-    // Every cell is written with its own command; with automatic formula recalculation on,
-    // each one re-evaluated the dependent / cross-table formulas (test/Histo.opj took minutes).
+    if (table->name() != originName) // the curves of the file refer to the Origin name
+        mw->renamedTables << originName << table->name();
+    // With automatic formula recalculation on, each written column re-evaluated the dependent /
+    // cross-table formulas (test/Histo.opj took minutes).
     // Recalculate once when the sheet is filled instead.
     // A sheet with column formulas keeps automatic recalculation off: the formulas are Origin's
     // LabTalk (Col(A)*2, data(1,5), normal(5)); evaluating them here emptied the columns ToriGraph
@@ -398,6 +433,9 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
         mw->hideWindow(table);
 
     table->setWindowLabel(decodeMbcs(spread.label.c_str()));
+    // free the names of the new table ("A", "B" ...): a sheet with the columns B, A got "B 1"
+    for (int j = 0; j < columnCount; ++j)
+        table->column(j)->setName(QStringLiteral("~%1").arg(j));
     for (int j = 0; j < columnCount; ++j) {
         Origin::SpreadColumn column = spread.columns[j];
         Column *scidavis_column = table->column(j);
@@ -412,7 +450,19 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
             // sheet off (ApplicationWindow::applyRecalcModeToTables)
             table->setOriginFormulasPending(true);
         }
-        scidavis_column->setComment(QString(decodeMbcs(column.comment.c_str())));
+        {
+            // "Long Name\r\nUnits\r\nComments", then "@${...}": data of Origin's own
+            QString label = decodeMbcs(column.comment.c_str());
+            const int internal = label.indexOf(QLatin1String("@${"));
+            if (internal >= 0)
+                label.truncate(internal);
+            label.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+            const QStringList lines = label.split(QLatin1Char('\n'));
+            scidavis_column->setLongName(lines.value(0).trimmed());
+            scidavis_column->setUnits(lines.value(1).trimmed());
+            scidavis_column->setComment(
+                    QStringList(lines.mid(2)).join(QLatin1Char('\n')).trimmed());
+        }
         table->setColumnWidth(j, (int)column.width * SciDAVis_scaling_factor);
 
         switch (column.type) {
@@ -436,6 +486,19 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
             table->setColPlotDesignation(j, SciDAVis::noDesignation);
         }
 
+        // the numbers of a date or time column, less an offset; NaN = empty cell
+        auto columnNumbers = [&column, maxrows](double offset) {
+            QVector<double> numbers(std::min((int)column.data.size(), maxrows),
+                                    std::numeric_limits<double>::quiet_NaN());
+            for (int i = 0; i < numbers.size(); ++i) {
+                if (column.data[i].type() == Origin::variant::V_DOUBLE) {
+                    const double v = column.data[i].as_double();
+                    if (v != _ONAN && std::isfinite(v))
+                        numbers[i] = v - offset;
+                }
+            }
+            return numbers;
+        };
         QString format;
         switch (column.valueType) {
         case Origin::Numeric:
@@ -468,27 +531,34 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
                            || qint64(numberCells) * 10 < qint64(numberCells + textCells) * 9)
                         : (missingTexts > 0 && numberCells == 0);
                 QVariantMap mixedTexts;
+                QVector<double> numbers(nRows, std::numeric_limits<double>::quiet_NaN());
+                QStringList texts;
                 table->column(j)->setColumnMode(setAsText ? SciDAVis::ColumnMode::Text
                                                           : SciDAVis::ColumnMode::Numeric);
                 for (int i = 0; i < nRows; ++i) {
                     const Origin::variant &value = column.data[i];
+                    if (setAsText)
+                        texts << QString();
                     if (value.type() == Origin::variant::V_DOUBLE) {
                         const double datavalue = value.as_double();
                         if (datavalue == _ONAN || !std::isfinite(datavalue))
                             continue; // mark for empty cell
-                        if (!setAsText) {
-                            scidavis_column->setValueAt(i, datavalue);
-                        } else { // convert double to string for Text columns
-                            scidavis_column->setTextAt(i, locale.toString(datavalue, 'g', 16));
-                        }
+                        if (!setAsText)
+                            numbers[i] = datavalue;
+                        else // convert double to string for Text columns
+                            texts.last() = locale.toString(datavalue, 'g', 16);
                     } else if (value.type() == Origin::variant::V_STRING) {
                         const QString text = decodeMbcs(value.as_string());
                         if (setAsText)
-                            scidavis_column->setTextAt(i, text);
+                            texts.last() = text.isNull() ? QStringLiteral("") : text;
                         else if (!text.trimmed().isEmpty())
                             mixedTexts.insert(QString::number(i), text);
                     }
                 }
+                if (setAsText)
+                    ImportOPJU::setImportedTexts(scidavis_column, texts);
+                else
+                    ImportOPJU::setImportedNumbers(scidavis_column, numbers);
                 if (!mixedTexts.isEmpty() && table->d_future_table)
                     table->d_future_table->setMixedCellTextsMapWithUndo(scidavis_column,
                                                                         mixedTexts);
@@ -518,15 +588,21 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
             }
         case Origin::Text:
             table->column(j)->setColumnMode(SciDAVis::ColumnMode::Text);
-            for (int i = 0; i < std::min((int)column.data.size(), maxrows); ++i) {
-                const Origin::variant &value = column.data[i];
-                if (value.type() == Origin::variant::V_STRING) {
-                    scidavis_column->setTextAt(i, decodeMbcs(value.as_string()));
-                } else if (value.type() == Origin::variant::V_DOUBLE) {
-                    const double v = value.as_double();
-                    if (v != _ONAN && std::isfinite(v))
-                        scidavis_column->setTextAt(i, locale.toString(v, 'g', 16));
+            {
+                QStringList texts;
+                for (int i = 0; i < std::min((int)column.data.size(), maxrows); ++i) {
+                    const Origin::variant &value = column.data[i];
+                    texts << QString();
+                    if (value.type() == Origin::variant::V_STRING) {
+                        const QString text = decodeMbcs(value.as_string());
+                        texts.last() = text.isNull() ? QStringLiteral("") : text;
+                    } else if (value.type() == Origin::variant::V_DOUBLE) {
+                        const double v = value.as_double();
+                        if (v != _ONAN && std::isfinite(v))
+                            texts.last() = locale.toString(v, 'g', 16);
+                    }
                 }
+                ImportOPJU::setImportedTexts(scidavis_column, texts);
             }
             break;
         case Origin::Date: {
@@ -581,13 +657,7 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
             default:
                 format = "dd.MM.yyyy";
             }
-            for (int i = 0; i < std::min((int)column.data.size(), maxrows); ++i) {
-                if (column.data[i].type() == Origin::variant::V_DOUBLE) {
-                    const double v = column.data[i].as_double();
-                    if (v != _ONAN && std::isfinite(v))
-                        scidavis_column->setValueAt(i, v - kJulianDayUnixEpoch);
-                }
-            }
+            ImportOPJU::setImportedNumbers(scidavis_column, columnNumbers(kJulianDayUnixEpoch));
             table->column(j)->setColumnMode(SciDAVis::ColumnMode::DateTime);
             DateTime2StringFilter *filter =
                     static_cast<DateTime2StringFilter *>(scidavis_column->outputFilter());
@@ -630,13 +700,7 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
                 format = "hh:mm:ss.zzz";
                 break;
             }
-            for (int i = 0; i < std::min((int)column.data.size(), maxrows); ++i) {
-                if (column.data[i].type() == Origin::variant::V_DOUBLE) {
-                    const double v = column.data[i].as_double();
-                    if (v != _ONAN && std::isfinite(v))
-                        scidavis_column->setValueAt(i, v);
-                }
-            }
+            ImportOPJU::setImportedNumbers(scidavis_column, columnNumbers(0.0));
             table->column(j)->setColumnMode(SciDAVis::ColumnMode::DateTime);
             DateTime2StringFilter *filter =
                     static_cast<DateTime2StringFilter *>(table->column(j)->outputFilter());
@@ -655,13 +719,7 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
                 format = "M";
                 break;
             }
-            for (int i = 0; i < std::min((int)column.data.size(), maxrows); ++i) {
-                if (column.data[i].type() == Origin::variant::V_DOUBLE) {
-                    const double v = column.data[i].as_double();
-                    if (v != _ONAN && std::isfinite(v))
-                        scidavis_column->setValueAt(i, v);
-                }
-            }
+            ImportOPJU::setImportedNumbers(scidavis_column, columnNumbers(0.0));
             table->column(j)->setColumnMode(SciDAVis::ColumnMode::Month);
             DateTime2StringFilter *filter =
                     static_cast<DateTime2StringFilter *>(table->column(j)->outputFilter());
@@ -680,13 +738,7 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
                 format = "d";
                 break;
             }
-            for (int i = 0; i < std::min((int)column.data.size(), maxrows); ++i) {
-                if (column.data[i].type() == Origin::variant::V_DOUBLE) {
-                    const double v = column.data[i].as_double();
-                    if (v != _ONAN && std::isfinite(v))
-                        scidavis_column->setValueAt(i, v);
-                }
-            }
+            ImportOPJU::setImportedNumbers(scidavis_column, columnNumbers(0.0));
             table->column(j)->setColumnMode(SciDAVis::ColumnMode::Day);
             DateTime2StringFilter *filter =
                     static_cast<DateTime2StringFilter *>(table->column(j)->outputFilter());
@@ -779,6 +831,8 @@ bool ImportOPJ::importTables(const OriginFile &opj)
             Matrix *Matrix = mw->newMatrix(matName, rowCount, columnCount);
             if (!Matrix)
                 return false;
+            if (Matrix->name() != matName)
+                mw->renamedTables << matName << Matrix->name();
             Matrix->setWindowLabel(decodeMbcs(matrix.label.c_str()));
             Matrix->setFormula(decodeMbcs(layer.command.c_str()));
             Matrix->setColumnsWidth(layer.width * SciDAVis_scaling_factor);
@@ -1621,9 +1675,11 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
             visible_count++;
             ml->show();
             ml->arrangeLayers(true, true);
+            ml->fitLayersToPage(); // arrangeLayers() leaves layers larger than the page
         } else {
             ml->show();
             ml->arrangeLayers(true, true);
+            ml->fitLayersToPage(); // arrangeLayers() leaves layers larger than the page
             mw->hideWindow(ml);
         }
     }
@@ -1632,7 +1688,7 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
     return true;
 }
 
-QString ImportOPJ::parseOriginText(const QString &str)
+QString ImportOPJ::parseOriginText(const QString &str) const
 {
     QStringList lines = str.split("\n");
     QString text = "";
@@ -1644,7 +1700,7 @@ QString ImportOPJ::parseOriginText(const QString &str)
     return text;
 }
 
-QString ImportOPJ::parseOriginTags(const QString &str)
+QString ImportOPJ::parseOriginTags(const QString &str) const
 {
     QString line = str;
     // replace \l(...) tags
@@ -1784,6 +1840,48 @@ QString ImportOPJ::resolveOriginLegendPlaceholders(const QString &str,
     for (int i = symEdits.size() - 1; i >= 0; --i)
         out.replace(symEdits[i].first.first, symEdits[i].first.second, symEdits[i].second);
 
+    // The text of a column in a legend or title: its Long Name, else its comment
+    auto columnLabel = [this](const Column *col) -> QString {
+        if (!col)
+            return QString();
+        const QString label = col->longName().trimmed().isEmpty() ? col->comment().trimmed()
+                                                                  : col->longName().trimmed();
+        return parseOriginText(label);
+    };
+
+    // Resolve %(?X) and %(?Y), Origin's automatic axis titles: the Long Name (else the short name)
+    // and the units of the column the first curve plots there
+    static const QRegularExpression kAutoTitleRe(QStringLiteral("%\\(\\s*\\?\\s*([XY])\\s*\\)"),
+                                                 QRegularExpression::CaseInsensitiveOption);
+    int titleFrom = 0;
+    for (QRegularExpressionMatch m = kAutoTitleRe.match(out); m.hasMatch();
+         m = kAutoTitleRe.match(out, titleFrom)) {
+        const bool xAxis = m.captured(1).toUpper() == QLatin1String("X");
+        QString title;
+        for (size_t c = 0; c < layer.curves.size() && title.isEmpty(); ++c) {
+            const Origin::GraphCurve &cv = layer.curves[c];
+            if ((static_cast<int>(c) < curveIdxMap.size() && curveIdxMap[static_cast<int>(c)] < 0)
+                || cv.type == Origin::GraphCurve::ErrorBar
+                || cv.type == Origin::GraphCurve::XErrorBar
+                || cv.type == Origin::GraphCurve::YErrorBar
+                || cv.type == Origin::GraphCurve::XYErrorBar)
+                continue;
+            QString colName = decodeMbcs((xAxis ? cv.xColumnName : cv.yColumnName).c_str());
+            colName.replace(QRegExp(".*_"), "");
+            Table *tbl = resolveImportedOriginTable(mw, decodeMbcs(cv.dataName.c_str()).mid(2));
+            const Column *col = (tbl && !colName.isEmpty()) ? tbl->column(colName) : nullptr;
+            if (!col)
+                continue;
+            title = parseOriginText(col->longName().trimmed());
+            if (title.isEmpty())
+                title = colName;
+            if (!col->units().trimmed().isEmpty())
+                title += QStringLiteral(" (%1)").arg(parseOriginText(col->units().trimmed()));
+        }
+        out.replace(m.capturedStart(0), m.capturedLength(0), title);
+        titleFrom = m.capturedStart(0) + title.length();
+    }
+
     // Resolve %(k) and %(k, @...) Origin curve metadata placeholders
     static const QRegularExpression kPctCurveRe(
             QStringLiteral("%\\(\\s*(\\d+)(?:\\s*,\\s*([^\\)]*))?\\)"));
@@ -1817,16 +1915,10 @@ QString ImportOPJ::resolveOriginLegendPlaceholders(const QString &str,
 
         QString replacement;
         if (isErrCurve) {
-            if (yCol && !yCol->comment().trimmed().isEmpty())
-                replacement = yCol->comment().trimmed();
-            else if (yCol && !yCol->longName().trimmed().isEmpty())
-                replacement = yCol->longName().trimmed();
+            replacement = columnLabel(yCol);
         } else if (modifier.startsWith(QLatin1String("@X"))) {
-            if (xCol && !xCol->comment().trimmed().isEmpty())
-                replacement = xCol->comment().trimmed();
-            else if (xCol && !xCol->longName().trimmed().isEmpty())
-                replacement = xCol->longName().trimmed();
-            else
+            replacement = columnLabel(xCol);
+            if (replacement.isEmpty())
                 replacement = xColName;
         } else if (modifier == QLatin1String("@WS") || modifier == QLatin1String("@WL")) {
             replacement = (tbl && !tbl->windowLabel().trimmed().isEmpty()
@@ -1834,20 +1926,15 @@ QString ImportOPJ::resolveOriginLegendPlaceholders(const QString &str,
                     ? tbl->windowLabel().trimmed()
                     : rawTbl;
         } else if (modifier == QLatin1String("@U") && yCol) {
-            replacement = yCol->units().trimmed();
+            replacement = parseOriginText(yCol->units().trimmed());
         } else if (modifier == QLatin1String("@C") && yCol) {
-            replacement = yCol->comment().trimmed();
+            replacement = parseOriginText(yCol->comment().trimmed());
         } else if (modifier == QLatin1String("@SN")) {
             replacement = yColName;
         } else {
-            if (yCol && !yCol->comment().trimmed().isEmpty())
-                replacement = yCol->comment().trimmed();
-            else if (yCol && !yCol->longName().trimmed().isEmpty())
-                replacement = yCol->longName().trimmed();
-            else if (!yColName.isEmpty())
-                replacement = yColName;
-            else
-                replacement = rawTbl;
+            replacement = columnLabel(yCol);
+            if (replacement.isEmpty())
+                replacement = yColName.isEmpty() ? rawTbl : yColName;
         }
 
         edits.append({ qMakePair(m.capturedStart(0), m.capturedLength(0)), replacement });

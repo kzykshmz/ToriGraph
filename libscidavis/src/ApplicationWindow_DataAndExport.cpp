@@ -697,8 +697,6 @@ Table *ApplicationWindow::newTable(const QString &caption, int r, int c)
     d_project->addChild(w->d_future_table);
     if (w->name() != caption) // the table was renamed
     {
-        renamedTables << caption << w->name();
-
         if (!isNonInteractiveContext(this)) {
             QPointer<Table> safeW(w);
             SafeModal::warning(this, tr("Renamed Window"),
@@ -968,9 +966,6 @@ Matrix *ApplicationWindow::newMatrix(const QString &caption, int r, int c)
     }
     w->setName(name);
     d_project->addChild(w->d_future_matrix);
-    if (w->name() != caption) // the matrix was renamed
-        renamedTables << caption << w->name();
-
     return w;
 }
 

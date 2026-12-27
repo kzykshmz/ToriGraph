@@ -9,8 +9,10 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 class ApplicationWindow;
+class Column;
 
 //! Native importer for Origin 2018+ Unicode ZIP-based project files (.opju).
 class ImportOPJU
@@ -62,6 +64,12 @@ public:
     //! Time: the same for that time on 1970-01-01 (value + 2440587); Plain: the value. The one
     //! place .opj and .opju convert date and time axis ranges.
     static double originAxisValueToPlotCoordinate(double value, OriginAxisValueKind kind);
+
+    //! Write the cells of a numeric / text column from row 0 with one command (one per cell took
+    //! 0.6 ms each). Cells that are not finite / null strings, and the rows after the last given
+    //! one, are empty.
+    static void setImportedNumbers(Column *col, const QVector<double> &values);
+    static void setImportedTexts(Column *col, const QStringList &texts);
 
     //! Fast magic-bytes probe: returns true if the file begins with a ZIP signature.
     static bool isZipOpjuFile(const QString &fileName);
