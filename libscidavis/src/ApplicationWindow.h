@@ -95,6 +95,7 @@ class ScalePicker;
 class Graph3D;
 class Note;
 class MultiLayer;
+class QPrinter;
 class FunctionDialog;
 class Plot3DDialog;
 class MyWidget;
@@ -590,6 +591,8 @@ public slots:
     void print();
     void print(MyWidget *w);
     void printAllPlots();
+    //! One page per plot, or the pages of the range set in \a printer.
+    static void printPlots(QPrinter &printer, const QList<QPointer<MultiLayer>> &plots);
     //@}
 
     QStringList columnsList(SciDAVis::PlotDesignation plotType);
