@@ -5079,7 +5079,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 && !params.value(QStringLiteral("show_colorbar")).isNull();
         const bool hasUseCmPen = params.contains(QStringLiteral("use_colormap_pen"))
                 && !params.value(QStringLiteral("use_colormap_pen")).isNull();
-        const QString cbTitle = optionalJsonString(params, QStringLiteral("colorbar_title"));
+        const QString cbTitle = Graph::convertTypedScriptShorthand(
+                optionalJsonString(params, QStringLiteral("colorbar_title")));
         bool isGray = false;
         const auto preset = hasPalette ? parseColorMapPreset(cmapParam, &isGray, true)
                                        : Spectrogram::PresetViridis;

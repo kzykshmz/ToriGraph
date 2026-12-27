@@ -6698,7 +6698,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             targetSpec->showColorScale(QwtPlot::yRight, true);
         }
         if (params.contains(QStringLiteral("title")))
-            targetSpec->setColorBarTitle(optionalJsonString(params, QStringLiteral("title")));
+            targetSpec->setColorBarTitle(Graph::convertTypedScriptShorthand(
+                    optionalJsonString(params, QStringLiteral("title"))));
         if (params.contains(QStringLiteral("levels"))
             && !params.value(QStringLiteral("levels")).isNull()) {
             targetSpec->setLevelsNumber(parseBoundedInt(params, QStringLiteral("levels"), 8, 2, 256));

@@ -3448,7 +3448,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         if (sp->colorBarTitle() == nextTitle)
             return;
         const QString before = d_target_ml->captureUndoSnapshot();
-        sp->setColorBarTitle(nextTitle);
+        sp->setColorBarTitle(Graph::convertTypedScriptShorthand(nextTitle));
         sp->enforceColorBarArialFont();
         g->replot();
         emit g->modifiedGraph();
