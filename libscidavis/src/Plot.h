@@ -268,6 +268,8 @@ private:
     void updateDataEdgeOverlay();
 
     double d_display_font_scale = 1.0;
+    QRect d_layout_frame; //!< canvas rectangle of the last updateLayout() ...
+    QSize d_layout_size; //!< ... and the size of the plot then
     ZoomFontSlot d_zoom_axis_font[axisCnt];
     ZoomFontSlot d_zoom_axis_title_font[axisCnt];
     ZoomFontSlot d_zoom_title_font;

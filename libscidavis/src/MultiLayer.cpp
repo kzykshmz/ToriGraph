@@ -2256,7 +2256,8 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
 
         return false;
     } else if (e->type() == QEvent::Resize && object == (QObject *)canvas) {
-        if (!d_suppress_canvas_resize_layout && !d_is_restoring_snapshot)
+        if (!d_suppress_canvas_resize_layout && !d_is_restoring_snapshot
+            && canvas->size() != lastSize)
             resizeLayers((const QResizeEvent *)e);
         updateCanvasStatusPill();
     } else if (e->type() == QEvent::Show && object == (QObject *)canvas) {
@@ -2532,6 +2533,7 @@ bool MultiLayer::isEmpty()
 
 QString MultiLayer::saveToString(const QString &geometry)
 {
+    settleFrames();
     QString s = "<multiLayer>\n";
     s += QString(name()) + "\t";
     s += QString::number(cols) + "\t";
@@ -2596,7 +2598,7 @@ QString MultiLayer::saveToString(const QString &geometry)
         if (activeIdx >= 0)
             s += QString("<ToriActiveLayer index=\"%1\"/>\n").arg(activeIdx);
     }
-    return s + "</multiLayer>\n";
+    return s + layerFramesTag() + "</multiLayer>\n";
 }
 
 QString MultiLayer::pageSetupTagsString(bool includeWindowSize) const
@@ -2922,6 +2924,8 @@ void MultiLayer::copy(ApplicationWindow *parent, MultiLayer *ml)
             }
         }
     }
+    restorePhase5Tag(ml->layerFramesTag());
+    restoreSavedFrames();
     syncChildOverlayAndInsetGeometries();
     refreshLayerButtonBadges();
     updateCanvasStatusPill();

@@ -6540,6 +6540,10 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
     } undoTargetWatch(selfGuard, d_app, method);
 
     auto markWatchCompleted = [&](const QJsonObject &res) {
+        for (MyWidget *w : d_app->windowsList()) { // the next call sees the finished layout
+            if (auto *ml = qobject_cast<MultiLayer *>(w))
+                ml->settleFrames(false);
+        }
         const bool batchRolledBack = (method == QStringLiteral("app.batch")
                                       && !res.value(QStringLiteral("ok")).toBool(true)
                                       && res.value(QStringLiteral("rolled_back")).toBool(false));

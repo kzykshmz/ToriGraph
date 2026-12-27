@@ -5441,6 +5441,11 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                     ag->restorePhase5Tag(line);
         }
     }
+    QVector<QwtScaleDiv> autoDivs(QwtPlot::axisCnt);
+    for (int a = 0; a < QwtPlot::axisCnt; ++a)
+        if (ag->plotWidget()->axisAutoScale(a))
+            autoDivs[a] = scales[a].div;
+    ag->setSavedAutoDivs(autoDivs);
     ag->replot();
     if (ag->isPiePlot()) {
         QwtPieCurve *c = (QwtPieCurve *)ag->curve(0);

@@ -1344,6 +1344,131 @@ def test_pdf_over_a_histogram_follows_the_data(rt: RoundTrip, pdf: str) -> None:
     assert first == overlay("hp")
 
 
+_BIG = {"table": "RT2", "x_col": "x", "y_col": "big"}
+#: Commands that change the room the axes, titles and the legend need beside the frame.
+_MARGIN_EDITS: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {
+    "right axis": [("plot.add_curve", {**_BIG, "right_axis": True, "layer": 0})],
+    "hidden y labels": [("graph.set_axis", {"axis": "y", "show_labels": False, "layer": 0})],
+    "top labels": [
+        ("graph.set_axis", {"axis": "top", "enabled": True, "show_labels": True, "layer": 0})
+    ],
+    "tick font": [("graph.set_axis", {"axis": "y", "numbers_font_size": 26, "layer": 0})],
+    "tick format": [
+        ("graph.set_axis", {"axis": "y", "tick_format": "scientific", "precision": 4, "layer": 0})
+    ],
+    "rotation": [("graph.set_axis", {"axis": "x", "label_rotation": 90, "layer": 0})],
+    "title": [("graph.set_title", {"title": "Title", "font_size": 30, "layer": 0})],
+    "legend outside": [("graph.set_legend", {"position": "outside_right", "layer": 0})],
+    "dropped column": [
+        ("graph.drop_columns", {"table": "RT2", "cols": ["big"], "x_col": "x", "layer": 0})
+    ],
+    "cell": [("table.set_cell", {"row": 4, "col": "y", "value": 4000000})],
+    "page size": [("graph.set_page_size", {"width": 120, "height": 80, "unit": "mm"})],
+    "preset": [("graph.apply_style_preset", {"preset": "isij_85mm"})],
+    "linked layer": [("graph.add_linked_layer", {"parent_layer": 0})],
+    "redo": [
+        ("plot.add_curve", {**_BIG, "right_axis": True, "layer": 0}),
+        ("app.undo", {}),
+        ("app.redo", {}),
+    ],
+}
+
+
+@pytest.mark.parametrize("page", ["rt", "rt_85mm"])
+@pytest.mark.parametrize("kind", ["locked", "ratio 1.5", "free", "by hand"])
+def test_frames_are_the_saved_ones_after_every_edit(
+    request: pytest.FixtureRequest, page: str, kind: str
+) -> None:
+    """R5d-1: a locked frame was 448 x 516 after some edits, and 446 x 446 when opened again."""
+    rt: RoundTrip = request.getfixturevalue(page)
+    app = rt.app
+    data = {"x": list(range(8)), "y": [1, 5, 3, 7, 2, 8, 4, 6]}
+    big = [100000, 2000000, 500000, 400000, 6000, 300, 7000, 3500000]
+    app.create_table("RT2", data={**data, "big": big})
+
+    def frames(graph: str) -> List[List[int]]:
+        layers = app.call("graph.inspect", graph=graph, include_ticks=False)["layers"]
+        return [layer["canvas_rect_px"] for layer in layers]
+
+    def ranges() -> List[List[float]]:
+        axes = [rt.axis(f"fr{n}", "y") for n in range(len(_MARGIN_EDITS))]
+        return [[axis["min"], axis["max"]] for axis in axes]
+
+    shown = {}
+    for n, (what, commands) in enumerate(_MARGIN_EDITS.items()):
+        graph, table = f"fr{n}", f"Fr{n}"
+        app.create_table(table, data=data)
+        app.call("plot.xy", table=table, x_col="x", y_cols=["y"], name=graph)
+        if kind == "by hand":
+            app.call(
+                "graph.add_layer", graph=graph, x=20, y=30, width=240, height=250, arrange=False
+            )
+        elif kind != "locked":
+            keep = kind != "free"
+            app.call("graph.set_aspect_ratio", graph=graph, ratio=1.5, keep=keep)
+        placed = frames(graph)[1:]
+        for method, params in commands:
+            target = {"table": table} if method == "table.set_cell" else {"graph": graph}
+            app.call(method, **({} if method.startswith("app.") else target), **params)
+        shown[what] = frames(graph)
+        width, height = shown[what][0][2:]
+        if kind != "free":
+            ratio = 1.5 if kind == "ratio 1.5" and what != "preset" else 1.0
+            assert abs(width - ratio * height) <= 1.5, (what, width, height)
+        if what not in ("page size", "preset"):
+            assert shown[what][1 : 1 + len(placed)] == placed, what
+    for n, what in enumerate(_MARGIN_EDITS):
+        app.clone_window(f"fr{n}", "copy")
+        assert frames("copy") == shown[what], what
+        app.call("app.close_window", name="copy")
+    drawn = ranges()
+    app.save_project(str(rt.path))
+    app.open_project(str(rt.path), force=True)
+    assert {what: frames(f"fr{n}") for n, what in enumerate(_MARGIN_EDITS)} == shown
+    assert ranges() == drawn
+
+
+@pytest.mark.parametrize("page", ["rt", "rt_85mm"])
+def test_a_project_without_saved_frames_opens_as_before(
+    request: pytest.FixtureRequest, page: str
+) -> None:
+    """Projects of earlier versions do not hold the frames (<ToriLayerFrames>)."""
+    rt: RoundTrip = request.getfixturevalue(page)
+    rt.app.plot_xy(rt.table, "x", "y", graph_name="g")
+    rt.app.call("graph.set_axis", graph="g", axis="y", title="a longer title", title_font_size=20)
+
+    def frame() -> List[int]:
+        return rt.app.call("graph.inspect", graph="g")["layers"][0]["canvas_rect_px"]
+
+    drawn = frame()
+    rt.app.save_project(str(rt.path))
+    lines = rt.path.read_text(encoding="utf-8").splitlines(keepends=True)
+    old = [line for line in lines if not line.startswith("<ToriLayerFrames")]
+    assert len(old) == len(lines) - 1
+    rt.path.write_text("".join(old), encoding="utf-8")
+    rt.app.open_project(str(rt.path), force=True)
+    assert frame() == drawn
+
+
+@pytest.mark.parametrize("page", ["rt", "rt_85mm"])
+def test_undo_after_a_table_edit_leaves_room_for_the_labels(
+    request: pytest.FixtureRequest, page: str
+) -> None:
+    """The frame of the undo step is taken only if the labels of the data of now fit beside it."""
+    rt: RoundTrip = request.getfixturevalue(page)
+    rt.app.plot_xy(rt.table, "x", "y", graph_name="g")
+    rt.app.call("graph.set_title", graph="g", title="title")
+    rt.table.set_cell(4, "y", 4000000)
+
+    def layer() -> Dict[str, Any]:
+        return rt.app.call("graph.inspect", graph="g")["layers"][0]
+
+    rt.app.undo(graph="g")
+    x, y, width, height = layer()["canvas_rect_px"]
+    assert abs(width - height) <= 1
+    assert min(layer()["layer_rect_px"][:2]) >= 0
+
+
 def test_a_new_graph_does_not_lock_the_one_before(rt: RoundTrip) -> None:
     """The menu check mark of the new graph's lock was applied to the graph active until then."""
     app = rt.app

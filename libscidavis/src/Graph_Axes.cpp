@@ -1694,9 +1694,7 @@ void alignLinkedChildCanvasToParent(Graph *child)
         pGeo = QRect(pGeo.x() + shiftLeft, pGeo.y() + shiftTop,
                      pGeo.width() - shiftLeft - trimRight,
                      pGeo.height() - shiftTop - trimBottom);
-        parentLayer->setGeometry(pGeo);
-        pPlot->resize(pGeo.size());
-        pPlot->updateLayout();
+        MultiLayer::trimLayer(parentLayer, pGeo);
         parentLayer->setAutoscaleFonts(prevPAuto);
         parentLayer->setIgnoreResizeEvents(prevPIgnore);
         pCanvas = pPlot->plotLayout()->canvasRect();

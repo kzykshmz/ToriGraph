@@ -208,6 +208,7 @@ def _run_redraw_script(app: tg.Session, code: str) -> None:
 # Not a setting, or not visible: page/window geometry follows the screen, symSkip="1" is the default.
 _NOT_COMPARED = re.compile(
     r"ToriFrameSize|ToriWinSize|creation_time|LayerCanvasSize|geometry\t|ToriAxisLocks|"
+    r"ToriLayerFrames|"
     r"ToriAutoAxisTitles|MediumTicks|symSkip=\"1\"/|ToriAxisTickStep|^g\t\d|CustomZRange"
 )
 

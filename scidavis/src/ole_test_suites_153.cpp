@@ -620,6 +620,9 @@ int runSuite153PlotsLayoutAndOutput(ApplicationWindow * /*mw*/)
             ml->setCols(1);
             ml->setRows(1);
             app->activateSubWindow(ml);
+            // a locked frame is laid out again by itself: only a moved layer leaves work to do
+            ml->setActiveGraph(g);
+            ml->setGraphGeometry(40, 40, 300, 250);
             app->autoArrangeLayers();
             pump153(30);
             QUndoStack *us = ml->undoStack();

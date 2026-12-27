@@ -17,6 +17,7 @@
 #include "ExtraPlotTypes.h"
 #include "FunctionCurve.h"
 #include "FunctionDialog.h"
+#include "GraphMiniToolbar.h"
 #include "GraphStatsAndSurfaceFit.h"
 #include "IntDialog.h"
 #include "QwtErrorPlotCurve.h"
@@ -1509,6 +1510,103 @@ void testIntersectOfStackedCurves227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227aa: a change of the axes, titles or the legend made in the window keeps a locked frame in its
+// shape, does not move a layer the user has placed, and gives the frames the saved project has
+void testLockedFrameAfterEdits227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Lock"), { 0, 1, 2, 3, 4, 5, 6, 7 },
+                        { 1e6, 5e6, 3e6, 7e6, 2e6, 8e6, 4e6, 6e6 });
+    const auto frames = [](MultiLayer *ml) {
+        QStringList l;
+        for (Graph *g : ml->layersList()) {
+            const QRect f = MultiLayer::layerFrameRect(g);
+            l << QStringLiteral("%1x%2@%3,%4").arg(f.width()).arg(f.height()).arg(f.x()).arg(f.y());
+        }
+        return l.join(QStringLiteral(" "));
+    };
+    struct Edit {
+        const char *what;
+        std::function<void(Graph *)> make;
+    };
+    const QVector<Edit> edits = {
+        { "hidden tick labels", [](Graph *g) { g->setTickLabelsOnAxis(QwtPlot::yLeft, false); } },
+        { "right axis", [](Graph *g) {
+             g->enableAxis(QwtPlot::yRight, true);
+             g->setTickLabelsOnAxis(QwtPlot::yRight, true);
+             g->setAxisTitle(QwtPlot::yRight, QStringLiteral("R"));
+         } },
+        { "axis title", [](Graph *g) { g->setAxisTitle(QwtPlot::yLeft, QString()); } },
+        { "graph title", [](Graph *g) { g->setTitle(QStringLiteral("a<br>b<br>c")); } },
+        { "tick font", [](Graph *g) { g->setAxisFont(QwtPlot::yLeft, QFont(QStringLiteral("Arial"), 28)); } },
+        { "curve to the other Y axis", [](Graph *g) {
+             GraphMiniToolbar *bar = GraphMiniToolbar::instance();
+             const bool enabled = GraphMiniToolbar::isMiniToolbarEnabled();
+             GraphMiniToolbar::setMiniToolbarEnabled(true);
+             qApp->setProperty("torigraph_noninteractive", QVariant());
+             bar->popupForCurve(g, 0, QPoint(400, 300));
+             qApp->setProperty("torigraph_noninteractive", true);
+             QMetaObject::invokeMethod(bar, "onCurveToggleRightY", Qt::DirectConnection);
+             bar->cancelScheduledAndHide();
+             GraphMiniToolbar::setMiniToolbarEnabled(enabled);
+             check227(g->curve(0)->yAxis() == QwtPlot::yRight, "227aa: the curve did not change its axis");
+         } },
+    };
+    QMap<QString, QString> shown;
+    QVector<MultiLayer *> pages;
+    for (const Edit &e : edits) {
+        for (int kind = 0; kind < 3; ++kind) { // one layer; two in a row; one and one placed by hand
+            const QString what = QStringLiteral("227aa: %1, page %2").arg(e.what).arg(kind);
+            MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+            ml->setPageSizePhysical(640, 640, MultiLayer::UnitPx, 300);
+            Graph *g = ml->activeGraph();
+            Graph *hand = nullptr;
+            if (kind > 0) {
+                Graph *second = ml->addLayer(300, 320, 220, 160);
+                if (kind == 1) {
+                    ml->setCols(2);
+                    ml->setRows(1);
+                } else {
+                    hand = second;
+                }
+            }
+            ml->setTargetAspectRatio(1.0);
+            ml->setKeepAspectRatio(true);
+            ml->arrangeLayers(false, false);
+            if (hand) {
+                hand->setGeometry(300, 320, 220, 160);
+                hand->plotWidget()->resize(220, 160);
+            }
+            ml->setActiveGraph(g);
+            qApp->processEvents();
+            const QRect before = MultiLayer::layerFrameRect(g);
+            check227(std::abs(before.width() - before.height()) <= 1, what + QStringLiteral(": not square at first"));
+            const QRect placed = hand ? MultiLayer::layerFrameRect(hand) : QRect();
+
+            e.make(g);
+            g->replot();
+            qApp->processEvents();
+            const QRect after = MultiLayer::layerFrameRect(g);
+            check227(std::abs(after.width() - after.height()) <= 1,
+                     what + QStringLiteral(": frame %1x%2").arg(after.width()).arg(after.height()));
+            check227(!hand || MultiLayer::layerFrameRect(hand) == placed,
+                     what + QStringLiteral(": the layer placed by hand has moved"));
+            shown[ml->name()] = frames(ml);
+            pages << ml;
+        }
+    }
+    reopened227(mw, QStringLiteral("227aa"), [&](ApplicationWindow *back) {
+        qApp->processEvents();
+        for (auto it = shown.constBegin(); it != shown.constEnd(); ++it) {
+            Graph *g = graph227(back, it.key());
+            const QString now = g ? frames(g->multiLayerParent()) : QStringLiteral("no graph");
+            check227(now == it.value(), QStringLiteral("227aa: %1: %2 reopened as %3").arg(it.key(), it.value(), now));
+        }
+    });
+    for (MultiLayer *ml : pages)
+        close227(ml);
+    close227(t);
+}
+
 // 227ab: the check mark of "Keep Aspect Ratio" shows the lock of the active graph; making another
 // graph active must not lock the graph that was active before
 void testLockOfOtherGraph227(ApplicationWindow *mw)
@@ -1570,6 +1668,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testStackingOrderKept227(mw);
     testHiddenAxisTitleAndContourWidth227(mw);
     testIntersectOfStackedCurves227(mw);
+    testLockedFrameAfterEdits227(mw);
     testLockOfOtherGraph227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 

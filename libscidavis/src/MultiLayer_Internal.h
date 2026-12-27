@@ -65,6 +65,8 @@ inline constexpr const char *kZoomBaseFrameProp = "_toriZoomBaseFrame";
 // The frame the last zoom gave the layer (QRect): a frame changed since (legend placed outside,
 // fonts, axis titles) is taken again from where it is now.
 inline constexpr const char *kZoomAppliedFrameProp = "_toriZoomAppliedFrame";
+//! Where arrangeLayers() put the layer. A layer that is elsewhere was placed by the user.
+inline constexpr const char *kArrangedGeomProp = "_toriArrangedGeom";
 
 void syncMultiLayerPageHost(MultiLayer *ml, QWidget *mainWidget, QWidget *canvas,
                             MultiLayer::PageUnit pageUnit, bool pageViewMode,
