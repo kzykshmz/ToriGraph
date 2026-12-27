@@ -668,6 +668,72 @@ void setLineEditPendingCue(QLineEdit *ed, bool pending)
     ed->update();
 }
 
+void syncLineEditClean(QLineEdit *ed, const QString &text)
+{
+    if (!ed)
+        return;
+    QSignalBlocker blk(ed);
+    if (ed->text() != text)
+        ed->setText(text);
+    ed->setProperty("_syncedText", text.trimmed());
+    ed->setModified(false);
+    setLineEditPendingCue(ed, false);
+}
+
+bool lineEditChanged(const QLineEdit *ed)
+{
+    return ed && ed->text().trimmed() != ed->property("_syncedText").toString();
+}
+
+static void syncValueEditText(QLineEdit *ed, double value, int digits, Graph::AxisType type,
+                              const QString &formatInfo)
+{
+    if (!ed)
+        return;
+    const QString text = AxisDateTimeText::isDateTimeType(type)
+            ? AxisDateTimeText::toText(type, formatInfo, value)
+            : QString::number(value, 'g', digits);
+    syncLineEditClean(ed, text);
+    ed->setProperty("_exactValue", value);
+}
+
+void syncValueEdit(QLineEdit *ed, double value, Graph::AxisType type, const QString &formatInfo)
+{
+    syncValueEditText(ed, value, 12, type, formatInfo);
+}
+
+void syncRangeEdits(QLineEdit *lo, QLineEdit *hi, double from, double to, Graph::AxisType type,
+                    const QString &formatInfo)
+{
+    const bool same12 = from != to
+            && QString::number(from, 'g', 12) == QString::number(to, 'g', 12);
+    syncValueEditText(lo, from, same12 ? 17 : 12, type, formatInfo);
+    syncValueEditText(hi, to, same12 ? 17 : 12, type, formatInfo);
+}
+
+bool readValueEdit(const QLineEdit *ed, double *out, Graph::AxisType type,
+                   const QString &formatInfo)
+{
+    if (!ed)
+        return false;
+    const QVariant exact = ed->property("_exactValue");
+    if (exact.isValid() && !lineEditChanged(ed)) {
+        *out = exact.toDouble();
+        return true;
+    }
+    const QString text = ed->text().trimmed();
+    if (AxisDateTimeText::isDateTimeType(type))
+        return AxisDateTimeText::toValue(type, formatInfo, text, out);
+    bool ok = false;
+    double v = QLocale::c().toDouble(text, &ok);
+    if (!ok)
+        v = QLocale().toDouble(text, &ok);
+    if (!ok || !std::isfinite(v))
+        return false;
+    *out = v;
+    return true;
+}
+
 void wirePendingEditCue(QLineEdit *ed)
 {
     if (!ed)
@@ -1639,6 +1705,13 @@ void GraphInspectorDock::setTargetMultiLayer(MultiLayer *ml, bool forceRefresh)
             if (activeTbl)
                 connectTableSignals(activeTbl);
         }
+    }
+
+    // A page can become the target while a project is still loading its layers with the signals
+    // blocked: bind those layers and list them now.
+    if (d_target_ml == ml && ml && !forceRefresh) {
+        for (Graph *g : ml->layersList())
+            forceRefresh = forceRefresh || !d_bound_layers.contains(QPointer<Graph>(g));
     }
 
     if (d_target_ml == ml && !forceRefresh) {

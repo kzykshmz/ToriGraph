@@ -45,6 +45,9 @@ class Spectrogram;
 
 namespace GraphInspectorInternal {
 
+//! Entry "Engineering" of the tick format list, next to the Plot::LabelFormat values.
+inline constexpr int kTickFormatEngineering = 4;
+
 inline constexpr int kMergePageDims = 3101;
 inline constexpr int kMergeAxisScale = 3201;
 inline constexpr int kMergeAxisBreak = 3202;
@@ -87,6 +90,21 @@ void wirePendingEditCue(QLineEdit *ed);
 //! Once Enter or leaving the field has applied the text, Ctrl+Z / Undo belongs to the graph: the
 //! field drops its own text history then. Not for fields that apply while the user types.
 void dropTextUndoOnceApplied(QLineEdit *ed);
+//! Text applied and shown by the inspector; clears the edit marks of the field.
+void syncLineEditClean(QLineEdit *ed, const QString &text);
+//! Whether the text differs from what the inspector put there.
+bool lineEditChanged(const QLineEdit *ed);
+//! Shows a value with 12 digits, as a date on a date/time axis (\a type), and keeps the exact
+//! value with the field: readValueEdit() gives it back as long as the text is not edited.
+void syncValueEdit(QLineEdit *ed, double value, Graph::AxisType type = Graph::AxisType::Numeric,
+                   const QString &formatInfo = QString());
+//! The same for the two ends of a range, with all digits when 12 do not tell them apart.
+void syncRangeEdits(QLineEdit *lo, QLineEdit *hi, double from, double to,
+                    Graph::AxisType type = Graph::AxisType::Numeric,
+                    const QString &formatInfo = QString());
+bool readValueEdit(const QLineEdit *ed, double *out,
+                   Graph::AxisType type = Graph::AxisType::Numeric,
+                   const QString &formatInfo = QString());
 bool isUsableInspectorTable(ApplicationWindow *app, MyWidget *w);
 void syncLinkedChildrenOf(MultiLayer *ml, Graph *parentG);
 Spectrogram *effectiveSelectedSpectrogram(Graph *g, int *outIdx = nullptr);

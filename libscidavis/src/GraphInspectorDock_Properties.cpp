@@ -149,19 +149,7 @@ QString renderSafeScientificPreviewHtml(const QString &raw)
     return esc;
 }
 
-void syncLineEditClean(QLineEdit *ed, const QString &text)
-{
-    if (!ed)
-        return;
-    QSignalBlocker blk(ed);
-    if (ed->text() != text)
-        ed->setText(text);
-    ed->setProperty("_syncedText", text.trimmed());
-    ed->setModified(false);
-    setLineEditPendingCue(ed, false);
-}
-
-static int findSmartAdjacentYErrColumn(Table *tbl, int colIdx)
+static int findSmartAdjacentYErrColumn(Graph *g, Table *tbl, int colIdx)
 {
     if (!tbl || colIdx < 0 || colIdx >= tbl->numCols())
         return -1;
@@ -176,16 +164,62 @@ static int findSmartAdjacentYErrColumn(Table *tbl, int colIdx)
             return c;
     }
 
+    // No error column in the table: the next column, unless the graph shows it as a series.
     bool hasAnyYErr = false;
-    for (int c = 0; c < tbl->numCols(); ++c) {
-        if (tbl->colPlotDesignation(c) == SciDAVis::yErr) {
-            hasAnyYErr = true;
-            break;
-        }
+    for (int c = 0; c < tbl->numCols(); ++c)
+        hasAnyYErr = hasAnyYErr || tbl->colPlotDesignation(c) == SciDAVis::yErr;
+    if (hasAnyYErr || colIdx + 1 >= tbl->numCols())
+        return -1;
+    const QString next = tbl->colName(colIdx + 1);
+    for (int i = 0; g && i < g->curves(); ++i) {
+        const auto *dc = dynamic_cast<const DataCurve *>(g->curve(i));
+        if (dc && !dynamic_cast<const QwtErrorPlotCurve *>(dc) && dc->table() == tbl
+            && dc->yColumnName() == next)
+            return -1;
     }
-    if (!hasAnyYErr && colIdx + 1 < tbl->numCols())
-        return colIdx + 1;
-    return -1;
+    return colIdx + 1;
+}
+
+// "Engineering" tick numbers: a factor of 10^(3n) with its SI prefix in front of the unit
+// (tick suffix), so that the axis itself tells the factor.
+const QChar kSiPrefixes[] = { 'y', 'z', 'a', 'f', 'p', 'n', QChar(0x00B5), 'm', QChar(),
+                              'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y' };
+
+// n of the SI prefix the tick numbers of an axis carry, 0 when they have none.
+static int tickSiPrefix(Graph *g, int axis)
+{
+    const int format = g->plotWidget()->axisLabelFormat(axis);
+    const QString suffix = g->tickSuffix(axis);
+    const double factor = g->tickDivideFactor(axis);
+    if ((format != Plot::Automatic && format != Plot::Superscripts) || suffix.isEmpty())
+        return 0;
+    for (int n = -8; n <= 8; ++n) {
+        if (n != 0 && suffix.at(0) == kSiPrefixes[n + 8]
+            && std::fabs(factor / std::pow(10.0, 3 * n) - 1.0) < 1e-9)
+            return n;
+    }
+    return 0;
+}
+
+static QString tickSuffixWithoutSiPrefix(Graph *g, int axis)
+{
+    return g->tickSuffix(axis).mid(tickSiPrefix(g, axis) != 0 ? 1 : 0);
+}
+
+// n of the SI prefix that suits the largest number of an axis.
+static int siPrefixForAxis(Graph *g, int axis)
+{
+    const QwtScaleDiv *scDiv = g->plotWidget()->axisScaleDiv(axis);
+    const double maxAbs =
+            scDiv ? qMax(std::fabs(scDiv->lowerBound()), std::fabs(scDiv->upperBound())) : 0.0;
+    if (!std::isfinite(maxAbs) || maxAbs <= 0.0)
+        return 0;
+    return qBound(-8, int(std::floor(std::log10(maxAbs) / 3.0)), 8);
+}
+
+static bool hasNumberTicks(Graph *g, int axis)
+{
+    return g->axesType().value(axis, Graph::AxisType::Numeric) == Graph::AxisType::Numeric;
 }
 
 static double physicalValueToMm(double val, MultiLayer::PageUnit unit)
@@ -345,10 +379,8 @@ void GraphInspectorDock::syncInsetControls()
         const double xMax = qMax(roi.left(), roi.right());
         const double yMin = qMin(roi.top(), roi.bottom());
         const double yMax = qMax(roi.top(), roi.bottom());
-        syncLineEditClean(d_edit_inset_xmin, QString::number(xMin, 'g', 6));
-        syncLineEditClean(d_edit_inset_xmax, QString::number(xMax, 'g', 6));
-        syncLineEditClean(d_edit_inset_ymin, QString::number(yMin, 'g', 6));
-        syncLineEditClean(d_edit_inset_ymax, QString::number(yMax, 'g', 6));
+        syncRangeEdits(d_edit_inset_xmin, d_edit_inset_xmax, xMin, xMax);
+        syncRangeEdits(d_edit_inset_ymin, d_edit_inset_ymax, yMin, yMax);
     }
     if (d_chk_inset_connectors) {
         QSignalBlocker bc(d_chk_inset_connectors);
@@ -385,23 +417,12 @@ void GraphInspectorDock::applyInsetRoiFromUi(bool fromEdits)
         }
     }
 
-    auto parseNum = [](QLineEdit *le, bool *okOut) -> double {
-        const QString s = le->text().trimmed();
-        bool ok = false;
-        double v = QLocale::c().toDouble(s, &ok);
-        if (!ok)
-            v = QLocale().toDouble(s, &ok);
-        if (okOut)
-            *okOut = ok;
-        return v;
-    };
-    bool okX0 = false, okX1 = false, okY0 = false, okY1 = false;
-    const double x0 = parseNum(d_edit_inset_xmin, &okX0);
-    const double x1 = parseNum(d_edit_inset_xmax, &okX1);
-    const double y0 = parseNum(d_edit_inset_ymin, &okY0);
-    const double y1 = parseNum(d_edit_inset_ymax, &okY1);
-    if (!okX0 || !okX1 || !okY0 || !okY1 || !std::isfinite(x0) || !std::isfinite(x1)
-        || !std::isfinite(y0) || !std::isfinite(y1) || x1 == x0 || y1 == y0) {
+    double x0 = 0.0, x1 = 0.0, y0 = 0.0, y1 = 0.0;
+    if (!readEditedValue(d_edit_inset_xmin, &x0) || !readEditedValue(d_edit_inset_xmax, &x1)
+        || !readEditedValue(d_edit_inset_ymin, &y0) || !readEditedValue(d_edit_inset_ymax, &y1)
+        || !rangeEditComplete(d_edit_inset_xmin, d_edit_inset_xmax, x0, x1)
+        || !rangeEditComplete(d_edit_inset_ymin, d_edit_inset_ymax, y0, y1) || x1 == x0
+        || y1 == y0) {
         return;
     }
 
@@ -500,11 +521,10 @@ void GraphInspectorDock::syncAxisControls()
         const QwtScaleDiv *scDiv = pw->axisScaleDiv(ax);
         const double lo = scDiv ? qMin(scDiv->lowerBound(), scDiv->upperBound()) : 0.0;
         const double hi = scDiv ? qMax(scDiv->lowerBound(), scDiv->upperBound()) : 1.0;
-        syncLineEditClean(d_edit_axis_min, QString::number(lo, 'g', 8));
-        syncLineEditClean(d_edit_axis_max, QString::number(hi, 'g', 8));
-        const double stp = g->axisStep(ax);
-        syncLineEditClean(d_edit_axis_step,
-                          stp > 0.0 ? QString::number(stp, 'g', 8) : QStringLiteral("0"));
+        const Graph::AxisType axType = g->axesType().value(ax, Graph::AxisType::Numeric);
+        const QString axInfo = g->axisFormatInfo(ax);
+        syncRangeEdits(d_edit_axis_min, d_edit_axis_max, lo, hi, axType, axInfo);
+        syncValueEdit(d_edit_axis_step, qMax(0.0, g->axisStep(ax)));
 
         const Graph::AxisBreakSpec brk = g->axisBreak(ax);
         const QwtScaleEngine *eng = pw->axisScaleEngine(ax);
@@ -542,8 +562,7 @@ void GraphInspectorDock::syncAxisControls()
         const double span = hi - lo;
         const double defFrom = brk.enabled ? brk.breakFrom : (lo + 0.35 * span);
         const double defTo = brk.enabled ? brk.breakTo : (lo + 0.65 * span);
-        syncLineEditClean(d_edit_break_from, QString::number(defFrom, 'g', 6));
-        syncLineEditClean(d_edit_break_to, QString::number(defTo, 'g', 6));
+        syncRangeEdits(d_edit_break_from, d_edit_break_to, defFrom, defTo, axType, axInfo);
 
         if (d_btn_ref_zero_y) {
             QSignalBlocker bRy(d_btn_ref_zero_y);
@@ -574,10 +593,13 @@ void GraphInspectorDock::syncAxisControls()
         syncLineWidthControls(g);
 
         if (d_combo_tick_format) {
-            const int fmt = pw->axisLabelFormat(ax);
+            const int fmt = tickSiPrefix(g, ax) != 0 ? kTickFormatEngineering
+                                                     : pw->axisLabelFormat(ax);
             const int fmtIdx = d_combo_tick_format->findData(fmt);
             if (fmtIdx >= 0)
                 d_combo_tick_format->setCurrentIndex(fmtIdx);
+            // Dates and texts are no numbers to format.
+            d_combo_tick_format->setEnabled(hasNumberTicks(g, ax));
         }
         if (d_spin_tick_prec) {
             const int fmt = pw->axisLabelFormat(ax);
@@ -586,10 +608,11 @@ void GraphInspectorDock::syncAxisControls()
                 d_spin_tick_prec->setValue(-1);
             else
                 d_spin_tick_prec->setValue(qBound(-1, prec, 9));
+            d_spin_tick_prec->setEnabled(hasNumberTicks(g, ax));
         }
         if (d_combo_tick_divide) {
             const double div = g->tickDivideFactor(ax);
-            const QString divTxt = QString::number(div, 'g', 8);
+            const QString divTxt = QString::number(div, 'g', 12);
             const int foundDiv = d_combo_tick_divide->findText(divTxt);
             if (foundDiv >= 0)
                 d_combo_tick_divide->setCurrentIndex(foundDiv);
@@ -711,8 +734,7 @@ void GraphInspectorDock::syncCurveControls()
         const QwtDoubleInterval effRange = sp->effectiveValueRange();
         const double zLo = customZ ? sp->customZMin() : effRange.minValue();
         const double zHi = customZ ? sp->customZMax() : effRange.maxValue();
-        syncLineEditClean(d_edit_spec_zmin, QString::number(zLo, 'g', 6));
-        syncLineEditClean(d_edit_spec_zmax, QString::number(zHi, 'g', 6));
+        syncRangeEdits(d_edit_spec_zmin, d_edit_spec_zmax, zLo, zHi);
 
         d_syncing_props = false;
         return;
@@ -1029,8 +1051,7 @@ void GraphInspectorDock::syncCurveControls()
             double zLo = pcm.zMin, zHi = pcm.zMax;
             if (pcm.autoRange)
                 dc->pointColorRange(&zLo, &zHi);
-            syncLineEditClean(d_edit_pcm_zmin, QString::number(zLo, 'g', 6));
-            syncLineEditClean(d_edit_pcm_zmax, QString::number(zHi, 'g', 6));
+            syncRangeEdits(d_edit_pcm_zmin, d_edit_pcm_zmax, zLo, zHi);
         }
     }
     if (hasPcm) {
@@ -1835,7 +1856,39 @@ void GraphInspectorDock::syncLegendControls()
     d_syncing_props = false;
 }
 
-void GraphInspectorDock::applyAxisScaleFromUi(int mergeId, bool fromRangeEdits)
+bool GraphInspectorDock::readEditedValue(QLineEdit *ed, double *out, Graph::AxisType type,
+                                         const QString &formatInfo)
+{
+    if (readValueEdit(ed, out, type, formatInfo))
+        return true;
+    setLineEditPendingCue(ed, true);
+    if (ed && d_app && d_app->statusBar()) {
+        const QString text = ed->text().trimmed();
+        d_app->statusBar()->showMessage(
+                AxisDateTimeText::isDateTimeType(type)
+                        ? tr("\"%1\" is not a date and time like %2. The value was not changed.")
+                                  .arg(text, QStringLiteral("2026-03-01 09:00:00"))
+                        : tr("\"%1\" is not a number. The value was not changed.").arg(text),
+                6000);
+    }
+    return false;
+}
+
+bool GraphInspectorDock::rangeEditComplete(QLineEdit *loEdit, QLineEdit *hiEdit, double lo, double hi)
+{
+    const bool loChanged = lineEditChanged(loEdit);
+    if (lo < hi || loChanged == lineEditChanged(hiEdit))
+        return true;
+    setLineEditPendingCue(loChanged ? loEdit : hiEdit, true);
+    if (d_app && d_app->statusBar()) {
+        d_app->statusBar()->showMessage(
+                tr("The lower limit is not below the upper one: enter the other limit as well."),
+                6000);
+    }
+    return false;
+}
+
+void GraphInspectorDock::applyAxisScaleFromUi(AxisScaleEdit what, int mergeId)
 {
     if (!d_edit_axis_min || !d_edit_axis_max || !d_edit_axis_step || !d_combo_axis_scale)
         return;
@@ -1845,76 +1898,108 @@ void GraphInspectorDock::applyAxisScaleFromUi(int mergeId, bool fromRangeEdits)
     if (d_syncing_props || !d_target_ml || !g || !g->plotWidget() || targets.isEmpty())
         return;
 
-    // E5-6: ignore no-op focus-out on Min/Max/Step so simply clicking or tabbing through the
-    // line edits never disables AutoScale, locks the axis, or pushes a phantom Undo entry.
-    if (fromRangeEdits) {
-        const bool anyDiff = (d_edit_axis_min->text().trimmed()
-                              != d_edit_axis_min->property("_syncedText").toString())
-                || (d_edit_axis_max->text().trimmed()
-                    != d_edit_axis_max->property("_syncedText").toString())
-                || (d_edit_axis_step->text().trimmed()
-                    != d_edit_axis_step->property("_syncedText").toString());
-        if (!anyDiff) {
+    const int axis = d_active_axis;
+    double lo = 0.0, hi = 0.0, stp = 0.0;
+    bool loEdited = false, hiEdited = false, stepEdited = false;
+    if (what == EditAxisRange) {
+        // E5-6: ignore no-op focus-out on Min/Max/Step so simply clicking or tabbing through the
+        // line edits never disables AutoScale, locks the axis, or pushes a phantom Undo entry.
+        loEdited = lineEditChanged(d_edit_axis_min);
+        hiEdited = lineEditChanged(d_edit_axis_max);
+        stepEdited = lineEditChanged(d_edit_axis_step);
+        if (!loEdited && !hiEdited && !stepEdited) {
             for (QLineEdit *le : { d_edit_axis_min, d_edit_axis_max, d_edit_axis_step }) {
                 le->setModified(false);
                 setLineEditPendingCue(le, false);
             }
             return;
         }
-    }
-
-    bool okMin = false, okMax = false, okStep = false;
-    double lo = d_edit_axis_min->text().trimmed().toDouble(&okMin);
-    double hi = d_edit_axis_max->text().trimmed().toDouble(&okMax);
-    double stp = d_edit_axis_step->text().trimmed().toDouble(&okStep);
-    if (!okMin || !okMax || !std::isfinite(lo) || !std::isfinite(hi))
-        return;
-    if (!okStep || !std::isfinite(stp) || stp < 0.0)
-        stp = 0.0;
-
-    const int scaleType = d_combo_axis_scale->currentData().toInt(); // 0=Linear, 1=Log10
-    if (scaleType == 1) {
-        if (lo <= 0.0 && hi <= 0.0) {
-            lo = 0.1;
-            hi = 100.0;
-        } else if (lo <= 0.0) {
-            lo = std::max(std::numeric_limits<double>::min(), hi * 1e-4);
-        } else if (hi <= 0.0) {
-            hi = std::max(std::numeric_limits<double>::min(), lo * 1e-4);
-        }
-    }
-    if (hi == lo)
-        hi = lo + 1.0;
-
-    Plot *pw = g->plotWidget();
-    if (fromRangeEdits && targets.size() == 1) {
-        const QwtScaleDiv *scDiv = pw->axisScaleDiv(d_active_axis);
-        const double curLo = scDiv ? qMin(scDiv->lowerBound(), scDiv->upperBound()) : 0.0;
-        const double curHi = scDiv ? qMax(scDiv->lowerBound(), scDiv->upperBound()) : 1.0;
-        const double curStp = g->axisStep(d_active_axis);
-        const double eps = qAbs(curHi - curLo) * 1e-9;
-        if (qAbs(lo - curLo) <= eps && qAbs(hi - curHi) <= eps
-            && qAbs(stp - qMax(0.0, curStp)) <= eps) {
-            syncAxisControls();
+        const Graph::AxisType type = g->axesType().value(axis, Graph::AxisType::Numeric);
+        const QString info = g->axisFormatInfo(axis);
+        if (!readEditedValue(d_edit_axis_min, &lo, type, info)
+            || !readEditedValue(d_edit_axis_max, &hi, type, info)
+            || (!d_edit_axis_step->text().trimmed().isEmpty()
+                && !readEditedValue(d_edit_axis_step, &stp))
+            || !rangeEditComplete(d_edit_axis_min, d_edit_axis_max, lo, hi))
             return;
+        stp = qMax(0.0, stp);
+
+        if (targets.size() == 1) {
+            const QwtScaleDiv *scDiv = g->plotWidget()->axisScaleDiv(axis);
+            const double curLo = scDiv ? qMin(scDiv->lowerBound(), scDiv->upperBound()) : 0.0;
+            const double curHi = scDiv ? qMax(scDiv->lowerBound(), scDiv->upperBound()) : 1.0;
+            const double eps = qAbs(curHi - curLo) * 1e-9;
+            if (qAbs(lo - curLo) <= eps && qAbs(hi - curHi) <= eps
+                && qAbs(stp - qMax(0.0, g->axisStep(axis))) <= eps) {
+                syncAxisControls();
+                return;
+            }
         }
     }
-
-    const QwtScaleEngine *eng = pw->axisScaleEngine(d_active_axis);
-    const bool inv = d_chk_axis_reverse
-            ? d_chk_axis_reverse->isChecked()
-            : (eng ? eng->testAttribute(QwtScaleEngine::Inverted) : false);
-    const int minorSubdiv = minorTickComboValue(d_combo_minor_subdiv, pw->axisMaxMinor(d_active_axis));
 
     const QString before = d_target_ml->captureUndoSnapshot();
     for (Graph *lg : targets) {
-        if (!lg || !lg->plotWidget())
+        if (!lg || !lg->plotWidget() || !lg->plotWidget()->axisScaleDiv(axis))
             continue;
+        // Everything that was not edited stays as this layer has it.
         Plot *lpw = lg->plotWidget();
-        lg->enableAutoscaling(false);
-        lg->setScale(d_active_axis, lo, hi, stp, lpw->axisMaxMajor(d_active_axis), minorSubdiv,
-                     scaleType, inv);
-        lg->setAxisRangeUserFixed(d_active_axis, true);
+        const QwtScaleDiv *scDiv = lpw->axisScaleDiv(axis);
+        const QwtScaleEngine *eng = lpw->axisScaleEngine(axis);
+        const Graph::AxisBreakSpec brk = lg->axisBreak(axis);
+        double from = qMin(scDiv->lowerBound(), scDiv->upperBound());
+        double to = qMax(scDiv->lowerBound(), scDiv->upperBound());
+        double step = qMax(0.0, lg->axisStep(axis));
+        int minor = lpw->axisMaxMinor(axis);
+        int scaleType = (brk.enabled ? (brk.log10Before && brk.log10After)
+                                     : Plot::isLog10ScaleEngine(eng))
+                ? 1
+                : 0;
+        bool inverted = eng && eng->testAttribute(QwtScaleEngine::Inverted);
+        switch (what) {
+        case EditAxisRange:
+            if (loEdited)
+                from = lo;
+            if (hiEdited)
+                to = hi;
+            if (from >= to) { // the limit typed does not fit the other one of this layer
+                from = lo;
+                to = hi;
+            }
+            if (stepEdited)
+                step = stp;
+            break;
+        case EditAxisScaleType: {
+            const int type = d_combo_axis_scale->currentData().toInt(); // 0=Linear, 1=Log10
+            if (type != scaleType)
+                step = 0.0; // a linear step means nothing in decades, and the other way round
+            scaleType = type;
+            break;
+        }
+        case EditAxisMinorTicks:
+            minor = minorTickComboValue(d_combo_minor_subdiv, minor);
+            break;
+        case EditAxisReverse:
+            inverted = d_chk_axis_reverse ? d_chk_axis_reverse->isChecked() : inverted;
+            break;
+        }
+        if (scaleType == 1) {
+            if (from <= 0.0 && to <= 0.0) {
+                from = 0.1;
+                to = 100.0;
+            } else if (from <= 0.0) {
+                from = std::max(std::numeric_limits<double>::min(), to * 1e-4);
+            } else if (to <= 0.0) {
+                to = std::max(std::numeric_limits<double>::min(), from * 1e-4);
+            }
+        }
+        if (to == from)
+            to = from + 1.0;
+
+        if (what == EditAxisRange)
+            lg->enableAutoscaling(false);
+        lg->setScale(axis, from, to, step, lpw->axisMaxMajor(axis), minor, scaleType, inverted);
+        if (what == EditAxisRange)
+            lg->setAxisRangeUserFixed(axis, true);
         syncLinkedChildrenOf(d_target_ml, lg);
         lg->replot();
     }
@@ -1922,69 +2007,79 @@ void GraphInspectorDock::applyAxisScaleFromUi(int mergeId, bool fromRangeEdits)
     syncAxisControls();
 }
 
-void GraphInspectorDock::applyAxisBreakFromUi(bool fromBreakEdits)
+void GraphInspectorDock::applyAxisBreakFromUi(AxisBreakEdit what)
 {
     Graph *g = activeLayer();
     const QVector<Graph *> targets = targetLayersForScope();
     if (d_syncing_props || !d_target_ml || !g || targets.isEmpty())
         return;
 
-    const bool enabled = d_chk_axis_break->isChecked();
-    if (fromBreakEdits && d_edit_break_from && d_edit_break_to) {
-        const bool anyDiff = (d_edit_break_from->text().trimmed()
-                              != d_edit_break_from->property("_syncedText").toString())
-                || (d_edit_break_to->text().trimmed()
-                    != d_edit_break_to->property("_syncedText").toString());
-        if (!anyDiff) {
+    const int axis = d_active_axis;
+    double lo = 0.0, hi = 0.0;
+    const bool loEdited = lineEditChanged(d_edit_break_from);
+    const bool hiEdited = lineEditChanged(d_edit_break_to);
+    if (what == EditBreakLimits) {
+        if (!loEdited && !hiEdited) {
             d_edit_break_from->setModified(false);
             d_edit_break_to->setModified(false);
             setLineEditPendingCue(d_edit_break_from, false);
             setLineEditPendingCue(d_edit_break_to, false);
             return;
         }
+        const Graph::AxisType type = g->axesType().value(axis, Graph::AxisType::Numeric);
+        const QString info = g->axisFormatInfo(axis);
+        if (!readEditedValue(d_edit_break_from, &lo, type, info)
+            || !readEditedValue(d_edit_break_to, &hi, type, info)
+            || !rangeEditComplete(d_edit_break_from, d_edit_break_to, lo, hi) || lo == hi)
+            return;
     }
 
-    if (!enabled) {
+    if (!d_chk_axis_break->isChecked()) {
         const QString before = d_target_ml->captureUndoSnapshot();
         for (Graph *lg : targets) {
             if (lg)
-                lg->clearAxisBreak(d_active_axis);
+                lg->clearAxisBreak(axis);
         }
         d_target_ml->pushUndoSnapshot(tr("Clear Axis Break"), before, kMergeAxisBreak);
         syncAxisControls();
         return;
     }
 
-    bool okFrom = false, okTo = false;
-    const double bf = d_edit_break_from->text().trimmed().toDouble(&okFrom);
-    const double bt = d_edit_break_to->text().trimmed().toDouble(&okTo);
-    if (!okFrom || !okTo || !std::isfinite(bf) || !std::isfinite(bt) || bt == bf)
-        return;
-
-    if (fromBreakEdits && targets.size() == 1) {
-        const Graph::AxisBreakSpec cur = g->axisBreak(d_active_axis);
-        const double eps = 1e-12 * qAbs(bt - bf);
-        if (cur.enabled && qAbs(cur.breakFrom - bf) <= eps && qAbs(cur.breakTo - bt) <= eps) {
-            syncAxisControls();
-            return;
-        }
-    }
-
     const QString before = d_target_ml->captureUndoSnapshot();
     for (Graph *lg : targets) {
-        if (!lg)
+        if (!lg || !lg->plotWidget() || !lg->plotWidget()->axisScaleDiv(axis))
             continue;
-        Graph::AxisBreakSpec spec = lg->axisBreak(d_active_axis);
-        spec.enabled = true;
-        spec.breakFrom = bf;
-        spec.breakTo = bt;
-        if (d_combo_break_scale_before)
-            spec.log10Before = (d_combo_break_scale_before->currentData().toInt() == 1);
-        if (d_combo_break_scale_after)
-            spec.log10After = (d_combo_break_scale_after->currentData().toInt() == 1);
+        Graph::AxisBreakSpec spec = lg->axisBreak(axis);
+        // The switch turns a break on where there is none; the other fields edit existing breaks.
+        if (spec.enabled == (what == EditBreakOnOff))
+            continue;
+        switch (what) {
+        case EditBreakOnOff: {
+            // the same place that the fields show: the middle of the range of this layer
+            const QwtScaleDiv *scDiv = lg->plotWidget()->axisScaleDiv(axis);
+            const double from = qMin(scDiv->lowerBound(), scDiv->upperBound());
+            const double to = qMax(scDiv->lowerBound(), scDiv->upperBound());
+            spec.enabled = true;
+            spec.breakFrom = from + 0.35 * (to - from);
+            spec.breakTo = from + 0.65 * (to - from);
+            break;
+        }
+        case EditBreakLimits:
+            if (loEdited)
+                spec.breakFrom = lo;
+            if (hiEdited)
+                spec.breakTo = hi;
+            break;
+        case EditBreakScaleBefore:
+            spec.log10Before = d_combo_break_scale_before->currentData().toInt() == 1;
+            break;
+        case EditBreakScaleAfter:
+            spec.log10After = d_combo_break_scale_after->currentData().toInt() == 1;
+            break;
+        }
         if (spec.positionPct < 0.10 || spec.positionPct > 0.90)
             spec.positionPct = 0.50;
-        lg->setAxisBreak(d_active_axis, spec);
+        lg->setAxisBreak(axis, spec);
     }
     d_target_ml->pushUndoSnapshot(tr("Set Axis Break"), before, kMergeAxisBreak);
     syncAxisControls();
@@ -1992,54 +2087,63 @@ void GraphInspectorDock::applyAxisBreakFromUi(bool fromBreakEdits)
 
 void GraphInspectorDock::applyTickFormatFromUi(int mergeId)
 {
-    Graph *g = activeLayer();
-    const QVector<Graph *> targets = targetLayersForScope();
-    if (d_syncing_props || !d_target_ml || !g || !g->plotWidget() || targets.isEmpty())
+    const int axis = d_active_axis;
+    QVector<Graph *> targets;
+    for (Graph *lg : targetLayersForScope()) {
+        if (lg && lg->plotWidget() && hasNumberTicks(lg, axis))
+            targets.append(lg); // dates and texts keep their labels
+    }
+    if (d_syncing_props || !d_target_ml)
         return;
-
-    const int rawFmt = d_combo_tick_format ? d_combo_tick_format->currentData().toInt() : 0;
-    const int uiPrec = d_spin_tick_prec ? d_spin_tick_prec->value() : -1;
-
-    int qwtFmt = rawFmt;
-    bool applyEngineeringFactor = false;
-    double engFactor = 1.0;
-    if (rawFmt == 4) { // Engineering (power-of-1000 divide factor)
-        qwtFmt = int(Plot::Automatic);
-        applyEngineeringFactor = true;
-        if (const QwtScaleDiv *scDiv = g->plotWidget()->axisScaleDiv(d_active_axis)) {
-            const double maxAbs =
-                    qMax(std::fabs(scDiv->lowerBound()), std::fabs(scDiv->upperBound()));
-            if (std::isfinite(maxAbs) && maxAbs > 0.0) {
-                const int exp3 = int(std::floor(std::log10(maxAbs) / 3.0)) * 3;
-                if (exp3 != 0)
-                    engFactor = std::pow(10.0, double(exp3));
-            }
-        }
+    if (targets.isEmpty()) {
+        syncAxisControls();
+        return;
     }
 
-    int effPrec = uiPrec;
-    if (effPrec < 0) {
-        effPrec = (qwtFmt == int(Plot::Decimal)) ? 2 : ((qwtFmt == int(Plot::Automatic)) ? 6 : 2);
-    }
+    const bool precisionOnly = mergeId == kMergeTickPrec;
+    const int uiFormat = d_combo_tick_format ? d_combo_tick_format->currentData().toInt() : 0;
+    const bool engineering = uiFormat == kTickFormatEngineering;
 
     const QString before = d_target_ml->captureUndoSnapshot();
+    bool prefixUsed = false;
     for (Graph *lg : targets) {
-        if (!lg)
-            continue;
-        if (applyEngineeringFactor) {
-            lg->setTickLabelTransform(d_active_axis, engFactor, lg->tickPrefix(d_active_axis),
-                                      lg->tickSuffix(d_active_axis));
+        Plot *lpw = lg->plotWidget();
+        const int oldFormat = lpw->axisLabelFormat(axis);
+        int format = oldFormat;
+        int prec = lpw->axisLabelPrecision(axis);
+        if (precisionOnly) {
+            prec = d_spin_tick_prec ? d_spin_tick_prec->value() : -1;
+        } else {
+            // Automatic counts significant digits, the others decimals: start from the default.
+            format = engineering ? int(Plot::Automatic) : uiFormat;
+            if (format == Plot::Automatic ? oldFormat != Plot::Automatic
+                                          : (oldFormat == Plot::Automatic && (prec == 4 || prec == 6)))
+                prec = -1;
+            const int oldSi = tickSiPrefix(lg, axis);
+            const int si = engineering ? siPrefixForAxis(lg, axis) : 0;
+            prefixUsed = prefixUsed || si != 0;
+            if (si != oldSi) {
+                QString suffix = tickSuffixWithoutSiPrefix(lg, axis);
+                if (si != 0)
+                    suffix.prepend(kSiPrefixes[si + 8]);
+                lg->setTickLabelTransform(axis, std::pow(10.0, 3 * si), lg->tickPrefix(axis), suffix);
+            }
         }
-        const QString formula = lg->getAxesFormulas().value(d_active_axis);
-        lg->setLabelsNumericFormat(d_active_axis, qwtFmt, effPrec, formula);
+        if (prec < 0)
+            prec = format == Plot::Automatic ? 6 : 2;
+        const bool labelsOn = lg->hasTickLabelsOnAxis(axis);
+        lg->setLabelsNumericFormat(axis, format, prec, lg->getAxesFormulas().value(axis));
+        if (!labelsOn) // hidden numbers stay hidden
+            lg->plotWidget()->axisScaleDraw(axis)->enableComponent(QwtAbstractScaleDraw::Labels, false);
         lg->replot();
         emit lg->modifiedGraph();
     }
-    if (applyEngineeringFactor && d_combo_tick_divide) {
-        QSignalBlocker bDiv(d_combo_tick_divide);
-        d_combo_tick_divide->setEditText(QString::number(engFactor, 'g', 8));
+    if (engineering && !precisionOnly && !prefixUsed && d_app && d_app->statusBar()) {
+        d_app->statusBar()->showMessage(
+                tr("The numbers of this axis need no prefix such as k or m."), 6000);
     }
     d_target_ml->pushUndoSnapshot(tr("Change Tick Format"), before, mergeId);
+    syncAxisControls();
 }
 
 void GraphInspectorDock::updateTickLengthLimits()
@@ -2057,7 +2161,7 @@ void GraphInspectorDock::updateTickLengthLimits()
     d_spin_tick_minor_len->setMaximum(qMax(mnr, maj));
 }
 
-void GraphInspectorDock::applyTickLengthFromUi()
+void GraphInspectorDock::applyTickLengthFromUi(bool majorEdited)
 {
     const QVector<Graph *> targets = targetLayersForScope();
     if (d_syncing_props || !d_target_ml || targets.isEmpty() || !d_spin_tick_major_len
@@ -2068,8 +2172,14 @@ void GraphInspectorDock::applyTickLengthFromUi()
     const int mnr = d_spin_tick_minor_len->value();
     const QString before = d_target_ml->captureUndoSnapshot();
     for (Graph *lg : targets) {
-        if (lg)
-            lg->changeTicksLength(mnr, maj); // 4 軸共通。replot と modifiedGraph まで行う
+        if (!lg)
+            continue;
+        // 変えた方の長さだけを各層に入れる。もう一方は層の値のまま (副目盛り ≤ 主目盛り)
+        // 4 軸共通。replot と modifiedGraph まで行う
+        if (majorEdited)
+            lg->changeTicksLength(qMin(lg->minorTickLength(), maj), maj);
+        else
+            lg->changeTicksLength(qMin(mnr, lg->majorTickLength()), lg->majorTickLength());
     }
     d_target_ml->pushUndoSnapshot(tr("Change Tick Length"), before, kMergeTickLength);
 }
@@ -2146,9 +2256,8 @@ void GraphInspectorDock::applyTickDivideFromUi(bool fromLineEdit)
         }
     }
 
-    bool ok = false;
-    const double factor = d_combo_tick_divide->currentText().trimmed().toDouble(&ok);
-    if (!ok || !std::isfinite(factor) || std::fabs(factor) <= 1e-300)
+    double factor = 0.0;
+    if (!readEditedValue(divEdit, &factor) || std::fabs(factor) <= 1e-300)
         return;
 
     if (fromLineEdit && targets.size() == 1 && targets.first()) {
@@ -2169,7 +2278,7 @@ void GraphInspectorDock::applyTickDivideFromUi(bool fromLineEdit)
         if (!lg)
             continue;
         lg->setTickLabelTransform(d_active_axis, factor, lg->tickPrefix(d_active_axis),
-                                  lg->tickSuffix(d_active_axis));
+                                  tickSuffixWithoutSiPrefix(lg, d_active_axis));
         lg->replot();
         emit lg->modifiedGraph();
     }
@@ -2179,6 +2288,7 @@ void GraphInspectorDock::applyTickDivideFromUi(bool fromLineEdit)
         setLineEditPendingCue(divEdit, false);
     }
     d_target_ml->pushUndoSnapshot(tr("Change Tick Divide Factor"), before);
+    syncAxisControls();
 }
 
 void GraphInspectorDock::refreshCategoryColumnCombo()
@@ -3014,12 +3124,16 @@ void GraphInspectorDock::applyAdjacentErrorBars()
     };
 
     const int colIdx = tbl->colIndex(dc->yColumnName());
-    const int errColIdx = findSmartAdjacentYErrColumn(tbl, colIdx);
+    const int errColIdx = findSmartAdjacentYErrColumn(g, tbl, colIdx);
     if (errColIdx < 0) {
         if (d_app->statusBar()) {
             d_app->statusBar()->showMessage(
-                    tr("No adjacent column exists to the right of the selected curve column."),
-                    4000);
+                    colIdx >= 0 && colIdx + 1 < tbl->numCols()
+                            ? tr("The column to the right holds no errors of this curve. Use Add "
+                                 "Error Bars... to choose an error column or percentage.")
+                            : tr("No adjacent column exists to the right of the selected curve "
+                                 "column."),
+                    6000);
         }
         syncCurveControls();
         return;
@@ -3037,6 +3151,10 @@ void GraphInspectorDock::applyAdjacentErrorBars()
         if (g->addErrorBars(dc->xColumnName(), curveName, tbl, errFull,
                             QwtErrorPlotCurve::Vertical)) {
             changed = true;
+            if (d_app->statusBar()) {
+                d_app->statusBar()->showMessage(tr("Error bars taken from column %1.").arg(errFull),
+                                                6000);
+            }
         }
     }
     if (changed) {
