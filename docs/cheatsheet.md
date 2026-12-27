@@ -66,7 +66,7 @@ In the GUI use the **Axis** tab of the inspector, or **Format → Axes...**. In 
 | Unit Format | how the unit is written | `unit_format` | `"paren"` → `(MPa)`, `"slash"` → `/ MPa`, `"bracket"` → `[MPa]` | `unit_format="slash"` |
 | Axis Title Size | size of the title | `title_font_size` | — (from the preset) | `title_font_size=11` |
 | Tick Numbers | size of the tick numbers | `numbers_font_size` | — (from the preset) | `numbers_font_size=10` |
-| Format | number format of the ticks | `tick_format` | `"auto"`, `"f"` (decimal), `"e"` (exponent), `"superscript"` (10ⁿ) | `tick_format="superscript"` |
+| Format | number format of the ticks; "Engineering" (GUI only) shows 1500 as 1.5k | `tick_format` | `"auto"`, `"f"` (decimal), `"e"` (exponent), `"superscript"` (10ⁿ) | `tick_format="superscript"` |
 | Precision | number of digits; the format `"auto"` chooses them by itself | `precision` | — | `tick_format="f", precision=2` |
 | Tick Labels | show the numbers or not | `show_labels` | — | `show_labels=False` |
 | Ticks | inward or not | `ticks_inward` | — | `ticks_inward=True` |

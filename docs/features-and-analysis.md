@@ -22,7 +22,7 @@ Select columns and use the **2D Graphs** toolbar, or right-click a column header
 
 | Graph | Python | Notes |
 |---|---|---|
-| Line, scatter, line + symbol, spline, area, steps, drop lines | `plot_xy` | a text column as X gives an axis with category names |
+| Line, scatter, line + symbol, spline, area, steps, drop lines | `plot_xy` | a text column as X gives an axis with category names; [dates need one more step in Python](../python/API.md#what-tables-accept) |
 | Bars (vertical, horizontal) | `plot_bars` | |
 | Stacked bars, 100 % stacked bars | `plot_stacked_bars` | |
 | Two Y axes | `plot_double_y` | an axis can take the colour of its curve |
@@ -75,6 +75,7 @@ Use **Analysis → Fitting**, or `Ctrl+Y` for the nonlinear curve fit. Weights a
 | Compare models (AICc, BIC, F-test) | `compare_models` |
 | Test whether curves share parameters | `compare_datasets` |
 
+- If the data do not determine a parameter, the result says "not converged" and the error of that parameter stays empty. Check the model and the initial values.
 - Dialogs that take several curves at once leave out fit curves and plotted functions.
 - If two curves share a Y column but have different X columns, dialogs list the second one with its X column, as in `Data_Y [X2]`, so that you can tell them apart.
 
@@ -99,6 +100,7 @@ Use **Analysis → Peaks and Baseline**. In Python use `analyze_peaks`, or `batc
 |---|---|
 | Peak shape | `Gauss` (default in Python), `GaussAmp`, `Lorentz`, `PseudoVoigt`, `Voigt`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `DoniachSunjic` |
 | Baseline | `none`, `constant`, `linear` (default in Python), `als` (a smooth curve is found for you), `anchors` (points set by hand) |
+| Tail of `EMG` (and of `Asym2Sig` in the dialog) | starting value in X units; "Auto" is half the typical peak width (`tail_tau` in Python) |
 | Also | automatic peak finding, spin-orbit doublets for XPS, 2D peaks in a matrix (`m.analyze_2d_peaks()`) |
 
 ## 5. Materials analysis
@@ -155,6 +157,8 @@ Use the **Statistics** menu.
 | Compare two methods | `bland_altman`, `passing_bablok`, `paired_plot` |
 | Correlation, principal components, clustering | `correlation`, `pca`, `clustering` |
 | Confidence ellipse, ROC curve, survival curve | `confidence_ellipse`, `roc`, `kaplan_meier` |
+
+**Statistics on Rows** in the menu uses the selected columns, or all numeric columns except X and errors. `tbl.row_stats()` always uses all numeric columns, X included.
 
 In a two-way ANOVA, a combination of factors without data changes how the main effects are calculated (Type II sums of squares). The heading of the result table then says "empty cells: Type II SS".
 

@@ -5937,9 +5937,10 @@ class Session:
             ``"instrumental"`` when error bars were picked up on their own) and
             ``errors_scaled`` (whether the standard errors were scaled by sqrt(reduced chi^2));
             statistics that are not defined (e.g. ``adj_r2`` without residual degrees of
-            freedom) are ``None``. Also ``notes`` when there is something to report (e.g. a
-            parameter that ended on its bound). Unknown parameter names in
-            ``init_params`` / ``bounds`` / ``fixed`` raise an invalid-params error.
+            freedom) are ``None``. If the data do not determine a parameter, its error is ``None``,
+            ``converged`` and ``ok`` are ``False`` and ``convergence_message`` names it. Also ``notes``
+            when there is something to report (e.g. a parameter that ended on its bound). Unknown
+            parameter names in ``init_params`` / ``bounds`` / ``fixed`` raise an invalid-params error.
         """
         eff_fixed: Optional[Union[List[Any], Dict[str, bool]]] = None
         if fixed is not None:

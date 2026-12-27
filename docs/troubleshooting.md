@@ -10,8 +10,8 @@ Find your problem in the table and follow the link.
 |---|---|
 | "Windows protected your PC", or the update does not work | [Installing and updating](#installing-and-updating) |
 | A pasted graph does not open on double-click, or became a picture | [PowerPoint](#powerpoint) |
-| A file does not open, text is garbled, everything lands in one column | [Loading data](#loading-data) |
-| The wheel does not zoom, you are stuck in a mode, plotting does nothing | [Using the window](#using-the-window) |
+| A file does not open, text is garbled, decimal commas or dates are read wrongly | [Loading data](#loading-data) |
+| The wheel does not zoom, you are stuck in a mode, a plot button shows only a message | [Using the window](#using-the-window) |
 | Text sizes or 3D graphs look wrong | [Display](#display) |
 | Saving fails, EPS is not written, you want to reset the settings | [Saving and settings](#saving-and-settings) |
 | Python cannot start ToriGraph, or shows a warning | [Python](#python) |
@@ -51,11 +51,18 @@ UTF-8, UTF-16 and Shift-JIS are detected, but short files can be misjudged. Choo
 **Text in an `.opju` / `.opj` file is garbled**
 Give the encoding from Python, for example `app.import_opj("old.opj", codec="Shift-JIS")`.
 
-**Pasted data lands in one column**
-Pasting expects tabs between the columns. If your data uses commas or spaces, save it to a file and load it with `Ctrl+K`.
+**Numbers with a decimal comma such as `1,25`**
+Write a decimal point if you can. Otherwise, on a PC with Japanese or English number settings, it depends on where the data comes from:
 
-**Numbers such as `1,25` are read as text**
-The comma may be a decimal comma or a thousands separator, so ToriGraph does not guess. Write the numbers with a decimal point.
+| Data | `1,25` becomes |
+|---|---|
+| cells copied from Excel and pasted with `Ctrl+V` (separated by tabs) | 1.25; `1,234` is read as 1234 unless the column also has a value such as `0,5` |
+| one column of such numbers, pasted | two columns, 1 and 25, because the comma is taken as the separator |
+| a text file separated by `;` | 1.25 |
+| a text file separated by tabs, or `paste_tsv` in Python | text |
+
+**Dates with a two-digit year**
+They are read as 1950 to 2049. Whether `26/12/24` starts with the day or the year is decided from the whole column. Four-digit years such as `2026-12-24` are always clear.
 
 **You want to write `ND` in a numeric column**
 Just type it. The column stays numeric, and plots and fits skip that cell.
@@ -81,8 +88,8 @@ In the standard interface the key is `Ctrl+J` (`Ctrl+Shift+O` opens the palette 
 **"Circular reference" appears for a column formula**
 The formula uses its own result. Only rows above may be used, as in `cell("Sum", i-1)`. The old values are kept.
 
-**The plot buttons do nothing**
-The columns have no X and Y role, or the table is empty. Right-click a column header and choose a role under **Set Column(s) As**.
+**A plot button shows a message instead of a graph**
+No worksheet is active, the columns have no X and Y role, or the table is empty. Right-click a column header and choose a role under **Set Column(s) As**.
 
 ## Display
 
@@ -122,6 +129,9 @@ Set the environment variable `TORIGRAPH_EXE` to the path of the program, or writ
 
 **`ToriGraphVersionWarning` appears**
 The SDK and the program have different versions. Install the SDK of the same version. If you want to use them anyway, pass `check_version=False`.
+
+**"holds dates stored as text" appears**
+The points are evenly spaced, whatever the time between them. For a time axis, call `tbl.set_meta("Date", mode="datetime")` with the name of your column before plotting.
 
 **An analysis refuses to choose between two curves**
 The graph has two curves with the same Y column but different X columns. Plot the one you need in a separate graph.
