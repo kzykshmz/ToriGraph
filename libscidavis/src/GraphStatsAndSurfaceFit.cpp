@@ -3670,7 +3670,10 @@ MultiLayer *GraphStatsAndSurfaceFit::plotROCCurve(ApplicationWindow *app, Table 
                                   .arg(bestCutoff, 0, 'g', 5)
                                   .arg(bestTPR, 0, 'f', 3)
                                   .arg(1.0 - bestFPR, 0, 'f', 3);
-        addTextLabelOnGraph(g, 0.42, 0.25, summary, QColor(25, 45, 90), false, -1);
+        if (g->isLegendVisible())
+            g->placeLegendAnchor(Graph::LegendAutoAvoidData);
+        attachStatsCalloutAutoAvoid(
+                g, addTextLabelOnGraph(g, 0.42, 0.25, summary, QColor(25, 45, 90), false, -1));
         g->replot();
     }
 
@@ -3991,14 +3994,17 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
         applyArialGraphFonts(g);
         g->replot();
 
+        if (g->isLegendVisible())
+            g->placeLegendAnchor(Graph::LegendAutoAvoidData);
         if (G >= 2) {
             QString lrBox = QObject::tr("Mantel-Cox Log-Rank Test\nChi^2 = %1 (df = %2)\np = %3 (%4)")
                                     .arg(logRankChi2, 0, 'f', 4)
                                     .arg(logRankDf)
                                     .arg(logRankP, 0, 'g', 4)
                                     .arg(starRatingForP(logRankP));
-            addTextLabelOnGraph(g, 0.52 * timeSpan, 0.25, lrBox,
-                                QColor(25, 25, 25), false, -1);
+            attachStatsCalloutAutoAvoid(
+                    g, addTextLabelOnGraph(g, 0.52 * timeSpan, 0.25, lrBox, QColor(25, 25, 25),
+                                           false, -1));
             g->replot();
         }
     }

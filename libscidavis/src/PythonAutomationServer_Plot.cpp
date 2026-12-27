@@ -1542,9 +1542,15 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
             if (tm->frameStyle() == Legend::None && tm->numColumns() <= 1
                 && (tmBack.alpha() == 0 || tmBack == QColor(Qt::black)) && tm->angle() == 0
                 && !tm->isCellLabel() && plt) {
-                const double z = qMax(0.25, plt->displayFontScale());
-                tmText.adjust(qMin(qRound(7.0 * z), tmLocal.width() / 4), 0,
-                              -qMin(qRound(15.0 * z), tmLocal.width() / 2), 0);
+                const QRect ink = tm->filledRect();
+                if (ink.width() < tmLocal.width()) {
+                    tmText.setLeft(ink.left());
+                    tmText.setRight(ink.right());
+                } else {
+                    const double z = qMax(0.25, plt->displayFontScale());
+                    tmText.adjust(qMin(qRound(7.0 * z), tmLocal.width() / 4), 0,
+                                  -qMin(qRound(15.0 * z), tmLocal.width() / 2), 0);
+                }
             }
 
             if (diagnose && tm->isVisible() && tmLocal.isValid() && !tm->text().trimmed().isEmpty()) {
@@ -1577,7 +1583,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                     .arg(li),
                             det);
                 }
-                if (legVis && legLocalRect.isValid() && tmLocal.intersects(legLocalRect)) {
+                if (legVis && legLocalRect.isValid() && tmText.intersects(legLocalRect)) {
                     QJsonObject det;
                     det[QStringLiteral("marker_id")] = tid;
                     det[QStringLiteral("marker_index")] = tIdx;
