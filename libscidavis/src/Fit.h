@@ -31,6 +31,7 @@
 
 #include <QObject>
 #include <QMap>
+#include <QVariantMap>
 #include <QVector>
 
 #include "Filter.h"
@@ -168,6 +169,15 @@ public:
     virtual void guessInitialValues() {};
 
     void setAlgorithm(Algorithm s) { d_solver = s; };
+
+    //! The settings of this fit, to be called before fit(), in a form that can be stored with a
+    //! recalculation link. The start values, fixed values, bounds, constraint and weighting are
+    //! only contained with userChoices; without them they are found afresh from the data.
+    QVariantMap settings(bool userChoices = true) const;
+    //! Applies settings() to a fit that has its data. With freshStart the start values of the
+    //! free parameters are guessed from the data. false: the weights or the constraint cannot
+    //! be used.
+    bool applySettings(const QVariantMap &settings, bool freshStart = false);
 
     //! Specifies weather the result of the fit is a function curve
     void generateFunction(bool yes, int points = 100);

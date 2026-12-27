@@ -3178,6 +3178,95 @@ bool Fit::dataLooksLikeDip(const std::vector<double> &y)
     return (median - yMin) > (yMax - median) && (endBase - yMin) > (yMax - endBase);
 }
 
+QVariantMap Fit::settings(bool userChoices) const
+{
+    QVariantMap s{ { QStringLiteral("algorithm"), int(d_solver) },
+                   { QStringLiteral("tolerance"), d_tolerance },
+                   { QStringLiteral("maxIterations"), d_max_iterations },
+                   { QStringLiteral("scaleErrors"), d_scale_errors },
+                   { QStringLiteral("generateFunction"), d_gen_function },
+                   { QStringLiteral("points"), d_points } };
+    if (!userChoices)
+        return s;
+
+    QVariantList start, fixed, lower, upper;
+    for (unsigned i = 0; i < d_p; ++i) {
+        const double v = d_param_init ? gsl_vector_get(d_param_init, i)
+                                      : std::numeric_limits<double>::quiet_NaN();
+        if (std::isfinite(v))
+            start << v;
+        fixed << isParameterFixed(int(i));
+        // as text: JSON has no infinite numbers
+        double lo = 0.0, hi = 0.0;
+        const bool bounded = hasParameterBounds(int(i), &lo, &hi);
+        lower << (bounded ? QString::number(lo, 'g', 17) : QString());
+        upper << (bounded ? QString::number(hi, 'g', 17) : QString());
+    }
+    if (start.size() == int(d_p)
+        && (d_all_guesses_set || unsigned(d_explicit_init_vals.size()) >= d_p))
+        s.insert(QStringLiteral("start"), start);
+    s.insert(QStringLiteral("fixed"), fixed);
+    s.insert(QStringLiteral("lower"), lower);
+    s.insert(QStringLiteral("upper"), upper);
+    s.insert(QStringLiteral("constraint"), d_linear_constraint_expr);
+    if (d_explicit_weighting) {
+        s.insert(QStringLiteral("weighting"), int(d_weighting_method));
+        s.insert(QStringLiteral("weightColumn"), d_weighting_col);
+    } else {
+        s.insert(QStringLiteral("errorSource"), int(d_y_error_source));
+        if (d_y_error_source == CustomErrors)
+            s.insert(QStringLiteral("weightColumn"), d_y_error_dataset);
+    }
+    return s;
+}
+
+bool Fit::applySettings(const QVariantMap &s, bool freshStart)
+{
+    d_solver = static_cast<Algorithm>(s.value(QStringLiteral("algorithm"), int(d_solver)).toInt());
+    d_tolerance = s.value(QStringLiteral("tolerance"), d_tolerance).toDouble();
+    d_max_iterations = s.value(QStringLiteral("maxIterations"), d_max_iterations).toInt();
+    scaleErrors(s.value(QStringLiteral("scaleErrors"), d_scale_errors).toBool());
+    generateFunction(s.value(QStringLiteral("generateFunction"), d_gen_function).toBool(),
+                     s.value(QStringLiteral("points"), d_points).toInt());
+
+    const QVariantList start = s.value(QStringLiteral("start")).toList();
+    const QVariantList fixed = s.value(QStringLiteral("fixed")).toList();
+    const QStringList lower = s.value(QStringLiteral("lower")).toStringList();
+    const QStringList upper = s.value(QStringLiteral("upper")).toStringList();
+    const bool hasStart = d_param_init && start.size() == int(d_p);
+    if (hasStart && !freshStart) {
+        std::vector<double> values;
+        for (const QVariant &v : start)
+            values.push_back(v.toDouble());
+        setInitialGuesses(values.data());
+    } else {
+        guessInitialValues();
+    }
+    for (int i = 0; i < int(d_p); ++i) {
+        if (i < fixed.size() && fixed[i].toBool()) {
+            setParameterFixed(i);
+            if (hasStart && freshStart)
+                setInitialGuess(i, fromInternalParameter(i, start[i].toDouble()));
+        }
+        if (i < lower.size() && i < upper.size() && !(lower[i].isEmpty() && upper[i].isEmpty()))
+            setParameterBounds(i, lower[i].toDouble(), upper[i].toDouble());
+    }
+
+    const QString column = s.value(QStringLiteral("weightColumn")).toString();
+    if (s.contains(QStringLiteral("weighting"))) {
+        if (!setWeightingMethod(
+                    static_cast<WeightingMethod>(s.value(QStringLiteral("weighting")).toInt()),
+                    column))
+            return false;
+    } else if (s.contains(QStringLiteral("errorSource"))) {
+        if (!setYErrorSource(
+                    static_cast<ErrorSource>(s.value(QStringLiteral("errorSource")).toInt()),
+                    column, true))
+            return false;
+    }
+    return setLinearConstraintExpr(s.value(QStringLiteral("constraint")).toString());
+}
+
 void Fit::generateFunction(bool yes, int points)
 {
     d_gen_function = yes;

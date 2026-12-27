@@ -11,6 +11,7 @@
 #include "ApplicationWindow_Internal.h"
 #include "CurveMathTools.h"
 #include "Differentiation.h"
+#include "ExponentialFit.h"
 #include "FunctionCurve.h"
 #include "Graph.h"
 #include "I18nJapanese.h"
@@ -26,6 +27,7 @@
 #include "PlotCurve.h"
 #include "PolynomialFit.h"
 #include "SafeModalDialog.h"
+#include "SigmoidalFit.h"
 #include "SmoothFilter.h"
 #include "Table.h"
 #include "Workbook.h"
@@ -83,6 +85,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <numeric>
 #include <vector>
 
@@ -821,6 +824,16 @@ RecalcManager *RecalcManager::existing(ApplicationWindow *app)
     return reg.perWindow.value(app, nullptr);
 }
 
+namespace {
+//! The text a fit writes on the graph itself (not the result box of the fit dialog) keeps its
+//! place: it was not put clear of the data, and looking for such a place takes very long for the
+//! large text of several peaks.
+bool summaryStaysInPlace(const QVariantMap &params)
+{
+    return params.contains(QStringLiteral("legendText"));
+}
+} // namespace
+
 RecalcManager *RecalcManager::instance(ApplicationWindow *app)
 {
     RecalcManagerRegistry &reg = recalcRegistry();
@@ -854,7 +867,7 @@ RecalcManager *RecalcManager::instance(ApplicationWindow *app)
             Plot *pw = g->plotWidget();
             if (!pw)
                 continue;
-            Legend *sumMrk = (lnk.summaryMarkerId >= 0
+            Legend *sumMrk = (lnk.summaryMarkerId >= 0 && !summaryStaysInPlace(lnk.params)
                               && g->textMarkerKeys().contains(lnk.summaryMarkerId))
                     ? dynamic_cast<Legend *>(pw->marker(lnk.summaryMarkerId))
                     : nullptr;
@@ -1120,6 +1133,41 @@ void RecalcManager::connectLinkSources(Graph *g, Table *srcTable, Table *resultT
                 Qt::UniqueConnection);
 }
 
+namespace {
+//! Full name of the column with the weights of a fit link (empty without weights).
+QString weightColumn(const QVariantMap &params)
+{
+    return params.value(QStringLiteral("fit")).toMap().value(QStringLiteral("weightColumn")).toString();
+}
+
+void setWeightColumn(QVariantMap &params, const QString &column)
+{
+    QVariantMap fit = params.value(QStringLiteral("fit")).toMap();
+    fit.insert(QStringLiteral("weightColumn"), column);
+    params.insert(QStringLiteral("fit"), fit);
+}
+} // namespace
+
+void RecalcManager::bindWeightTable(RecalcLink &link)
+{
+    const QString column = weightColumn(link.params);
+    link.weightTable = (column.isEmpty() || !link.app) ? nullptr : link.app->table(column);
+    connectLinkSources(nullptr, link.weightTable);
+}
+
+void RecalcManager::storeSelectedRange(Graph *g, const QString &curveTitle, QVariantMap &params)
+{
+    if (!g || !g->rangeSelectorsEnabled())
+        return;
+    double from = 0.0, to = 0.0;
+    g->range(g->curveIndex(g->curve(curveTitle)), from, to);
+    const PlotCurve::DataBounds all = PlotCurve::dataBounds(g->curve(curveTitle));
+    if (from < to && (from > all.minX || to < all.maxX)) {
+        params.insert(QStringLiteral("xFrom"), from);
+        params.insert(QStringLiteral("xTo"), to);
+    }
+}
+
 int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTable,
                                 const QString &srcCurveTitle, const QString &outCurveTitle,
                                 OpType op, const QVariantMap &params, Table *resultTable,
@@ -1196,6 +1244,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
             const int existingId = existing.id;
             existing.app = effApp;
             existing.params = params;
+            bindWeightTable(existing);
             existing.resultTable = resultTable;
             existing.plotTable = plotTable;
             existing.mode = mode;
@@ -1224,6 +1273,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
     link.desiredOutTitle = outCurveTitle;
     link.op = op;
     link.params = params;
+    bindWeightTable(link);
     link.resultTable = resultTable;
     link.plotTable = plotTable;
     link.mode = mode;
@@ -1259,6 +1309,18 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
     if (gGuard)
         updateLockBadge(gGuard.data());
     return newId;
+}
+
+void RecalcManager::setLinkSummaryMarker(int linkId, const Legend *marker)
+{
+    const int idx = findLinkIndexById(linkId);
+    Graph *g = idx >= 0 ? d_links[idx].graph.data() : nullptr;
+    if (!g || !marker)
+        return;
+    for (int key : g->textMarkerKeys()) {
+        if (g->textMarker(key) == marker)
+            d_links[idx].summaryMarkerId = key;
+    }
 }
 
 void RecalcManager::setLinkSummaryMarkerId(int linkId, long markerId)
@@ -1414,7 +1476,8 @@ void RecalcManager::processTableDataModified(Table *t, const QString &colName, q
         if (!srcTbl)
             return;
         for (const RecalcLink &lnk : d_links) {
-            if (!isLinkAlive(lnk) || lnk.srcTable != srcTbl || lnk.resultTable == srcTbl)
+            if (!isLinkAlive(lnk) || (lnk.srcTable != srcTbl && lnk.weightTable != srcTbl)
+                || lnk.resultTable == srcTbl)
                 continue;
             if (!queuedIds.contains(lnk.id)) {
                 queuedIds.insert(lnk.id);
@@ -1441,7 +1504,7 @@ void RecalcManager::processTableDataModified(Table *t, const QString &colName, q
         if (curIdx < 0 || !isLinkAlive(d_links[curIdx]))
             continue;
 
-        if (minModSeq > 0 && d_links[curIdx].srcTable == t
+        if (minModSeq > 0 && (d_links[curIdx].srcTable == t || d_links[curIdx].weightTable == t)
             && d_links[curIdx].lastExecSeq >= minModSeq) {
             continue;
         }
@@ -1525,6 +1588,26 @@ void RecalcManager::onGraphDestroyed(QObject *obj)
     pruneDeadLinks();
 }
 
+namespace {
+//! The models the Nonlinear Curve Fit dialog fits with a class of its own (see
+//! FitDialog::fitBuiltInFunction()); nullptr for the models of NonLinearFit.
+std::unique_ptr<Fit> createDialogFitter(ApplicationWindow *app, Graph *g, const QString &model)
+{
+    Fit *fitter = nullptr;
+    if (model == QLatin1String("ExpDecay1") || model == QLatin1String("ExpGrowth"))
+        fitter = new ExponentialFit(app, g, model == QLatin1String("ExpGrowth"));
+    else if (model == QLatin1String("ExpDecay2"))
+        fitter = new TwoExpFit(app, g);
+    else if (model == QLatin1String("ExpDecay3"))
+        fitter = new ThreeExpFit(app, g);
+    else if (model == QLatin1String("Boltzmann"))
+        fitter = new SigmoidalFit(app, g);
+    else if (model == QLatin1String("GaussAmp"))
+        fitter = new GaussAmpFit(app, g);
+    return std::unique_ptr<Fit>(fitter);
+}
+} // namespace
+
 bool RecalcManager::executeLink(RecalcLink &link)
 {
     if (d_recalculating || Table::isUndoRedoReplaying())
@@ -1554,6 +1637,14 @@ bool RecalcManager::executeLink(RecalcLink &link)
     bool hasSavedPen = false;
     QPen savedPen;
     QString oldLegendLabel;
+    //! Peak and band curves of the previous result: their names and looks are kept.
+    struct OldExtra
+    {
+        QString title;
+        QPen pen;
+        QString legendLabel;
+    };
+    QVector<OldExtra> oldExtras;
     QVector<long> oldExtraKeys;
     QStringList oldExtraBandBases;
     bool hasUserSummaryOrigin = false;
@@ -1595,6 +1686,22 @@ bool RecalcManager::executeLink(RecalcLink &link)
             beforeKeys.append(g->curveKey(i));
         srcCurvePtr = g->curve(srcCurve);
 
+        //! Text of the legend line of a curve (empty without one).
+        auto legendLabelOf = [g](int curveIndex) -> QString {
+            Legend *leg = g->legend();
+            if (!leg || curveIndex < 0)
+                return QString();
+            const QStringList legLines = leg->text().split(QLatin1Char('\n'));
+            for (const QString &ln : legLines) {
+                for (const char *token : { "\\c{%1}", "\\p{%1}", "\\l(%1)" }) {
+                    const QString prefix = QString::fromLatin1(token).arg(curveIndex + 1);
+                    if (ln.startsWith(prefix))
+                        return ln.mid(prefix.length());
+                }
+            }
+            return QString();
+        };
+
         oldOutTitle = link.outCurveTitle;
         QwtPlotCurve *oldOutCurve = oldOutTitle.isEmpty() ? nullptr : g->curve(oldOutTitle);
         if (oldOutCurve == srcCurvePtr)
@@ -1607,29 +1714,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
                 oldOutTable = oldDc->table();
             savedPen = oldOutCurve->pen();
             hasSavedPen = true;
-            if (Legend *leg = g->legend()) {
-                if (oldIdx >= 0) {
-                    const QString nStr = QString::number(oldIdx + 1);
-                    const QStringList legLines = leg->text().split(QLatin1Char('\n'));
-                    for (const QString &ln : legLines) {
-                        const QString cPfx = QStringLiteral("\\c{%1}").arg(nStr);
-                        const QString pPfx = QStringLiteral("\\p{%1}").arg(nStr);
-                        const QString lPfx = QStringLiteral("\\l(%1)").arg(nStr);
-                        if (ln.startsWith(cPfx)) {
-                            oldLegendLabel = ln.mid(cPfx.length());
-                            break;
-                        }
-                        if (ln.startsWith(pPfx)) {
-                            oldLegendLabel = ln.mid(pPfx.length());
-                            break;
-                        }
-                        if (ln.startsWith(lPfx)) {
-                            oldLegendLabel = ln.mid(lPfx.length());
-                            break;
-                        }
-                    }
-                }
-            }
+            oldLegendLabel = legendLabelOf(oldIdx);
         }
         for (const QString &extraTitle : link.extraCurveTitles) {
             QwtPlotCurve *ec = extraTitle.isEmpty() ? nullptr : g->curve(extraTitle);
@@ -1637,8 +1722,10 @@ bool RecalcManager::executeLink(RecalcLink &link)
                 const int eIdx = indexOfCurvePtr(g, ec);
                 if (eIdx >= 0) {
                     const long eKey = g->curveKey(eIdx);
-                    if (!oldExtraKeys.contains(eKey))
+                    if (!oldExtraKeys.contains(eKey)) {
                         oldExtraKeys.append(eKey);
+                        oldExtras.append({ extraTitle, ec->pen(), legendLabelOf(eIdx) });
+                    }
                 }
             }
             static const QStringList bandSuffixes = { QStringLiteral("_PredUpper"),
@@ -1703,6 +1790,123 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
     }
 
+    // X range of a graph link. Without a stored range all of the curve is used, not the part that
+    // happens to be chosen with the graph's data selectors at the moment.
+    double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
+    double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
+    bool hasRange = link.params.contains(QStringLiteral("xFrom"))
+            && link.params.contains(QStringLiteral("xTo")) && xFrom < xTo;
+    if (!hasRange && g && g->rangeSelectorsEnabled()) {
+        const PlotCurve::DataBounds all = PlotCurve::dataBounds(srcCurvePtr);
+        xFrom = all.minX;
+        xTo = all.maxX;
+        hasRange = xFrom < xTo;
+    }
+
+    std::function<void()> discardRunCurves; // removes the curves drawn since beforeKeys
+    std::unique_ptr<Fit> linkFit;
+    // Runs the fit of the link and takes over its results. A link made by this version has the
+    // settings of the first fit in params["fit"]; an older one is run with the defaults.
+    auto runFit = [&](const std::function<std::unique_ptr<Fit>()> &make, int defaultPoints,
+                      int minPoints) -> bool {
+        const QVariantMap settings = link.params.value(QStringLiteral("fit")).toMap();
+        auto prepare = [&](bool freshStart) -> std::unique_ptr<Fit> {
+            std::unique_ptr<Fit> f = make();
+            f->setSilent(true);
+            f->setProperty("_tg_skip_poly_legend", true);
+            if (!g)
+                f->suppressCurveOutput(true);
+            const bool dataOk = !g ? f->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow,
+                                                         wsEndRow, wsXLo, wsXHi)
+                    : hasRange     ? f->setDataFromCurve(srcCurve, xFrom, xTo)
+                                   : f->setDataFromCurve(srcCurve);
+            if (!dataOk || f->error())
+                return nullptr;
+            if (auto *peakFit = dynamic_cast<MultiPeakFit *>(f.get())) {
+                const double prominence =
+                        link.params.value(QStringLiteral("prominence"), 0.08).toDouble();
+                if (link.params.value(QStringLiteral("autoCount")).toBool())
+                    peakFit->autoDetectAndUpdateNumPeaks(
+                            link.params.value(QStringLiteral("maxPeaks"), 10).toInt(), prominence);
+                else
+                    peakFit->autoDetectPeaks(peakFit->peaks(), prominence);
+            }
+            f->setOutputPrecision(app->fit_output_precision);
+            const double confLevel =
+                    link.params.value(QStringLiteral("confLevel"), 0.95).toDouble();
+            if (link.params.value(QStringLiteral("confBand"), false).toBool())
+                f->enableConfidenceBand(true, confLevel);
+            if (link.params.value(QStringLiteral("predBand"), false).toBool())
+                f->enablePredictionBand(true, confLevel);
+            if (settings.isEmpty()) {
+                f->guessInitialValues();
+                f->scaleErrors(link.params.value(QStringLiteral("scaleErrors"),
+                                                 app->fit_scale_errors)
+                                       .toBool());
+                f->generateFunction(
+                        link.params.value(QStringLiteral("generateFunction"), true).toBool(),
+                        std::max(minPoints, link.params.value(QStringLiteral("points"),
+                                                              defaultPoints)
+                                                    .toInt()));
+            } else if (!f->applySettings(settings, freshStart)) {
+                return nullptr;
+            }
+            return f;
+        };
+
+        linkFit = prepare(false);
+        if (!linkFit)
+            return false;
+        linkFit->fit();
+
+        // The stored start values fit the data of that time. When the fit is no longer good with
+        // them (the data moved, a file with other data was read in), values guessed from the data
+        // are tried as well and kept if they lead to a better fit.
+        if (settings.contains(QStringLiteral("start"))) {
+            const bool failed = !(linkFit->chiSquare() >= 0.0);
+            const double r2 = settings.value(QStringLiteral("r2"), qQNaN()).toDouble();
+            if (failed
+                || (std::isfinite(r2)
+                    && (!linkFit->converged() || linkFit->rSquare() < r2 - 0.1))) {
+                std::unique_ptr<Fit> trial = prepare(true);
+                if (trial) {
+                    trial->suppressCurveOutput(true);
+                    trial->fit();
+                }
+                if (trial && trial->converged() && trial->chiSquare() >= 0.0
+                    && (failed || trial->chiSquare() < linkFit->chiSquare())) {
+                    discardRunCurves();
+                    linkFit = prepare(true);
+                    linkFit->fit();
+                }
+            }
+        }
+
+        fitParamNames = linkFit->parameterNames();
+        fitVals = linkFit->results();
+        fitErrs = linkFit->errors();
+        fitR2 = linkFit->rSquare();
+        fitChi2 = linkFit->reducedChiSquare();
+        fitDof = linkFit->degreesOfFreedom();
+        fitRss = linkFit->rss();
+        if (link.params.value(QStringLiteral("plotBaseline")).toBool()
+            && linkFit->chiSquare() >= 0.0) {
+            if (auto *peakFit = dynamic_cast<MultiPeakFit *>(linkFit.get()))
+                peakFit->insertBaselineCurve();
+        }
+        if (link.params.contains(QStringLiteral("legendText"))) {
+            // PolynomialFit writes the details of the fit too when results go to the graph
+            QScopedValueRollback<bool> details(
+                    app->pasteFitResultsToPlot,
+                    link.params.value(QStringLiteral("legendText")).toString()
+                            == QLatin1String("details"));
+            summaryBoxText = linkFit->legendInfo();
+        } else {
+            summaryBoxText = linkFit->formatFitSummaryBoxText();
+        }
+        return true;
+    };
+
     auto runOp = [&]() -> bool {
     struct NonInteractiveScopeGuard
     {
@@ -1725,185 +1929,86 @@ bool RecalcManager::executeLink(RecalcLink &link)
         NonInteractiveScopeGuard &operator=(const NonInteractiveScopeGuard &) = delete;
     } nonInteractiveGuard;
 
+    const bool storedFit = link.params.contains(QStringLiteral("fit"));
     switch (link.op) {
-    case OpLinearFit: {
-        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
-                && link.params.contains(QStringLiteral("xTo"));
-        const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
-        const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
-        LinearFit fitter(app, g);
-        fitter.setSilent(true);
-        fitter.setApparentFit(link.params.value(QStringLiteral("apparent"), false).toBool());
-        bool dataOk = false;
-        if (g) {
-            dataOk = (hasRange && xFrom < xTo)
-                    ? fitter.setDataFromCurve(srcCurve, xFrom, xTo)
-                    : fitter.setDataFromCurve(srcCurve);
-        } else {
-            dataOk = fitter.setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, wsXLo,
-                                             wsXHi);
-        }
-        if (!dataOk || fitter.error())
-            return false;
-        int pts = link.params.value(QStringLiteral("points"),
-                                    app->d_2_linear_fit_points ? 2 : std::max(2, app->fitPoints))
-                          .toInt();
-        bool genFn = g && link.params.value(QStringLiteral("generateFunction"), true).toBool();
-        fitter.scaleErrors(link.params.value(QStringLiteral("scaleErrors"), app->fit_scale_errors)
-                                   .toBool());
-        fitter.setOutputPrecision(app->fit_output_precision);
-        fitter.generateFunction(genFn, std::max(2, pts));
-        const double confLevel = link.params.value(QStringLiteral("confLevel"), 0.95).toDouble();
-        if (link.params.value(QStringLiteral("confBand"), false).toBool())
-            fitter.enableConfidenceBand(true, confLevel);
-        if (link.params.value(QStringLiteral("predBand"), false).toBool())
-            fitter.enablePredictionBand(true, confLevel);
-        fitter.fit();
-        fitParamNames = fitter.parameterNames();
-        fitVals = fitter.results();
-        fitErrs = fitter.errors();
-        fitR2 = fitter.rSquare();
-        fitChi2 = fitter.reducedChiSquare();
-        fitDof = fitter.degreesOfFreedom();
-        fitRss = fitter.rss();
-        summaryBoxText = fitter.formatFitSummaryBoxText();
-        break;
-    }
-    case OpPolyFit: {
-        int order = std::max(1, link.params.value(QStringLiteral("order"), 2).toInt());
-        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
-                && link.params.contains(QStringLiteral("xTo"));
-        const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
-        const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
-        QString cTitle = srcCurve;
-        PolynomialFit fitter(app, g, order, false);
-        fitter.setSilent(true);
-        if (!g)
-            fitter.suppressCurveOutput(true);
-        bool dataOk = false;
-        if (g) {
-            dataOk = (hasRange && xFrom < xTo)
-                    ? fitter.setDataFromCurve(cTitle, xFrom, xTo)
-                    : fitter.setDataFromCurve(cTitle);
-        } else {
-            dataOk = fitter.setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, wsXLo,
-                                             wsXHi);
-        }
-        if (!dataOk || fitter.error())
-            return false;
-        int pts = std::max(2, link.params.value(QStringLiteral("points"), app->fitPoints).toInt());
-        bool genFn = g && link.params.value(QStringLiteral("generateFunction"), true).toBool();
-        fitter.scaleErrors(link.params.value(QStringLiteral("scaleErrors"), app->fit_scale_errors)
-                                   .toBool());
-        fitter.setOutputPrecision(app->fit_output_precision);
-        fitter.generateFunction(genFn, pts);
-        const double confLevel = link.params.value(QStringLiteral("confLevel"), 0.95).toDouble();
-        if (link.params.value(QStringLiteral("confBand"), false).toBool())
-            fitter.enableConfidenceBand(true, confLevel);
-        if (link.params.value(QStringLiteral("predBand"), false).toBool())
-            fitter.enablePredictionBand(true, confLevel);
-        fitter.fit();
-        fitParamNames = PolynomialFit::generateParameterList(order);
-        fitVals = fitter.results();
-        fitErrs = fitter.errors();
-        fitR2 = fitter.rSquare();
-        fitChi2 = fitter.reducedChiSquare();
-        fitDof = fitter.degreesOfFreedom();
-        fitRss = fitter.rss();
-        summaryBoxText = fitter.formatFitSummaryBoxText();
-        break;
-    }
-    case OpNonLinearBuiltIn: {
-        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
-                && link.params.contains(QStringLiteral("xTo"));
-        const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
-        const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
-        NonLinearFit fitter(app, g);
-        fitter.setSilent(true);
-        QString modelName =
-                link.params.value(QStringLiteral("model"), QStringLiteral("GaussAmp")).toString();
-        QStringList resolvedParamNames;
-        if (fitter.setBuiltInModel(modelName)) {
-            resolvedParamNames = NonLinearFit::builtInModelParameters(modelName);
-        } else {
-            QString formula = link.params.value(QStringLiteral("formula")).toString();
-            QStringList pList = link.params.value(QStringLiteral("paramNames")).toStringList();
-            if (!formula.isEmpty() && !pList.isEmpty()) {
-                fitter.setParametersList(pList);
-                fitter.setFormula(formula);
-                resolvedParamNames = pList;
-            } else {
-                fitter.setBuiltInModel(QStringLiteral("GaussAmp"));
-                resolvedParamNames =
-                        NonLinearFit::builtInModelParameters(QStringLiteral("GaussAmp"));
-            }
-        }
-        const bool dataOk = (hasRange && xFrom < xTo)
-                ? fitter.setDataFromCurve(srcCurve, xFrom, xTo)
-                : fitter.setDataFromCurve(srcCurve);
-        if (!dataOk || fitter.error())
-            return false;
-        fitter.guessInitialValues();
-        fitter.scaleErrors(link.params.value(QStringLiteral("scaleErrors"), app->fit_scale_errors)
-                                   .toBool());
-        fitter.setOutputPrecision(app->fit_output_precision);
-        int pts = std::max(20, link.params.value(QStringLiteral("points"), app->fitPoints).toInt());
-        fitter.generateFunction(link.params.value(QStringLiteral("generateFunction"), true).toBool(),
-                                pts);
-        const double confLevel = link.params.value(QStringLiteral("confLevel"), 0.95).toDouble();
-        if (link.params.value(QStringLiteral("confBand"), false).toBool())
-            fitter.enableConfidenceBand(true, confLevel);
-        if (link.params.value(QStringLiteral("predBand"), false).toBool())
-            fitter.enablePredictionBand(true, confLevel);
-        fitter.fit();
-        fitParamNames = resolvedParamNames;
-        fitVals = fitter.results();
-        fitErrs = fitter.errors();
-        fitR2 = fitter.rSquare();
-        fitChi2 = fitter.reducedChiSquare();
-        fitDof = fitter.degreesOfFreedom();
-        fitRss = fitter.rss();
-        summaryBoxText = fitter.formatFitSummaryBoxText();
-        break;
-    }
-    case OpMultiPeakFit: {
-        int profile = link.params.value(QStringLiteral("profile"), int(MultiPeakFit::Gauss)).toInt();
-        int peaks = std::max(1, link.params.value(QStringLiteral("peaks"), 2).toInt());
-        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
-                && link.params.contains(QStringLiteral("xTo"));
-        const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
-        const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
-        MultiPeakFit fitter(app, g, static_cast<MultiPeakFit::PeakProfile>(profile), peaks);
-        fitter.setSilent(true);
-        fitter.enablePeakCurves(link.params.value(QStringLiteral("peakCurves"), false).toBool());
-        const bool dataOk = (hasRange && xFrom < xTo)
-                ? fitter.setDataFromCurve(srcCurve, xFrom, xTo)
-                : fitter.setDataFromCurve(srcCurve);
-        if (!dataOk)
-            return false;
-        double prom = link.params.value(QStringLiteral("prominence"), 0.08).toDouble();
-        fitter.autoDetectPeaks(peaks, prom);
-        fitter.scaleErrors(link.params.value(QStringLiteral("scaleErrors"), app->fit_scale_errors)
-                                   .toBool());
-        fitter.setOutputPrecision(app->fit_output_precision);
-        fitter.generateFunction(link.params.value(QStringLiteral("generateFunction"), true).toBool(),
-                                std::max(50, link.params.value(QStringLiteral("points"), 200).toInt()));
-        const double confLevel = link.params.value(QStringLiteral("confLevel"), 0.95).toDouble();
-        if (link.params.value(QStringLiteral("confBand"), false).toBool())
-            fitter.enableConfidenceBand(true, confLevel);
-        if (link.params.value(QStringLiteral("predBand"), false).toBool())
-            fitter.enablePredictionBand(true, confLevel);
-        fitter.fit();
-        fitParamNames = MultiPeakFit::generateParameterList(peaks);
-        fitVals = fitter.results();
-        fitErrs = fitter.errors();
-        fitR2 = fitter.rSquare();
-        fitChi2 = fitter.reducedChiSquare();
-        fitDof = fitter.degreesOfFreedom();
-        fitRss = fitter.rss();
-        summaryBoxText = fitter.formatFitSummaryBoxText();
-        break;
-    }
+    case OpLinearFit:
+        return runFit(
+                [&]() {
+                    std::unique_ptr<LinearFit> fitter(new LinearFit(app, g));
+                    fitter->setApparentFit(
+                            link.params.value(QStringLiteral("apparent"), false).toBool());
+                    return fitter;
+                },
+                app->d_2_linear_fit_points ? 2 : app->fitPoints, 2);
+    case OpPolyFit:
+        return runFit(
+                [&]() {
+                    const int order =
+                            std::max(1, link.params.value(QStringLiteral("order"), 2).toInt());
+                    return std::unique_ptr<Fit>(new PolynomialFit(
+                            app, g, order,
+                            link.params.value(QStringLiteral("showFormula"), false).toBool()));
+                },
+                app->fitPoints, 2);
+    case OpNonLinearBuiltIn:
+        return runFit(
+                [&]() -> std::unique_ptr<Fit> {
+                    const QString model =
+                            link.params.value(QStringLiteral("model"), QStringLiteral("GaussAmp"))
+                                    .toString();
+                    if (storedFit) {
+                        if (std::unique_ptr<Fit> engine = createDialogFitter(app, g, model))
+                            return engine;
+                    }
+                    std::unique_ptr<NonLinearFit> fitter(new NonLinearFit(app, g));
+                    if (!fitter->setBuiltInModel(model)) {
+                        const QString formula =
+                                link.params.value(QStringLiteral("formula")).toString();
+                        const QStringList names =
+                                link.params.value(QStringLiteral("paramNames")).toStringList();
+                        if (!formula.isEmpty() && !names.isEmpty()) {
+                            fitter->setParametersList(names);
+                            fitter->setFormula(formula);
+                        } else {
+                            fitter->setBuiltInModel(QStringLiteral("GaussAmp"));
+                        }
+                    }
+                    return fitter;
+                },
+                app->fitPoints, 20);
+    case OpMultiPeakFit:
+        return runFit(
+                [&]() -> std::unique_ptr<Fit> {
+                    const auto profile = static_cast<MultiPeakFit::PeakProfile>(
+                            link.params.value(QStringLiteral("profile"), int(MultiPeakFit::Gauss))
+                                    .toInt());
+                    if (link.params.value(QStringLiteral("singlePeak")).toBool()) {
+                        if (profile == MultiPeakFit::Lorentz)
+                            return std::unique_ptr<Fit>(new LorentzFit(app, g));
+                        return std::unique_ptr<Fit>(new GaussFit(app, g));
+                    }
+                    std::unique_ptr<MultiPeakFit> fitter(new MultiPeakFit(
+                            app, g, profile,
+                            std::max(1, link.params.value(QStringLiteral("peaks"), 2).toInt())));
+                    fitter->enablePeakCurves(
+                            link.params.value(QStringLiteral("peakCurves"), false).toBool());
+                    if (storedFit)
+                        fitter->setPeakCurvesColor(app->peakCurvesColor);
+                    if (link.params.contains(QStringLiteral("baselineMode"))) {
+                        fitter->setLorentzFraction(
+                                link.params.value(QStringLiteral("voigtMu")).toDouble());
+                        fitter->setPearsonShape(
+                                link.params.value(QStringLiteral("pearsonM")).toDouble());
+                        fitter->setAsymmetryFactor(
+                                link.params.value(QStringLiteral("asymAlpha")).toDouble());
+                        fitter->setTailFactor(
+                                link.params.value(QStringLiteral("tailTau")).toDouble());
+                        fitter->setBaselineMode(static_cast<MultiPeakFit::BaselineMode>(
+                                link.params.value(QStringLiteral("baselineMode")).toInt()));
+                    }
+                    return fitter;
+                },
+                200, 50);
     case OpSmooth: {
         int method = link.params
                              .value(QStringLiteral("method"), int(SmoothFilter::SavitzkyGolay))
@@ -1912,11 +2017,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         if (g) {
             // The X range chosen in the dialog is part of the link (N1-07); without one the
             // whole curve is smoothed.
-            const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
-                    && link.params.contains(QStringLiteral("xTo"));
-            const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
-            const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
-            sf.reset((hasRange && xFrom < xTo)
+            sf.reset(hasRange
                              ? new SmoothFilter(app, g, srcCurve, xFrom, xTo, method)
                              : new SmoothFilter(app, g, srcCurve, method));
         } else {
@@ -1930,15 +2031,16 @@ bool RecalcManager::executeLink(RecalcLink &link)
         int pts = std::max(1, link.params.value(QStringLiteral("points"), 5).toInt());
         if (method == int(SmoothFilter::SavitzkyGolay)) {
             int rightPts = link.params.contains(QStringLiteral("rightPoints"))
-                    ? std::max(1, link.params.value(QStringLiteral("rightPoints")).toInt())
+                    ? std::max(0, link.params.value(QStringLiteral("rightPoints")).toInt())
                     : std::max(1, pts / 2);
             int leftPts = link.params.contains(QStringLiteral("leftPoints"))
-                    ? std::max(1, link.params.value(QStringLiteral("leftPoints")).toInt())
+                    ? std::max(0, link.params.value(QStringLiteral("leftPoints")).toInt())
                     : rightPts;
+            // same steps and limits as in the dialog
+            sf->setPolynomOrder(0);
             sf->setSmoothPoints(rightPts, leftPts);
-            const int maxOrder = std::max(1, leftPts + rightPts - 1);
-            sf->setPolynomOrder(
-                    std::clamp(link.params.value(QStringLiteral("polyOrder"), 2).toInt(), 0, maxOrder));
+            sf->setPolynomOrder(std::clamp(link.params.value(QStringLiteral("polyOrder"), 2).toInt(),
+                                           0, leftPts + rightPts));
         } else if (method == int(SmoothFilter::LOWESS)) {
             sf->setLowessSpan(
                     std::clamp(link.params.value(QStringLiteral("lowessSpan"), 0.2).toDouble(), 0.01, 1.0));
@@ -1962,13 +2064,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
         break;
     }
     case OpDifferentiate: {
-        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
-                && link.params.contains(QStringLiteral("xTo"));
-        const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
-        const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
         std::unique_ptr<Differentiation> diff;
         if (g) {
-            diff.reset((hasRange && xFrom < xTo)
+            diff.reset(hasRange
                                ? new Differentiation(app, g, srcCurve, xFrom, xTo)
                                : new Differentiation(app, g, srcCurve));
         } else {
@@ -2218,13 +2316,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
     case OpInterpolate: {
         int method = std::clamp(link.params.value(QStringLiteral("method"), 0).toInt(), 0, 2);
         int pts = std::max(3, link.params.value(QStringLiteral("points"), 1000).toInt());
-        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
-                && link.params.contains(QStringLiteral("xTo"));
-        double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
-        double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
         std::unique_ptr<Interpolation> interp;
         if (g) {
-            interp.reset((hasRange && xFrom < xTo)
+            interp.reset(hasRange
                                  ? new Interpolation(app, g, srcCurve, xFrom, xTo, method)
                                  : new Interpolation(app, g, srcCurve, method));
         } else {
@@ -2247,13 +2341,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
     case OpIntegrate: {
         int method = std::clamp(link.params.value(QStringLiteral("method"), 0).toInt(), 0, 2);
         bool plotRes = g && link.params.value(QStringLiteral("plotResult"), false).toBool();
-        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
-                && link.params.contains(QStringLiteral("xTo"));
-        double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
-        double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
         std::unique_ptr<Integration> integ;
         if (g) {
-            integ.reset((hasRange && xFrom < xTo)
+            integ.reset(hasRange
                                 ? new Integration(app, g, srcCurve, xFrom, xTo)
                                 : new Integration(app, g, srcCurve));
         } else {
@@ -2272,27 +2362,13 @@ bool RecalcManager::executeLink(RecalcLink &link)
             integTo = integ->x().back();
         }
         hasIntegResult = std::isfinite(integArea);
+        summaryBoxText = QStringLiteral("%1 = %2").arg(tr("Area"),
+                                                       QLocale().toString(integArea, 'g', 6));
         break;
     }
     }
     return true;
     };
-
-    const bool opOk = runOp();
-
-    // Curves created by this run (key diff, in graph order).
-    QList<QwtPlotCurve *> addedCurves;
-    QVector<long> addedKeys;
-    if (g) {
-        for (int i = 0; i < g->curves(); ++i) {
-            const long key = g->curveKey(i);
-            QwtPlotCurve *c = g->curve(i);
-            if (c && !beforeKeys.contains(key)) {
-                addedCurves.append(c);
-                addedKeys.append(key);
-            }
-        }
-    }
 
     // True if any curve on any graph in the project (other than `ignore`) or another link uses table t.
     auto tableStillUsed = [&](Table *t, const QList<QwtPlotCurve *> &ignore) -> bool {
@@ -2357,6 +2433,30 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
     };
 
+    discardRunCurves = [&]() {
+        for (int i = g ? g->curves() - 1 : -1; i >= 0; --i) {
+            const long key = g->curveKey(i);
+            if (!beforeKeys.contains(key))
+                retireCurveByKey(key, QList<Table *>(), false);
+        }
+    };
+
+    const bool opOk = runOp();
+
+    // Curves created by this run (key diff, in graph order).
+    QList<QwtPlotCurve *> addedCurves;
+    QVector<long> addedKeys;
+    if (g) {
+        for (int i = 0; i < g->curves(); ++i) {
+            const long key = g->curveKey(i);
+            QwtPlotCurve *c = g->curve(i);
+            if (c && !beforeKeys.contains(key)) {
+                addedCurves.append(c);
+                addedKeys.append(key);
+            }
+        }
+    }
+
     QList<Table *> newTables;
     for (QwtPlotCurve *c : addedCurves) {
         if (auto *dc = dynamic_cast<DataCurve *>(c)) {
@@ -2368,8 +2468,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
     if (!opOk || (addedCurves.isEmpty() && !allowNoCurve)) {
         // Failure: discard whatever the failed run left behind and keep the old output intact.
         if (g) {
-            for (int k = addedKeys.size() - 1; k >= 0; --k)
-                retireCurveByKey(addedKeys[k], QList<Table *>(), false);
+            discardRunCurves();
             g->replot();
         }
         link.lastError = opOk ? tr("The operation produced no output curve for \"%1\".")
@@ -2400,8 +2499,19 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
     };
 
+    auto updateSummaryMarker = [&]() -> Legend * {
+        if (!g || !g->plotWidget() || link.summaryMarkerId < 0 || summaryBoxText.isEmpty()
+            || !g->textMarkerKeys().contains(link.summaryMarkerId))
+            return nullptr;
+        Legend *mrk = dynamic_cast<Legend *>(g->plotWidget()->marker(link.summaryMarkerId));
+        if (mrk)
+            mrk->setText(summaryBoxText);
+        return mrk;
+    };
+
     if (addedCurves.isEmpty() && allowNoCurve) {
         link.lastError.clear();
+        updateSummaryMarker();
         // The derivative drawn on a graph of its own reads a hidden table: rewrite it so that
         // the derivative graph follows the source (N1-03).
         Table *safePlotTable =
@@ -2505,16 +2615,47 @@ bool RecalcManager::executeLink(RecalcLink &link)
                                                   QStringLiteral("_PredLower"),
                                                   QStringLiteral("_ConfUpper"),
                                                   QStringLiteral("_ConfLower") };
+    auto bandSuffix = [](const QString &title) -> QString {
+        for (const QString &sfx : kBandCurveSuffixes) {
+            if (title.endsWith(sfx) && title.size() > sfx.size())
+                return sfx;
+        }
+        return QString();
+    };
+    auto rename = [g](QwtPlotCurve *curve, const QString &title) {
+        if (dynamic_cast<FunctionCurve *>(curve) && !g->curve(title))
+            curve->setTitle(title);
+    };
+    QHash<int, QString> legendLabels; // curve index -> text of its legend line
     for (int k = 1; k < addedCurves.size(); ++k) {
         QwtPlotCurve *ec = addedCurves[k];
+        const QString band = bandSuffix(ec->title().text());
+        if (!band.isEmpty())
+            ec->setItemAttribute(QwtPlotItem::Legend, false);
+        // The peaks follow each other in the same order as in the previous result.
+        int old = 0;
+        while (old < oldExtras.size() && bandSuffix(oldExtras[old].title) != band)
+            ++old;
+        QString label;
+        if (old < oldExtras.size()) {
+            const OldExtra previous = oldExtras.takeAt(old);
+            ec->setPen(previous.pen);
+            rename(ec, previous.title);
+            label = previous.legendLabel;
+        } else if (band.isEmpty()) {
+            // A peak more than before: the next free number
+            QString base = ec->title().text();
+            while (!base.isEmpty() && base.back().isDigit())
+                base.chop(1);
+            int number = 1;
+            while (g->curve(base + QString::number(number)))
+                ++number;
+            rename(ec, base + QString::number(number));
+        }
         const QString ecTitle = ec->title().text();
         link.extraCurveTitles.append(ecTitle);
-        for (const QString &sfx : kBandCurveSuffixes) {
-            if (ecTitle.endsWith(sfx) && ecTitle.size() > sfx.size()) {
-                ec->setItemAttribute(QwtPlotItem::Legend, false);
-                break;
-            }
-        }
+        if (band.isEmpty())
+            legendLabels.insert(indexOfCurvePtr(g, ec), label.isEmpty() ? ecTitle : label);
     }
     link.lastError.clear();
 
@@ -2554,6 +2695,11 @@ bool RecalcManager::executeLink(RecalcLink &link)
                         continue;
                     }
                 }
+                if (legendLabels.contains(ci)) {
+                    const QString rep = m.captured(0) + legendLabels.value(ci);
+                    changed = changed || ln != rep;
+                    ln = rep;
+                }
                 if (finalIdx >= 0 && ci == finalIdx) {
                     if (foundPrimaryLine) {
                         changed = true;
@@ -2585,19 +2731,17 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
     }
 
-    Plot *pw = g->plotWidget();
-    Legend *sumMrk = nullptr;
-    if (link.summaryMarkerId >= 0 && !summaryBoxText.isEmpty()
-        && g->textMarkerKeys().contains(link.summaryMarkerId) && pw) {
-        sumMrk = dynamic_cast<Legend *>(pw->marker(link.summaryMarkerId));
-        if (sumMrk)
-            sumMrk->setText(summaryBoxText);
-    }
-    finalizeRecalcGraphLayout(g, sumMrk, hasUserSummaryOrigin, userSummaryOrigin);
+    Legend *summaryBox = updateSummaryMarker();
+    finalizeRecalcGraphLayout(g, summaryStaysInPlace(link.params) ? nullptr : summaryBox,
+                              hasUserSummaryOrigin, userSummaryOrigin);
 
     Table *safeResultTable =
             (link.resultTable && link.resultTable != srcTbl) ? link.resultTable.data() : nullptr;
-    if (safeResultTable && !fitVals.empty()) {
+    if (safeResultTable && link.params.value(QStringLiteral("peakSummary")).toBool()) {
+        clearStaleMarker(safeResultTable);
+        if (auto *peakFit = dynamic_cast<MultiPeakFit *>(linkFit.get()))
+            peakFit->writePeakSummary(safeResultTable);
+    } else if (safeResultTable && !fitVals.empty()) {
         clearStaleMarker(safeResultTable);
         updateFitSummaryTable(safeResultTable, fitParamNames, fitVals, fitErrs, fitR2,
                               fitChi2, fitDof, fitRss);
@@ -2889,6 +3033,8 @@ QString RecalcManager::serializeLinksXml(const QVector<const RecalcLink *> &link
                          lnk.resultTable ? lnk.resultTable->name() : QString());
         if (lnk.plotTable)
             w.writeAttribute(QStringLiteral("plotTable"), lnk.plotTable->name());
+        if (lnk.weightTable)
+            w.writeAttribute(QStringLiteral("weightTable"), lnk.weightTable->name());
         w.writeAttribute(QStringLiteral("dirty"), lnk.dirty ? QStringLiteral("1")
                                                             : QStringLiteral("0"));
         const int smIdx =
@@ -3032,6 +3178,7 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         const QString srcTblName = mappedTableName(savedSrcTblName);
         const QString resTblName = mappedTableName(savedResTblName);
         const QString plotTblName = mappedTableName(savedPlotTblName);
+        const QString savedWeightTblName = a.value(QLatin1String("weightTable")).toString();
 
         while (!r.atEnd()) {
             r.readNext();
@@ -3144,6 +3291,13 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         link.srcTable = src;
         link.resultTable = res;
         link.plotTable = plotTbl;
+        link.weightTable = findExactTable(mappedTableName(savedWeightTblName));
+        if (link.weightTable) {
+            QString column = weightColumn(link.params);
+            remapPrefixPair(column, savedWeightTblName, link.weightTable->name());
+            setWeightColumn(link.params, column);
+            connectLinkSources(nullptr, link.weightTable);
+        }
 
         int found = -1;
         for (int i = 0; i < d_links.size(); ++i) {
@@ -3211,6 +3365,10 @@ void RecalcManager::notifyTableRenamed(const QString &oldName, const QString &ne
             lnk.desiredOutTitle = lnk.outCurveTitle;
         for (QString &extra : lnk.extraCurveTitles)
             rewriteTitleRef(g, extra, mapper, owners, nullptr);
+        const QString weights = weightColumn(lnk.params);
+        if (lnk.weightTable && owners.contains(lnk.weightTable->name())
+            && weights.startsWith(oldPrefix))
+            setWeightColumn(lnk.params, newPrefix + weights.mid(oldPrefix.size()));
         // srcTable / resultTable are tracked by pointer and need no update; dirty is untouched.
     }
 }
@@ -3244,6 +3402,9 @@ void RecalcManager::notifyColumnRenamed(const QString &tblName, const QString &o
             lnk.desiredOutTitle = lnk.outCurveTitle;
         for (QString &extra : lnk.extraCurveTitles)
             rewriteTitleRef(g, extra, mapper, owners, nullptr);
+        if (lnk.weightTable && lnk.weightTable->name() == tblName
+            && weightColumn(lnk.params) == oldTitle)
+            setWeightColumn(lnk.params, newTitle);
     }
 
     // Worksheet links name their input columns by short name in the parameters; follow the
@@ -3298,6 +3459,7 @@ void RecalcManager::repeatForAllCurves(ApplicationWindow *app, Graph *g, OpType 
                                            QColor(225, 125, 15), QColor(20, 155, 170) };
 
     for (int idx = 0; idx < sourceCurves.size(); ++idx) {
+        QVariantMap linkParams = params;
         const QString &srcTitle = sourceCurves[idx];
         auto *srcDc = dynamic_cast<DataCurve *>(g->curve(srcTitle));
         Table *srcTbl = srcDc ? srcDc->table() : nullptr;
@@ -3315,6 +3477,7 @@ void RecalcManager::repeatForAllCurves(ApplicationWindow *app, Graph *g, OpType 
                                         effApp->d_2_linear_fit_points
                                                 ? 2
                                                 : std::max(2, effApp->fitPoints));
+                linkParams.insert(QStringLiteral("fit"), fitter.settings(false));
                 fitter.fit();
             }
             break;
@@ -3326,6 +3489,7 @@ void RecalcManager::repeatForAllCurves(ApplicationWindow *app, Graph *g, OpType 
             if (!fitter.error()) {
                 fitter.setColor(outColor);
                 fitter.generateFunction(true, std::max(2, effApp->fitPoints));
+                linkParams.insert(QStringLiteral("fit"), fitter.settings(false));
                 fitter.fit();
             }
             break;
@@ -3348,6 +3512,7 @@ void RecalcManager::repeatForAllCurves(ApplicationWindow *app, Graph *g, OpType 
                 }
                 fitter.guessInitialValues();
                 fitter.generateFunction(true, std::max(20, effApp->fitPoints));
+                linkParams.insert(QStringLiteral("fit"), fitter.settings(false));
                 fitter.fit();
             }
             break;
@@ -3361,6 +3526,7 @@ void RecalcManager::repeatForAllCurves(ApplicationWindow *app, Graph *g, OpType 
                 fitter.setColor(outColor);
                 fitter.autoDetectPeaks(peaks, 0.08);
                 fitter.generateFunction(true, 200);
+                linkParams.insert(QStringLiteral("fit"), fitter.settings(false));
                 fitter.fit();
             }
             break;
@@ -3375,16 +3541,16 @@ void RecalcManager::repeatForAllCurves(ApplicationWindow *app, Graph *g, OpType 
                 int pts = std::max(3, params.value(QStringLiteral("points"), 5).toInt());
                 if (method == int(SmoothFilter::SavitzkyGolay)) {
                     int rightPts = params.contains(QStringLiteral("rightPoints"))
-                            ? std::max(1, params.value(QStringLiteral("rightPoints")).toInt())
+                            ? std::max(0, params.value(QStringLiteral("rightPoints")).toInt())
                             : std::max(1, pts / 2);
                     int leftPts = params.contains(QStringLiteral("leftPoints"))
-                            ? std::max(1, params.value(QStringLiteral("leftPoints")).toInt())
+                            ? std::max(0, params.value(QStringLiteral("leftPoints")).toInt())
                             : rightPts;
+                    sf.setPolynomOrder(0);
                     sf.setSmoothPoints(rightPts, leftPts);
-                    const int maxOrder = std::max(1, leftPts + rightPts - 1);
-                    sf.setPolynomOrder(
-                            std::clamp(params.value(QStringLiteral("polyOrder"), 2).toInt(), 1,
-                                       maxOrder));
+                    sf.setPolynomOrder(std::clamp(
+                            params.value(QStringLiteral("polyOrder"), 2).toInt(), 0,
+                            leftPts + rightPts));
                 } else {
                     sf.setSmoothPoints(pts, 0);
                 }
@@ -3600,7 +3766,7 @@ void RecalcManager::repeatForAllCurves(ApplicationWindow *app, Graph *g, OpType 
             }
         }
         if (!newOut.isEmpty() && srcTbl && mgr->recalcMode() != Disabled)
-            mgr->registerLink(effApp, g, srcTbl, srcTitle, newOut, op, params, opResultTbl);
+            mgr->registerLink(effApp, g, srcTbl, srcTitle, newOut, op, linkParams, opResultTbl);
     }
 
     g->replot();
@@ -5026,6 +5192,7 @@ void LinearFitXDialog::accept()
     if (!dataOk || fitter->error())
         return;
 
+    const QVariantMap fitSettings = fitter->settings(false);
     fitter->fit();
     Legend *sumMrk = nullptr;
     if (g && d_summary_box_check->isChecked())
@@ -5050,6 +5217,7 @@ void LinearFitXDialog::accept()
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("points"), pts);
         linkParams.insert(QStringLiteral("apparent"), d_apparent_check->isChecked());
+        linkParams.insert(QStringLiteral("fit"), fitSettings);
         d_frame->writeRangeParams(linkParams, xFrom, xTo, g == nullptr);
         if (g) {
             const QStringList curvesAfter = g->curvesList();
@@ -5065,14 +5233,7 @@ void LinearFitXDialog::accept()
                         d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpLinearFit,
                         linkParams, outSheet, rMode);
                 linkRegistered = (linkId > 0);
-                if (linkId > 0 && sumMrk) {
-                    for (int k : g->textMarkerKeys()) {
-                        if (g->textMarker(k) == sumMrk) {
-                            RecalcManager::instance(d_app)->setLinkSummaryMarkerId(linkId, k);
-                            break;
-                        }
-                    }
-                }
+                RecalcManager::instance(d_app)->setLinkSummaryMarker(linkId, sumMrk);
             }
         } else if (outSheet) {
             const QString wsLabel = QStringLiteral("%1:%2")
@@ -5229,8 +5390,9 @@ void IntegrationXDialog::accept()
         }
     }
 
+    Legend *mrk = nullptr;
     if (g && d_show_formula_check->isChecked()) {
-        Legend *mrk = g->newLegend(QStringLiteral("%1 = %2").arg(
+        mrk = g->newLegend(QStringLiteral("%1 = %2").arg(
                 tr("Area"), QLocale().toString(integ->result(), 'g', 6)));
         if (mrk)
             CurveMathTools::placeCalloutAutoAvoid(g, mrk, 14, false, true);
@@ -5256,6 +5418,7 @@ void IntegrationXDialog::accept()
                     d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpIntegrate,
                     linkParams, outSheet, rMode);
             linkRegistered = (linkId > 0);
+            RecalcManager::instance(d_app)->setLinkSummaryMarker(linkId, mrk);
         } else if (!g && outSheet) {
             const QString wsLabel = QStringLiteral("%1:%2")
                                             .arg(d_frame->selectedXColumnName(),

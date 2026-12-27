@@ -3279,39 +3279,7 @@ Table *MultiPeakFit::createPeakSummaryTable(const QString &tableName)
         t->column(col)->setLongName(longNames[col]);
     }
 
-    auto setNumOrInvalid = [&](int row, int col, double val) {
-        if (std::isfinite(val))
-            t->column(col)->setValueAt(row, val);
-        else
-            t->column(col)->setInvalid(row, true);
-    };
-    double r2 = rSquare();
-    for (int i = 0; i < d_peaks && i < int(rows.size()); ++i) {
-        const PeakProfile prof = peakProfileAt(i);
-        t->column(0)->setValueAt(i, rows[i].index);
-        t->column(1)->setValueAt(i, rows[i].center);
-        t->column(2)->setValueAt(i, rows[i].fwhm);
-        t->column(3)->setValueAt(i, rows[i].height);
-        t->column(4)->setValueAt(i, rows[i].area);
-        t->column(5)->setValueAt(i, rows[i].areaPercent);
-        t->column(6)->setValueAt(i, rows[i].baseline);
-        setNumOrInvalid(i, 7, r2);
-        setNumOrInvalid(i, 8, rows[i].centerSE);
-        setNumOrInvalid(i, 9, rows[i].fwhmSE);
-        setNumOrInvalid(i, 10, rows[i].heightSE);
-        setNumOrInvalid(i, 11, rows[i].areaSE);
-        t->column(12)->setTextAt(i, profileDisplayName(prof));
-        if (prof == PseudoVoigt || prof == Voigt)
-            t->column(13)->setValueAt(i, d_voigt_mu);
-        if (prof == PearsonVII)
-            t->column(14)->setValueAt(i, d_pearson_m);
-        if (prof == BiGaussian || prof == LogNormal || prof == Asym2Sig)
-            t->column(15)->setValueAt(i, d_asym_alpha);
-        else if (prof == DoniachSunjic)
-            t->column(15)->setValueAt(i, effectiveDoniachAlpha(d_asym_alpha));
-        if (prof == EMG)
-            t->column(16)->setValueAt(i, d_tail_tau);
-    }
+    writePeakSummary(t);
 
     QString xU, yU;
     resolveDataUnits(xU, yU);
@@ -3327,6 +3295,59 @@ Table *MultiPeakFit::createPeakSummaryTable(const QString &tableName)
     if (!d_silent)
         t->showNormal();
     return t;
+}
+
+void MultiPeakFit::writePeakSummary(Table *t) const
+{
+    const auto rows = computePeakSummary(!d_last_results.empty() ? d_last_results : d_results);
+    if (!t || rows.empty())
+        return;
+    if (t->numRows() != int(rows.size()))
+        t->setNumRows(int(rows.size()));
+
+    // The user may have moved or removed columns since: they are looked up by name.
+    auto cell = [&](const char *name, SciDAVis::ColumnMode mode) -> Column * {
+        for (int c = 0; c < t->numCols(); ++c) {
+            if (t->colLabel(c) == QLatin1String(name) && t->column(c)->columnMode() == mode)
+                return t->column(c);
+        }
+        return nullptr;
+    };
+    auto setNum = [&](const char *name, int row, double val) {
+        Column *col = cell(name, SciDAVis::ColumnMode::Numeric);
+        if (!col)
+            return;
+        if (std::isfinite(val))
+            col->setValueAt(row, val);
+        else
+            col->setInvalid(row, true);
+    };
+    const double none = std::numeric_limits<double>::quiet_NaN();
+    const double r2 = rSquare();
+    for (int i = 0; i < int(rows.size()); ++i) {
+        const PeakProfile prof = peakProfileAt(i);
+        setNum("Peak", i, rows[i].index);
+        setNum("Center", i, rows[i].center);
+        setNum("FWHM", i, rows[i].fwhm);
+        setNum("Height", i, rows[i].height);
+        setNum("Area", i, rows[i].area);
+        setNum("AreaPercent", i, rows[i].areaPercent);
+        setNum("y0", i, rows[i].baseline);
+        setNum("COD_R2", i, r2);
+        setNum("Center_SE", i, rows[i].centerSE);
+        setNum("FWHM_SE", i, rows[i].fwhmSE);
+        setNum("Height_SE", i, rows[i].heightSE);
+        setNum("Area_SE", i, rows[i].areaSE);
+        if (Column *col = cell("Profile", SciDAVis::ColumnMode::Text))
+            col->setTextAt(i, profileDisplayName(prof));
+        setNum("mu", i, (prof == PseudoVoigt || prof == Voigt) ? d_voigt_mu : none);
+        setNum("m", i, prof == PearsonVII ? d_pearson_m : none);
+        setNum("alpha", i,
+               (prof == BiGaussian || prof == LogNormal || prof == Asym2Sig) ? d_asym_alpha
+                       : prof == DoniachSunjic ? effectiveDoniachAlpha(d_asym_alpha)
+                                               : none);
+        setNum("tau", i, prof == EMG ? d_tail_tau : none);
+    }
 }
 
 std::vector<MultiPeakFit::PeakSummaryRow> MultiPeakFit::initialPeakSummary() const

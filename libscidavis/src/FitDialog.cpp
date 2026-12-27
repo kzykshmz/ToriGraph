@@ -435,6 +435,7 @@ void FitDialog::initFitPage()
 
     gl1->addWidget(new QLabel(tr("Algorithm")), 4, 0);
     boxAlgorithm = new QComboBox();
+    boxAlgorithm->setObjectName(QStringLiteral("fitAlgorithmBox"));
     boxAlgorithm->addItem(tr("Scaled Levenberg-Marquardt"));
     boxAlgorithm->addItem(tr("Unscaled Levenberg-Marquardt"));
     boxAlgorithm->addItem(tr("Nelder-Mead Simplex"));
@@ -447,6 +448,7 @@ void FitDialog::initFitPage()
 
     gl1->addWidget(new QLabel(tr("Linear Constraints")), 6, 0);
     boxLinearConstraints = new QLineEdit();
+    boxLinearConstraints->setObjectName(QStringLiteral("fitLinearConstraintsEdit"));
     boxLinearConstraints->setPlaceholderText(tr("e.g. w1=w2; A2=0.5*A1"));
     boxLinearConstraints->setToolTip(
             tr("Optional semicolon-separated linear equality constraints (e.g. w1=w2; A2=0.5*A1)"));
@@ -458,9 +460,11 @@ void FitDialog::initFitPage()
     QGridLayout *gl2 = new QGridLayout();
     gl2->addWidget(new QLabel(tr("From x=")), 0, 0);
     boxFrom = new QLineEdit();
+    boxFrom->setObjectName(QStringLiteral("fitFromEdit"));
     gl2->addWidget(boxFrom, 0, 1);
     gl2->addWidget(new QLabel(tr("To x=")), 1, 0);
     boxTo = new QLineEdit();
+    boxTo->setObjectName(QStringLiteral("fitToEdit"));
     gl2->addWidget(boxTo, 1, 1);
     btnSelectRange = new QPushButton(tr("Select Range on &Graph"));
     btnSelectRange->setObjectName(QStringLiteral("fitSelectRangeButton"));
@@ -883,6 +887,7 @@ void FitDialog::initAdvancedPage()
     lblPoints = new QLabel(tr("Points"));
 
     generatePointsBox = new QSpinBox();
+    generatePointsBox->setObjectName(QStringLiteral("fitCurvePointsSpin"));
     generatePointsBox->setRange(2, 1000000);
     generatePointsBox->setSingleStep(10);
     generatePointsBox->setValue(app->fitPoints);
@@ -896,6 +901,7 @@ void FitDialog::initAdvancedPage()
     gl1->addLayout(hb, 0, 1);
 
     samePointsBtn = new QRadioButton(tr("Same X as Fitting &Data"));
+    samePointsBtn->setObjectName(QStringLiteral("fitSameXRadio"));
     gl1->addWidget(samePointsBtn, 1, 0);
     samePointsBtn->setChecked(!app->generateUniformFitPoints);
     connect(samePointsBtn, SIGNAL(clicked()), this, SLOT(enableApplyChanges()));
@@ -926,6 +932,7 @@ void FitDialog::initAdvancedPage()
     gl2->addWidget(btnResidualPlot, 3, 0, 1, 3);
 
     scaleErrorsBox = new QCheckBox(tr("Scale Errors with sqrt(Chi^2/doF)"));
+    scaleErrorsBox->setObjectName(QStringLiteral("fitScaleErrorsCheck"));
     scaleErrorsBox->setChecked(app->fit_scale_errors);
     connect(scaleErrorsBox, SIGNAL(stateChanged(int)), this, SLOT(enableApplyChanges(int)));
 
@@ -2850,6 +2857,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
         for (int i = 0; i < d_graph->curves(); ++i)
             curveKeysBefore.append(d_graph->curveKey(i));
     }
+    QVariantMap fitSettings = d_fitter->settings();
     d_fitter->fit();
     if (!self || !d_fitter)
         return false;
@@ -2999,6 +3007,9 @@ bool FitDialog::performFit(int maxIterationsOverride)
                     lp.insert(QStringLiteral("predBand"),
                               predBandBox && predBandBox->isChecked());
                     lp.insert(QStringLiteral("confLevel"), 0.95);
+                    if (d_fitter->converged() && std::isfinite(d_fitter->rSquare()))
+                        fitSettings.insert(QStringLiteral("r2"), d_fitter->rSquare());
+                    lp.insert(QStringLiteral("fit"), fitSettings);
                 };
                 auto registerFitLink = [&](RecalcManager::OpType opType, const QVariantMap &lp) {
                     RecalcManager *rm = RecalcManager::instance(app);
@@ -3038,6 +3049,10 @@ bool FitDialog::performFit(int maxIterationsOverride)
                 } else if (useBuiltInCat && !builtInFuncName.isEmpty()) {
                     QVariantMap lp;
                     lp.insert(QStringLiteral("model"), builtInFuncName);
+                    if (!NonLinearFit::builtInModelNames().contains(builtInFuncName)) {
+                        lp.insert(QStringLiteral("formula"), d_fitter->formula());
+                        lp.insert(QStringLiteral("paramNames"), d_fitter->parameterNames());
+                    }
                     populateCommonParams(lp);
                     registerFitLink(RecalcManager::OpNonLinearBuiltIn, lp);
                 } else if (outSheet) {
