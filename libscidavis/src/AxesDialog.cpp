@@ -5586,9 +5586,11 @@ bool AxesDialog::commitSpecialTicksRow(int row)
         return false;
     const StagedSpecialTicksEdit &st = d_stagedSpecialTicks[row];
     const int qwtAxis = Graph::mapToQwtAxis(row);
-    if (!st.enabled || st.positions.isEmpty())
-        d_graph->setCustomTickLabels(qwtAxis, {}, {}, 0.0);
-    else
+    if (!st.enabled || st.positions.isEmpty()) {
+        // Without custom ticks there is nothing to clear, and clearing drops category names.
+        if (d_graph->hasCustomTickLabels(qwtAxis))
+            d_graph->setCustomTickLabels(qwtAxis, {}, {}, 0.0);
+    } else
         d_graph->setCustomTickLabels(qwtAxis, st.positions, st.labels, st.rotation);
     return true;
 }
