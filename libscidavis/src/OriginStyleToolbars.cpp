@@ -2213,8 +2213,10 @@ void OriginStyleUiManager::sortActiveTableColumns(bool ascending)
                 cols.append(c);
         }
     }
-    if (cols.isEmpty())
+    if (cols.isEmpty()) {
+        d_app->showUxHint(tr("Select a column in worksheet %1 first.").arg(tbl->name()));
         return;
+    }
 
     Column *leading = cols.first();
     tbl->d_future_table->sortColumns(leading, cols, ascending);

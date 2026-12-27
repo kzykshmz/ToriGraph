@@ -9583,10 +9583,11 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         QVector<double> out;
         for (const QString &tok : s.split(QRegularExpression(QStringLiteral("[,;\\s]+")),
                                           Qt::SkipEmptyParts)) {
+            // An unreadable entry keeps its place as NaN (analyzeKissinger counts and reports it):
+            // leaving it out would pair the rates after it with the wrong temperatures.
             bool ok = false;
             const double v = tok.toDouble(&ok);
-            if (ok && std::isfinite(v))
-                out.append(v);
+            out.append(ok ? v : std::numeric_limits<double>::quiet_NaN());
         }
         return out;
     };

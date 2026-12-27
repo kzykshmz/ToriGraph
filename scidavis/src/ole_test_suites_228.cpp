@@ -19,6 +19,7 @@
 #include "ArrowMarker.h"
 #include "RenameWindowDialog.h"
 #include "AssociationsDialog.h"
+#include "CanvasInlineTextEditor.h"
 #include "ExportDialog.h"
 #include "ExtraPlotTypes.h"
 #include "FFTDialog.h"
@@ -34,7 +35,11 @@
 #include "IntDialog.h"
 #include "InterpolationDialog.h"
 #include "LayerDialog.h"
+#include "Folder.h"
 #include "Legend.h"
+#include "Matrix.h"
+#include "Note.h"
+#include "ModernRibbonAndHud.h"
 #include "ModernUiTheme.h"
 #include "MultiPeakFit.h"
 #include "NonLinearFit.h"
@@ -56,6 +61,8 @@
 #include <QMenu>
 #include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QStatusBar>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QUndoStack>
@@ -430,6 +437,40 @@ void japaneseTexts228(ApplicationWindow *w)
         check228(labels228(&d).contains(QString::fromUtf8("DC オフセットを除去")),
                  "228f: DC offset label not translated");
     }
+}
+
+// 228af: short words with more than one meaning are translated as they are used.
+void wordSenses228()
+{
+    struct Case
+    {
+        const char *what;
+        QString shown;
+        const char *expected;
+    };
+    const QVector<Case> cases = {
+        { "3D dialog: tab with style and size of the points", Plot3DDialog::tr("Points"), "点" },
+        { "ribbon: menu of the peak tools", ModernRibbonBar::tr("Peaks"), "ピーク" },
+        { "ribbon: menu of the filters", ModernRibbonBar::tr("Filter"), "フィルタ" },
+        { "recovery question", ApplicationWindow::tr("Restore"), "復元する" },
+        { "properties: number of windows", ApplicationWindow::tr("Contents"), "内容" },
+        { "text editor: insert a unit", CanvasInlineTextEditor::tr("Unit"), "単位" },
+        { "symbol shape", OriginStyleUiManager::tr("Cross"), "バツ" },
+        { "symbol shape", GraphMiniToolbar::tr("Cross"), "バツ (×)" },
+        { "line style", OriginStyleUiManager::tr("Dot"), "点線" },
+        { "line style", Graph::tr("Dot"), "点線" },
+        { "line style", GraphMiniToolbar::tr("Dot"), "点線" },
+        { "name of a fit curve", MultiPeakFit::tr("Fit"), "フィット" },
+        { "name of a fit curve", Fit::tr("Fit"), "フィット" },
+        { "model in the log", NonLinearFit::tr("Fit"), "フィット" },
+        { "worksheet of residuals", Fit::tr("Residuals"), "残差" },
+        { "tab with the pen of a curve", PlotDialog::tr("Line"), "線" },
+        { "axis of the color bar", PlotDialog::tr("Axis"), "軸" },
+        { "axis list", AxesDialog::tr("Axis"), "軸" },
+    };
+    for (const Case &c : cases)
+        check228(c.shown == QString::fromUtf8(c.expected),
+                 qPrintable(QStringLiteral("228af: %1 reads '%2'").arg(QLatin1String(c.what), c.shown)));
 }
 
 MultiLayer *samplePlot228(ApplicationWindow *w, const QString &name)
@@ -1679,6 +1720,357 @@ void dialogLosesWindow228(ApplicationWindow *w)
         delete d.data();
     }
 }
+
+// 228aa: numbers that cannot be read are reported and nothing is computed from them.
+void unreadableNumbers228(ApplicationWindow *w)
+{
+    QVector<double> x, y;
+    for (int i = 0; i <= 200; ++i) {
+        x << i * 0.1;
+        y << 10.0 * std::exp(-0.5 * std::pow((x.last() - 6.0) / 0.8, 2))
+                        + 6.0 * std::exp(-0.5 * std::pow((x.last() - 13.0) / 0.9, 2)) + 1.0;
+    }
+    Graph *g = plot228(w, table228(w, QStringLiteral("Bad228"), { x, y }));
+
+    // Peak Analyzer: the peak table (centre, width) and the anchor points of the baseline.
+    struct Case
+    {
+        int row, column;
+        const char *text;
+        int messages;
+    };
+    for (const Case &c : { Case{ 1, 1, "abc", 1 }, Case{ 0, 3, "1,5x", 1 }, Case{ 0, 0, "2,1; 9,x; 18,1", 1 },
+                           Case{ 1, 3, "1.5", 0 } }) {
+        w->activateSubWindow(g->multiLayerParent());
+        const int curves = g->curves(), windows = w->windowsList().size();
+        bool found = false;
+        const QStringList messages = runDialog228([&]() {
+            w->showPeakAnalyzerDialog(0);
+            pump228(100);
+            QDialog *dlg = nullptr;
+            QTableWidget *peaks = nullptr;
+            for (QDialog *d : w->findChildren<QDialog *>())
+                for (QTableWidget *t : d->findChildren<QTableWidget *>())
+                    if (d->isVisible() && t->columnCount() == 6 && t->rowCount() == 2) {
+                        dlg = d;
+                        peaks = t;
+                    }
+            if (!dlg)
+                return;
+            if (c.column > 0) {
+                peaks->item(c.row, c.column)->setText(QString::fromLatin1(c.text));
+            } else {
+                for (QComboBox *box : dlg->findChildren<QComboBox *>())
+                    for (int i = 0; i < box->count(); ++i)
+                        if (box->itemText(i) == ApplicationWindow::tr("User Anchors (Linear)"))
+                            box->setCurrentIndex(i);
+                for (QLineEdit *e : dlg->findChildren<QLineEdit *>())
+                    if (e->placeholderText().startsWith(QLatin1String("x1,y1")))
+                        e->setText(QString::fromLatin1(c.text));
+            }
+            found = true;
+            dlg->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+            pump228(50);
+            const bool open = dlg->isVisible();
+            check228(open == (c.messages > 0),
+                     qPrintable(QStringLiteral("228aa: Peak Analyzer '%1': the dialog is %2")
+                                        .arg(QLatin1String(c.text)).arg(open ? "open" : "closed")));
+            if (open)
+                dlg->reject();
+            pump228(20);
+        });
+        check228(found, "228aa: Peak Analyzer setup");
+        check228(messages.size() == c.messages
+                         && (c.messages == 0
+                             || (g->curves() == curves && w->windowsList().size() == windows)),
+                 qPrintable(QStringLiteral("228aa: Peak Analyzer '%1': %2 message(s), %3 new curve(s)")
+                                    .arg(QLatin1String(c.text)).arg(messages.size())
+                                    .arg(g->curves() - curves)));
+    }
+
+    // Implicit / ODR fit: "2,x" as start values.
+    for (const char *guess : { "2.0, x", "2.0, 1.5" }) {
+        const int windows = w->windowsList().size();
+        const bool bad = QByteArray(guess).endsWith('x');
+        bool open = false;
+        Table *circle = nullptr;
+        if (!bad) {
+            QVector<double> cx, cy;
+            for (int i = 0; i < 40; ++i) {
+                cx << 3.0 * std::cos(i * M_PI / 20);
+                cy << 2.0 * std::sin(i * M_PI / 20);
+            }
+            circle = table228(w, QStringLiteral("Circle228"), { cx, cy });
+        }
+        Graph *target = circle ? plot228(w, circle) : g;
+        const int windowsBefore = circle ? w->windowsList().size() : windows;
+        const QStringList messages = runDialog228(
+                [&]() { NonLinearFit::showImplicitFitDialog(w, target); }, [&](QDialog *d) {
+                    d->findChildren<QLineEdit *>().last()->setText(QString::fromLatin1(guess));
+                    QTimer::singleShot(0, d, [d, &open]() { // the message needs this timer
+                        d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+                        open = d->isVisible();
+                        if (open)
+                            d->reject();
+                    });
+                });
+        check228(messages.size() == (bad ? 1 : 0) && open == bad
+                         && (w->windowsList().size() == windowsBefore) == bad,
+                 qPrintable(QStringLiteral("228aa: implicit fit, guesses '%1': %2 message(s): %3")
+                                    .arg(QLatin1String(guess)).arg(messages.size())
+                                    .arg(joined228(messages))));
+    }
+
+    // The line dialog: Apply and OK keep the line and stay open.
+    ArrowMarker arrow;
+    g->addArrow(&arrow);
+    auto *m = dynamic_cast<ArrowMarker *>(g->arrow(g->lineMarkerKeys().last()));
+    m->setStartPoint(1.0, 2.0);
+    m->setEndPoint(5.0, 6.0);
+    for (int unit = 0; unit < 2; ++unit) {
+        for (int box = 0; box < 4; ++box) {
+            LineDialog d(m, w);
+            d.show();
+            auto *tabs = d.findChild<QTabWidget *>();
+            tabs->setCurrentIndex(tabs->count() - 1);
+            auto *units = tabs->currentWidget()->findChild<QComboBox *>();
+            units->setCurrentIndex(unit);
+            d.displayCoordinates(unit);
+            const QList<QLineEdit *> e = tabs->currentWidget()->findChildren<QLineEdit *>();
+            for (QLineEdit *edit : e)
+                edit->setText(QStringLiteral("3"));
+            e[box]->setText(QStringLiteral("4a"));
+            const QwtDoublePoint from = m->startPointCoord(), to = m->endPointCoord();
+            const QStringList messages = runDialog228([&]() { d.accept(); });
+            check228(messages.size() == 1 && d.isVisible() && m->startPointCoord() == from
+                             && m->endPointCoord() == to,
+                     qPrintable(QStringLiteral("228aa: line dialog, unit %1, box %2: %3 message(s)")
+                                        .arg(unit).arg(box).arg(messages.size())));
+            if (unit == 0 && box == 3) {
+                e[box]->setText(QStringLiteral("0,5"));
+                check228(runDialog228([&]() { d.accept(); }).isEmpty() && !d.isVisible()
+                                 && m->startPointCoord() == QwtDoublePoint(3, 3)
+                                 && m->endPointCoord() == QwtDoublePoint(3, 0.5),
+                         "228aa: line dialog: good coordinates were not used");
+            }
+        }
+    }
+
+    // Kissinger: an entry that is no number must not shift the pairs of rate and temperature.
+    const QString before = w->logInfo;
+    runDialog228([&]() { CurveMathTools::showKissingerDialog(w); }, [](QDialog *d) {
+        for (QComboBox *box : d->findChildren<QComboBox *>())
+            if (box->findData(2) >= 0 && box->itemText(0).size() > 10)
+                box->setCurrentIndex(box->findData(2));
+        for (QLineEdit *e : d->findChildren<QLineEdit *>())
+            if (e->text() == QLatin1String("100, 200, 400"))
+                e->setText(QStringLiteral("100, 2OO, 400, 800"));
+            else if (e->text().count(QLatin1Char(',')) == 2)
+                e->setText(QStringLiteral("400, 415, 430, 446"));
+        d->accept();
+    });
+    const QString log = w->logInfo.mid(before.size());
+    check228(log.contains(QObject::tr("%1 non-finite").arg(1)),
+             qPrintable(QStringLiteral("228aa: Kissinger: a wrong rate shifts the pairs: %1").arg(log)));
+}
+
+// 228ab: plot commands without a worksheet to plot: a message, never the data of some other
+// worksheet of the project.
+void plotNeedsWorksheet228(ApplicationWindow *w)
+{
+    w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+    Table *first = table228(w, QStringLiteral("First228"), { { 1, 2, 3 }, { 10, 20, 30 } });
+    Table *second = table228(w, QStringLiteral("Second228"), { { 1, 2, 3 }, { 4, 5, 6 } });
+    Matrix *matrix = w->newMatrix(QStringLiteral("Matrix228"), 4, 4);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            matrix->setCell(r, c, r + c);
+    Note *note = w->newNote(QStringLiteral("Note228"));
+    note->askOnCloseEvent(false);
+    Graph3D *surface = w->newPlot3D(QStringLiteral("x+y"), 0, 1, 0, 1, 0, 2);
+    surface->askOnCloseEvent(false);
+    matrix->askOnCloseEvent(false);
+
+    auto click = [&](MyWidget *active, const std::function<void()> &run, const QString &name,
+                     bool mayPlot) {
+        w->activateSubWindow(active);
+        pump228(20);
+        w->statusBar()->clearMessage();
+        const int windows = w->windowsList().size();
+        bool dialog = false;
+        const QStringList messages = runDialog228(run, [&](QDialog *d) {
+            dialog = true;
+            d->reject();
+        });
+        pump228(10);
+        const bool plotted = w->windowsList().size() != windows;
+        const bool said = dialog || !messages.isEmpty()
+                || !w->statusBar()->currentMessage().isEmpty();
+        check228(plotted ? mayPlot : said,
+                 qPrintable(QStringLiteral("228ab: %1 with %2 active: %3")
+                                    .arg(name, active->name(),
+                                         plotted ? QStringLiteral("plots another window's data")
+                                                 : QStringLiteral("does nothing and says nothing"))));
+        for (QDialog *d : w->findChildren<QDialog *>())
+            if (d->isVisible())
+                d->close();
+        while (w->windowsList().size() > windows) {
+            MyWidget *made = w->windowsList().last();
+            made->askOnCloseEvent(false);
+            w->closeWindow(made);
+        }
+    };
+
+    // Every button of the 2D Graphs bar that a matrix or a worksheet leaves enabled.
+    auto *bar = w->findChild<QToolBar *>(QStringLiteral("OriginToolbar_2DGraphs"));
+    check228(bar, "228ab: 2D Graphs bar");
+    for (MyWidget *active : { static_cast<MyWidget *>(matrix), static_cast<MyWidget *>(first) }) {
+        for (QToolButton *b : bar ? bar->findChildren<QToolButton *>() : QList<QToolButton *>()) {
+            w->activateSubWindow(active);
+            pump228(20);
+            if (!b->isEnabled() || !b->objectName().startsWith(QLatin1String("OriginTb2D_")))
+                continue;
+            click(active, [b]() { b->click(); }, b->objectName(),
+                  active == first || b->objectName() == QLatin1String("OriginTb2D_HeatmapBtn"));
+        }
+    }
+    // The commands behind the menus and the ribbon.
+    for (MyWidget *active : { static_cast<MyWidget *>(matrix), static_cast<MyWidget *>(note),
+                              static_cast<MyWidget *>(surface) }) {
+        for (const char *slot :
+             { "plotStackedBars", "plotStackedBars100", "plotStackedHorizontalBars",
+               "plotStackedHorizontalBars100", "plotStackedArea", "plotBubble",
+               "plotScatterMatrix", "plotGroupedBox", "plotPie", "plot3DRibbon", "plot3DScatter",
+               "plot3DTrajectory" })
+            click(active, [&]() { QMetaObject::invokeMethod(w, slot); }, QLatin1String(slot),
+                  active == matrix && !qstrcmp(slot, "plot3DScatter")); // points of the matrix
+    }
+    for (const char *slot : { "plot3DWireframe", "plotGrayScale", "plotContour", "plotColorMap" })
+        click(first, [&]() { QMetaObject::invokeMethod(w, slot); }, QLatin1String(slot), false);
+
+    // A graph: its own worksheet, as for the other plot buttons.
+    Graph *g = plot228(w, second);
+    w->plotStackedBars();
+    MultiLayer *bars = qobject_cast<MultiLayer *>(w->activeWindow());
+    if (bars)
+        bars->askOnCloseEvent(false);
+    const QString plotted = bars && bars != g->multiLayerParent() && bars->activeGraph()->curves() > 0
+            ? bars->activeGraph()->curve(0)->title().text() : QString();
+    check228(plotted.startsWith(second->name()),
+             qPrintable(QStringLiteral("228ab: stacked bars from the graph of Second228 plot '%1'")
+                                .arg(plotted)));
+}
+
+// 228ac: toolbar buttons that did nothing or could not be undone as shown.
+void toolbarButtons228(ApplicationWindow *w)
+{
+    auto button = [w](const char *name) {
+        return w->findChild<QToolButton *>(QLatin1String(name));
+    };
+    // Sorting without a selected column says so, like the role buttons beside it.
+    Table *t = table228(w, QStringLiteral("Sort228"), { { 3, 1, 2 }, { 6, 5, 4 } });
+    w->activateSubWindow(t);
+    pump228(300);
+    for (const char *name : { "OriginTbCol_SortAscBtn", "OriginTbCol_SortDescBtn" }) {
+        w->statusBar()->clearMessage();
+        button(name)->click();
+        check228(!w->statusBar()->currentMessage().isEmpty() && t->cell(0, 0) == 3.0,
+                 qPrintable(QStringLiteral("228ac: %1 without a column says nothing")
+                                    .arg(QLatin1String(name))));
+    }
+
+    // Side by side in a folder without windows
+    Folder *folder = w->current_folder;
+    w->addFolder();
+    w->changeFolder(folder->folders().last(), true);
+    w->statusBar()->clearMessage();
+    w->tileWindowsSideBySide();
+    check228(!w->statusBar()->currentMessage().isEmpty(),
+             "228ac: side by side without a window says nothing");
+    w->changeFolder(folder, true);
+    w->activateSubWindow(t);
+    pump228();
+
+    // Opening a project is no edit of its notes: Undo must not erase them.
+    Note *note = w->newNote(QStringLiteral("Undo228"));
+    note->askOnCloseEvent(false);
+    note->restore({ QStringLiteral("AutoExec\t0"), QStringLiteral("<content>"),
+                    QStringLiteral("alpha"), QStringLiteral("beta"), QStringLiteral("</content>") });
+    w->activateSubWindow(note);
+    pump228();
+    check228(!note->textWidget()->document()->isUndoAvailable(),
+             "228ac: Undo erases the text of a note that was just opened");
+    w->undo();
+    check228(note->text() == QLatin1String("alpha\nbeta"),
+             "228ac: Undo changed a note nobody edited");
+
+    // One click on Paste Format is one Undo step, however many texts are selected.
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Paste228"));
+    Graph *g = ml->activeGraph();
+    ml->askOnCloseEvent(false);
+    w->activateSubWindow(ml);
+    for (int i = 0; i < 3; ++i) {
+        Legend text(g->plotWidget());
+        text.setText(QStringLiteral("t%1").arg(i));
+        text.setFont(QFont(QStringLiteral("Arial"), 10 + 4 * i));
+        text.setOriginCoord(1.0 + i, 1.0 + i);
+        g->insertTextMarker(&text);
+    }
+    auto sizes = [&]() {
+        QStringList s;
+        for (int k : g->textMarkerKeys())
+            if (g->textMarker(k)->text().startsWith(QLatin1Char('t')))
+                s << QString::number(g->textMarker(k)->font().pointSize());
+        return s.join(QLatin1Char(' '));
+    };
+    auto select = [&](int count) {
+        int n = 0;
+        for (int k : g->textMarkerKeys())
+            if (g->textMarker(k)->text().startsWith(QLatin1Char('t')) && n < count)
+                g->setSelectedMarker(k, n++ > 0);
+        pump228(20);
+    };
+    const QString before = sizes();
+    select(1);
+    button("OriginTbFmt_CopyFormatBtn")->click();
+    select(3);
+    const int steps = ml->undoStack()->index();
+    button("OriginTbFmt_PasteFormatBtn")->click();
+    const QString pasted = sizes();
+    check228(before == QLatin1String("10 14 18") && pasted == QLatin1String("10 10 10")
+                     && ml->undoStack()->index() == steps + 1,
+             qPrintable(QStringLiteral("228ac: Paste Format: '%1' -> '%2', %3 Undo step(s)")
+                                .arg(before, pasted).arg(ml->undoStack()->index() - steps)));
+    ml->undoStack()->undo();
+    g = ml->activeGraph();
+    check228(sizes() == before, qPrintable(QStringLiteral("228ac: Undo of Paste Format leaves '%1'")
+                                                   .arg(sizes())));
+}
+
+// 228ad: the cards of the Quick Start guide fit beside the scroll bar of the narrow inspector.
+void quickStartFits228(ApplicationWindow *w)
+{
+    const QSize size = w->size();
+    w->resize(1366, 768);
+    w->activateSubWindow(w->newMatrix(QStringLiteral("Quick228"), 4, 4));
+    pump228(200);
+    auto *panel = w->findChild<QWidget *>(QStringLiteral("InspectorQuickStartPanel"));
+    auto *scroll = panel ? panel->findChild<QScrollArea *>() : nullptr;
+    check228(scroll && scroll->isVisible(), "228ad: setup");
+    if (scroll && scroll->isVisible()) {
+        // The vertical scroll bar comes and goes with the height of the panel.
+        const int visible = scroll->viewport()->width()
+                - (scroll->verticalScrollBar()->isVisible()
+                           ? 0
+                           : scroll->verticalScrollBar()->sizeHint().width());
+        check228(scroll->widget()->minimumSizeHint().width() <= visible,
+                 qPrintable(QStringLiteral("228ad: the cards are %1 px wide, %2 px are visible")
+                                    .arg(scroll->widget()->minimumSizeHint().width()).arg(visible)));
+    }
+    w->resize(size);
+    pump228();
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -1699,6 +2091,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
             japaneseTexts228(w);
             japaneseMessages228(w);
             untranslated228();
+            wordSenses228();
         } else {
             FilterDialog d(FFTFilter::BandBlock, w);
             check228(labels228(&d).contains(QStringLiteral("Subtract DC Offset")),
@@ -1725,6 +2118,10 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         globalFitFields228(w);
         resultSheetBehind228(w);
         tallDialogs228(w);
+        unreadableNumbers228(w);
+        plotNeedsWorksheet228(w);
+        toolbarButtons228(w);
+        quickStartFits228(w);
         if (lang == QLatin1String("en")) { // no texts in these
             colorAlpha228(w);
             dialogLosesWindow228(w);

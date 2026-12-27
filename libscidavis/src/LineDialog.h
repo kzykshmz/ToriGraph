@@ -54,14 +54,17 @@ public:
 
     void initGeometryTab();
     void enableHeadTab();
-    void setCoordinates(int unit);
+    //! Reads the four boxes; reports the first text that is no number and returns false.
+    bool readCoordinates(double *coordinates);
+    void setCoordinates(int unit, const double *coordinates);
 
 public slots:
     void enableButtonDefault(int);
     void setDefaultValues();
     void displayCoordinates(int unit);
     void accept();
-    void apply();
+    //! Returns false (and changes nothing) when a coordinate is no number.
+    bool apply();
 
 private:
     ArrowMarker *lm;

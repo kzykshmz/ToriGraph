@@ -6011,7 +6011,7 @@ Create publication-ready graphs in 3 easy steps	3ステップですぐに論文�
 Paste from Excel into the worksheet (Ctrl+V) or drop an Excel (.xlsx) / CSV file	ワークシートに Excel から貼り付け (Ctrl+V)、または Excel (.xlsx) / CSV ファイルをドロップ
 Click 'Line', 'Line+Sym', or 'Scatter' on the top bar	上部リボンの『折れ線』『線+シンボル』『散布図』をクリック
 Drag graph frame to resize; click axes or legend to edit	グラフ枠をドラッグして寸法調整し、軸や凡例をクリックして編集
-Import Excel (.xlsx) / CSV...	Excel (.xlsx) / CSV 読込...
+Import Excel / CSV...	Excel / CSV 読込...
 Import Excel (.xlsx) / CSV	Excel (.xlsx) / CSV の読み込み
 Open an Excel workbook (.xlsx/.xlsm) or CSV/TSV data file into a worksheet	Excel ブック (.xlsx/.xlsm) または CSV/TSV データファイルをワークシートに読み込みます
 Excel & CSV / Data (*.xlsx *.xlsm *.csv *.tsv *.txt *.dat);;Excel Workbooks (*.xlsx *.xlsm);;CSV / Text Data (*.csv *.tsv *.txt *.dat);;All Files (*)	Excel・CSV・データ (*.xlsx *.xlsm *.csv *.tsv *.txt *.dat);;Excel ブック (*.xlsx *.xlsm);;CSV / テキストデータ (*.csv *.tsv *.txt *.dat);;すべてのファイル (*)
@@ -8929,3 +8929,20 @@ Not converged: the predictors separate the two groups, so the coefficients have 
 The data do not determine %1 separately (collinear or constant predictors).	データからは %1 を分けて決められません(説明変数どうしの共線性、または定数の説明変数)。
 This fit needs at least %1 different X values, but the data have only %2.	このフィットには異なる X の値が %1 個以上必要ですが、データには %2 個しかありません。
 In X units. Auto (0): half the typical width of the peaks.	X 軸の単位で指定します。自動 (0) では、ピークの代表的な幅の半分になります。
+"%1" is not a number.	「%1」は数値ではありません。
+Peak %1: "%2" is not a number.	ピーク %1: 「%2」は数値ではありません。
+"%1" is not an anchor point (two numbers: x,y).	「%1」はアンカー点 (x,y の2つの数値) ではありません。
+There is no open window to arrange.	並べて表示するウィンドウがありません。
+This plot is made from a matrix. Click a matrix window first.	このグラフは行列から作成します。先に行列ウィンドウをクリックしてください。
+Points	点	Plot3DDialog
+Filter	フィルタ	ModernRibbonBar
+Contents	内容	ApplicationWindow
+Unit	単位	CanvasInlineTextEditor
+Dot	点線	Graph
+Fit	フィット	Fit
+Fit	フィット	MultiPeakFit
+Fit	フィット	NonLinearFit
+Residuals	残差	Fit
+Line	線	PlotDialog
+Axis	軸	PlotDialog
+Axis	軸	AxesDialog
