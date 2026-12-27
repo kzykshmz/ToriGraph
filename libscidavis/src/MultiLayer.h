@@ -761,6 +761,21 @@ private:
     QVector<QPair<QPointer<Graph>, QRect>> d_frames;
 };
 
+//! For commands that change the axes, titles or the legend of a page whose frames are locked or
+//! fixed: lays the layers out again when that changed the frames, as opening the project does.
+//! Frames that did not have the locked shape before are left alone.
+class LockedFrameKeeper
+{
+public:
+    explicit LockedFrameKeeper(MultiLayer *ml);
+    void restore();
+
+private:
+    QPointer<MultiLayer> d_ml;
+    QVector<QPair<QPointer<Graph>, QSize>> d_frames; //!< empty: nothing to keep
+    QSizeF d_fixed_mm;
+};
+
 //! Button with layer number
 class LayerButton : public QPushButton
 {

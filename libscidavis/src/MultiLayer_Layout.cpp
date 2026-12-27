@@ -1312,6 +1312,67 @@ void LayerFrameKeeper::restore() const
     }
 }
 
+namespace {
+QList<Graph *> primaryLayersOf(MultiLayer *ml)
+{
+    QList<Graph *> out;
+    for (Graph *g : ml->layersList()) {
+        if (g && g->plotWidget() && !g->linkedParentLayer() && !ml->isInsetLayer(g))
+            out << g;
+    }
+    return out;
+}
+
+QSizeF fixedFrameSizeOf(const MultiLayer *ml)
+{
+    return ml->hasFixedFrameSize() ? ml->frameSizeMm() : QSizeF();
+}
+
+bool hasLockedShape(const QSize &frame, double ratio)
+{
+    // both sides are rounded to pixels
+    return frame.width() > 0 && frame.height() > 0
+            && std::fabs(frame.width() - frame.height() * ratio) <= 0.5 + 0.5 * qMax(1.0, ratio);
+}
+} // namespace
+
+LockedFrameKeeper::LockedFrameKeeper(MultiLayer *ml) : d_ml(ml)
+{
+    if (!ml || ml->isRestoringSnapshot() || (!ml->keepAspectRatio() && !ml->hasFixedFrameSize()))
+        return;
+    d_fixed_mm = fixedFrameSizeOf(ml);
+    for (Graph *g : primaryLayersOf(ml)) {
+        const QSize frame = g->plotWidget()->plotLayout()->canvasRect().size();
+        if (!ml->hasFixedFrameSize() && !hasLockedShape(frame, ml->targetAspectRatio())) {
+            d_frames.clear();
+            return;
+        }
+        d_frames.append(qMakePair(QPointer<Graph>(g), frame));
+    }
+}
+
+void LockedFrameKeeper::restore()
+{
+    if (!d_ml || d_frames.isEmpty() || d_ml->isRestoringSnapshot()
+        || fixedFrameSizeOf(d_ml) != d_fixed_mm)
+        return;
+    const QList<Graph *> layers = primaryLayersOf(d_ml);
+    if (layers.size() != d_frames.size())
+        return; // a layer was added or removed: that command lays the page out itself
+    bool lost = false;
+    for (int i = 0; i < layers.size(); ++i) {
+        if (d_frames[i].first.data() != layers[i])
+            return;
+        const QSize frame = MultiLayer::layerFrameRect(layers[i]).size();
+        if (d_ml->hasFixedFrameSize())
+            lost = lost || frame != d_frames[i].second;
+        else if (d_ml->keepAspectRatio())
+            lost = lost || !hasLockedShape(frame, d_ml->targetAspectRatio());
+    }
+    if (lost)
+        d_ml->arrangeLayers(false, false);
+}
+
 void MultiLayer::setKeepAspectRatio(bool keep)
 {
     if (d_keep_aspect_ratio == keep)
@@ -3708,8 +3769,11 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
             inPlot->setMinorTicksType(QwtPlot::yRight, ScaleDraw::In);
             if (srcPlot && srcPlot->axisWidget(QwtPlot::yRight)
                 && inPlot->axisWidget(QwtPlot::yRight)) {
-                inPlot->axisWidget(QwtPlot::yRight)
-                        ->setPalette(srcPlot->axisWidget(QwtPlot::yRight)->palette());
+                // kept as ink colours, or the next style sheet turns them black
+                const QPalette src = srcPlot->axisWidget(QwtPlot::yRight)->palette();
+                for (QPalette::ColorRole role : { QPalette::WindowText, QPalette::Text })
+                    Plot::setInkColor(inPlot->axisWidget(QwtPlot::yRight), role,
+                                      src.color(QPalette::Active, role));
             }
         }
     }

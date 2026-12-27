@@ -288,7 +288,7 @@ QStringList Graph::dataCurvesList()
     QStringList functions;
     for (int i = 0; i < n_curves && i < c_keys.size(); i++) {
         QwtPlotCurve *c = d_plot->curve(c_keys[i]);
-        if (!c || c_type[i] == ErrorBars || isAuxiliaryOrFitCurve(c, false))
+        if (!c || c_type[i] == ErrorBars || isAuxiliaryOrFitCurve(c, SkipNoSheets))
             continue;
         if (dynamic_cast<FunctionCurve *>(c))
             functions << curveName(i);
@@ -2757,7 +2757,7 @@ bool Graph::isAutoAxisTitleSource(QwtPlotItem *it, int type) const
         return false;
     auto *dc = dynamic_cast<DataCurve *>(it);
     return dc && dc->table() && type != ErrorBars && type != Function && type != Pie
-            && !isAuxiliaryOrFitCurve(dc, false);
+            && !isAuxiliaryOrFitCurve(dc, SkipNoSheets);
 }
 
 void Graph::refreshAutoAxisTitlesAfterRemoval(bool removedDataCurve)
@@ -5713,6 +5713,7 @@ bool Graph::moveCurve(int fromIndex, int toIndex)
             tm->setText(dst);
     }
 
+    refreshAutoAxisTitlesFromColumns(); // the first curve may name the axis
     syncCurveZOrder();
     d_plot->replot();
     emit curveOrderChanged();

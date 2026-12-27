@@ -4368,7 +4368,7 @@ int parseAxisId(const QString &axisStr)
 }
 
 ScopedGraphUndoGuard::ScopedGraphUndoGuard(MultiLayer *m, const QString &lbl, bool wrapMacro)
-    : ml(m), label(lbl)
+    : ml(m), label(lbl), keepFrames(m)
     {
         if (ml && !ml->isRestoringSnapshot()) {
             BatchExecutionContext &bctx = rpcBatchContext();
@@ -4420,6 +4420,7 @@ void ScopedGraphUndoGuard::commit()
     {
         if (!ml || ml->isRestoringSnapshot())
             return;
+        keepFrames.restore();
         if (rpcBatchContext().active) {
             beforeSnap.clear();
             return;
@@ -6246,6 +6247,12 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             if (targetYAxis == QwtPlot::yRight)
                 requireRightAxisFreeOfColorBar(g, ml->name());
             c->setYAxis(targetYAxis);
+            if (auto *dc = dynamic_cast<DataCurve *>(c)) {
+                for (DataCurve *eb : dc->errorBarsList()) {
+                    if (eb)
+                        eb->setYAxis(targetYAxis);
+                }
+            }
             if (targetYAxis == QwtPlot::yRight) {
                 g->enableAxis(QwtPlot::yRight, true);
                 if (Plot *plt = g->plotWidget()) {
@@ -6262,6 +6269,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             } else {
                 g->setAutoScaleAxis(QwtPlot::yLeft);
             }
+            g->refreshAutoAxisTitlesFromColumns();
         }
 
         if (params.contains(QStringLiteral("visible"))
@@ -6690,7 +6698,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             targetSpec->showColorScale(QwtPlot::yRight, true);
         }
         if (params.contains(QStringLiteral("title")))
-            targetSpec->setColorBarTitle(optionalJsonString(params, QStringLiteral("title")));
+            targetSpec->setColorBarTitle(Graph::convertTypedScriptShorthand(
+                    optionalJsonString(params, QStringLiteral("title"))));
         if (params.contains(QStringLiteral("levels"))
             && !params.value(QStringLiteral("levels")).isNull()) {
             targetSpec->setLevelsNumber(parseBoundedInt(params, QStringLiteral("levels"), 8, 2, 256));

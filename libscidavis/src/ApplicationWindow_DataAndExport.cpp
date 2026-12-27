@@ -763,6 +763,7 @@ Table *ApplicationWindow::newHiddenTable(const QString &name, const QString &lab
     } guard;
     QMdiSubWindow *before = d_workspace.activeSubWindow();
     auto w = newTable(name, label, columns);
+    w->d_future_table->setProperty("_tg_result_sheet", true);
     hideWindow(w);
     keepActivationOrder(d_workspace, before);
     return w;
@@ -784,10 +785,14 @@ Table *ApplicationWindow::newHiddenTable(int r, int c, const QString &name, cons
 
 void ApplicationWindow::initTable(Table *w)
 {
+    QMdiSubWindow *activeBefore = d_workspace.activeSubWindow();
     d_workspace.addSubWindow(w);
     w->setWindowIcon(IconLoader::load("new-table"));
     Folder *targetFolder = current_folder;
+    bool restoreHidden = false;
     if (w->d_future_table) {
+        restoreHidden = w->d_future_table->property("_tg_restore_hidden").toBool();
+        w->d_future_table->setProperty("_tg_restore_hidden", QVariant());
         const QVariant fv = w->d_future_table->property("_tg_restore_folder");
         if (fv.isValid()) {
             w->d_future_table->setProperty("_tg_restore_folder", QVariant());
@@ -799,7 +804,7 @@ void ApplicationWindow::initTable(Table *w)
     w->setFolder(targetFolder);
     if (targetFolder == current_folder)
         addListViewItem(w);
-    if (creatingHiddenTableFlag())
+    if (creatingHiddenTableFlag() || restoreHidden)
         w->setHidden();
     else if (targetFolder != current_folder) {
         w->setStatus(MyWidget::Normal);
@@ -839,6 +844,10 @@ void ApplicationWindow::initTable(Table *w)
 
     connectTable(w);
     customTable(w);
+    if (restoreHidden) {
+        hideWindow(w);
+        keepActivationOrder(d_workspace, activeBefore);
+    }
 
     w->d_future_table->setPlotMenu(plot2D);
     if (isOriginProUiStyle())

@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "ApplicationWindow.h"
+#include "CanvasInlineTextEditor.h"
 #include "PlotDialog.h"
 #include "MuParserScript.h"
 #include "I18nJapanese.h"
@@ -4291,7 +4292,10 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
                     colorMapEditor->setColorMap((const QwtLinearColorMap &)sp->colorMap());
                 }
 
-                sp->setColorBarTitle(editColorBarTitle->text());
+                const QString cbTitle = editColorBarTitle->text();
+                sp->setColorBarTitle(cbTitle == sp->colorBarTitle()
+                                             ? cbTitle
+                                             : CanvasInlineTextEditor::normalizeTypedRichText(cbTitle));
                 const bool barMoves = axisScaleBox->isChecked()
                         && (!sp->hasColorScale()
                             || sp->colorScaleAxis() != colorScaleBox->currentIndex());

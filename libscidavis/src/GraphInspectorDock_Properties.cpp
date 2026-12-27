@@ -559,10 +559,9 @@ void GraphInspectorDock::syncAxisControls()
             d_combo_break_scale_before->setCurrentIndex(brk.log10Before ? 1 : 0);
             d_combo_break_scale_after->setCurrentIndex(brk.log10After ? 1 : 0);
         }
-        const double span = hi - lo;
-        const double defFrom = brk.enabled ? brk.breakFrom : (lo + 0.35 * span);
-        const double defTo = brk.enabled ? brk.breakTo : (lo + 0.65 * span);
-        syncRangeEdits(d_edit_break_from, d_edit_break_to, defFrom, defTo, axType, axInfo);
+        const Graph::AxisBreakSpec shownBrk = brk.enabled ? brk : g->defaultAxisBreak(ax);
+        syncRangeEdits(d_edit_break_from, d_edit_break_to, shownBrk.breakFrom, shownBrk.breakTo,
+                       axType, axInfo);
 
         if (d_btn_ref_zero_y) {
             QSignalBlocker bRy(d_btn_ref_zero_y);
@@ -2056,12 +2055,12 @@ void GraphInspectorDock::applyAxisBreakFromUi(AxisBreakEdit what)
         switch (what) {
         case EditBreakOnOff: {
             // the same place that the fields show: the middle of the range of this layer
-            const QwtScaleDiv *scDiv = lg->plotWidget()->axisScaleDiv(axis);
-            const double from = qMin(scDiv->lowerBound(), scDiv->upperBound());
-            const double to = qMax(scDiv->lowerBound(), scDiv->upperBound());
+            const Graph::AxisBreakSpec def = lg->defaultAxisBreak(axis);
             spec.enabled = true;
-            spec.breakFrom = from + 0.35 * (to - from);
-            spec.breakTo = from + 0.65 * (to - from);
+            spec.breakFrom = def.breakFrom;
+            spec.breakTo = def.breakTo;
+            spec.log10Before = def.log10Before;
+            spec.log10After = def.log10After;
             break;
         }
         case EditBreakLimits:

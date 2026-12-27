@@ -4474,7 +4474,7 @@ static QString decodeProjectTitleField(const QString &field)
         // line break back instead of showing the characters "<br>".
         QString plain = text;
         plain.replace(QLatin1String("<br>"), QLatin1String("\n"));
-        if (!Qt::mightBeRichText(plain))
+        if (!Plot::hasRichText(plain))
             text = plain;
     }
     text.replace(QLatin1String("&#10;"), QLatin1String("\n"));

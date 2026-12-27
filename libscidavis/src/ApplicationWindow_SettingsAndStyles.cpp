@@ -3710,6 +3710,8 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
             s.minTicksLength = qMax(1, g->minorTickLength());
             s.ticksLineWidth = pl->hasOwnTicksLinewidth() ? pl->ticksLinewidth() : 0;
         }
+    } else {
+        dropPageOfOtherStyle(s, g->axisTitleFont(QwtPlot::xBottom), g->axisFont(QwtPlot::xBottom));
     }
     if (g->property("_toriBracketUnitFmt").toBool())
         s.unitFormat = 2;
@@ -3728,9 +3730,39 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
     d_exit_graph_settings = s;
 }
 
-void ApplicationWindow::syncPlotDefaultsFromConfigDialog()
+void ApplicationWindow::dropPageOfOtherStyle(SavedGraphSettings &s, const QFont &axes,
+                                             const QFont &numbers) const
 {
+    auto isDefault = [](const QFont &f, const QFont &now, double before) {
+        const double pt = f.pointSizeF();
+        return std::fabs(pt - now.pointSizeF()) < 0.05 || std::fabs(pt - before) < 0.05;
+    };
+    if (s.pageUnit == int(MultiLayer::UnitPx)
+        || (isDefault(axes, plotAxesFont, d_font_pt_before_config[0])
+            && isDefault(numbers, plotNumbersFont, d_font_pt_before_config[1])))
+        return;
+    const SavedGraphSettings def;
+    s.pageViewMode = def.pageViewMode;
+    s.pageUnit = def.pageUnit;
+    s.pageWidth = def.pageWidth;
+    s.pageHeight = def.pageHeight;
+    s.pageDpi = def.pageDpi;
+    s.pageZoom = def.pageZoom;
+    s.keepAspectRatio = def.keepAspectRatio;
+    s.targetAspectRatio = def.targetAspectRatio;
+}
+
+void ApplicationWindow::syncPlotDefaultsFromConfigDialog(const QFont &axesFontBefore,
+                                                         const QFont &numbersFontBefore)
+{
+    if (!d_config_plot_defaults_updated) {
+        d_font_pt_before_config[0] = axesFontBefore.pointSizeF();
+        d_font_pt_before_config[1] = numbersFontBefore.pointSizeF();
+    }
     d_config_plot_defaults_updated = true;
+    if (d_exit_graph_settings.hasVisualStyle)
+        dropPageOfOtherStyle(d_exit_graph_settings, d_exit_graph_settings.axesFont,
+                             d_exit_graph_settings.numbersFont);
     d_exit_graph_settings.hasVisualStyle = false;
     d_exit_graph_settings.axesFont = plotAxesFont;
     d_exit_graph_settings.numbersFont = plotNumbersFont;
@@ -4253,6 +4285,7 @@ struct CopiedLayerFormatSpec
     QFont axisTitleFonts[4];
     QFont axisTickFonts[4];
     QColor axisTitleColors[4];
+    bool axisColorFixed[4] = { false, false, false, false }; //!< drawn, not in its curve's colour
     int axisTitleAlignments[4] = { Qt::AlignHCenter, Qt::AlignHCenter, Qt::AlignHCenter,
                                    Qt::AlignHCenter };
     int labelRotations[4] = { 0, 0, 0, 0 };
@@ -4409,6 +4442,7 @@ static CopiedLayerFormatSpec captureLayerFormat(Graph *g)
         if (spec.axisTickFonts[a].family().isEmpty())
             spec.axisTickFonts[a].setFamily("Arial");
         spec.axisTitleColors[a] = g->axisTitleColor(a);
+        spec.axisColorFixed[a] = g->plotWidget()->axisEnabled(a) && !g->isAxisColorAuto(a);
         spec.axisTitleAlignments[a] = g->axisTitleAlignment(a);
         spec.labelRotations[a] = g->labelsRotation(a);
         spec.tickDivideFactors[a] = g->tickDivideFactor(a);
@@ -4564,6 +4598,11 @@ static void applyLayerFormatNonDestructive(
     }
 
     if (doColors && !isPoleFig) {
+        // An axis that follows its curve would be painted in the curve's colour again.
+        for (int a = 0; a < 4; ++a) {
+            if (spec.axisColorFixed[a] && dstG->isAxisColorAuto(a))
+                dstG->setAxisColorManual(a, true);
+        }
         if (spec.axesColors.size() == 4)
             dstG->setAxesColors(spec.axesColors);
         if (spec.axesNumColors.size() == 4)

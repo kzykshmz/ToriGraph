@@ -2092,6 +2092,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     d_axis_unit_format = g->axisUnitFormat();
     for (int a = 0; a < 4; ++a) {
         d_axis_title_auto[a] = g->isAxisTitleAuto(a);
+        d_last_auto_axis_title[a] = g->d_last_auto_axis_title[a];
         d_axis_color_auto[a] = g->isAxisColorAuto(a);
         d_axis_color_manual[a] = g->isAxisColorManual(a);
     }

@@ -86,7 +86,7 @@ QSize textExtent(const QwtText &text, const QFont &font, int avail, bool stripDo
     const QFont used = text.usedFont(font);
     const int flags = text.renderFlags();
     const QString s = text.text();
-    if (!Qt::mightBeRichText(s)) {
+    if (!Plot::hasRichText(s)) {
         const QFontMetrics fm(used);
         if ((flags & Qt::TextWordWrap) && avail > 0) {
             QTextOption opt;
@@ -136,7 +136,7 @@ QSize textExtent(const QwtText &text, const QFont &font, int avail, bool stripDo
         QTextDocument doc;
         doc.setUndoRedoEnabled(false);
         doc.setDefaultFont(used);
-        doc.setHtml(s);
+        doc.setHtml(Plot::richTextHtml(s));
         (void)doc.documentLayout();
         QTextOption opt = doc.defaultTextOption();
         opt.setWrapMode(QTextOption::WordWrap);

@@ -52,6 +52,7 @@
 #include <qwt_scale_widget.h>
 #include <qwt_scale_map.h>
 #include <qwt_scale_engine.h>
+#include <qwt_text_engine.h>
 #include <qwt_text_label.h>
 #include <qwt_symbol.h>
 
@@ -625,6 +626,55 @@ void restoreInkColors(QWidget *w)
     if (changed)
         w->setPalette(pal);
 }
+} // namespace
+
+bool Plot::hasRichText(const QString &text)
+{
+    if (Qt::mightBeRichText(text))
+        return true;
+    if (!text.contains(QLatin1Char('<')))
+        return false;
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    return std::any_of(lines.cbegin(), lines.cend(),
+                       [](const QString &line) { return Qt::mightBeRichText(line); });
+}
+
+QString Plot::richTextHtml(const QString &text)
+{
+    if (!text.contains(QLatin1Char('\n')))
+        return text;
+    QString html = text;
+    html.replace(QLatin1Char('\n'), QLatin1String("<br>"));
+    return html;
+}
+
+namespace {
+//! Draws a text of several lines as rich text when any of its lines has markup, and keeps its
+//! line breaks. The engine of Qwt looks at the first line only, so "Stress\nT<sub>c</sub>" showed
+//! the tags, and it lost the break of "T<sub>c</sub>\nStress".
+class MultiLineRichTextEngine : public QwtRichTextEngine
+{
+public:
+    int heightForWidth(const QFont &font, int flags, const QString &text, int width) const override
+    {
+        return QwtRichTextEngine::heightForWidth(font, flags, Plot::richTextHtml(text), width);
+    }
+    QSize textSize(const QFont &font, int flags, const QString &text) const override
+    {
+        return QwtRichTextEngine::textSize(font, flags, Plot::richTextHtml(text));
+    }
+    void draw(QPainter *painter, const QRect &rect, int flags, const QString &text) const override
+    {
+        QwtRichTextEngine::draw(painter, rect, flags, Plot::richTextHtml(text));
+    }
+    bool mightRender(const QString &text) const override { return Plot::hasRichText(text); }
+};
+
+// Before the first QwtText: setTextEngine() deletes the old engine, which every text points to.
+const bool s_richTextEngineSet = []() {
+    QwtText::setTextEngine(QwtText::RichText, new MultiLineRichTextEngine);
+    return true;
+}();
 } // namespace
 
 void Plot::setInkColor(QWidget *w, QPalette::ColorRole role, const QColor &c)

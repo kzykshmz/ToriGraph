@@ -2366,8 +2366,12 @@ public:
                     twOut = qMax(8.0 * sx, double(sz.width()) * richScaleX);
                     thOut = qMax(double(fm.height()), double(sz.height()) * richScaleY);
                 } else {
-                    twOut = qMax(8.0 * sx, fm.horizontalAdvance(displayLabel) + 2.0 * sx);
-                    thOut = qMax(10.0 * sy, fm.height());
+                    const QStringList rows = displayLabel.split(QLatin1Char('\n'));
+                    double widest = 0.0;
+                    for (const QString &row : rows)
+                        widest = qMax(widest, fm.horizontalAdvance(row));
+                    twOut = qMax(8.0 * sx, widest + 2.0 * sx);
+                    thOut = qMax(10.0 * sy, fm.height() + (rows.size() - 1) * fm.lineSpacing());
                 }
                 return qt;
             };
