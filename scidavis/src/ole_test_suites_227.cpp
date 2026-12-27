@@ -1104,6 +1104,30 @@ void testLongWhiskersInRange227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227w: the confidence ellipse of a curve on the right axis belongs to the right axis
+void testEllipseAxes227(ApplicationWindow *mw)
+{
+    Table *t = mw->newTable(QStringLiteral("S227Ell"), 8, 3);
+    for (int r = 0; r < 8; ++r) {
+        t->setCell(r, 0, r);
+        t->setCell(r, 1, r % 3);
+        t->setCell(r, 2, 1000.0 + 40.0 * r + 30.0 * (r % 2));
+    }
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1) << t->colName(2), Graph::Scatter);
+    Graph *g = ml->activeGraph();
+    g->enableAxis(QwtPlot::yRight, true);
+    g->curve(1)->setAxis(QwtPlot::xBottom, QwtPlot::yRight);
+    g->updatePlot();
+    const double leftTop = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->upperBound();
+    QwtPlotCurve *e = GraphStatsAndSurfaceFit::addConfidenceEllipse(mw, g, t->colName(2), 0.95, true);
+    check227(e && e->yAxis() == QwtPlot::yRight, "227w: the ellipse is not on the axis of its curve");
+    const double now = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->upperBound();
+    check227(qAbs(now - leftTop) < 1e-9,
+             QStringLiteral("227w: the left axis went from %1 to %2").arg(leftTop).arg(now));
+    close227(ml);
+    close227(t);
+}
+
 // 227z: the Intersect gadget gives the crossing of the data, also while the curves are stacked
 void testIntersectOfStackedCurves227(ApplicationWindow *mw)
 {
@@ -1168,6 +1192,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testErrorsFromText227(mw);
     testErrorBarsOfConvertedCurve227(mw);
     testLongWhiskersInRange227(mw);
+    testEllipseAxes227(mw);
     testIntersectOfStackedCurves227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 

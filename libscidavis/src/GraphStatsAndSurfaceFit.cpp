@@ -6,6 +6,7 @@
                            with Significance Brackets, ROC, Kaplan-Meier, PCA Biplot)
  ***************************************************************************/
 #include "GraphStatsAndSurfaceFit.h"
+#include "CurveMathTools.h"
 
 #include "ApplicationWindow.h"
 #include "ArrowMarker.h"
@@ -2687,13 +2688,13 @@ QwtPlotCurve *GraphStatsAndSurfaceFit::addConfidenceEllipse(ApplicationWindow *a
     DataCurve *ellipseCurve = new DataCurve(backing, tblName + "_" + colX->name(),
                                             tblName + "_" + colY->name());
     ellipseCurve->setData(ex.data(), ey.data(), kPts);
-    ellipseCurve->followStackTransform(src, true);
     QColor c = predictionEllipse ? QColor(30, 110, 200) : QColor(210, 40, 40);
     ellipseCurve->setPen(QPen(c, 2, predictionEllipse ? Qt::DashLine : Qt::SolidLine));
     QColor fillC = c;
     fillC.setAlpha(28);
     ellipseCurve->setBrush(QBrush(fillC));
     g->insertPlotItem(ellipseCurve, Graph::Line);
+    CurveMathTools::attachToSourceAxes(g, ellipseCurve, src);
     g->addFitCurve(ellipseCurve);
     g->updatePlot();
 
