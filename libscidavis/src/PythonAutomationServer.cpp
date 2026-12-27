@@ -2975,18 +2975,35 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         auto *g3d = static_cast<Graph3D *>(window);
         bool emittedG3 = false;
         if (g3d->matrix() && matVarMap.contains(g3d->matrix())) {
-            lines << QStringLiteral("g3 = app.plot_3d_matrix(%1.name)")
-                             .arg(matVarMap.value(g3d->matrix()));
+            QString style = QStringLiteral("surface");
+            if (g3d->pointType() == Graph3D::VerticalBars)
+                style = QStringLiteral("bars");
+            else if (g3d->pointType() != Graph3D::None)
+                style = QStringLiteral("scatter");
+            else if (g3d->plotStyle() == Qwt3D::WIREFRAME)
+                style = QStringLiteral("wireframe");
+            else if (g3d->plotStyle() == Qwt3D::HIDDENLINE)
+                style = QStringLiteral("hidden_line");
+            lines << QStringLiteral("g3 = app.plot_3d_matrix(%1.name, style='%2')")
+                             .arg(matVarMap.value(g3d->matrix()), style);
             emittedG3 = true;
         } else if (g3d->getTable() && tblVarMap.contains(g3d->getTable())) {
             Table *t3 = g3d->getTable();
-            const QString c0 = (t3->numCols() > 0) ? t3->colLabel(0) : QStringLiteral("1");
-            const QString c1 = (t3->numCols() > 1) ? t3->colLabel(1) : c0;
-            const QString c2 = (t3->numCols() > 2) ? t3->colLabel(2) : c1;
-            lines << QStringLiteral("g3 = app.plot_3d_xyz(%1.name, %2, %3, %4)")
-                             .arg(tblVarMap.value(t3), pyEscapeStr(c0), pyEscapeStr(c1),
-                                  pyEscapeStr(c2));
-            emittedG3 = true;
+            int xCol = -1, yCol = -1, zCol = -1;
+            if (g3d->plottedColumns(xCol, yCol, zCol)) {
+                QString style = QStringLiteral("scatter");
+                if (yCol < 0)
+                    style = QStringLiteral("ribbon");
+                else if (g3d->pointType() == Graph3D::VerticalBars)
+                    style = QStringLiteral("bars");
+                else if (g3d->pointType() == Graph3D::None)
+                    style = QStringLiteral("trajectory");
+                lines << QStringLiteral("g3 = app.plot_3d_xyz(%1.name, %2, %3, %4, style='%5')")
+                                 .arg(tblVarMap.value(t3), pyEscapeStr(t3->colLabel(xCol)),
+                                      pyEscapeStr(t3->colLabel(yCol < 0 ? xCol : yCol)),
+                                      pyEscapeStr(t3->colLabel(zCol)), style);
+                emittedG3 = true;
+            }
         } else if (!g3d->formula().trimmed().isEmpty()) {
             lines << QStringLiteral(
                              "g3 = app.plot_3d_function(%1, x_min=%2, x_max=%3, y_min=%4, "
@@ -3009,7 +3026,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                               g3d->isOrthogonal() ? QStringLiteral("True")
                                                   : QStringLiteral("False"));
         noteUnreproduced(pyTr(
-                "3D graph colors (colormap), axis ranges, zoom, and drawing style (only title, rotation, and projection are reproduced)"));
+                "3D graph colors (colormap), axis ranges, zoom, and details of the drawing style (only title, rotation, projection, and plot type are reproduced)"));
         return finishScript();
     }
 

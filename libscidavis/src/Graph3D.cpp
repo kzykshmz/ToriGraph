@@ -1051,6 +1051,18 @@ void Graph3D::updateData(Table *table)
     update();
 }
 
+bool Graph3D::plottedColumns(int &xCol, int &yCol, int &zCol)
+{
+    bool isXYZ = false;
+    if (!parsePlotAssociationColumns(worksheet, plotAssociation, xCol, yCol, zCol, isXYZ))
+        return false;
+    if (!isXYZ) { // a ribbon draws its values as Z
+        zCol = yCol;
+        yCol = -1;
+    }
+    return true;
+}
+
 void Graph3D::updateDataXY(Table *table, int xCol, int yCol)
 {
     if (!table)

@@ -7534,7 +7534,7 @@ Not reproduced: %1	未再現: %1
 Warning: the following elements are not reproduced by this script (adjust their appearance manually).	注意: 次の要素はこのスクリプトでは描き直されません(見た目は手で合わせてください)。
 embed_data='csv' requires an output directory; CSV file (%1) was not written	embed_data='csv' は保存先パス未指定のため CSV ファイル(%1)を書き出していません
 3D graph data source (could not identify Matrix, Table, or formula; 3D graph cannot be reproduced)	3D グラフの元データ(Matrix・Table・数式のいずれも特定できず、3D グラフ本体を再現できない)
-3D graph colors (colormap), axis ranges, zoom, and drawing style (only title, rotation, and projection are reproduced)	3D グラフの色(カラーマップ)・軸範囲・拡大率・描画スタイル(題・回転・正射影だけ再現)
+3D graph colors (colormap), axis ranges, zoom, and details of the drawing style (only title, rotation, projection, and plot type are reproduced)	3D グラフの色(カラーマップ)・軸範囲・拡大率・描画スタイルの細部(題・回転・正射影・グラフの種類だけ再現)
 custom colormap palette (defaults to the standard palette)	カスタムカラーマップの配色(既定パレットになります)
 pole figure stereographic frame (source data not found; reproduced as a matrix heatmap)	極点図のステレオ投影枠(元データが見つからないため行列ヒートマップとして再現)
 base plot of layer 1 could not be reconstructed; emitting an empty graph	第1レイヤの基底プロットを再構築できないため空のグラフとして出力されます

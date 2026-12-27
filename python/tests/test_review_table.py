@@ -381,6 +381,30 @@ def test_rename_to_the_name_without_the_line_break(tg_app):
     assert _names(t) == ["x", "応力(MPa)"]
 
 
+@pytest.mark.parametrize("style", ["scatter", "trajectory", "bars", "ribbon"])
+def test_script_of_a_3d_table_plot_uses_its_columns_and_style(tg_app, style):
+    # the script always plotted the first three columns as a scatter plot
+    t = tg_app.create_table(
+        {"id": ["a", "b", "c", "d"], "z": [9, 8, 6, 1], "n": [0, 0, 0, 0], "x": [1, 2, 3, 5], "y": [4, 5, 7, 6]}
+    )
+    y_col = "x" if style == "ribbon" else "y"  # a ribbon has no Y data
+    g = tg_app.plot_3d_xyz(t, "x", y_col, "z", style=style)
+    before = {w["name"] for w in tg_app.list_windows()}
+    exec(compile(g.to_python_script(standalone=False), "<to_python>", "exec"), {"app": tg_app})
+    (name,) = [w["name"] for w in tg_app.list_windows() if w["name"] not in before and w["type"] == "Graph3D"]
+    ranges = [f"{a}_{end}" for a in "xyz" for end in ("min", "max")]
+    old, new = g.info(), tg_app.graph(name).info()
+    assert [new[k] for k in ranges] == [old[k] for k in ranges]
+    assert f"style='{style}'" in g.to_python()["code"]
+    assert f"style='{style}'" in tg_app.graph(name).to_python()["code"]
+
+
+@pytest.mark.parametrize("style", ["surface", "wireframe", "hidden_line", "bars", "scatter"])
+def test_script_of_a_3d_matrix_plot_uses_its_style(tg_app, style):
+    g = tg_app.plot_3d_matrix(tg_app.create_matrix(data=[[1, 2, 3], [2, 4, 1]]), style=style)
+    assert f"style='{style}'" in g.to_python()["code"]
+
+
 def test_label_designation_is_the_label_role(tg_app, tmp_path):
     def role(table, col="n"):
         return table.get_meta(col)["plot_designation"]
