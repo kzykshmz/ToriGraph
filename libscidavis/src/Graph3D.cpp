@@ -3125,10 +3125,15 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         const double ratio = qMax(std::fabs(lo), std::fabs(hi)) / span;
         return QString::number(v, 'g', qBound(4, int(std::ceil(std::log10(ratio))) + 3, 15));
     };
+    // Grey text as in the OpenGL picture: the coloured fringes of ClearType have no place in a
+    // figure, and differ with the settings of Windows.
+    const auto greyText = QFont::StyleStrategy(QFont::PreferAntialias | QFont::NoSubpixelAntialias);
     QFont numF = labelFont;
+    numF.setStyleStrategy(greyText);
     numF.setPointSizeF(qMax(8.0, 9.5 * renderScale));
     const QFontMetricsF numFm(numF);
     QFont lblF = labelFont;
+    lblF.setStyleStrategy(greyText);
     lblF.setPointSizeF(qMax(9.5, 11.0 * renderScale));
     const QFontMetricsF lblFm(lblF);
 
@@ -3730,6 +3735,7 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
 
     if (!title.trimmed().isEmpty()) {
         QFont tf = titleFnt;
+        tf.setStyleStrategy(greyText);
         tf.setPointSizeF(qMax(11.0, (tf.pointSizeF() > 0 ? tf.pointSizeF() : 14.0) * renderScale));
         p.setFont(tf);
         p.setPen(titleCol.isValid() ? titleCol : QColor(Qt::black));
