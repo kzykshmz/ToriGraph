@@ -593,6 +593,50 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         check232(g->curves() == 2, "k: something was drawn");
     }
 
+    // --- 232m: the average of curves of different length: no SD where there is one curve only ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Avg232"), 5, 4);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, 1.0);
+            t->setCell(r, 2, r + 10);
+            t->setCell(r, 3, 3.0);
+        }
+        t->setColPlotDesignation(2, SciDAVis::X);
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        Graph *g = ml->activeGraph();
+        g->insertCurve(t, t->colName(2), t->colName(3), Graph::Line);
+        Table *avg = nullptr;
+        CurveMathTools::averageMultipleCurves(mw, g, QStringList(), 15, true, &avg);
+        check232(avg && avg->numRows() == 10, "m: average of two curves that do not overlap");
+        if (avg)
+            check232(avg->text(0, 1).toDouble() == 1.0 && avg->text(9, 1).toDouble() == 3.0
+                             && avg->text(0, 2).isEmpty() && avg->text(9, 3).isEmpty(),
+                     "m: a standard deviation of one curve is given");
+        check232(g->curves() == 3, "m: a band without a standard deviation is drawn");
+    }
+
+    // --- 232n: Kissinger dialog with fewer heating rates than temperatures ---
+    {
+        bool again = false;
+        const int windows = mw->windowsList().size();
+        const QString msg = messageAfterOk(
+                [&]() { CurveMathTools::showKissingerDialog(mw); }, &again, [](QDialog *dlg) {
+                    for (QComboBox *cb : dlg->findChildren<QComboBox *>())
+                        if (cb->findData(2) >= 0 && cb->isVisible()
+                            && cb->itemText(cb->findData(2)).contains(QStringLiteral("Tp"))) {
+                            cb->setCurrentIndex(cb->findData(2));
+                            break;
+                        }
+                    for (QLineEdit *le : dlg->findChildren<QLineEdit *>())
+                        if (le->isVisible() && le->text() == QLatin1String("100, 200, 400"))
+                            le->setText(QStringLiteral("100, 200, 300, 400"));
+                });
+        check232(msg.contains(QLatin1Char('4')) && msg.contains(QLatin1Char('3'))
+                         && mw->windowsList().size() == windows,
+                 "n: rates and temperatures of different number were paired");
+    }
+
     if (g232Failures == 0)
         std::cout << "[PASS] Suite 232 passed.\n";
     return g232Failures == 0 ? 0 : 1;

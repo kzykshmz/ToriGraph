@@ -743,6 +743,7 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
     const double rangeTol = 1e-12 * std::max(1e-300, xEnd - xStart);
 
     std::vector<double> gridX, meanY, sdY, plusSdY, minusSdY;
+    std::vector<int> noSdRows; // one curve only: the standard deviation is not 0 but unknown
     gridX.reserve(static_cast<size_t>(nGrid));
     meanY.reserve(static_cast<size_t>(nGrid));
     sdY.reserve(static_cast<size_t>(nGrid));
@@ -776,6 +777,8 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
                 sqSum += d * d;
             }
             sd = std::sqrt(sqSum / (cnt - 1.0));
+        } else {
+            noSdRows.push_back(static_cast<int>(gridX.size()));
         }
 
         gridX.push_back(xq);
@@ -798,6 +801,10 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
     if (!t)
         return nullptr;
 
+    for (int r : noSdRows)
+        for (int c : { 2, 3, 4 })
+            t->column(c)->setInvalid(r, true);
+
     if (outTable)
         *outTable = t;
 
@@ -811,7 +818,7 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
     QwtPlotCurve *meanCurve =
             insertStyledCurve(g, t, 0, 1, nOut, QPen(mainColor, 2.2, Qt::SolidLine), source);
 
-    if (addSdBand) {
+    if (addSdBand && noSdRows.size() < gridX.size()) {
         const QPen bandPen(QColor(213, 94, 0, 190), 1.4, Qt::DashLine);
         insertStyledCurve(g, t, 0, 3, nOut, bandPen, source);
         insertStyledCurve(g, t, 0, 4, nOut, bandPen, source);
@@ -9912,6 +9919,17 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
     } else {
         rates = parseCsvDoubles(leManualRates->text());
         peakTemps = parseCsvDoubles(leManualTemps->text());
+        if (rates.size() != peakTemps.size()) {
+            const QString msg = QObject::tr(
+                    "Kissinger: %1 heating rate(s) were given for %2 peak temperature(s). Enter exactly one heating rate per peak temperature, in the same order.")
+                                        .arg(rates.size())
+                                        .arg(peakTemps.size());
+            appGuard->updateLog(QStringLiteral("[%1] Kissinger\n  %2\n")
+                                        .arg(QLocale().toString(QDateTime::currentDateTime()), msg));
+            SafeModal::warning(appGuard.data(),
+                               QObject::tr("Kissinger TDS / DSC Activation Energy Analyzer"), msg);
+            return;
+        }
     }
 
     if (!inputNotes.isEmpty()) {

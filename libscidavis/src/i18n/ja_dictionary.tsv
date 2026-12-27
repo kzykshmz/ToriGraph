@@ -6843,6 +6843,7 @@ Keep Fit	グラフへ確定
 Kissinger Analysis (TDS/DSC)...	Kissinger解析 (TDS/DSC)...
 Kissinger input taken from peak-fit centres (peak %1): %2.	Kissinger の入力にピーク分離の中心温度 (ピーク %1) を使いました: %2。
 Kissinger: %1 heating rate(s) were given for %2 peak-fit source(s). Enter exactly one heating rate per source, in this order: %3.	Kissinger: ピーク分離の結果 %2 件に対して昇温速度が %1 個指定されました。結果 1 件につき昇温速度を 1 個ずつ、次の順に入力してください: %3。解析は行っていません。
+Kissinger: %1 heating rate(s) were given for %2 peak temperature(s). Enter exactly one heating rate per peak temperature, in the same order.	Kissinger: ピーク温度 %2 個に対して昇温速度が %1 個指定されました。ピーク温度 1 個につき昇温速度を 1 個ずつ、同じ順に入力してください。解析は行っていません。
 Kissinger: %1 heating rate(s) were given for %2 peak-fit source(s); the extra entries were ignored.	Kissinger: ピーク分離の結果 %2 件に対して昇温速度が %1 個指定されました。余った分は使っていません。
 Kissinger: %1 heating rate(s) were given for %2 selected TDS column(s); the extra entries were ignored.	Kissinger: 選んだ TDS 曲線の列 %2 本に対して昇温速度が %1 個指定されました。余った分は使っていません。
 Kissinger: %1 of %2 pair(s) excluded (%3).	Kissinger: %2 組中 %1 組を除外しました (%3)。
