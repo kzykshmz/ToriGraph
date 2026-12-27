@@ -35,6 +35,7 @@
 #include <QXmlStreamWriter>
 #include <QtDebug>
 #include "ApplicationWindow.h"
+#include "future/table/AsciiTableImportFilter.h"
 
 //! Locale-aware conversion filter QString -> double.
 class String2DoubleFilter : public AbstractSimpleFilter
@@ -142,6 +143,8 @@ private:
             && !(parseLoc.numberOptions() & QLocale::RejectGroupSeparator)) {
             parseLoc.setNumberOptions(parseLoc.numberOptions() | QLocale::RejectGroupSeparator);
         }
+        if (AsciiTableImportFilter::isZeroBeforeSeparator(tstr)) // "0,125" is not 125
+            parseLoc.setNumberOptions(parseLoc.numberOptions() | QLocale::RejectGroupSeparator);
         value = parseLoc.toDouble(tstr, &ok);
 
         return ok;

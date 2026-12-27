@@ -5690,6 +5690,87 @@ bool AsciiTableImportFilter::parseNumberToken(const QString &trimmed, double &ou
     return tryParseAsciiDoubleSpan(trimmed.constData(), trimmed.size(), outValue);
 }
 
+bool AsciiTableImportFilter::isZeroBeforeSeparator(const QString &text)
+{
+    static const QRegularExpression rx(QStringLiteral("^\\s*[+-]?0+[^\\deE]+\\d"));
+    return rx.match(text).hasMatch();
+}
+
+bool AsciiTableImportFilter::parseCellNumber(const QString &trimmed, double &outValue,
+                                             bool decimalComma)
+{
+    bool ok = false;
+    const bool oneComma = trimmed.count(QLatin1Char(',')) == 1;
+    QString dotted = trimmed;
+    dotted.replace(QLatin1Char(','), QLatin1Char('.'));
+    QLocale cLoc = QLocale::c();
+    cLoc.setNumberOptions(QLocale::RejectGroupSeparator);
+    if (decimalComma && oneComma) {
+        outValue = cLoc.toDouble(dotted, &ok);
+        if (ok)
+            return true;
+    }
+    const QLocale loc;
+    QLocale locNoGroup = loc;
+    locNoGroup.setNumberOptions((loc.numberOptions() & ~QLocale::OmitGroupSeparator)
+                                | QLocale::RejectGroupSeparator);
+    outValue = locNoGroup.toDouble(trimmed, &ok);
+    if (ok)
+        return true;
+    outValue = cLoc.toDouble(trimmed, &ok);
+    if (ok)
+        return true;
+    if (!isZeroBeforeSeparator(trimmed)) {
+        outValue = loc.toDouble(trimmed, &ok);
+        if (ok)
+            return true;
+        outValue = QLocale::c().toDouble(trimmed, &ok);
+        if (ok)
+            return true;
+    }
+    if (oneComma) {
+        outValue = cLoc.toDouble(dotted, &ok);
+        if (ok)
+            return true;
+    }
+    // full-width digits from Japanese Excel ("１２３", "－４．５") and Fortran exponents ("1.0D+00")
+    return parseNumberToken(trimmed, outValue);
+}
+
+QVector<bool> AsciiTableImportFilter::decimalCommaColumns(const QList<QStringList> &rows, int cols)
+{
+    QVector<bool> decimal(cols, false);
+    if (QLocale().decimalPoint() == QLatin1Char(','))
+        return decimal; // read by the locale
+    static const QRegularExpression oneCommaRx(
+            QStringLiteral("^[+-]?\\d*,\\d+(?:[eE][+-]?\\d+)?$"));
+    static const QRegularExpression maybeGroupedRx(
+            QStringLiteral("^[+-]?[1-9]\\d{0,2},\\d{3}(?:[eE][+-]?\\d+)?$"));
+    static const QRegularExpression groupedRx(
+            QStringLiteral("^[+-]?[1-9]\\d{0,2}(?:,\\d{3})+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"));
+    QVector<bool> grouped(cols, false);
+    bool anyDecimal = false, anyPoint = false;
+    for (const QStringList &row : rows) {
+        for (int c = 0; c < row.size() && c < cols; ++c) {
+            const QString cell = row.at(c).trimmed();
+            if (!cell.contains(QLatin1Char(','))) {
+                double v = 0.0;
+                anyPoint = anyPoint
+                        || (cell.contains(QLatin1Char('.')) && parseNumberToken(cell, v));
+            } else if (maybeGroupedRx.match(cell).hasMatch()) {
+                continue; // 1.250 or 1250: the other cells tell
+            } else if (oneCommaRx.match(cell).hasMatch()) {
+                decimal[c] = anyDecimal = true;
+            } else if (groupedRx.match(cell).hasMatch()) {
+                grouped[c] = anyPoint = true;
+            }
+        }
+    }
+    for (int c = 0; c < cols; ++c)
+        decimal[c] = !grouped[c] && (decimal[c] || (anyDecimal && !anyPoint));
+    return decimal;
+}
+
 bool AsciiTableImportFilter::isOverflowNumberToken(const QString &trimmed)
 {
     return isOverflowNumberSpan(trimmed.constData(), trimmed.size());

@@ -161,6 +161,8 @@ public:
     void setRowCells(int row, int first_column, int last_column, const QVector<qreal> &values);
     //! Return the text displayed in the given cell
     QString text(int row, int col);
+    //! Number of a typed or pasted cell (the same for both); false for a text or an empty cell.
+    static bool parseCellText(const QString &text, double &value, bool decimalComma = false);
     using AbstractPart::copy;
     void copy(Matrix *other);
     double xStart() const;

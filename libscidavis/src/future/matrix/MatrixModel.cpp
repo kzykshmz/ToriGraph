@@ -162,6 +162,9 @@ bool MatrixModel::setData(const QModelIndex &index, const QVariant &value, int r
     int column = index.column();
 
     if (role == Qt::EditRole) {
+        // an editor closed without a change must not round the value to the digits it showed
+        if (value.toString() == d_matrix->text(row, column))
+            return false;
         static_cast<::Matrix *>(d_matrix->view())->setText(row, column, value.toString());
         return true;
     }

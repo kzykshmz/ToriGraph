@@ -70,7 +70,8 @@ bool parseLocaleOrCScalar(const QString &trimmed, double *outVal)
             *outVal = val;
         return true;
     }
-    if (!(curLoc.numberOptions() & (QLocale::OmitGroupSeparator | QLocale::RejectGroupSeparator))) {
+    if (!(curLoc.numberOptions() & (QLocale::OmitGroupSeparator | QLocale::RejectGroupSeparator))
+        && !AsciiTableImportFilter::isZeroBeforeSeparator(trimmed)) { // "0,125" is not 125
         val = curLoc.toDouble(trimmed, &ok);
         if (ok && std::isfinite(val)) {
             if (outVal)

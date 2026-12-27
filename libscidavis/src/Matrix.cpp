@@ -221,23 +221,21 @@ QString Matrix::text(int row, int col)
 
 void Matrix::setText(int row, int col, const QString &new_text)
 {
-    if (new_text.trimmed().isEmpty()) {
-        d_future_matrix->setCell(row, col, 0.0);
-        return;
-    }
-    bool ok = true;
-    QLocale locale;
-    double res = locale.toDouble(new_text, &ok);
-    // full-width digits typed with the Japanese IME ("１２３") are a number, not a formula
-    if (!ok)
-        ok = AsciiTableImportFilter::parseNumberToken(new_text.trimmed(), res);
-    if (ok)
+    const double noValue = std::numeric_limits<double>::quiet_NaN();
+    // An empty cell, or digits and separators that are no number ("1,23,4", the formula parser
+    // would return the last part): a missing value.
+    static const QRegularExpression brokenNumber(QStringLiteral("^[\\d\\s.,+-]*,[\\d\\s.,+-]*$"));
+    double res = 0.0;
+    if (future::Matrix::parseCellText(new_text, res))
         d_future_matrix->setCell(row, col, res);
+    else if (AsciiTableImportFilter::isMissingDataToken(new_text)
+             || brokenNumber.match(new_text).hasMatch())
+        d_future_matrix->setCell(row, col, noValue);
     else {
         QScopedPointer<Script> script(scriptEnv->newScript(
                 new_text, this, QString("<%1_%2_%3>").arg(name()).arg(row).arg(col)));
         if (!script) {
-            setCell(row, col, 0.0);
+            setCell(row, col, noValue);
             return;
         }
         connect(script.data(), SIGNAL(error(const QString &, const QString &, int)), scriptEnv,
@@ -248,8 +246,9 @@ void Matrix::setText(int row, int col, const QString &new_text)
         script->setInt(col + 1, "col");
         script->setInt(col + 1, "j");
 
-        QVariant ret = script->eval();
-        setCell(row, col, ret.toDouble());
+        bool ok = false;
+        const double ret = script->eval().toDouble(&ok);
+        setCell(row, col, ok ? ret : noValue);
     }
 }
 
