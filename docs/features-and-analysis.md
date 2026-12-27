@@ -55,7 +55,9 @@ Double-click the `F(x)=` row of a column header, or press `Ctrl+Q`, and type a f
 - A formula can use the rows above in its own column. `if(i==1, col("A"), cell("Sum", i-1) + col("A"))` in the column `Sum` gives a running sum. Any other reference to itself shows "Circular reference" and leaves the values unchanged.
 - You can put text such as `ND` in a numeric column. The column stays numeric and calculations skip that cell.
 - **Convert to Matrix** turns empty cells and text into missing values, not into 0. A 3D surface has a hole there. Contour and heat maps fill a small gap with the mean of the neighbouring cells, and leave only the inside of a larger gap (3 × 3 cells or more) blank.
-- Results of an analysis can be calculated again when the data changes. Choose automatic, manual or off under **Analysis → Recalculation**.
+- A value you type or paste into a cell, or write from Python, replaces the formula of that cell. The other rows keep it.
+- Fits, smoothing, interpolation and integration started from the menus are calculated again when the data changes, with the settings of the first time. Choose automatic, manual or off under **Analysis → Recalculation**. Fits made from Python are not; run them again.
+- A fit in a project saved by 1.1.0 or earlier is recalculated without its weights and limits. Make it again once.
 
 ## 3. Fitting
 
@@ -76,6 +78,8 @@ Use **Analysis → Fitting**, or `Ctrl+Y` for the nonlinear curve fit. Weights a
 | Test whether curves share parameters | `compare_datasets` |
 
 - If the data do not determine a parameter, the result says "not converged" and the error of that parameter stays empty. Check the model and the initial values.
+- With fewer points than parameters there is no fit, and a message says so.
+- For curves shifted or normalised for display, fits and other analyses use the original data. Only the intersection gadget uses the positions you see.
 - Dialogs that take several curves at once leave out fit curves and plotted functions.
 - If two curves share a Y column but have different X columns, dialogs list the second one with its X column, as in `Data_Y [X2]`, so that you can tell them apart.
 
@@ -100,7 +104,8 @@ Use **Analysis → Peaks and Baseline**. In Python use `analyze_peaks`, or `batc
 |---|---|
 | Peak shape | `Gauss` (default in Python), `GaussAmp`, `Lorentz`, `PseudoVoigt`, `Voigt`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `DoniachSunjic` |
 | Baseline | `none`, `constant`, `linear` (default in Python), `als` (a smooth curve is found for you), `anchors` (points set by hand) |
-| Tail of `EMG` (and of `Asym2Sig` in the dialog) | starting value in X units; "Auto" is half the typical peak width (`tail_tau` in Python) |
+| Shape of `PseudoVoigt`, `Voigt`, `PearsonVII` | fitted in Python and in **Batch Peak Analysis** (one value for all peaks). In the Peak Analyzer you enter it (μ = 0.5, m = 2 at first), or tick the box that fits μ |
+| Tail of `EMG` (and of `Asym2Sig` in the dialog) | not fitted; in X units (`tail_tau` in Python). "Auto" is half the typical peak width |
 | Also | automatic peak finding, spin-orbit doublets for XPS, 2D peaks in a matrix (`m.analyze_2d_peaks()`) |
 
 ## 5. Materials analysis
@@ -137,7 +142,7 @@ Use **Analysis → Signal Processing** and **Analysis → Mathematics**.
 | Power spectrum, coherence | `welch_psd`, `coherence` |
 | Envelope, decimation, peak sharpening | `envelope`, `decimate`, `fsd` |
 | Add, subtract, multiply, divide two curves | `curve_eval` |
-| Mean with a band of the standard deviation | `average_curves` |
+| Mean with a band of the standard deviation (empty where there is only one curve) | `average_curves` |
 | Normalise, subtract a line | `normalize_curve`, `subtract_line` |
 | Integrate, differentiate, interpolate | `integrate_curve`, `differentiate_curve`, `interpolate_curve` |
 | Intersections, reading values, area of a loop | `intersections`, `lookup_xy`, `polygon_area` |
