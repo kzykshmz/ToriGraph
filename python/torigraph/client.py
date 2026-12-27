@@ -5912,7 +5912,7 @@ class Session:
             fixed: names of parameters held at their initial value.
             x_min, x_max: fit range in x; a side that is not given is the end of the data.
             max_iter: iteration limit (default 1000); tolerance: default 1e-7.
-            points: number of points of the drawn fit curve (default 200).
+            points: number of points of the drawn fit curve (default 100).
             weighting: how the points are weighted. Not given: ``"instrumental"``
                 (1/sigma^2 from the curve's Y error bars) when the fitted curve has Y error
                 bars, otherwise ``"none"`` (unweighted). An explicit value always applies

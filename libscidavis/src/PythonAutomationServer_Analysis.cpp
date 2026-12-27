@@ -99,6 +99,7 @@
 #include <qwt_symbol.h>
 
 #include <gsl/gsl_cdf.h>
+#include <gsl/gsl_eigen.h>
 #include <gsl/gsl_errno.h>
 #include <gsl/gsl_linalg.h>
 #include <gsl/gsl_matrix.h>
@@ -728,6 +729,110 @@ QVector<double> ellipseFromMoments(const std::vector<double> &x, const std::vect
     return { s.xMean, s.yMean, a, b, theta };
 }
 
+// Start values of the ellipse whose algebraic distance to the points is smallest (Halir and
+// Flusser 1998). It also finds ellipses of which only an arc was measured, where the centre of the
+// points says nothing about the centre of the ellipse. Empty when there is none.
+QVector<double> ellipseFromConic(const std::vector<double> &x, const std::vector<double> &y)
+{
+    const size_t n = x.size();
+    double xMean = 0.0, yMean = 0.0, xSize = 0.0, ySize = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        xMean += x[i] / double(n);
+        yMean += y[i] / double(n);
+    }
+    for (size_t i = 0; i < n; ++i) {
+        xSize = std::max(xSize, std::abs(x[i] - xMean));
+        ySize = std::max(ySize, std::abs(y[i] - yMean));
+    }
+    if (n < 6 || !(xSize > 0.0) || !(ySize > 0.0))
+        return {};
+    // S1, S2, S3: sums over the quadratic terms (u^2, uv, v^2) and the others (u, v, 1)
+    double s1[9] = {}, s2[9] = {}, s3[9] = {}, t[9] = {}, m[9] = {};
+    for (size_t i = 0; i < n; ++i) {
+        const double u = (x[i] - xMean) / xSize, v = (y[i] - yMean) / ySize;
+        const double q[3] = { u * u, u * v, v * v }, l[3] = { u, v, 1.0 };
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                s1[3 * r + c] += q[r] * q[c];
+                s2[3 * r + c] += q[r] * l[c];
+                s3[3 * r + c] += l[r] * l[c];
+            }
+        }
+    }
+    // the other coefficients follow from the quadratic ones: T = -S3^-1 S2^T
+    gsl_matrix_view s3View = gsl_matrix_view_array(s3, 3, 3);
+    if (gsl_linalg_cholesky_decomp1(&s3View.matrix) != GSL_SUCCESS)
+        return {}; // points on a straight line
+    for (int c = 0; c < 3; ++c) {
+        double rhs[3] = { -s2[3 * c], -s2[3 * c + 1], -s2[3 * c + 2] };
+        gsl_vector_view rhsView = gsl_vector_view_array(rhs, 3);
+        gsl_linalg_cholesky_svx(&s3View.matrix, &rhsView.vector);
+        for (int r = 0; r < 3; ++r)
+            t[3 * r + c] = rhs[r];
+    }
+    for (int c = 0; c < 3; ++c) {
+        double row[3] = {}; // of S1 + S2 T
+        for (int r = 0; r < 3; ++r) {
+            row[r] = s1[3 * r + c];
+            for (int k = 0; k < 3; ++k)
+                row[r] += s2[3 * r + k] * t[3 * k + c];
+        }
+        m[c] = 0.5 * row[2]; // times the inverse of the constraint 4AC - B^2 = 1
+        m[3 + c] = -row[1];
+        m[6 + c] = 0.5 * row[0];
+    }
+    gsl_matrix_view mView = gsl_matrix_view_array(m, 3, 3);
+    double evalData[6], evecData[18];
+    gsl_vector_complex_view eval = gsl_vector_complex_view_array(evalData, 3);
+    gsl_matrix_complex_view evec = gsl_matrix_complex_view_array(evecData, 3, 3);
+    gsl_eigen_nonsymmv_workspace *w = gsl_eigen_nonsymmv_alloc(3);
+    const bool solved =
+            w && gsl_eigen_nonsymmv(&mView.matrix, &eval.vector, &evec.matrix, w) == GSL_SUCCESS;
+    if (w)
+        gsl_eigen_nonsymmv_free(w);
+    for (int k = 0; solved && k < 3; ++k) {
+        double q[3];
+        for (int r = 0; r < 3; ++r)
+            q[r] = evecData[2 * (3 * r + k)];
+        if (evalData[2 * k + 1] != 0.0 || !(4.0 * q[0] * q[2] - q[1] * q[1] > 0.0))
+            continue; // not an ellipse
+        double l[3];
+        for (int r = 0; r < 3; ++r)
+            l[r] = t[3 * r] * q[0] + t[3 * r + 1] * q[1] + t[3 * r + 2] * q[2];
+        const double A = q[0] / (xSize * xSize), B = q[1] / (xSize * ySize),
+                     C = q[2] / (ySize * ySize), D = l[0] / xSize, E = l[1] / ySize;
+        const double det = 4.0 * A * C - B * B;
+        const double xc = (B * E - 2.0 * C * D) / det, yc = (B * D - 2.0 * A * E) / det;
+        const double f = -(l[2] + 0.5 * (D * xc + E * yc));
+        const double theta = 0.5 * std::atan2(B, A - C); // |theta| <= pi/2
+        const double cs = std::cos(theta), sn = std::sin(theta);
+        double a = std::sqrt(f / (A * cs * cs + B * cs * sn + C * sn * sn));
+        double b = std::sqrt(f / (A * sn * sn - B * cs * sn + C * cs * cs));
+        if (!std::isfinite(a) || !std::isfinite(b) || !(a > 0.0) || !(b > 0.0))
+            continue;
+        constexpr double kHalfPi = 1.5707963267948966;
+        if (std::abs(theta) > 0.5 * kHalfPi) { // a is the axis closer to x
+            std::swap(a, b);
+            return { xc + xMean, yc + yMean, a, b, theta - std::copysign(kHalfPi, theta) };
+        }
+        return { xc + xMean, yc + yMean, a, b, theta };
+    }
+    return {};
+}
+
+// The squared distance from a line through the points that is only the rounding of the coordinates.
+double roundingOfLine(const std::vector<double> &x, const std::vector<double> &y)
+{
+    const auto mx = std::minmax_element(x.cbegin(), x.cend());
+    const auto my = std::minmax_element(y.cbegin(), y.cend());
+    const double ex = *mx.second - *mx.first, ey = *my.second - *my.first;
+    if (!(ex > 0.0) || !(ey > 0.0))
+        return 0.0;
+    const double d = std::max(std::abs(*mx.first), std::abs(*mx.second)) * std::min(1.0, ey / ex)
+            + std::max(std::abs(*my.first), std::abs(*my.second)) * std::min(1.0, ex / ey);
+    return std::pow(64.0 * std::numeric_limits<double>::epsilon() * d, 2);
+}
+
 // Fits from initVals and, unless that converges with a sum of squares below goodEnough times that
 // of a straight line, from every other start (NaN: the guess of fitImplicitODR). Puts the start of
 // the best result into initVals. Returns false when the best result is not much better than a
@@ -767,7 +872,8 @@ bool chooseImplicitStart(ApplicationWindow *app, Graph *g, const QString &curveT
             fit.setTolerance(tolerance);
         if (!fit.setDataFromCurve(curveTitle, g) || fit.error())
             return true;
-        lineSsr = spreadOfPoints(fit.x(), fit.y()).minor * double(fit.x().size());
+        lineSsr = std::max(spreadOfPoints(fit.x(), fit.y()).minor, roundingOfLine(fit.x(), fit.y()))
+                * double(fit.x().size());
         if (fit.fitImplicitODR(expr, names, t.start) && std::isfinite(fit.rss())) {
             t.ssr = fit.rss();
             t.converged = fit.converged();
@@ -2425,6 +2531,10 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (lr.separated)
             outResult[QStringLiteral("convergence_message")] =
                     PiecewiseAndRobustFit::logisticSeparationMessage();
+        else if (!lr.converged)
+            outResult[QStringLiteral("convergence_message")] = QObject::tr(
+                    "Logistic regression could not converge (ensure Y has two distinct binary "
+                    "outcomes and sufficient valid rows).");
         outResult[QStringLiteral("betas")] = toJsonArray(lr.betas);
         outResult[QStringLiteral("std_errors")] = toJsonArray(lr.stdErrors);
         outResult[QStringLiteral("wald_z")] = toJsonArray(lr.waldZ);
@@ -2464,6 +2574,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 enforceArialGraphFonts(lg);
         }
         outResult[QStringLiteral("ok")] = mlr.valid;
+        if (!mlr.valid)
+            outResult[QStringLiteral("message")] = QObject::tr(
+                    "Multiple linear regression failed (insufficient valid rows).");
         outResult[QStringLiteral("betas")] = toJsonArray(mlr.betas);
         outResult[QStringLiteral("std_errors")] = toJsonArray(mlr.stdErrors);
         outResult[QStringLiteral("t_values")] = toJsonArray(mlr.tValues);
@@ -2595,6 +2708,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                    << QStringLiteral("b") << QStringLiteral("theta");
             initVals << xMean << yMean << rxGuess << ryGuess << 0.1;
             otherStarts << ellipseFromMoments(xv, yv);
+            const QVector<double> conic = ellipseFromConic(xv, yv);
+            if (!conic.isEmpty())
+                otherStarts << conic;
             goodEnough = 0.01;
         } else if (model == QStringLiteral("superellipse")) {
             resolvedModel = QStringLiteral("superellipse");
@@ -2606,6 +2722,14 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             throwInvalidParams(
                     QStringLiteral("Unknown implicit ODR model '%1' (expected 'circle'|'ellipse'|'superellipse'|'custom').")
                             .arg(rawModelStr));
+        }
+
+        if (int(xv.size()) < pNames.size()) {
+            throwInvalidParams(QStringLiteral("Implicit ODR fit of %1 parameters requires >= %1 "
+                                              "points (curve '%2' has %3).")
+                                       .arg(pNames.size())
+                                       .arg(curveTitle)
+                                       .arg(xv.size()));
         }
 
         if (params.contains(QStringLiteral("initial_values"))) {
@@ -2869,6 +2993,10 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 : QStringLiteral("ExpDec1");
         const auto dc = PiecewiseAndRobustFit::compareDatasets(d_app, g, curveTitles, modelName);
         outResult[QStringLiteral("ok")] = dc.valid;
+        if (!dc.valid)
+            outResult[QStringLiteral("message")] = QObject::tr(
+                    "Dataset comparison failed (insufficient degrees of freedom or model "
+                    "mismatch).");
         outResult[QStringLiteral("rss_shared")] = safeJsonDouble(dc.rssShared);
         outResult[QStringLiteral("df_shared")] = dc.dfShared;
         outResult[QStringLiteral("rss_separate")] = safeJsonDouble(dc.rssSeparate);

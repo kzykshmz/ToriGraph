@@ -202,7 +202,14 @@ public:
 
     //! Convergence state of the last iterative fit
     //! Undetermined: the solver stopped regularly, but the data do not determine every parameter
-    enum ConvergenceState { Converged = 0, MaxIterationsReached = 1, NoProgress = 2, Undetermined = 3 };
+    //! TooFewPoints: fewer data points than free parameters, nothing was fitted
+    enum ConvergenceState {
+        Converged = 0,
+        MaxIterationsReached = 1,
+        NoProgress = 2,
+        Undetermined = 3,
+        TooFewPoints = 4
+    };
     ConvergenceState convergenceState() const { return d_convergence; }
     bool converged() const { return d_convergence == Converged; }
     //! Human readable non-convergence message (empty when converged)
@@ -288,6 +295,7 @@ public:
     };
     //! Registers the Japanese strings of the fit core (convergence / statistics messages)
     static void registerJapaneseStrings();
+    static QString tooFewPointsMessage(int needed);
 
     //! Specifies wheather the errors must be scaled with sqrt(chi_2/dof)
     void scaleErrors(bool yes = true)
@@ -505,6 +513,7 @@ protected:
     //! Convergence bookkeeping of the last fit (set by fitGslMultifit / fitGslMultimin)
     ConvergenceState d_convergence = Converged;
     int d_last_iterations = 0;
+    int d_points_needed = 0; // for TooFewPoints
     QStringList d_fit_notes;
     //! Parameters the data do not determine: no standard error, and the fit is not converged
     std::vector<bool> d_undetermined;

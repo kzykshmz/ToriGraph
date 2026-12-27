@@ -1704,10 +1704,17 @@ QString Fit::convergenceMessage() const
         return tr("Not converged (the data do not determine %1; check the model and the initial "
                   "values)")
                 .arg(d_undetermined_names.join(QStringLiteral(", ")));
+    case TooFewPoints:
+        return tooFewPointsMessage(d_points_needed);
     case Converged:
         break;
     }
     return QString();
+}
+
+QString Fit::tooFewPointsMessage(int needed)
+{
+    return tr("You need at least %1 points in order to perform this operation!").arg(needed);
 }
 
 void Fit::markUndeterminedFlags(const std::vector<bool> &flags)
@@ -6362,6 +6369,7 @@ Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curve
 
     std::vector<ModelEvalRow> evalRows;
     evalRows.reserve(size_t(modelNames.size()));
+    std::vector<ModelEvalRow> tooFewRows; // models with more parameters than points
 
     for (const QString &rawName : modelNames) {
         QString mName = rawName.trimmed();
@@ -6440,8 +6448,20 @@ Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curve
 
         fitter->d_silent = true;
         fitter->d_suppress_curve_output = true;
-        if (!fitter->setDataFromCurve(curveTitle, g) || fitter->error())
+        if (!fitter->setDataFromCurve(curveTitle, g) || fitter->error()) {
+            if (g->curve(curveTitle)->dataSize() < fitter->d_min_points) {
+                const double nan = std::numeric_limits<double>::quiet_NaN();
+                ModelEvalRow row;
+                row.name = rawName;
+                row.numParams = fitter->effectiveFreeParameters();
+                row.rssVal = row.r2Val = row.adjR2Val = nan;
+                row.aicVal = row.aiccVal = row.bicVal = nan;
+                row.converged = false;
+                row.convergenceNote = tooFewPointsMessage(fitter->d_min_points);
+                tooFewRows.push_back(row);
+            }
             continue;
+        }
         if (maxIterations > 0)
             fitter->setMaximumIterations(maxIterations);
 
@@ -6475,6 +6495,7 @@ Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curve
                              return a.converged;
                          return a.aicVal < b.aicVal;
                      });
+    evalRows.insert(evalRows.end(), tooFewRows.begin(), tooFewRows.end());
 
     double minAic = std::numeric_limits<double>::infinity();
     for (const auto &r : evalRows) {
@@ -6525,18 +6546,30 @@ Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curve
         const auto &r = evalRows[size_t(i)];
         tbl->column(0)->setTextAt(i, r.name);
         tbl->column(1)->setValueAt(i, r.numParams);
-        tbl->column(2)->setValueAt(i, r.rssVal);
-        tbl->column(3)->setValueAt(i, r.r2Val);
+        if (std::isfinite(r.rssVal))
+            tbl->column(2)->setValueAt(i, r.rssVal);
+        else
+            tbl->column(2)->setInvalid(i);
+        if (std::isfinite(r.r2Val))
+            tbl->column(3)->setValueAt(i, r.r2Val);
+        else
+            tbl->column(3)->setInvalid(i);
         if (std::isfinite(r.adjR2Val))
             tbl->column(4)->setValueAt(i, r.adjR2Val);
         else
             tbl->column(4)->setInvalid(i);
-        tbl->column(5)->setValueAt(i, r.aicVal);
+        if (std::isfinite(r.aicVal))
+            tbl->column(5)->setValueAt(i, r.aicVal);
+        else
+            tbl->column(5)->setInvalid(i);
         if (std::isfinite(r.aiccVal))
             tbl->column(6)->setValueAt(i, r.aiccVal);
         else
             tbl->column(6)->setInvalid(i);
-        tbl->column(7)->setValueAt(i, r.bicVal);
+        if (std::isfinite(r.bicVal))
+            tbl->column(7)->setValueAt(i, r.bicVal);
+        else
+            tbl->column(7)->setInvalid(i);
         if (r.converged) {
             tbl->column(8)->setValueAt(i, r.deltaAic);
             tbl->column(9)->setValueAt(i, r.akaikeWeight);

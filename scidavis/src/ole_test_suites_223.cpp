@@ -411,6 +411,69 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
     }
     qApp->setProperty("torigraph_noninteractive", nonInteractive);
 
+    // 223h: implicit fits without a solution of their own: the angle of an exact circle, a circle
+    //       through exact points, a start on the other side of a data point, too few points.
+    {
+        auto points = [&](const char *name, int n, double noise) -> Graph * {
+            Table *t = mw->newTable(QString::fromLatin1(name), n, 2);
+            for (int i = 0; i < n; ++i) {
+                const double v = 2.0 * 3.14159265358979323846 * i / n;
+                const double r = 1.0 + noise * std::sin(37.0 * i);
+                t->setCell(i, 0, 2.0 + r * std::cos(v));
+                t->setCell(i, 1, 1.0 + r * std::sin(v));
+            }
+            MultiLayer *ml =
+                    mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+            return ml ? ml->activeGraph() : nullptr;
+        };
+        const QString circle = QStringLiteral("(x-a)^2+(y-b)^2-r^2");
+        const QStringList abr = { QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("r") };
+        const QString ellipse = QStringLiteral(
+                "(((x-xc)*cos(theta)+(y-yc)*sin(theta))/a)^2"
+                "+((-(x-xc)*sin(theta)+(y-yc)*cos(theta))/b)^2-1");
+        const QStringList five = { QStringLiteral("xc"), QStringLiteral("yc"), QStringLiteral("a"),
+                                   QStringLiteral("b"), QStringLiteral("theta") };
+        auto fit = [&](NonLinearFit &nlf, Graph *g, const QString &expr, const QStringList &names,
+                       const QVector<double> &start) {
+            nlf.suppressCurveOutput(true);
+            return g && nlf.setDataFromCurve(g->curve(0)->title().text(), g)
+                    && nlf.fitImplicitODR(expr, names, start);
+        };
+        Graph *four = points("T223h4", 4, 0.0);
+        Graph *eight = points("T223h8", 8, 0.0);
+        Graph *noisy = points("T223hn", 12, 0.02);
+        {
+            NonLinearFit nlf(mw, eight);
+            check223(fit(nlf, eight, ellipse, five, { 2.1, 1.1, 1.1, 0.9, 0.1 }),
+                     "223h: ellipse on an exact circle");
+            check223(!nlf.converged() && std::abs(nlf.results()[4]) < 10.0
+                             && std::isnan(nlf.parameterStdError(4))
+                             && std::abs(nlf.results()[2] - 1.0) < 1e-6
+                             && std::isfinite(nlf.parameterStdError(2)),
+                     "223h: a circle has axes but no angle");
+        }
+        {
+            NonLinearFit nlf(mw, four);
+            check223(fit(nlf, four, circle, abr, { 1.0, 0.5, 1.0 }) && nlf.converged()
+                             && std::abs(nlf.results()[0] - 2.0) < 1e-9,
+                     "223h: four exact points determine a circle");
+        }
+        {
+            NonLinearFit nlf(mw, noisy);
+            check223(fit(nlf, noisy, circle, abr, { 1.0, 0.5, 1.2 }) && nlf.converged()
+                             && std::abs(nlf.results()[0] - 2.0) < 0.03
+                             && std::abs(nlf.results()[1] - 1.0) < 0.03,
+                     "223h: the centre gets past a data point");
+        }
+        {
+            NonLinearFit nlf(mw, four);
+            check223(!fit(nlf, four, ellipse, five, { 2.0, 1.0, 1.0, 1.0, 0.0 })
+                             && !nlf.converged()
+                             && nlf.convergenceMessage().contains(QStringLiteral("5")),
+                     "223h: too few points are named");
+        }
+    }
+
     if (g223Failures == 0)
         std::cout << "[PASS] Suite 223 passed.\n";
     return g223Failures == 0 ? 0 : 1;
