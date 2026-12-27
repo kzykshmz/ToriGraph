@@ -6750,6 +6750,16 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 }
             }
             if (anyNameMatch) {
+                // Of several keys with one name the first has the column of that name; the others
+                // have "name 1", "name 2", ... since the dict was written for the first time.
+                for (int k = 0; k < keys.size(); ++k) {
+                    const int same = names[k].isEmpty() ? 0 : names.count(names[k]);
+                    for (int n = 1; n < same && targetCol[k] < 0; ++n) {
+                        const int c = t->colIndex(QStringLiteral("%1 %2").arg(names[k]).arg(n));
+                        if (c >= 0 && !targetCol.contains(c))
+                            targetCol[k] = c;
+                    }
+                }
                 // An empty key, or one whose name another key has as well: table.create gave the
                 // column at that place a name of its own.
                 for (int k = 0; k < keys.size() && k < t->numCols(); ++k) {

@@ -401,3 +401,15 @@ def test_label_designation_is_the_label_role(tg_app, tmp_path):
         assert role(t) == other
         t.undo()
         assert role(t) == "Label"
+
+
+def test_keys_equal_after_cleaning_find_their_columns_again(tg_app):
+    # the second of the two got a new column each time the dict was written
+    data = {"応力\n(MPa)": [1, 2], "ひずみ": [3, 4], "応力(MPa)": [5, 6]}
+    t = tg_app.create_table(data)
+    names = _names(t)
+    for _ in range(2):
+        data = {k: [v + 10 for v in col] for k, col in data.items()}
+        t.set_data_dict(data)
+        assert _names(t) == names
+        assert list(t.get_data_dict().values()) == list(data.values())
