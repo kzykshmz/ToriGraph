@@ -135,6 +135,10 @@ public:
     void print(QPainter *, const QRect &rect,
                const QwtPlotPrintFilter & = QwtPlotPrintFilter()) const override;
     void updateLayout() override;
+    //! Where the title of \a axis is drawn on screen (plot coordinates); a title longer than its
+    //! axis runs past the ends of the axis. \a beyond: the scale widget cannot show it all, or
+    //! the user moved it, so PlotAxisTitleOverlay draws it.
+    QRect axisTitleScreenRect(int axis, bool *beyond) const;
     void printTitle(QPainter *painter, const QRect &rect) const override;
     void printScale(QPainter *painter, int axisId, int startDist, int endDist, int baseDist,
                     const QRect &rect) const override;
@@ -264,6 +268,7 @@ private:
     ZoomFontSlot d_zoom_axis_title_font[axisCnt];
     ZoomFontSlot d_zoom_title_font;
     QPointer<QWidget> d_axis_title_overlay;
+    mutable QRect d_print_rect; //!< the device rect of the plot while print() runs
     bool d_data_in_front = false;
     QPointer<QWidget> d_data_edge_overlay;
 };

@@ -49,6 +49,7 @@ struct TextElement
     QPolygonF turned; //!< the text itself if it is a tick label at an angle (rect is around it)
     QRect clip; //!< part of the page the widget drawing it can show (page px)
     QString text; //!< the text (shortened), for messages and logs
+    bool longTitle = false; //!< axis title that runs past the ends of its axis but fits the layer
 };
 
 struct Problem

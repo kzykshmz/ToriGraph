@@ -417,7 +417,13 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
         if (isPiePlot())
             updatePlot();
         else {
+            QwtScaleDiv yBefore; // set by the program, so not one the user locked
             if (m_autoscale) {
+                if (!isToriAxisUserLocked(d_plot, QwtPlot::yLeft)
+                    && !d_plot->axisAutoScale(QwtPlot::yLeft)) {
+                    yBefore = *d_plot->axisScaleDiv(QwtPlot::yLeft);
+                    d_legend_headroom = true;
+                }
                 for (int i = 0; i < QwtPlot::axisCnt; i++) {
                     if (!isToriAxisUserLocked(d_plot, i))
                         d_plot->setAxisAutoScale(i);
@@ -427,6 +433,8 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
             if (d_linked_parent)
                 syncLinkedAxesFromParent();
             d_plot->replot();
+            if (d_legend_headroom)
+                restoreLegendHeadroom(yBefore);
             syncChildLinkedLayers();
         }
     }
@@ -1714,13 +1722,7 @@ void Graph::updatePlot()
         }
         d_plot->setAxisScale(QwtPlot::xBottom, xLo, xHi);
         d_plot->setAxisScale(QwtPlot::yLeft, yLo, yHi);
-    } else if (isPoleFigurePlot()) {
-        d_plot->enableAxis(QwtPlot::xBottom, false);
-        d_plot->enableAxis(QwtPlot::yLeft, false);
-        d_plot->enableAxis(QwtPlot::xTop, false);
-        drawCanvasFrame(false, 0);
-        drawAxesBackbones(false);
-    } else if (m_autoscale && !zoomOn() && d_active_tool == NULL) {
+    } else if (!isPoleFigurePlot() && m_autoscale && !zoomOn() && d_active_tool == NULL) {
         for (int i = 0; i < QwtPlot::axisCnt; i++) {
             if (!isToriAxisUserLocked(d_plot, i) && !d_weibull_prob_axis[i]
                 && d_custom_tick_positions[i].isEmpty())
@@ -5522,6 +5524,59 @@ bool Graph::moveCurve(int fromIndex, int toIndex)
     emit curveOrderChanged();
     emit modifiedGraph();
     return true;
+}
+
+void Graph::restoreLegendHeadroom(const QwtScaleDiv &before)
+{
+    const int y = QwtPlot::yLeft;
+    Legend *leg = legend();
+    const QwtScaleEngine *engine = d_plot->axisScaleEngine(y);
+    if (!m_autoscale || d_linked_parent || d_is_ternary || d_is_polar || isPiePlot()
+        || isPoleFigurePlot() || !leg || !isLegendVisible() || !d_plot->axisAutoScale(y)
+        || d_axis_breaks[y].enabled || !d_custom_tick_positions[y].isEmpty()
+        || Plot::isLog10ScaleEngine(engine) || engine->testAttribute(QwtScaleEngine::Inverted))
+        return;
+    const QRect canvas = d_plot->canvas()->rect();
+    // data beside or above the legend, that is, all the way up to the top of the canvas
+    const auto covered = [&] {
+        const QRect box = leg->rect();
+        return countRectCurveOverlapSamples(
+                QRect(box.left(), canvas.top(), box.width(), box.bottom() - canvas.top()));
+    };
+    const int coveredNow = canvas.intersects(leg->rect())
+                    && leg->rect().center().y() < canvas.center().y()
+            ? covered()
+            : 0;
+    const QwtScaleDiv fresh = *d_plot->axisScaleDiv(y);
+    const double lo = fresh.lowerBound(), hi = fresh.upperBound();
+    const QwtValueList ticks = fresh.ticks(QwtScaleDiv::MajorTick);
+    if (coveredNow == 0 || !(hi > lo) || ticks.size() < 2)
+        return;
+    const auto clears = [&](const QwtScaleDiv &div) {
+        d_plot->setAxisScaleDiv(y, div);
+        d_plot->replot();
+        return covered() < coveredNow;
+    };
+
+    // the range as it was, unless other data ask for another one
+    if (before.isValid() && qAbs(before.lowerBound() - lo) <= 1e-9 * (hi - lo)
+        && before.upperBound() >= hi
+        && hi - lo >= 0.55 * (before.upperBound() - before.lowerBound()) && clears(before))
+        return;
+    const double share =
+            qBound(0.18, double(leg->rect().bottom() + 4) / qMax(60, canvas.height()), 0.56);
+    const double step = std::fabs(ticks[1] - ticks[0]);
+    const double top = std::ceil((hi - share * lo) / (1.0 - share) / step - 1e-9) * step;
+    const int minor = d_plot->axisMaxMinor(y);
+    const int major = qMax(d_plot->axisMaxMajor(y), 5);
+    QwtScaleDiv room = engine->divideScale(lo, top, major, minor >= 1 ? minor + 1 : minor,
+                                           (top - lo) / step <= qMax(major, 7) + 1e-6 ? step : 0.0);
+    if (minor == 1)
+        ensureLinearHalfStepMinorTicks(room);
+    if (clears(room))
+        return;
+    d_plot->setAxisAutoScale(y);
+    d_plot->replot();
 }
 
 int Graph::countRectCurveOverlapSamples(const QRect &rectLocal, int padPx)

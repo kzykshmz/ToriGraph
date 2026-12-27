@@ -1858,6 +1858,69 @@ void Graph::setTitleFont(const QFont &fnt)
     emit modifiedGraph();
 }
 
+void Graph::fitTitlesToPlot()
+{
+    const QSignalBlocker block(this);
+    const auto reduceWhile = [this](QFont font, const auto &setFont, const auto &tooLong) {
+        d_plot->updateLayout();
+        while (font.pointSizeF() > 9.0 && tooLong()) {
+            font.setPointSizeF(qMax(9.0, font.pointSizeF() - 1.0));
+            setFont(font);
+            d_plot->updateLayout();
+        }
+    };
+    const QwtTextLabel *label = d_plot->titleLabel();
+    const auto titleHeight = [&] {
+        return d_plot->title().isEmpty() ? 0 : label->text().heightForWidth(label->width());
+    };
+    reduceWhile(d_plot->title().font(), [this](const QFont &f) { setTitleFont(f); }, [&] {
+        return titleHeight() > 2.5 * QFontMetrics(label->text().usedFont(label->font())).height();
+    });
+
+    int xTitles = 0; // height of the x axis titles that are longer than their axis
+    for (int axis : { QwtPlot::xBottom, QwtPlot::xTop, QwtPlot::yLeft, QwtPlot::yRight }) {
+        const QwtScaleWidget *sw = d_plot->axisWidget(axis);
+        if (!d_plot->axisEnabled(axis) || !sw || sw->title().isEmpty())
+            continue;
+        const bool horizontal = axis == QwtPlot::xBottom || axis == QwtPlot::xTop;
+        const QRect area = d_plot->contentsRect();
+        const auto length = [sw] { return 1.05 * sw->title().textSize(sw->font()).width() + 6; };
+        reduceWhile(axisTitleFont(axis), [this, axis](const QFont &f) { setAxisTitleFont(axis, f); },
+                    [&] {
+                        return length() > (horizontal ? area.width()
+                                                      : area.height() - titleHeight() - xTitles);
+                    });
+        if (horizontal && length() > sw->width())
+            xTitles += sw->title().textSize(sw->font()).height();
+    }
+}
+
+bool Graph::fitTickLabelsToPlot()
+{
+    const QSignalBlocker block(this);
+    MultiLayer *ml = multiLayerParent();
+    bool changed = false;
+    for (bool reduced = true; reduced; changed = changed || reduced) {
+        reduced = false;
+        if (changed && ml)
+            ml->arrangeLayers(false, false); // the frame keeps its shape
+        d_plot->updateLayout();
+        const QSize canvas = d_plot->plotLayout()->canvasRect().size();
+        const QSize area = d_plot->contentsRect().size();
+        if (canvas.width() >= 0.4 * area.width() && canvas.height() >= 0.4 * area.height())
+            break;
+        for (int axis = 0; axis < QwtPlot::axisCnt; ++axis) {
+            QFont font = axisFont(axis);
+            if (!d_plot->axisEnabled(axis) || font.pointSizeF() <= 9.0)
+                continue;
+            font.setPointSizeF(qMax(9.0, font.pointSizeF() - 1.0));
+            setAxisFont(axis, font);
+            reduced = true;
+        }
+    }
+    return changed;
+}
+
 void Graph::setYAxisTitle(const QString &text)
 {
     setAxisTitle(QwtPlot::yLeft, text);
@@ -3314,6 +3377,7 @@ void Graph::setAutoScale()
     const MarkerAxisState axesBefore = markerAxisState();
     if (!d_applying_zoom_history)
         recordZoomHistorySnapshot();
+    d_legend_headroom = false;
     for (int i = 0; i < QwtPlot::axisCnt; i++) {
         setToriAxisUserLocked(d_plot, i, false);
         d_plot->setAxisAutoScale(i);

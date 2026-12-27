@@ -669,6 +669,8 @@ void ApplicationWindow::plotDoubleY()
             span = (std::abs(yMax) > 0.0) ? std::abs(yMax) * 0.1 : 1.0;
         g->setScale(QwtPlot::yRight, yMin - 0.05 * span, yMax + 0.05 * span);
     }
+    if (createdNewMl)
+        g->fitTickLabelsToPlot();
     g->setAxisColorAuto(QwtPlot::yRight, true);
     g->syncAxisColorToCurve(QwtPlot::yRight, rightCurveIdx);
     g->replot();
@@ -1151,6 +1153,7 @@ void ApplicationWindow::plotQQ()
         g->setTitle(tr("Normal Q-Q Plot (%1)").arg(srcTable->colLabel(yCol)));
         g->setXAxisTitle(tr("Theoretical normal quantiles, z"));
         g->setYAxisTitle(tr("Sample quantiles, %1").arg(srcTable->colLabel(yCol)));
+        g->fitTitlesToPlot();
         g->setAutoScale();
         if (g->hasLegend()) { // made by multilayerPlot(), before the second curve was there
             g->reconstructLegend();

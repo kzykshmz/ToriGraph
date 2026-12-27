@@ -749,6 +749,13 @@ _SCALE_CASES: Dict[str, Tuple[Callable[..., Any], str, str]] = {
         "y",
     ),
     "auto_layout": (_then(_line, lambda g, sx, sy: g.auto_layout()), "x", "y"),
+    "paired": (
+        lambda app, sx, sy: app.graph(
+            app.paired_plot(_values(app, sy), "v", "w", graph_name="paired")["graph"]
+        ),
+        "1",
+        "y",
+    ),
 }
 
 
@@ -933,3 +940,87 @@ def test_a_clone_has_the_same_automatic_ticks(rt: RoundTrip, kind: str) -> None:
 
     assert rt.axis("tk", "y")["major_ticks"] == list(range(10))
     _assert_all(rt.after_each_way("tk", ticks), ticks("tk"))
+
+
+@pytest.mark.parametrize("case", ["double_y", "color_scatter", "density", "error_bars"])
+@pytest.mark.parametrize("scale", [1e6, 1e7, 1e-9])
+def test_wide_tick_labels_leave_room_for_the_canvas(rt: RoundTrip, case: str, scale: float) -> None:
+    """R4 lead-3: labels like 1.6e+07 left a canvas of a few pixels and an x axis 0..200."""
+    make = _SCALE_CASES[case][0]
+    axis = make(rt.app, 1.0, 1.0).inspect()["layers"][0]["axes"]["x"]
+    rt.app.new_project(force=True)
+    info = make(rt.app, 1.0, scale).inspect()
+    layer = info["layers"][0]
+    width, height = layer["canvas_rect_px"][2:]
+    assert width >= 0.3 * info["page"]["width_px"], layer["canvas_rect_px"]
+    assert height >= 0.3 * info["page"]["height_px"], layer["canvas_rect_px"]
+    if case != "density":  # its x axis is scaled as well
+        got = layer["axes"]["x"]
+        assert (got["min"], got["max"]) == (axis["min"], axis["max"])
+
+
+def test_default_fonts_stay_when_the_labels_are_short(rt: RoundTrip) -> None:
+    """R4 lead-3: only labels that leave no room get smaller."""
+    fonts = []
+    for case in ("line", "double_y", "color_scatter"):
+        g = _SCALE_CASES[case][0](rt.app, 1.0, 1.0)
+        fonts.append(rt.axis(g.name, "y")["numbers_font_pt"])
+        rt.app.new_project(force=True)
+    assert fonts[0] == fonts[1] == fonts[2]
+
+
+def test_pole_figure_axes_shown_by_the_user_are_kept(rt: RoundTrip) -> None:
+    """R4 lead-6: undo, a clone and open switched the axes and the frame of a pole figure off."""
+    data: Dict[str, List[float]] = {"a": [], "b": [], "i": []}
+    for alpha in range(0, 91, 15):
+        for beta in range(0, 360, 30):
+            data["a"].append(alpha)
+            data["b"].append(beta)
+            data["i"].append(2 + math.cos(math.radians(alpha)) + math.sin(math.radians(beta)))
+    t = rt.app.create_table("Pole", data=data)
+    name = rt.app.plot_pole_figure(t, "a", "b", "i", graph_name="pole").name
+
+    def shown(graph: str) -> List[bool]:
+        return [rt.axis(graph, a)["enabled"] for a in ("x", "y", "top")]
+
+    assert shown(name) == [False] * 3
+    _assert_all(rt.after_each_way(name, shown), [False] * 3)
+    for axis in ("x", "y"):
+        rt.app.call("graph.set_axis", graph=name, axis=axis, enabled=True)
+    _assert_all(rt.after_each_way(name, shown), [True, True, False])
+    rt.app.graph(name).apply_style_preset("isij_85mm")
+    assert shown(name) == [True, True, False]
+    # a pole figure made in an existing layer hides the axes of that layer
+    rt.app.plot_xy(rt.table, "x", "y", graph_name="was_xy")
+    rt.app.call("plot.pole_figure", graph="was_xy", table="Pole", alpha="a", beta="b", intensity="i")
+    assert shown("was_xy") == [False] * 3
+
+
+def test_legend_headroom_survives_a_cell_edit(rt: RoundTrip) -> None:
+    """R4 lead-2: one edited cell autoscaled Y from 0..16 to 0..10 and the legend covered bars."""
+    a, b = [9.4, 9, 9.7, 1, 9.5, 9], [4, 8, 9, 9.2, 7, 9.4]
+    t = rt.app.create_table("Head", data={"x": [1, 2, 3, 4, 5, 6], "a": a, "b": b})
+    name = rt.app.plot_bars(t, "x", ["a", "b"], graph_name="head").name
+
+    def state() -> Any:
+        info = rt.app.graph(name).inspect()
+        codes = {w["code"] for w in info["warnings"]}
+        y = info["layers"][0]["axes"]["y"]
+        return [y["min"], y["max"], "LEGEND_OVERLAPS_DATA" in codes]
+
+    fresh = state()
+    assert fresh == [0, 16, False]
+    t.set_cell(0, "a", 9.3)
+    assert state() == fresh
+    t.undo()
+    assert state() == fresh
+    # a wrong value and its correction leave nothing behind
+    for wrong in (94, -5, 0.1):
+        t.set_cell(0, "a", wrong)
+        assert not state()[2], wrong
+        t.set_cell(0, "a", 9.4)
+        assert state() == fresh, wrong
+    # a range the user set stays
+    rt.app.call("graph.set_axis", graph=name, axis="y", min=0, max=10)
+    t.set_cell(0, "a", 9.2)
+    assert state()[:2] == [0, 10]

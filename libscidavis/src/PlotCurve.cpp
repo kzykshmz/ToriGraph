@@ -1162,12 +1162,15 @@ QwtDoubleRect PlotCurve::boundingRect() const
     if (!r.isValid() || symbol().style() == QwtSymbol::NoSymbol || !plot())
         return r;
 
-    int margin = 1 + symbol().size().width();
-
     const QwtScaleMap &xMap = plot()->canvasMap(xAxis());
     const QwtScaleMap &yMap = plot()->canvasMap(yAxis());
     if (xMap.pDist() < 4.0 || yMap.pDist() < 4.0 || xMap.sDist() <= 0.0 || yMap.sDist() <= 0.0)
         return r;
+
+    // On a tiny canvas the whole symbol size would be most of the axis: 0..200 for data 1..12
+    const double margin = 1 + symbol().size().width();
+    const double marginX = qMin(margin, 0.25 * xMap.pDist());
+    const double marginY = qMin(margin, 0.25 * yMap.pDist());
 
     const double px_right = xMap.xTransform(r.right());
     const double px_left = xMap.xTransform(r.left());
@@ -1177,10 +1180,10 @@ QwtDoubleRect PlotCurve::boundingRect() const
         || !std::isfinite(py_bottom))
         return r;
 
-    const double d_x_a = xMap.invTransform(qMin(px_left, px_right) - margin);
-    const double d_x_b = xMap.invTransform(qMax(px_left, px_right) + margin);
-    const double d_y_a = yMap.invTransform(qMin(py_top, py_bottom) - margin);
-    const double d_y_b = yMap.invTransform(qMax(py_top, py_bottom) + margin);
+    const double d_x_a = xMap.invTransform(qMin(px_left, px_right) - marginX);
+    const double d_x_b = xMap.invTransform(qMax(px_left, px_right) + marginX);
+    const double d_y_a = yMap.invTransform(qMin(py_top, py_bottom) - marginY);
+    const double d_y_b = yMap.invTransform(qMax(py_top, py_bottom) + marginY);
     if (!std::isfinite(d_x_a) || !std::isfinite(d_x_b) || !std::isfinite(d_y_a)
         || !std::isfinite(d_y_b))
         return r;

@@ -224,8 +224,6 @@ TOLERANCE = {
     "surface_custom": 1e-4,
     "surface_peaks": 1e-3,
 }
-# Smallest scale where the general graph code (not the statistics) still gives a right axis range.
-SMALLEST = {"passing_bablok": 1e-16, "probability_gumbel": 1e-9}
 
 
 def _run_case(app, name, kx, ky):
@@ -262,8 +260,6 @@ def test_scaled_data_gives_scaled_results(tg_app, name):
     for axis, k in [(axis, k) for axis in "xy" for k in SCALES]:
         if axis == "x" and not any(any(r) for r in rules["x"].values()):
             continue  # the case has no X data
-        if k < SMALLEST.get(name, 0.0):
-            continue
         got = _run_case(tg_app, name, *((k, 1.0) if axis == "x" else (1.0, k)))
         assert got.keys() == base.keys(), (axis, k)
         for key, v in base.items():

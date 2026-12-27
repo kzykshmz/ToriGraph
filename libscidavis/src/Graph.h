@@ -882,6 +882,12 @@ public slots:
     //@{
     void setTitle(const QString &t);
     void setTitleFont(const QFont &fnt);
+    //! For graphs the program makes with its own titles: reduces the title fonts until the graph
+    //! title takes two lines and the axis titles fit the layer beside the other titles.
+    void fitTitlesToPlot();
+    //! For a new graph: reduces the tick label fonts while wide labels (1.6e+07) leave the canvas
+    //! too small a part of the layer. Returns true if a font changed.
+    bool fitTickLabelsToPlot();
     void setTitleColor(const QColor &c);
     void setTitleAlignment(int align);
 
@@ -1415,6 +1421,9 @@ public:
     QString placeLegendAnchorWidenPage(LegendAnchor anchor, double *outOverlapScore = nullptr,
                                        int marginPx = 12);
     int countRectCurveOverlapSamples(const QRect &rectLocal, int padPx = 0);
+    //! After new data rescaled yLeft: makes the room above the data for a legend at the top again.
+    //! \a before: the ticks the program had set for it, invalid if the axis was automatic.
+    void restoreLegendHeadroom(const QwtScaleDiv &before);
     //! Re-anchors an OutsideRight legend relative to the right canvas edge (D1-2).
     bool repositionAnchoredOutsideRightLegend();
     void applySeriesStyleScheme(SeriesStyleScheme scheme);
@@ -1573,6 +1582,8 @@ private:
 
     //! Stores the step the user specified for the four scale. If step = 0.0, the step will be calculated automatically by the Qwt scale engine.
     QVector<double> d_user_step;
+    //! The program gave yLeft a range with room for the legend (see restoreLegendHeadroom).
+    bool d_legend_headroom = false;
     //! Curve types
     QVector<int> c_type;
     //! Curves on plot keys

@@ -830,6 +830,8 @@ MultiLayer *ExtraPlotTypes::plotColorMappedScatter(ApplicationWindow *app, Table
     g->syncPointColorBar();
     refreshLegend(g);
     g->replot();
+    if (g->fitTickLabelsToPlot())
+        g->setAutoScale();
     // newGraph() は曲線の無い空のレイヤーで凡例を作るため、凡例は既定の尺度
     // のデータ座標で左上に置かれる。曲線とカラーバーで尺度が決まった後も
     // そのままだと、凡例がページのはるか外に出る。plot_xy の newLegend と同じ規則で
@@ -1421,6 +1423,7 @@ ExtraPlotTypes::plotProbability(ApplicationWindow *app, Table *t, const QString 
 
     g->setXAxisTitle(columnAxisTitle(c, g));
     g->setYAxisTitle(trE11("Cumulative probability, F (%)"));
+    g->fitTitlesToPlot();
     g->setTitle(QString());
     refreshLegend(g);
     g->placeLegendAnchor(Graph::LegendTopLeft);
@@ -1880,24 +1883,27 @@ void attachPoleFrame(Graph *g, ExtraPlotTypes::PoleProjection proj, bool zeroTop
     frame->attach(p);
 }
 
-//! Pole-figure page set-up shared by creation and project restore: hidden XY axes, no frame /
-//! grid, equal X / Y ranges around the unit circle.
-void setupPoleFigurePage(Graph *g)
+//! Pole-figure page set-up shared by creation and project restore: equal X / Y ranges around the
+//! unit circle and, for a new figure (\a hideAxes), hidden XY axes and no frame / grid. A restored
+//! figure has the axes, frame and grid it was saved with.
+void setupPoleFigurePage(Graph *g, bool hideAxes)
 {
     if (!g)
         return;
-    const int hide[3] = { QwtPlot::xBottom, QwtPlot::yLeft, QwtPlot::xTop };
-    for (int a : hide)
-        g->enableAxis(a, false);
-    g->drawCanvasFrame(false, 0);
-    if (Grid *gr = g->grid()) {
-        gr->enableX(false);
-        gr->enableXMin(false);
-        gr->enableY(false);
-        gr->enableYMin(false);
+    if (hideAxes) {
+        const int hide[3] = { QwtPlot::xBottom, QwtPlot::yLeft, QwtPlot::xTop };
+        for (int a : hide)
+            g->enableAxis(a, false);
+        g->drawCanvasFrame(false, 0);
+        if (Grid *gr = g->grid()) {
+            gr->enableX(false);
+            gr->enableXMin(false);
+            gr->enableY(false);
+            gr->enableYMin(false);
+        }
+        // no box around the circle; the colour bar keeps its own outline (re-enabled by the sync)
+        g->drawAxesBackbones(false);
     }
-    // no box around the circle; the colour bar keeps its own outline (re-enabled by the sync)
-    g->drawAxesBackbones(false);
     double xLo, xHi, yLo, yHi;
     ExtraPlotTypes::poleFigureViewRange(g, &xLo, &xHi, &yLo, &yHi);
     g->setScale(QwtPlot::xBottom, xLo, xHi);
@@ -2335,6 +2341,7 @@ ExtraPlotTypes::plotDensity2D(ApplicationWindow *app, Table *t, const QString &x
     storeExtraTag(g, QStringLiteral("ToriDensity2D"),
                   buildDensity2DTag(m, t, cx, cy, binsX, binsY, widthX, widthY, logColor, true, r));
     g->replot();
+    g->fitTickLabelsToPlot();
     emit g->modifiedGraph();
     return r;
 }
@@ -2584,7 +2591,7 @@ ExtraPlotTypes::PoleFigureResult buildPoleFigure(ApplicationWindow *app, const P
     }
     if (g->legend())
         g->removeLegend();
-    setupPoleFigurePage(g);
+    setupPoleFigurePage(g, true);
     attachPoleFrame(g, opt.projection, opt.betaZeroAtTop, opt.clockwise, opt.rdTop,
                     opt.axis1Label, opt.axis2Label, opt.showTiltCircles);
     if (ml)
@@ -2981,7 +2988,7 @@ bool ExtraPlotTypes::updateGraphTagsForRename(Graph *g, const QString &oldName,
     return anyChanged;
 }
 
-bool ExtraPlotTypes::restoreGraphTag(Graph *g, const QString &line)
+bool ExtraPlotTypes::restoreGraphTag(Graph *g, const QString &line, bool hideAxes)
 {
     if (!g)
         return false;
@@ -3002,7 +3009,7 @@ bool ExtraPlotTypes::restoreGraphTag(Graph *g, const QString &line)
     if (s.startsWith(QLatin1String("<ToriPoleFigure"))) {
         storeExtraTag(g, QStringLiteral("ToriPoleFigure"), s);
         const QMap<QString, QString> a = parseTagAttrs(s);
-        setupPoleFigurePage(g);
+        setupPoleFigurePage(g, hideAxes);
         const PoleProjection proj = (a.value(QStringLiteral("proj")).toInt() == int(EqualAngle))
                 ? EqualAngle
                 : EqualArea;

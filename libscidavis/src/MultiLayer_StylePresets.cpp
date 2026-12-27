@@ -429,9 +429,6 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 }
             }
             if (gr->isPoleFigurePlot()) {
-                gr->enableAxis(QwtPlot::xBottom, false);
-                gr->enableAxis(QwtPlot::yLeft, false);
-                gr->enableAxis(QwtPlot::xTop, false);
                 if (!gr->hasColorScaleOnAxis(QwtPlot::yRight))
                     gr->enableAxis(QwtPlot::yRight, false);
                 gr->drawCanvasFrame(false, 0);

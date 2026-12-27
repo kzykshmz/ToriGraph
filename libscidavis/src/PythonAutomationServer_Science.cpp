@@ -4138,7 +4138,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                     + QStringLiteral("\" rdTop=\"") + QString::number(opt.rdTop ? 1 : 0)
                     + QStringLiteral("\"") + extraAttrs + QStringLiteral(" label=\"")
                     + xmlEscAttr(opt.label) + QStringLiteral("\"/>");
-            ExtraPlotTypes::restoreGraphTag(targetG, tag);
+            ExtraPlotTypes::restoreGraphTag(targetG, tag, true);
             pr.plot = ml;
             undoGuard.commit();
         } else if (pr.plot) {

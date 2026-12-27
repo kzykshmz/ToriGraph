@@ -490,6 +490,7 @@ void applyArialGraphFonts(Graph *g)
                              normArial(g->defaultTextMarkerFont(), 9),
                              g->textMarkerDefaultColor(),
                              g->textMarkerDefaultBackground());
+    g->fitTitlesToPlot();
 }
 
 Legend *addTextLabelOnGraph(Graph *g, double x, double y, const QString &text,
