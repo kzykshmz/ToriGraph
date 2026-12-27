@@ -221,7 +221,7 @@ int runSuite87Graph3DMatrixOrientation(ApplicationWindow *mw)
     }
 
     // ---------------------------------------------------------------------------------------
-    // 87b: updateScalesFromMatrix samples on the drawn grid (11 columns x=0..10, range 0..10.5)
+    // 87b: updateScalesFromMatrix keeps the cells at their places (11 columns x=0..10, range 0..10.5)
     // ---------------------------------------------------------------------------------------
     {
         Matrix *mb = app->newMatrix(QStringLiteral("M87b"), 3, 11);
@@ -264,8 +264,8 @@ int runSuite87Graph3DMatrixOrientation(ApplicationWindow *mw)
                                "them; first: "
                             << firstBad.toStdString());
             if (nc == 11 && nr == 3)
-                CHECK87(near87(grid->vertices[10][0][0], 10.5),
-                        "87b: last grid column is not drawn at x=10.5");
+                CHECK87(near87(grid->vertices[10][0][0], 10.0),
+                        "87b: last matrix column (x=10) is not drawn at its place");
             delete gb;
         }
     }
@@ -544,9 +544,13 @@ int runSuite87Graph3DMatrixOrientation(ApplicationWindow *mw)
             CHECK87(gq->plotStyle() == Qwt3D::FILLEDMESH,
                     "87f4: second point in the X range is not drawn (style "
                             << int(gq->plotStyle()) << ")");
-            CHECK87(gridColumns87(grid) == 2 && gridFinite87(grid),
-                    "87f4: two-point grid has " << gridColumns87(grid)
-                                                << " columns (expected 2) or NaN vertices");
+            // The plot has all five points; those outside the axis range are cut off when drawn.
+            int inRange = 0;
+            for (int i = 0; i < gridColumns87(grid); ++i)
+                inRange += std::fabs(grid->vertices[i][0][0]) <= 0.5;
+            CHECK87(inRange == 2 && gridFinite87(grid),
+                    "87f4: grid has " << inRange
+                                      << " columns in the range (expected 2) or NaN vertices");
             delete gq;
         }
     }

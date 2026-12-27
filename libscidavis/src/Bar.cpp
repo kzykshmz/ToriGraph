@@ -58,8 +58,8 @@ void Bar::configure(double rad)
 
 void Bar::drawBegin()
 {
-    diag_ = (plot->hull().maxVertex - plot->hull().minVertex).length() * radius_;
-    glLineWidth(plot->meshLineWidth());
+    diag_ = plot->markRadius(radius_);
+    setDeviceLineWidth(static_cast<GLfloat>(plot->meshLineWidth()));
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1, 1);
 }
@@ -68,83 +68,83 @@ void Bar::drawEnd() { }
 
 void Bar::draw(Qwt3D::Triple const &pos)
 {
-    GLdouble minz = plot->hull().minVertex.z;
+    GLdouble minz = plot->box().minVertex.z;
 
     RGBA rgbat = (*plot->dataColor())(pos);
     RGBA rgbab = (*plot->dataColor())(pos.x, pos.y, minz);
 
     glBegin(GL_QUADS);
     glColor4d(rgbab.r, rgbab.g, rgbab.b, rgbab.a);
-    glVertex3d(pos.x - diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y + diag_, minz);
-    glVertex3d(pos.x - diag_, pos.y + diag_, minz);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, minz);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, minz);
 
     glColor4d(rgbat.r, rgbat.g, rgbat.b, rgbat.a);
 
-    glVertex3d(pos.x - diag_, pos.y - diag_, pos.z);
-    glVertex3d(pos.x + diag_, pos.y - diag_, pos.z);
-    glVertex3d(pos.x + diag_, pos.y + diag_, pos.z);
-    glVertex3d(pos.x - diag_, pos.y + diag_, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, pos.z);
 
     glColor4d(rgbab.r, rgbab.g, rgbab.b, rgbab.a);
-    glVertex3d(pos.x - diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y - diag_, minz);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, minz);
     glColor4d(rgbat.r, rgbat.g, rgbat.b, rgbat.a);
-    glVertex3d(pos.x + diag_, pos.y - diag_, pos.z);
-    glVertex3d(pos.x - diag_, pos.y - diag_, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, pos.z);
 
     glColor4d(rgbab.r, rgbab.g, rgbab.b, rgbab.a);
-    glVertex3d(pos.x - diag_, pos.y + diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y + diag_, minz);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, minz);
     glColor4d(rgbat.r, rgbat.g, rgbat.b, rgbat.a);
-    glVertex3d(pos.x + diag_, pos.y + diag_, pos.z);
-    glVertex3d(pos.x - diag_, pos.y + diag_, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, pos.z);
 
     glColor4d(rgbab.r, rgbab.g, rgbab.b, rgbab.a);
-    glVertex3d(pos.x - diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x - diag_, pos.y + diag_, minz);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, minz);
     glColor4d(rgbat.r, rgbat.g, rgbat.b, rgbat.a);
-    glVertex3d(pos.x - diag_, pos.y + diag_, pos.z);
-    glVertex3d(pos.x - diag_, pos.y - diag_, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, pos.z);
 
     glColor4d(rgbab.r, rgbab.g, rgbab.b, rgbab.a);
-    glVertex3d(pos.x + diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y + diag_, minz);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, minz);
     glColor4d(rgbat.r, rgbat.g, rgbat.b, rgbat.a);
-    glVertex3d(pos.x + diag_, pos.y + diag_, pos.z);
-    glVertex3d(pos.x + diag_, pos.y - diag_, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, pos.z);
     glEnd();
 
     Qwt3D::RGBA meshCol = plot->meshColor(); // using mesh color to draw the lines
     glColor3d(meshCol.r, meshCol.g, meshCol.b);
 
     glBegin(GL_LINES);
-    glVertex3d(pos.x - diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x - diag_, pos.y - diag_, pos.z);
-    glVertex3d(pos.x + diag_, pos.y - diag_, pos.z);
-    glVertex3d(pos.x - diag_, pos.y + diag_, pos.z);
-    glVertex3d(pos.x + diag_, pos.y + diag_, pos.z);
-    glVertex3d(pos.x - diag_, pos.y + diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y + diag_, minz);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, minz);
 
-    glVertex3d(pos.x - diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x - diag_, pos.y + diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y + diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y - diag_, pos.z);
-    glVertex3d(pos.x + diag_, pos.y + diag_, pos.z);
-    glVertex3d(pos.x - diag_, pos.y - diag_, pos.z);
-    glVertex3d(pos.x - diag_, pos.y + diag_, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, pos.z);
 
-    glVertex3d(pos.x - diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x - diag_, pos.y - diag_, pos.z);
-    glVertex3d(pos.x + diag_, pos.y - diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y - diag_, pos.z);
-    glVertex3d(pos.x + diag_, pos.y + diag_, minz);
-    glVertex3d(pos.x + diag_, pos.y + diag_, pos.z);
-    glVertex3d(pos.x - diag_, pos.y + diag_, minz);
-    glVertex3d(pos.x - diag_, pos.y + diag_, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x - diag_.x, pos.y - diag_.y, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y - diag_.y, pos.z);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, minz);
+    worldVertex(pos.x + diag_.x, pos.y + diag_.y, pos.z);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, minz);
+    worldVertex(pos.x - diag_.x, pos.y + diag_.y, pos.z);
     glEnd();
 }

@@ -56,6 +56,55 @@ private:
     bool stateval_;
 };
 
+//! The point of the data (the centre of the box) that the vertices given to OpenGL are relative to.
+/**
+        OpenGL calculates in single precision: without it 2460000.1 and 2460000.2 were one point.
+*/
+inline double vertexOrigin[3] = { 0.0, 0.0, 0.0 };
+
+//! Sets vertexOrigin for its own life time
+class VertexOriginSetter
+{
+public:
+    VertexOriginSetter(double x, double y, double z)
+        : old_{ vertexOrigin[0], vertexOrigin[1], vertexOrigin[2] }
+    {
+        set(x, y, z);
+    }
+    ~VertexOriginSetter() { set(old_[0], old_[1], old_[2]); }
+    VertexOriginSetter(const VertexOriginSetter &) = delete;
+    VertexOriginSetter &operator=(const VertexOriginSetter &) = delete;
+
+private:
+    static void set(double x, double y, double z)
+    {
+        vertexOrigin[0] = x;
+        vertexOrigin[1] = y;
+        vertexOrigin[2] = z;
+    }
+    double old_[3];
+};
+
+inline void worldVertex(double x, double y, double z)
+{
+    glVertex3d(x - vertexOrigin[0], y - vertexOrigin[1], z - vertexOrigin[2]);
+}
+
+inline void worldVertexv(const double *v)
+{
+    worldVertex(v[0], v[1], v[2]);
+}
+
+inline void worldRasterPos(double x, double y, double z)
+{
+    glRasterPos3d(x - vertexOrigin[0], y - vertexOrigin[1], z - vertexOrigin[2]);
+}
+
+inline void worldTranslate(double x, double y, double z)
+{
+    glTranslated(x - vertexOrigin[0], y - vertexOrigin[1], z - vertexOrigin[2]);
+}
+
 inline const GLubyte *gl_error()
 {
     GLenum errcode;
@@ -102,6 +151,9 @@ inline bool ViewPort2World(double &objx, double &objy, double &objz, double winx
     getMatrices(modelMatrix, projMatrix, viewport);
     int res =
             gluUnProject(winx, winy, winz, modelMatrix, projMatrix, viewport, &objx, &objy, &objz);
+    objx += vertexOrigin[0];
+    objy += vertexOrigin[1];
+    objz += vertexOrigin[2];
 
     return (res == GL_FALSE) ? false : true;
 }
@@ -118,7 +170,8 @@ inline bool World2ViewPort(double &winx, double &winy, double &winz, double objx
     GLint viewport[4];
 
     getMatrices(modelMatrix, projMatrix, viewport);
-    int res = gluProject(objx, objy, objz, modelMatrix, projMatrix, viewport, &winx, &winy, &winz);
+    int res = gluProject(objx - vertexOrigin[0], objy - vertexOrigin[1], objz - vertexOrigin[2],
+                         modelMatrix, projMatrix, viewport, &winx, &winy, &winz);
 
     return (res == GL_FALSE) ? false : true;
 }

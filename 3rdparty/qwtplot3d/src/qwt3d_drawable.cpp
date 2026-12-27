@@ -86,6 +86,7 @@ Triple Drawable::ViewPort2World(Triple win, bool *err)
     getMatrices(modelMatrix, projMatrix, viewport);
     int res = gluUnProject(win.x, win.y, win.z, modelMatrix, projMatrix, viewport, &obj.x, &obj.y,
                            &obj.z);
+    obj += Triple(vertexOrigin[0], vertexOrigin[1], vertexOrigin[2]);
 
     if (err)
         *err = (res) ? false : true;
@@ -101,6 +102,7 @@ Triple Drawable::World2ViewPort(Triple obj, bool *err)
     Triple win;
 
     getMatrices(modelMatrix, projMatrix, viewport);
+    obj -= Triple(vertexOrigin[0], vertexOrigin[1], vertexOrigin[2]);
     int res = gluProject(obj.x, obj.y, obj.z, modelMatrix, projMatrix, viewport, &win.x, &win.y,
                          &win.z);
 

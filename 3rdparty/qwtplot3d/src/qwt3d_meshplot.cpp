@@ -49,8 +49,8 @@ void SurfacePlot::createDataC()
             for (unsigned j = 0; j != actualDataC_->cells[i].size(); ++j) {
                 idx = actualDataC_->cells[i][j];
                 setColorFromVertexC(idx, hl);
-                glVertex3d(actualDataC_->nodes[idx].x, actualDataC_->nodes[idx].y,
-                           actualDataC_->nodes[idx].z);
+                worldVertex(actualDataC_->nodes[idx].x, actualDataC_->nodes[idx].y,
+                            actualDataC_->nodes[idx].z);
                 glNormal3d(actualDataC_->normals[idx].x, actualDataC_->normals[idx].y,
                            actualDataC_->normals[idx].z);
             }
@@ -65,8 +65,8 @@ void SurfacePlot::createDataC()
                 glBegin(GL_LINE_LOOP);
                 for (unsigned j = 0; j != actualDataC_->cells[i].size(); ++j) {
                     idx = actualDataC_->cells[i][j];
-                    glVertex3d(actualDataC_->nodes[idx].x, actualDataC_->nodes[idx].y,
-                               actualDataC_->nodes[idx].z);
+                    worldVertex(actualDataC_->nodes[idx].x, actualDataC_->nodes[idx].y,
+                                actualDataC_->nodes[idx].z);
                 }
                 glEnd();
             }
@@ -106,7 +106,7 @@ void SurfacePlot::Data2FloorC()
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
-    double zshift = actualDataC_->hull().minVertex.z;
+    double zshift = box().minVertex.z;
     int idx;
 
     for (unsigned i = 0; i != actualDataC_->cells.size(); ++i) {
@@ -114,7 +114,7 @@ void SurfacePlot::Data2FloorC()
         for (unsigned j = 0; j != actualDataC_->cells[i].size(); ++j) {
             idx = actualDataC_->cells[i][j];
             setColorFromVertexC(idx);
-            glVertex3d(actualDataC_->nodes[idx].x, actualDataC_->nodes[idx].y, zshift);
+            worldVertex(actualDataC_->nodes[idx].x, actualDataC_->nodes[idx].y, zshift);
         }
         glEnd();
     }
@@ -130,7 +130,7 @@ void SurfacePlot::Isolines2FloorC()
 
     RGBA col;
 
-    double zshift = actualData_p->hull().minVertex.z;
+    const double zshift = box().minVertex.z;
 
     TripleField nodes;
     TripleField intersection;
@@ -140,7 +140,7 @@ void SurfacePlot::Isolines2FloorC()
     GLStateBewarer sb2(GL_LINE_SMOOTH, false);
 
     for (int k = 0; k != isolines(); ++k) {
-        double val = zshift + k * step;
+        double val = actualData_p->hull().minVertex.z + k * step;
 
         for (unsigned i = 0; i != actualDataC_->cells.size(); ++i) {
             nodes.clear();
@@ -176,20 +176,20 @@ void SurfacePlot::Isolines2FloorC()
                 if (intersection.size() > 2) {
                     glBegin(GL_LINE_STRIP);
                     for (unsigned dd = 0; dd != intersection.size(); ++dd) {
-                        glVertex3d(intersection[dd].x, intersection[dd].y, zshift);
+                        worldVertex(intersection[dd].x, intersection[dd].y, zshift);
                     }
                     glEnd();
                     glBegin(GL_POINTS);
-                    glVertex3d(intersection[0].x, intersection[0].y, zshift);
+                    worldVertex(intersection[0].x, intersection[0].y, zshift);
                     glEnd();
                 } else if (intersection.size() == 2) {
                     glBegin(GL_LINES);
-                    glVertex3d(intersection[0].x, intersection[0].y, zshift);
-                    glVertex3d(intersection[1].x, intersection[1].y, zshift);
+                    worldVertex(intersection[0].x, intersection[0].y, zshift);
+                    worldVertex(intersection[1].x, intersection[1].y, zshift);
 
                     // small pixel gap problem (see OpenGL spec.)
-                    glVertex3d(intersection[1].x, intersection[1].y, zshift);
-                    glVertex3d(intersection[0].x, intersection[0].y, zshift);
+                    worldVertex(intersection[1].x, intersection[1].y, zshift);
+                    worldVertex(intersection[0].x, intersection[0].y, zshift);
                     glEnd();
                 }
 
@@ -287,9 +287,9 @@ bool SurfacePlot::loadFromData(TripleField const &data, CellField const &poly)
 
     actualDataC_->setHull(hull);
 
+    createCoordinateSystem();
     updateData();
     updateNormals();
-    createCoordinateSystem();
 
     return true;
 }

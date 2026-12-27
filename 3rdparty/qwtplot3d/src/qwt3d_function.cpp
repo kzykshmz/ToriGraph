@@ -1,3 +1,5 @@
+#include <cmath>
+#include <limits>
 #include "qwt3d_surfaceplot.h"
 #include "qwt3d_function.h"
 
@@ -59,7 +61,9 @@ bool Function::create()
         for (j = 0; j < vmesh_p; ++j) {
             data[i][j] = operator()(minu_p + i * dx, minv_p + j * dy);
 
-            if (data[i][j] > range_p.maxVertex.z)
+            if (!std::isfinite(data[i][j])) // a pole or an undefined point is a hole
+                data[i][j] = std::numeric_limits<double>::quiet_NaN();
+            else if (data[i][j] > range_p.maxVertex.z)
                 data[i][j] = range_p.maxVertex.z;
             else if (data[i][j] < range_p.minVertex.z)
                 data[i][j] = range_p.minVertex.z;

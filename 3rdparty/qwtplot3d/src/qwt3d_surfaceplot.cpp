@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cmath>
 #include "qwt3d_surfaceplot.h"
 
 using namespace std;
@@ -86,6 +88,9 @@ void SurfacePlot::setResolution(int res)
 
 void SurfacePlot::updateNormals()
 {
+    makeCurrent();
+    const Triple center = boxCenter();
+    VertexOriginSetter origin(center.x, center.y, center.z);
     SaveGlDeleteLists(displaylists_p[NormalObject], 1);
 
     if ((plotStyle() == NOPLOT && !normals()) || !actualData_p)
@@ -157,16 +162,27 @@ void SurfacePlot::createEnrichment(Enrichment &p)
     p.assign(*this);
     p.drawBegin();
 
+    // Only what is inside the box is drawn: a mark at its top or bottom would be a false value.
+    const Triple lo = box().minVertex, hi = box().maxVertex;
+    const Triple eps = (hi - lo) * 1e-9;
     VertexEnrichment *ve = (VertexEnrichment *)&p;
+    auto drawInBox = [&](Triple t) {
+        if (!(t.x >= lo.x - eps.x && t.x <= hi.x + eps.x && t.y >= lo.y - eps.y
+              && t.y <= hi.y + eps.y && t.z >= lo.z - eps.z)
+            || !std::isfinite(t.z) || (t.z > hi.z + eps.z && !p.standsOnFloor()))
+            return;
+        t.z = std::min(t.z, hi.z);
+        ve->draw(t);
+    };
     if (actualData_p->datatype == Qwt3D::POLYGON) {
         for (unsigned i = 0; i != actualDataC_->normals.size(); ++i)
-            ve->draw(actualDataC_->nodes[i]);
+            drawInBox(actualDataC_->nodes[i]);
     } else if (actualData_p->datatype == Qwt3D::GRID) {
         int step = resolution();
         for (int i = 0; i <= actualDataG_->columns() - step; i += step)
             for (int j = 0; j <= actualDataG_->rows() - step; j += step)
-                ve->draw(Triple(actualDataG_->vertices[i][j][0], actualDataG_->vertices[i][j][1],
-                                actualDataG_->vertices[i][j][2]));
+                drawInBox(Triple(actualDataG_->vertices[i][j][0], actualDataG_->vertices[i][j][1],
+                                 actualDataG_->vertices[i][j][2]));
     }
     p.drawEnd();
 }

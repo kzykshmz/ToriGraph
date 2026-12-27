@@ -121,16 +121,7 @@ void Label::update()
         pm_ = QPixmap(r.width(), r.bottom());
     }
 
-    QBitmap bm(pm_.width(), pm_.height());
-    bm.fill(Qt::color0);
-    p.begin(&bm);
-    p.setPen(Qt::color1);
-    p.setFont(font_);
-    p.drawText(0, r.height() - fm.descent() - 1, text_);
-    p.end();
-
-    pm_.setMask(bm);
-
+    pm_.fill(Qt::transparent); // a new pixmap has random content
     p.begin(&pm_);
     p.setFont(font_);
     p.setPen(Qt::SolidLine);
@@ -139,7 +130,7 @@ void Label::update()
     p.drawText(0, r.height() - fm.descent() - 1, text_);
     p.end();
     buf_ = pm_.toImage();
-    tex_ = buf_.mirrored();
+    tex_ = buf_.mirrored().convertToFormat(QImage::Format_RGBA8888); // the bytes OpenGL expects
 }
 
 /**
@@ -225,9 +216,13 @@ void Label::draw()
 
     glEnable(GL_ALPHA_TEST);
     glAlphaFunc(GL_NOTEQUAL, 0.0f);
+    GLint blsrc = GL_ONE, bldst = GL_ZERO;
+    glGetIntegerv(GL_BLEND_SRC, &blsrc);
+    glGetIntegerv(GL_BLEND_DST, &bldst);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); // the text is antialiased
 
     convert2screen();
-    glRasterPos3d(beg_.x, beg_.y, beg_.z);
+    worldRasterPos(beg_.x, beg_.y, beg_.z);
 
     if (devicefonts_) {
         QString family = font_.family().trimmed();
@@ -253,6 +248,7 @@ void Label::draw()
         //    glDrawPixels(w, h, GL_RGBA, GL_UNSIGNED_BYTE, tex_.bits());
     }
 
+    glBlendFunc(static_cast<GLenum>(blsrc), static_cast<GLenum>(bldst));
     glAlphaFunc(static_cast<GLenum>(func), static_cast<GLclampf>(v));
     Enable(GL_ALPHA_TEST, b);
 }

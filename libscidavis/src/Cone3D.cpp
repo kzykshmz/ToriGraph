@@ -89,11 +89,16 @@ void Cone3D::draw(Qwt3D::Triple const &pos)
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
 
-    glTranslatef(pos.x, pos.y, pos.z);
+    worldTranslate(pos.x, pos.y, pos.z);
 
-    gluCylinder(hat, 0.0, radius_, radius_ * 2, quality_, 1);
-    glTranslatef(0, 0, radius_ * 2);
-    gluDisk(disk, 0.0, radius_, quality_, 1);
+    // The radius is in units of the X axis. The cones keep their shape and a visible size (0.5 is
+    // nothing on an axis up to 1e6 and hides an axis up to 0.01).
+    const double unit = plot->markRadius(1.0).x;
+    const Triple size = plot->markRadius(unit > 0.0 ? qBound(0.01, radius_ / unit, 0.1) : 0.0);
+    glScaled(size.x, size.y, size.z);
+    gluCylinder(hat, 0.0, 1.0, 2.0, quality_, 1);
+    glTranslatef(0, 0, 2.0);
+    gluDisk(disk, 0.0, 1.0, quality_, 1);
 
     glPopMatrix();
     glMatrixMode(mode);

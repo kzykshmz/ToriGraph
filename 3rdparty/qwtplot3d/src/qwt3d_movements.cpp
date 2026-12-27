@@ -84,6 +84,7 @@ void Plot3D::setScale(double xVal, double yVal, double zVal)
     xScale_ = (xVal < DBL_MIN) ? DBL_MIN : xVal;
     yScale_ = (yVal < DBL_MIN) ? DBL_MIN : yVal;
     zScale_ = (zVal < DBL_MIN) ? DBL_MIN : zVal;
+    datadirty_ = true; // see markRadius()
 
     update();
     emit scaleChanged(xVal, yVal, zVal);
