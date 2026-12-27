@@ -4853,6 +4853,12 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                 if (auto *fc = dynamic_cast<FunctionCurve *>(ag->curve(curveID))) {
                     if (isFitBandCurveTitle(fc->title().text()))
                         fc->setItemAttribute(QwtPlotItem::Legend, false);
+                    if (curve[3] == QLatin1String("log")) {
+                        fc->setLogSpacing(true);
+                        fc->setSuppressScriptErrors(true);
+                        fc->loadData(fc->dataSize());
+                        fc->setSuppressScriptErrors(false);
+                    }
                 }
             }
             if (fnLoaded && !isModernFormulaLogBase10(app)) {
@@ -4897,6 +4903,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                 FunctionCurve *fc = new FunctionCurve(
                         app, static_cast<FunctionCurve::FunctionType>(fType), fName);
                 fc->setRange(r0, r1);
+                fc->setLogSpacing(curve[3] == QLatin1String("log"));
                 fc->setVariable(fVar);
                 if (func_spec.size() > 1)
                     fc->setFormulas(func_spec.mid(1));

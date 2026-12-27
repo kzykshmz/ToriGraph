@@ -74,6 +74,18 @@ public:
     static double findYFromX(Graph *g, const QString &curveTitle, double targetX, bool *ok = nullptr);
     //! Changes of direction of X in row order (0: monotonic). *nPoints gets the point count.
     static int countXTurns(Graph *g, const QString &curveTitle, int *nPoints = nullptr);
+    //! Branches of a curve for the lookup of Y at an X
+    struct XBranches
+    {
+        int points = 0;
+        int turns = 0;       //!< changes of direction of X in row order
+        int branchTurns = 0; //!< those larger than the noise and the resolution of X
+        double noise = 0.0, resolution = 0.0, threshold = 0.0;
+        //! X goes out and back: each branch has its own Y. Many turns (more than one per 4
+        //! points) are rows in no particular order, which are sorted by X instead.
+        bool looped() const { return branchTurns > 0 && 4 * turns <= points; }
+    };
+    static XBranches xBranches(Graph *g, const QString &curveTitle);
     //! Y at targetX on every branch of a curve whose X goes out and back, in row order
     //! (linear interpolation within each row segment, like findXFromY).
     static QVector<double> findYValuesFromX(Graph *g, const QString &curveTitle, double targetX);

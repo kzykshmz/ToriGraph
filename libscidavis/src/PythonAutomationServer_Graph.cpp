@@ -6650,14 +6650,24 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         } else if (hasReverse) {
             targetSpec->setReversePalette(optionalJsonBool(params, QStringLiteral("reverse"), false));
         }
-        if (params.contains(QStringLiteral("z_min")) && params.contains(QStringLiteral("z_max"))
-            && !params.value(QStringLiteral("z_min")).isNull()
-            && !params.value(QStringLiteral("z_max")).isNull()) {
-            const double zLo = parseFiniteCoordDouble(params.value(QStringLiteral("z_min")),
-                                                      QStringLiteral("z_min"));
-            const double zHi = parseFiniteCoordDouble(params.value(QStringLiteral("z_max")),
-                                                      QStringLiteral("z_max"));
+        const bool hasZMin = params.contains(QStringLiteral("z_min"))
+                && !params.value(QStringLiteral("z_min")).isNull();
+        const bool hasZMax = params.contains(QStringLiteral("z_max"))
+                && !params.value(QStringLiteral("z_max")).isNull();
+        if (hasZMin || hasZMax) {
+            // A limit that is not given keeps the value shown now.
+            const QwtDoubleInterval zNow = targetSpec->effectiveValueRange();
+            const double zLo = optionalJsonFiniteDouble(params, QStringLiteral("z_min"),
+                                                        zNow.minValue());
+            const double zHi = optionalJsonFiniteDouble(params, QStringLiteral("z_max"),
+                                                        zNow.maxValue());
             validateFiniteCoordRange(zLo, zHi, QStringLiteral("Colorbar [z_min, z_max]"));
+            if (hasZMin != hasZMax && zLo > zHi) {
+                throwInvalidParams(QStringLiteral("The color range would be empty: z_min = %1, "
+                                                  "z_max = %2. Give both limits.")
+                                           .arg(zLo)
+                                           .arg(zHi));
+            }
             targetSpec->setCustomValueRange(true, std::min(zLo, zHi), std::max(zLo, zHi));
         }
         const bool barOnRight = targetSpec->hasColorScale()

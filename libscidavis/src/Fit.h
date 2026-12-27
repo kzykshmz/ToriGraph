@@ -374,6 +374,10 @@ protected:
     //! Generates argument values wrt to d_gen_function
     void generateX(std::vector<double> &X) const;
 
+    //! true when the X axis of the curve (default: the fitted one) is log10 and its range from
+    //! x0 to x1 positive: the points of the fit curve are then spaced evenly in log10(x).
+    bool logSpacedX(double x0, double x1, const QwtPlotCurve *source = nullptr) const;
+
     //! Adds the result curve as a FunctionCurve to the plot, if d_gen_function = true
     void insertFitFunctionCurve(const QString &name, std::vector<double> &, std::vector<double> &,
                                 int penWidth = 1);

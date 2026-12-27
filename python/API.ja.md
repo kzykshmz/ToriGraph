@@ -246,7 +246,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.fit_surface_3d(*, matrix, table, x_col, y_col, z_col, model="gaussian2d", formula, grid_side=40)`<br><sub>analysis.fit_surface_3d</sub> | 曲面フィット。`model`：`plane`、`paraboloid`、`gaussian2d`、`lorentzian2d`、`custom` |
 | `app.compare_models(*, models, graph, curve)`<br><sub>analysis.compare_models</sub> | 複数のモデルを AICc・BIC・F 検定で比べる |
 | `app.compare_datasets(*, graph, model="ExpDec1", curves)`<br><sub>analysis.compare_datasets</sub> | 曲線の間でパラメータが同じかを検定する |
-| `app.analyze_peaks(*, graph, curve, table, profile="Gauss", peak_count, baseline="linear", tail_tau, plot_components=True)`<br><sub>analysis.analyze_peaks</sub> | ベースラインを引き、ピークを分離する。`profile`：`Gauss`、`GaussAmp`、`Lorentz`、`PseudoVoigt`、`Voigt`、`PearsonVII`、`BiGaussian`、`EMG`、`LogNormal`、`DoniachSunjic`。`baseline`：`none`、`constant`、`linear`、`als`、`anchors`。`tail_tau` は `EMG` の尾の長さの初期値 |
+| `app.analyze_peaks(*, graph, curve, table, profile="Gauss", peak_count, baseline="linear", voigt_mu, pearson_m, tail_tau, plot_components=True)`<br><sub>analysis.analyze_peaks</sub> | ベースラインを引き、ピークを分離する。`profile`：`Gauss`、`GaussAmp`、`Lorentz`、`PseudoVoigt`、`Voigt`、`PearsonVII`、`BiGaussian`、`EMG`、`LogNormal`、`DoniachSunjic`。`baseline`：`none`、`constant`、`linear`、`als`、`anchors`。`voigt_mu`（`PseudoVoigt`、`Voigt`）と `pearson_m`（`PearsonVII`）はピークの形を固定し、省略すると形もフィットする。`tail_tau` は `EMG` の尾の長さで、省略するとピークの幅から見積もる |
 | `app.batch_peaks(table, x_col, y_cols, *, graph, profile="Gauss", baseline="linear")`<br><sub>analysis.batch_peaks</sub> | 複数の Y 列をまとめてピーク分離する |
 
 ## 信号処理

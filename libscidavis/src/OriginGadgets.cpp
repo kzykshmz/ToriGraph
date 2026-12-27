@@ -290,6 +290,12 @@ static bool isAxisLog10(const Plot *plot, int axisId)
     return sm.transformation() && sm.transformation()->type() == QwtScaleTransformation::Log10;
 }
 
+//! A number of a readout; a dash when there is none (cursor outside the data, empty matrix cells).
+static QString readoutNumber(double v, int prec)
+{
+    return std::isfinite(v) ? QString::number(v, 'g', prec) : QStringLiteral("\u2013");
+}
+
 static void primaryAxesForGraph(Graph *g, int &xAxisOut, int &yAxisOut)
 {
     xAxisOut = int(QwtPlot::xBottom);
@@ -877,18 +883,20 @@ static QwtPlotSpectrogram *findSpectrogramOnGraph(Graph *g, Spectrogram **outSci
     return nullptr;
 }
 
+//! NaN for an empty cell: a missing value is a hole, not Z = 0.
 static double safeMatrixCell(Matrix *m, int r, int c)
 {
     if (!m || r < 0 || c < 0 || r >= m->numRows() || c >= m->numCols())
-        return 0.0;
+        return std::numeric_limits<double>::quiet_NaN();
     const double v = m->cell(r, c);
-    return std::isfinite(v) ? v : 0.0;
+    return std::isfinite(v) ? v : std::numeric_limits<double>::quiet_NaN();
 }
 
+//! NaN where one of the cells that (x, y) lies between is empty.
 static double evalMatrixBilinear(Matrix *m, double x, double y)
 {
     if (!m || m->numRows() <= 0 || m->numCols() <= 0)
-        return 0.0;
+        return std::numeric_limits<double>::quiet_NaN();
 
     const int rows = m->numRows();
     const int cols = m->numCols();
@@ -916,6 +924,21 @@ static double evalMatrixBilinear(Matrix *m, double x, double y)
     const double z01 = safeMatrixCell(m, r0, c1);
     const double z10 = safeMatrixCell(m, r1, c0);
     const double z11 = safeMatrixCell(m, r1, c1);
+
+    if (!std::isfinite(z00) || !std::isfinite(z01) || !std::isfinite(z10) || !std::isfinite(z11)) {
+        // On a cell centre the neighbours have weight 0 (up to rounding) and may be empty.
+        const double w[4] = { (1.0 - ty) * (1.0 - tx), (1.0 - ty) * tx, ty * (1.0 - tx), ty * tx };
+        const double z[4] = { z00, z01, z10, z11 };
+        double sum = 0.0;
+        for (int k = 0; k < 4; ++k) {
+            if (w[k] <= 1e-9)
+                continue;
+            if (!std::isfinite(z[k]))
+                return std::numeric_limits<double>::quiet_NaN();
+            sum += w[k] * z[k];
+        }
+        return sum;
+    }
 
     const double z0 = (1.0 - tx) * z00 + tx * z01;
     const double z1 = (1.0 - tx) * z10 + tx * z11;
@@ -2073,8 +2096,7 @@ void RoiGadgetTool::recalculate()
             auto evalZ = [&](double x, double y) -> double {
                 if (m && m->numRows() > 0 && m->numCols() > 0)
                     return evalMatrixBilinear(m, x, y);
-                const double v = qwtSpec->data().value(x, y);
-                return std::isfinite(v) ? v : 0.0;
+                return qwtSpec->data().value(x, y);
             };
 
             const double x0 = dom.left();
@@ -2154,8 +2176,11 @@ void RoiGadgetTool::recalculate()
                 }
             }
 
+            // Net volume is taken above the plane through the four corners of the ROI; it is not
+            // available (NaN) when a corner lies on an empty cell.
             double totalVolume = 0.0;
             double netVolume = 0.0;
+            bool anyCell = false;
             double absMass = 0.0;
             double momX = 0.0;
             double momY = 0.0;
@@ -2170,6 +2195,9 @@ void RoiGadgetTool::recalculate()
                     const double zAvg = 0.25
                             * (zGrid[j * nx + i] + zGrid[j * nx + (i + 1)]
                                + zGrid[(j + 1) * nx + i] + zGrid[(j + 1) * nx + (i + 1)]);
+                    if (!std::isfinite(zAvg))
+                        continue; // empty matrix cells are left out
+                    anyCell = true;
                     const double zNetAvg = 0.25
                             * (zNetGrid[j * nx + i] + zNetGrid[j * nx + (i + 1)]
                                + zNetGrid[(j + 1) * nx + i] + zNetGrid[(j + 1) * nx + (i + 1)]);
@@ -2186,7 +2214,11 @@ void RoiGadgetTool::recalculate()
             const double centX = (absMass > 0.0) ? (momX / absMass) : (0.5 * (x0 + x1));
             const double centY = (absMass > 0.0) ? (momY / absMass) : (0.5 * (y0 + y1));
             if (!std::isfinite(zMax))
-                zMax = 0.0;
+                zMax = std::numeric_limits<double>::quiet_NaN();
+            if (!anyCell) {
+                totalVolume = std::numeric_limits<double>::quiet_NaN();
+                netVolume = totalVolume;
+            }
 
             d_primary_metric = totalVolume;
             d_secondary_metric = netVolume;
@@ -2209,9 +2241,8 @@ void RoiGadgetTool::recalculate()
             d_summary_text =
                     tr("2D Integrate [%1]\nVol = %2, Net Vol = %3\nZmax = %4, Centroid = (%5, %6)")
                             .arg(surfLabel)
-                            .arg(totalVolume, 0, 'g', 6)
-                            .arg(netVolume, 0, 'g', 6)
-                            .arg(zMax, 0, 'g', 5)
+                            .arg(readoutNumber(totalVolume, 6), readoutNumber(netVolume, 6),
+                                 readoutNumber(zMax, 5))
                             .arg(centX, 0, 'g', 5)
                             .arg(centY, 0, 'g', 5);
             if (d_app)
@@ -2241,6 +2272,12 @@ void RoiGadgetTool::recalculate()
     const double roiScaleY = std::max(std::fabs(roi.top()), std::fabs(roi.bottom()));
     const double roiEpsX = 1e-9 * std::max(roi.width(), gadgetRelTol(roiScaleX));
     const double roiEpsY = 1e-9 * std::max(roi.height(), gadgetRelTol(roiScaleY));
+    // Only the modes that work on the points of a region look at the Y range of the box. The others
+    // treat Y as a function of X and use the ROI's X range only (as Origin's gadgets and the Delta
+    // Cursor do): dropping points by Y cut the peaks of an integral, the plateaus of a step (rise
+    // time 26 % too short with the default box) and the crests of a sine.
+    const bool filterY = (d_mode == RegionStats || d_mode == Cluster || d_mode == MaskRegion
+                          || d_mode == UnmaskRegion);
     for (int i = 0; i < nTotal; ++i) {
         const double px = curve->x(i);
         const double py = curve->y(i);
@@ -2248,9 +2285,7 @@ void RoiGadgetTool::recalculate()
             continue;
         if (px < roi.left() - roiEpsX || px > roi.right() + roiEpsX)
             continue;
-        // Integrate uses the ROI's X range only (as Origin's Integrate gadget and the Delta
-        // Cursor do); dropping points by Y would cut peaks that stick out of the box.
-        if (d_mode != Integrate && (py < roi.top() - roiEpsY || py > roi.bottom() + roiEpsY))
+        if (filterY && (py < roi.top() - roiEpsY || py > roi.bottom() + roiEpsY))
             continue;
 
         const bool masked = (dc != nullptr) && dc->isPointMasked(i);
@@ -2802,21 +2837,32 @@ void RoiGadgetTool::recalculate()
 
     case QuickSigmoidal: {
         if (n >= 4) {
-            const BoltzmannFitOutput bf = fitBoltzmannRoiData(xv, yv);
+            Plot *plotPtr = d_graph_guard ? d_graph_guard->plotWidget() : nullptr;
+            const double xLow = *std::min_element(xv.begin(), xv.end());
+            const bool logX = isAxisLog10(plotPtr, curve->xAxis()) && xLow > 0.0;
+            // Dose-response data on a log10 X axis are a sigmoid of log10(dose) (as in the DoseResp
+            // model); in linear X the EC50 was wrong, even negative.
+            std::vector<double> fitX = xv;
+            if (logX) {
+                for (double &v : fitX)
+                    v = std::log10(v);
+            }
+            const BoltzmannFitOutput bf = fitBoltzmannRoiData(fitX, yv);
             const auto &p = bf.params;
             const auto &se = bf.se;
             const int sigConv = bf.convState;
             const double r2 = bf.r2;
-            const double seEc50 = (se.size() > 2) ? se[2] : 0.0;
-            d_primary_metric = p[2]; // EC50
+            const double ec50 = logX ? std::pow(10.0, p[2]) : p[2];
+            double seEc50 = (se.size() > 2) ? se[2] : 0.0;
+            if (logX)
+                seEc50 *= ec50 * std::log(10.0); // d(10^x0) = 10^x0 ln(10) dx0
+            d_primary_metric = ec50;
             d_secondary_metric = r2;
-            d_ec50_x = p[2];
+            d_ec50_x = ec50;
             d_ec50_y = 0.5 * (p[0] + p[1]);
             d_has_ec50_marker = true;
 
-            Plot *plotPtr = d_graph_guard ? d_graph_guard->plotWidget() : nullptr;
-            const bool logX = isAxisLog10(plotPtr, curve->xAxis()) && roi.left() > 0.0
-                    && roi.right() > roi.left();
+            const double gridLo = (logX && !(roi.left() > 0.0)) ? xLow : roi.left();
             const bool logY = isAxisLog10(plotPtr, curve->yAxis());
             const double dxSafe = clampNonZeroSignPreserving(p[3]);
             const int nGrid = 120;
@@ -2824,10 +2870,11 @@ void RoiGadgetTool::recalculate()
                 const double t = double(k) / double(nGrid - 1);
                 const double gx = logX
                         ? std::pow(10.0,
-                                   std::log10(roi.left())
-                                           + t * (std::log10(roi.right()) - std::log10(roi.left())))
+                                   std::log10(gridLo)
+                                           + t * (std::log10(roi.right()) - std::log10(gridLo)))
                         : (roi.left() + roi.width() * t);
-                const double u = std::clamp((gx - p[2]) / dxSafe, -500.0, 500.0);
+                const double u = std::clamp(((logX ? std::log10(gx) : gx) - p[2]) / dxSafe,
+                                            -500.0, 500.0);
                 double gy = p[1] + (p[0] - p[1]) / (1.0 + std::exp(u));
                 if (logY && gy <= 0.0)
                     gy = std::max(1e-100, minY > 0.0 ? minY * 0.1 : 1e-12 * std::min(1.0, maxY));
@@ -2835,17 +2882,19 @@ void RoiGadgetTool::recalculate()
                     d_overlay_curve_pts.append(QPointF(gx, gy));
             }
 
-            d_output_metrics << qMakePair(QString("EC50"), p[2])
+            d_output_metrics << qMakePair(QString("EC50"), ec50)
                              << qMakePair(QString("EC50_SE"), seEc50)
                              << qMakePair(QString("R2"), r2)
                              << qMakePair(QString("A1_Bottom"), p[0])
                              << qMakePair(QString("A2_Top"), p[1])
-                             << qMakePair(QString("dx_SlopeWidth"), p[3]);
+                             << qMakePair(logX ? QString("dx_SlopeWidth_log10X")
+                                               : QString("dx_SlopeWidth"),
+                                          p[3]);
 
             d_summary_text = QString("%1 [%2]\nEC50 = %3, R² = %4\nA1 = %5, A2 = %6")
                                      .arg(tr("Quick Sigmoidal"))
                                      .arg(curve->title().text())
-                                     .arg(p[2], 0, 'g', 6)
+                                     .arg(ec50, 0, 'g', 6)
                                      .arg(r2, 0, 'f', 5)
                                      .arg(p[0], 0, 'g', 5)
                                      .arg(p[1], 0, 'g', 5);
@@ -3107,11 +3156,13 @@ void RoiGadgetTool::recalculate()
 
                     const int nGrid = 100;
                     for (int k = 0; k < nGrid; ++k) {
+                        const double t = double(k) / double(nGrid - 1);
                         const double gx = (k == nGrid - 1)
                                 ? ux.back()
-                                : std::clamp(ux.front()
-                                                     + (ux.back() - ux.front()) * double(k)
-                                                             / double(nGrid - 1),
+                                : std::clamp((logX && ux.front() > 0.0)
+                                                     ? ux.front()
+                                                             * std::pow(ux.back() / ux.front(), t)
+                                                     : ux.front() + (ux.back() - ux.front()) * t,
                                              ux.front(), ux.back());
                         const double gy = gsl_spline_eval(spline, gx, acc);
                         if (std::isfinite(gx) && std::isfinite(gy))
@@ -3713,7 +3764,8 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
     t->setColComment(1, tr("Value"));
     for (int r = 0; r < d_output_metrics.size(); ++r) {
         t->setText(r, 0, d_output_metrics[r].first);
-        t->setCell(r, 1, d_output_metrics[r].second);
+        if (std::isfinite(d_output_metrics[r].second)) // else: not available, the cell stays empty
+            t->setCell(r, 1, d_output_metrics[r].second);
     }
     return finalizeOutputTable(t, baseName);
 }
@@ -4722,6 +4774,19 @@ void VerticalCursorTool::rebuildOverlaysAndFilters()
         d_graph_guard->plotWidget()->canvas()->setFocus();
 }
 
+//! Whether a cursor at xq is on the data range xMin..xMax of curve c. The ends count as reached
+//! within one screen pixel, because a cursor is placed with the mouse.
+static bool cursorOnDataRange(const QwtPlotCurve *c, double xq, double xMin, double xMax)
+{
+    const double tol = gadgetRelTol(std::max(std::fabs(xMin), std::fabs(xMax)));
+    if (xq >= xMin - tol && xq <= xMax + tol)
+        return true;
+    if (!c || !c->plot())
+        return false;
+    const QwtScaleMap map = c->plot()->canvasMap(c->xAxis());
+    return std::fabs(map.xTransform(xq) - map.xTransform(xq < xMin ? xMin : xMax)) <= 1.0;
+}
+
 bool VerticalCursorTool::interpolateCurveAtX(QwtPlotCurve *c, double xQuery, double &yOut)
 {
     if (!c || !c->isVisible() || c->rtti() != QwtPlotItem::Rtti_PlotCurve || c->dataSize() <= 0)
@@ -4740,6 +4805,10 @@ bool VerticalCursorTool::interpolateCurveAtX(QwtPlotCurve *c, double xQuery, dou
             pts.emplace_back(px, py);
     }
     if (pts.empty())
+        return false;
+    // No value beyond the ends of a curve (the end value used to be reported there).
+    const auto xRange = std::minmax_element(pts.begin(), pts.end());
+    if (!cursorOnDataRange(c, xQuery, xRange.first->first, xRange.second->first))
         return false;
 
     if (sequenceHasXReversals(pts, [](const auto &p) { return p.first; })) {
@@ -5081,8 +5150,11 @@ public:
 
         const int px1 = xMap.transform(ro.x1);
         const int px2 = xMap.transform(ro.x2);
-        const int py1 = std::isfinite(ro.y1) ? yMap.transform(ro.y1) : canvasRect.center().y();
-        const int py2 = std::isfinite(ro.y2) ? yMap.transform(ro.y2) : canvasRect.center().y();
+        // A cursor beyond the end of the curve has no Y: only its vertical line is drawn.
+        const bool hasY1 = std::isfinite(ro.y1);
+        const bool hasY2 = std::isfinite(ro.y2);
+        const int py1 = hasY1 ? yMap.transform(ro.y1) : canvasRect.center().y();
+        const int py2 = hasY2 ? yMap.transform(ro.y2) : canvasRect.center().y();
         const bool exporting = isExportingOrPrinting(d_owner->d_graph_guard, painter);
 
         painter->save();
@@ -5114,9 +5186,11 @@ public:
         if (d_owner->d_horiz_crosshair
             || d_owner->d_snap_mode == DeltaCursorTool::FreeScreenCrosshair) {
             painter->setPen(QPen(QColor(25, 105, 210, 170), 1.2, Qt::DashLine));
-            painter->drawLine(canvasRect.left(), py1, canvasRect.right(), py1);
+            if (hasY1)
+                painter->drawLine(canvasRect.left(), py1, canvasRect.right(), py1);
             painter->setPen(QPen(QColor(210, 30, 45, 170), 1.2, Qt::DashLine));
-            painter->drawLine(canvasRect.left(), py2, canvasRect.right(), py2);
+            if (hasY2)
+                painter->drawLine(canvasRect.left(), py2, canvasRect.right(), py2);
         }
 
         // 3. Vertical cursor lines C1 (solid blue) and C2 (solid crimson)
@@ -5147,14 +5221,17 @@ public:
         // 4. Target rings + C1 / C2 badges in Arial
         painter->setBrush(QColor(255, 255, 255, 230));
         painter->setPen(QPen(colC1, 2.0));
-        painter->drawEllipse(QPoint(px1, py1), 4, 4);
+        if (hasY1)
+            painter->drawEllipse(QPoint(px1, py1), 4, 4);
         painter->setPen(QPen(colC2, 2.0));
         painter->setBrush(QColor(255, 255, 255, 230));
-        painter->drawEllipse(QPoint(px2, py2), 4, 4);
+        if (hasY2)
+            painter->drawEllipse(QPoint(px2, py2), 4, 4);
 
         // Chord connecting (x1, y1) -> (x2, y2)
         painter->setPen(QPen(QColor(70, 70, 70, 175), 1.2, Qt::DotLine));
-        painter->drawLine(px1, py1, px2, py2);
+        if (hasY1 && hasY2)
+            painter->drawLine(px1, py1, px2, py2);
 
         QFont tagFnt("Arial", 8, QFont::Bold);
         painter->setFont(tagFnt);
@@ -5493,9 +5570,10 @@ void DeltaCursorTool::recalculate()
         d_readout.y2 = d_y2;
         d_readout.dx = d_x2 - d_x1;
         d_readout.dy = d_y2 - d_y1;
-        d_readout.slope =
-                (d_readout.dx != 0.0) ? (d_readout.dy / d_readout.dx) : 0.0;
-        d_readout.ratio = (d_y1 != 0.0) ? (d_y2 / d_y1) : 0.0;
+        d_readout.slope = (d_readout.dx != 0.0) ? (d_readout.dy / d_readout.dx)
+                                                : std::numeric_limits<double>::quiet_NaN();
+        d_readout.ratio =
+                (d_y1 != 0.0) ? (d_y2 / d_y1) : std::numeric_limits<double>::quiet_NaN();
         d_readout.area = 0.0;
         d_readout.rms = 0.0;
         d_readout.minY = std::min(d_y1, d_y2);
@@ -5511,7 +5589,7 @@ void DeltaCursorTool::recalculate()
                                  .arg(d_readout.y2, 0, 'g', 6)
                                  .arg(d_readout.dx, 0, 'g', 6)
                                  .arg(d_readout.dy, 0, 'g', 6)
-                                 .arg(d_readout.slope, 0, 'g', 6);
+                                 .arg(readoutNumber(d_readout.slope, 6));
         if (d_app)
             d_app->setStatusBarText(d_readout_text.simplified());
         return;
@@ -5540,9 +5618,13 @@ void DeltaCursorTool::recalculate()
         }
     }
 
+    const auto xRange = std::minmax_element(pts.begin(), pts.end());
     auto interpAt = [&](double xq) -> double {
         if (pts.empty())
             return 0.0;
+        // The curve has no value beyond its ends (the end value used to be taken there).
+        if (!cursorOnDataRange(c, xq, xRange.first->first, xRange.second->first))
+            return std::numeric_limits<double>::quiet_NaN();
         if (pts.size() == 1)
             return pts.front().second;
         if (hasXReversals) {
@@ -5604,8 +5686,10 @@ void DeltaCursorTool::recalculate()
         if (d_snap_mode == SnapInterpolateCurve) {
             ry1 = interpAt(rx1);
             ry2 = interpAt(rx2);
-            d_y1 = ry1;
-            d_y2 = ry2;
+            if (std::isfinite(ry1))
+                d_y1 = ry1;
+            if (std::isfinite(ry2))
+                d_y2 = ry2;
         } else if (d_snap_mode == SnapNearestPoint) {
             if (d_snap_idx1 < 0 || d_snap_idx1 >= static_cast<int>(pts.size())
                 || pts[size_t(d_snap_idx1)].first != d_x1) {
@@ -5632,8 +5716,9 @@ void DeltaCursorTool::recalculate()
     d_readout.y2 = ry2;
     d_readout.dx = rx2 - rx1;
     d_readout.dy = ry2 - ry1;
-    d_readout.slope = (d_readout.dx != 0.0) ? (d_readout.dy / d_readout.dx) : 0.0;
-    d_readout.ratio = (ry1 != 0.0) ? (ry2 / ry1) : 0.0;
+    const double kNaN = std::numeric_limits<double>::quiet_NaN(); // not defined: shown as a dash
+    d_readout.slope = (d_readout.dx != 0.0) ? (d_readout.dy / d_readout.dx) : kNaN;
+    d_readout.ratio = (ry1 != 0.0) ? (ry2 / ry1) : kNaN;
 
     const double xLo = std::min(rx1, rx2);
     const double xHi = std::max(rx1, rx2);
@@ -5670,11 +5755,11 @@ void DeltaCursorTool::recalculate()
             }
         }
 
-        if (spanPts.empty()) {
-            d_readout.area = 0.0;
-            d_readout.rms = 0.0;
-            d_readout.minY = std::min(ry1, ry2);
-            d_readout.maxY = std::max(ry1, ry2);
+        if (spanPts.empty()) { // the curve has no data between the cursors
+            d_readout.area = kNaN;
+            d_readout.rms = kNaN;
+            d_readout.minY = kNaN;
+            d_readout.maxY = kNaN;
         } else {
             double area = 0.0;
             double y2Integral = 0.0;
@@ -5703,7 +5788,8 @@ void DeltaCursorTool::recalculate()
             d_readout.area = area;
             d_readout.rms = (absPathX > 0.0)
                     ? std::sqrt(std::max(0.0, y2Integral / absPathX))
-                    : std::fabs(0.5 * (ry1 + ry2));
+                    : std::fabs(std::isfinite(ry1 + ry2) ? 0.5 * (ry1 + ry2)
+                                                         : spanPts.front().second);
             d_readout.minY = minY;
             d_readout.maxY = maxY;
 
@@ -5733,14 +5819,14 @@ void DeltaCursorTool::recalculate()
                         "Area = %9, RMS = %10")
                              .arg(titleLabel)
                              .arg(d_readout.x1, 0, 'g', 6)
-                             .arg(d_readout.y1, 0, 'g', 6)
+                             .arg(readoutNumber(d_readout.y1, 6))
                              .arg(d_readout.x2, 0, 'g', 6)
-                             .arg(d_readout.y2, 0, 'g', 6)
+                             .arg(readoutNumber(d_readout.y2, 6))
                              .arg(d_readout.dx, 0, 'g', 6)
-                             .arg(d_readout.dy, 0, 'g', 6)
-                             .arg(d_readout.slope, 0, 'g', 6)
-                             .arg(d_readout.area, 0, 'g', 6)
-                             .arg(d_readout.rms, 0, 'g', 6);
+                             .arg(readoutNumber(d_readout.dy, 6))
+                             .arg(readoutNumber(d_readout.slope, 6))
+                             .arg(readoutNumber(d_readout.area, 6))
+                             .arg(readoutNumber(d_readout.rms, 6));
 
     if (d_app)
         d_app->setStatusBarText(d_readout_text.simplified());
@@ -5756,20 +5842,20 @@ void DeltaCursorTool::stampCalloutOnGraph()
             ? tr("ΔX = %1, ΔY = %2\nSlope = %3\nC1(%4, %5) -> C2(%6, %7)")
                       .arg(d_readout.dx, 0, 'g', 6)
                       .arg(d_readout.dy, 0, 'g', 6)
-                      .arg(d_readout.slope, 0, 'g', 6)
+                      .arg(readoutNumber(d_readout.slope, 6))
                       .arg(d_readout.x1, 0, 'g', 5)
                       .arg(d_readout.y1, 0, 'g', 5)
                       .arg(d_readout.x2, 0, 'g', 5)
                       .arg(d_readout.y2, 0, 'g', 5)
             : tr("ΔX = %1, ΔY = %2\nSlope = %3, Area = %4\nC1(%5, %6) -> C2(%7, %8)")
                       .arg(d_readout.dx, 0, 'g', 6)
-                      .arg(d_readout.dy, 0, 'g', 6)
-                      .arg(d_readout.slope, 0, 'g', 6)
-                      .arg(d_readout.area, 0, 'g', 6)
+                      .arg(readoutNumber(d_readout.dy, 6))
+                      .arg(readoutNumber(d_readout.slope, 6))
+                      .arg(readoutNumber(d_readout.area, 6))
                       .arg(d_readout.x1, 0, 'g', 5)
-                      .arg(d_readout.y1, 0, 'g', 5)
+                      .arg(readoutNumber(d_readout.y1, 5))
                       .arg(d_readout.x2, 0, 'g', 5)
-                      .arg(d_readout.y2, 0, 'g', 5);
+                      .arg(readoutNumber(d_readout.y2, 5));
 
     MultiLayer *ml = d_graph_guard->multiLayerParent();
     const QString beforeSnap = ml ? ml->captureUndoSnapshot() : QString();
@@ -5777,7 +5863,8 @@ void DeltaCursorTool::stampCalloutOnGraph()
         mrk->setFont(QFont("Arial", 9));
         mrk->setFrameStyle(Legend::Line);
         mrk->setBackgroundColor(QColor(255, 255, 255, 238));
-        mrk->setOriginCoord(0.5 * (d_readout.x1 + d_readout.x2), d_readout.maxY);
+        mrk->setOriginCoord(0.5 * (d_readout.x1 + d_readout.x2),
+                            std::isfinite(d_readout.maxY) ? d_readout.maxY : std::max(d_y1, d_y2));
         d_graph_guard->replot();
         if (ml && !beforeSnap.isEmpty())
             ml->pushUndoSnapshot(tr("Stamp Callout on Graph"), beforeSnap);
@@ -5809,7 +5896,8 @@ Table *DeltaCursorTool::createReadoutTable()
     };
     for (int r = 0; r < 12; ++r) {
         t->setText(r, 0, rows[r].first);
-        t->setCell(r, 1, rows[r].second);
+        if (std::isfinite(rows[r].second)) // else: not available, the cell stays empty
+            t->setCell(r, 1, rows[r].second);
     }
     return t;
 }
@@ -6183,6 +6271,21 @@ bool DeltaCursorTool::eventFilter(QObject *obj, QEvent *event)
 // ImageProfileOverlayItem — 2D Heatmap Cross-Section Line Profile Overlay
 // ============================================================================
 
+//! Calls draw(first, last) for each run of points that have a value (empty matrix cells are gaps).
+template <typename Draw>
+static void forEachFilledRun(const QVector<QPointF> &profile, Draw draw)
+{
+    const int n = profile.size();
+    for (int i = 0; i < n; ++i) {
+        if (!std::isfinite(profile[i].y()))
+            continue;
+        const int first = i;
+        while (i + 1 < n && std::isfinite(profile[i + 1].y()))
+            ++i;
+        draw(first, i);
+    }
+}
+
 class ImageProfileOverlayItem : public QwtPlotItem
 {
 public:
@@ -6241,27 +6344,23 @@ public:
                 return double(hBandBottom) - std::clamp(t, 0.0, 1.0) * double(bandH);
             };
 
-            QPolygonF hCurvePts;
-            QPolygonF hFillPts;
-            hCurvePts.reserve(d_owner->d_horiz_profile.size());
-            hFillPts.reserve(d_owner->d_horiz_profile.size() + 2);
-            const double xFirstPx = xMap.transform(d_owner->d_horiz_profile.front().x());
-            const double xLastPx = xMap.transform(d_owner->d_horiz_profile.back().x());
-            hFillPts.append(QPointF(xFirstPx, double(hBandBottom)));
-            for (const QPointF &pt : d_owner->d_horiz_profile) {
-                const QPointF pPx(xMap.transform(pt.x()), mapHZ(pt.y()));
-                hCurvePts.append(pPx);
-                hFillPts.append(pPx);
-            }
-            hFillPts.append(QPointF(xLastPx, double(hBandBottom)));
+            forEachFilledRun(d_owner->d_horiz_profile, [&](int first, int last) {
+                QPolygonF curvePts;
+                for (int i = first; i <= last; ++i) {
+                    const QPointF &pt = d_owner->d_horiz_profile[i];
+                    curvePts.append(QPointF(xMap.transform(pt.x()), mapHZ(pt.y())));
+                }
+                QPolygonF fillPts = curvePts;
+                fillPts.prepend(QPointF(curvePts.first().x(), double(hBandBottom)));
+                fillPts.append(QPointF(curvePts.last().x(), double(hBandBottom)));
+                painter->setBrush(QColor(0, 114, 178, exporting ? 30 : 45));
+                painter->setPen(Qt::NoPen);
+                painter->drawPolygon(fillPts);
 
-            painter->setBrush(QColor(0, 114, 178, exporting ? 30 : 45));
-            painter->setPen(Qt::NoPen);
-            painter->drawPolygon(hFillPts);
-
-            painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(colHoriz, 1.8, Qt::SolidLine));
-            painter->drawPolyline(hCurvePts);
+                painter->setBrush(Qt::NoBrush);
+                painter->setPen(QPen(colHoriz, 1.8, Qt::SolidLine));
+                painter->drawPolyline(curvePts);
+            });
 
             if (d_owner->d_horiz_fwhm > 0.0) {
                 const double yHalfPx =
@@ -6288,27 +6387,23 @@ public:
                 return double(vBandRight) - std::clamp(t, 0.0, 1.0) * double(bandW);
             };
 
-            QPolygonF vCurvePts;
-            QPolygonF vFillPts;
-            vCurvePts.reserve(d_owner->d_vert_profile.size());
-            vFillPts.reserve(d_owner->d_vert_profile.size() + 2);
-            const double yFirstPx = yMap.transform(d_owner->d_vert_profile.front().x());
-            const double yLastPx = yMap.transform(d_owner->d_vert_profile.back().x());
-            vFillPts.append(QPointF(double(vBandRight), yFirstPx));
-            for (const QPointF &pt : d_owner->d_vert_profile) {
-                const QPointF pPx(mapVZ(pt.y()), yMap.transform(pt.x()));
-                vCurvePts.append(pPx);
-                vFillPts.append(pPx);
-            }
-            vFillPts.append(QPointF(double(vBandRight), yLastPx));
+            forEachFilledRun(d_owner->d_vert_profile, [&](int first, int last) {
+                QPolygonF curvePts;
+                for (int i = first; i <= last; ++i) {
+                    const QPointF &pt = d_owner->d_vert_profile[i];
+                    curvePts.append(QPointF(mapVZ(pt.y()), yMap.transform(pt.x())));
+                }
+                QPolygonF fillPts = curvePts;
+                fillPts.prepend(QPointF(double(vBandRight), curvePts.first().y()));
+                fillPts.append(QPointF(double(vBandRight), curvePts.last().y()));
+                painter->setBrush(QColor(213, 94, 0, exporting ? 30 : 45));
+                painter->setPen(Qt::NoPen);
+                painter->drawPolygon(fillPts);
 
-            painter->setBrush(QColor(213, 94, 0, exporting ? 30 : 45));
-            painter->setPen(Qt::NoPen);
-            painter->drawPolygon(vFillPts);
-
-            painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(colVert, 1.8, Qt::SolidLine));
-            painter->drawPolyline(vCurvePts);
+                painter->setBrush(Qt::NoBrush);
+                painter->setPen(QPen(colVert, 1.8, Qt::SolidLine));
+                painter->drawPolyline(curvePts);
+            });
 
             if (d_owner->d_vert_fwhm > 0.0) {
                 const double xHalfPx =
@@ -6397,10 +6492,23 @@ public:
 
 namespace {
 
-static void computeSliceStatsAndFwhm(const QVector<QPointF> &prof, double &minOut, double &maxOut,
+static void computeSliceStatsAndFwhm(const QVector<QPointF> &slice, double &minOut, double &maxOut,
                                      double &peakCoordOut, double &fwhmOut, double &leftHalfOut,
                                      double &rightHalfOut)
 {
+    // Empty matrix cells (NaN) are left out: the slice is the points that have a value.
+    QVector<QPointF> prof;
+    prof.reserve(slice.size());
+    for (const QPointF &pt : slice) {
+        if (std::isfinite(pt.y()))
+            prof.append(pt);
+    }
+    if (prof.isEmpty() && !slice.isEmpty()) {
+        minOut = maxOut = std::numeric_limits<double>::quiet_NaN();
+        peakCoordOut = fwhmOut = leftHalfOut = rightHalfOut = 0.0;
+        return;
+    }
+
     minOut = 0.0;
     maxOut = 0.0;
     peakCoordOut = 0.0;
@@ -6667,8 +6775,7 @@ void ImageProfileGadgetTool::recalculate()
     auto evalZ = [&](double x, double y) -> double {
         if (m && m->numRows() > 0 && m->numCols() > 0)
             return evalMatrixBilinear(m, x, y);
-        const double v = qwtSpec->data().value(x, y);
-        return std::isfinite(v) ? v : 0.0;
+        return qwtSpec->data().value(x, y);
     };
 
     d_z0 = evalZ(d_x0, d_y0);
@@ -6710,14 +6817,14 @@ void ImageProfileGadgetTool::recalculate()
                              .arg(srcName)
                              .arg(d_x0, 0, 'g', 5)
                              .arg(d_y0, 0, 'g', 5)
-                             .arg(d_z0, 0, 'g', 6)
+                             .arg(readoutNumber(d_z0, 6))
                              .arg(d_horiz_peak_x, 0, 'g', 5)
-                             .arg(d_horiz_min, 0, 'g', 4)
-                             .arg(d_horiz_max, 0, 'g', 4)
+                             .arg(readoutNumber(d_horiz_min, 4))
+                             .arg(readoutNumber(d_horiz_max, 4))
                              .arg(d_horiz_fwhm, 0, 'g', 5)
                              .arg(d_vert_peak_y, 0, 'g', 5)
-                             .arg(d_vert_min, 0, 'g', 4)
-                             .arg(d_vert_max, 0, 'g', 4)
+                             .arg(readoutNumber(d_vert_min, 4))
+                             .arg(readoutNumber(d_vert_max, 4))
                              .arg(d_vert_fwhm, 0, 'g', 5);
 
     if (d_app)
@@ -6780,6 +6887,10 @@ Table *ImageProfileGadgetTool::extractProfilesToTableAndGraph(bool createGraph)
         }
         t->column(col)->replaceValues(0, pos);
         t->column(col + 1)->replaceValues(0, val);
+        for (int r = 0; r < n; ++r) {
+            if (!std::isfinite(val[r])) // an empty matrix cell
+                t->column(col + 1)->setInvalid(r, true);
+        }
         if (n < nRows) {
             t->column(col)->setInvalid(Interval<int>(n, nRows - 1), true);
             t->column(col + 1)->setInvalid(Interval<int>(n, nRows - 1), true);

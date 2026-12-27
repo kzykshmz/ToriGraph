@@ -90,6 +90,9 @@ public:
 
     void setPearsonShape(double m);
     double pearsonShape() const { return d_pearson_m; }
+    //! Sets the shape factor of PseudoVoigt, Voigt (Lorentz fraction) or PearsonVII (exponent) to
+    //! the value with the smallest chi-square. Returns false for the other profiles.
+    bool optimizeShape();
 
     void setAsymmetryFactor(double alpha);
     double asymmetryFactor() const { return d_asym_alpha; }

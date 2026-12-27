@@ -793,6 +793,65 @@ void MultiPeakFit::setPearsonShape(double m)
     d_formula = buildFormula();
 }
 
+bool MultiPeakFit::optimizeShape()
+{
+    const bool pearson = d_profile == PearsonVII;
+    if (!pearson && d_profile != PseudoVoigt && d_profile != Voigt)
+        return false;
+
+    auto setShape = [&](double v) {
+        if (pearson)
+            setPearsonShape(std::exp(v));
+        else
+            setLorentzFraction(v);
+    };
+    const bool suppressed = d_suppress_curve_output, silent = d_silent;
+    d_suppress_curve_output = true;
+    d_silent = true;
+    auto chi2At = [&](double v) {
+        setShape(v);
+        fit();
+        return (std::isfinite(chi_2) && chi_2 >= 0.0) ? chi_2
+                                                      : std::numeric_limits<double>::infinity();
+    };
+
+    const double start = pearson ? std::log(d_pearson_m) : d_voigt_mu;
+    // m = 1 is a Lorentzian; beyond 50 the profile is a Gaussian.
+    const double lo = pearson ? std::log(0.55) : 0.0;
+    const double hi = pearson ? std::log(50.0) : 1.0;
+    const double phi = 0.6180339887498949;
+    double a = lo, b = hi;
+    double c = b - phi * (b - a), d = a + phi * (b - a);
+    double fc = chi2At(c), fd = chi2At(d);
+    for (int i = 0; i < 12; ++i) {
+        if (fc < fd) {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - phi * (b - a);
+            fc = chi2At(c);
+        } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + phi * (b - a);
+            fd = chi2At(d);
+        }
+    }
+    double best = start, bestChi = chi2At(start);
+    for (double v : { 0.5 * (a + b), lo, hi }) {
+        const double chi = chi2At(v);
+        if (chi < bestChi) {
+            bestChi = chi;
+            best = v;
+        }
+    }
+    setShape(best);
+    d_suppress_curve_output = suppressed;
+    d_silent = silent;
+    return true;
+}
+
 void MultiPeakFit::setAsymmetryFactor(double alpha)
 {
     if (d_profile == DoniachSunjic)
@@ -2660,6 +2719,7 @@ void MultiPeakFit::insertPeakFunctionCurve(std::vector<double> &x, std::vector<d
     c->setPen(QPen(resolvedPeakComponentColor(peak), 2, Qt::DashLine));
     c->setData(x.data(), y.data(), d_points);
     c->setRange(d_x.front(), d_x.back());
+    c->setLogSpacing(logSpacedX(d_x.front(), d_x.back()));
 
     const bool hasSubBase = (d_baseline_subtracted && d_last_baseline.size() == d_x.size()
                              && !d_last_baseline.empty());
@@ -2731,9 +2791,7 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
              && d_baseline_mode != BaselineConstant);
 
     if (d_gen_function && !nonAnalyticSubBaseline) {
-        double step = (d_points > 1) ? ((d_x.back() - d_x.front()) / (d_points - 1)) : 0.0;
-        for (i = 0; i < d_points; i++)
-            X[i] = d_x[0] + i * step;
+        generateX(X);
 
         const std::vector<double> baseGrid = evaluateSubtractedBaselineOnGrid(X);
 
@@ -2810,15 +2868,7 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
         if (t)
             tableName = t->name();
 
-        if (d_gen_function) {
-            const double step =
-                    (d_points > 1) ? ((d_x.back() - d_x.front()) / (d_points - 1)) : 0.0;
-            for (i = 0; i < d_points; i++)
-                X[i] = d_x[0] + i * step;
-        } else {
-            for (i = 0; i < d_points; i++)
-                X[i] = d_x[i];
-        }
+        generateX(X);
         const std::vector<double> baseGrid = evaluateSubtractedBaselineOnGrid(X);
 
         for (i = 0; i < d_points; i++) {
@@ -3828,6 +3878,7 @@ Table *MultiPeakFit::batchAnalyzeCurves(ApplicationWindow *app, Graph *g,
             mpf.guessInitialValues();
         }
 
+        mpf.optimizeShape();
         mpf.fit();
 
         const std::vector<double> &res = mpf.results();

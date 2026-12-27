@@ -1109,6 +1109,81 @@ void requireKnownParamNames(const QStringList &names, const QStringList &pNames,
                 pNames);
     }
 }
+
+bool givenNumber(const QJsonObject &params, const QString &key)
+{
+    const QJsonValue v = params.value(key);
+    return !v.isUndefined() && !v.isNull();
+}
+
+// Moves the box of a gadget. A limit that is not given keeps its value, or, when the gadget is
+// attached, takes the end of the data. Without Y limits the box covers the whole curve, so that
+// X limits alone never leave out points by their Y value.
+void applyGadgetRoi(Graph *g, RoiGadgetTool *roi, const QJsonObject &params, bool attaching)
+{
+    const bool hasX0 = givenNumber(params, QStringLiteral("x_min"));
+    const bool hasX1 = givenNumber(params, QStringLiteral("x_max"));
+    const bool hasY = givenNumber(params, QStringLiteral("y_min"))
+            || givenNumber(params, QStringLiteral("y_max"));
+    const char *openYKey = "rpcRoiCoversAllY";
+    if (attaching || hasY)
+        roi->setProperty(openYKey, !hasY);
+    if (!hasX0 && !hasX1 && !hasY)
+        return;
+
+    const QRectF cur = roi->roiRect();
+    double left = cur.left(), right = cur.right();
+    double bottom = cur.top(), top = cur.bottom();
+    if (const QwtPlotCurve *c = g->curve(roi->targetCurveTitle())) {
+        const bool openX = attaching && hasX0 != hasX1;
+        const bool openY = !hasY && roi->property(openYKey).toBool();
+        for (int i = 0; i < c->dataSize(); ++i) {
+            const double x = c->x(i), y = c->y(i);
+            if (!std::isfinite(x) || !std::isfinite(y))
+                continue;
+            if (openX) {
+                left = std::min(left, x);
+                right = std::max(right, x);
+            }
+            if (openY) {
+                bottom = std::min(bottom, y);
+                top = std::max(top, y);
+            }
+        }
+    }
+    const double x0 = optionalJsonFiniteDouble(params, QStringLiteral("x_min"), left);
+    const double x1 = optionalJsonFiniteDouble(params, QStringLiteral("x_max"), right);
+    const double y0 = optionalJsonFiniteDouble(params, QStringLiteral("y_min"), bottom);
+    const double y1 = optionalJsonFiniteDouble(params, QStringLiteral("y_max"), top);
+    if (hasX0 != hasX1 && x0 >= x1) {
+        throwInvalidParams(QStringLiteral("The range would be empty: x_min = %1, x_max = %2. Give "
+                                          "both limits.")
+                                   .arg(x0)
+                                   .arg(x1));
+    }
+    roi->setRoiRect(QRectF(QPointF(std::min(x0, x1), std::min(y0, y1)),
+                           QPointF(std::max(x0, x1), std::max(y0, y1))));
+}
+
+// Moves the cursors of the delta cursor tool; one that is not given stays.
+void applyDeltaCursors(DeltaCursorTool *dc, const QJsonObject &params)
+{
+    if (!givenNumber(params, QStringLiteral("x1")) && !givenNumber(params, QStringLiteral("x2")))
+        return;
+    const auto rd = dc->currentReadout();
+    dc->setCursorPositions(optionalJsonFiniteDouble(params, QStringLiteral("x1"), rd.x1),
+                           optionalJsonFiniteDouble(params, QStringLiteral("x2"), rd.x2));
+}
+
+// Moves the crosshair of the image profile tool; a coordinate that is not given stays.
+void applyCrosshair(ImageProfileGadgetTool *ip, const QJsonObject &params)
+{
+    if (!givenNumber(params, QStringLiteral("x")) && !givenNumber(params, QStringLiteral("y")))
+        return;
+    const QPointF p = ip->crosshairPosition();
+    ip->setCrosshairPosition(optionalJsonFiniteDouble(params, QStringLiteral("x"), p.x()),
+                             optionalJsonFiniteDouble(params, QStringLiteral("y"), p.y()));
+}
 } // namespace
 
 QStringList defaultDataCurveTitles(Graph *g)
@@ -3082,12 +3157,15 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         RpcMultiPeakFit mpf(d_app, g, profile, std::max(1, reqPeaks));
         mpf.setSuppressCurveOutput(!plotFit);
         mpf.enablePeakCurves(plotPeaks && plotFit);
+        bool shapeGiven = false;
         if (params.contains(QStringLiteral("voigt_mu"))
             && !params.value(QStringLiteral("voigt_mu")).isNull()) {
+            shapeGiven = profile != MultiPeakFit::PearsonVII;
             mpf.setLorentzFraction(params.value(QStringLiteral("voigt_mu")).toDouble(0.5));
         }
         if (params.contains(QStringLiteral("pearson_m"))
             && !params.value(QStringLiteral("pearson_m")).isNull()) {
+            shapeGiven = shapeGiven || profile == MultiPeakFit::PearsonVII;
             mpf.setPearsonShape(params.value(QStringLiteral("pearson_m")).toDouble(2.0));
         }
         if (params.contains(QStringLiteral("asymmetry"))
@@ -3276,6 +3354,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             return true;
         }
 
+        const bool shapeFitted = !shapeGiven && mpf.optimizeShape();
+
         ScopedGraphUndoGuard undoGuard(plotFit ? ml : nullptr, QObject::tr("Peak Analysis"));
         mpf.fit();
         if (plotBase && plotFit)
@@ -3339,6 +3419,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("curve")] = curveTitle;
         outResult[QStringLiteral("peak_count")] = peaksArr.size();
         outResult[QStringLiteral("peaks")] = peaksArr;
+        if (profile != MultiPeakFit::Gauss && profile != MultiPeakFit::GaussAmp
+            && profile != MultiPeakFit::Lorentz)
+            outResult[QStringLiteral("shape_fixed")] = !shapeFitted;
         outResult[QStringLiteral("r2")] = safeJsonDouble(r2);
         outResult[QStringLiteral("adj_r2")] = safeJsonDouble(mpf.adjustedRSquare());
         outResult[QStringLiteral("chi2_dof")] = safeJsonDouble(mpf.reducedChiSquare());
@@ -3427,8 +3510,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (typeStr == QStringLiteral("vertical_cursor") || typeStr == QStringLiteral("vcursor")) {
             auto *vc = VerticalCursorTool::attachCursor(
                     d_app, g, params.value(QStringLiteral("sync_layers")).toBool(true));
-            if (params.contains(QStringLiteral("x")))
-                vc->setCursorX(params.value(QStringLiteral("x")).toDouble());
+            if (vc && givenNumber(params, QStringLiteral("x")))
+                vc->setCursorX(optionalJsonFiniteDouble(params, QStringLiteral("x"), 0.0));
             outResult[QStringLiteral("ok")] = (vc != nullptr);
             outResult[QStringLiteral("type")] = QStringLiteral("vertical_cursor");
             outResult[QStringLiteral("readout")] = vc ? vc->readoutText() : QString();
@@ -3438,9 +3521,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             auto *dc = DeltaCursorTool::attach(d_app, g, DeltaCursorTool::SnapInterpolateCurve);
             if (params.contains(QStringLiteral("curve")))
                 dc->setTargetCurve(resolveCurveTitle(g, params, QStringLiteral("curve"), false));
-            if (params.contains(QStringLiteral("x1")) && params.contains(QStringLiteral("x2")))
-                dc->setCursorPositions(params.value(QStringLiteral("x1")).toDouble(),
-                                       params.value(QStringLiteral("x2")).toDouble());
+            applyDeltaCursors(dc, params);
             const auto rd = dc->currentReadout();
             outResult[QStringLiteral("ok")] = (dc != nullptr);
             outResult[QStringLiteral("type")] = QStringLiteral("delta_cursor");
@@ -3454,9 +3535,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         }
         if (typeStr == QStringLiteral("image_profile") || typeStr == QStringLiteral("profile_2d")) {
             auto *ip = ImageProfileGadgetTool::attach(g, d_app);
-            if (params.contains(QStringLiteral("x")) && params.contains(QStringLiteral("y")))
-                ip->setCrosshairPosition(params.value(QStringLiteral("x")).toDouble(),
-                                         params.value(QStringLiteral("y")).toDouble());
+            if (ip)
+                applyCrosshair(ip, params);
             outResult[QStringLiteral("ok")] = (ip != nullptr);
             outResult[QStringLiteral("type")] = QStringLiteral("image_profile");
             outResult[QStringLiteral("z")] = ip ? safeJsonDouble(ip->currentZ()) : QJsonValue::Null;
@@ -3473,15 +3553,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             throwRpcRuntime(QStringLiteral("Failed to attach ROI gadget."));
         if (params.contains(QStringLiteral("curve")))
             roi->setTargetCurve(resolveCurveTitle(g, params, QStringLiteral("curve"), false));
-        if (params.contains(QStringLiteral("x_min")) && params.contains(QStringLiteral("x_max"))) {
-            QRectF r = roi->roiRect();
-            const double x0 = params.value(QStringLiteral("x_min")).toDouble(r.left());
-            const double x1 = params.value(QStringLiteral("x_max")).toDouble(r.right());
-            const double y0 = params.value(QStringLiteral("y_min")).toDouble(r.top());
-            const double y1 = params.value(QStringLiteral("y_max")).toDouble(r.bottom());
-            roi->setRoiRect(QRectF(QPointF(std::min(x0, x1), std::min(y0, y1)),
-                                   QPointF(std::max(x0, x1), std::max(y0, y1))));
-        }
+        applyGadgetRoi(g, roi, params, true);
         roi->recalculate();
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("type")] = typeStr;
@@ -3499,13 +3571,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             throwInvalidParams(QStringLiteral("No active gadget on graph '%1'.").arg(ml->name()));
 
         if (auto *roi = dynamic_cast<RoiGadgetTool *>(tool)) {
-            QRectF cur = roi->roiRect();
-            const double x0 = params.value(QStringLiteral("x_min")).toDouble(cur.left());
-            const double x1 = params.value(QStringLiteral("x_max")).toDouble(cur.right());
-            const double y0 = params.value(QStringLiteral("y_min")).toDouble(cur.top());
-            const double y1 = params.value(QStringLiteral("y_max")).toDouble(cur.bottom());
-            roi->setRoiRect(QRectF(QPointF(std::min(x0, x1), std::min(y0, y1)),
-                                   QPointF(std::max(x0, x1), std::max(y0, y1))));
+            applyGadgetRoi(g, roi, params, false);
             roi->recalculate();
             outResult[QStringLiteral("ok")] = true;
             outResult[QStringLiteral("summary")] = roi->summaryText();
@@ -3514,8 +3580,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             return true;
         }
         if (auto *dc = dynamic_cast<DeltaCursorTool *>(tool)) {
-            dc->setCursorPositions(params.value(QStringLiteral("x1")).toDouble(),
-                                   params.value(QStringLiteral("x2")).toDouble());
+            applyDeltaCursors(dc, params);
             const auto rd = dc->currentReadout();
             outResult[QStringLiteral("ok")] = true;
             outResult[QStringLiteral("dx")] = safeJsonDouble(rd.dx);
@@ -3525,14 +3590,13 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             return true;
         }
         if (auto *vc = dynamic_cast<VerticalCursorTool *>(tool)) {
-            vc->setCursorX(params.value(QStringLiteral("x")).toDouble());
+            vc->setCursorX(optionalJsonFiniteDouble(params, QStringLiteral("x"), vc->cursorX()));
             outResult[QStringLiteral("ok")] = true;
             outResult[QStringLiteral("readout")] = vc->readoutText();
             return true;
         }
         if (auto *ip = dynamic_cast<ImageProfileGadgetTool *>(tool)) {
-            ip->setCrosshairPosition(params.value(QStringLiteral("x")).toDouble(),
-                                     params.value(QStringLiteral("y")).toDouble());
+            applyCrosshair(ip, params);
             outResult[QStringLiteral("ok")] = true;
             outResult[QStringLiteral("z")] = safeJsonDouble(ip->currentZ());
             return true;

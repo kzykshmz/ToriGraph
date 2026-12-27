@@ -401,6 +401,7 @@ bool CanvasPicker::cancelActiveInteraction()
             Graph::ReferenceLineSpec orig = g->referenceLines()[d_ref_line_index];
             orig.value = d_ref_line_orig_value;
             orig.statMode = d_ref_line_orig_stat_mode;
+            orig.label = d_ref_line_orig_label;
             g->updateReferenceLine(d_ref_line_index, orig);
         }
         d_ref_line_dragging = false;
@@ -802,6 +803,7 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 d_ref_line_index = refHitIdx;
                 d_ref_line_orig_value = rspec.value;
                 d_ref_line_orig_stat_mode = rspec.statMode;
+                d_ref_line_orig_label = rspec.label;
                 d_ref_line_undo_before.clear();
                 plotWidget->canvas()->setCursor(rspec.orientation == 0 ? Qt::SplitVCursor
                                                                        : Qt::SplitHCursor);

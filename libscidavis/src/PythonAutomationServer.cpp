@@ -1933,9 +1933,11 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Test parameter invariance across multiple curves using nested global F-test.",
       "graph:str=''; model:str='ExpDec1'; curves:list=null", "app.compare_datasets(graph=g, model='Gauss')" },
     { "analysis.analyze_peaks", "analysis",
-      "Session.analyze_peaks(*, graph=None, curve=None, profile='Gauss', peak_count=None, baseline='linear', plot_components=True)",
-      "Baseline-subtract and deconvolve multi-peak spectra (XRD, XPS, Raman, TDS) with baseline-aware component & envelope curves.",
-      "graph:str=''; curve:int|str=null; table:str=''; profile:str='Gauss'[Gauss|GaussAmp|Lorentz|PseudoVoigt|Voigt|PearsonVII|BiGaussian|EMG|LogNormal|DoniachSunjic]; peak_count:int=null; baseline:str='linear'[none|constant|linear|als|anchors]; plot_components:bool=true",
+      "Session.analyze_peaks(*, graph=None, curve=None, profile='Gauss', peak_count=None, baseline='linear', voigt_mu=None, pearson_m=None, plot_components=True)",
+      "Baseline-subtract and deconvolve multi-peak spectra (XRD, XPS, Raman, TDS) with baseline-aware component & envelope curves. "
+      "voigt_mu (Lorentz fraction of PseudoVoigt / Voigt, 0..1) and pearson_m (exponent of PearsonVII) fix the peak shape; "
+      "the shape, one for all peaks, is fitted when they are not given. The result has shape_param and shape_fixed.",
+      "graph:str=''; curve:int|str=null; table:str=''; profile:str='Gauss'[Gauss|GaussAmp|Lorentz|PseudoVoigt|Voigt|PearsonVII|BiGaussian|EMG|LogNormal|DoniachSunjic]; peak_count:int=null; baseline:str='linear'[none|constant|linear|als|anchors]; voigt_mu:float=null; pearson_m:float=null; plot_components:bool=true",
       "res = app.analyze_peaks(graph=g, profile='PseudoVoigt', baseline='als')" },
     { "analysis.batch_peaks", "analysis",
       "Session.batch_peaks(table=None, x_col=None, y_cols=None, *, profile='Gauss', baseline='linear')",
@@ -1945,11 +1947,12 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
 
     // 7. Interactive Gadgets (gadget.*)
     { "gadget.attach", "gadget", "Session.attach_gadget(graph=None, gadget_type='roi_stats', *, x_min=None, x_max=None)",
-      "Attach a live ROI/cursor gadget ('roi_stats', 'quick_fit', 'quick_peaks', 'integrate', 'delta_cursor', 'vertical_cursor', 'image_profile').",
+      "Attach a live ROI/cursor gadget ('roi_stats', 'quick_fit', 'quick_peaks', 'integrate', 'delta_cursor', 'vertical_cursor', 'image_profile'). "
+      "One X limit alone reaches to the end of the data; without y_min / y_max every point in the X range counts.",
       "graph:str=''; type:str='roi_stats'; curve:int|str=null; x_min:float=null; x_max:float=null",
       "app.attach_gadget(g, 'roi_stats', x_min=1.0, x_max=5.0)" },
     { "gadget.set_roi", "gadget", "Session.set_gadget_roi(graph=None, *, x_min=None, x_max=None)",
-      "Move an active gadget's ROI or cursor coordinates and recalculate.",
+      "Move an active gadget's ROI or cursor coordinates and recalculate. What is not given stays where it is.",
       "graph:str=''; x_min:float=null; x_max:float=null; x1:float=null; x2:float=null",
       "app.set_gadget_roi(g, x_min=2.0, x_max=6.0)" },
     { "gadget.query", "gadget", "Session.query_gadget(graph=None, *, create_table=False)",

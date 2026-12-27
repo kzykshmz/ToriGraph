@@ -273,10 +273,32 @@ static QwtPlotCurve *addFittedLineToGraph(ApplicationWindow *app, Graph *g, cons
     if (!app || !g || gx.size() < 2 || gy.size() != gx.size())
         return nullptr;
 
+    // A straight line in x and y is bent on a log axis: more points between the corners.
+    std::vector<double> px = gx, py = gy;
+    const bool onGraph = source && g->plotWidget()
+            && g->curveIndex(const_cast<QwtPlotCurve *>(source)) >= 0;
+    const auto isLog = [&](int axis) {
+        return onGraph && Plot::isLog10ScaleEngine(g->plotWidget()->axisScaleEngine(axis));
+    };
+    const bool logX = onGraph && isLog(source->xAxis()) && gx.front() > 0.0;
+    if (logX || (onGraph && isLog(source->yAxis()))) {
+        constexpr int kPerSegment = 100;
+        px.assign(1, gx.front());
+        py.assign(1, gy.front());
+        for (size_t k = 1; k < gx.size(); ++k) {
+            for (int i = 1; i < kPerSegment; ++i) {
+                const double x = FunctionCurve::sampleX(gx[k - 1], gx[k], i, kPerSegment, logX);
+                const double t = (gx[k] != gx[k - 1]) ? (x - gx[k - 1]) / (gx[k] - gx[k - 1]) : 1.0;
+                px.push_back(x);
+                py.push_back(gy[k - 1] + t * (gy[k] - gy[k - 1]));
+            }
+        }
+    }
+
     const QString title = g->generateFunctionName(baseName);
     FunctionCurve *fc = new FunctionCurve(app, FunctionCurve::Normal, title);
     fc->setPen(QPen(penColor, 2));
-    fc->setData(gx.data(), gy.data(), static_cast<int>(gx.size()));
+    fc->setData(px.data(), py.data(), static_cast<int>(px.size()));
     fc->setRange(gx.front(), gx.back());
     if (!formulaDesc.isEmpty())
         fc->setFormula(formulaDesc);
