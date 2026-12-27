@@ -204,6 +204,9 @@ private:
     bool resolveEffectiveRange(double *outFrom, double *outTo, QString *outErr = nullptr) const;
     bool performFit(int maxIterationsOverride);
     void updateTableModeUi();
+    //! A worksheet with details of the fit, which a recalculation does not update: it is marked
+    //! as out of date once the data change.
+    void markStaticResult(Table *result);
     QLineEdit *modelSearchBox = nullptr;
     QComboBox *recentModelBox = nullptr;
 

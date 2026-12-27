@@ -1595,10 +1595,11 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
         Table *summary = nullptr;
         if (createSummary && fitter.ptr)
             summary = fitter.ptr->createPeakSummaryTable();
+        QPointer<Table> integration, residuals;
         if (integratePeaks && fitter.ptr)
-            fitter.ptr->integratePeaksToTable();
+            integration = fitter.ptr->integratePeaksToTable();
         if (createResiduals && fitter.ptr)
-            fitter.ptr->createResidualsTable();
+            residuals = fitter.ptr->createResidualsTable();
         if (!self || !safeG || !fitter.ptr)
             return;
         safeG->replot();
@@ -1636,6 +1637,9 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
                     if (!textsBefore.contains(key))
                         recalc->setLinkSummaryMarkerId(linkId, key);
                 }
+                // the link does not write these: they say so once the data have changed
+                recalc->markStaticResultTable(srcTbl, integration, QString());
+                recalc->markStaticResultTable(srcTbl, residuals, QString());
             }
         }
     }
