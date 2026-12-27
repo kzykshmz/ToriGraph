@@ -916,6 +916,9 @@ void writeBulkColumnArray(Table *t, int colIdx, const QJsonArray &arr, const QSt
         t->d_future_table->clearMixedCellTextsWithUndo(col);
     else
         future::Table::clearMixedCellTexts(col);
+    // the data replace the formulas of the column, as typed values do (TableModel::setData)
+    if (!col->formulaIntervals().isEmpty())
+        col->clearFormulas();
 
     const int n = arr.size();
     if (n > t->numRows())
@@ -2365,6 +2368,10 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
         Column *col = t->column(dstCol);
         if (!col)
             continue;
+        // the pasted values replace the formulas of their rows, as typed values do
+        if (dataRowCount > 0 && !col->formulaIntervals().isEmpty())
+            col->setFormula(Interval<int>(startRowOffset, startRowOffset + dataRowCount - 1),
+                            QString());
 
         // table.paste_tsv into a column that existed before: the column keeps its type, as
         // table.set_cell does, so the rows that are not pasted over keep their data. Text
@@ -7176,6 +7183,9 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         if (row >= t->numRows())
             t->setNumRows(row + 1);
         Column *col = t->column(colIdx);
+        // the value replaces a formula of the cell, as a typed value does
+        if (col && !col->formulaIntervals().isEmpty())
+            col->setFormula(row, QString());
         const QJsonValue val = params.value(QStringLiteral("value"));
         if (val.isNull() || val.isUndefined()) {
             t->clearCell(row, colIdx);
