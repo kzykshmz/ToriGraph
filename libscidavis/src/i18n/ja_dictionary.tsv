@@ -6292,6 +6292,9 @@ Open Read-Only	読み取り専用で開く
 Open Sample...	サンプルを開く...
 Optimize Lorentz fraction μ freely during fit	フィット時にローレンツ成分比 μ を自由パラメータとして最適化
 Optimized Lorentz fraction (μ) = %1\n	最適化されたローレンツ成分比 (μ) = %1\n
+Lorentz fraction (μ) = %1 (kept fixed, not fitted)\n	ローレンツ成分比 (μ) = %1(固定値。フィットしていません)\n
+Pearson VII Shape Parameter (m) = %1 (kept fixed, not fitted)\n	Pearson VII 形状パラメータ (m) = %1(固定値。フィットしていません)\n
+The fit keeps this value; it is not optimized.	フィットではこの値に固定し、最適化しません。
 Overwrite Disk File	ディスクのファイルを上書き
 Overwrite Original Column?	元の列を上書きしますか?
 Overwrite original data column (destructive)	元のデータ列を直接上書きする

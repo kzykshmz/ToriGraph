@@ -2895,6 +2895,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
     pearsonMSpin->setSingleStep(0.5);
     pearsonMSpin->setDecimals(2);
     pearsonMSpin->setValue(2.0);
+    pearsonMSpin->setToolTip(tr("The fit keeps this value; it is not optimized."));
     profileForm->addRow(tr("Pearson VII Shape Parameter (m):"), pearsonMSpin);
 
     QDoubleSpinBox *asymAlphaSpin = new QDoubleSpinBox(profileGroup);
@@ -3755,6 +3756,8 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                 st->freeLorentzMuCheck && st->freeLorentzMuCheck->isEnabled()
                 && st->freeLorentzMuCheck->isChecked();
         const double pearsonM = st->pearsonMSpin->value();
+        const bool fixedMu = st->voigtMuSpin->isEnabled() && !optimizeFreeMu;
+        const bool fixedPearsonM = st->pearsonMSpin->isEnabled();
         const double asymAlpha = st->asymAlphaSpin->value();
         const double tailTau = st->tailTauSpin->value();
         const bool plotPeaks = st->plotPeaksCheck->isChecked();
@@ -3941,6 +3944,15 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                 if (optimizeFreeMu && st->app->writeFitResultsToLog) {
                     st->app->updateLog(tr("Optimized Lorentz fraction (\xCE\xBC) = %1\n")
                                                .arg(voigtMu, 0, 'g', 6));
+                }
+                if (fixedMu && st->app->writeFitResultsToLog) {
+                    st->app->updateLog(tr("Lorentz fraction (\xCE\xBC) = %1 (kept fixed, not fitted)\n")
+                                               .arg(voigtMu, 0, 'g', 6));
+                }
+                if (fixedPearsonM && st->app->writeFitResultsToLog) {
+                    st->app->updateLog(
+                            tr("Pearson VII Shape Parameter (m) = %1 (kept fixed, not fitted)\n")
+                                    .arg(pearsonM, 0, 'g', 6));
                 }
                 if (plotBaseline && fitter.ptr)
                     fitter.ptr->insertBaselineCurve();
