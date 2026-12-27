@@ -32,6 +32,7 @@
 #include "Graph.h"
 #include "PlotCurve.h"
 #include "FunctionCurve.h"
+#include "Legend.h"
 #include "ApplicationWindow.h"
 #include "DataPickerTool.h"
 #include "ScreenPickerTool.h"
@@ -134,12 +135,20 @@ bool TranslateCurveTool::translateCurve(QwtPlotCurve *curve, double delta)
         FunctionCurve *func = (FunctionCurve *)curve;
         if (func->functionType() != FunctionCurve::Normal || func->formulas().isEmpty())
             return false;
-        QString formula = func->formulas().first();
-        if (delta > 0)
-            func->setFormula(formula + "+" + QString::number(delta, 'g', 15));
-        else
-            func->setFormula(formula + QString::number(delta, 'g', 15));
+        // The formula of a fit curve starts with lines 'A=1.5'; the function is its last line.
+        // Brackets keep an operator of lower priority (a comparison, a ? b : c) in one piece.
+        const QString formula = func->formulas().first().trimmed();
+        if (formula.isEmpty())
+            return false;
+        const int lineStart = formula.lastIndexOf(QLatin1Char('\n')) + 1;
+        const QString shift = QString::number(delta, 'g', 15);
+        const QString oldLegend = func->legend();
+        func->setFormula(formula.left(lineStart) + QLatin1Char('(') + formula.mid(lineStart)
+                         + QLatin1Char(')') + (delta < 0 ? QString() : QStringLiteral("+"))
+                         + shift);
         func->loadData();
+        if (Legend *legend = d_graph->legend())
+            legend->setText(legend->text().replace(oldLegend, func->legend()));
         return true;
     }
 
