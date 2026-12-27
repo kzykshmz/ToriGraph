@@ -7685,14 +7685,15 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 QFile::remove(tmpPdfPath);
         };
 
+        QString reason; // e.g. too many pixels at this dpi
         if (effExt == QStringLiteral("svg")) {
-            ml->exportSVG(tmpPath);
+            (void)ml->exportSVGChecked(tmpPath, &reason);
         } else if (effExt == QStringLiteral("pdf") || isVectorPsRequest) {
             ml->exportVector(tmpPath, dpi, true);
         } else if (effExt == QStringLiteral("emf")) {
-            ml->exportToFile(tmpPath);
+            (void)ml->exportToFileChecked(tmpPath, &reason);
         } else {
-            ml->exportImage(tmpPath, quality, transparent, dpi);
+            (void)ml->exportImageChecked(tmpPath, quality, transparent, dpi, &reason);
         }
 
         QString producedTmpPath;
@@ -7720,7 +7721,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
 
         if (producedTmpPath.isEmpty()) {
             cleanupRpcExportTemps();
-            throwRpcRuntime(QStringLiteral("Failed to export graph to '%1'.").arg(absPath));
+            throwRpcRuntime(QStringLiteral("Failed to export graph to '%1'%2")
+                                    .arg(absPath, reason.isEmpty() ? QStringLiteral(".")
+                                                                   : QStringLiteral(": ") + reason));
         }
         {
             // eps/ps: PDF is the documented Qt5 fallback, real PostScript is fine as well.

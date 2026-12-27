@@ -768,3 +768,13 @@ def test_pdf_text_has_the_size_of_its_font(fresh_app: tg.Session, tmp_path: Path
                 continue
             sizes += [float(v) for v in re.findall(rb"/F\d+ ([\d.]+) Tf", text)]
         assert abs(max(sizes) / (ascent * 40 * 96 / 72) - 1) < 0.01, (family, max(sizes))
+
+
+def test_export_names_the_reason_of_a_failure(fresh_app: tg.Session, tmp_path: Path) -> None:
+    app = fresh_app
+    t = app.create_table({"x": [0.0, 1.0], "y": [0.0, 1.0]}, name="R")
+    g = app.plot_xy(t, "x", ["y"])
+    g.set_page_size(300, 200, unit="mm", dpi=300)
+    with pytest.raises(tg.ToriGraphError, match="too large"):
+        g.export(tmp_path / "big.png", dpi=2400)
+    assert not list(tmp_path.glob("*.png"))

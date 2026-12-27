@@ -9,6 +9,7 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Legend.h"
 #include "Matrix.h"
 #include "MultiLayer.h"
 #include "Note.h"
@@ -1141,6 +1142,63 @@ void sheetPdf226(ApplicationWindow *mw)
         close226(w);
 }
 
+//! Printing paints the page colour and turned text like the exports do.
+void printPageColor226(ApplicationWindow *mw)
+{
+    Table *t = nullptr;
+    Graph *g = twoCurves226(mw, QStringLiteral("T226z"), &t);
+    MultiLayer *ml = g ? g->multiLayerParent() : nullptr;
+    check226(ml != nullptr, "226x: no graph");
+    if (!ml)
+        return;
+    // turned text on a device with its own resolution (metrics map of Qwt)
+    Legend mark(g->plotWidget());
+    mark.setText(QStringLiteral("annealed 400"));
+    mark.setTextColor(Qt::red);
+    mark.setAngle(90);
+    mark.setOriginCoord(2.0, 500.0);
+    g->insertTextMarker(&mark);
+    g->replot();
+    const QRect box = dynamic_cast<Legend *>(g->selectedMarkerPtr())
+            ? static_cast<Legend *>(g->selectedMarkerPtr())->rect()
+            : QRect();
+    check226(box.isNull() || box.height() > 2 * box.width(), "226x: box of turned text");
+    QImage sheet(2400, 1800, QImage::Format_RGB32);
+    sheet.setDotsPerMeterX(11811);
+    sheet.setDotsPerMeterY(11811);
+    sheet.fill(Qt::white);
+    {
+        QPainter p(&sheet);
+        ml->printAllLayers(&p);
+    }
+    QRect red;
+    for (int y = 0; y < sheet.height(); ++y)
+        for (int x = 0; x < sheet.width(); ++x) {
+            const QColor c = sheet.pixelColor(x, y);
+            if (c.red() > 200 && c.green() < 60 && c.blue() < 60)
+                red |= QRect(x, y, 1, 1);
+        }
+    std::cerr << "226x: turned text in print " << red.x() << "," << red.y() << " " << red.width()
+              << "x" << red.height() << "\n";
+    check226(red.width() > 10 && red.height() > 4 * red.width(), "226x: turned text in print");
+
+    const QColor dark(20, 30, 90);
+    ml->setPageBackgroundColor(dark);
+    QImage paper(1200, 900, QImage::Format_RGB32);
+    paper.fill(Qt::white);
+    {
+        QPainter p(&paper);
+        ml->printAllLayers(&p);
+    }
+    int found = 0;
+    for (int y = 0; y < paper.height(); ++y)
+        for (int x = 0; x < paper.width(); ++x)
+            found += paper.pixelColor(x, y) == dark;
+    check226(found > 1000, "226x: page colour missing in print");
+    close226(ml);
+    close226(t);
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -1172,6 +1230,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     textSweep226();
     timeStampLog226();
     sheetPdf226(mw);
+    printPageColor226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;
