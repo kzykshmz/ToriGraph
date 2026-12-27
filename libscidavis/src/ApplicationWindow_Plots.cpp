@@ -942,30 +942,34 @@ void ApplicationWindow::plotPareto()
     if (yCol < 0)
         return;
 
-    int startRow = (srcTable->selectedRowCount(false) >= 2) ? srcTable->firstSelectedRow(false) : 0;
-    int endRow = (srcTable->selectedRowCount(false) >= 2) ? srcTable->lastSelectedRow(false)
-                                                          : (srcTable->numRows() - 1);
-    if (startRow < 0 || endRow < startRow) {
-        startRow = 0;
-        endRow = srcTable->numRows() - 1;
+    // The bars are named after the X column if it holds text, then after the first text column,
+    // then after the values of X.
+    const int xCol = srcTable->colX(yCol);
+    auto isText = [srcTable](int c) {
+        return c >= 0 && srcTable->column(c)
+                && srcTable->column(c)->columnMode() == SciDAVis::ColumnMode::Text;
+    };
+    int nameCol = xCol;
+    for (int c = 0; c < srcTable->numCols() && !isText(nameCol); ++c) {
+        if (c != yCol && isText(c))
+            nameCol = c;
     }
 
     struct ParetoItem {
         double value;
-        int origRow;
+        QString name;
     };
     QVector<ParetoItem> items;
     double totalSum = 0.0;
-    for (int r = startRow; r <= endRow; ++r) {
-        QString txt = srcTable->text(r, yCol).trimmed();
-        if (txt.isEmpty())
-            continue;
-        bool ok = false;
-        double v = QLocale().toDouble(txt, &ok);
-        if (!ok)
-            v = txt.toDouble(&ok);
-        if (ok && std::isfinite(v) && v >= 0.0) {
-            items.append({ v, r + 1 });
+    bool named = false;
+    for (int r : plotRows(srcTable)) {
+        const double v = plotCellValue(srcTable, r, yCol);
+        if (std::isfinite(v) && v >= 0.0) {
+            QString name = nameCol >= 0 ? plotCellLabel(srcTable, r, nameCol) : QString();
+            named = named || !name.isEmpty();
+            if (name.isEmpty())
+                name = QString::number(r + 1);
+            items.append({ v, name });
             totalSum += v;
         }
     }
@@ -979,18 +983,22 @@ void ApplicationWindow::plotPareto()
         return;
     }
 
-    std::sort(items.begin(), items.end(),
-              [](const ParetoItem &a, const ParetoItem &b) { return a.value > b.value; });
+    std::stable_sort(items.begin(), items.end(),
+                     [](const ParetoItem &a, const ParetoItem &b) { return a.value > b.value; });
 
     QString paretoTableName = generateUniqueName(srcTable->name() + "Pareto");
-    Table *paretoTable = newTable(paretoTableName, items.size(), 3);
+    Table *paretoTable = newTable(paretoTableName, items.size(), 4);
     paretoTable->setColName(0, "Rank");
     paretoTable->setColPlotDesignation(0, SciDAVis::X);
     paretoTable->setColName(1, srcTable->colLabel(yCol) + "_Sorted");
     paretoTable->setColPlotDesignation(1, SciDAVis::Y);
     paretoTable->setColName(2, "Cumulative_Pct");
     paretoTable->setColPlotDesignation(2, SciDAVis::Y);
+    paretoTable->setColName(3, "Category");
+    paretoTable->column(3)->setColumnMode(SciDAVis::ColumnMode::Text);
+    paretoTable->setColPlotDesignation(3, SciDAVis::noDesignation);
 
+    QStringList names;
     double runningSum = 0.0;
     for (int i = 0; i < items.size(); ++i) {
         runningSum += items[i].value;
@@ -998,6 +1006,8 @@ void ApplicationWindow::plotPareto()
         paretoTable->setCell(i, 0, i + 1);
         paretoTable->setCell(i, 1, items[i].value);
         paretoTable->setCell(i, 2, cumPct);
+        paretoTable->column(3)->setTextAt(i, items[i].name);
+        names << items[i].name;
     }
 
     QStringList barCols;
@@ -1023,7 +1033,14 @@ void ApplicationWindow::plotPareto()
             sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
             sd->enableComponent(QwtAbstractScaleDraw::Ticks, true);
         }
-        g->setXAxisTitle(tr("Category Rank"));
+        g->setCategoryLabels(QwtPlot::xBottom, names);
+        const QFontMetrics fm(g->axisFont(QwtPlot::xBottom));
+        int widest = 0;
+        for (const QString &name : names)
+            widest = qMax(widest, fm.horizontalAdvance(name + QLatin1Char(' ')));
+        if (widest * names.size() > g->plotWidget()->canvas()->width())
+            g->setAxisLabelRotation(QwtPlot::xBottom, -35);
+        g->setXAxisTitle(named ? srcTable->column(nameCol)->formattedAxisTitle() : tr("Row"));
         g->setYAxisTitle(srcTable->colLabel(yCol));
         g->setRightAxisTitle(tr("Cumulative percentage / %"));
         g->setScale(QwtPlot::yLeft, 0.0, totalSum * 1.05);
@@ -1036,6 +1053,9 @@ void ApplicationWindow::plotPareto()
         }
         g->replot();
     }
+    if (selCols.size() > 1)
+        showUxHint(tr("Only the column '%1' is plotted. Plot the other columns one at a time.")
+                           .arg(srcTable->colLabel(yCol)));
     emit modified();
 }
 
@@ -1068,24 +1088,10 @@ void ApplicationWindow::plotQQ()
     if (yCol < 0)
         return;
 
-    int startRow = (srcTable->selectedRowCount(false) >= 2) ? srcTable->firstSelectedRow(false) : 0;
-    int endRow = (srcTable->selectedRowCount(false) >= 2) ? srcTable->lastSelectedRow(false)
-                                                          : (srcTable->numRows() - 1);
-    if (startRow < 0 || endRow < startRow) {
-        startRow = 0;
-        endRow = srcTable->numRows() - 1;
-    }
-
     QVector<double> vals;
-    for (int r = startRow; r <= endRow; ++r) {
-        QString txt = srcTable->text(r, yCol).trimmed();
-        if (txt.isEmpty())
-            continue;
-        bool ok = false;
-        double v = QLocale().toDouble(txt, &ok);
-        if (!ok)
-            v = txt.toDouble(&ok);
-        if (ok && std::isfinite(v))
+    for (int r : plotRows(srcTable)) {
+        const double v = plotCellValue(srcTable, r, yCol);
+        if (std::isfinite(v))
             vals.append(v);
     }
 
@@ -1154,6 +1160,9 @@ void ApplicationWindow::plotQQ()
         }
         g->replot();
     }
+    if (selCols.size() > 1)
+        showUxHint(tr("Only the column '%1' is plotted. Plot the other columns one at a time.")
+                           .arg(srcTable->colLabel(yCol)));
     emit modified();
 }
 
@@ -1188,19 +1197,11 @@ void ApplicationWindow::plotTernary()
     if (colA < 0 || colB < 0 || colC < 0)
         return;
 
-    int startRow = (srcTable->selectedRowCount(false) >= 2) ? srcTable->firstSelectedRow(false) : 0;
-    int endRow = (srcTable->selectedRowCount(false) >= 2) ? srcTable->lastSelectedRow(false)
-                                                          : (srcTable->numRows() - 1);
-    if (startRow < 0 || endRow < startRow) {
-        startRow = 0;
-        endRow = srcTable->numRows() - 1;
-    }
-
     QVector<QPointF> ternaryPts;
-    for (int r = startRow; r <= endRow; ++r) {
-        const double a = srcTable->exactCellValue(r, colA);
-        const double b = srcTable->exactCellValue(r, colB);
-        const double c = srcTable->exactCellValue(r, colC);
+    for (int r : plotRows(srcTable)) {
+        const double a = plotCellValue(srcTable, r, colA);
+        const double b = plotCellValue(srcTable, r, colB);
+        const double c = plotCellValue(srcTable, r, colC);
         if (std::isfinite(a) && std::isfinite(b) && std::isfinite(c) && (a + b + c) != 0.0) {
             ternaryPts.append(Graph::ternaryToCartesian(a, b, c));
         }
@@ -7668,10 +7669,10 @@ void ApplicationWindow::plotGroupedBox()
             QHash<QString, QVector<double>> groupedVals;
             for (int r = startRow; r <= endRow; ++r) {
                 if (t->column(grpIdx)->isInvalid(r) || t->column(yIdx)->isInvalid(r)
-                    || t->column(yIdx)->isMasked(r)) {
+                    || t->column(yIdx)->isMasked(r) || t->column(grpIdx)->isMasked(r)) {
                     continue;
                 }
-                const QString gKey = t->text(r, grpIdx).trimmed();
+                const QString gKey = plotCellLabel(t, r, grpIdx);
                 const double val = t->cell(r, yIdx);
                 if (gKey.isEmpty() || !std::isfinite(val))
                     continue;
@@ -7854,9 +7855,7 @@ void ApplicationWindow::plotPolarData()
         return;
     }
 
-    const int startRow = (safeT->selectedRowCount(false) >= 2) ? safeT->firstSelectedRow(false) : 0;
-    const int endRow = (safeT->selectedRowCount(false) >= 2) ? safeT->lastSelectedRow(false)
-                                                             : (safeT->numRows() - 1);
+    const QVector<int> rows = plotRows(safeT);
 
     MultiLayer *ml = multilayerPlot(generateUniqueName(tr("Polar")));
     if (!ml)
@@ -7868,13 +7867,9 @@ void ApplicationWindow::plotPolarData()
     int plottedSeries = 0;
     for (int rc : radiusCols) {
         QVector<double> thVec, rVec;
-        for (int row = qMax(0, startRow); row <= qMin(endRow, safeT->numRows() - 1); ++row) {
-            if (safeT->text(row, thetaCol).trimmed().isEmpty()
-                || safeT->text(row, rc).trimmed().isEmpty()) {
-                continue;
-            }
-            const double th = safeT->cell(row, thetaCol);
-            const double rv = safeT->cell(row, rc);
+        for (int row : rows) {
+            const double th = plotCellValue(safeT, row, thetaCol);
+            const double rv = plotCellValue(safeT, row, rc);
             if (std::isfinite(th) && std::isfinite(rv)) {
                 thVec.append(th);
                 rVec.append(rv);
