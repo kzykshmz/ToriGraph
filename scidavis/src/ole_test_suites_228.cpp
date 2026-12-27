@@ -19,6 +19,7 @@
 #include "ArrowMarker.h"
 #include "RenameWindowDialog.h"
 #include "AssociationsDialog.h"
+#include "CanvasInlineTextEditor.h"
 #include "ExportDialog.h"
 #include "ExtraPlotTypes.h"
 #include "FFTDialog.h"
@@ -34,7 +35,11 @@
 #include "IntDialog.h"
 #include "InterpolationDialog.h"
 #include "LayerDialog.h"
+#include "Folder.h"
 #include "Legend.h"
+#include "Matrix.h"
+#include "Note.h"
+#include "ModernRibbonAndHud.h"
 #include "ModernUiTheme.h"
 #include "MultiPeakFit.h"
 #include "NonLinearFit.h"
@@ -56,6 +61,8 @@
 #include <QMenu>
 #include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QStatusBar>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QUndoStack>
@@ -1676,6 +1683,160 @@ void dialogLosesWindow228(ApplicationWindow *w)
         delete d.data();
     }
 }
+
+// 228aa: numbers that cannot be read are reported and nothing is computed from them.
+void unreadableNumbers228(ApplicationWindow *w)
+{
+    QVector<double> x, y;
+    for (int i = 0; i <= 200; ++i) {
+        x << i * 0.1;
+        y << 10.0 * std::exp(-0.5 * std::pow((x.last() - 6.0) / 0.8, 2))
+                        + 6.0 * std::exp(-0.5 * std::pow((x.last() - 13.0) / 0.9, 2)) + 1.0;
+    }
+    Graph *g = plot228(w, table228(w, QStringLiteral("Bad228"), { x, y }));
+
+    // Peak Analyzer: the peak table (centre, width) and the anchor points of the baseline.
+    struct Case
+    {
+        int row, column;
+        const char *text;
+        int messages;
+    };
+    for (const Case &c : { Case{ 1, 1, "abc", 1 }, Case{ 0, 3, "1,5x", 1 }, Case{ 0, 0, "2,1; 9,x; 18,1", 1 },
+                           Case{ 1, 3, "1.5", 0 } }) {
+        w->activateSubWindow(g->multiLayerParent());
+        const int curves = g->curves(), windows = w->windowsList().size();
+        bool found = false;
+        const QStringList messages = runDialog228([&]() {
+            w->showPeakAnalyzerDialog(0);
+            pump228(100);
+            QDialog *dlg = nullptr;
+            QTableWidget *peaks = nullptr;
+            for (QDialog *d : w->findChildren<QDialog *>())
+                for (QTableWidget *t : d->findChildren<QTableWidget *>())
+                    if (d->isVisible() && t->columnCount() == 6 && t->rowCount() == 2) {
+                        dlg = d;
+                        peaks = t;
+                    }
+            if (!dlg)
+                return;
+            if (c.column > 0) {
+                peaks->item(c.row, c.column)->setText(QString::fromLatin1(c.text));
+            } else {
+                for (QComboBox *box : dlg->findChildren<QComboBox *>())
+                    for (int i = 0; i < box->count(); ++i)
+                        if (box->itemText(i) == ApplicationWindow::tr("User Anchors (Linear)"))
+                            box->setCurrentIndex(i);
+                for (QLineEdit *e : dlg->findChildren<QLineEdit *>())
+                    if (e->placeholderText().startsWith(QLatin1String("x1,y1")))
+                        e->setText(QString::fromLatin1(c.text));
+            }
+            found = true;
+            dlg->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+            pump228(50);
+            const bool open = dlg->isVisible();
+            check228(open == (c.messages > 0),
+                     qPrintable(QStringLiteral("228aa: Peak Analyzer '%1': the dialog is %2")
+                                        .arg(QLatin1String(c.text)).arg(open ? "open" : "closed")));
+            if (open)
+                dlg->reject();
+            pump228(20);
+        });
+        check228(found, "228aa: Peak Analyzer setup");
+        check228(messages.size() == c.messages
+                         && (c.messages == 0
+                             || (g->curves() == curves && w->windowsList().size() == windows)),
+                 qPrintable(QStringLiteral("228aa: Peak Analyzer '%1': %2 message(s), %3 new curve(s)")
+                                    .arg(QLatin1String(c.text)).arg(messages.size())
+                                    .arg(g->curves() - curves)));
+    }
+
+    // Implicit / ODR fit: "2,x" as start values.
+    for (const char *guess : { "2.0, x", "2.0, 1.5" }) {
+        const int windows = w->windowsList().size();
+        const bool bad = QByteArray(guess).endsWith('x');
+        bool open = false;
+        Table *circle = nullptr;
+        if (!bad) {
+            QVector<double> cx, cy;
+            for (int i = 0; i < 40; ++i) {
+                cx << 3.0 * std::cos(i * M_PI / 20);
+                cy << 2.0 * std::sin(i * M_PI / 20);
+            }
+            circle = table228(w, QStringLiteral("Circle228"), { cx, cy });
+        }
+        Graph *target = circle ? plot228(w, circle) : g;
+        const int windowsBefore = circle ? w->windowsList().size() : windows;
+        const QStringList messages = runDialog228(
+                [&]() { NonLinearFit::showImplicitFitDialog(w, target); }, [&](QDialog *d) {
+                    d->findChildren<QLineEdit *>().last()->setText(QString::fromLatin1(guess));
+                    QTimer::singleShot(0, d, [d, &open]() { // the message needs this timer
+                        d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+                        open = d->isVisible();
+                        if (open)
+                            d->reject();
+                    });
+                });
+        check228(messages.size() == (bad ? 1 : 0) && open == bad
+                         && (w->windowsList().size() == windowsBefore) == bad,
+                 qPrintable(QStringLiteral("228aa: implicit fit, guesses '%1': %2 message(s): %3")
+                                    .arg(QLatin1String(guess)).arg(messages.size())
+                                    .arg(joined228(messages))));
+    }
+
+    // The line dialog: Apply and OK keep the line and stay open.
+    ArrowMarker arrow;
+    g->addArrow(&arrow);
+    auto *m = dynamic_cast<ArrowMarker *>(g->arrow(g->lineMarkerKeys().last()));
+    m->setStartPoint(1.0, 2.0);
+    m->setEndPoint(5.0, 6.0);
+    for (int unit = 0; unit < 2; ++unit) {
+        for (int box = 0; box < 4; ++box) {
+            LineDialog d(m, w);
+            d.show();
+            auto *tabs = d.findChild<QTabWidget *>();
+            tabs->setCurrentIndex(tabs->count() - 1);
+            auto *units = tabs->currentWidget()->findChild<QComboBox *>();
+            units->setCurrentIndex(unit);
+            d.displayCoordinates(unit);
+            const QList<QLineEdit *> e = tabs->currentWidget()->findChildren<QLineEdit *>();
+            for (QLineEdit *edit : e)
+                edit->setText(QStringLiteral("3"));
+            e[box]->setText(QStringLiteral("4a"));
+            const QwtDoublePoint from = m->startPointCoord(), to = m->endPointCoord();
+            const QStringList messages = runDialog228([&]() { d.accept(); });
+            check228(messages.size() == 1 && d.isVisible() && m->startPointCoord() == from
+                             && m->endPointCoord() == to,
+                     qPrintable(QStringLiteral("228aa: line dialog, unit %1, box %2: %3 message(s)")
+                                        .arg(unit).arg(box).arg(messages.size())));
+            if (unit == 0 && box == 3) {
+                e[box]->setText(QStringLiteral("0,5"));
+                check228(runDialog228([&]() { d.accept(); }).isEmpty() && !d.isVisible()
+                                 && m->startPointCoord() == QwtDoublePoint(3, 3)
+                                 && m->endPointCoord() == QwtDoublePoint(3, 0.5),
+                         "228aa: line dialog: good coordinates were not used");
+            }
+        }
+    }
+
+    // Kissinger: an entry that is no number must not shift the pairs of rate and temperature.
+    const QString before = w->logInfo;
+    runDialog228([&]() { CurveMathTools::showKissingerDialog(w); }, [](QDialog *d) {
+        for (QComboBox *box : d->findChildren<QComboBox *>())
+            if (box->findData(2) >= 0 && box->itemText(0).size() > 10)
+                box->setCurrentIndex(box->findData(2));
+        for (QLineEdit *e : d->findChildren<QLineEdit *>())
+            if (e->text() == QLatin1String("100, 200, 400"))
+                e->setText(QStringLiteral("100, 2OO, 400, 800"));
+            else if (e->text().count(QLatin1Char(',')) == 2)
+                e->setText(QStringLiteral("400, 415, 430, 446"));
+        d->accept();
+    });
+    const QString log = w->logInfo.mid(before.size());
+    check228(log.contains(QObject::tr("%1 non-finite").arg(1)),
+             qPrintable(QStringLiteral("228aa: Kissinger: a wrong rate shifts the pairs: %1").arg(log)));
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -1722,6 +1883,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         globalFitFields228(w);
         resultSheetBehind228(w);
         tallDialogs228(w);
+        unreadableNumbers228(w);
         if (lang == QLatin1String("en")) { // no texts in these
             colorAlpha228(w);
             dialogLosesWindow228(w);

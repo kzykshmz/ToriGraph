@@ -33,6 +33,7 @@
 #include "Graph.h"
 #include "Plot.h"
 #include "ApplicationWindow.h"
+#include "SafeModalDialog.h"
 
 #include <qwt_plot.h>
 
@@ -45,6 +46,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QPointer>
 #include <QComboBox>
 #include <QSignalBlocker>
 #include <QTabWidget>
@@ -230,38 +232,51 @@ void LineDialog::displayCoordinates(int unit)
     d_geometryDirty = false;
 }
 
-void LineDialog::setCoordinates(int unit)
+bool LineDialog::readCoordinates(double *coordinates)
 {
-    auto parseDouble = [](const QString &txt, double fallback) -> double {
-        const QString s = txt.trimmed();
+    int i = 0;
+    for (QLineEdit *box : { xStartBox, yStartBox, xEndBox, yEndBox }) {
+        const QString s = box->text().trimmed();
         bool ok = false;
         double v = QLocale().toDouble(s, &ok);
         if (!ok)
             v = QLocale::c().toDouble(QString(s).replace(QLatin1Char(','), QLatin1Char('.')), &ok);
-        return (ok && std::isfinite(v)) ? v : fallback;
-    };
+        if (!ok || !std::isfinite(v)) {
+            QPointer<LineDialog> self(this);
+            SafeModal::critical(this, tr("Input error"), tr("\"%1\" is not a number.").arg(s));
+            if (self) {
+                tw->setCurrentWidget(geometry);
+                box->setFocus();
+            }
+            return false;
+        }
+        coordinates[i++] = v;
+    }
+    return true;
+}
 
+void LineDialog::setCoordinates(int unit, const double *c)
+{
     if (unit == ScaleCoordinates) {
-        const QwtDoublePoint curStart = lm->startPointCoord();
-        const QwtDoublePoint curEnd = lm->endPointCoord();
-        lm->setStartPoint(parseDouble(xStartBox->text(), curStart.x()),
-                          parseDouble(yStartBox->text(), curStart.y()));
-        lm->setEndPoint(parseDouble(xEndBox->text(), curEnd.x()),
-                        parseDouble(yEndBox->text(), curEnd.y()));
+        lm->setStartPoint(c[0], c[1]);
+        lm->setEndPoint(c[2], c[3]);
     } else {
-        const QPoint curStart = lm->startPoint();
-        const QPoint curEnd = lm->endPoint();
-        lm->setStartPoint(QPoint(qRound(parseDouble(xStartBox->text(), curStart.x())),
-                                 qRound(parseDouble(yStartBox->text(), curStart.y()))));
-        lm->setEndPoint(QPoint(qRound(parseDouble(xEndBox->text(), curEnd.x())),
-                               qRound(parseDouble(yEndBox->text(), curEnd.y()))));
+        lm->setStartPoint(QPoint(qRound(c[0]), qRound(c[1])));
+        lm->setEndPoint(QPoint(qRound(c[2]), qRound(c[3])));
     }
 }
 
-void LineDialog::apply()
+bool LineDialog::apply()
 {
     if (!lm)
-        return;
+        return true;
+
+    double coordinates[4];
+    const bool geometryChanges = geometry && unitBox
+            && (d_geometryDirty || unitBox->currentIndex() == ScaleCoordinates
+                || tw->currentWidget() == geometry);
+    if (geometryChanges && !readCoordinates(coordinates))
+        return false;
 
     if (options) {
         lm->drawEndArrow(endBox->isChecked());
@@ -282,10 +297,8 @@ void LineDialog::apply()
             lm->fillArrowHead(filledBox->isChecked());
     }
 
-    if (geometry && unitBox
-        && (d_geometryDirty || unitBox->currentIndex() == ScaleCoordinates
-            || tw->currentWidget() == geometry)) {
-        setCoordinates(unitBox->currentIndex());
+    if (geometryChanges) {
+        setCoordinates(unitBox->currentIndex(), coordinates);
         d_geometryDirty = false;
     }
 
@@ -296,12 +309,13 @@ void LineDialog::apply()
     }
 
     enableHeadTab();
+    return true;
 }
 
 void LineDialog::accept()
 {
-    apply();
-    QDialog::accept();
+    if (apply())
+        QDialog::accept();
 }
 
 void LineDialog::enableHeadTab()

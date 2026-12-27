@@ -1045,8 +1045,10 @@ void ApplicationWindow::showFitPolynomDialog()
             }
         }
     }
-    if (!g && !srcTable)
+    if (!g && !srcTable) {
+        showUxHint(tr("Please open or select a worksheet first."));
         return;
+    }
 
     PolynomFitDialog *pfd = new PolynomFitDialog(this);
     pfd->setAttribute(Qt::WA_DeleteOnClose);
@@ -1087,8 +1089,10 @@ void ApplicationWindow::showIntegrationDialog()
             }
         }
     }
-    if (!g && !srcTable)
+    if (!g && !srcTable) {
+        showUxHint(tr("Please open or select a worksheet first."));
         return;
+    }
 
     IntegrationXDialog *id = new IntegrationXDialog(this, g, srcTable, this);
     id->setAttribute(Qt::WA_DeleteOnClose);
@@ -1915,6 +1919,59 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             anchors = normalizeSortedAnchors(anchors);
             if (selectedAnchorIdx >= anchors.size())
                 selectedAnchorIdx = anchors.size() - 1;
+        }
+
+        //! Reports the first anchor that is no pair of numbers; false when there is one.
+        bool checkAnchorText()
+        {
+            if (!anchorEdit || !isAnchorMode())
+                return true;
+            for (const QString &item :
+                 anchorEdit->text().split(QRegExp("[;\\n]+"), Qt::SkipEmptyParts)) {
+                const QStringList xy = item.trimmed().split(QRegExp("[,\\s]+"), Qt::SkipEmptyParts);
+                bool ok = xy.isEmpty() || xy.size() == 2;
+                for (const QString &number : xy) {
+                    bool isNumber = false;
+                    ok = std::isfinite(number.toDouble(&isNumber)) && isNumber && ok;
+                }
+                if (ok)
+                    continue;
+                QPointer<QLineEdit> box(anchorEdit);
+                if (tabs)
+                    tabs->setCurrentIndex(0);
+                SafeModal::information(
+                        dlg.data(), tr("Peak Analyzer"),
+                        tr("\"%1\" is not an anchor point (two numbers: x,y).").arg(item.trimmed()));
+                if (box)
+                    box->setFocus();
+                return false;
+            }
+            return true;
+        }
+
+        //! Reports the first centre or width of the peak table that is no number (an empty width
+        //! means automatic); false when there is one.
+        bool checkPeakTable()
+        {
+            for (int r = 0; peakTable && r < peakTable->rowCount(); ++r) {
+                for (int c : { 1, 3 }) {
+                    QTableWidgetItem *cell = peakTable->item(r, c);
+                    const QString text = cell ? cell->text().trimmed() : QString();
+                    bool ok = false;
+                    if ((std::isfinite(text.toDouble(&ok)) && ok) || (c == 3 && text.isEmpty()))
+                        continue;
+                    QPointer<QTableWidget> table(peakTable);
+                    if (tabs)
+                        tabs->setCurrentIndex(1);
+                    SafeModal::information(
+                            dlg.data(), tr("Peak Analyzer"),
+                            tr("Peak %1: \"%2\" is not a number.").arg(r + 1).arg(text));
+                    if (table)
+                        table->setCurrentCell(r, c);
+                    return false;
+                }
+            }
+            return true;
         }
 
         void syncTextFromAnchors()
@@ -3499,7 +3556,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
 
     // Baseline Preview & Subtract actions on Tab 1
     QObject::connect(previewBaselineBtn, &QPushButton::clicked, dlg, [st]() {
-        if (!st->app || !st->g)
+        if (!st->app || !st->g || !st->checkAnchorText() || !st->app || !st->g)
             return;
         st->parseAnchorsFromText();
         MultiPeakFit bf(st->app, st->g, MultiPeakFit::Gauss, 1);
@@ -3514,7 +3571,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
     });
     QObject::connect(subtractBaselineBtn, &QPushButton::clicked, dlg,
                      [st, applyBaselineSubtractionSafe, refreshPeakTable]() {
-                         if (!st->app || !st->g)
+                         if (!st->app || !st->g || !st->checkAnchorText() || !st->app || !st->g)
                              return;
                          st->parseAnchorsFromText();
                          MultiPeakFit bf(st->app, st->g, MultiPeakFit::Gauss, 1);
@@ -3592,6 +3649,8 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                        "detection) before running the fit."));
             return;
         }
+        if (!st->checkAnchorText() || (goal != 3 && goal != 4 && !st->checkPeakTable()))
+            return;
         if (dlgPtr)
             dlgPtr->accept();
     });

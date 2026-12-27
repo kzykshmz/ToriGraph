@@ -85,6 +85,16 @@ struct DialogGuard
     ~DialogGuard() { delete ptr.data(); }
 };
 
+//! Parts of a list typed with commas, semicolons or blanks between them.
+QStringList splitTypedList(const QString &text)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+    return text.split(QRegExp("[,;\\s]+"), Qt::SkipEmptyParts);
+#else
+    return text.split(QRegExp("[,;\\s]+"), QString::SkipEmptyParts);
+#endif
+}
+
 QMessageBox::StandardButton execSafeMessageBox(QMessageBox::Icon icon,
                                                ApplicationWindow *app,
                                                const QString &title,
@@ -3220,7 +3230,21 @@ void NonLinearFit::showImplicitFitDialog(ApplicationWindow *app, Graph *g)
 
     QDialogButtonBox *btns =
             new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::accepted, dlg, [dlg, initEdit]() {
+        for (const QString &guess : splitTypedList(initEdit->text())) {
+            bool ok = false;
+            const double v = guess.toDouble(&ok);
+            if (ok && std::isfinite(v))
+                continue;
+            QPointer<QLineEdit> box(initEdit);
+            SafeModal::warning(dlg, tr("Implicit / ODR Fit"),
+                               tr("\"%1\" is not a number.").arg(guess));
+            if (box)
+                box->setFocus();
+            return;
+        }
+        dlg->accept();
+    });
     QObject::connect(btns, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     fl->addRow(btns);
 
@@ -3229,13 +3253,8 @@ void NonLinearFit::showImplicitFitDialog(ApplicationWindow *app, Graph *g)
 
     const QString curveName = curveBox->currentText();
     const QString exprText = exprEdit->text();
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-    QStringList pNames = paramsEdit->text().split(QRegExp("[,;\\s]+"), Qt::SkipEmptyParts);
-    QStringList initStrs = initEdit->text().split(QRegExp("[,;\\s]+"), Qt::SkipEmptyParts);
-#else
-    QStringList pNames = paramsEdit->text().split(QRegExp("[,;\\s]+"), QString::SkipEmptyParts);
-    QStringList initStrs = initEdit->text().split(QRegExp("[,;\\s]+"), QString::SkipEmptyParts);
-#endif
+    const QStringList pNames = splitTypedList(paramsEdit->text());
+    const QStringList initStrs = splitTypedList(initEdit->text());
     QVector<double> initVals;
     for (int i = 0; i < pNames.size(); ++i) {
         double v = (i < initStrs.size()) ? initStrs[i].toDouble() : 1.0;
