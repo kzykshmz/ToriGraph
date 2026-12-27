@@ -1508,6 +1508,32 @@ void testIntersectOfStackedCurves227(ApplicationWindow *mw)
     close227(ml);
     close227(t);
 }
+
+// 227ab: the check mark of "Keep Aspect Ratio" shows the lock of the active graph; making another
+// graph active must not lock the graph that was active before
+void testLockOfOtherGraph227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Keep"), { 1, 2, 3 }, { 1, 5, 3 });
+    MultiLayer *a = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    a->setKeepAspectRatio(false);
+    mw->activateSubWindow(a);
+    mw->customMenu(a);
+    MultiLayer *b = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    b->setKeepAspectRatio(true);
+    mw->activateSubWindow(a);
+    mw->customMenu(b); // the menus of a window are made before it is the active one
+    check227(!a->keepAspectRatio(), "227ab: the menu of another graph locked the shape");
+    QAction *keep = mw->findChild<QAction *>(QStringLiteral("actionKeepAspectRatio"));
+    check227(keep && keep->isChecked(), "227ab: the check mark does not show the lock");
+    if (keep) {
+        mw->customMenu(a);
+        keep->trigger();
+        check227(a->keepAspectRatio(), "227ab: the menu entry does not lock the graph");
+    }
+    close227(a);
+    close227(b);
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -1544,6 +1570,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testStackingOrderKept227(mw);
     testHiddenAxisTitleAndContourWidth227(mw);
     testIntersectOfStackedCurves227(mw);
+    testLockOfOtherGraph227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

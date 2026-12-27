@@ -1342,3 +1342,14 @@ def test_pdf_over_a_histogram_follows_the_data(rt: RoundTrip, pdf: str) -> None:
         assert edited == seen, way
     rt.app.table("Pd").set_cell(11, "v", 9)
     assert first == overlay("hp")
+
+
+def test_a_new_graph_does_not_lock_the_one_before(rt: RoundTrip) -> None:
+    """The menu check mark of the new graph's lock was applied to the graph active until then."""
+    app = rt.app
+    app.plot_xy(rt.table, "x", "y", graph_name="first")
+    app.call("graph.set_aspect_ratio", graph="first", ratio=1.3, keep=False)
+    app.call("graph.drop_columns", graph="first", table="RT", cols=["y3"], x_col="x")
+    app.plot_xy(rt.table, "x", "y", graph_name="second")
+    locks = [app.call("graph.get_info", graph=g)["keep_aspect_ratio"] for g in ("first", "second")]
+    assert locks == [False, True]
