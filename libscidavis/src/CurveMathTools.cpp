@@ -2879,11 +2879,81 @@ void healMatSciLegendOverlap(Graph *g, Legend *excludeCallout = nullptr)
     plt->replot();
 }
 
+//! On the default 85 mm page the legend in the size of the axis titles is wider than the frame: its
+//! end was cut off, and the room made for it squeezed the data into the lowest fifth of the graph.
+void fitMatSciLegendToFrame(Graph *g)
+{
+    if (!g || !g->isLegendVisible() || !g->legend() || !g->plotWidget())
+        return;
+    Legend *leg = g->legend();
+    g->replot();
+    const QSize frame = g->plotWidget()->canvas()->size();
+    QFont f = leg->font();
+    double pt = (f.pointSizeF() > 0.0) ? f.pointSizeF() : 0.0;
+    while (pt > 8.0
+           && (leg->rect().width() > 0.62 * frame.width() || leg->rect().height() > 0.3 * frame.height())) {
+        pt = std::max(8.0, pt - 1.0);
+        f.setPointSizeF(pt);
+        leg->setFont(f);
+        g->replot();
+    }
+}
+
+//! Fewer major ticks on the bottom and left axis until their labels no longer run together.
+void thinCrowdedMatSciTicks(Graph *g)
+{
+    Plot *pw = g->plotWidget();
+    for (int ax : { int(QwtPlot::xBottom), int(QwtPlot::yLeft) }) {
+        const bool horizontal = (ax == QwtPlot::xBottom);
+        for (int maxMajor = std::min(8, pw->axisMaxMajor(ax)); maxMajor >= 2; --maxMajor) {
+            const QwtScaleDiv *div = pw->axisScaleDiv(ax);
+            const QFont font = pw->axisWidget(ax)->font();
+            const QwtValueList major = div->ticks(QwtScaleDiv::MajorTick);
+            bool crowded = false;
+            for (int i = 0; i + 1 < major.size() && !crowded; ++i) {
+                const QSize a = pw->axisScaleDraw(ax)->label(major[i]).textSize(font);
+                const QSize b = pw->axisScaleDraw(ax)->label(major[i + 1]).textSize(font);
+                const double need = horizontal ? 0.5 * (a.width() + b.width()) + 6.0
+                                               : 0.4 * (a.height() + b.height());
+                crowded = std::abs(pw->transform(ax, major[i + 1]) - pw->transform(ax, major[i])) < need;
+            }
+            if (!crowded)
+                break;
+            const bool wasLocked = g->isAxisUserLocked(ax);
+            g->setScale(ax, div->lowerBound(), div->upperBound(), 0.0, maxMajor, pw->axisMaxMinor(ax));
+            g->setAxisUserLocked(ax, wasLocked);
+        }
+    }
+    // the Y labels changed the frame: the linked top layer has to follow it
+    g->replot();
+    g->syncChildLinkedLayers();
+    if (MultiLayer *ml = g->multiLayerParent()) {
+        for (Graph *layer : ml->layersList())
+            layer->replot();
+        ml->arrangeLayers(false, false);
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
+    }
+    g->replot();
+}
+
+// The box stands inside the frame and covers neither the data nor the legend.
+bool isMatSciCalloutClear(Graph *g, const Legend *box)
+{
+    const Legend *leg = g->isLegendVisible() ? g->legend() : nullptr;
+    return g->plotWidget()->canvas()->rect().contains(box->rect())
+            && g->countRectCurveOverlapSamples(box->rect(), 3) == 0
+            && (!leg || !leg->rect().intersects(box->rect()));
+}
+
 Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
                             bool preferUpperRight = false)
 {
     if (!g)
         return nullptr;
+    const QwtScaleDiv *yDiv0 = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
+    const double y0 = yDiv0->lowerBound();
+    const double y1 = yDiv0->upperBound();
+    const QwtValueList major0 = yDiv0->ticks(QwtScaleDiv::MajorTick);
     if (g->isLegendVisible() && g->legend())
         g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
 
@@ -2905,6 +2975,49 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
 
     placeCalloutAutoAvoidImpl(g, box, 14, true, preferUpperRight);
 
+    // Legend and box each made room for themselves above the data, more than both need together,
+    // or the box made none and covers the data: take the shortest axis on which it does not.
+    Plot *pw = g->plotWidget();
+    Legend *leg = g->isLegendVisible() ? g->legend() : nullptr;
+    const auto isClear = [&]() {
+        return isMatSciCalloutClear(g, box)
+                && (!leg || g->countRectCurveOverlapSamples(leg->rect(), 3) == 0);
+    };
+    const double expanded = pw->axisScaleDiv(QwtPlot::yLeft)->upperBound();
+    const bool tooLong = expanded > y0 + 1.6 * (y1 - y0);
+    if (y1 > y0 && major0.size() >= 2 && (tooLong || !isClear())
+        && !g->isAxisUserLocked(QwtPlot::yLeft)
+        && dynamic_cast<QwtLinearScaleEngine *>(pw->axisScaleEngine(QwtPlot::yLeft))) {
+        const double step = std::fabs(major0[1] - major0[0]);
+        const auto placeBelow = [&](double top) {
+            g->setScale(QwtPlot::yLeft, y0, top, 0.0, pw->axisMaxMajor(QwtPlot::yLeft),
+                        pw->axisMaxMinor(QwtPlot::yLeft), 0, false);
+            g->setAxisUserLocked(QwtPlot::yLeft, true); // the legend must not widen it again
+            // The box is the larger of the two: it chooses its place first.
+            if (leg)
+                leg->setVisible(false);
+            placeCalloutAutoAvoidImpl(g, box, 14, false, preferUpperRight);
+            if (leg) {
+                leg->setVisible(true);
+                g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
+            }
+            g->setAxisUserLocked(QwtPlot::yLeft, false);
+        };
+        bool done = false;
+        for (double factor : { 1.3, 1.6, 2.0, 2.5, 3.0, 4.0, 6.0 }) {
+            const double top = y0 + std::ceil(factor * (y1 - y0) / step - 1e-9) * step;
+            if (done || (tooLong ? top >= expanded : factor > 2.5))
+                break;
+            placeBelow(top);
+            done = isClear();
+        }
+        if (!done)
+            placeBelow(expanded); // no height helps: as it was
+        if (pw->axisEnabled(QwtPlot::yRight))
+            g->updateSecondaryAxis(QwtPlot::yRight);
+        g->syncChildLinkedLayers();
+    }
+
     int markerId = -1;
     for (int tid : g->textMarkerKeys()) {
         if (g->textMarker(tid) == box) {
@@ -2923,8 +3036,19 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
                              if (!liveBox || !liveBox->isVisible())
                                  return;
                              *guard = true;
+                             const bool wasClear = isMatSciCalloutClear(gPtr.data(), liveBox);
+                             const double prevX = liveBox->xValue();
+                             const double prevY = liveBox->yValue();
+                             const QFont prevFont = liveBox->font();
                              placeCalloutAutoAvoidImpl(gPtr.data(), liveBox, 14, false,
                                                        preferUpperRight);
+                             // A style preset places the box with narrower margins: do not take
+                             // it from there onto the data.
+                             if (wasClear && !isMatSciCalloutClear(gPtr.data(), liveBox)) {
+                                 liveBox->setFont(prevFont);
+                                 liveBox->setOriginCoord(prevX, prevY);
+                                 gPtr->plotWidget()->replot();
+                             }
                              *guard = false;
                          });
     }
@@ -3179,6 +3303,7 @@ CurveMathTools::ArrheniusResult CurveMathTools::createArrheniusPlot(
             g->setTitle(QString());
             if (g->legend())
                 g->legend()->setText(g->legendText());
+            g->plotWidget()->setAxisMaxMajor(QwtPlot::xBottom, 5);
             g->setAutoScale();
             applyArialToMatSciGraph(g);
 
@@ -3205,8 +3330,8 @@ CurveMathTools::ArrheniusResult CurveMathTools::createArrheniusPlot(
                 topLayer->replot();
             LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
             ml->setActiveGraph(g);
-
-            g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
+            fitMatSciLegendToFrame(g);
+            thinCrowdedMatSciTicks(g);
 
             const double xSpan = std::max(1e-9, colInvT.back() - colInvT.front());
             const auto yMM = std::minmax_element(colLnK.begin(), colLnK.end());
@@ -3232,6 +3357,7 @@ CurveMathTools::ArrheniusResult CurveMathTools::createArrheniusPlot(
             }
             addMatSciCalloutBox(g, colInvT.front() + 0.05 * xSpan,
                                 *yMM.first + 0.28 * ySpan, summary);
+            thinCrowdedMatSciTicks(g);
             g->replot();
             if (topLayer)
                 topLayer->replot();
@@ -3571,8 +3697,11 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
             g->setTitle(QString());
             if (g->legend())
                 g->legend()->setText(g->legendText());
+            g->plotWidget()->setAxisMaxMajor(QwtPlot::xBottom, 5);
             g->setAutoScale();
             applyArialToMatSciGraph(g);
+            fitMatSciLegendToFrame(g);
+            thinCrowdedMatSciTicks(g);
 
             const double eSpan = std::max(1e-6, xHi - xLo);
             const QString summary = QStringLiteral(
@@ -3586,6 +3715,7 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
                     .arg(E[static_cast<size_t>(winner->j)], 0, 'f', 2)
                     .arg(res.rSquare, 0, 'f', 4);
             addMatSciCalloutBox(g, xLo + 0.05 * eSpan, 0.72 * yMax, summary);
+            thinCrowdedMatSciTicks(g);
             g->replot();
         }
     }
@@ -4408,6 +4538,7 @@ static CurveMathTools::EISResult analyzeEISImpl(
                         .arg(res.nCpe, 0, 'f', 3)
                         .arg(res.cEff, 0, 'e', 2)
                         .arg(res.fPeakHz, 0, 'g', 4);
+                fitMatSciLegendToFrame(gNyq);
                 addMatSciCalloutBox(gNyq, isoXStart + 0.05 * isoSpan,
                                     isoYStart + 0.93 * isoSpan, summary);
             }
@@ -8989,6 +9120,8 @@ CurveMathTools::KissingerResult CurveMathTools::analyzeKissinger(
             topLayer->replot();
         LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         ml->setActiveGraph(g);
+        fitMatSciLegendToFrame(g);
+        thinCrowdedMatSciTicks(g);
 
         const double xSpan = std::max(1e-9, colInvT.back() - colInvT.front());
         const auto yMM = std::minmax_element(colKissY.begin(), colKissY.end());
@@ -9013,6 +9146,7 @@ CurveMathTools::KissingerResult CurveMathTools::analyzeKissinger(
                                .arg(QObject::tr("%1 excluded").arg(res.excludedCount));
         }
         addMatSciCalloutBox(g, colInvT.front() + 0.05 * xSpan, *yMM.first + 0.25 * ySpan, summary);
+        thinCrowdedMatSciTicks(g);
         g->replot();
         if (topLayer)
             topLayer->replot();
@@ -12910,8 +13044,11 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
             const double xSpan = std::max(1e-6, colWhX.back() - colWhX.front());
             const auto yMM = std::minmax_element(colWhY.begin(), colWhY.end());
             const double ySpan = std::max(1e-6, *yMM.second - *yMM.first);
+            fitMatSciLegendToFrame(gw);
+            thinCrowdedMatSciTicks(gw);
             addMatSciCalloutBox(gw, colWhX.front() + 0.06 * xSpan,
                                 *yMM.first + 0.72 * ySpan, summary);
+            thinCrowdedMatSciTicks(gw);
             gw->replot();
         }
     }

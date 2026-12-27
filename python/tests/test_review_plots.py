@@ -484,3 +484,39 @@ def test_integration_limits_between_the_data_points(tg_app: tg.Session, method: 
     assert (drawn["x_min"], drawn["x_max"]) == pytest.approx((0.5, 9.5))
 
 
+def test_default_arrhenius_graph_is_readable(tg_app: tg.Session, tmp_path: Path) -> None:
+    from PIL import Image
+
+    temps = [300, 350, 400, 450, 500]
+    t = tg_app.create_table(
+        {"T": temps, "k": [1e13 * math.exp(-80000 / (8.314 * v)) for v in temps]}
+    )
+    name = tg_app.arrhenius(t, temp_col="T", rate_col="k")["graph"]
+    # The data (ln k from -2 to 11) fill the graph, and the legend fits into it.
+    lo, hi = _axis(tg_app, name, "y")
+    assert hi - lo < 30
+    codes = [d["code"] for d in tg_app.graph(name).inspect()["warnings"]]
+    assert "LEGEND_CLIPPED" not in codes
+    p = tmp_path / "arrhenius.png"
+    tg_app.call("graph.export", graph=name, path=str(p), dpi=150)
+    img = Image.open(p).convert("L")
+    w, h = img.size
+    px = img.load()
+    lines = [x for x in range(w // 2) if sum(px[x, y] < 90 for y in range(h)) > 0.42 * h]
+    # Two frames side by side: the temperatures were not above their 1000/T.
+    assert lines and lines[-1] - lines[0] <= 3, lines
+
+
+def test_arrhenius_result_box_does_not_cover_the_data(tg_app: tg.Session) -> None:
+    """A clear place exists above the points; a style preset must not move the box onto them."""
+    name = tg_app.load_sample_dataset("arrhenius_diffusion", auto_plot=False)["table"]
+    cols = [c["name"] for c in tg_app.table(name).info()["columns"]]
+    g = tg_app.graph(
+        tg_app.arrhenius(table=name, temp_col=cols[0], rate_col=cols[1], celsius=False)["graph"]
+    )
+    for restyle in (lambda: None, g.isij_style, g.lab_slide_style):
+        restyle()
+        lo, hi = _axis(tg_app, g.name, "y")
+        assert hi - lo < 12  # the data need 3.2
+        codes = [w["code"] for w in g.inspect()["warnings"]]
+        assert "CALLOUT_OVERLAPS_DATA" not in codes
