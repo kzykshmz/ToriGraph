@@ -1467,11 +1467,11 @@ bool LinearFit::fitWithXYErrors(const QString &xErrColName, const QString &yErrC
 
     // Reads an error cell without Table::cell(), which turns an empty or non-numeric cell into
     // 0.0 (= "exact" here). Only a real number counts; anything else gives NaN, so the point is
-    // left out: an invalid cell, a Text cell that does not parse ("n/a", ""), or a column type
-    // that holds no numbers (date/time).
+    // left out: an invalid or masked cell, a Text cell that does not parse ("n/a", ""), or a
+    // column type that holds no numbers (date/time).
     auto readErrorCell = [](Column *col, int row) -> double {
         const double nan = std::numeric_limits<double>::quiet_NaN();
-        if (!col || row < 0 || row >= col->rowCount() || col->isInvalid(row))
+        if (!col || row < 0 || row >= col->rowCount() || col->isInvalid(row) || col->isMasked(row))
             return nan;
         if (col->columnMode() == SciDAVis::ColumnMode::Text) {
             const QString text = col->textAt(row).trimmed();

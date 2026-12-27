@@ -605,6 +605,51 @@ def test_statistical_weight_of_zero_counts(tg_app: tg.Session) -> None:
         assert r["intercept"] / k == pytest.approx(intercept, rel=1e-6), k
 
 
+def test_masked_weight_or_error_cell_leaves_the_point_out(tg_app: tg.Session) -> None:
+    """R5-metamorphic-3: a masked sigma was still used, while a blank one excluded the point."""
+    x = [float(i + 1) for i in range(12)]
+    y = [2 + 3 * v + e for v, e in zip(x, _noise(12, 0.5, seed=5))]
+    y[5] = 60.0
+    err = [0.5] * 12
+    err[5] = 0.01
+
+    def results(how: str) -> Dict[str, Tuple[Any, Any]]:
+        rows = [i for i in range(12) if how != "delete" or i != 5]
+        e: List[Optional[float]] = [None if how == "blank" and i == 5 else err[i] for i in rows]
+        t = _table(tg_app, X=[x[i] for i in rows], Y=[y[i] for i in rows], F=[0.05] * len(rows), E=e)
+        if how == "mask":
+            t.mask_rows([5], col="E")
+        out = {}
+        for w in ("instrumental", "direct", "variance", "dataset"):
+            r = tg_app.fit_linear(table=t, x_col="X", y_col="Y", weighting=w, weight_col="E")
+            out[w] = (r["slope"], r["intercept"], r["n"])
+            assert bool(r.get("notes")) == (how != "delete"), (w, how, r.get("notes"))
+        r = tg_app.fit_york(t, "X", "Y", "F", "E")
+        out["york"] = (r["slope"], r["intercept"])
+        r = tg_app.fit_york(t, "X", "Y", "E", "F")
+        out["york_x"] = (r["slope"], r["intercept"])
+        r = tg_app.fit_polynomial(2, table=t, x_col="X", y_col="Y", weighting="instrumental", weight_col="E")
+        out["poly"] = tuple(r["params"])
+        assert bool(r.get("notes")) == (how != "delete"), (how, r.get("notes"))
+        return out
+
+    expected = results("delete")
+    for how in ("blank", "mask"):
+        got = results(how)
+        for name, want in expected.items():
+            assert got[name] == pytest.approx(want, rel=1e-6), (how, name)
+
+
+def test_masked_colour_value_does_not_stretch_the_colour_scale(tg_app: tg.Session) -> None:
+    for how in ("blank", "mask"):
+        z = [10.0, 20.0, 999.0, 30.0]
+        t = _table(tg_app, x=[1, 2, 3, 4], y=[1, 2, 3, 4], z=z[:2] + [None] + z[3:] if how == "blank" else z)
+        if how == "mask":
+            t.mask_rows([2], col="z")
+        r = tg_app.call("plot.color_scatter", table=t.name, x="x", y="y", z="z")
+        assert (r["z_min"], r["z_max"]) == (10, 30), how
+
+
 # ------------------------------------------------------------------ round 5: merged graphs, scripts
 
 

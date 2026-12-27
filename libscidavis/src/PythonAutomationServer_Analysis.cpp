@@ -1535,8 +1535,13 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("bic")] = safeJsonDouble(lf.bic());
         outResult[QStringLiteral("f_value")] = safeJsonDouble(lf.anovaFValue());
         outResult[QStringLiteral("p_value")] = safeJsonDouble(pValue);
-        outResult[QStringLiteral("n")] = lf.dataSize();
+        // Points with weight 0 (e.g. a blank or masked error) take no part in the fit.
+        const std::vector<double> weights = lf.computeWeightsVector();
+        outResult[QStringLiteral("n")] =
+                int(std::count_if(weights.begin(), weights.end(), [](double w) { return w > 0.0; }));
         addRpcFitWeightingResult(outResult, lf);
+        if (!lf.fitNotes().isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(lf.fitNotes());
         return true;
     }
 
@@ -1672,6 +1677,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("aicc")] = safeJsonDouble(pf.aicc());
         outResult[QStringLiteral("bic")] = safeJsonDouble(pf.bic());
         addRpcFitWeightingResult(outResult, pf);
+        if (!pf.fitNotes().isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(pf.fitNotes());
         return true;
     }
 

@@ -3772,7 +3772,8 @@ bool Fit::readAlignedColumnValues(const QString &colName, std::vector<double> &v
                                             .arg(colName));
             return false;
         }
-        if (!colPtr || colPtr->isInvalid(row))
+        // A masked weight or error is no value, just like an empty cell.
+        if (!colPtr || colPtr->isInvalid(row) || colPtr->isMasked(row))
             valsOut[i] = nan;
         else
             valsOut[i] = t->cell(row, col);
