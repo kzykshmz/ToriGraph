@@ -908,6 +908,31 @@ void damagedPresets226()
     check226(all.contains(stylePart), "226o: the damaged style presets are gone");
 }
 
+//! The files of "Export all tables" are separate also for names that Windows takes for the same.
+void exportedNames226()
+{
+    InteractiveHost226 host;
+    ApplicationWindow *w = host.w;
+    const QStringList names { "Data", "data", "DATA", "data_2" };
+    for (int i = 0; i < names.size(); ++i) {
+        Table *t = w->newTable(QStringLiteral("Tmp%1").arg(i), 1, 1);
+        t->setCell(0, 0, 100.0 + i);
+        t->setName(names[i]);
+        check226(t->name() == names[i], "226q: table name");
+    }
+    const QString out = host.dir.filePath("out");
+    QDir().mkpath(out);
+    qApp->setProperty("torigraph_noninteractive", true);
+    check226(w->exportTablesToDirectory(out, ",", false, false), "226q: export");
+    qApp->setProperty("torigraph_noninteractive", QVariant());
+    QStringList values;
+    for (const QFileInfo &fi : QDir(out).entryInfoList(QDir::Files))
+        values << QString::fromUtf8(readAll226(fi.absoluteFilePath())).trimmed();
+    values.sort();
+    check226(values == QStringList({ "100", "101", "102", "103" }),
+             "226q: a table is missing in the exported files");
+}
+
 //! Ctrl+S on a QtiPlot project asks for a new name; ToriGraph cannot write that format.
 void saveQti226()
 {
@@ -1064,6 +1089,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     labDefaultsAfterFirstRun226();
     uxdCounts226();
     damagedPresets226();
+    exportedNames226();
     saveQti226();
     oversizedSheet226(mw);
     textSweep226();

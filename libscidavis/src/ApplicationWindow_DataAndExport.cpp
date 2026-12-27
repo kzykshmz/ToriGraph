@@ -2017,6 +2017,17 @@ bool ApplicationWindow::safeExportWriteTransaction(
     return commitExportTempFile(tmpPath, finalTargetPath);
 }
 
+//! \c stem, with a number added when an earlier window of the same export has it already (in
+//! \c used): Windows takes "Data.csv" and "data.csv" for the same file.
+static QString uniqueExportStem(const QString &stem, QSet<QString> &used)
+{
+    QString name = stem;
+    for (int n = 2; used.contains(name.toLower()); ++n)
+        name = stem + QStringLiteral("_%1").arg(n);
+    used.insert(name.toLower());
+    return name;
+}
+
 static QString sanitizeExportStem(const QString &rawName)
 {
     QString s = rawName.trimmed();
@@ -2384,6 +2395,7 @@ void ApplicationWindow::exportAllGraphs()
     bool confirm_overwrite = true;
     int exportedCount = 0;
     QStringList failedMessages;
+    QSet<QString> usedStems;
 
     for (const QPointer<MyWidget> &wGuard : exportTargets) {
         if (!self) {
@@ -2403,8 +2415,8 @@ void ApplicationWindow::exportAllGraphs()
             eff_ext = QStringLiteral("pdf");
         }
 #endif
-        const QString file_name =
-                QDir(output_dir).filePath(sanitizeExportStem(wGuard->objectName()) + effSuffix);
+        const QString file_name = QDir(output_dir).filePath(
+                uniqueExportStem(sanitizeExportStem(wGuard->objectName()), usedStems) + effSuffix);
         if (QFile::exists(file_name) && confirm_overwrite) {
             QApplication::restoreOverrideCursor();
             int choice = 2;
@@ -2650,6 +2662,7 @@ bool ApplicationWindow::exportTablesToDirectory(const QString &dir, const QStrin
         if (auto *t = qobject_cast<Table *>(w))
             tables.append(t);
     }
+    QSet<QString> usedNames;
     for (const QPointer<Table> &t : tables) {
         if (!self) {
             QApplication::restoreOverrideCursor();
@@ -2668,7 +2681,7 @@ bool ApplicationWindow::exportTablesToDirectory(const QString &dir, const QStrin
         }
         QString safeName = t->name();
         safeName.replace(QRegExp(QStringLiteral("[\\\\/:*?\"<>|]")), QStringLiteral("_"));
-        QString fileName = dir + "/" + safeName + ext;
+        QString fileName = dir + "/" + uniqueExportStem(safeName, usedNames) + ext;
         bool success = true;
         if (QFile::exists(fileName) && confirmOverwrite && !isNonInteractiveContext(this)) {
             QApplication::restoreOverrideCursor();
