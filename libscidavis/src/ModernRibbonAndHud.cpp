@@ -27,6 +27,7 @@
  ***************************************************************************/
 
 #include "ModernRibbonAndHud.h"
+#include "core/Project.h"
 #include "ModernRibbonAndHud_Internal.h"
 #include "UxNavigation.h"
 #include "Workbook.h"
@@ -1017,6 +1018,7 @@ Table *ModernRibbonBar::resolvedWorksheetTarget() const
 
 void ModernRibbonBar::pasteFromClipboardSmart()
 {
+    const ScopedProjectUndoStep oneStep(d_app ? d_app->project() : nullptr);
     if (d_shutting_down || !d_app)
         return;
 

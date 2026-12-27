@@ -890,6 +890,7 @@ static QVector<int> plotRows(Table *t)
 Matrix *ApplicationWindow::gridXyzColumns(Table *t, int xCol, int yCol, int zCol, int gridN,
                                           int minPoints, const QString &name)
 {
+    const ScopedProjectUndoStep oneStep(project());
     if (!t || !t->column(xCol) || !t->column(yCol) || !t->column(zCol))
         return nullptr;
     QVector<double> xs, ys, zs;
@@ -952,6 +953,7 @@ Matrix *ApplicationWindow::gridXyzColumns(Table *t, int xCol, int yCol, int zCol
 
 void ApplicationWindow::plotPareto()
 {
+    const ScopedProjectUndoStep oneStep(project());
     if (!activeWindow() || !activeWindow()->inherits("Table")) {
         if (!isNonInteractiveContext(this)) {
             SafeModal::warning(this, tr("Plot error"),
@@ -1097,6 +1099,7 @@ void ApplicationWindow::plotPareto()
 
 void ApplicationWindow::plotQQ()
 {
+    const ScopedProjectUndoStep oneStep(project());
     if (!activeWindow() || !activeWindow()->inherits("Table")) {
         if (!isNonInteractiveContext(this)) {
             SafeModal::warning(
@@ -1205,6 +1208,7 @@ void ApplicationWindow::plotQQ()
 
 void ApplicationWindow::plotTernary()
 {
+    const ScopedProjectUndoStep oneStep(project());
     if (!activeWindow() || !activeWindow()->inherits("Table")) {
         if (!isNonInteractiveContext(this)) {
             SafeModal::warning(
@@ -7472,6 +7476,7 @@ void ApplicationWindow::plotStackedHorizontalBars100()
 
 void ApplicationWindow::plotStackedArea()
 {
+    const ScopedProjectUndoStep oneStep(project());
     Table *t = resolvePlotSourceTable(this, d_workspace);
     if (!t) {
         showUxHint(tr("Please open or select a worksheet before creating a plot."));
@@ -7801,6 +7806,7 @@ void ApplicationWindow::plotScatterMatrix()
 
 void ApplicationWindow::plotGroupedBox()
 {
+    const ScopedProjectUndoStep oneStep(project());
     Table *t = resolvePlotSourceTable(this, d_workspace);
     if (!t) {
         showUxHint(tr("Please open or select a worksheet before creating a plot."));

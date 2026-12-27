@@ -166,7 +166,8 @@ public:
     }
     ~AspectChildRemoveCmd()
     {
-        if (d_removed && !d_detach && d_child) {
+        // (a child that another command put back into the tree is not ours any more)
+        if (d_removed && !d_detach && d_child && !d_child->parentAspect()) {
             d_child->setProperty("_tg_owned_by_undo_cmd", QVariant());
             delete d_child.data();
         }

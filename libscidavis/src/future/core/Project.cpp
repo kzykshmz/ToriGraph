@@ -58,7 +58,9 @@ public:
                 Project::global("default_mdi_window_visibility").toInt())),
           primary_view(0),
           scripting_engine(0),
-          undo_suppress_depth(0)
+          undo_suppress_depth(0),
+          undo_step_depth(0),
+          undo_step_open(false)
     {
     }
     ~Private()
@@ -76,7 +78,14 @@ public:
 #endif
     AbstractScriptingEngine *scripting_engine;
     QString file_name;
+    // canUndo() and canRedo() are both false while a macro is open
+    bool inMacro() const
+    {
+        return undo_stack.count() > 0 && !undo_stack.canUndo() && !undo_stack.canRedo();
+    }
     int undo_suppress_depth;
+    int undo_step_depth;
+    bool undo_step_open;
     QList<QPointer<AbstractAspect>> suppressed_removed_aspects;
 };
 
@@ -126,6 +135,34 @@ void Project::endSuppressUndo()
 bool Project::isUndoSuppressed() const
 {
     return d->undo_suppress_depth > 0;
+}
+
+void Project::beginUndoStep()
+{
+    ++d->undo_step_depth;
+}
+
+void Project::openUndoStep(const QString &text)
+{
+    if (d->undo_step_depth < 1 || d->inMacro())
+        return;
+    d->undo_stack.beginMacro(text);
+    d->undo_step_open = true;
+}
+
+bool Project::isUndoStepOpen() const
+{
+    return d->undo_step_open && d->inMacro();
+}
+
+void Project::endUndoStep()
+{
+    if (d->undo_step_depth < 1 || --d->undo_step_depth > 0)
+        return;
+    // (the stack may have been cleared meanwhile, which ends its macro)
+    if (d->undo_step_open && d->inMacro())
+        d->undo_stack.endMacro();
+    d->undo_step_open = false;
 }
 
 void Project::retainSuppressedRemovedAspect(AbstractAspect *aspect)

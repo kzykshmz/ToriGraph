@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "Fit.h"
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "fit_gsl.h"
 #include "Table.h"
@@ -4151,6 +4152,7 @@ std::vector<double> Fit::computeWeightsVector() const
 Table *Fit::parametersTable(const QString &tableName)
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     // Parameter | Value | Error | LowerCI95 | UpperCI95 | DOF. The interval uses Student's t with
     // the residual degrees of freedom (same as OriginPro's "LCL/UCL"). Undefined cells (e.g. a
     // standard error with zero degrees of freedom) are left empty rather than filled with 0.
@@ -4198,6 +4200,7 @@ Table *Fit::parametersTable(const QString &tableName)
 Matrix *Fit::covarianceMatrix(const QString &matrixName)
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     Matrix *m = app->newMatrix(matrixName, d_p, d_p);
     const double covScale = effectiveCovarScale();
     const bool undefined = !covar || !std::isfinite(covScale);
@@ -4257,6 +4260,7 @@ double symmetricDifference(double p, double stdErr, const std::vector<double> &y
 Table *Fit::createResidualsTable(const QString &tableName)
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || d_init_err || d_x.empty() || d_y.size() != d_x.size())
         return nullptr;
 
@@ -5738,6 +5742,7 @@ Fit::BootstrapResult Fit::runBootstrapCI(int nSamples, double confLevel, int mod
     }
 
     ApplicationWindow *app = dynamic_cast<ApplicationWindow *>(parent());
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (app) {
         QString tblName = app->generateUniqueName(tr("BootstrapCI"));
         Table *tbl = app->newTable(tblName, int(d_p), 6);
@@ -6459,6 +6464,7 @@ Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curve
                           const QStringList &modelNames, int maxIterations,
                           QStringList *unknownModels)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !g || curveTitle.isEmpty() || modelNames.isEmpty())
         return nullptr;
     if (g->curveIndex(curveTitle) < 0)

@@ -3740,6 +3740,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                             "app.batch resolved step parameters exceed 32 MiB limit."));
                 }
                 validateParamsAgainstCatalogSchema(stepMethod, resolvedParams);
+                const bool ownUndoStep = stepMethod != QStringLiteral("app.undo")
+                        && stepMethod != QStringLiteral("app.redo")
+                        && stepMethod != QStringLiteral("app.batch");
+                const ScopedProjectUndoStep oneStep(ownUndoStep ? d_app->project() : nullptr);
                 const RpcAnswer answer(d_app, stepMethod, resolvedParams);
                 QJsonObject stepRes;
                 if (!dispatchCoreAndGraphMethod(server, d_app, focusHudFallback,

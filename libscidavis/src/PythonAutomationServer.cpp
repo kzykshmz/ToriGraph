@@ -6817,6 +6817,11 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
         }
     };
 
+    // One request, one Undo step for all it does to the sheets (app.batch: one per command)
+    const bool ownUndoStep = method != QStringLiteral("app.undo")
+            && method != QStringLiteral("app.redo") && method != QStringLiteral("app.batch");
+    const ScopedProjectUndoStep oneStep(ownUndoStep && d_app ? d_app->project() : nullptr);
+
     QJsonObject result;
     if (dispatchCoreAndGraphMethod(this, d_app, d_focus_hud_fallback, d_workspace_mode_fallback,
                                    d_last_undo_domain, d_last_undo_graph, method, params,

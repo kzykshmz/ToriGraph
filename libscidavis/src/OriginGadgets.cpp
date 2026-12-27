@@ -7,6 +7,7 @@
 
 #include "OriginGadgets.h"
 
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "CurveMathTools.h"
 #include "Fit.h"
@@ -1640,6 +1641,7 @@ void RoiGadgetTool::keepFittedCurveOnGraph()
         d_app = resolveAppWindowFromGraph(d_graph_guard);
     if (!d_app)
         return;
+    const ScopedProjectUndoStep oneStep(d_app->project());
 
     const int nPts = d_overlay_curve_pts.size();
     std::vector<double> xs(static_cast<size_t>(nPts)), ys(static_cast<size_t>(nPts));
@@ -3611,6 +3613,7 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
 {
     if (!d_app)
         return nullptr;
+    const ScopedProjectUndoStep oneStep(d_app->project());
 
     recalculate();
 
@@ -4961,6 +4964,7 @@ Table *VerticalCursorTool::createReadoutTable()
 {
     if (!d_app)
         return nullptr;
+    const ScopedProjectUndoStep oneStep(d_app->project());
     const auto vals = interpolatedValues();
     const QString name = d_app->generateUniqueName("CursorReadout");
     const int rows = std::max(1, vals.size());
@@ -5907,6 +5911,7 @@ Table *DeltaCursorTool::createReadoutTable()
 {
     if (!d_app)
         return nullptr;
+    const ScopedProjectUndoStep oneStep(d_app->project());
     recalculate();
     const QString name = d_app->generateUniqueName("DeltaCursor");
     Table *t = d_app->newTable(12, 2, name, tr("Delta Cursor Readout"));
@@ -6888,6 +6893,7 @@ Table *ImageProfileGadgetTool::extractProfilesToTableAndGraph(bool createGraph)
         d_app = resolveAppWindowFromGraph(d_graph_guard);
     if (!d_app)
         return nullptr;
+    const ScopedProjectUndoStep oneStep(d_app->project());
 
     recalculate();
     const int nH = d_horiz_profile.size();

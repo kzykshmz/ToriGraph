@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "FitDialog.h"
+#include "core/Project.h"
 #include "MuParserScript.h"
 #include "MyParser.h"
 #include "ApplicationWindow.h"
@@ -2419,6 +2420,8 @@ bool FitDialog::performFit(int maxIterationsOverride)
     QPointer<Fit> activeFitter;
     AcceptDepthGuard acceptGuard(this, &activeFitter);
     QPointer<QWidget> msgParent(parentWidget());
+    auto *undoApp = qobject_cast<ApplicationWindow *>(parent());
+    const ScopedProjectUndoStep oneStep(undoApp ? undoApp->project() : nullptr);
 
     QString curve;
     bool isAutoFullRange = false;

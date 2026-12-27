@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "Correlation.h"
+#include "core/Project.h"
 #include "MultiLayer.h"
 #include "Plot.h"
 #include "PlotCurve.h"
@@ -158,6 +159,7 @@ void Correlation::output()
 void Correlation::addResultCurve()
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !d_table)
         return;
 

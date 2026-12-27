@@ -704,6 +704,69 @@ def test_page_size_can_fix_the_frame(tg_app: tg.Session) -> None:
         tg_app.call("graph.set_page_size", graph=g, width=120, height=90, frame_width=0)
 
 
+# --------------------------------------------------------------------------- one action, one Undo
+
+
+def _undo_all(app: tg.Session, **target: str) -> int:
+    for n in range(200):
+        try:
+            res = app.call("app.undo", **target)
+        except tg.RpcError:
+            return n
+        if not res["can_undo"]:
+            return n + 1
+    raise AssertionError("endless Undo")
+
+
+@pytest.mark.parametrize("part", range(4))
+def test_every_method_is_one_undo_step(tg_app: tg.Session, tmp_path: Path, part: int) -> None:
+    app = tg_app
+    bad = {}
+    for method, base in list(CALLS.items())[part::4]:
+        counts = []
+        for run in (False, True):
+            _fixture(app, method, base)
+            params = dict(base)
+            if "path" in params:
+                params["path"] = str(tmp_path / params["path"])
+            if run:
+                app.call(method, **params)
+            graphs = [
+                w["name"]
+                for w in app.call("app.list_windows")["windows"]
+                if w["type"] == "MultiLayer"
+            ]
+            steps = {g: _undo_all(app, graph=g) for g in graphs}
+            steps["(tables)"] = _undo_all(app, table="T")
+            counts.append(steps)
+        more = {k: n - counts[0].get(k, 0) for k, n in counts[1].items()}
+        if any(n > 1 for n in more.values()):
+            bad[method] = more
+    app.call("app.new_project", force=True)
+    assert not bad
+
+
+def test_cumulative_histogram_is_one_undo_step(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    tg_app.create_table({"a": [float(i % 7) for i in range(60)]}, name="Raw")
+    tables = len(tg_app.call("app.list_windows")["windows"])
+    tg_app.call("plot.histogram_cumulative", table="Raw", col="a")
+    tg_app.call("app.undo", table="Raw")
+    left = [w for w in tg_app.call("app.list_windows")["windows"] if w["type"] == "Table"]
+    assert len(left) == tables
+    tg_app.call("app.new_project", force=True)
+
+
+def test_undone_result_sheets_can_be_followed_by_new_work(tg_app: tg.Session) -> None:
+    """The sheets that Undo took away were deleted twice when the next step ended the history."""
+    _fixture(tg_app, "analysis.compare_models", {})
+    tg_app.call("analysis.compare_models", graph="G", models=["Linear", "Gauss"])
+    _undo_all(tg_app, table="T")
+    tg_app.create_table({"x": [1.0]}, name="New")
+    tg_app.call("app.new_project", force=True)
+    assert tg_app.call("ping")["ok"]
+
+
 # --------------------------------------------------------------------------- answers without silence
 
 

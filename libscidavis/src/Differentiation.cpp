@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "Differentiation.h"
+#include "core/Project.h"
 #include "MultiLayer.h"
 #include "Legend.h"
 #include "PlotCurve.h"
@@ -132,6 +133,7 @@ QString Differentiation::logInfo()
 void Differentiation::output()
 {
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || d_x.size() < 3 || d_y.size() != d_x.size())
         return;
 

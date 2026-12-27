@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "Convolution.h"
+#include "core/Project.h"
 #include "MultiLayer.h"
 #include "Plot.h"
 #include "PlotCurve.h"
@@ -162,6 +163,7 @@ void Convolution::output()
 void Convolution::addResultCurve()
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !d_table)
         return;
 

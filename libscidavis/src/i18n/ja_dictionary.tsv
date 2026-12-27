@@ -3942,6 +3942,7 @@ Render a live dashed initial-guess curve on the graph as parameters change	パ�
 Reorder Curve	曲線の順序変更
 Repeat &Linear Fit for All Curves	全曲線に対して線形フィットを一括実行(&L)
 Repeat &Normalization for All Curves	全曲線に対して正規化を一括実行(&N)
+Repeat for All Curves	全曲線に一括実行
 Repeat Linear Fit for All Curves	全曲線に対して線形フィットを一括実行
 Repeat Normalization for All Curves	全曲線に対して正規化を一括実行
 Replace Plotted Columns	プロット列を置換

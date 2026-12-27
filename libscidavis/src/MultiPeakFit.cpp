@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "MultiPeakFit.h"
+#include "core/Project.h"
 #include "MultiLayer.h"
 #include "ApplicationWindow.h"
 #include "Graph.h"
@@ -2758,6 +2759,7 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
         return;
 
     ApplicationWindow *app = (ApplicationWindow *)parent();
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!d_gen_function)
         d_points = int(d_x.size());
 
@@ -3296,6 +3298,7 @@ QString MultiPeakFit::logFitInfo(const vector<double> &par, int iterations, int 
 Table *MultiPeakFit::createPeakSummaryTable(const QString &tableName)
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     const std::vector<double> &res = !d_last_results.empty() ? d_last_results : d_results;
     if (!app || d_init_err || res.size() < size_t(3 * d_peaks + 1))
         return nullptr;
@@ -3640,6 +3643,7 @@ PlotCurve *MultiPeakFit::insertBaselineCurve()
 Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     const size_t n = d_x.size();
     if (!app || n < 3 || d_y.size() != n)
         return nullptr;
@@ -3875,8 +3879,10 @@ Table *MultiPeakFit::batchAnalyzeCurves(ApplicationWindow *app, Graph *g,
                                         const QStringList &curveTitles, PeakProfile profile,
                                         BaselineMode baseMode, bool allowNegativePeaks)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !g || curveTitles.isEmpty())
         return nullptr;
+    const ScopedMultiLayerUndoStep oneGraphStep(g->multiLayerParent(), tr("Batch Peak Analyzer"));
 
     struct BatchPeakRow
     {

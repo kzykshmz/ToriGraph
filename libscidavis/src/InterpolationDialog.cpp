@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "InterpolationDialog.h"
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "ColorButton.h"
 #include "Graph.h"
@@ -167,6 +168,7 @@ void InterpolationDialog::interpolate()
     const QColor color = btnColor->color();
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("Interpolate"), settings);
+    const ScopedProjectUndoStep oneStep(appGuard->project());
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
 
     QPointer<Graph> g(d_frame->graph());

@@ -7,6 +7,7 @@
  ***************************************************************************/
 #include "ExtraPlotTypes.h"
 
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "DataValueSpinBox.h"
 #include "Graph.h"
@@ -961,6 +962,7 @@ ExtraPlotTypes::HistogramCumulativeResult
 ExtraPlotTypes::plotHistogramCumulative(ApplicationWindow *app, Table *t, const QString &col,
                                         double binWidth, double begin)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerE11Translations();
     HistogramCumulativeResult res;
     Column *c = resolveColumn(t, col);
@@ -1258,6 +1260,7 @@ ExtraPlotTypes::plotProbability(ApplicationWindow *app, Table *t, const QString 
                                 ProbabilityDistribution dist, PlottingPosition pos,
                                 double returnPeriod, bool createPlot)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerE11Translations();
     ProbabilityPlotResult res;
     Column *c = resolveColumn(t, col);
@@ -2303,6 +2306,7 @@ ExtraPlotTypes::plotDensity2D(ApplicationWindow *app, Table *t, const QString &x
                               const QString &yCol, int binsX, int binsY, double widthX,
                               double widthY, bool logColor, int preset, bool createPlot)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerE11Translations();
     Density2DResult r;
     Column *cx = resolveColumn(t, xCol);
@@ -2358,6 +2362,7 @@ ExtraPlotTypes::updateDensity2D(ApplicationWindow *app, Graph *g, Table *t, cons
                                 double widthY, bool logColor, int preset, bool cellBlocks,
                                 bool reverse)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerE11Translations();
     Density2DResult r;
     if (!app || !g)
@@ -2511,6 +2516,7 @@ ExtraPlotTypes::PoleFigureResult buildPoleFigure(ApplicationWindow *app, const P
                                                  bool createPlot, const QString &sourceName,
                                                  const QString &sourceTagAttrs)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     using EPT = ExtraPlotTypes;
     EPT::PoleFigureResult res;
     res.nAlpha = grid.alpha.size();

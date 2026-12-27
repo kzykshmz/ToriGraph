@@ -11,6 +11,7 @@
 
 #include "AdvancedSignalProc.h"
 
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "CurveMathTools.h"
 #include "DataValueSpinBox.h"
@@ -577,6 +578,7 @@ Table *buildSignalTable(ApplicationWindow *app, const QString &prefix,
                         const QList<SciDAVis::PlotDesignation> &pds,
                         const std::vector<std::vector<double>> &cols)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || cols.empty() || cols[0].empty())
         return nullptr;
 
@@ -1770,6 +1772,7 @@ Matrix *AdvancedSignalProc::computeSTFT(ApplicationWindow *app, Graph *g,
                                         const QString &curveTitle,
                                         int windowSize, int hopSize, bool plotSpectrogram)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !g)
         return nullptr;
 
@@ -1921,6 +1924,7 @@ Matrix *AdvancedSignalProc::waveletCWT(ApplicationWindow *app, Graph *g,
                                        const QString &curveTitle,
                                        int numScales, WaveletType wtype, bool plotScalogram)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !g)
         return nullptr;
 
@@ -2100,6 +2104,7 @@ Matrix *AdvancedSignalProc::fft2D(ApplicationWindow *app, Matrix *srcMatrix,
                                   Fft2DOutputMode outputMode,
                                   QString *errorOut)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (errorOut)
         errorOut->clear();
     if (outAuxMatrix)
@@ -3803,6 +3808,7 @@ Matrix *AdvancedSignalProc::filterMatrix2D(ApplicationWindow *app, Matrix *srcMa
                                            MatrixFilter2DMethod method, double param,
                                            int radius, bool inPlace, bool plotHeatmap)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerSignalProcTranslationsOnce();
     if (!srcMatrix)
         return nullptr;

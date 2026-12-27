@@ -2255,6 +2255,7 @@ MyWidget *ApplicationWindow::clone()
 
 MyWidget *ApplicationWindow::clone(MyWidget *w)
 {
+    const ScopedProjectUndoStep oneStep(project());
     if (!w)
         return 0;
 
@@ -3674,6 +3675,7 @@ void ApplicationWindow::timerEvent(QTimerEvent *e)
 
 void ApplicationWindow::dropEvent(QDropEvent *e)
 {
+    const ScopedProjectUndoStep oneStep(project());
     if (!e || !e->mimeData())
         return;
 

@@ -7,6 +7,7 @@
  ***************************************************************************/
 #include "GraphStatsAndSurfaceFit.h"
 
+#include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "ArrowMarker.h"
 #include "DataValueSpinBox.h"
@@ -1470,6 +1471,7 @@ GraphStatsAndSurfaceFit::SurfaceFitResult
 runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString &baseName,
                   int outRows, int outCols)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     GraphStatsAndSurfaceFit::SurfaceFitResult out;
     if (!app)
         return out;
@@ -2240,6 +2242,7 @@ Table *GraphStatsAndSurfaceFit::analyze2DPeaks(ApplicationWindow *app, Matrix *s
                                                int maxPeaks, double prominenceFrac,
                                                Graph *overlayGraph)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !srcMatrix)
         return nullptr;
 
@@ -2597,6 +2600,7 @@ QwtPlotCurve *GraphStatsAndSurfaceFit::addConfidenceEllipse(ApplicationWindow *a
                                                             double confLevel,
                                                             bool predictionEllipse)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !g)
         return nullptr;
 
@@ -2942,6 +2946,7 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
                                                               const QStringList &colNames,
                                                               Graph *annotateGraph)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !srcTable || colNames.size() < 2)
         return nullptr;
 
@@ -3441,6 +3446,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotROCCurve(ApplicationWindow *app, Table 
                                                   const QString &stateCol, const QString &scoreCol,
                                                   double *aucOut)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (aucOut)
         *aucOut = 0.0;
     if (!app || !srcTable)
@@ -3705,6 +3711,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
                                                      const QString &eventCol,
                                                      const QString &groupCol, double *logRankPOut)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (logRankPOut)
         *logRankPOut = 1.0;
     if (!app || !srcTable)
@@ -4045,6 +4052,7 @@ MultiLayer *GraphStatsAndSurfaceFit::runPCAAndBiplot(ApplicationWindow *app, Tab
                                                      Table **scoresTableOut,
                                                      bool standardize)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (scoresTableOut)
         *scoresTableOut = nullptr;
     if (!app || !srcTable || colNames.size() < 2)
@@ -5129,6 +5137,7 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
                                           const QString &colName,
                                           Graph *histogramGraphToOverlay)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     NormalityResult res;
     if (!srcTable)
         return res;
@@ -5344,6 +5353,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotBlandAltman(ApplicationWindow *app, Tab
                                                      double *loaLowerOut,
                                                      double *loaUpperOut)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (meanBiasOut)
         *meanBiasOut = 0.0;
     if (loaLowerOut)
@@ -5490,6 +5500,7 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
                                         const QString &responseCol,
                                         bool plotInteraction)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     TwoWayANOVAResult res;
     if (!app || !srcTable)
         return res;
@@ -6882,6 +6893,7 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
         ApplicationWindow *app, Table *srcTable, const QString &dataCol, const QString &censorCol,
         int censorCoding, bool fitThreeParam, bool useMle, bool createPlot, bool jisUnbiasMle)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerPhase5StatsTranslationsOnce();
     WeibullPlotResult res;
     if (!srcTable) {
@@ -7662,6 +7674,7 @@ GraphStatsAndSurfaceFit::OutlierTestResult GraphStatsAndSurfaceFit::runOutlierTe
         ApplicationWindow *app, Table *srcTable, const QString &colName, int method, double alpha,
         int maxOutliers, bool maskDetectedOutliers)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerPhase5StatsTranslationsOnce();
     OutlierTestResult res;
     if (!srcTable)
@@ -7926,6 +7939,7 @@ GraphStatsAndSurfaceFit::NonparamResult GraphStatsAndSurfaceFit::runNonparametri
         ApplicationWindow *app, Table *srcTable, const QStringList &colNames,
         NonparamMethod method, Graph *annotateGraph)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerPhase5StatsTranslationsOnce();
     NonparamResult res;
     if (!srcTable || colNames.size() < 2) {
@@ -8469,6 +8483,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
         ApplicationWindow *app, Table *srcTable, const QString &beforeCol, const QString &afterCol,
         bool useWilcoxon, double *pValueOut)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerPhase5StatsTranslationsOnce();
     if (pValueOut)
         *pValueOut = 1.0;
@@ -8640,6 +8655,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotCorrelationMatrixHeatmap(
         ApplicationWindow *app, Table *srcTable, const QStringList &colNames, bool spearmanRank,
         Matrix **corrMatrixOut)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerPhase5StatsTranslationsOnce();
     if (corrMatrixOut)
         *corrMatrixOut = nullptr;
@@ -8847,6 +8863,7 @@ GraphStatsAndSurfaceFit::KMeansResult GraphStatsAndSurfaceFit::runKMeansClusteri
         ApplicationWindow *app, Table *srcTable, const QStringList &colNames, int k,
         bool plotClusters)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerPhase5StatsTranslationsOnce();
     KMeansResult res;
     if (!srcTable)
@@ -9316,6 +9333,7 @@ GraphStatsAndSurfaceFit::KMeansResult GraphStatsAndSurfaceFit::runKMeansClusteri
 MultiLayer *GraphStatsAndSurfaceFit::plotHierarchicalDendrogram(
         ApplicationWindow *app, Table *srcTable, const QStringList &colNames, int linkage)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerPhase5StatsTranslationsOnce();
     if (!app || !srcTable)
         return nullptr;
@@ -9618,6 +9636,7 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
         ApplicationWindow *app, Table *srcTable, const QString &colXName, const QString &colYName,
         double errorVarianceRatioLambda, bool createPlot)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     registerPhase5StatsTranslationsOnce();
     PassingBablokDemingResult res;
     const double initNan = std::numeric_limits<double>::quiet_NaN();
@@ -11009,6 +11028,7 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
         const QString &col2Name, TTestMode mode, double testMean, TTestTail tail, double alpha,
         bool createSheet)
 {
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     TTestResult res;
     res.mode = int(mode);
     res.tail = int(tail);

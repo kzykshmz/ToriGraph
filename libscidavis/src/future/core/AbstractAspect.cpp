@@ -279,6 +279,8 @@ void AbstractAspect::exec(QUndoCommand *cmd)
     QUndoStack *stack = activeUndoStack(this);
     if (stack) {
         markTouchedByUndoStack();
+        if (Project *proj = project())
+            proj->openUndoStep(cmd->text());
         stack->push(cmd);
     } else {
         cmd->redo();
@@ -289,14 +291,22 @@ void AbstractAspect::exec(QUndoCommand *cmd)
 void AbstractAspect::beginMacro(const QString &text)
 {
     QUndoStack *stack = activeUndoStack(this);
-    if (stack)
+    if (stack) {
+        Project *proj = project();
+        if (proj) {
+            proj->openUndoStep(text);
+            if (proj->isUndoStepOpen())
+                return;
+        }
         stack->beginMacro(text);
+    }
 }
 
 void AbstractAspect::endMacro()
 {
     QUndoStack *stack = activeUndoStack(this);
-    if (stack)
+    const Project *proj = project();
+    if (stack && !(proj && proj->isUndoStepOpen()))
         stack->endMacro();
 }
 
