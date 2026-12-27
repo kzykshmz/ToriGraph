@@ -2779,12 +2779,16 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
     profileForm->addRow(tr("Asymmetry Factor (\xCE\xB1, BiGaussian / Doniach-Sunjic):"),
                         asymAlphaSpin);
 
-    QDoubleSpinBox *tailTauSpin = new QDoubleSpinBox(profileGroup);
+    // In X units, so any size; 0 = "Auto" (setTailFactor then leaves the choice to the fit).
+    QDoubleSpinBox *tailTauSpin = new DataValueSpinBox(profileGroup);
+    tailTauSpin->setObjectName(QStringLiteral("peakTailTauSpin"));
+    tailTauSpin->setAccessibleName(tr("Exponential Tail Factor (\xCF\x84, EMG / Asym2Sig)"));
     st->tailTauSpin = tailTauSpin;
-    tailTauSpin->setRange(0.05, 10.0);
+    tailTauSpin->setRange(0.0, 1e300);
     tailTauSpin->setSingleStep(0.1);
-    tailTauSpin->setDecimals(3);
-    tailTauSpin->setValue(1.2);
+    tailTauSpin->setSpecialValueText(tr("Auto"));
+    tailTauSpin->setToolTip(tr("In X units. Auto (0): half the typical width of the peaks."));
+    tailTauSpin->setValue(0.0);
     profileForm->addRow(tr("Exponential Tail Factor (\xCF\x84, EMG / Asym2Sig):"), tailTauSpin);
 
     tab3Layout->addWidget(profileGroup);

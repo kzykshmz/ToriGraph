@@ -14,12 +14,16 @@
 #include "Graph.h"
 #include "Legend.h"
 #include "MultiLayer.h"
+#include "MultiPeakFit.h"
 #include "NonLinearFit.h"
 #include "OriginGadgets.h"
 #include "Table.h"
 #include "core/column/Column.h"
 
+#include <QApplication>
 #include <QCoreApplication>
+#include <QDialog>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QLibrary>
 
@@ -337,6 +341,72 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
             std::cout << "[INFO] 223f: explin plugin not built, not checked\n";
         }
     }
+
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    // 223g: the peak dialog takes the tail of the EMG profile in X units of any size (its box ended
+    //       at 0.05 and 10, and 1.2 was the default for every X axis), and finds one by itself.
+    for (double unit : { 1e-7, 1.0, 1e4 }) {
+        const int n = 201;
+        const double sigma = 0.4 * unit, tau = 0.6 * unit, xc = 3.0 * unit;
+        Table *t = mw->newTable(QStringLiteral("T223g%1").arg(unit), n, 2);
+        for (int i = 0; i < n; ++i) {
+            const double x = 0.05 * unit * i;
+            const double z = (sigma / tau - (x - xc) / sigma) / std::sqrt(2.0);
+            t->setCell(i, 0, x);
+            t->setCell(i, 1, 100.0
+                                     * std::exp(0.5 * sigma * sigma / (tau * tau) - (x - xc) / tau)
+                                     * std::erfc(z));
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g && g->curves() == 1, "223g: graph created");
+        if (!g || g->curves() != 1)
+            return 1;
+        for (bool automatic : { false, true }) {
+            mw->activateSubWindow(ml); // the first fit leaves its report active
+            const int curvesBefore = g->curves();
+            mw->showPeakAnalyzerDialog(int(MultiPeakFit::EMG));
+            QApplication::processEvents();
+            QDoubleSpinBox *box = nullptr;
+            QDialog *dlg = nullptr;
+            for (QDialog *d : mw->findChildren<QDialog *>()) {
+                if (d->isVisible() && (box = d->findChild<QDoubleSpinBox *>("peakTailTauSpin"))) {
+                    dlg = d;
+                    break;
+                }
+            }
+            check223(box != nullptr, "223g: box of the tail in the peak dialog");
+            if (!box)
+                break;
+            check223(box->text() == QApplication::translate("ApplicationWindow", "Auto"),
+                     "223g: the tail is automatic at first");
+            if (!automatic) {
+                box->setValue(tau);
+                check223(box->value() == tau, "223g: the box keeps the tail");
+            }
+            dlg->accept();
+            QApplication::processEvents();
+            // the sum curve against the data (peak height about 100)
+            double error = 1e300;
+            for (int c = curvesBefore; c < g->curves(); ++c) {
+                const QwtPlotCurve *fit = g->curve(c);
+                double worst = 0.0;
+                for (int k = 0; fit && k < fit->dataSize(); ++k) {
+                    const double pos = fit->x(k) / (0.05 * unit);
+                    const int i = std::max(0, std::min(n - 2, int(pos)));
+                    const double y = t->cell(i, 1) + (pos - i) * (t->cell(i + 1, 1) - t->cell(i, 1));
+                    worst = std::max(worst, std::abs(fit->y(k) - y));
+                }
+                if (fit && fit->dataSize() > 10)
+                    error = std::min(error, worst);
+            }
+            std::cout << "[INFO] 223g X unit " << unit << (automatic ? ", automatic" : ", given")
+                      << " tail: largest difference " << error << "\n";
+            check223(error < (automatic ? 10.0 : 2.0), "223g: the EMG follows the peak");
+        }
+    }
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
 
     if (g223Failures == 0)
         std::cout << "[PASS] Suite 223 passed.\n";
