@@ -10,6 +10,7 @@
 
 #include "ApplicationWindow.h"
 #include "AxesDialog.h"
+#include "FormatPainter.h"
 #include "Graph3D.h"
 #include "GraphInspectorDock.h"
 #include "Matrix.h"
@@ -20,6 +21,7 @@
 #include "QwtPieCurve.h"
 #include "Spectrogram.h"
 
+#include <QSettings>
 #include <QSpinBox>
 #include <QUndoStack>
 #include <QToolButton>
@@ -1311,6 +1313,269 @@ void stackedLegend236(ApplicationWindow *w)
     w->resize(size);
 }
 
+// 236s: the number of major ticks goes back to the value the dialog was opened with.
+void ticksThereAndBack236(ApplicationWindow *w)
+{
+    const int x = QwtPlot::xBottom;
+    Table *t = table236(w, { { 1, 2, 3, 4, 5, 6 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    g->setScale(x, 0, 10);
+    const QString ticks = ticks236(g, x);
+    AxesDialog dlg;
+    dlg.setGraph(g);
+    dlg.setCurrentQwtAxis(x);
+    QSpinBox *box = nullptr;
+    for (QSpinBox *b : dlg.findChildren<QSpinBox *>())
+        if (b->toolTip() == AxesDialog::tr("Number of major ticks along the axis"))
+            box = b;
+    check236(box, QStringLiteral("236s: no box for the major ticks"));
+    if (!box)
+        return;
+    const int shown = box->value();
+    for (int other : { 3, 11 }) {
+        box->setValue(other);
+        QMetaObject::invokeMethod(&dlg, "updatePlot");
+        check236(ticks236(g, x) != ticks, QStringLiteral("236s: %1 does nothing").arg(other));
+        box->setValue(shown);
+        QMetaObject::invokeMethod(&dlg, "updatePlot");
+        check236(ticks236(g, x) == ticks,
+                 QStringLiteral("236s: %1, then %2 again: ticks %3").arg(other).arg(shown).arg(ticks236(g, x)));
+    }
+}
+
+// 236t: a break switched on for a log axis leaves it a log axis.
+void logBreak236(ApplicationWindow *w)
+{
+    const int y = QwtPlot::yLeft;
+    for (int log = 0; log < 2; ++log) {
+        for (int dialog = 0; dialog < 2; ++dialog) {
+            Table *t = table236(w, { { 1, 10, 100, 1000, 10000 } });
+            MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+            Graph *g = ml->activeGraph();
+            g->setScale(y, 1, 10000, 0, 5, 9, log ? 1 : 0);
+            const QString ticks = ticks236(g, y);
+            const QString what = QStringLiteral("236t: log %1, dialog %2: ").arg(log).arg(dialog);
+            const auto isLog = [g] {
+                return Plot::isLog10ScaleEngine(g->plotWidget()->axisScaleEngine(QwtPlot::yLeft));
+            };
+            const auto checkOn = [&] {
+                const Graph::AxisBreakSpec b = g->axisBreak(y);
+                check236(b.enabled && b.log10Before == bool(log) && b.log10After == bool(log),
+                         what + QStringLiteral("break on %1, log %2 / %3")
+                                        .arg(b.enabled).arg(b.log10Before).arg(b.log10After));
+                const double from = log ? std::pow(10.0, 1.4) : 1 + 0.35 * 9999;
+                const double to = log ? std::pow(10.0, 2.6) : 1 + 0.65 * 9999;
+                check236(qAbs(b.breakFrom / from - 1) < 1e-6 && qAbs(b.breakTo / to - 1) < 1e-6,
+                         what + QStringLiteral("break %1..%2").arg(b.breakFrom).arg(b.breakTo));
+            };
+            if (dialog) {
+                AxesDialog dlg;
+                dlg.setGraph(g);
+                QCheckBox *on = nullptr;
+                for (QCheckBox *c : dlg.findChildren<QCheckBox *>())
+                    if (c->text() == AxesDialog::tr("Enable Axis Break"))
+                        on = c;
+                check236(on, what + QStringLiteral("no box"));
+                if (!on)
+                    return;
+                QWidget *page = on;
+                for (QTabWidget *tabs : dlg.findChildren<QTabWidget *>())
+                    for (int i = 0; i < tabs->count(); ++i)
+                        if (tabs->widget(i)->isAncestorOf(on)) {
+                            tabs->setCurrentIndex(i);
+                            page = tabs->widget(i);
+                        }
+                for (QListWidget *l : page->findChildren<QListWidget *>())
+                    l->setCurrentRow(1); // left
+                on->click();
+                QMetaObject::invokeMethod(&dlg, "updatePlot");
+                checkOn();
+                on->click();
+                QMetaObject::invokeMethod(&dlg, "updatePlot");
+            } else {
+                GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+                selectAxis236(dock, y);
+                click236(dock, "InspectorAxisBreakCheck");
+                checkOn();
+                click236(dock, "InspectorAxisBreakCheck");
+            }
+            check236(!g->axisBreak(y).enabled && isLog() == bool(log) && ticks236(g, y) == ticks,
+                     what + QStringLiteral("off: log %1, ticks %2, were %3")
+                                    .arg(isLog()).arg(ticks236(g, y), ticks));
+        }
+    }
+}
+
+// 236u: a pasted format also colours an axis that follows the colour of its curve.
+void pastedAxisColour236(ApplicationWindow *w)
+{
+    const int r = QwtPlot::yRight;
+    for (int painter = 0; painter < 2; ++painter) {
+        MultiLayer *ml[2];
+        for (MultiLayer *&m : ml) {
+            Table *t = table236(w, { { 1, 2, 3 }, { 10, 20, 40 } });
+            m = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::Line);
+            Graph *g = m->activeGraph();
+            g->curve(1)->setYAxis(r);
+            g->plotWidget()->enableAxis(r, true);
+            g->setAxisColorManual(r, false);
+            g->setAxisColorAuto(r, true);
+        }
+        Graph *a = ml[0]->activeGraph(), *b = ml[1]->activeGraph();
+        const QColor blue(0, 0, 200);
+        const QString black = QStringLiteral("#000000");
+        a->setAxisColorManual(r, true);
+        const QStringList four = { black, blue.name(), black, black };
+        a->setAxesColors(four);
+        a->setAxesNumColors(four);
+        a->setAxisTitleColor(r, blue);
+        const auto colours = [r](Graph *g) {
+            return g->axesColors().value(r) + QLatin1Char(' ') + g->axesNumColors().value(r)
+                    + QLatin1Char(' ') + g->axisTitleColor(r).name();
+        };
+        const QString what = QStringLiteral("236u: painter %1: ").arg(painter);
+        check236(colours(a) != colours(b) && b->isAxisColorAuto(r),
+                 what + QStringLiteral("before: %1 | %2").arg(colours(a), colours(b)));
+        const auto paste = [&](Graph *from, Graph *to) {
+            if (painter) {
+                FormatPainter *fp = FormatPainter::instance();
+                check236(fp->pickUp(from, { Graph::GraphSelection::Layer, -1, -1 })
+                                 && fp->applyTo(to, { Graph::GraphSelection::Layer, -1, -1 }),
+                         what + QStringLiteral("refused"));
+                fp->cancel();
+            } else {
+                w->copyGraphFormatFrom(from->multiLayerParent());
+                w->pasteGraphFormatTo(to->multiLayerParent(), ApplicationWindow::FormatDefaultSafe);
+            }
+            pump236();
+        };
+        const QString automatic = colours(b);
+        paste(a, b);
+        check236(colours(b) == colours(a), what + colours(b) + QStringLiteral(" after paste"));
+        b->setAxisTitle(r, QStringLiteral("new"));
+        check236(colours(b) == colours(a), what + colours(b) + QStringLiteral(" after a new title"));
+        b->setAxisColorManual(r, false); // from an automatic axis: it stays automatic
+        b->setAxisColorAuto(r, true);
+        a->setAxisColorManual(r, false);
+        a->setAxisColorAuto(r, true);
+        paste(a, b);
+        check236(b->isAxisColorAuto(r) && colours(b) == automatic,
+                 what + colours(b) + QStringLiteral(" from an automatic axis"));
+    }
+}
+
+// 236w: the titles stay while the sheets of all curves are hidden, as in a workbook that shows
+// another sheet, and a result sheet that is shown does not count as data.
+void titlesOfHiddenSheets236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 1, 2, 3 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    const auto titles = [g] { return g->axisTitle(QwtPlot::xBottom) + QLatin1Char('|') + g->axisTitle(QwtPlot::yLeft); };
+    const QString before = titles();
+    check236(before.size() > 2, QStringLiteral("236w: no titles"));
+    Column *x = new Column(QStringLiteral("rx"), QVector<double>({ 1, 2, 3 }));
+    Column *y = new Column(QStringLiteral("ry"), QVector<double>({ 2, 3, 4 }));
+    x->setPlotDesignation(SciDAVis::X);
+    y->setPlotDesignation(SciDAVis::Y);
+    Table *r = w->newHiddenTable(w->generateUniqueName(QStringLiteral("Result236")), QString(), { x, y });
+    check236(g->insertCurve(r, r->colName(0), r->colName(1), Graph::Line),
+             QStringLiteral("236w: no second curve"));
+    for (bool user : { true, false, true }) {
+        for (bool result : { false, true }) {
+            user ? w->activateSubWindow(t) : w->hideWindow(t);
+            result ? w->activateSubWindow(r) : w->hideWindow(r);
+            check236((t->status() == MyWidget::Hidden) != user && (r->status() == MyWidget::Hidden) != result,
+                     QStringLiteral("236w: the sheets are not shown or hidden"));
+            g->refreshAutoAxisTitlesFromColumns();
+            check236(titles() == before, QStringLiteral("236w: data %1, result %2: %3 became %4")
+                                                 .arg(user).arg(result).arg(before, titles()));
+        }
+    }
+}
+
+// 236v: Preferences > OK does not separate a journal page from its fonts for the next session.
+void journalPageAndFonts236()
+{
+    QSettings &st = ApplicationWindow::getSettings();
+    QMap<QString, QVariant> saved;
+    for (const QString &k : st.allKeys())
+        saved.insert(k, st.value(k));
+    const auto start = [] {
+        auto *a = new ApplicationWindow();
+        a->applyUserSettings();
+        return a;
+    };
+    const auto stop = [](ApplicationWindow *a) {
+        a->savedProject();
+        a->setOleEmbeddedMode(true);
+        delete a;
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    };
+    const auto graph = [](ApplicationWindow *a) {
+        Table *t = table236(a, { { 1, 2, 3, 4 } });
+        MultiLayer *ml = a->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        pump236();
+        return ml;
+    };
+    const auto look = [](MultiLayer *ml) {
+        Graph *g = ml->activeGraph();
+        return QStringLiteral("unit %1, %2 x %3, %4 / %5 pt")
+                .arg(int(ml->pageUnit())).arg(ml->pageWidthPhysical()).arg(ml->pageHeightPhysical())
+                .arg(g->axisTitleFont(QwtPlot::xBottom).pointSizeF())
+                .arg(g->axisFont(QwtPlot::xBottom).pointSizeF());
+    };
+    st.setValue("/2DPlots/LastGraphSettings/HasSettings", false);
+    enum { NoDialog, Unchanged, OtherWidth, OtherWidthFirst, Cases };
+    for (int c = 0; c < Cases; ++c) {
+        st.setValue("/2DPlots/LastGraphSettings/HasSettings", false);
+        st.sync();
+        ApplicationWindow *a = start();
+        const auto preferences = [&](bool change) {
+            ConfigDialog dlg(a);
+            if (change) {
+                if (auto *b = field236<QSpinBox>(&dlg, "ConfigDefaultFrameLineWidth"))
+                    b->setValue(b->value() == 3 ? 2 : 3);
+            }
+            dlg.apply();
+            pump236();
+        };
+        if (c == OtherWidthFirst)
+            preferences(true);
+        MultiLayer *ml = graph(a);
+        const QString normal = look(ml);
+        ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+        pump236();
+        const QString journal = look(ml);
+        check236(journal != normal && ml->pageUnit() == MultiLayer::UnitMm,
+                 QStringLiteral("236v: the preset gives ") + journal);
+        if (c == Unchanged || c == OtherWidth)
+            preferences(c == OtherWidth);
+        a->saveSettings();
+        st.sync();
+        const int width = a->axesLineWidth;
+        stop(a);
+
+        ApplicationWindow *b = start();
+        MultiLayer *next = graph(b);
+        const bool keeps = c == NoDialog || c == Unchanged;
+        check236(look(next) == (keeps ? journal : normal),
+                 QStringLiteral("236v: case %1: the next session draws on %2, not %3")
+                         .arg(c).arg(look(next), keeps ? journal : normal));
+        check236(keeps || b->axesLineWidth == width,
+                 QStringLiteral("236v: case %1: the frame width is lost").arg(c));
+        stop(b);
+        for (const QString &k : st.allKeys())
+            if (!saved.contains(k))
+                st.remove(k);
+        for (auto it = saved.constBegin(); it != saved.constEnd(); ++it)
+            st.setValue(it.key(), it.value());
+        st.sync();
+    }
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1345,12 +1610,18 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         dialogBins236(w);
         dialogPie236(w);
         stackedLegend236(w);
+        ticksThereAndBack236(w);
+        logBreak236(w);
+        pastedAxisColour236(w);
+        titlesOfHiddenSheets236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;
         QApplication::processEvents();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
+
+    journalPageAndFonts236();
 
     if (g236Failures == 0)
         std::cout << "[PASS] Suite 236 passed.\n";
