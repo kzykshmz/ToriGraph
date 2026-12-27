@@ -18,6 +18,7 @@
 #include "matrix/MatrixView.h"
 #include "Spectrogram.h"
 #include "Matrix.h"
+#include "MyParser.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -1735,6 +1736,73 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         check225(ribbon == ApplicationWindow::tr("The plot is empty: a ribbon needs at least 2 rows "
                                                  "with numbers in both columns."),
                  "225t: a ribbon of one point");
+        app.saved = true;
+    }
+
+    // 225u: functions at the ends of their range (a sum of narrow peaks must stay finite)
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        auto is = [](double got, double want) {
+            return want == 0.0 ? got == 0.0 : std::abs(got - want) <= 1e-12 * std::abs(want);
+        };
+        struct Case
+        {
+            const char *formula;
+            double want;
+            bool inMyParser; // also offered for function curves and fits
+        };
+        const Case cases[] = {
+            { "erfz(39)", 0.0, true },
+            { "erfz(-100)", 0.0, true },
+            { "hazard(-39)", 0.0, true },
+            { "beta(600,600)", 0.0, true },
+            { "bessel_jn(0.001,150)", 0.0, true },
+            { "erfz(1)", 0.24197072451914337, true },
+            { "asinh(-1e8)", -19.113827924512311, true },
+            { "asinh(-3e7)", -17.909855120186375, true },
+            { "asinh(1e8)", 19.113827924512311, true },
+            { "asinh(1e-17)", 1e-17, true },
+            { "asinh(-1e200)", -461.2101657793691, true },
+            { "acosh(1e200)", 461.2101657793691, true },
+            { "atanh(1e-17)", 1e-17, true },
+            { "atanh(0.5)", 0.54930614433405485, true },
+            { "round(1.602177e-19,22)", 1.602e-19, true },
+            { "round(6.62607015e-34,36)", 6.63e-34, true },
+            { "round(1.23456e20,-18)", 1.23e20, true },
+            { "round(1.23456e-305,307)", 1.23e-305, true },
+            { "round(1e300,5)", 1e300, true },
+            { "round(1.6e-19,3)", 0.0, true },
+            { "round(-2.5)", -3.0, true },
+            { "round(123.456,-2)", 100.0, true },
+            { "round(1.25,1)", 1.3, true },
+            { "prec(1.2345e-305,3)", 1.23e-305, true },
+            { "prec(1.602177e-19,4)", 1.602e-19, true },
+            { "prec(123456,2)", 120000.0, true },
+            { "prec(1.5,1e12)", 1.5, true },
+            { "bessel_jn_zero(1,2)", 7.0155866698156188, false },
+        };
+        Table *t = table225(app, "Spec", { "A", "R" }, { 1 });
+        for (const Case &c : cases) {
+            setFormula225(t, 1, QString::fromLatin1(c.formula));
+            const double cell = t->column(1)->isInvalid(0) ? NAN : t->cell(0, 1);
+            if (!is(cell, c.want))
+                std::cerr << "  [225u] " << c.formula << " = " << cell << std::endl;
+            check225(is(cell, c.want), "225u: value of a function in a column formula");
+            if (!c.inMyParser)
+                continue;
+            double v = NAN;
+            const bool ok = evalAxisScalarExpr(QString::fromLatin1(c.formula), &v) && is(v, c.want);
+            if (!ok)
+                std::cerr << "  [225u] MyParser: " << c.formula << " = " << v << std::endl;
+            check225(ok, "225u: the same function in a function curve");
+        }
+        for (const char *f : { "bessel_jn_zero(1,-1)", "asin(2)", "acosh(0.5)", "gamma(-1)" }) {
+            setFormula225(t, 1, QString::fromLatin1(f));
+            check225(t->column(1)->isInvalid(0) || !std::isfinite(t->cell(0, 1)),
+                     "225u: no value outside the domain");
+        }
         app.saved = true;
     }
 
