@@ -572,9 +572,15 @@ QImage MultiLayer::renderPageToImage(int effectiveDpi, bool transparent, QString
     }
 
     const qint64 pxCount = qint64(targetSize.width()) * qint64(targetSize.height());
-    if (targetSize.width() <= 0 || targetSize.height() <= 0 || pxCount > 200000000LL) {
-        if (errOut)
-            *errOut = tr("Image size is too large to allocate for export.");
+    constexpr qint64 kMaxPixels = 200000000LL;
+    if (targetSize.width() <= 0 || targetSize.height() <= 0 || pxCount > kMaxPixels) {
+        if (errOut) {
+            *errOut = tr("The image would have %1 x %2 pixels, more than the limit of 200 million. "
+                         "Use %3 dpi or less.")
+                              .arg(targetSize.width())
+                              .arg(targetSize.height())
+                              .arg(int(effectiveDpi * std::sqrt(double(kMaxPixels) / qMax<qint64>(1, pxCount))));
+        }
         return QImage();
     }
 
@@ -679,7 +685,7 @@ QImage MultiLayer::renderPageToImage(int effectiveDpi, bool transparent, QString
     return image;
 }
 
-QImage MultiLayer::copyPageAsImage(int dpi)
+QImage MultiLayer::copyPageAsImage(int dpi, QString *errOut)
 {
     const int effectiveDpi = (dpi > 0)
             ? qBound(36, dpi, 4800)
@@ -688,6 +694,8 @@ QImage MultiLayer::copyPageAsImage(int dpi)
     QString err;
     QImage image = renderPageToImage(effectiveDpi, false, &err);
     if (image.isNull()) {
+        if (errOut)
+            *errOut = err;
         if (!ApplicationWindow::isNonInteractiveContext(this) && !err.isEmpty())
             SafeModal::warning(this, tr("Warning"), err);
         return image;

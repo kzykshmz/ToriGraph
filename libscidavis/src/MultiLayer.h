@@ -506,7 +506,7 @@ public slots:
                        QSize size = QSize());
 
     void copyAllLayers();
-    QImage copyPageAsImage(int dpi = 0);
+    QImage copyPageAsImage(int dpi = 0, QString *errOut = nullptr);
     void print();
     void printAllLayers(QPainter *painter);
     void printActiveLayer();

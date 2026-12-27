@@ -699,3 +699,11 @@ def test_page_size_can_fix_the_frame(tg_app: tg.Session) -> None:
     assert abs(w - 60 * 96 / 25.4) <= 1 and abs(h - 40 * 96 / 25.4) <= 1
     with pytest.raises(tg.RpcError, match="frame_width"):
         tg_app.call("graph.set_page_size", graph=g, width=120, height=90, frame_width=0)
+
+
+def test_failed_export_tells_the_reason(tg_app: tg.Session, tmp_path: Path) -> None:
+    g = _new_plot(tg_app, "line_symbol")
+    tg_app.call("graph.apply_style_preset", graph=g, preset="slide_28pt")
+    with pytest.raises(tg.RpcError, match="dpi (or less|以下)"):
+        tg_app.call("graph.export", graph=g, path=str(tmp_path / "big.png"), dpi=2400)
+    tg_app.call("app.new_project", force=True)

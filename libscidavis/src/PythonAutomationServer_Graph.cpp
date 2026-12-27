@@ -7497,6 +7497,11 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             if (actW->inherits("Graph3D"))
                 targetG3D = static_cast<Graph3D *>(actW);
         }
+        QString exportReason; // why the exporter failed, for the error message
+        const auto because = [&exportReason]() {
+            return exportReason.isEmpty() ? QStringLiteral(".")
+                                          : QStringLiteral(": %1").arg(exportReason);
+        };
         if (targetG3D) {
             // Never delete the existing destination up-front: render into a sibling temp file
             // and atomically replace the target only after a non-empty result was produced.
@@ -7544,10 +7549,10 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 throwRpcRuntime(QStringLiteral("3D graph window was closed during export."));
             }
             if (effExt == QStringLiteral("pdf")) {
-                targetG3dGuard->exportPDF(tmp3d);
+                (void)targetG3dGuard->exportVectorChecked(tmp3d, effExt, &exportReason);
             } else if (effExt == QStringLiteral("svg") || effExt == QStringLiteral("eps")
                        || effExt == QStringLiteral("ps")) {
-                targetG3dGuard->exportVector(tmp3d, effExt);
+                (void)targetG3dGuard->exportVectorChecked(tmp3d, effExt, &exportReason);
             } else if (is3dEmf) {
 #ifdef Q_OS_WIN
                 const int dpi3d = (params.contains(QStringLiteral("dpi"))
@@ -7578,16 +7583,17 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                                    && !params.value(QStringLiteral("dpi")).isNull())
                         ? parseBoundedInt(params, QStringLiteral("dpi"), 300, 36, 2400)
                         : 0;
-                targetG3dGuard->exportImage(
+                (void)targetG3dGuard->exportImageChecked(
                         tmp3d,
                         parseBoundedInt(params, QStringLiteral("quality"), 100, 1, 100),
-                        optionalJsonBool(params, QStringLiteral("transparent"), false), dpi3d);
+                        optionalJsonBool(params, QStringLiteral("transparent"), false),
+                        &exportReason, dpi3d);
             }
             if (!is3dEmf) {
                 if (!QFileInfo::exists(tmp3d) || QFileInfo(tmp3d).size() <= 0) {
                     cleanup3dTemp();
-                    throwRpcRuntime(
-                            QStringLiteral("Failed to export 3D graph to '%1'.").arg(absPath));
+                    throwRpcRuntime(QStringLiteral("Failed to export 3D graph to '%1'%2")
+                                            .arg(absPath, because()));
                 }
                 QString found3d;
                 if (!exportMagicMatches(tmp3d, effExt, &found3d)) {
@@ -7686,13 +7692,17 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         };
 
         if (effExt == QStringLiteral("svg")) {
-            ml->exportSVG(tmpPath);
-        } else if (effExt == QStringLiteral("pdf") || isVectorPsRequest) {
-            ml->exportVector(tmpPath, dpi, true);
+            (void)ml->exportSVGChecked(tmpPath, &exportReason);
+        } else if (isVectorPsRequest) {
+            ml->exportVector(tmpPath, dpi, true); // with the PDF fallback of Qt5
+        } else if (effExt == QStringLiteral("pdf")) {
+            (void)ml->exportVectorChecked(tmpPath, dpi, true, true,
+                                          QPageSize(QPageSize::Custom), QPageLayout::Portrait,
+                                          &exportReason);
         } else if (effExt == QStringLiteral("emf")) {
-            ml->exportToFile(tmpPath);
+            (void)ml->exportToFileChecked(tmpPath, &exportReason);
         } else {
-            ml->exportImage(tmpPath, quality, transparent, dpi);
+            (void)ml->exportImageChecked(tmpPath, quality, transparent, dpi, &exportReason);
         }
 
         QString producedTmpPath;
@@ -7720,7 +7730,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
 
         if (producedTmpPath.isEmpty()) {
             cleanupRpcExportTemps();
-            throwRpcRuntime(QStringLiteral("Failed to export graph to '%1'.").arg(absPath));
+            throwRpcRuntime(QStringLiteral("Failed to export graph to '%1'%2")
+                                    .arg(absPath, because()));
         }
         {
             // eps/ps: PDF is the documented Qt5 fallback, real PostScript is fine as well.
@@ -7771,10 +7782,13 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
     if (method == QStringLiteral("graph.copy_image")) {
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         const int dpi = parseBoundedInt(params, QStringLiteral("dpi"), 300, 36, 2400);
-        const QImage img = ml->copyPageAsImage(dpi);
+        QString why;
+        const QImage img = ml->copyPageAsImage(dpi, &why);
         if (!img.isNull() && QApplication::clipboard())
             QApplication::clipboard()->setImage(img);
         outResult[QStringLiteral("ok")] = !img.isNull();
+        if (!why.isEmpty())
+            outResult[QStringLiteral("error")] = why;
         outResult[QStringLiteral("width_px")] = img.width();
         outResult[QStringLiteral("height_px")] = img.height();
         return true;
