@@ -15,6 +15,7 @@
 #include "Matrix.h"
 #include "Plot3DDialog.h"
 #include "PlotDialog.h"
+#include "QwtBarCurve.h"
 #include "QwtHistogram.h"
 #include "QwtPieCurve.h"
 #include "Spectrogram.h"
@@ -1232,6 +1233,84 @@ void dialogPie236(ApplicationWindow *w)
              QStringLiteral("236q: the width 4 became %1").arg(pie->pen().widthF()));
 }
 
+// 236r: the legend of a new stacked bar graph does not lie over the bars.
+int barsUnderLegend236(Graph *g)
+{
+    int hits = 0;
+    const QRectF box = QRectF(g->legend()->rect()).adjusted(2, 2, -2, -2);
+    for (int i = 0; i < g->curves(); ++i)
+        if (auto *b = dynamic_cast<QwtBarCurve *>(g->curve(i)))
+            for (const QRectF &r : b->barRects(g->plotWidget()->canvasMap(b->xAxis()),
+                                               g->plotWidget()->canvasMap(b->yAxis())))
+                hits += r.normalized().intersects(box) ? 1 : 0;
+    return hits;
+}
+
+void stackedLegend236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 3, 5, 4, 6, 5 }, { 4, 3, 5, 4, 6 }, { 2, 4, 3, 5, 4 } });
+    const QStringList names{ QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma") };
+    for (int c = 0; c < 3; ++c)
+        t->setColName(c + 1, names.at(c));
+    const QSize size = w->size();
+    for (int kind = 0; kind < 12; ++kind) {
+        const bool rpc = kind >= 4, flat = kind & 1, percent = kind & 2, narrow = kind >= 8;
+        const QString what = QStringLiteral("236r: %1%2%3%4: ")
+                                     .arg(rpc ? "rpc" : "menu", flat ? " horizontal" : "",
+                                          percent ? " 100%" : "", narrow ? " narrow" : "");
+        w->resize(narrow ? QSize(700, 520) : size); // the page of a new graph follows the window
+        pump236(20);
+        MultiLayer *ml = nullptr;
+        if (rpc) {
+            const QJsonObject reply = w->pythonAutomationServer()->handleRpcRequest(QJsonObject{
+                    { "jsonrpc", "2.0" },
+                    { "id", 1 },
+                    { "method", "plot.stacked_bars" },
+                    { "params", QJsonObject{ { "table", t->name() },
+                                             { "x_col", 0 },
+                                             { "y_cols", QJsonArray{ 1, 2, 3 } },
+                                             { "horizontal", flat },
+                                             { "percent_100", percent } } } });
+            check236(!reply.contains(QStringLiteral("error")), what + QStringLiteral("refused"));
+        } else {
+            w->activateSubWindow(t);
+            if (percent)
+                flat ? w->plotStackedHorizontalBars100() : w->plotStackedBars100();
+            else
+                flat ? w->plotStackedHorizontalBars() : w->plotStackedBars();
+        }
+        pump236(80);
+        ml = qobject_cast<MultiLayer *>(w->d_workspace.activeSubWindow());
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check236(g && g->curves() == 3 && g->legend(), what + QStringLiteral("no graph"));
+        if (!g || !g->legend())
+            continue;
+        // as created, and with the preset for new graphs (the program applies it a moment later)
+        for (int preset = 0; preset < (narrow ? 1 : 2); ++preset) {
+            if (preset)
+                ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+            pump236(40);
+            const int v = flat ? QwtPlot::xBottom : QwtPlot::yLeft;
+            check236(upper236(g, v) >= (percent ? 100.0 : 15.0) && lower236(g, v) == 0.0,
+                     what + QStringLiteral("range ") + range236(g, v));
+            // the 100 % graph of the menu fills its frame, 0..100 %, on purpose
+            const int hits = barsUnderLegend236(g);
+            check236(hits == 0 || (percent && !flat && !rpc),
+                     what + QStringLiteral("the legend covers %1 bars (preset %2)").arg(hits).arg(preset));
+        }
+        if (kind == 0) { // new data rescales the axis; the room for the legend stays
+            t->setCell(0, 1, 3.5);
+            t->notifyChanges();
+            pump236(200);
+            check236(barsUnderLegend236(g) == 0,
+                     what + QStringLiteral("after an edit the legend covers %1 bars").arg(barsUnderLegend236(g)));
+            t->setCell(0, 1, 3);
+            t->notifyChanges();
+        }
+    }
+    w->resize(size);
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1265,6 +1344,7 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         dialogTicks236(w);
         dialogBins236(w);
         dialogPie236(w);
+        stackedLegend236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

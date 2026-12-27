@@ -868,7 +868,8 @@ def test_stacked_bars_leave_out_rows_without_x(rt: RoundTrip, horizontal: bool) 
 
     def shown(method: str, data: Dict[str, Any]) -> Tuple[Any, List[str]]:
         t = rt.app.create_table("Stk", data=data)
-        g = getattr(rt.app, method)(t, 0, [1, 2], horizontal=horizontal)
+        # no legend: the room the graphs make for it differs
+        g = getattr(rt.app, method)(t, 0, [1, 2], horizontal=horizontal, legend=False)
         layer = g.inspect()["layers"][0]
         ax = layer["axes"]["y" if horizontal else "x"]
         points = {c["points"] for c in layer["curves"]}

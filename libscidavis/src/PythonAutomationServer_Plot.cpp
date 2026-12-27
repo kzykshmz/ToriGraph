@@ -2906,13 +2906,16 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 const double hiHeadroom = horiz ? 108.0 : 136.0;
                 g->setScale(valAxis, lo, hiHeadroom, 20.0, 7, 0, 0, false);
                 g->setAxisUserLocked(valAxis, true);
-                QVector<double> pctPos;
-                QStringList pctLbls;
-                for (int pv = (minNegCum < 0.0 ? -100 : 0); pv <= 100; pv += 20) {
-                    pctPos.append(double(pv));
-                    pctLbls.append(QString::number(pv));
-                }
-                g->setCustomTickLabels(valAxis, pctPos, pctLbls);
+                const auto labelPercent = [&](int step) {
+                    QVector<double> pctPos;
+                    QStringList pctLbls;
+                    for (int pv = (minNegCum < 0.0 ? -100 : 0); pv <= 100; pv += step) {
+                        pctPos.append(double(pv));
+                        pctLbls.append(QString::number(pv));
+                    }
+                    g->setCustomTickLabels(valAxis, pctPos, pctLbls);
+                };
+                labelPercent(20);
                 if (!horiz && K >= 3) {
                     if (Legend *leg = g->legend())
                         leg->setNumColumns(2);
@@ -2921,6 +2924,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     && !params.contains(QStringLiteral("legend"))) {
                     double legSc = 0.0;
                     g->placeLegendAnchor(Graph::LegendTopRight, &legSc, horiz ? 4 : 6);
+                    if (!horiz || !isTextX) // category names stay apart
+                        g->raiseTopForLegend(legSc);
+                    if (!horiz
+                        && g->plotWidget()->axisScaleDiv(valAxis)->upperBound() > 1.2 * hiHeadroom)
+                        labelPercent(50); // less room for the numbers of the axis
                 }
             } else {
                 if (!horiz && K >= 3) {
@@ -2941,7 +2949,10 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 }
                 if (!params.contains(QStringLiteral("legend_pos"))
                     && !params.contains(QStringLiteral("legend"))) {
-                    g->autoPlaceLegend();
+                    double legSc = 0.0;
+                    g->placeLegendAnchor(Graph::LegendAutoAvoidData, &legSc);
+                    if (!horiz || !isTextX) // category names stay apart
+                        g->raiseTopForLegend(legSc);
                 }
             }
             applyPlotLevelConvenienceParams(g, params);

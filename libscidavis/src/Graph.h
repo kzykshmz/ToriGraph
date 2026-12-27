@@ -1424,6 +1424,9 @@ public:
     //! After new data rescaled yLeft: makes the room above the data for a legend at the top again.
     //! \a before: the ticks the program had set for it, invalid if the axis was automatic.
     void restoreLegendHeadroom(const QwtScaleDiv &before);
+    //! For a new graph with a fixed range: raises the top of yLeft until the legend, placed with
+    //! \a overlapScore, fits above the data. A legend that is already clear changes nothing.
+    void raiseTopForLegend(double overlapScore);
     //! Re-anchors an OutsideRight legend relative to the right canvas edge (D1-2).
     bool repositionAnchoredOutsideRightLegend();
     void applySeriesStyleScheme(SeriesStyleScheme scheme);
