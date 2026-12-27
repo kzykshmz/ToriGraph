@@ -534,6 +534,7 @@ void Graph3D::addData(Table *table, int xcol, int ycol)
     if (!xColPtr || !yColPtr)
         return;
 
+    const bool first_time = !worksheet;
     worksheet = table;
     int r = table->numRows();
     int i, xmesh = 0;
@@ -603,7 +604,7 @@ void Graph3D::addData(Table *table, int xcol, int ycol)
                                Triple(maxx, maxz, sp->hull().maxVertex.z));
     resetNonEmptyStyle(); // a NOPLOT left by an earlier degenerate table draws again
 
-    if (d_autoscale)
+    if (d_autoscale || first_time)
         findBestLayout();
 }
 
@@ -817,6 +818,7 @@ void Graph3D::addData(Table *table, int xCol, int yCol, int zCol, int type)
     if (!xColPtr || !yColPtr || !zColPtr)
         return;
 
+    const bool first_time = !worksheet;
     worksheet = table;
     int r = table->numRows();
 
@@ -904,7 +906,7 @@ void Graph3D::addData(Table *table, int xCol, int yCol, int zCol, int type)
         style_ = Qwt3D::USER;
     }
 
-    if (d_autoscale)
+    if (d_autoscale || first_time)
         findBestLayout();
     deleteData(data, columns);
 }

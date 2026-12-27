@@ -3870,7 +3870,9 @@ void ApplicationWindow::initPlot3DToolBar()
     actionPerspective->setIcon(IconLoader::load("plot-3d-wireframe"));
     graph_3D_tools->addAction(actionPerspective);
     actionPerspective->setChecked(!orthogonal3DPlots);
-    connect(actionPerspective, SIGNAL(toggled(bool)), this, SLOT(togglePerspective(bool)));
+    // triggered(), not toggled(): custom3DActions() sets the buttons for a graph that need not be the
+    // active one, which the slot changes.
+    connect(actionPerspective, SIGNAL(triggered(bool)), this, SLOT(togglePerspective(bool)));
 
     actionResetRotation = new QAction(this);
     actionResetRotation->setCheckable(false);
@@ -3958,7 +3960,7 @@ void ApplicationWindow::initPlot3DToolBar()
     actionAnimate->setIcon(IconLoader::load("python-run"));
     graph_3D_tools->addAction(actionAnimate);
 
-    connect(actionAnimate, SIGNAL(toggled(bool)), this, SLOT(toggle3DAnimation(bool)));
+    connect(actionAnimate, SIGNAL(triggered(bool)), this, SLOT(toggle3DAnimation(bool)));
     connect(coord, SIGNAL(triggered(QAction *)), this, SLOT(pickCoordSystem(QAction *)));
     connect(floorstyle, SIGNAL(triggered(QAction *)), this, SLOT(pickFloorStyle(QAction *)));
     connect(plotstyle, SIGNAL(triggered(QAction *)), this, SLOT(pickPlotStyle(QAction *)));

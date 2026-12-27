@@ -1778,6 +1778,7 @@ void ApplicationWindow::initPlot3D(Graph3D *plot)
     d_workspace.addSubWindow(plot);
     current_folder->addWindow(plot);
     plot->setFolder(current_folder);
+    plot->setAutoscale(autoscale3DPlots);
     connectSurfacePlot(plot);
 
     plot->setWindowIcon(IconLoader::load("plot-3d-ribbon"));
