@@ -2656,86 +2656,11 @@ void ModernRibbonBar::triggerMatrixOrXyzPlot(int kind)
             || yCol >= tbl->numCols() || zCol >= tbl->numCols()) {
             return nullptr;
         }
-        QVector<double> xs, ys, zs;
-        const int nRows = tbl->numRows();
-        xs.reserve(nRows);
-        ys.reserve(nRows);
-        zs.reserve(nRows);
-        double xMin = 0.0, xMax = 0.0, yMin = 0.0, yMax = 0.0;
-        bool hasBounds = false;
-        for (int r = 0; r < nRows; ++r) {
-            if (tbl->text(r, xCol).trimmed().isEmpty() || tbl->text(r, yCol).trimmed().isEmpty()
-                || tbl->text(r, zCol).trimmed().isEmpty()) {
-                continue;
-            }
-            const double xv = tbl->cell(r, xCol);
-            const double yv = tbl->cell(r, yCol);
-            const double zv = tbl->cell(r, zCol);
-            if (!std::isfinite(xv) || !std::isfinite(yv) || !std::isfinite(zv))
-                continue;
-            xs.append(xv);
-            ys.append(yv);
-            zs.append(zv);
-            if (!hasBounds) {
-                xMin = xMax = xv;
-                yMin = yMax = yv;
-                hasBounds = true;
-            } else {
-                xMin = qMin(xMin, xv);
-                xMax = qMax(xMax, xv);
-                yMin = qMin(yMin, yv);
-                yMax = qMax(yMax, yv);
-            }
-        }
-        if (!hasBounds || xs.isEmpty()) {
-            d_app->showUxHint(tr("No valid finite XYZ numeric rows found in the selected columns."));
-            return nullptr;
-        }
-        if (qFuzzyCompare(xMin, xMax)) {
-            xMin -= 0.5;
-            xMax += 0.5;
-        }
-        if (qFuzzyCompare(yMin, yMax)) {
-            yMin -= 0.5;
-            yMax += 0.5;
-        }
-
-        const int nx = qBound(4, gridN, 200);
-        const int ny = qBound(4, gridN, 200);
-        Matrix *m = d_app->newMatrix(
-                d_app->generateUniqueName(tbl->name() + QStringLiteral("_Grid")), ny, nx);
+        Matrix *m = d_app->gridXyzColumns(
+                tbl, xCol, yCol, zCol, qBound(4, gridN, 200), 1,
+                d_app->generateUniqueName(tbl->name() + QStringLiteral("_Grid")));
         if (!m)
-            return nullptr;
-        m->setCoordinates(xMin, xMax, yMin, yMax);
-        const double dx = (xMax - xMin) / double(nx - 1);
-        const double dy = (yMax - yMin) / double(ny - 1);
-        const double invScaleX = 1.0 / qMax(1e-12, xMax - xMin);
-        const double invScaleY = 1.0 / qMax(1e-12, yMax - yMin);
-        const int nPts = xs.size();
-        for (int r = 0; r < ny; ++r) {
-            const double gy = yMin + double(r) * dy;
-            for (int c = 0; c < nx; ++c) {
-                const double gx = xMin + double(c) * dx;
-                double wSum = 0.0;
-                double vzSum = 0.0;
-                bool exact = false;
-                double exactVal = 0.0;
-                for (int i = 0; i < nPts; ++i) {
-                    const double ux = (gx - xs.at(i)) * invScaleX;
-                    const double uy = (gy - ys.at(i)) * invScaleY;
-                    const double d2 = ux * ux + uy * uy;
-                    if (d2 < 1e-18) {
-                        exact = true;
-                        exactVal = zs.at(i);
-                        break;
-                    }
-                    const double w = 1.0 / d2;
-                    wSum += w;
-                    vzSum += w * zs.at(i);
-                }
-                m->setCell(r, c, exact ? exactVal : (wSum > 0.0 ? vzSum / wSum : 0.0));
-            }
-        }
+            d_app->showUxHint(tr("No valid finite XYZ numeric rows found in the selected columns."));
         return m;
     };
 

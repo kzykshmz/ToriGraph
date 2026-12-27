@@ -57,7 +57,8 @@ public:
                                               const QString &zCol,
                                               const QString &sizeCol = QString(),
                                               int preset = 2 /*Spectrogram::PresetViridis*/,
-                                              bool reverse = false);
+                                              bool reverse = false, int startRow = 0,
+                                              int endRow = -1);
 
     // ---- 3. Histogram + cumulative % ------------------------------------------------------
     struct HistogramCumulativeResult {

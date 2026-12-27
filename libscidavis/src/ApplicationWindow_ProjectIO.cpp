@@ -4302,6 +4302,11 @@ TableStatistics *ApplicationWindow::openTableStatistics(const QStringList &flist
             w->setWindowLabel(unescLbl);
             w->setCaptionPolicy(MyWidget::captionPolicyFromInt(fields.value(2).toInt()));
             setListViewLabel(w->name(), unescLbl);
+        } else if (fields[0] == "StatColumns") {
+            QList<int> columns;
+            for (int i = 1; i < fields.size(); ++i)
+                columns << fields[i].toInt();
+            w->setSourceColumns(columns);
         }
     }
     return w;

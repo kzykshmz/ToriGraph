@@ -14277,8 +14277,11 @@ void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
     QListWidget *lwBands = new QListWidget(tabBands);
     lwBands->setSelectionMode(QAbstractItemView::MultiSelection);
     lwBands->setMaximumHeight(120);
-    QLineEdit *leKPos = new QLineEdit(QStringLiteral("0.0, 1.0, 1.707, 2.707"), tabBands);
-    QLineEdit *leKLbl = new QLineEdit(QStringLiteral("\u0393, X, M, \u0393"), tabBands);
+    // Examples only: these positions belong to the k-path of one calculation.
+    QLineEdit *leKPos = new QLineEdit(tabBands);
+    leKPos->setPlaceholderText(QObject::tr("e.g. %1").arg(QStringLiteral("0.0, 1.0, 1.707, 2.707")));
+    QLineEdit *leKLbl = new QLineEdit(tabBands);
+    leKLbl->setPlaceholderText(QObject::tr("e.g. %1").arg(QStringLiteral("\u0393, X, M, \u0393")));
     QDoubleSpinBox *sbBandEf = new QDoubleSpinBox(tabBands);
     sbBandEf->setRange(-500.0, 500.0);
     sbBandEf->setDecimals(4);
@@ -14333,11 +14336,11 @@ void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
         Table *t = tables[tIdx].data();
         if (!t)
             return;
-        double autoEf = 0.0;
-        if (t->numCols() > 0 && extractAutoVaspFermiFromColumn(t->column(0), autoEf)) {
-            sbDosEf->setValue(autoEf);
-            sbBandEf->setValue(autoEf);
-        }
+        double autoEf = 0.0; // of this table, not of the one shown before
+        if (t->numCols() > 0)
+            extractAutoVaspFermiFromColumn(t->column(0), autoEf);
+        sbDosEf->setValue(autoEf);
+        sbBandEf->setValue(autoEf);
         bool looksLikeBands = false;
         for (int c = 0; c < t->numCols(); ++c) {
             Column *col = t->column(c);
