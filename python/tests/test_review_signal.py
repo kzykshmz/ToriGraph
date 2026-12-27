@@ -784,3 +784,55 @@ def test_merge_graphs_obeys_rows_or_cols_alone(tg_app: tg.Session) -> None:
         info = m.info()
         assert (info["rows"], info["cols"]) == want, (n, kw)
         tg_app.close_window(m)
+
+
+def test_python_script_keeps_the_page_size_in_px(tg_app: tg.Session) -> None:
+    """R5-docexamples-2: a merged graph was redrawn on the default page."""
+
+    def frames(g: Any) -> List[int]:
+        layers = tg_app.call("graph.inspect", graph=g.name)["layers"]
+        return [v for layer in layers for v in layer["canvas_rect_px"]]
+
+    for size in ("merge2x1", "merge1x2", "merge_mm", (900, 500)):
+        tg_app.new_project(force=True)
+        t = _table(tg_app, x=[1.0, 2, 3], y=[1.0, 2, 3])
+        g = tg_app.plot_xy(t, x_col="x", y_cols=["y"])
+        if isinstance(size, tuple):
+            g.set_page_size(*size, unit="px")
+        else:
+            other = tg_app.plot_xy(t, x_col="x", y_cols=["y"])
+            kw = {"width_mm": 170.0} if size == "merge_mm" else {}
+            g = tg_app.merge_graphs([g, other], cols=1 if size == "merge2x1" else 2, **kw)
+        keys = ("page_width", "page_height", "page_unit")
+        info, want = g.info(), frames(g)
+        h = _redraw(tg_app, g)
+        assert [h.info()[k] for k in keys] == [info[k] for k in keys], size
+        assert frames(h) == pytest.approx(want, abs=3), size
+
+
+def test_python_script_keeps_the_range_of_a_category_axis(tg_app: tg.Session) -> None:
+    """R5-docexamples-3: set_category_labels came after set_axis and reset the range."""
+
+    def ranges(g: Any) -> List[Any]:
+        return [
+            [layer["axes"][a][k] for a in ("x", "y") for k in ("min", "max")]
+            for layer in g.info()["layers"]
+        ]
+
+    for style in ("bars", "line", "inset"):
+        tg_app.new_project(force=True)
+        t = tg_app.create_table(data={"s": list("ABCDEFGH"), "b": [3, 5, 4, 6, 7, 5, 8, 2]})
+        if style == "line":
+            g = tg_app.plot_xy(t, "s", ["b"], style="line_symbol")
+        else:
+            g = tg_app.plot_bars(t, "s", ["b"])
+        if style == "inset":
+            g.add_inset(x_min=2, x_max=6, y_min=2, y_max=7)
+        else:
+            g.set_axis("x", lim=(0.5, 4.5))
+        want = ranges(g)
+        labels = g.info()["layers"][0]["axes"]["x"].get("categories")
+        h = _redraw(tg_app, g)
+        for a, b in zip(ranges(h), want):
+            assert a == pytest.approx(b), style
+        assert h.info()["layers"][0]["axes"]["x"].get("categories") == labels

@@ -3814,21 +3814,19 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         wantStackedHistSquareFrame = allSquarePanels;
     }
 
-    QString pageSizeLine;
+    // Always: a new graph takes the page of the last one, and merged graphs make their own.
     const QColor pageBg = ml->pageBackgroundColor();
     const bool hasPageBg = pageBg.isValid() && pageBg.alpha() > 0;
-    if (ml->pageViewMode() || ml->pageUnit() != MultiLayer::UnitPx || hasPageBg) {
-        pageSizeLine = QStringLiteral("g.set_page_size(%1, %2, unit=%3, dpi=%4, page_view=%5%6)")
-                               .arg(pyFormatNum(ml->pageWidthPhysical()),
-                                    pyFormatNum(ml->pageHeightPhysical()),
-                                    pyEscapeStr(pageUnitToString(ml->pageUnit())))
-                               .arg(ml->pageDpi())
-                               .arg(pyBool(ml->pageViewMode()),
-                                    hasPageBg ? QStringLiteral(", background_color=%1")
-                                                        .arg(pyColor(pageBg))
-                                              : QString());
-        lines << pageSizeLine;
-    }
+    const QSizeF pageSize = ml->currentPageSize();
+    const QString pageSizeLine =
+            QStringLiteral("g.set_page_size(%1, %2, unit=%3, dpi=%4, page_view=%5%6)")
+                    .arg(pyFormatNum(pageSize.width()), pyFormatNum(pageSize.height()),
+                         pyEscapeStr(pageUnitToString(ml->pageUnit())))
+                    .arg(ml->pageDpi())
+                    .arg(pyBool(ml->pageViewMode()),
+                         hasPageBg ? QStringLiteral(", background_color=%1").arg(pyColor(pageBg))
+                                   : QString());
+    lines << pageSizeLine;
     if (wantStackedHistSquareFrame)
         lines << QStringLiteral("g.apply_square_frame()");
 
@@ -3931,12 +3929,14 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                 .arg(ml->topMargin())
                                 .arg(ml->bottomMargin());
     }
+    bool panelsArranged = false;
     if ((nPrimaryLayers >= 2 && preCreatedPrimaryLayers.size() < nPrimaryLayers && !panelsOverlap)
         || !arrangeExtra.isEmpty()) {
         lines << QStringLiteral("g.arrange_layers(rows=%1, cols=%2, fit=False%3)")
                          .arg(std::max(1, ml->getRows()))
                          .arg(std::max(1, ml->getCols()))
                          .arg(arrangeExtra);
+        panelsArranged = true;
     }
     if (ml->hasPanelLabels()) {
         const QString plStr = (ml->panelLabelPlacement() == MultiLayer::PanelInsideTopLeft)
@@ -3956,8 +3956,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         MultiLayer::GraphStylePresetSpec presetSpec;
         if (MultiLayer::findStylePreset(stylePresetId, &presetSpec)) {
             lines << QStringLiteral("g.apply_style_preset(%1)").arg(pyEscapeStr(stylePresetId));
-            if (!pageSizeLine.isEmpty())
-                lines << pageSizeLine;
+            lines << pageSizeLine;
         } else {
             noteUnreproduced(pyTr("style preset '%1' (not found on this PC)")
                                      .arg(sanitizePyCommentText(stylePresetId)));
@@ -4606,9 +4605,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 if (lg->hasOwnTicksLinewidth())
                     axArgs += QStringLiteral(", ticks_linewidth=%1").arg(lg->ticksLinewidth());
             }
-            lines << QStringLiteral("g.set_axis(%1, %2%3)")
-                             .arg(pyEscapeStr(QLatin1String(kAxNames[ai])), axArgs, layerKw);
-
+            // Before set_axis: the labels alone show all categories, whatever range was chosen.
             if (!cats.isEmpty()) {
                 QStringList qCats;
                 for (const QString &cs : cats)
@@ -4617,6 +4614,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                  .arg(qCats.join(QStringLiteral(", ")),
                                       pyEscapeStr(QLatin1String(kAxNames[ai])), layerKw);
             }
+            lines << QStringLiteral("g.set_axis(%1, %2%3)")
+                             .arg(pyEscapeStr(QLatin1String(kAxNames[ai])), axArgs, layerKw);
         }
         // Pass 2: emit axis breaks AFTER all g.set_axis(...) calls
         for (int ai = 0; !isNonCartesianLayer && ai < 4; ++ai) {
@@ -4876,6 +4875,10 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
     if (!ml->keepAspectRatio() || std::abs(ml->targetAspectRatio() - 1.0) > 1e-9)
         lines << QStringLiteral("g.set_aspect_ratio(%1, %2)")
                          .arg(pyBool(ml->keepAspectRatio()), pyFormatNum(ml->targetAspectRatio()));
+    // The panels were lined up without their curves and with other fonts, which may even have
+    // enlarged the page: once more with everything in place.
+    if (panelsArranged && !wantStackedHistSquareFrame)
+        lines << pageSizeLine;
 
     return finishScript();
 }
