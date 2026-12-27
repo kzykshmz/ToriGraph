@@ -624,14 +624,15 @@ void TableDoubleHeaderView::refresh()
 {
     d_refresh_pending = false;
     d_last_subrow_count = d_slave ? d_slave->subRowCount() : 4;
-    // adjust geometry and repaint header (still looking for a more elegant solution)
-    d_slave->setStretchLastSection(true); // ugly hack (flaw in Qt? Does anyone know a better way?)
-    d_slave->updateGeometry();
-    d_slave->setStretchLastSection(false); // ugly hack part 2
-    setStretchLastSection(true); // ugly hack (flaw in Qt? Does anyone know a better way?)
+    // Forget the cached size hints (every section keeps its width) and let the table give the
+    // header its new height. Stretching the last section for this resized the selected columns.
+    d_slave->QHeaderView::resizeSections(QHeaderView::Interactive);
+    QHeaderView::resizeSections(QHeaderView::Interactive);
     updateGeometry();
-    setStretchLastSection(false); // ugly hack part 2
+    emit geometriesChanged();
     update();
+    if (auto *view = qobject_cast<QAbstractItemView *>(parentWidget()))
+        view->viewport()->update(); // a column may have been widened with the signals blocked
 }
 
 void TableDoubleHeaderView::headerDataChanged(Qt::Orientation orientation, int logicalFirst,

@@ -119,6 +119,8 @@ private:
     int d_count;
     //! The removed columns
     QList<Column *> d_old_cols;
+    //! Their widths
+    QList<int> d_old_widths;
 };
 
 ///////////////////////////////////////////////////////////////////////////

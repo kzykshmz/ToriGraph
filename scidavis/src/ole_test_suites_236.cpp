@@ -15,7 +15,10 @@
 #include "Spectrogram.h"
 
 #include <QSpinBox>
+#include <QUndoStack>
 #include <QToolButton>
+
+#include <functional>
 
 namespace {
 int g236Failures = 0;
@@ -811,6 +814,126 @@ void axisSweep236(ApplicationWindow *w)
         }
     }
 }
+
+QString widths236(Table *t)
+{
+    // The table stores the width that is saved, the view shows it. A new column of the Origin
+    // style is shown at 135 whatever is stored.
+    QStringList out;
+    for (int c = 0; c < t->numCols(); ++c) {
+        const int shown = t->columnWidth(c), stored = t->d_future_table->columnWidth(c);
+        out << (shown == stored || (t->isOriginProStyle() && shown == 135)
+                        ? QString::number(shown)
+                        : QStringLiteral("%1(stored %2)").arg(shown).arg(stored));
+    }
+    return out.join(QLatin1Char(' '));
+}
+
+// 236l: no change of a header, its Undo, or reopening the project resizes a column.
+void columnWidths236(ApplicationWindow *w, bool originStyle)
+{
+    const QString style = originStyle ? QStringLiteral("Origin style") : QStringLiteral("default style");
+    Table *t = table236(w, { { 3, 1, 2 }, { 4, 5, 6 }, { 7, 8, 9 } });
+    t->resize(900, 500);
+    t->show();
+    w->activateSubWindow(t);
+    t->setOriginProStyle(originStyle);
+    pump236();
+    auto *view = t->findChild<TableViewWidget *>();
+    QUndoStack *undo = t->d_future_table->undoStack();
+    check236(view && undo, QStringLiteral("236l: setup"));
+    if (!view || !undo)
+        return;
+    const auto reset = [&]() {
+        view->clearSelection();
+        undo->clear(); // index() stands still at the undo limit
+        t->setColWidths({ QStringLiteral("150"), QStringLiteral("170"), QStringLiteral("190"), QStringLiteral("210") });
+        pump236(20);
+    };
+    const QString want = QStringLiteral("150 170 190 210");
+    using Action = std::function<void()>;
+    const auto column = [&](int c) { return t->d_future_table->column(c); };
+    const QVector<QPair<QString, Action>> actions = {
+        { QStringLiteral("role"), [&] { click236(t, "WorksheetRoleXBtn"); } },
+        { QStringLiteral("designation"), [&] { t->d_future_table->setSelectionAs(SciDAVis::yErr); } },
+        { QStringLiteral("rename"), [&] { column(3)->setName(QStringLiteral("Zz")); } },
+        { QStringLiteral("long name"), [&] { column(3)->setLongName(QStringLiteral("Long")); } },
+        { QStringLiteral("units"), [&] { column(3)->setUnits(QStringLiteral("MPa")); } },
+        { QStringLiteral("comment"), [&] { column(3)->setComment(QStringLiteral("abc")); } },
+        { QStringLiteral("formula"), [&] { column(3)->setFormula(Interval<int>(0, 2), QStringLiteral("i")); } },
+        { QStringLiteral("type"), [&] { column(3)->setColumnMode(SciDAVis::ColumnMode::Text); } },
+        { QStringLiteral("sort"), [&] { t->d_future_table->sortColumns(column(1), { column(1), column(3) }, true); } },
+        { QStringLiteral("add rows"), [&] { t->d_future_table->appendRows(5); } },
+        { QStringLiteral("insert column"), [&] { t->insertCols(1, 1); } },
+        { QStringLiteral("append column"), [&] { t->addCol(); } },
+        { QStringLiteral("remove column"), [&] { t->d_future_table->removeColumns(3, 1); } },
+        { QStringLiteral("move column"), [&] { t->d_future_table->moveColumn(3, 1); } },
+        { QStringLiteral("comments off and on"), [&] { t->showComments(false); pump236(20); t->showComments(true); } },
+    };
+    for (const auto &a : actions) {
+        for (const QVector<int> &selected : { QVector<int>(), QVector<int>{ 3 }, QVector<int>{ 0, 1, 2, 3 } }) {
+            if (selected.isEmpty() && (a.first == QLatin1String("role") || a.first == QLatin1String("designation")))
+                continue;
+            reset();
+            for (int c : selected)
+                t->setCellsSelected(0, c, t->numRows() - 1, c);
+            pump236(20);
+            QStringList names;
+            for (int c : selected)
+                names << QString::number(c + 1);
+            const QString at = QStringLiteral("236l: %1, %2, columns selected '%3': ").arg(style, a.first, names.join(QLatin1Char(' ')));
+            check236(widths236(t) == want, at + QStringLiteral("before: ") + widths236(t));
+            const int index = undo->index();
+            a.second();
+            pump236(20);
+            const QString now = widths236(t);
+            QString expected = want;
+            if (a.first == QLatin1String("insert column"))
+                expected.replace(QLatin1String("150 "), QStringLiteral("150 %1 ").arg(t->columnWidth(1)));
+            else if (a.first == QLatin1String("append column"))
+                expected += QStringLiteral(" %1").arg(t->columnWidth(4));
+            else if (a.first == QLatin1String("remove column"))
+                expected = QStringLiteral("150 170 190");
+            else if (a.first == QLatin1String("move column"))
+                expected = QStringLiteral("150 210 170 190");
+            check236(now == expected, at + now);
+            for (int c = 0; c < t->numCols(); ++c)
+                check236(t->columnWidth(c) <= 210, at + QStringLiteral("column %1 is wide: %2").arg(c + 1).arg(now));
+            while (undo->index() > index)
+                undo->undo();
+            pump236(20);
+            check236(widths236(t) == want, at + QStringLiteral("Undo: ") + widths236(t));
+        }
+    }
+
+    // Another style of the user interface and back.
+    reset();
+    for (const bool on : { !originStyle, originStyle, !originStyle, originStyle }) {
+        t->setOriginProStyle(on);
+        pump236(20);
+        check236(widths236(t) == want, QStringLiteral("236l: from %1, switched to %2: ").arg(style).arg(on) + widths236(t));
+    }
+
+    for (int c = 0; c < t->numCols(); ++c)
+        t->setCellsSelected(0, c, t->numRows() - 1, c);
+    click236(t, "WorksheetRoleXBtn");
+    undo->undo();
+    pump236(20);
+    check236(widths236(t) == want, QStringLiteral("236l: before saving: ") + widths236(t));
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("widths.sciprj"));
+    check236(w->writeProjectFile(w->projectFolder(), path), QStringLiteral("236l: save"));
+    if (ApplicationWindow *back = w->openProject(path)) {
+        Table *r = back->table(t->name());
+        check236(r && widths236(r) == want, QStringLiteral("236l: reopened: ") + (r ? widths236(r) : QString()));
+        back->savedProject();
+        back->setOleEmbeddedMode(true);
+        delete back;
+    } else {
+        check236(false, QStringLiteral("236l: not reopened"));
+    }
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -837,6 +960,7 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         specialTicksPage236(w);
         axisSweep236(w);
         openedInPlace236(w, lang);
+        columnWidths236(w, lang == QLatin1String("en")); // no texts of the language in these two
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

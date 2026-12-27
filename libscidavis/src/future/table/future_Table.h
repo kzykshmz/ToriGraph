@@ -708,6 +708,8 @@ public:
         void updateHorizontalHeader(int start_col, int end_col, bool only_range = false);
         void setColumnWidth(int col, int width) { d_column_widths[col] = width; }
         int columnWidth(int col) const { return d_column_widths.at(col); }
+        //! Set the width of \a col in the table and its view, whatever columns are selected
+        void restoreColumnWidth(int col, int width);
 
     private:
         //! The owner aspect
