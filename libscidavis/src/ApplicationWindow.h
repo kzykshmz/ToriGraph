@@ -483,6 +483,10 @@ public slots:
     Matrix *newMatrix(const QString &caption, int r, int c);
     Matrix *matrix(const QString &name);
     Matrix *convertTableToMatrix();
+    //! Grids the unmasked numbers of three columns (of the selected rows if there are two or more)
+    //! onto a new gridN x gridN matrix; nullptr if there are fewer than minPoints.
+    Matrix *gridXyzColumns(Table *t, int xCol, int yCol, int zCol, int gridN, int minPoints,
+                           const QString &name);
     void initMatrix(Matrix *m);
     void invertMatrix();
     void matrixDeterminant();

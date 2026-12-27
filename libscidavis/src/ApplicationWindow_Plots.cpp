@@ -818,6 +818,102 @@ void ApplicationWindow::plotViolin()
     emit modified();
 }
 
+//! The exact value of a cell that a plot shows; NaN for a masked cell or one without a number.
+static double plotCellValue(Table *t, int row, int col)
+{
+    const Column *c = t->column(col);
+    return c && !c->isMasked(row) ? t->exactCellValue(row, col)
+                                  : std::numeric_limits<double>::quiet_NaN();
+}
+
+//! The text of a cell as a category name. A number that is shown rounded is written in full, so
+//! that two different numbers do not get the same name.
+static QString plotCellLabel(Table *t, int row, int col)
+{
+    const QString shown = t->text(row, col).trimmed();
+    const Column *c = t->column(col);
+    if (!c || c->isInvalid(row) || c->columnMode() != SciDAVis::ColumnMode::Numeric)
+        return shown;
+    bool ok = false;
+    const double v = c->valueAt(row);
+    return QLocale().toDouble(shown, &ok) == v && ok ? shown : QString::number(v, 'g', 15);
+}
+
+//! The selected rows if there are two or more, otherwise all rows.
+static QVector<int> plotRows(Table *t)
+{
+    QVector<int> rows;
+    const bool selected = t->selectedRowCount(false) >= 2;
+    for (int r = 0; r < t->numRows(); ++r) {
+        if (!selected || t->isRowSelected(r, false))
+            rows.append(r);
+    }
+    return rows;
+}
+
+Matrix *ApplicationWindow::gridXyzColumns(Table *t, int xCol, int yCol, int zCol, int gridN,
+                                          int minPoints, const QString &name)
+{
+    if (!t || !t->column(xCol) || !t->column(yCol) || !t->column(zCol))
+        return nullptr;
+    QVector<double> xs, ys, zs;
+    for (int r : plotRows(t)) {
+        const double x = plotCellValue(t, r, xCol);
+        const double y = plotCellValue(t, r, yCol);
+        const double z = plotCellValue(t, r, zCol);
+        if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) {
+            xs.append(x);
+            ys.append(y);
+            zs.append(z);
+        }
+    }
+    if (xs.size() < qMax(1, minPoints))
+        return nullptr;
+    const auto xRange = std::minmax_element(xs.constBegin(), xs.constEnd());
+    const auto yRange = std::minmax_element(ys.constBegin(), ys.constEnd());
+    double xMin = *xRange.first, xMax = *xRange.second;
+    double yMin = *yRange.first, yMax = *yRange.second;
+    auto widen = [](double &lo, double &hi) {
+        const double pad = qMax(0.5, 1e-9 * qAbs(lo));
+        if (qFuzzyCompare(lo, hi)) {
+            lo -= pad;
+            hi += pad;
+        }
+    };
+    widen(xMin, xMax);
+    widen(yMin, yMax);
+
+    Matrix *m = newMatrix(name, gridN, gridN);
+    if (!m)
+        return nullptr;
+    m->setCoordinates(xMin, xMax, yMin, yMax);
+    // Distances are relative to the range of each axis, so that the map does not depend on the
+    // units of X and Y.
+    const double xSpan = xMax - xMin, ySpan = yMax - yMin;
+    for (int r = 0; r < gridN; ++r) {
+        const double gy = yMin + r * ySpan / (gridN - 1);
+        for (int c = 0; c < gridN; ++c) {
+            const double gx = xMin + c * xSpan / (gridN - 1);
+            double wSum = 0.0, wzSum = 0.0;
+            int exact = -1;
+            for (int i = 0; i < xs.size(); ++i) {
+                const double ux = (gx - xs.at(i)) / xSpan;
+                const double uy = (gy - ys.at(i)) / ySpan;
+                const double d2 = ux * ux + uy * uy;
+                if (d2 < 1e-18) {
+                    exact = i;
+                    break;
+                }
+                wSum += 1.0 / d2;
+                wzSum += zs.at(i) / d2;
+            }
+            m->setCell(r, c, exact >= 0 ? zs.at(exact) : wzSum / wSum);
+        }
+    }
+    m->notifyChanges();
+    return m;
+}
+
 void ApplicationWindow::plotPareto()
 {
     if (!activeWindow() || !activeWindow()->inherits("Table")) {

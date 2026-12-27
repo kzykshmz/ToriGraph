@@ -75,10 +75,13 @@ Matrix *gridXYZTableColumnsToMatrix(ApplicationWindow *app, Table *tbl, const QS
     int yCol = -1;
     int zCol = -1;
     const QStringList selCols = tbl->selectedColumns();
+    QVector<int> picked;
     for (const QString &name : selCols) {
         const int idx = tbl->colIndex(name);
         if (idx < 0 || idx >= tbl->numCols())
             continue;
+        if (!picked.contains(idx))
+            picked.append(idx);
         const SciDAVis::PlotDesignation pd = tbl->colPlotDesignation(idx);
         if (pd == SciDAVis::X && xCol < 0)
             xCol = idx;
@@ -86,6 +89,15 @@ Matrix *gridXYZTableColumnsToMatrix(ApplicationWindow *app, Table *tbl, const QS
             yCol = idx;
         else if (pd == SciDAVis::Z && zCol < 0)
             zCol = idx;
+    }
+    // Three or more selected columns are the ones to plot, whatever their designations.
+    if (picked.size() >= 3) {
+        for (int *role : { &xCol, &yCol, &zCol }) {
+            for (int i = 0; i < picked.size() && *role < 0; ++i) {
+                if (picked[i] != xCol && picked[i] != yCol && picked[i] != zCol)
+                    *role = picked[i];
+            }
+        }
     }
     if (zCol < 0) {
         for (int c = 0; c < tbl->numCols(); ++c) {
@@ -119,27 +131,15 @@ Matrix *gridXYZTableColumnsToMatrix(ApplicationWindow *app, Table *tbl, const QS
     }
     // Fallback to first 3 columns if designations were not explicitly set to Z
     if ((xCol < 0 || yCol < 0 || zCol < 0) && tbl->numCols() >= 3) {
-        QVector<int> picked;
-        for (const QString &name : selCols) {
-            const int idx = tbl->colIndex(name);
-            if (idx >= 0 && !picked.contains(idx))
-                picked.append(idx);
-        }
-        if (picked.size() >= 3) {
-            xCol = picked[0];
-            yCol = picked[1];
-            zCol = picked[2];
-        } else {
-            if (xCol < 0)
-                xCol = 0;
-            if (yCol < 0)
-                yCol = (xCol == 1) ? 0 : 1;
-            if (zCol < 0) {
-                for (int c = tbl->numCols() - 1; c >= 0; --c) {
-                    if (c != xCol && c != yCol) {
-                        zCol = c;
-                        break;
-                    }
+        if (xCol < 0)
+            xCol = 0;
+        if (yCol < 0)
+            yCol = (xCol == 1) ? 0 : 1;
+        if (zCol < 0) {
+            for (int c = tbl->numCols() - 1; c >= 0; --c) {
+                if (c != xCol && c != yCol) {
+                    zCol = c;
+                    break;
                 }
             }
         }
@@ -156,95 +156,15 @@ Matrix *gridXYZTableColumnsToMatrix(ApplicationWindow *app, Table *tbl, const QS
         return nullptr;
     }
 
-    const Column *cx = tbl->column(xCol);
-    const Column *cy = tbl->column(yCol);
-    const Column *cz = tbl->column(zCol);
-    if (!cx || !cy || !cz)
-        return nullptr;
-
-    const int nRows = qMin(cx->rowCount(), qMin(cy->rowCount(), cz->rowCount()));
-    struct Pt3 {
-        double x, y, z;
-    };
-    QVector<Pt3> pts;
-    pts.reserve(nRows);
-    double xMin = std::numeric_limits<double>::infinity();
-    double xMax = -std::numeric_limits<double>::infinity();
-    double yMin = std::numeric_limits<double>::infinity();
-    double yMax = -std::numeric_limits<double>::infinity();
-
-    for (int r = 0; r < nRows; ++r) {
-        if (cx->isInvalid(r) || cy->isInvalid(r) || cz->isInvalid(r))
-            continue;
-        const double xv = cx->valueAt(r);
-        const double yv = cy->valueAt(r);
-        const double zv = cz->valueAt(r);
-        if (!std::isfinite(xv) || !std::isfinite(yv) || !std::isfinite(zv))
-            continue;
-        pts.append({ xv, yv, zv });
-        xMin = qMin(xMin, xv);
-        xMax = qMax(xMax, xv);
-        yMin = qMin(yMin, yv);
-        yMax = qMax(yMax, yv);
+    Matrix *mat = app->gridXyzColumns(tbl, xCol, yCol, zCol, 31, 3,
+                                      app->generateUniqueName(app->defaultMatrixBaseName()));
+    if (!mat && !ApplicationWindow::isNonInteractiveContext(app)) {
+        SafeModal::information(
+                app, purpose,
+                OriginStyleUiManager::tr(
+                        "Need at least 3 valid numeric (X, Y, Z) rows in worksheet %1.")
+                        .arg(tbl->name()));
     }
-
-    if (pts.size() < 3) {
-        if (!ApplicationWindow::isNonInteractiveContext(app)) {
-            SafeModal::information(
-                    app, purpose,
-                    OriginStyleUiManager::tr(
-                            "Need at least 3 valid numeric (X, Y, Z) rows in worksheet %1.")
-                            .arg(tbl->name()));
-        }
-        return nullptr;
-    }
-
-    if (qAbs(xMax - xMin) < 1e-12) {
-        xMin -= 0.5;
-        xMax += 0.5;
-    }
-    if (qAbs(yMax - yMin) < 1e-12) {
-        yMin -= 0.5;
-        yMax += 0.5;
-    }
-
-    const int gridN = 31;
-    const QString mName = app->generateUniqueName(app->defaultMatrixBaseName());
-    Matrix *mat = app->newMatrix(mName, gridN, gridN);
-    if (!mat)
-        return nullptr;
-    mat->setCoordinates(xMin, xMax, yMin, yMax);
-
-    const double dx = (xMax - xMin) / double(gridN - 1);
-    const double dy = (yMax - yMin) / double(gridN - 1);
-    const double spanSq = (xMax - xMin) * (xMax - xMin) + (yMax - yMin) * (yMax - yMin);
-    const double exactEpsSq = qMax(1e-24, spanSq * 1e-12);
-
-    for (int r = 0; r < gridN; ++r) {
-        const double gy = yMin + double(r) * dy;
-        for (int c = 0; c < gridN; ++c) {
-            const double gx = xMin + double(c) * dx;
-            double wSum = 0.0;
-            double wzSum = 0.0;
-            bool exact = false;
-            double exactZ = 0.0;
-            for (const Pt3 &p : pts) {
-                const double ddx = gx - p.x;
-                const double ddy = gy - p.y;
-                const double d2 = ddx * ddx + ddy * ddy;
-                if (d2 <= exactEpsSq) {
-                    exact = true;
-                    exactZ = p.z;
-                    break;
-                }
-                const double w = 1.0 / d2;
-                wSum += w;
-                wzSum += w * p.z;
-            }
-            mat->setCell(r, c, exact ? exactZ : (wSum > 0.0 ? wzSum / wSum : 0.0));
-        }
-    }
-    mat->notifyChanges();
     return mat;
 }
 
