@@ -1103,6 +1103,40 @@ void testLongWhiskersInRange227(ApplicationWindow *mw)
     close227(ml);
     close227(t);
 }
+
+// 227z: the Intersect gadget gives the crossing of the data, also while the curves are stacked
+void testIntersectOfStackedCurves227(ApplicationWindow *mw)
+{
+    Table *t = mw->newTable(QStringLiteral("S227Int"), 11, 3);
+    for (int r = 0; r < 11; ++r) {
+        t->setCell(r, 0, r);
+        t->setCell(r, 1, r);
+        t->setCell(r, 2, 8.0 - r);
+    }
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1) << t->colName(2), Graph::Line);
+    Graph *g = ml->activeGraph();
+    const auto crossing = [&]() {
+        RoiGadgetTool *gt = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::Intersect);
+        gt->setRoiRect(QRectF(QPointF(-50.0, -50.0), QPointF(50.0, 50.0)));
+        gt->recalculate();
+        Table *out = gt->createOutputTable();
+        const QString s = QStringLiteral("%1: %2, %3").arg(gt->primaryMetric())
+                                  .arg(out ? out->cell(0, 2) : -1.0).arg(out ? out->cell(0, 3) : -1.0);
+        RoiGadgetTool::clearGadget(g);
+        close227(out);
+        return s;
+    };
+    const QVector<QPointF> hits = CurveMathTools::findCurveIntersections(g, t->colName(1), t->colName(2), false);
+    check227(hits.size() == 1, "227z: Curve Math finds one crossing");
+    const QString plain = crossing();
+    check227(plain == "1: 4, 4", "227z: crossing at " + plain);
+    g->setStackOffsets(1, 20.0, 10.0, false);
+    check227(crossing() == plain, "227z: stacked: " + crossing());
+    g->setStackOffsets(1, 20.0, 0.0, true);
+    check227(crossing() == plain, "227z: normalised: " + crossing());
+    close227(ml);
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -1134,6 +1168,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testErrorsFromText227(mw);
     testErrorBarsOfConvertedCurve227(mw);
     testLongWhiskersInRange227(mw);
+    testIntersectOfStackedCurves227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)
