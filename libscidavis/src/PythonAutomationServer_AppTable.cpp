@@ -730,7 +730,11 @@ QJsonObject serializeColumnMeta(Table *t, int colIdx)
     meta[QStringLiteral("long_name")] = t->colLongName(colIdx);
     meta[QStringLiteral("units")] = t->colUnits(colIdx);
     meta[QStringLiteral("comment")] = t->colComment(colIdx);
-    meta[QStringLiteral("plot_designation")] = plotDesignationToString(t->colPlotDesignation(colIdx));
+    const bool isLabel = col && col->plotDesignation() == SciDAVis::noDesignation
+            && col->property("_tg_label_role").toBool();
+    meta[QStringLiteral("plot_designation")] = isLabel
+            ? QStringLiteral("Label")
+            : plotDesignationToString(t->colPlotDesignation(colIdx));
     meta[QStringLiteral("mode")] =
             col ? columnModeToString(col->columnMode()) : QStringLiteral("numeric");
     meta[QStringLiteral("formula")] = col ? col->formula(0) : QString();
@@ -1146,6 +1150,9 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
 
     bool hasNewPd = false;
     bool forceLabelTextMode = false;
+    // "Label" is no designation plus the label role, as with "Set As Label" of the worksheet
+    const bool wasLabel = col->property("_tg_label_role").toBool();
+    bool wantLabel = wasLabel;
     SciDAVis::PlotDesignation targetPd = t->colPlotDesignation(colIdx);
     if (meta.contains(QStringLiteral("plot_designation"))
         && !meta.value(QStringLiteral("plot_designation")).isNull()) {
@@ -1175,7 +1182,9 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
                 forceLabelTextMode = true;
             }
             targetPd = parsePlotDesignation(pdStr, t->colPlotDesignation(colIdx));
-            hasNewPd = (targetPd != t->colPlotDesignation(colIdx)) || forceLabelTextMode;
+            wantLabel = pdLower == QStringLiteral("label");
+            hasNewPd = (targetPd != t->colPlotDesignation(colIdx)) || forceLabelTextMode
+                    || wantLabel != wasLabel;
         }
     }
 
@@ -1252,6 +1261,8 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
     }
 
     if (hasNewPd) {
+        if (wantLabel != wasLabel)
+            col->setLabelRole(wantLabel);
         if (forceLabelTextMode && col->columnMode() != SciDAVis::ColumnMode::Text)
             future::Table::convertColumnToTextKeepingMixed(col);
         if (t->colPlotDesignation(colIdx) != targetPd)

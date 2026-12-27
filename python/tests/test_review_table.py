@@ -379,3 +379,25 @@ def test_rename_to_the_name_without_the_line_break(tg_app):
     t = tg_app.create_table({"x": [1, 2], "応力(MPa)": [3, 4]})
     t.set_meta(1, name="応力\n(MPa)", units="MPa")
     assert _names(t) == ["x", "応力(MPa)"]
+
+
+def test_label_designation_is_the_label_role(tg_app, tmp_path):
+    def role(table, col="n"):
+        return table.get_meta(col)["plot_designation"]
+
+    t = tg_app.create_table({"x": [1, 2], "y": [3, 4], "n": [5, 6]}, designations=["X", "Y", "Label"])
+    t.add_column("m", plot_designation="label", data=["p", "q"])
+    assert (role(t), role(t, "m"), t.get_column("n")) == ("Label", "Label", ["5", "6"])
+    path = tmp_path / "label.sciprj"
+    tg_app.save_project(str(path))
+    assert path.read_text(encoding="utf-8").count('label_role="1"') == 2
+    g = tg_app.plot_xy(t, "x", "y")
+    before = {w["name"] for w in tg_app.list_windows()}
+    exec(compile(g.to_python_script(standalone=False), "<to_python>", "exec"), {"app": tg_app})
+    (copy,) = [w["name"] for w in tg_app.list_windows() if w["name"] not in before and w["type"] == "Table"]
+    assert role(tg_app.table(copy)) == "Label"
+    for other in ("None", "Y"):  # any other designation ends it, Undo brings it back
+        t.set_meta("n", plot_designation=other)
+        assert role(t) == other
+        t.undo()
+        assert role(t) == "Label"

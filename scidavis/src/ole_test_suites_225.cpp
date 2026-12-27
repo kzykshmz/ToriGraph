@@ -13,6 +13,7 @@
 #include "XlsxImport.h"
 #include "DataSetDialog.h"
 #include "IntDialog.h"
+#include "GraphInspectorDock.h"
 #include "TableStatistics.h"
 #include "matrix/MatrixView.h"
 #include "Spectrogram.h"
@@ -20,11 +21,13 @@
 
 #include <QComboBox>
 #include <QDialog>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeWidget>
 
 #include <memory>
 
@@ -1601,6 +1604,81 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         expect(all, "225r: Undo of the first removal");
         t->setCell(0, 1, 40);
         expect("B=25 C=150 D=1500\t1\t2\t3", "225r: a restored row follows its column");
+        app.saved = true;
+    }
+
+    // 225s: "Set As" in the object tree of the inspector ends the Label role of a column
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Dock225", { "A", "B", "N" }, { 0, 1 });
+        auto isLabel = [&]() { return t->column(2)->property("_tg_label_role").toBool(); };
+        app.setHeadlessMode(false);
+        GraphInspectorDock dock(&app);
+        dock.setFloating(true);
+        dock.setOriginProObjectManagerMode(true); // worksheets are in the tree only in this mode
+        dock.show();
+        dock.setCollapsedRail(false);
+        for (const SciDAVis::PlotDesignation pd : { SciDAVis::noDesignation, SciDAVis::Y }) {
+            t->column(2)->setLabelRole(true);
+            t->column(2)->setPlotDesignation(SciDAVis::noDesignation);
+            dock.setTargetTable(t);
+            QCoreApplication::processEvents(); // lets the dock finish its layout and refreshes
+            dock.refreshObjectTree();
+            QTreeWidget *tree = dock.objectTree();
+            tree->expandAll();
+            QTreeWidgetItem *item = nullptr; // no events from here on: a refresh deletes the items
+            for (QTreeWidgetItemIterator it(tree); *it && !item; ++it) {
+                if ((*it)->data(0, Qt::UserRole + 7).toInt() == 2 // a column
+                    && (*it)->data(0, Qt::UserRole + 2).toInt() == 2
+                    && (*it)->data(0, Qt::UserRole + 8).value<QObject *>() == t)
+                    item = *it;
+            }
+            check225(item != nullptr, "225s: the column is in the object tree");
+            if (!item)
+                break;
+            tree->scrollToItem(item);
+            const QPoint pos = tree->visualItemRect(item).center();
+            check225(tree->itemAt(pos) == item, "225s: the column can be clicked");
+            int ticks = 0;
+            QTimer timer;
+            timer.setInterval(20);
+            QObject::connect(&timer, &QTimer::timeout, &timer, [&]() {
+                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                if (!menu)
+                    return;
+                if (++ticks > 100) {
+                    menu->close();
+                    return;
+                }
+                QAction *next = nullptr;
+                for (QAction *a : menu->actions()) {
+                    if (a->menu() && a->menu()->actions().size() == 6)
+                        next = a; // "Set As"
+                }
+                if (next) {
+                    if (menu->activeAction() != next)
+                        menu->setActiveAction(next);
+                    return;
+                }
+                if (menu->actions().size() != 6)
+                    return;
+                menu->setActiveAction(menu->actions().at(pd == SciDAVis::Y ? 1 : 5));
+                QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QApplication::sendEvent(menu, &enter);
+            });
+            timer.start();
+            QMetaObject::invokeMethod(tree, "customContextMenuRequested", Qt::DirectConnection,
+                                      Q_ARG(QPoint, pos));
+            timer.stop();
+            check225(!isLabel() && t->colPlotDesignation(2) == pd,
+                     "225s: Set As in the object tree ends the label role");
+            t->d_future_table->undoStack()->undo();
+            check225(isLabel() && t->colPlotDesignation(2) == SciDAVis::noDesignation,
+                     "225s: one Undo brings the label role back");
+        }
+        app.setHeadlessMode(true);
         app.saved = true;
     }
 

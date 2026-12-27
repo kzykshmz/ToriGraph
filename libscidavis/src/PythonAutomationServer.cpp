@@ -2626,7 +2626,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         lines << QString();
     }
 
-    auto plotDesigPyStr = [](SciDAVis::PlotDesignation pd) -> QString {
+    auto plotDesigPyStr = [](Table *t, int c) -> QString {
+        const SciDAVis::PlotDesignation pd = t->colPlotDesignation(c);
         if (pd == SciDAVis::X)
             return QStringLiteral("X");
         if (pd == SciDAVis::Y)
@@ -2637,8 +2638,10 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             return QStringLiteral("xErr");
         if (pd == SciDAVis::yErr)
             return QStringLiteral("yErr");
-        if (pd == SciDAVis::noDesignation)
-            return QStringLiteral("None");
+        if (pd == SciDAVis::noDesignation) {
+            return t->column(c)->property("_tg_label_role").toBool() ? QStringLiteral("Label")
+                                                                     : QStringLiteral("None");
+        }
         return QString();
     };
     auto colModePyStr = [](SciDAVis::ColumnMode m) -> QString {
@@ -2821,7 +2824,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 }
                 const SciDAVis::PlotDesignation pd = t->colPlotDesignation(c);
                 const SciDAVis::PlotDesignation defPd = (c == 0) ? SciDAVis::X : SciDAVis::Y;
-                const QString pdStr = plotDesigPyStr(pd);
+                const QString pdStr = plotDesigPyStr(t, c);
                 if (!pdStr.isEmpty() && pd != defPd) {
                     metaArgs << QStringLiteral("plot_designation=%1")
                                         .arg(pyEscapeStr(pdStr));
@@ -2880,7 +2883,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     longEntries << QStringLiteral("%1: %2").arg(
                             pyEscapeStr(cLbl), pyEscapeStr(t->colLongName(c).trimmed()));
                 }
-                const QString pdStr = plotDesigPyStr(t->colPlotDesignation(c));
+                const QString pdStr = plotDesigPyStr(t, c);
                 if (!pdStr.isEmpty())
                     desigEntries << QStringLiteral("%1: %2").arg(pyEscapeStr(cLbl),
                                                                  pyEscapeStr(pdStr));
