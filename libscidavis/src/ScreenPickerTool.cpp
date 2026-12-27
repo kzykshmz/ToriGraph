@@ -31,6 +31,7 @@
 #include "ScreenPickerTool.h"
 #include "Graph.h"
 #include "Plot.h"
+#include "ScaleDraw.h"
 #include <qwt_symbol.h>
 #include <qwt_scale_draw.h>
 #include <QKeyEvent>
@@ -97,6 +98,6 @@ bool ScreenPickerTool::eventFilter(QObject *obj, QEvent *event)
 
 QwtText ScreenPickerTool::trackerText(const QwtDoublePoint &point) const
 {
-    return plot()->axisScaleDraw(xAxis())->label(point.x()).text() + ", "
-            + plot()->axisScaleDraw(yAxis())->label(point.y()).text();
+    return axisValueText(plot()->axisScaleDraw(xAxis()), point.x()) + ", "
+            + axisValueText(plot()->axisScaleDraw(yAxis()), point.y());
 }

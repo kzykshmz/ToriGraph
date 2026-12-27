@@ -49,7 +49,11 @@ public:
     virtual ~ScaleDraw() {};
 
     QString formulaString() { return formula_string; };
-    void setFormulaString(const QString &formula) { formula_string = formula; };
+    void setFormulaString(const QString &formula)
+    {
+        formula_string = formula;
+        d_choice_made = false;
+    };
 
     double transformValue(double value) const;
 
@@ -101,7 +105,21 @@ public:
     QFont axisFontHint() const;
     void syncLayoutMetrics(int axisLengthPx, const QFont &font);
 
+    //! The label drawn at a major tick. Where the labels would overlap, an even part of them is
+    //! left out (empty text) after a date format has been shortened.
     QwtText label(double value) const override;
+    //! The text of the label at \a value, also when label() leaves it out.
+    virtual QwtText tickText(double value) const;
+    //! The text of \a value in the full format, see axisValueText().
+    QString valueText(double value) const;
+    //! Whether all labels have room on an axis of \a lengthPx pixels when turned by \a rotation.
+    bool tickLabelsFit(double rotation, const QFont &font, double lengthPx) const;
+    //! Forgets the labels: call it after anything they depend on has changed.
+    void invalidateCache()
+    {
+        d_choice_made = false;
+        QwtScaleDraw::invalidateCache();
+    }
 
     void labelFormat(char &f, int &prec) const;
     void setLabelFormat(char f, int prec);
@@ -125,8 +143,32 @@ protected:
     void drawBackbone(QPainter *p) const override;
     void drawLabel(QPainter *p, double value) const override;
 
+    //! For date and time labels: \a format without the milliseconds and seconds that are zero
+    //! in all \a times.
+    static QString shortTimeFormat(const QString &format, const QVector<QTime> &times);
+    //! The short format of the labels at \a ticks; empty when there is none.
+    virtual QString shortFormat(const QVector<double> &ticks) const
+    {
+        Q_UNUSED(ticks);
+        return QString();
+    }
+    QString shownFormat(const QString &format) const
+    {
+        return d_short_format.isEmpty() ? format : d_short_format;
+    }
+
 private:
+    struct TickLabel
+    {
+        double value;
+        double px; //!< from the start of the axis
+        QSizeF size;
+    };
+
     QGradientStops shownColorBarStops(double pLo, double pHi) const;
+    QVector<TickLabel> tickLabels(const QFont &font, double lengthPx) const;
+    bool labelsFit(const TickLabel &a, const TickLabel &b, double rotation, double minGap) const;
+    void chooseLabels() const;
 
     QString formula_string;
     char d_fmt;
@@ -151,6 +193,14 @@ private:
     mutable QFont d_axis_font;
     mutable bool d_has_axis_font = false;
     mutable int d_cached_layout_len = -1;
+    double d_cached_rotation = 0.0;
+    // Which labels are left out, for the ticks, the length, the turn and the font below.
+    mutable bool d_choice_made = false;
+    mutable double d_choice_key[8] = {};
+    mutable QFont d_choice_font;
+    mutable QVector<double> d_left_out; //!< sorted
+    mutable QString d_short_format;
+    mutable bool d_show_all = false; //!< while the room beside the axis is measured
 };
 
 class QwtTextScaleDraw : public ScaleDraw
@@ -163,7 +213,7 @@ public:
     }
     ~QwtTextScaleDraw() {};
 
-    QwtText label(double value) const;
+    QwtText tickText(double value) const override;
 
     QStringList labelsList() const { return QStringList(labels.values()); }
     QMap<int, QString> labelsMap() const { return labels; }
@@ -190,9 +240,14 @@ public:
     QString origin();
     QString timeFormat() { return t_format; };
 
-    QwtText label(double value) const;
+    QwtText tickText(double value) const override;
+
+protected:
+    QString shortFormat(const QVector<double> &ticks) const override;
 
 private:
+    QTime timeAt(double value) const;
+
     QTime t_origin;
     QString t_format;
 };
@@ -210,7 +265,7 @@ public:
     QString origin();
 
     QString format() { return t_format; };
-    QwtText label(double value) const;
+    QwtText tickText(double value) const override;
 
 private:
     QDate t_origin;
@@ -230,9 +285,14 @@ public:
     QString origin();
 
     QString format() { return d_format; };
-    QwtText label(double value) const;
+    QwtText tickText(double value) const override;
+
+protected:
+    QString shortFormat(const QVector<double> &ticks) const override;
 
 private:
+    QDateTime dateTimeAt(double value) const;
+
     QDateTime d_origin;
     QString d_format;
 };
@@ -250,7 +310,7 @@ public:
     ~WeekDayScaleDraw() {};
 
     NameFormat format() { return d_format; };
-    QwtText label(double value) const;
+    QwtText tickText(double value) const override;
 
 private:
     NameFormat d_format;
@@ -269,7 +329,7 @@ public:
     ~MonthScaleDraw() {};
 
     NameFormat format() { return d_format; };
-    QwtText label(double value) const;
+    QwtText tickText(double value) const override;
 
 private:
     NameFormat d_format;
@@ -287,5 +347,15 @@ public:
 
     QwtText label(double value) const;
 };
+
+//! Free space in pixels between two tick labels whose ticks are `distPx` apart; negative when they
+//! overlap. Slanted labels run side by side: they touch only if they are closer than their height
+//! measured across the text and closer than their width measured along it.
+double tickLabelGapPx(double distPx, const QSizeF &a, const QSizeF &b, double rotationDeg,
+                      bool horizontalAxis);
+
+//! The text of \a value on an axis as if there were room for every label: never left out or
+//! shortened. For trackers, and to measure whether an axis has too many ticks.
+QString axisValueText(const QwtScaleDraw *axis, double value);
 
 #endif

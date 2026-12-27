@@ -7,6 +7,7 @@
  ***************************************************************************/
 
 #include "ole_test_common.h"
+#include "ScaleDraw.h"
 
 #include "ApplicationWindow.h"
 #include "future/table/AsciiTableImportFilter.h"
@@ -748,8 +749,11 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
 
         setFormat("yyyy-MM-dd");
         check225(allAtMidnight(), "225k: ticks of an autoscaled axis");
-        check225(g->plotWidget()->axisScaleDraw(ax)->label(g->curve(0)->x(5)).text()
-                         == QLatin1String("2026-12-25"),
+        // label() is empty where there is no room for the date
+        const auto *dates = dynamic_cast<const ScaleDraw *>(g->plotWidget()->axisScaleDraw(ax));
+        check225(dates
+                         && dates->tickText(g->curve(0)->x(5)).text()
+                                 == QLatin1String("2026-12-25"),
                  "225k: labels");
         const QwtValueList top = g->plotWidget()->axisScaleDiv(QwtPlot::xTop)->ticks(
                 QwtScaleDiv::MajorTick);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 import re
 from pathlib import Path
@@ -1274,3 +1275,82 @@ def test_text_beside_a_reference_line_cuts_only_its_own_width(rt: RoundTrip, tmp
     # with a frame or a background the whole box is left out, as before
     assert missing("ref_framed", frame=True) > 15
     assert missing("ref_filled", background_color="#ffffcc") > 15
+
+
+@pytest.fixture(scope="module")
+def factory_app(torigraph_exe: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[tg.Session]:
+    """New graphs with the page of a fresh installation, not that of the last graph."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TORIGRAPH_SETTINGS_INI", str(tmp_path_factory.mktemp("factory") / "settings.ini"))
+        with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+            yield app
+
+
+@pytest.mark.parametrize("preset", [None, "isij_85mm"])
+@pytest.mark.parametrize("case", ["numbers", "months", "names", "days", "hours"])
+def test_default_axis_labels_do_not_overlap(
+    factory_app: tg.Session, tmp_path: Path, case: str, preset: str | None
+) -> None:
+    """R5-figures-4, R5-figures-5: numbers, names and dates of a new graph overprinted each other."""
+    factory_app.new_project(force=True)
+    rt = RoundTrip(factory_app, tmp_path)
+    y = list(range(1, 13))
+    names = ["鋳造まま", "均質化処理", "熱間押出", "人工時効", "過時効", "溶体化"]
+    start = dt.datetime(2025, 1, 1)
+    x: List[Any] = {
+        "numbers": [-20000 + 4000 * i for i in range(11)],
+        "months": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(),
+        "names": names,
+        "days": [start + dt.timedelta(days=30 * i) for i in y],
+        "hours": [start + dt.timedelta(hours=2 * i) for i in y],
+    }[case]
+    t = rt.app.create_table("Lab", data={"x": x, "y": y[: len(x)]})
+    if case in ("days", "hours"):
+        t.set_meta("x", mode="datetime")
+    plot = rt.app.plot_bars if case in ("months", "names") else rt.app.plot_xy
+    g = plot(t, "x", "y", graph_name="lab")
+    if preset:
+        g.apply_style_preset(preset)
+
+    def labels(graph: str) -> Tuple[List[str], int]:
+        a = rt.axis(graph, "x")
+        return [s for s in a["tick_labels"] if s], a["label_rotation"]
+
+    assert "TICK_LABEL_COLLISION" not in [w["code"] for w in g.diagnose_layout()]
+    shown, angle = labels("lab")
+    assert len(shown) >= 2
+    if case in ("months", "names"):
+        assert (shown, angle < 0) == (x, True)
+    if case == "days":
+        assert all(re.fullmatch(r"\d{4}-\d\d-\d\d", s) for s in shown), shown
+    if case == "hours":
+        assert all(re.fullmatch(r"\d{4}-\d\d-\d\d\s\d\d:\d\d", s) for s in shown), shown
+    _assert_all(rt.after_each_way("lab", labels), (shown, angle))
+
+
+def test_label_angle_of_the_user_stays(rt: RoundTrip) -> None:
+    """R5-figures-4: names are turned for room, but not after an angle was asked for."""
+    t = rt.app.create_table("Ang", data={"n": [f"Specimen {i}" for i in range(9)], "y": [1] * 9})
+    g = rt.app.plot_bars(t, "n", "y", graph_name="ang")
+    assert rt.axis("ang", "x")["label_rotation"] < 0
+    g.set_axis("x", label_rotation=0)
+    # the names that are left out are reported, because a reader cannot guess them
+    left_out = [w for w in g.diagnose_layout() if w["code"] == "TICK_LABEL_COLLISION"]
+    assert left_out and "not drawn" in left_out[0]["message"]
+    _assert_all(rt.after_each_way("ang", lambda n: rt.axis(n, "x")["label_rotation"]), 0)
+
+
+def test_first_preset_gives_the_same_frame_as_the_second(rt: RoundTrip) -> None:
+    """Names turned for a moment while the preset was applied left a smaller frame behind."""
+    names = ["As-cast", "Homogenized", "Extruded", "Aged"]
+    t = rt.app.create_table("Twice", data={"g": names, "F": [1, 2, 5, 7], "M": [3, 4, 3, 2]})
+    g = rt.app.plot_stacked_bars(t, "g", ["F", "M"], graph_name="twice")
+
+    def frame() -> Any:
+        layer = g.inspect()["layers"][0]
+        return layer["canvas_rect_px"], layer["axes"]["x"]["label_rotation"]
+
+    g.apply_style_preset("isij_85mm")
+    first = frame()
+    g.apply_style_preset("isij_85mm")
+    assert first == frame()

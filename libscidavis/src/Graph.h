@@ -806,6 +806,15 @@ public slots:
 
     int labelsRotation(int axis);
     void setAxisLabelRotation(int axis, int rotation);
+    //! Whether each tick label of \a axis is wanted: a category name, or a number at a step the
+    //! user has set. The layout check reports those that are left out for lack of room.
+    bool wantsEveryTickLabel(int axis) const;
+    //! Tilts the tick labels of \a axis by 35 degrees; fitCategoryLabels() may turn category
+    //! names further. For the program: an angle the user gives goes to setAxisLabelRotation().
+    void tiltCategoryLabels(int axis);
+    //! Turns the category names of the x axes to the first of 0, -35 and -90 degrees at which
+    //! they do not overlap, unless their angle was set. Returns true if an angle changed.
+    bool fitCategoryLabels();
 
     QStringList enabledTickLabels();
     void setEnabledTickLabels(const QStringList &list);
@@ -1679,6 +1688,8 @@ private:
     QVector<double> d_custom_tick_positions[4];
     QStringList d_custom_tick_labels[4];
     double d_custom_tick_rotation[4] = { 0.0, 0.0, 0.0, 0.0 };
+    bool d_label_rotation_set[4] = {}; //!< by the user, a project or custom ticks
+    int d_min_category_tilt[4] = {};   //!< 0 or -35, see tiltCategoryLabels()
     bool d_weibull_prob_axis[4] = { false, false, false, false };
     struct PolarSeriesSpec {
         QVector<double> x;
@@ -1758,6 +1769,7 @@ private:
     void applyZeroSnapOnAutoAxes();
     //! Range and ticks of the axes with text categories.
     void layOutCategoryAxes();
+    void applyAxisLabelRotation(int axis, int rotation);
     //! Texts of the text column that names the categories of \a axis (empty: there is none).
     QStringList categoryColumnTexts(int axis) const;
     //! Category names that came from a column take its present texts; names given by hand stay.

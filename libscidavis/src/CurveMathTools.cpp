@@ -3037,8 +3037,9 @@ void thinCrowdedMatSciTicks(Graph *g)
             const QwtValueList major = div->ticks(QwtScaleDiv::MajorTick);
             bool crowded = false;
             for (int i = 0; i + 1 < major.size() && !crowded; ++i) {
-                const QSize a = pw->axisScaleDraw(ax)->label(major[i]).textSize(font);
-                const QSize b = pw->axisScaleDraw(ax)->label(major[i + 1]).textSize(font);
+                const QwtScaleDraw *sd = pw->axisScaleDraw(ax);
+                const QSize a = QwtText(axisValueText(sd, major[i])).textSize(font);
+                const QSize b = QwtText(axisValueText(sd, major[i + 1])).textSize(font);
                 const double need = horizontal ? 0.5 * (a.width() + b.width()) + 6.0
                                                : 0.4 * (a.height() + b.height());
                 crowded = std::abs(pw->transform(ax, major[i + 1]) - pw->transform(ax, major[i])) < need;

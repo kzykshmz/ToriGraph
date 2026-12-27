@@ -492,11 +492,6 @@ QString resolveCurveTitle(Graph *g, const QJsonObject &params,
 //! Throws when two of them plot the same Y column against different X data: the title does not
 //! tell them apart.
 QStringList defaultDataCurveTitles(Graph *g);
-//! Free space in pixels between two tick labels whose ticks are `distPx` apart; negative when they
-//! overlap. Slanted labels run side by side: they touch only if they are closer than their height
-//! measured across the text and closer than their width measured along it.
-double tickLabelGapPx(double distPx, const QSizeF &a, const QSizeF &b, int rotationDeg,
-                      bool horizontalAxis);
 //! Titles of the two curves of a binary method. A missing one is the first (A) / second (B) curve
 //! that is not an error bar, or the other of these two when that is the curve named explicitly.
 void resolveCurvePairTitles(Graph *g, const QJsonObject &params, const QString &keyA,

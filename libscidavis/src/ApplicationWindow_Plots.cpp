@@ -1075,7 +1075,7 @@ void ApplicationWindow::plotPareto()
         for (const QString &name : names)
             widest = qMax(widest, fm.horizontalAdvance(name + QLatin1Char(' ')));
         if (widest * names.size() > g->plotWidget()->canvas()->width())
-            g->setAxisLabelRotation(QwtPlot::xBottom, -35);
+            g->tiltCategoryLabels(QwtPlot::xBottom);
         g->setXAxisTitle(named ? srcTable->column(nameCol)->formattedAxisTitle() : tr("Row"));
         g->setYAxisTitle(srcTable->colLabel(yCol));
         g->setRightAxisTitle(tr("Cumulative percentage / %"));

@@ -19,10 +19,12 @@
 #include "FunctionDialog.h"
 #include "GraphStatsAndSurfaceFit.h"
 #include "IntDialog.h"
+#include "LayoutLint.h"
 #include "QwtErrorPlotCurve.h"
 #include "QwtHistogram.h"
 #include "RangeSelectorTool.h"
 
+#include <QRegularExpression>
 #include <gsl/gsl_statistics.h>
 
 namespace {
@@ -1103,6 +1105,167 @@ void testLongWhiskersInRange227(ApplicationWindow *mw)
     close227(ml);
     close227(t);
 }
+//! The labels drawn on the bottom axis; a check fails where two of them overlap.
+QStringList shownLabels227(Graph *g, const char *what)
+{
+    Plot *plot = g->plotWidget();
+    plot->replot();
+    const QwtScaleDraw *sd = plot->axisScaleDraw(QwtPlot::xBottom);
+    const QFont font = plot->axisWidget(QwtPlot::xBottom)->font();
+    const double turn = std::sin(std::abs(sd->labelRotation()) * 3.14159265358979 / 180.0);
+    QStringList shown;
+    double end = -1e9;
+    for (double v : sd->scaleDiv().ticks(QwtScaleDiv::MajorTick)) {
+        const QwtText text = sd->label(v);
+        if (!sd->scaleDiv().contains(v) || text.text().isEmpty())
+            continue;
+        const QSize size = text.textSize(font);
+        const double room = turn == 0.0 ? size.width() : size.height() / turn - 2.0;
+        const double at = plot->transform(QwtPlot::xBottom, v);
+        check227(at - 0.5 * room >= end,
+                 QStringLiteral("%1: '%2' overlaps '%3'")
+                         .arg(QLatin1String(what), text.text(), shown.value(shown.size() - 1)));
+        end = at + 0.5 * room;
+        shown << text.text();
+    }
+    return shown;
+}
+
+// 227v: numbers on the default page do not run into each other
+void testCrowdedNumbers227(ApplicationWindow *mw)
+{
+    const auto labels = [mw](double from, double to) {
+        QVector<double> x, y;
+        for (int i = 0; i <= 40; ++i) {
+            x << from + (to - from) * i / 40.0;
+            y << i;
+        }
+        Table *t = table227(mw, QStringLiteral("S227Num"), x, y);
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+        const QStringList shown = shownLabels227(ml->activeGraph(), "227v");
+        const int ticks = ml->activeGraph()
+                                  ->plotWidget()
+                                  ->axisScaleDiv(QwtPlot::xBottom)
+                                  ->ticks(QwtScaleDiv::MajorTick)
+                                  .size();
+        check227(shown.size() >= 3 && ticks >= shown.size(), "227v: labels " + shown.join(' '));
+        close227(ml);
+        close227(t);
+        return shown;
+    };
+    const QStringList field = labels(-20000, 20000);
+    check227(field.contains(QStringLiteral("0")) && field.contains(QStringLiteral("10000"))
+                     && field.contains(QStringLiteral("-10000")),
+             "227v: the round numbers stay: " + field.join(' '));
+    labels(0, 5e5);
+    labels(4000, 0);
+    const QStringList few = labels(0, 8);
+    check227(few.size() == 9 || few.size() == 5, "227v: labels with room all stay: " + few.join(' '));
+}
+
+// 227w: category names that have no room side by side are turned; an angle of the user stays
+void testCrowdedCategories227(ApplicationWindow *mw)
+{
+    const auto bars = [mw](const QStringList &names) {
+        Table *t = mw->newTable(QStringLiteral("S227Cat"), names.size(), 2);
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        for (int r = 0; r < names.size(); ++r) {
+            t->setText(r, 0, names[r]);
+            t->setCell(r, 1, r + 1);
+        }
+        return mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::VerticalBars);
+    };
+    const int ax = QwtPlot::xBottom;
+    const QStringList few { QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C") };
+    const QStringList alloys { QStringLiteral("As-cast"), QStringLiteral("Homogenized"),
+                               QStringLiteral("Extruded"), QStringLiteral("Overaged"),
+                               QStringLiteral("Solutionized"), QStringLiteral("Retrogressed") };
+    const QStringList japanese { QString::fromUtf8("鋳造まま"), QString::fromUtf8("均質化処理"),
+                                 QString::fromUtf8("熱間押出"), QString::fromUtf8("人工時効"),
+                                 QString::fromUtf8("過時効処理"), QString::fromUtf8("溶体化処理") };
+    QStringList many;
+    for (int i = 1; i <= 40; ++i)
+        many << QStringLiteral("Sample %1").arg(i);
+
+    MultiLayer *ml = bars(few);
+    check227(shownLabels227(ml->activeGraph(), "227w few") == few
+                     && ml->activeGraph()->labelsRotation(ax) == 0,
+             "227w: short names stay level");
+    close227(ml);
+    for (const QStringList &names : { alloys, japanese }) {
+        ml = bars(names);
+        Graph *g = ml->activeGraph();
+        const QStringList shown = shownLabels227(g, "227w names");
+        check227(shown == names && g->labelsRotation(ax) < 0,
+                 QStringLiteral("227w: angle %1: ").arg(g->labelsRotation(ax)) + shown.join(' '));
+        auto *copy = qobject_cast<MultiLayer *>(mw->clone(ml));
+        check227(copy && copy->activeGraph()->labelsRotation(ax) == g->labelsRotation(ax),
+                 "227w: angle of a copy");
+        close227(copy);
+        g->setAxisLabelRotation(ax, -20);
+        g->plotWidget()->replot();
+        check227(g->labelsRotation(ax) == -20, "227w: the angle the user has set stays");
+        close227(ml);
+    }
+    ml = bars(many);
+    const QStringList shown = shownLabels227(ml->activeGraph(), "227w many");
+    check227(shown.size() >= 8 && shown.size() < 40, "227w: 40 names: " + shown.join(' '));
+    close227(ml);
+}
+
+// 227x: the labels of a date axis are dates for whole days, and never overlap or leave the page
+void testDateLabels227(ApplicationWindow *mw)
+{
+    const auto labels = [mw](qint64 stepSeconds, int n) {
+        Table *t = mw->newTable(QStringLiteral("S227Date"), n, 2);
+        const QString y = t->colName(1);
+        auto *when = new Column(QStringLiteral("when"), SciDAVis::ColumnMode::DateTime);
+        for (int r = 0; r < n; ++r)
+            when->setDateTimeAt(r, QDateTime(QDate(2025, 1, 1), QTime(0, 0)).addSecs(r * stepSeconds));
+        when->setPlotDesignation(SciDAVis::X);
+        t->d_future_table->removeColumns(0, 1);
+        t->d_future_table->insertColumns(0, QList<Column *>() << when);
+        for (int r = 0; r < n; ++r)
+            t->setCell(r, 1, r);
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << y, Graph::Line);
+        Graph *g = ml->activeGraph();
+        const QStringList shown = shownLabels227(g, "227x");
+        // a tracker still tells the whole time
+        const QDateTime at(QDate(2025, 1, 1), QTime(0, 0, 0));
+        check227(stepSeconds >= 86400
+                         || axisValueText(g->plotWidget()->axisScaleDraw(QwtPlot::xBottom),
+                                          at.addMSecs(1234).toMSecsSinceEpoch() / 86400000.0
+                                                  + 2440587.5)
+                                    == QLatin1String("2025-01-01 00:00:01.234"),
+                 "227x: picked value "
+                         + axisValueText(g->plotWidget()->axisScaleDraw(QwtPlot::xBottom),
+                                         g->curve(0)->x(1)));
+        const LayoutLint::Report report = LayoutLint::check(ml);
+        for (const LayoutLint::TextElement &e : report.elements) {
+            check227(e.kind != LayoutLint::ElementKind::TickLabel || e.axis != QwtPlot::xBottom
+                             || (e.rect.left() >= report.page.left() && e.rect.right() <= report.page.right()),
+                     "227x: the label " + e.text + " leaves the page");
+        }
+        close227(ml);
+        close227(t);
+        return shown;
+    };
+    const QRegularExpression date(QStringLiteral("^\\d{4}-\\d\\d-\\d\\d$"));
+    const qint64 day = 86400;
+    for (qint64 step : { day, 30 * day, 1500 * day }) {
+        QStringList shown = labels(step, step == day ? 4 : 12);
+        check227(shown.size() >= 2 && shown.filter(date).size() == shown.size(),
+                 "227x: whole days: " + shown.join(' '));
+        check227(shown.removeDuplicates() == 0, "227x: a date twice: " + shown.join(' '));
+    }
+    for (qint64 step : { qint64(5), qint64(600), qint64(7200) }) {
+        const QStringList shown = labels(step, 13);
+        check227(shown.size() >= 2 && shown.filter(QStringLiteral(":")).size() == shown.size(),
+                 "227x: times: " + shown.join(' '));
+        check227(step == 5 || shown.filter(QStringLiteral(".")).isEmpty(),
+                 "227x: milliseconds that are all zero: " + shown.join(' '));
+    }
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -1134,6 +1297,9 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testErrorsFromText227(mw);
     testErrorBarsOfConvertedCurve227(mw);
     testLongWhiskersInRange227(mw);
+    testCrowdedNumbers227(mw);
+    testCrowdedCategories227(mw);
+    testDateLabels227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)
