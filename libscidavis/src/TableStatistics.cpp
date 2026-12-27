@@ -174,6 +174,19 @@ void TableStatistics::syncTargets()
     }
 }
 
+void TableStatistics::setSourceColumns(const QList<int> &columns)
+{
+    if (!d_base || d_type != TableStatistics::StatRow)
+        return;
+    d_has_source_columns = true;
+    d_source_columns.clear();
+    for (int col : columns) {
+        if (Column *c = d_base->column(col))
+            d_source_columns << c;
+    }
+    update(d_base, QString());
+}
+
 void TableStatistics::update(Table *t, const QString &colName)
 {
     if (!d_base || t != d_base)
@@ -183,29 +196,37 @@ void TableStatistics::update(Table *t, const QString &colName)
     ScopedProjectUndoSuppressor undoSuppress(d_future_table ? d_future_table->project() : nullptr);
 
     if (d_type == TableStatistics::StatRow) {
-        int columns = d_base->numCols();
+        QList<Column *> columns;
+        if (d_has_source_columns) {
+            for (const QPointer<Column> &c : d_source_columns) {
+                if (c && d_base->d_future_table->columnIndex(c) >= 0)
+                    columns << c;
+            }
+        } else {
+            for (int col = 0; col < d_base->numCols(); col++)
+                columns << d_base->column(col);
+        }
         for (int destRow = 0; destRow < d_targets.size(); destRow++) {
             int srcRow = d_targets[destRow];
 
-            QList<int> validCells;
-            for (int col = 0; col < columns; col++) {
-                Column *srcCol = d_base->column(col);
+            QList<Column *> validCells;
+            for (Column *srcCol : columns) {
                 if (srcCol && srcCol->rowCount() > srcRow
                     && srcCol->columnMode() == SciDAVis::ColumnMode::Numeric
                     && !srcCol->isInvalid(srcRow) && !srcCol->isMasked(srcRow)
                     && std::isfinite(srcCol->valueAt(srcRow)))
-                    validCells.append(col);
+                    validCells.append(srcCol);
             }
 
             column(0)->setValueAt(destRow, srcRow + 1);
-            column(1)->setValueAt(destRow, columns);
+            column(1)->setValueAt(destRow, columns.size());
             if (validCells.count() > 0) {
                 double *data = new double[validCells.count()];
                 gsl_vector *y = gsl_vector_alloc(validCells.count());
 
                 int index = 0;
-                foreach (int col, validCells) {
-                    double val = d_base->column(col)->valueAt(srcRow);
+                foreach (Column *srcCol, validCells) {
+                    double val = srcCol->valueAt(srcRow);
                     gsl_vector_set(y, index, val);
                     data[index++] = val;
                 }
@@ -391,6 +412,15 @@ QString TableStatistics::saveToString(const QString &geometry)
     s += saveCommands();
     s += saveColumnTypes();
     s += saveComments();
+    if (d_has_source_columns) {
+        s += "StatColumns";
+        for (const QPointer<Column> &c : d_source_columns) {
+            const int idx = c ? d_base->d_future_table->columnIndex(c) : -1;
+            if (idx >= 0)
+                s += "\t" + QString::number(idx);
+        }
+        s += "\n";
+    }
     s += "WindowLabel\t" + windowLabel() + "\t" + QString::number(captionPolicy()) + "\n";
     return s + "</TableStatistics>\n";
 }

@@ -49,6 +49,8 @@ public:
     Type type() const { return d_type; }
     //! return the base table of which statistics are displayed
     Table *base() const { return d_base.data(); }
+    //! StatRow: use only these columns of the base table (default: all numeric columns)
+    void setSourceColumns(const QList<int> &columns);
     // saving
     virtual QString saveToString(const QString &geometry);
     void saveToDevice(QIODevice *device, const QString &geometry);
@@ -72,6 +74,8 @@ private:
     void syncTargets();
     QList<int> d_targets;
     QList<QPointer<Column>> d_target_columns; // StatColumn: the columns of d_targets
+    bool d_has_source_columns = false; // StatRow: setSourceColumns() was called
+    QList<QPointer<Column>> d_source_columns;
 };
 
 #endif

@@ -551,7 +551,40 @@ void ApplicationWindow::showRowStatistics()
         for (int i = 0; i < t->numRows(); i++)
             if (t->isRowSelected(i, false))
                 targets << i;
+        // The selected columns; without a choice of columns (whole rows, a single column) all
+        // numeric columns except X and errors, which are no repeated measurements.
+        auto numeric = [t](int c) {
+            return t->column(c) && t->column(c)->columnMode() == SciDAVis::ColumnMode::Numeric;
+        };
+        QList<int> cols;
+        const QStringList selected = t->selectedColumns();
+        if (selected.size() < t->numCols()) {
+            for (const QString &name : selected) {
+                const int c = t->colIndex(name);
+                if (numeric(c))
+                    cols << c;
+            }
+        }
+        if (cols.size() < 2) {
+            cols.clear();
+            for (int c = 0; c < t->numCols(); ++c) {
+                const SciDAVis::PlotDesignation pd = t->colPlotDesignation(c);
+                if (numeric(c) && pd != SciDAVis::X && pd != SciDAVis::xErr
+                    && pd != SciDAVis::yErr)
+                    cols << c;
+            }
+        }
         TableStatistics *ts = newTableStatistics(t, TableStatistics::StatRow, targets);
+        if (!cols.isEmpty()) {
+            ts->setSourceColumns(cols);
+            QStringList names;
+            for (int c : cols)
+                names << t->colLabel(c).simplified();
+            if (names.size() > 6)
+                names = names.mid(0, 5) << QStringLiteral("...") << names.last();
+            ts->setWindowLabel(ts->windowLabel() + QStringLiteral(" (")
+                               + names.join(QStringLiteral(", ")) + QLatin1Char(')'));
+        }
         materializeStatsSheetInOriginMode(this, t, ts, QStringLiteral("RowStats"));
     } else if (!isNonInteractiveContext(this))
         SafeModal::warning(this, tr("Row selection error"), tr("Please select a row first!"));
