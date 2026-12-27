@@ -1086,6 +1086,51 @@ def test_pie_legend_leaves_out_empty_slices(rt: RoundTrip) -> None:
     assert _pie_legend(rt, name) == ["\\p{1}p (50.0%)", "\\p{2}q (12.5%)", "\\p{3}r (37.5%)"]
 
 
+def test_error_bars_need_a_numeric_column(rt: RoundTrip) -> None:
+    """R4-graphcore-5: cells like '±0.5' (a text column) gave bars as long as the row number."""
+    t = rt.app.create_table(
+        "Err", data={"x": [1, 2, 3], "y": [5, 6, 7], "e": ["±0.5", "±0.4", "±0.3"], "n": [1, 2, 1]}
+    )
+    for kwargs in ({"y_err_col": "e"}, {"y_err_cols": ["e"]}, {"x_err_col": "e"}):
+        with pytest.raises(tg.ToriGraphError, match="'e'"):
+            rt.app.call("plot.xy", table="Err", x_col="x", y_cols=["y"], **kwargs)
+    g = rt.app.plot_xy(t, "x", ["y"])
+    with pytest.raises(tg.ToriGraphError, match="'e'"):
+        g.add_error_bars("e")
+    assert g.add_error_bars("n")["ok"]
+
+
+def test_pole_figure_prints_a_small_maximum(rt: RoundTrip) -> None:
+    """R4-graphcore-7: 'max = 0' beside a colour bar up to 0.45."""
+    alpha = [a for a in range(0, 91, 10) for _ in range(0, 360, 30)]
+    beta = [b for _ in range(0, 91, 10) for b in range(0, 360, 30)]
+    for top, shown in ((0.45, r"0\.45"), (1.4, "1.4"), (12345, "12345")):
+        values = [0.05 * top] * len(alpha)
+        values[36] = top
+        t = rt.app.create_table("Pole", data={"a": alpha, "b": beta, "i": values})
+        name = rt.app.plot_pole_figure(t, "a", "b", "i", mrd=False).name
+        texts = " ".join(m["text"] for m in _inspected(rt, name)["text_markers"])
+        assert re.search(rf"max = ({shown}) ", texts), texts
+
+
+def test_normalised_curves_ignore_masked_points(rt: RoundTrip) -> None:
+    """R4-graphcore-11: a masked outlier left the curve flat at 0.02 of its band."""
+    t = rt.app.create_table("Mask", data={"x": list(range(6)), "a": [0, 1, 2, 1, 100, 0]})
+    t.mask_rows([4])
+    name = rt.app.plot_waterfall(t, "x", ["a"], normalize=True).name
+
+    def top() -> float:
+        return round(float(_inspected(rt, name)["curves"][0]["data_bounds"]["y_max"]), 6)
+
+    assert top() == 1
+    t.unmask_rows([4])
+    assert top() == 1
+    assert _inspected(rt, name)["curves"][0]["valid_points"] == 6
+    t.set_cell(4, "a", 200)
+    t.mask_rows([4])
+    assert top() == 1
+
+
 def test_category_axis_survives_a_cell_edit(rt: RoundTrip) -> None:
     """R4-workflow-5: 0.5..4.5 became 0..5 with minor ticks until the project was reopened."""
     names = ["T4", "T6", "T73", "RRA"]

@@ -198,6 +198,17 @@ using namespace rpc_internal;
 
 namespace {
 
+//! The column of the error values; a text column (cells like "±0.5") is refused.
+int resolveErrorColumn(Table *t, const QJsonValue &spec)
+{
+    const int idx = resolveColumnIndex(t, spec, true);
+    if (t->column(idx)->columnMode() == SciDAVis::ColumnMode::Text)
+        throwInvalidParams(QStringLiteral("Column '%1' of table '%2' holds text; error bars need a "
+                                          "numeric column.")
+                                   .arg(t->colLabel(idx), t->name()));
+    return idx;
+}
+
 // C++17 SFINAE trait dispatchers for w1 / w2 contracts
 template <typename B, typename = void>
 struct HasBarCurveSetStacked : std::false_type {};
@@ -3039,7 +3050,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 for (int k = 0; k < nErr; ++k) {
                     if (errArr[k].isNull() || errArr[k].isUndefined())
                         continue;
-                    const int yeIdx = resolveColumnIndex(t, errArr[k], true);
+                    const int yeIdx = resolveErrorColumn(t, errArr[k]);
                     if (!xFull.isEmpty())
                         g->addErrorBars(xFull, yFullCols[k], t, fullColumnName(t, yeIdx), valErrDir);
                     else
@@ -3054,7 +3065,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     for (int k = 0; k < nErr; ++k) {
                         if (errArr[k].isNull() || errArr[k].isUndefined())
                             continue;
-                        const int yeIdx = resolveColumnIndex(t, errArr[k], true);
+                        const int yeIdx = resolveErrorColumn(t, errArr[k]);
                         if (!xFull.isEmpty())
                             g->addErrorBars(xFull, yFullCols[k], t, fullColumnName(t, yeIdx),
                                             valErrDir);
@@ -3062,7 +3073,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                             g->addErrorBars(yFullCols[k], t, fullColumnName(t, yeIdx), valErrDir);
                     }
                 } else {
-                    const int yeIdx = resolveColumnIndex(t, yev, true);
+                    const int yeIdx = resolveErrorColumn(t, yev);
                     for (const QString &yFull : yFullCols) {
                         if (!xFull.isEmpty())
                             g->addErrorBars(xFull, yFull, t, fullColumnName(t, yeIdx), valErrDir);
@@ -3073,7 +3084,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             }
             if (params.contains(QStringLiteral("x_err_col"))
                 && !params.value(QStringLiteral("x_err_col")).isNull()) {
-                const int xeIdx = resolveColumnIndex(t, params.value(QStringLiteral("x_err_col")), true);
+                const int xeIdx = resolveErrorColumn(t, params.value(QStringLiteral("x_err_col")));
                 if (!xFull.isEmpty())
                     g->addErrorBars(xFull, yFullCols.first(), t, fullColumnName(t, xeIdx), 0);
             }
@@ -3318,7 +3329,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         }
         if (!t)
             t = resolveTable(d_app, params);
-        const int errIdx = resolveColumnIndex(t, params.value(QStringLiteral("err_col")), true);
+        const int errIdx = resolveErrorColumn(t, params.value(QStringLiteral("err_col")));
         const QString dirStr = optionalJsonString(params, QStringLiteral("direction")).trimmed().toLower();
         if (!dirStr.isEmpty() && dirStr != QStringLiteral("y")
             && dirStr != QStringLiteral("vertical") && dirStr != QStringLiteral("v")

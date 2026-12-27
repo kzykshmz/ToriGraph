@@ -32,6 +32,7 @@
 #include <QPainter>
 #include <QLocale>
 #include <cmath>
+#include <limits>
 #include <qwt_scale_map.h>
 
 #include <gsl/gsl_errno.h>
@@ -189,6 +190,25 @@ void computeNiceHistogramBins(double minVal, double maxVal, int sampleCount, dou
     outNumBins = nBins;
 }
 
+//! Counts \a v. A value on an edge belongs to the bin above it, also when the edge was rounded to
+//! just above the value (3 * 0.1 > 0.3).
+void countValue(gsl_histogram *h, double v)
+{
+    const auto onEdge = [v](double edge, double width) {
+        return edge >= v
+                && edge - v <= qMax(2e-9 * width,
+                                    4.0 * std::numeric_limits<double>::epsilon() * std::fabs(edge));
+    };
+    size_t bin = 0;
+    if (v >= h->range[0] && v < h->range[h->n] && gsl_histogram_find(h, v, &bin) == GSL_SUCCESS) {
+        const double edge = h->range[bin + 1];
+        if (bin + 1 < h->n && onEdge(edge, edge - h->range[bin]))
+            v = edge;
+    } else if (onEdge(h->range[0], h->range[1] - h->range[0])) {
+        v = h->range[0];
+    }
+    gsl_histogram_increment(h, v);
+}
 } // namespace
 
 QwtHistogram::QwtHistogram(Table *t, const QString &name, int startRow, int endRow)
@@ -506,7 +526,7 @@ bool QwtHistogram::loadData()
     }
 
     for (int i = 0; i < size; i++)
-        gsl_histogram_increment(h, Y[i]);
+        countValue(h, Y[i]);
 
     std::vector<double> X(n);
     Y.resize(n);
@@ -579,7 +599,7 @@ void QwtHistogram::initData(const QVector<double> &Y, int size)
     }
 
     for (double v : finiteY)
-        gsl_histogram_increment(h, v);
+        countValue(h, v);
 
     std::vector<double> x(n), y(n);
     for (int i = 0; i < n; i++) {

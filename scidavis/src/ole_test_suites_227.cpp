@@ -828,6 +828,59 @@ void testTitleLongerThanAxis227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227p: a value on a bin edge is counted in the bin above it, whatever the edge rounds to
+void testValuesOnBinEdges227(ApplicationWindow *mw)
+{
+    for (double shift : { 0.0, -0.5, 1000.0 }) {
+        QVector<double> v;
+        for (int i = 1; i <= 10; ++i)
+            for (int k = 0; k < 5; ++k)
+                v << QString::number(shift + 0.1 * i, 'f', 1).toDouble();
+        Table *t = table227(mw, QStringLiteral("S227Edges"), v, v);
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Histogram);
+        auto *h = ml ? dynamic_cast<QwtHistogram *>(ml->activeGraph()->curve(0)) : nullptr;
+        check227(h != nullptr, "227p: histogram created");
+        if (!h)
+            return;
+        const auto counts = [&] {
+            QStringList c;
+            for (int i = 0; i < h->dataSize(); ++i)
+                c << QString::number(h->y(i));
+            return c.join(' ');
+        };
+        const QString automatic = counts().remove(QStringLiteral("0 ")).remove(QStringLiteral(" 0"));
+        check227(automatic == QStringLiteral("5 5 5 5 5 5 5 5 5 5"),
+                 QStringLiteral("227p: automatic bins from %1: %2").arg(shift).arg(counts()));
+        h->setBinning(false, 0.1, shift, shift + 1.2);
+        h->loadData();
+        check227(counts() == QLatin1String("0 5 5 5 5 5 5 5 5 5 5 0"),
+                 QStringLiteral("227p: bins of 0.1 from %1: %2").arg(shift).arg(counts()));
+        // values inside the bins stay there, right up to the edge
+        h->setBinning(false, 0.1 + 1e-7, shift, shift + 1.2);
+        h->loadData();
+        check227(counts().startsWith(QLatin1String("5 5 5 5")),
+                 QStringLiteral("227p: bins just wider than 0.1 from %1: %2").arg(shift).arg(counts()));
+        close227(ml);
+        close227(t);
+    }
+
+    QVector<double> x, y;
+    for (int i = 1; i <= 10; ++i) {
+        for (int j = 1; j <= 10; ++j) {
+            x << QString::number(0.1 * i, 'f', 1).toDouble();
+            y << QString::number(0.1 * j - 0.6, 'f', 1).toDouble();
+        }
+    }
+    for (bool width : { true, false }) {
+        const ExtraPlotTypes::Density2DResult r = width
+                ? ExtraPlotTypes::binDensity2D(x, y, 0, 0, 0.1, 0.1)
+                : ExtraPlotTypes::binDensity2D(x, y, 10, 10);
+        check227(r.valid && r.binsX == 10 && r.binsY == 10 && r.counts.count(1.0) == 100,
+                 QStringLiteral("227p: density with a bin %1: %2 x %3 bins, %4 cells of 1 point")
+                         .arg(width ? "width" : "number").arg(r.binsX).arg(r.binsY)
+                         .arg(r.counts.count(1.0)));
+    }
+}
 
 // 227q: a tick label formula may call functions whose name contains an x
 void testTickFormula227(ApplicationWindow *mw)
@@ -927,6 +980,53 @@ void testFunctionFormulas227(ApplicationWindow *mw)
         close227(ml);
     }
 }
+// 227s: a text column never becomes an invented error (it gave the number of the row)
+void testErrorsFromText227(ApplicationWindow *mw)
+{
+    Table *t = mw->newTable(QStringLiteral("S227Err"), 3, 3);
+    for (int r = 0; r < 3; ++r) {
+        t->setCell(r, 0, r);
+        t->setCell(r, 1, 10.0 + r);
+    }
+    t->column(2)->setColumnMode(SciDAVis::ColumnMode::Text);
+    t->column(2)->setTextAt(0, QString::fromUtf8("\xc2\xb1" "0.5"));
+    t->column(2)->setTextAt(1, QStringLiteral("0.4"));
+    t->column(2)->setTextAt(2, QStringLiteral("n/a"));
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g && g->addErrorBars(t->colName(1), t, t->colName(2)), "227s: error bars added");
+    if (!g)
+        return;
+    const auto *er = dynamic_cast<const QwtErrorPlotCurve *>(g->curve(1));
+    check227(er && er->dataSize() == 3 && std::isnan(er->errors()[0])
+                     && qAbs(er->errors()[1] - 0.4) < 1e-12 && std::isnan(er->errors()[2]),
+             "227s: errors read from a text column");
+    close227(ml);
+    close227(t);
+}
+// 227u: the axis shows the whole whiskers of a box whose whiskers are a number of SD or SE
+void testLongWhiskersInRange227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Whisk"), { 1, 2, 3 }, { 10, 11, 12 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Box);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    auto *box = g ? dynamic_cast<BoxCurve *>(g->curve(0)) : nullptr;
+    check227(box, "227u: box plot");
+    if (!box)
+        return;
+    const auto shows = [&](double lo, double hi) {
+        g->plotWidget()->replot();
+        const QwtScaleDiv *d = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
+        return d->lowerBound() <= lo && d->upperBound() >= hi;
+    };
+    box->setWhiskersRange(BoxCurve::SD, 3.0); // mean 11, SD 1
+    check227(shows(8.0, 14.0), "227u: whiskers of 3 SD are cut off");
+    box->setWhiskersRange(BoxCurve::None, 0.0);
+    box->setBoxRange(BoxCurve::SD, 4.0);
+    check227(shows(7.0, 15.0), "227u: a box of 4 SD is cut off");
+    close227(ml);
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -951,8 +1051,11 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testSmallCustomZRange227(mw);
     testGraphOfSmallValues227(mw);
     testTitleLongerThanAxis227(mw);
+    testValuesOnBinEdges227(mw);
     testTickFormula227(mw);
     testFunctionFormulas227(mw);
+    testErrorsFromText227(mw);
+    testLongWhiskersInRange227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

@@ -986,7 +986,7 @@ ExtraPlotTypes::plotHistogramCumulative(ApplicationWindow *app, Table *t, const 
     constexpr int kMaxBins = 10000;
     if (binWidth > 0.0 && std::isfinite(binWidth)) {
         const double effBegin = (!std::isfinite(begin) || begin > vMin)
-                ? std::floor(vMin / binWidth) * binWidth
+                ? std::floor(vMin / binWidth + 1e-9) * binWidth
                 : begin;
         const double span = (vMax - effBegin) / binWidth;
         if (!std::isfinite(effBegin) || !std::isfinite(span) || !(span < double(kMaxBins))) {
@@ -1023,9 +1023,9 @@ ExtraPlotTypes::plotHistogramCumulative(ApplicationWindow *app, Table *t, const 
     }
     if (binWidth > 0.0 && std::isfinite(binWidth)) {
         if (!std::isfinite(begin) || begin > vMin)
-            begin = std::floor(vMin / binWidth) * binWidth;
+            begin = std::floor(vMin / binWidth + 1e-9) * binWidth;
         int nb = qMax(1, int(std::ceil((vMax - begin) / binWidth)));
-        if (begin + nb * binWidth <= vMax)
+        if ((vMax - begin) / binWidth >= nb - 1e-9)
             ++nb;
         if (nb > kMaxBins) {
             res.error = trE11("Too many bins (at most 10,000); use a larger bin width.");
@@ -2134,18 +2134,24 @@ ExtraPlotTypes::Density2DResult ExtraPlotTypes::binDensity2D(const QVector<doubl
     }
     const int nAuto = qBound(5, int(std::ceil(2.0 * std::cbrt(double(nv)))), 256);
     constexpr int kMaxBins = 4096;
+    // a value on an edge belongs to the bin above it, whatever the edge was rounded to
+    const auto binOf = [](double v, double start, double w) {
+        const double rounding = 4.0 * std::numeric_limits<double>::epsilon()
+                * qMax(std::fabs(v), std::fabs(start)) / w;
+        return std::floor((v - start) / w + qMin(0.01, qMax(1e-9, rounding)));
+    };
     auto axis = [&](double lo, double hi, int bins, double width, double &start, double &w,
                     int &nb) -> bool {
         if (width > 0.0 && std::isfinite(width)) {
             w = width;
-            start = std::floor(lo / w) * w;
+            start = binOf(lo, 0.0, w) * w;
             if (!std::isfinite(start))
                 return false;
             const double span = (hi - start) / w;
             if (!(span < double(kMaxBins)) || !std::isfinite(span))
                 return false;
             nb = qMax(1, int(std::ceil(span)));
-            if (start + nb * w <= hi) // [a, b) bins: a value on the last edge needs one more
+            if (binOf(hi, start, w) >= nb) // [a, b) bins: a value on the last edge needs one more
                 ++nb;
             return nb <= kMaxBins;
         }
@@ -2188,10 +2194,10 @@ ExtraPlotTypes::Density2DResult ExtraPlotTypes::binDensity2D(const QVector<doubl
         const double fy = (yv - y0) * iy;
         const int bx = (!std::isfinite(fx) || fx < 0.0)
                 ? 0
-                : (fx >= double(nbx) ? nbx - 1 : int(std::floor(fx)));
+                : (fx >= double(nbx) ? nbx - 1 : qMin(nbx - 1, int(binOf(xv, x0, wx))));
         const int by = (!std::isfinite(fy) || fy < 0.0)
                 ? 0
-                : (fy >= double(nby) ? nby - 1 : int(std::floor(fy)));
+                : (fy >= double(nby) ? nby - 1 : qMin(nby - 1, int(binOf(yv, y0, wy))));
         c[by * nbx + bx] += 1.0;
     }
     r.n = nv;
@@ -2601,8 +2607,10 @@ ExtraPlotTypes::PoleFigureResult buildPoleFigure(ApplicationWindow *app, const P
     if (!opt.label.trimmed().isEmpty())
         summary += opt.label.trimmed() + QStringLiteral(" ");
     summary += QString::fromLatin1(projectionName(opt.projection)) + QStringLiteral("\n");
+    // whole counts, but 4 digits of small intensities (0.45 is not 0)
+    const bool digits = !opt.normalizeMRD && std::fabs(res.maxValue) < 1000.0;
     summary += QStringLiteral("max = %1%2 (<i>α</i> = %3°, <i>β</i> = %4°)")
-                       .arg(res.maxValue, 0, 'f', opt.normalizeMRD ? 2 : 0)
+                       .arg(res.maxValue, 0, digits ? 'g' : 'f', digits ? 4 : (opt.normalizeMRD ? 2 : 0))
                        .arg(opt.normalizeMRD ? QStringLiteral(" MRD") : QString())
                        .arg(res.maxAlpha, 0, 'g', 4)
                        .arg(res.maxBeta, 0, 'g', 4);

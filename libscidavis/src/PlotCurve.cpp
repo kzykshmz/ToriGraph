@@ -1016,17 +1016,9 @@ void PlotCurve::applyStackTransformToCurrentData()
     if (d_norm01) {
         if (d_raw_y_backup.size() != n)
             d_raw_y_backup = ys;
-        double minY = 1e300;
-        double maxY = -1e300;
-        for (int i = 0; i < n; ++i) {
-            if (std::isfinite(ys[i])) {
-                if (ys[i] < minY)
-                    minY = ys[i];
-                if (ys[i] > maxY)
-                    maxY = ys[i];
-            }
-        }
-        const double span = (maxY > minY) ? (maxY - minY) : 0.0;
+        double minY = 0.0;
+        double span = 0.0;
+        stackNormalizeRange(&minY, &span);
         for (int i = 0; i < n; ++i) {
             if (std::isfinite(ys[i]))
                 ys[i] = (span > 1e-300) ? ((ys[i] - minY) / span) : 0.0;
@@ -1073,17 +1065,25 @@ bool PlotCurve::stackNormalizeRange(double *minY, double *span) const
 {
     if (!d_norm01 || d_raw_y_backup.isEmpty() || d_raw_y_backup.size() != dataSize())
         return false;
-    // Same range as applyStackTransformToCurrentData() normalises with.
+    const auto *dc = dynamic_cast<const DataCurve *>(this);
+    Column *xCol = nullptr;
+    Column *yCol = nullptr;
+    if (dc && dc->hasAnyMaskedPoints())
+        dc->resolveColumns(xCol, yCol);
     double lo = 1e300;
     double hi = -1e300;
-    for (double v : d_raw_y_backup) {
-        if (std::isfinite(v)) {
-            if (v < lo)
-                lo = v;
-            if (v > hi)
-                hi = v;
+    const auto scan = [&](bool masked) {
+        for (int i = 0; i < d_raw_y_backup.size(); ++i) {
+            const double v = d_raw_y_backup[i];
+            if (std::isfinite(v) && (masked || !dc || !dc->isPointMaskedFast(i, xCol, yCol))) {
+                lo = qMin(lo, v);
+                hi = qMax(hi, v);
+            }
         }
-    }
+    };
+    scan(false);
+    if (!(hi >= lo))
+        scan(true); // only masked points
     if (!(hi >= lo))
         return false;
     if (minY)
