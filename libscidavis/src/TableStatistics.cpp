@@ -363,12 +363,34 @@ void TableStatistics::removeCol(const QString &col)
     for (int c = 0; c < d_targets.size(); c++) {
         if (col == prefix + text(c, 0)) {
             d_targets.removeAt(c);
-            d_target_columns.removeAt(c);
+            d_removed_columns.append(qMakePair(d_target_columns.takeAt(c), c));
             d_future_table->removeRows(c, 1);
             break;
         }
     }
     syncTargets();
+}
+
+void TableStatistics::restoreRemovedCols()
+{
+    if (!d_base || d_type == TableStatistics::StatRow)
+        return;
+    ScopedProjectUndoSuppressor undoSuppress(d_future_table ? d_future_table->project() : nullptr);
+    // last removed first, so that every row returns to the place it was taken from
+    for (int i = d_removed_columns.size() - 1; i >= 0; --i) {
+        Column *col = d_removed_columns.at(i).first;
+        const int idx = col ? d_base->d_future_table->columnIndex(col) : -1;
+        if (col && idx < 0)
+            continue; // still removed
+        const int row = qMin(d_removed_columns.at(i).second, d_targets.size());
+        d_removed_columns.removeAt(i);
+        if (!col)
+            continue; // deleted: its removal can no longer be undone
+        d_targets.insert(row, idx);
+        d_target_columns.insert(row, col);
+        d_future_table->insertRows(row, 1);
+        update(d_base, d_base->colName(idx));
+    }
 }
 
 QString TableStatistics::saveToString(const QString &geometry)

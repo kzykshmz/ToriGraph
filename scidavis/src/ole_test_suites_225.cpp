@@ -1555,6 +1555,55 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225r: Undo of removed columns brings their rows back into the live column statistics
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Stat225r", { "A", "B", "C", "D" }, { 0, 1, 2, 3 });
+        for (int r = 0; r < 4; ++r) {
+            t->setCell(r, 1, 10 * r);
+            t->setCell(r, 2, 100 * r);
+            t->setCell(r, 3, 1000 * r);
+        }
+        TableStatistics *st = app.newTableStatistics(t, TableStatistics::StatColumn,
+                                                     QList<int>() << 1 << 2 << 3);
+        auto state = [&]() {
+            QStringList s;
+            for (int r = 0; r < st->numRows(); ++r)
+                s << st->text(r, 0) + QLatin1Char('=') + QString::number(st->cell(r, 2));
+            return s.join(QLatin1Char(' '))
+                    + st->saveToString(QString()).section(QStringLiteral("Targets"), 1, 1)
+                              .section(QLatin1Char('\n'), 0, 0);
+        };
+        auto expect = [&](const char *want, const char *what) {
+            if (state() != QLatin1String(want))
+                std::cerr << "  [225r] " << state().toStdString() << std::endl;
+            check225(state() == QLatin1String(want), what);
+        };
+        const char *all = "B=15 C=150 D=1500\t1\t2\t3";
+        expect(all, "225r: before");
+        app.activateSubWindow(t);
+        t->d_future_table->removeColumns(1, 2);
+        expect("D=1500\t1", "225r: two columns removed");
+        app.undo();
+        expect(all, "225r: Undo of removing two columns");
+        app.redo();
+        expect("D=1500\t1", "225r: Redo");
+        app.undo();
+        expect(all, "225r: Undo again");
+        t->d_future_table->removeColumns(1, 1);
+        t->d_future_table->removeColumns(2, 1);
+        expect("C=150\t1", "225r: two columns removed one after the other");
+        app.undo();
+        expect("C=150 D=1500\t1\t2", "225r: Undo of the second removal");
+        app.undo();
+        expect(all, "225r: Undo of the first removal");
+        t->setCell(0, 1, 40);
+        expect("B=25 C=150 D=1500\t1\t2\t3", "225r: a restored row follows its column");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;

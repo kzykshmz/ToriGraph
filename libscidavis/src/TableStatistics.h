@@ -60,6 +60,9 @@ public slots:
     void renameCol(const QString &, const QString &);
     //! remove statistics of removed columns (to be connected with Table::removedCol)
     void removeCol(const QString &);
+    //! bring back the statistics of removed columns that are in the base table again after Undo
+    //! (to be connected with future::Table::columnsInserted)
+    void restoreRemovedCols();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event);
@@ -72,6 +75,8 @@ private:
     void syncTargets();
     QList<int> d_targets;
     QList<QPointer<Column>> d_target_columns; // StatColumn: the columns of d_targets
+    //! StatColumn: removed target columns and the rows they had, in the order of removal
+    QList<QPair<QPointer<Column>, int>> d_removed_columns;
 };
 
 #endif
