@@ -2576,11 +2576,10 @@ QwtPlotCurve *GraphStatsAndSurfaceFit::addConfidenceEllipse(ApplicationWindow *a
                     continue;
             }
         }
-        double px = src->x(i);
-        double py = src->y(i);
-        if (std::isfinite(px) && std::isfinite(py)) {
-            xs.push_back(px);
-            ys.push_back(py);
+        const QPointF p = PlotCurve::dataPoint(src, i);
+        if (std::isfinite(p.x()) && std::isfinite(p.y())) {
+            xs.push_back(p.x());
+            ys.push_back(p.y());
         }
     }
 
@@ -2666,6 +2665,7 @@ QwtPlotCurve *GraphStatsAndSurfaceFit::addConfidenceEllipse(ApplicationWindow *a
     DataCurve *ellipseCurve = new DataCurve(backing, tblName + "_" + colX->name(),
                                             tblName + "_" + colY->name());
     ellipseCurve->setData(ex.data(), ey.data(), kPts);
+    ellipseCurve->followStackTransform(src, true);
     QColor c = predictionEllipse ? QColor(30, 110, 200) : QColor(210, 40, 40);
     ellipseCurve->setPen(QPen(c, 2, predictionEllipse ? Qt::DashLine : Qt::SolidLine));
     QColor fillC = c;

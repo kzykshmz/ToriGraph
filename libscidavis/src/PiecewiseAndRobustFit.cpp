@@ -188,10 +188,9 @@ static bool extractUnmaskedSortedXY(QwtPlotCurve *c, std::vector<double> &xv, st
     for (int i = 0; i < nTotal; ++i) {
         if (dc && dc->isPointMasked(i))
             continue;
-        const double px = c->x(i);
-        const double py = c->y(i);
-        if (std::isfinite(px) && std::isfinite(py))
-            pts.emplace_back(px, py);
+        const QPointF p = PlotCurve::dataPoint(c, i);
+        if (std::isfinite(p.x()) && std::isfinite(p.y()))
+            pts.emplace_back(p.x(), p.y());
     }
     if (pts.empty())
         return false;
@@ -281,8 +280,10 @@ static QwtPlotCurve *addFittedLineToGraph(ApplicationWindow *app, Graph *g, cons
     if (!formulaDesc.isEmpty())
         fc->setFormula(formulaDesc);
     // フィットした曲線と同じ軸に付ける（右軸の曲線のフィットが左軸に付いて範囲を変えないように）。
-    if (source && g->curveIndex(const_cast<QwtPlotCurve *>(source)) >= 0)
+    if (source && g->curveIndex(const_cast<QwtPlotCurve *>(source)) >= 0) {
+        fc->followStackTransform(source, true);
         fc->setAxis(source->xAxis(), source->yAxis());
+    }
     g->insertPlotItem(fc, Graph::Line);
     g->addFitCurve(fc);
     g->replot();
@@ -575,8 +576,8 @@ struct DialogPreviewCurveGuard
             curve = nullptr;
         }
     }
-    void showData(const QString &srcCurveTitle, const std::vector<double> &gx,
-                  const std::vector<double> &gy, const QColor &color)
+    void showData(const QString &srcCurveTitle, std::vector<double> gx, std::vector<double> gy,
+                  const QColor &color)
     {
         if (!graph || !graph->plotWidget() || gx.size() < 2 || gy.size() != gx.size()) {
             clear();
@@ -588,8 +589,10 @@ struct DialogPreviewCurveGuard
             curve->attach(graph->plotWidget());
         }
         curve->setPen(QPen(color, 2, Qt::DashLine));
-        if (QwtPlotCurve *src = resolveCurveOnGraph(graph, srcCurveTitle))
+        if (QwtPlotCurve *src = resolveCurveOnGraph(graph, srcCurveTitle)) {
             curve->setAxis(src->xAxis(), src->yAxis());
+            PlotCurve::toShown(src, gx, gy);
+        }
         curve->setData(gx.data(), gy.data(), static_cast<int>(gx.size()));
         graph->replot();
     }

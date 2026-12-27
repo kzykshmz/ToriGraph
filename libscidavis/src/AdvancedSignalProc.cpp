@@ -390,10 +390,9 @@ bool extractSortedSignalXY(Graph *g, const QString &curveTitle,
                     continue;
             }
         }
-        const double xv = c->x(i);
-        const double yv = c->y(i);
-        if (std::isfinite(xv) && std::isfinite(yv))
-            pts.emplace_back(xv, yv);
+        const QPointF p = PlotCurve::dataPoint(c, i);
+        if (std::isfinite(p.x()) && std::isfinite(p.y()))
+            pts.emplace_back(p.x(), p.y());
     }
 
     if (pts.size() < 2)
@@ -465,10 +464,9 @@ bool extractUniformSignal(Graph *g, const QString &curveTitle,
                     continue;
             }
         }
-        const double tv = c->x(i);
-        const double yv = c->y(i);
-        if (std::isfinite(tv) && std::isfinite(yv))
-            pts.emplace_back(tv, yv);
+        const QPointF p = PlotCurve::dataPoint(c, i);
+        if (std::isfinite(p.x()) && std::isfinite(p.y()))
+            pts.emplace_back(p.x(), p.y());
     }
 
     if (pts.size() < 2)

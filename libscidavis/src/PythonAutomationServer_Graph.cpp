@@ -4904,8 +4904,9 @@ void sanitizeGraphFunctionCurves(ApplicationWindow *app, Graph *g)
         colY->setPlotDesignation(SciDAVis::Y);
         colY->setComment(cleanTitle);
         for (int k = 0; k < n; ++k) {
-            xv[static_cast<size_t>(k)] = fc->x(k);
-            yv[static_cast<size_t>(k)] = fc->y(k);
+            const QPointF p = PlotCurve::dataPoint(fc, k);
+            xv[static_cast<size_t>(k)] = p.x();
+            yv[static_cast<size_t>(k)] = p.y();
             colX->setValueAt(k, xv[static_cast<size_t>(k)]);
             colY->setValueAt(k, yv[static_cast<size_t>(k)]);
         }
@@ -4934,6 +4935,7 @@ void sanitizeGraphFunctionCurves(ApplicationWindow *app, Graph *g)
         auto *dc = new DataCurve(backing, tblName + QStringLiteral("_") + colX->name(),
                                  tblName + QStringLiteral("_") + colY->name(), 0, n - 1);
         dc->setData(xv.data(), yv.data(), n);
+        dc->followStackTransform(fc, true);
         dc->setPen(savedPen);
         dc->setBrush(savedBrush);
         dc->setSymbol(savedSym);

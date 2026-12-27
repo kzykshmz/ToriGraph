@@ -81,6 +81,9 @@ public:
     //! normalisation works from) as it is. For a curve that already holds  src's displayed
     //! points (Graph::copy): applying the offset / normalisation again would transform them twice.
     void copyStackTransform(const PlotCurve *src);
+    //! Applies the stack offset and normalisation of \a src to this curve, whose points are still
+    //! in data coordinates (copyStackTransform() is for points copied as shown).
+    void applyStackTransformOf(const PlotCurve *src);
     //! While 0-1 normalisation is active: minimum and span of the raw (untransformed) Y values
     //! the normalisation maps to 0..1. Returns false when normalisation is off or its source
     //! values are not available.
@@ -89,6 +92,23 @@ public:
     //! undoing the stack offset and, for a normalised curve, the 0-1 scaling. Returns false when
     //! the scaling cannot be undone (no raw range, or all raw Y values equal).
     bool displayToRaw(double dispX, double dispY, double *rawX, double *rawY) const;
+    //! Point \a i of \a c in its data coordinates: the values without the stack offset and the
+    //! 0-1 normalisation, which are display settings. Every analysis reads the points this way.
+    static QPointF dataPoint(const QwtPlotCurve *c, int i);
+    //! Where the graph shows the point (x, y) given in the data coordinates of \a c.
+    static QPointF shownPoint(const QwtPlotCurve *c, double x, double y);
+    //! The reverse: data coordinates of a position (x, y) on the graph, e.g. of a mouse click.
+    static QPointF dataAt(const QwtPlotCurve *c, double x, double y);
+    //! shownPoint() for all points of a preview line.
+    static void toShown(const QwtPlotCurve *c, std::vector<double> &x, std::vector<double> &y);
+    //! Shows this curve, computed from the data of \a src, at the place of \a src: with its stack
+    //! offset and, when \a src is normalised, on its 0-1 scale (\a sameScale, for a result in the
+    //! units of \a src such as a fit) or on a 0-1 scale of its own (a derivative ...).
+    void followStackTransform(const QwtPlotCurve *src, bool sameScale);
+    //! Y range that the 0-1 normalisation maps to 0..1 instead of the curve's own (span 0: own).
+    void setStackNormalizeSource(double minY, double span);
+    double stackNormalizeSourceMin() const { return d_norm_src_min; }
+    double stackNormalizeSourceSpan() const { return d_norm_src_span; }
 
     using QwtPlotCurve::draw;
     void draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
@@ -131,6 +151,8 @@ public:
     //! maxXValue() ...) is wider, it leaves room for the drawn symbols, bars or boxes; and a
     //! QRectF keeps a width, so even its right() can round to just below the last point.
     static DataBounds dataBounds(const QwtPlotCurve *c);
+    //! The same in data coordinates (see dataPoint()): what an analysis range starts from.
+    static DataBounds rawDataBounds(const QwtPlotCurve *c);
 
     //! Axis-break geometry for this curve's axes: data-space break interval plus the
     //! device-pixel gap band [xLo, xHi] / [yLo, yHi] that drawing must not bridge.
@@ -207,6 +229,10 @@ protected:
     double d_applied_dx;
     double d_applied_dy;
     bool d_norm01;
+    double d_norm_src_min = 0.0;
+    double d_norm_src_span = 0.0;
+    double d_norm_min = 0.0; //!< range that applyStackTransformToCurrentData() normalised with
+    double d_norm_span = -1.0; //!< negative: none
     int d_symbol_skip;
     int d_drop_line_flags = DropLineNone;
     QVector<double> d_raw_y_backup;

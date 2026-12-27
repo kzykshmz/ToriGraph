@@ -62,6 +62,7 @@ public:
 
 protected:
     QString logInfo() override;
+    bool resultHasSourceUnits() const override { return false; }
 
 private:
     void init();

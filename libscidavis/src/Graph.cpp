@@ -1111,8 +1111,9 @@ void Graph::createTable(const QwtPlotCurve *curve)
     xCol->setPlotDesignation(SciDAVis::X);
     yCol->setPlotDesignation(SciDAVis::Y);
     for (int i = 0; i < size; i++) {
-        xCol->setValueAt(i, curve->x(i));
-        yCol->setValueAt(i, curve->y(i));
+        const QPointF p = PlotCurve::dataPoint(curve, i);
+        xCol->setValueAt(i, p.x());
+        yCol->setValueAt(i, p.y());
     }
     QString legend = tr("Data set generated from curve") + ": " + curve->title().text();
     emit createTable(tr("Curve data %1").arg(1), legend, QList<Column *>() << xCol << yCol);

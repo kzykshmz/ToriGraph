@@ -675,8 +675,10 @@ QString Graph::saveCurves()
                     if (fc->dataSize() > 0 && fc->dataSize() <= 20000) {
                         s += "<sampled_xy>\n";
                         for (int k = 0; k < fc->dataSize(); ++k) {
-                            s += QString::number(fc->x(k), 'g', 15) + "\t"
-                                    + QString::number(fc->y(k), 'g', 15) + "\n";
+                            // <ToriBackbones stackOffsets> applies the offset again
+                            const QPointF p = PlotCurve::dataPoint(fc, k);
+                            s += QString::number(p.x(), 'g', 15) + "\t"
+                                    + QString::number(p.y(), 'g', 15) + "\n";
                         }
                         s += "</sampled_xy>\n";
                     }
@@ -995,6 +997,11 @@ QString Graph::saveToString(bool saveAsTemplate)
                                           .arg(QString::number(pc->stackOffsetX(), 'g', 15))
                                           .arg(QString::number(pc->stackOffsetY(), 'g', 15))
                                           .arg(pc->stackNormalize01() ? 1 : 0);
+                    // The 0-1 scale of the curve a fit was made from; older readers ignore it.
+                    if (pc->stackNormalize01() && pc->stackNormalizeSourceSpan() > 0.0)
+                        stackParts.last() += QStringLiteral(",%1,%2")
+                                                     .arg(pc->stackNormalizeSourceMin(), 0, 'g', 17)
+                                                     .arg(pc->stackNormalizeSourceSpan(), 0, 'g', 17);
                 }
             }
         }
@@ -1500,10 +1507,9 @@ QString Graph::saveToString(bool saveAsTemplate)
             QStringList xs, ys;
             for (int k = 0; k < pc->dataSize(); ++k) {
                 // <ToriBackbones stackOffsets> applies the offset again
-                double x = pc->x(k), y = pc->y(k);
-                pc->displayToRaw(x, y, &x, &y);
-                xs << QString::number(x, 'g', QLocale::FloatingPointShortest);
-                ys << QString::number(y, 'g', QLocale::FloatingPointShortest);
+                const QPointF p = PlotCurve::dataPoint(pc, k);
+                xs << QString::number(p.x(), 'g', QLocale::FloatingPointShortest);
+                ys << QString::number(p.y(), 'g', QLocale::FloatingPointShortest);
             }
             s += QString("<ToriPlainCurve label=\"%1\" color=\"%2\" width=\"%3\"%4 type=\"%5\" "
                          "xaxis=\"%6\" yaxis=\"%7\" idx=\"%8\" x=\"%9\"")
@@ -2521,6 +2527,8 @@ bool Graph::restorePhase5Tag(const QString &line)
                 const QStringList &vals = p.second;
                 PlotCurve *pc = dynamic_cast<PlotCurve *>(curve(ci));
                 if (pc && vals.size() >= 3) {
+                    if (vals.size() >= 5)
+                        pc->setStackNormalizeSource(vals[3].toDouble(), vals[4].toDouble());
                     pc->setStackNormalize01(vals[2].toInt() != 0);
                     pc->setStackOffset(vals[0].toDouble(), vals[1].toDouble());
                 }

@@ -1235,8 +1235,9 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                 for (int i = 0; i < c->dataSize(); ++i) {
                     if (masks && dc->isPointMaskedFast(i, mx, my))
                         continue;
-                    const double xv = c->x(i);
-                    if (!std::isfinite(xv) || !std::isfinite(c->y(i)))
+                    const QPointF pt = PlotCurve::dataPoint(c, i);
+                    const double xv = pt.x();
+                    if (!std::isfinite(xv) || !std::isfinite(pt.y()))
                         continue;
                     p.lo = first ? xv : std::min(p.lo, xv);
                     p.hi = first ? xv : std::max(p.hi, xv);

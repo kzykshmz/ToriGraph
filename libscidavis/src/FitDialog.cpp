@@ -34,6 +34,7 @@
 #include "Fit.h"
 #include "Legend.h"
 #include "MultiPeakFit.h"
+#include "PlotCurve.h"
 #include "ExponentialFit.h"
 #include "PolynomialFit.h"
 #include "PluginFit.h"
@@ -1302,6 +1303,7 @@ void FitDialog::updateLivePreview()
     QColor previewCol = btnColor ? btnColor->color() : QColor(30, 100, 220);
     previewCol.setAlpha(200);
     d_preview_curve->setPen(QPen(previewCol, 2, Qt::DashLine));
+    PlotCurve::toShown(targetCurve, X, Y);
     d_preview_curve->setData(X.data(), Y.data(), static_cast<int>(X.size()));
     d_graph->replot();
 }

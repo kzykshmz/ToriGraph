@@ -32,6 +32,7 @@
 #include "ApplicationWindow.h"
 #include "DataPickerTool.h"
 #include "Plot.h"
+#include "PlotCurve.h"
 #include <qwt_plot_curve.h>
 #include <qwt_symbol.h>
 #include <qwt_text.h>
@@ -174,8 +175,9 @@ void MultiPeakFitTool::selectPeak(QwtPlotCurve *curve, int point_index)
         return;
     d_curve = curve;
 
-    double xc = curve->x(point_index);
-    double yc = curve->y(point_index);
+    const QPointF data = PlotCurve::dataPoint(curve, point_index);
+    const double xc = data.x();
+    const double yc = data.y();
     d_picked_centers.push_back(xc);
 
     d_fit->setInitialGuess(3 * d_selected_peaks, yc);
@@ -186,7 +188,7 @@ void MultiPeakFitTool::selectPeak(QwtPlotCurve *curve, int point_index)
     m->setLinePen(QPen(Qt::darkGreen, 2, Qt::DashLine));
     m->setSymbol(QwtSymbol(QwtSymbol::DTriangle, QBrush(QColor(0, 180, 0, 180)),
                            QPen(Qt::darkGreen, 1), QSize(10, 10)));
-    m->setValue(xc, yc);
+    m->setValue(curve->x(point_index), curve->y(point_index));
     QwtText lbl(tr("Peak %1").arg(d_selected_peaks + 1));
     lbl.setColor(Qt::darkGreen);
     m->setLabel(lbl);

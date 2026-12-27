@@ -9,6 +9,7 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "CurveMathTools.h"
 #include "ExtraPlotTypes.h"
 #include "Folder.h"
 #include "Graph.h"
@@ -17,7 +18,9 @@
 #include "Legend.h"
 #include "Matrix.h"
 #include "MultiLayer.h"
+#include "OriginGadgets.h"
 #include "Plot.h"
+#include "PlotCurve.h"
 #include "Spectrogram.h"
 #include "Table.h"
 
@@ -275,6 +278,56 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
             check232(std::fabs(axisHigh(g, QwtPlot::xBottom) - 0.84) < 1e-9,
                      "d: time axis does not follow times below 1");
         }
+    }
+
+    // --- 232e: the stack offset is a display setting: the gadgets read the values of the data ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Stack232"), 11, 3);
+        for (int r = 0; r < 11; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, 2 * r + 1);
+            t->setCell(r, 2, 3 * r + 2);
+        }
+        MultiLayer *ml = mw->multilayerPlot(
+                t, QStringList() << t->colName(1) << t->colName(2), Graph::Line);
+        Graph *g = ml->activeGraph();
+        g->setStackOffsets(1, 15.0, 5.0);
+        const auto *pc = dynamic_cast<const PlotCurve *>(g->curve(1));
+        const double dx = pc ? pc->x(0) : 0.0;
+        const double dy = pc ? pc->y(0) - 2.0 : 0.0;
+        check232(dx > 0.1 && dy > 1.0, "e: test set-up");
+        auto near232 = [](double a, double b) { return std::fabs(a - b) < 1e-6; };
+
+        DeltaCursorTool *delta = DeltaCursorTool::attach(mw, g);
+        delta->setTargetCurve(t->colName(2));
+        delta->setCursorPositions(2.0 + dx, 8.0 + dx);
+        const DeltaCursorTool::Readout r = delta->currentReadout();
+        check232(near232(r.x1, 2) && near232(r.y1, 8) && near232(r.x2, 8) && near232(r.y2, 26)
+                         && near232(r.area, 102) && near232(r.minY, 8) && near232(r.maxY, 26),
+                 "e: delta cursors read shifted values");
+
+        VerticalCursorTool *cursor = VerticalCursorTool::attachCursor(mw, g, false);
+        cursor->setCursorX(5.0 + dx);
+        const auto values = cursor->interpolatedValues();
+        check232(values.size() == 2 && near232(values.at(1).second, 17),
+                 "e: vertical cursor reads shifted values");
+
+        RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::Integrate);
+        roi->setTargetCurve(t->colName(2));
+        roi->setRoiRect(QRectF(2.0 + dx, dy, 6.0, 40.0));
+        roi->setIntegrateBaseline(RoiGadgetTool::BaseYZero);
+        check232(near232(roi->primaryMetric(), 102), "e: ROI integral uses shifted values");
+        roi->setGadgetMode(RoiGadgetTool::RegionStats);
+        check232(near232(roi->primaryMetric(), 17), "e: ROI mean uses shifted values");
+        roi->setGadgetMode(RoiGadgetTool::QuickFit);
+        roi->keepFittedCurveOnGraph();
+        const QwtPlotCurve *kept = g->curve(g->curves() - 1);
+        const QPointF first(kept->x(0), kept->y(0));
+        check232(g->curves() == 3 && near232(first.y() - dy, 3 * (first.x() - dx) + 2),
+                 "e: kept fit is not drawn on the shifted curve");
+        check232(near232(PlotCurve::dataPoint(kept, 0).y(), 3 * (first.x() - dx) + 2),
+                 "e: table of the kept fit has shifted values");
+        RoiGadgetTool::clearGadget(g);
     }
 
     if (g232Failures == 0)

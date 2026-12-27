@@ -501,8 +501,9 @@ int countValidCurvePoints(QwtPlotCurve *c, int *distinctXOut)
     for (int i = 0; i < n; ++i) {
         if (checkMasks && dc->isPointMaskedFast(i, maskXCol, maskYCol))
             continue;
-        const double xv = c->x(i);
-        const double yv = c->y(i);
+        const QPointF p = PlotCurve::dataPoint(c, i);
+        const double xv = p.x();
+        const double yv = p.y();
         if (std::isfinite(xv) && std::isfinite(yv)) {
             ++valid;
             if (distinctXOut)
@@ -541,8 +542,9 @@ void extractValidUnmaskedCurveXY(QwtPlotCurve *c, std::vector<double> &xs, std::
     for (int i = 0; i < n; ++i) {
         if (checkMasks && dc->isPointMaskedFast(i, maskXCol, maskYCol))
             continue;
-        const double xv = c->x(i);
-        const double yv = c->y(i);
+        const QPointF p = PlotCurve::dataPoint(c, i);
+        const double xv = p.x();
+        const double yv = p.y();
         if (std::isfinite(xv) && std::isfinite(yv)) {
             xs.push_back(xv);
             ys.push_back(yv);
@@ -1962,7 +1964,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 fc->setFunctionType(FunctionCurve::Normal);
                 fc->setVariable(QStringLiteral("x"));
                 if (fc->dataSize() >= 2)
-                    fc->setRange(fc->x(0), fc->x(fc->dataSize() - 1));
+                    fc->setRange(PlotCurve::dataPoint(fc, 0).x(),
+                                 PlotCurve::dataPoint(fc, fc->dataSize() - 1).x());
                 fc->setFormula(expr);
             }
         }
@@ -2024,7 +2027,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 fc->setFunctionType(FunctionCurve::Normal);
                 fc->setVariable(QStringLiteral("x"));
                 if (fc->dataSize() >= 2)
-                    fc->setRange(fc->x(0), fc->x(fc->dataSize() - 1));
+                    fc->setRange(PlotCurve::dataPoint(fc, 0).x(),
+                                 PlotCurve::dataPoint(fc, fc->dataSize() - 1).x());
                 fc->setFormula(QStringLiteral("(%1)+(%2)*x")
                                        .arg(rq.intercept, 0, 'g', 15)
                                        .arg(rq.slope, 0, 'g', 15));
@@ -2198,7 +2202,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             fc->setFunctionType(FunctionCurve::Normal);
             fc->setVariable(QStringLiteral("x"));
             if (fc->dataSize() >= 2)
-                fc->setRange(fc->x(0), fc->x(fc->dataSize() - 1));
+                fc->setRange(PlotCurve::dataPoint(fc, 0).x(),
+                                 PlotCurve::dataPoint(fc, fc->dataSize() - 1).x());
             fc->setFormula(QStringLiteral("(%1)+(%2)*x")
                                    .arg(rf.intercept, 0, 'g', 15)
                                    .arg(rf.slope, 0, 'g', 15));
@@ -2263,7 +2268,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                                 fc->setFunctionType(FunctionCurve::Normal);
                                 fc->setVariable(QStringLiteral("x"));
                                 if (fc->dataSize() >= 2)
-                                    fc->setRange(fc->x(0), fc->x(fc->dataSize() - 1));
+                                    fc->setRange(PlotCurve::dataPoint(fc, 0).x(),
+                                 PlotCurve::dataPoint(fc, fc->dataSize() - 1).x());
                                 fc->setFormula(QStringLiteral("1/(1+exp(-((%1)+(%2)*x)))")
                                                        .arg(lr.betas[0], 0, 'g', 15)
                                                        .arg(lr.betas[1], 0, 'g', 15));

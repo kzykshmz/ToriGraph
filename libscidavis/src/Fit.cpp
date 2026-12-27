@@ -5643,15 +5643,18 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
     QString baseName =
             (d_curve && d_graph && d_graph->curveIndex(d_curve) >= 0) ? d_curve->title().text()
                                                                       : objectName();
+    // The filled bands are plain items: they get the place where the curve is shown.
+    const QwtPlotCurve *shownWith =
+            (d_curve && d_graph->curveIndex(d_curve) >= 0) ? d_curve : nullptr;
     QVector<double> qX(nPts);
     for (int k = 0; k < nPts; ++k)
-        qX[k] = X_band[k];
+        qX[k] = PlotCurve::shownPoint(shownWith, X_band[k], 0.0).x();
 
     if (d_pred_band) {
         QVector<double> qLo(nPts), qHi(nPts);
         for (int k = 0; k < nPts; ++k) {
-            qLo[k] = predLower[k];
-            qHi[k] = predUpper[k];
+            qLo[k] = PlotCurve::shownPoint(shownWith, X_band[k], predLower[k]).y();
+            qHi[k] = PlotCurve::shownPoint(shownWith, X_band[k], predUpper[k]).y();
         }
         const QString predBandTitle = baseName + QStringLiteral("_PredBand");
         d_graph->removeShadedBandByTitle(predBandTitle);
@@ -5669,8 +5672,8 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
     if (d_conf_band) {
         QVector<double> qLo(nPts), qHi(nPts);
         for (int k = 0; k < nPts; ++k) {
-            qLo[k] = confLower[k];
-            qHi[k] = confUpper[k];
+            qLo[k] = PlotCurve::shownPoint(shownWith, X_band[k], confLower[k]).y();
+            qHi[k] = PlotCurve::shownPoint(shownWith, X_band[k], confUpper[k]).y();
         }
         const QString confBandTitle = baseName + QStringLiteral("_ConfBand");
         d_graph->removeShadedBandByTitle(confBandTitle);

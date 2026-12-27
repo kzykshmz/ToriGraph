@@ -5195,7 +5195,10 @@ bool cloneCurveBetweenGraphs(ApplicationWindow *app, Graph *src, int curveIdx, G
     if (PlotCurve *srcPc = dynamic_cast<PlotCurve *>(srcCurve)) {
         if (PlotCurve *dstPc = dynamic_cast<PlotCurve *>(dstCurve)) {
             dstPc->setSymbolSkip(srcPc->symbolSkip());
-            dstPc->copyStackTransform(srcPc);
+            if (dynamic_cast<DataCurve *>(dstCurve))
+                dstPc->applyStackTransformOf(srcPc); // read from the table, not shifted yet
+            else
+                dstPc->copyStackTransform(srcPc);
         }
     }
     return true;

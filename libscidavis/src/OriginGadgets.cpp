@@ -1069,20 +1069,29 @@ public:
 
         // 2. Mode-specific live graphics
         const RoiGadgetTool::GadgetMode mode = d_owner->d_mode;
+        // The results are in data coordinates: draw them where the curve is shown (stack offset).
+        const QwtPlotCurve *src =
+                (mode == RoiGadgetTool::Intersect || mode == RoiGadgetTool::Integrate2D)
+                ? nullptr
+                : d_owner->resolveTargetCurve();
+        auto toPx = [&](double x, double y) {
+            const QPointF p = PlotCurve::shownPoint(src, x, y);
+            return QPoint(xMap.transform(p.x()), yMap.transform(p.y()));
+        };
 
         if (mode == RoiGadgetTool::Integrate && d_owner->d_integrate_poly_pts.size() >= 3) {
             QPolygonF polyPx;
             polyPx.reserve(d_owner->d_integrate_poly_pts.size());
             for (const QPointF &pt : d_owner->d_integrate_poly_pts)
-                polyPx.append(QPointF(xMap.transform(pt.x()), yMap.transform(pt.y())));
+                polyPx.append(toPx(pt.x(), pt.y()));
             painter->setBrush(QColor(33, 150, 243, 65));
             painter->setPen(QPen(QColor(25, 118, 210), 1.5));
             painter->drawPolygon(polyPx);
         }
 
         if (d_owner->d_has_baseline) {
-            const int by0 = yMap.transform(d_owner->d_baseline_y0);
-            const int by1 = yMap.transform(d_owner->d_baseline_y1);
+            const int by0 = toPx(0.0, d_owner->d_baseline_y0).y();
+            const int by1 = toPx(0.0, d_owner->d_baseline_y1).y();
             painter->setPen(QPen(QColor(90, 90, 90), 1.3, Qt::DashLine));
             painter->drawLine(px1, by0, px2, by1);
         }
@@ -1091,7 +1100,7 @@ public:
             QPolygonF curvePx;
             curvePx.reserve(d_owner->d_overlay_curve_pts.size());
             for (const QPointF &pt : d_owner->d_overlay_curve_pts)
-                curvePx.append(QPointF(xMap.transform(pt.x()), yMap.transform(pt.y())));
+                curvePx.append(toPx(pt.x(), pt.y()));
             painter->setBrush(Qt::NoBrush);
             painter->setPen(QPen(QColor(220, 20, 20), 2.2, Qt::SolidLine));
             painter->drawPolyline(curvePx);
@@ -1099,9 +1108,9 @@ public:
 
         if (mode == RoiGadgetTool::QuickPeaks && !d_owner->d_detected_peaks.isEmpty()) {
             for (const auto &pk : d_owner->d_detected_peaks) {
-                const int pkx = xMap.transform(pk.xc);
-                const int pky = yMap.transform(pk.yTop);
-                const int pkb = yMap.transform(pk.yBase);
+                const int pkx = toPx(pk.xc, pk.yTop).x();
+                const int pky = toPx(pk.xc, pk.yTop).y();
+                const int pkb = toPx(pk.xc, pk.yBase).y();
                 const bool isTrough = (pk.height < 0.0);
                 painter->setPen(QPen(isTrough ? QColor(20, 95, 195, 170) : QColor(200, 30, 30, 170),
                                      1.2, Qt::DotLine));
@@ -1124,8 +1133,8 @@ public:
         }
 
         if (mode == RoiGadgetTool::QuickSigmoidal && d_owner->d_has_ec50_marker) {
-            const int ex = xMap.transform(d_owner->d_ec50_x);
-            const int ey = yMap.transform(d_owner->d_ec50_y);
+            const int ex = toPx(d_owner->d_ec50_x, d_owner->d_ec50_y).x();
+            const int ey = toPx(d_owner->d_ec50_x, d_owner->d_ec50_y).y();
             painter->setPen(QPen(QColor(0, 120, 215), 1.3, Qt::DashLine));
             painter->drawLine(pxRect.left(), ey, pxRect.right(), ey);
             painter->drawLine(ex, pxRect.top(), ex, pxRect.bottom());
@@ -1135,8 +1144,8 @@ public:
         }
 
         if (mode == RoiGadgetTool::Interpolate && d_owner->d_has_interp_marker) {
-            const int ix = xMap.transform(d_owner->d_interp_x);
-            const int iy = yMap.transform(d_owner->d_interp_y);
+            const int ix = toPx(d_owner->d_interp_x, d_owner->d_interp_y).x();
+            const int iy = toPx(d_owner->d_interp_x, d_owner->d_interp_y).y();
             painter->setPen(QPen(QColor(0, 130, 180), 1.3, Qt::DashLine));
             painter->drawLine(ix, pxRect.top(), ix, pxRect.bottom());
             painter->drawLine(pxRect.left(), iy, pxRect.right(), iy);
@@ -1146,15 +1155,15 @@ public:
         }
 
         if (mode == RoiGadgetTool::RiseTime && d_owner->d_has_rise_markers) {
-            const int y10Px = yMap.transform(d_owner->d_thresh_y10);
-            const int y90Px = yMap.transform(d_owner->d_thresh_y90);
+            const int y10Px = toPx(0.0, d_owner->d_thresh_y10).y();
+            const int y90Px = toPx(0.0, d_owner->d_thresh_y90).y();
             painter->setPen(QPen(QColor(0, 145, 75), 1.5, Qt::DashLine));
             painter->drawLine(pxRect.left(), y10Px, pxRect.right(), y10Px);
             painter->drawLine(pxRect.left(), y90Px, pxRect.right(), y90Px);
 
             if (d_owner->d_primary_metric > 0.0) {
-                const int x10Px = xMap.transform(d_owner->d_rise_x10);
-                const int x90Px = xMap.transform(d_owner->d_rise_x90);
+                const int x10Px = toPx(d_owner->d_rise_x10, 0.0).x();
+                const int x90Px = toPx(d_owner->d_rise_x90, 0.0).x();
                 painter->setPen(QPen(QColor(210, 40, 40), 1.4, Qt::DotLine));
                 painter->drawLine(x10Px, pxRect.top(), x10Px, pxRect.bottom());
                 painter->drawLine(x90Px, pxRect.top(), x90Px, pxRect.bottom());
@@ -1174,11 +1183,8 @@ public:
                 haloCol = QColor(30, 160, 70, 190);
             painter->setPen(QPen(haloCol, 1.8));
             painter->setBrush(QColor(haloCol.red(), haloCol.green(), haloCol.blue(), 45));
-            for (const QPointF &pt : d_owner->d_cluster_pts) {
-                const int cx = xMap.transform(pt.x());
-                const int cy = yMap.transform(pt.y());
-                painter->drawEllipse(QPoint(cx, cy), 5, 5);
-            }
+            for (const QPointF &pt : d_owner->d_cluster_pts)
+                painter->drawEllipse(toPx(pt.x(), pt.y()), 5, 5);
         }
 
         if (mode == RoiGadgetTool::FFT && d_owner->d_fft_spectrum_pts.size() >= 2
@@ -1214,14 +1220,14 @@ public:
                 QPolygonF diffPx;
                 diffPx.reserve(d_owner->d_diff_preview_pts.size());
                 for (const QPointF &pt : d_owner->d_diff_preview_pts)
-                    diffPx.append(QPointF(xMap.transform(pt.x()), yMap.transform(pt.y())));
+                    diffPx.append(toPx(pt.x(), pt.y()));
                 painter->setBrush(Qt::NoBrush);
                 painter->setPen(QPen(QColor(142, 36, 170), 2.0, Qt::SolidLine));
                 painter->drawPolyline(diffPx);
             }
             if (d_owner->d_has_diff_marker) {
-                const int mx = xMap.transform(d_owner->d_diff_max_x);
-                const int my = yMap.transform(d_owner->d_diff_max_y);
+                const int mx = toPx(d_owner->d_diff_max_x, d_owner->d_diff_max_y).x();
+                const int my = toPx(d_owner->d_diff_max_x, d_owner->d_diff_max_y).y();
                 painter->setPen(QPen(QColor(142, 36, 170), 1.3, Qt::DashLine));
                 painter->drawLine(mx, pxRect.top(), mx, pxRect.bottom());
                 painter->drawLine(pxRect.left(), my, pxRect.right(), my);
@@ -1714,8 +1720,11 @@ void RoiGadgetTool::keepFittedCurveOnGraph()
     const int newIdx = d_graph_guard->curves() - 1;
     if (QwtPlotCurve *added = (newIdx >= 0) ? d_graph_guard->curve(newIdx) : nullptr) {
         added->setItemAttribute(QwtPlotItem::Legend, false);
-        if (hasTarget)
+        if (hasTarget) {
+            if (PlotCurve *pc = dynamic_cast<PlotCurve *>(added))
+                pc->followStackTransform(target, true);
             added->setAxis(targetXAxis, targetYAxis);
+        }
         added->setPen(QPen(QColor(214, 39, 40), 2.0, Qt::SolidLine));
         added->setRenderHint(QwtPlotItem::RenderAntialiased, true);
     }
@@ -2249,8 +2258,13 @@ void RoiGadgetTool::recalculate()
             if (masked)
                 continue;
         }
-        pts.push_back({ px, py, i });
+        // The box selects the points where they are shown; the numbers are those of the data.
+        const QPointF p = PlotCurve::dataPoint(curve, i);
+        pts.push_back({ p.x(), p.y(), i });
     }
+    roi = QRectF(PlotCurve::dataAt(curve, roi.left(), roi.top()),
+                 PlotCurve::dataAt(curve, roi.right(), roi.bottom()))
+                  .normalized();
 
     QString curveDisplayLabel;
     if (d_graph_guard) {
@@ -2859,8 +2873,9 @@ void RoiGadgetTool::recalculate()
             std::vector<std::pair<double, double>> full;
             full.reserve(size_t(nTotal));
             for (int i = 0; i < nTotal; ++i) {
-                const double px = curve->x(i);
-                const double py = curve->y(i);
+                const QPointF p = PlotCurve::dataPoint(curve, i);
+                const double px = p.x();
+                const double py = p.y();
                 if (!std::isfinite(px) || !std::isfinite(py))
                     continue;
                 if (dc && dc->isPointMasked(i))
@@ -3327,8 +3342,9 @@ void RoiGadgetTool::recalculate()
         for (int k = 0; k < nTotal; ++k) {
             if (dc && dc->isPointMasked(k))
                 continue;
-            const double fx = curve->x(k);
-            const double fy = curve->y(k);
+            const QPointF p = PlotCurve::dataPoint(curve, k);
+            const double fx = p.x();
+            const double fy = p.y();
             if (std::isfinite(fx) && std::isfinite(fy))
                 fullPts.emplace_back(fx, fy);
         }
@@ -4507,7 +4523,8 @@ public:
                     (c && d_layer_graph->plotWidget()) ? d_layer_graph->plotWidget()->canvasMap(c->yAxis())
                                                        : yMap;
             const int cpx = cxMap.transform(cx);
-            const int py = cyMap.transform(kv.second);
+            const int py = cyMap.transform(
+                    PlotCurve::shownPoint(c, PlotCurve::dataAt(c, cx, 0.0).x(), kv.second).y());
             painter->setBrush(QColor(255, 255, 255, 220));
             painter->setPen(QPen(QColor(215, 25, 28), 2.0));
             painter->drawEllipse(QPoint(cpx, py), 4, 4);
@@ -4715,6 +4732,8 @@ bool VerticalCursorTool::interpolateCurveAtX(QwtPlotCurve *c, double xQuery, dou
     if (!c || !c->isVisible() || c->rtti() != QwtPlotItem::Rtti_PlotCurve || c->dataSize() <= 0)
         return false;
 
+    // xQuery is a position on the graph; the value read there is one of the data.
+    xQuery = PlotCurve::dataAt(c, xQuery, 0.0).x();
     const DataCurve *dc = dynamic_cast<const DataCurve *>(c);
     const int n = c->dataSize();
     std::vector<std::pair<double, double>> pts;
@@ -4722,8 +4741,9 @@ bool VerticalCursorTool::interpolateCurveAtX(QwtPlotCurve *c, double xQuery, dou
     for (int i = 0; i < n; ++i) {
         if (dc && dc->isPointMasked(i))
             continue;
-        const double px = c->x(i);
-        const double py = c->y(i);
+        const QPointF p = PlotCurve::dataPoint(c, i);
+        const double px = p.x();
+        const double py = p.y();
         if (std::isfinite(px) && std::isfinite(py))
             pts.emplace_back(px, py);
     }
@@ -5063,14 +5083,15 @@ public:
         if (!painter || !d_owner)
             return;
 
-        const auto &ro = d_owner->d_readout;
-        if (!std::isfinite(ro.x1) || !std::isfinite(ro.x2))
+        const double x1 = d_owner->d_x1, y1 = d_owner->d_y1; // where the cursors stand; the
+        const double x2 = d_owner->d_x2, y2 = d_owner->d_y2; // readout has the values of the data
+        if (!std::isfinite(x1) || !std::isfinite(x2))
             return;
 
-        const int px1 = xMap.transform(ro.x1);
-        const int px2 = xMap.transform(ro.x2);
-        const int py1 = std::isfinite(ro.y1) ? yMap.transform(ro.y1) : canvasRect.center().y();
-        const int py2 = std::isfinite(ro.y2) ? yMap.transform(ro.y2) : canvasRect.center().y();
+        const int px1 = xMap.transform(x1);
+        const int px2 = xMap.transform(x2);
+        const int py1 = std::isfinite(y1) ? yMap.transform(y1) : canvasRect.center().y();
+        const int py2 = std::isfinite(y2) ? yMap.transform(y2) : canvasRect.center().y();
         const bool exporting = isExportingOrPrinting(d_owner->d_graph_guard, painter);
 
         painter->save();
@@ -5516,10 +5537,9 @@ void DeltaCursorTool::recalculate()
         for (int i = 0; i < n; ++i) {
             if (dc && dc->isPointMasked(i))
                 continue;
-            const double px = c->x(i);
-            const double py = c->y(i);
-            if (std::isfinite(px) && std::isfinite(py))
-                pts.emplace_back(px, py);
+            const QPointF p = PlotCurve::dataPoint(c, i);
+            if (std::isfinite(p.x()) && std::isfinite(p.y()))
+                pts.emplace_back(p.x(), p.y());
         }
         hasXReversals = sequenceHasXReversals(pts, [](const auto &p) { return p.first; });
         if (!hasXReversals) {
@@ -5587,30 +5607,35 @@ void DeltaCursorTool::recalculate()
         return static_cast<int>(bestIdx);
     };
 
-    double rx1 = d_x1, ry1 = d_y1, rx2 = d_x2, ry2 = d_y2;
+    // d_x1 ... d_y2 are positions on the graph; everything computed here is in data coordinates.
+    const QPointF start1 = PlotCurve::dataAt(c, d_x1, d_y1);
+    const QPointF start2 = PlotCurve::dataAt(c, d_x2, d_y2);
+    double rx1 = start1.x(), ry1 = start1.y(), rx2 = start2.x(), ry2 = start2.y();
     if (!pts.empty()) {
         if (d_snap_mode == SnapInterpolateCurve) {
             ry1 = interpAt(rx1);
             ry2 = interpAt(rx2);
-            d_y1 = ry1;
-            d_y2 = ry2;
+            d_y1 = PlotCurve::shownPoint(c, rx1, ry1).y();
+            d_y2 = PlotCurve::shownPoint(c, rx2, ry2).y();
         } else if (d_snap_mode == SnapNearestPoint) {
             if (d_snap_idx1 < 0 || d_snap_idx1 >= static_cast<int>(pts.size())
-                || pts[size_t(d_snap_idx1)].first != d_x1) {
+                || pts[size_t(d_snap_idx1)].first != rx1) {
                 d_snap_idx1 = nearestIdx(rx1);
             }
             if (d_snap_idx2 < 0 || d_snap_idx2 >= static_cast<int>(pts.size())
-                || pts[size_t(d_snap_idx2)].first != d_x2) {
+                || pts[size_t(d_snap_idx2)].first != rx2) {
                 d_snap_idx2 = nearestIdx(rx2);
             }
             rx1 = pts[size_t(d_snap_idx1)].first;
             ry1 = pts[size_t(d_snap_idx1)].second;
             rx2 = pts[size_t(d_snap_idx2)].first;
             ry2 = pts[size_t(d_snap_idx2)].second;
-            d_x1 = rx1;
-            d_y1 = ry1;
-            d_x2 = rx2;
-            d_y2 = ry2;
+            const QPointF s1 = PlotCurve::shownPoint(c, rx1, ry1);
+            const QPointF s2 = PlotCurve::shownPoint(c, rx2, ry2);
+            d_x1 = s1.x();
+            d_y1 = s1.y();
+            d_x2 = s2.x();
+            d_y2 = s2.y();
         }
     }
 
@@ -5700,11 +5725,11 @@ void DeltaCursorTool::recalculate()
             const double baseY = logY ? std::max(1e-100, minY > 0.0 ? minY * 0.5 : 1e-12 * std::min(1.0, std::fabs(maxY))) : 0.0;
             if (spanPts.size() >= 2) {
                 d_span_poly_pts.reserve(static_cast<int>(spanPts.size()) + 2);
-                d_span_poly_pts.append(QPointF(spanPts.front().first, baseY));
+                d_span_poly_pts.append(PlotCurve::shownPoint(c, spanPts.front().first, baseY));
                 for (const auto &sp : spanPts)
-                    d_span_poly_pts.append(
-                            QPointF(sp.first, logY ? std::max(1e-100, sp.second) : sp.second));
-                d_span_poly_pts.append(QPointF(spanPts.back().first, baseY));
+                    d_span_poly_pts.append(PlotCurve::shownPoint(
+                            c, sp.first, logY ? std::max(1e-100, sp.second) : sp.second));
+                d_span_poly_pts.append(PlotCurve::shownPoint(c, spanPts.back().first, baseY));
             }
         }
     } else {
@@ -5765,7 +5790,10 @@ void DeltaCursorTool::stampCalloutOnGraph()
         mrk->setFont(QFont("Arial", 9));
         mrk->setFrameStyle(Legend::Line);
         mrk->setBackgroundColor(QColor(255, 255, 255, 238));
-        mrk->setOriginCoord(0.5 * (d_readout.x1 + d_readout.x2), d_readout.maxY);
+        const QwtPlotCurve *c =
+                (d_snap_mode == FreeScreenCrosshair) ? nullptr : resolveTargetCurve();
+        mrk->setOriginCoord(0.5 * (d_x1 + d_x2),
+                            PlotCurve::shownPoint(c, d_readout.x1, d_readout.maxY).y());
         d_graph_guard->replot();
         if (ml && !beforeSnap.isEmpty())
             ml->pushUndoSnapshot(tr("Stamp Callout on Graph"), beforeSnap);
@@ -5820,8 +5848,8 @@ DeltaCursorTool::DragTarget DeltaCursorTool::hitTestPixelPos(const QPoint &pos) 
 
     Plot *plot = d_graph_guard->plotWidget();
     const int xAxis = d_overlay_item ? d_overlay_item->xAxis() : int(QwtPlot::xBottom);
-    const int px1 = plot->transform(xAxis, d_readout.x1);
-    const int px2 = plot->transform(xAxis, d_readout.x2);
+    const int px1 = plot->transform(xAxis, d_x1);
+    const int px2 = plot->transform(xAxis, d_x2);
 
     const int d1 = std::abs(pos.x() - px1);
     const int d2 = std::abs(pos.x() - px2);
@@ -5957,8 +5985,8 @@ bool DeltaCursorTool::eventFilter(QObject *obj, QEvent *event)
         if (me->button() == Qt::LeftButton && !(me->modifiers() & Qt::AltModifier)) {
             DragTarget hit = hitTestPixelPos(me->pos());
             if (hit == DragNone) {
-                const int px1 = plot->transform(xAxis, d_readout.x1);
-                const int px2 = plot->transform(xAxis, d_readout.x2);
+                const int px1 = plot->transform(xAxis, d_x1);
+                const int px2 = plot->transform(xAxis, d_x2);
                 hit = (std::abs(me->pos().x() - px1) <= std::abs(me->pos().x() - px2))
                         ? DragCursor1
                         : DragCursor2;
@@ -5984,10 +6012,10 @@ bool DeltaCursorTool::eventFilter(QObject *obj, QEvent *event)
                 d_active_cursor = 2;
             d_drag_target = hit;
             d_drag_start_pos = me->pos();
-            d_drag_start_x1 = d_readout.x1;
-            d_drag_start_y1 = d_readout.y1;
-            d_drag_start_x2 = d_readout.x2;
-            d_drag_start_y2 = d_readout.y2;
+            d_drag_start_x1 = d_x1;
+            d_drag_start_y1 = d_y1;
+            d_drag_start_x2 = d_x2;
+            d_drag_start_y2 = d_y2;
             plot->canvas()->setFocus();
             d_graph_guard->replot();
             me->accept();

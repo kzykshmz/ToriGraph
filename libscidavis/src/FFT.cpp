@@ -218,7 +218,7 @@ double FFT::sourceInterval(const QwtPlotCurve *c)
     std::vector<double> xs;
     for (int i = 0; i < static_cast<int>(c->dataSize()); ++i) {
         if (std::isfinite(c->y(i))) // FFT drops points with a non-finite Y as well
-            xs.push_back(c->x(i));
+            xs.push_back(PlotCurve::dataPoint(c, i).x());
     }
     const double step = meanSpacing(xs);
 

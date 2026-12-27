@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import warnings
@@ -366,6 +367,64 @@ def test_3d_ribbon_says_that_y_is_not_used(tg_app: tg.Session) -> None:
         warnings.simplefilter("error")
         tg_app.plot_3d_xyz(t, "x", "c", "z", style="ribbon")
         tg_app.plot_3d_xyz(t, "x", "y", "z", style="trajectory")
+
+
+# --------------------------------------------------------------------------- stack offsets
+
+
+def _stack_graph(app: tg.Session) -> Any:
+    x = [0.05 * i for i in range(201)]
+    peak = [100 * math.exp(-0.5 * ((v - 5) / 0.4) ** 2) + 5 for v in x]
+    t = app.create_table({"x": x, "a": [2 * v + 1 for v in x], "b": [3 * v + 2 for v in x], "c": peak})
+    return app.plot_xy(t, "x", ["a", "b", "c"])
+
+
+@pytest.mark.parametrize(
+    "offsets", [{"y_offset_pct": 15, "x_offset_pct": 5}, {"y_offset_pct": 15, "normalize": True}]
+)
+def test_stack_offsets_do_not_enter_the_analysis(
+    tg_app: tg.Session, tmp_path: Path, offsets: Dict[str, Any]
+) -> None:
+    def results(g: Any) -> Dict[str, Any]:
+        fit = tg_app.fit_linear(graph=g, curve=1, x_min=1.0, x_max=9.0)
+        peak = tg_app.analyze_peaks(graph=g.name, curve=2)["peaks"][0]
+        xrd = tg_app.analyze_xrd(graph=g, curve=2)["peaks"][0]
+        return {
+            "intercept": fit["intercept"],
+            "slope": fit["slope"],
+            "area": tg_app.integrate_curve(g, 1)["area"],
+            "part": tg_app.integrate_curve(g, 1, x_min=2.0, x_max=8.0)["area"],
+            "centre": peak["center"],
+            "height": peak["height"],
+            "two_theta": xrd["two_theta_deg"],
+            "y(5)": tg_app.lookup_xy(graph=g, curve=2, x=5.0)["y"],
+            "x(17)": tg_app.lookup_xy(graph=g, curve=1, y=17.0)["x_values"][0],
+        }
+
+    plain = results(_stack_graph(tg_app))
+    assert plain["intercept"] == pytest.approx(2.0) and plain["area"] == pytest.approx(170.0)
+    g = _stack_graph(tg_app)
+    g.set_stack_offsets(**offsets)
+    assert results(g) == pytest.approx(plain, rel=1e-6)
+
+    # the fitted line lies on the shifted curve, also after saving and opening the project
+    def curves(graph: Any) -> List[Dict[str, Any]]:
+        info: Dict[str, Any] = tg_app.call("graph.get_info", graph=graph)
+        return [c for c in info["layers"][0]["curves"]]
+
+    drawn = curves(g.name)
+    path = tmp_path / "stack.sciprj"
+    tg_app.save_project(str(path))
+    tg_app.open_project(str(path))
+    again = curves(g.name)
+    assert len(drawn) == len(again) > 3
+    keys = ("x_min", "x_max", "y_min", "y_max")
+    for before, after in zip(drawn, again):
+        assert [after[k] for k in keys] == pytest.approx([before[k] for k in keys], abs=1e-6)
+    line, source = drawn[3], drawn[1]
+    slope = (source["y_max"] - source["y_min"]) / (source["x_max"] - source["x_min"])
+    shift = source["y_min"] - slope * source["x_min"]
+    assert line["y_min"] == pytest.approx(slope * line["x_min"] + shift, abs=1e-6)
 
 
 # --------------------------------------------------------------------------- command line

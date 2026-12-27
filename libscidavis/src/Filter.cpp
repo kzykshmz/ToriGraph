@@ -182,7 +182,7 @@ void Filter::setDataCurve(int curve, double start, double end)
 
     std::vector<double> temp(d_curve->dataSize());
     for (auto ii=0; d_curve->dataSize() > ii; ++ii )
-        temp[ii]=d_curve->x(ii);
+        temp[ii]=PlotCurve::dataPoint(d_curve, ii).x();
 
     d_indices = getIndices(temp, start, end, d_sort_data);
 
@@ -219,9 +219,8 @@ void Filter::setDataCurve(int curve, double start, double end)
         std::vector<size_t> finiteIndices;
         finiteIndices.reserve(d_indices.size());
         for (size_t idx : d_indices) {
-            const double xv = d_curve->x(int(idx));
-            const double yv = d_curve->y(int(idx));
-            if (std::isfinite(xv) && std::isfinite(yv))
+            const QPointF p = PlotCurve::dataPoint(d_curve, int(idx));
+            if (std::isfinite(p.x()) && std::isfinite(p.y()))
                 finiteIndices.push_back(idx);
         }
         d_indices.swap(finiteIndices);
@@ -248,8 +247,9 @@ void Filter::setDataCurve(int curve, double start, double end)
 
     for (size_t ii = 0; d_indices.size() > ii; ++ii)
     {
-        d_x[ii] = d_curve->x(static_cast<int>(d_indices[ii]));
-        d_y[ii] = d_curve->y(static_cast<int>(d_indices[ii]));
+        const QPointF p = PlotCurve::dataPoint(d_curve, static_cast<int>(d_indices[ii]));
+        d_x[ii] = p.x();
+        d_y[ii] = p.y();
     }
 
     {
@@ -428,6 +428,8 @@ void Filter::attachToSourceAxes(QwtPlotItem *item, const QwtPlotCurve *source) c
     // d_curve は別の層の曲線や消えた曲線のこともあるので、この層にあるときだけ合わせる。
     if (d_graph->curveIndex(const_cast<QwtPlotCurve *>(source)) < 0)
         return;
+    if (PlotCurve *result = dynamic_cast<PlotCurve *>(item))
+        result->followStackTransform(source, resultHasSourceUnits());
     if (item->xAxis() == source->xAxis() && item->yAxis() == source->yAxis())
         return;
     item->setAxis(source->xAxis(), source->yAxis());

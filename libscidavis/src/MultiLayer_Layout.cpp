@@ -3220,8 +3220,11 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
             if (!r.isNull())
                 effectiveRoi = r.normalized();
         } else if (sourceLayer->rangeSelectorsEnabled()) {
-            const double x0 = sourceLayer->selectedXStartValue();
-            const double x1 = sourceLayer->selectedXEndValue();
+            // the inset shows a region of the graph: the range at its shown (offset) position
+            const double shift = PlotCurve::shownPoint(
+                    sourceLayer->curve(sourceLayer->selectedCurveTitle()), 0.0, 0.0).x();
+            const double x0 = sourceLayer->selectedXStartValue() + shift;
+            const double x1 = sourceLayer->selectedXEndValue() + shift;
             const double xMin = qMin(x0, x1);
             const double xMax = qMax(x0, x1);
             if (xMax > xMin) {
@@ -3598,8 +3601,10 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                     dstCurve->setSymbol(srcCurve->symbol());
                     dstCurve->setBrush(srcCurve->brush());
                     dstCurve->setStyle(srcCurve->style());
-                    if (PlotCurve *dstPc = dynamic_cast<PlotCurve *>(dstCurve))
+                    if (PlotCurve *dstPc = dynamic_cast<PlotCurve *>(dstCurve)) {
                         dstPc->setSymbolSkip(dc->symbolSkip());
+                        dstPc->applyStackTransformOf(dc);
+                    }
                 }
             }
         } else if (auto *srcFc = dynamic_cast<FunctionCurve *>(srcCurve)) {
@@ -3620,6 +3625,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                 dstFc->setBrush(srcFc->brush());
                 dstFc->setStyle(srcFc->style());
                 dstFc->setSymbolSkip(srcFc->symbolSkip());
+                dstFc->copyStackTransform(srcFc);
                 inset->insertPlotItem(dstFc, Graph::Function);
             }
         } else {
@@ -3639,8 +3645,10 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                 pc->setSymbol(srcCurve->symbol());
                 pc->setBrush(srcCurve->brush());
                 pc->setStyle(srcCurve->style());
-                if (PlotCurve *srcPc = dynamic_cast<PlotCurve *>(srcCurve))
+                if (PlotCurve *srcPc = dynamic_cast<PlotCurve *>(srcCurve)) {
                     pc->setSymbolSkip(srcPc->symbolSkip());
+                    pc->copyStackTransform(srcPc);
+                }
                 inset->insertPlotItem(pc, safeType);
             }
         }
