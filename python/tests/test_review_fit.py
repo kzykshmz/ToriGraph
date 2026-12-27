@@ -1096,6 +1096,7 @@ ALIASES = {
     "analysis.fit_global": {"shared"},
     "analysis.fit_implicit_odr": {"shape"},
     "analysis.fit_nonlinear": {"initial_values", "bootstrap_samples"},
+    "analysis.analyze_peaks": {"baseline_mode", "num_peaks", "peaks", "plot_peaks"},
     "analysis.batch_peaks": {"baseline_mode"},
 }
 
@@ -1120,6 +1121,6 @@ def test_describe_api_lists_every_parameter_of_the_fits(tg_app):
     documented = {m["method"]: {p["name"] for p in m["params"]} for m in tg_app.describe_api()["methods"]}
     assert len(read) > 15
     missing = {
-        m: sorted(names - documented[m] - ALIASES.get(m, set())) for m, names in read.items() if m != "analysis.analyze_peaks"
+        m: sorted(names - documented[m] - ALIASES.get(m, set())) for m, names in read.items()
     }
     assert not {m: names for m, names in missing.items() if names}
