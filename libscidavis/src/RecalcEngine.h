@@ -19,6 +19,7 @@
 class ApplicationWindow;
 class Column;
 class Graph;
+class Legend;
 class Table;
 class QWidget;
 
@@ -112,6 +113,8 @@ public:
                      OpType op, const QVariantMap &params = QVariantMap(),
                      Table *resultTable = nullptr, RecalcMode mode = Auto,
                      Table *plotTable = nullptr);
+    //! The text box with the results of the link; its text follows a recalculation.
+    void setLinkSummaryMarker(int linkId, const Legend *marker);
     void setLinkSummaryMarkerId(int linkId, long markerId);
     void setLinkExtraCurveTitles(int linkId, const QStringList &titles);
     void removeLinksForGraph(Graph *g);
@@ -162,6 +165,9 @@ public:
     static void copySourceXColumn(const Column *srcX, Column *dstX, const std::vector<double> &xVals);
     //! Resolve the backing source Table of a curve on Graph g (nullptr if none).
     static Table *sourceTableForCurve(Graph *g, const QString &curveTitle);
+    //! Store the part of the curve chosen with the graph's data selectors as the X range of a
+    //! link; without such a selection the range stays automatic.
+    static void storeSelectedRange(Graph *g, const QString &curveTitle, QVariantMap &params);
     //! Shared helper to read numeric/DateTime X,Y pairs from a Table without creating a Graph.
     static bool readTableXYData(Table *t, const QString &xColName, const QString &yColName,
                                 int startRow, int endRow, double xFrom, double xTo, bool sortByX,
@@ -213,6 +219,8 @@ private:
         QPointer<Table> resultTable;
         //! Hidden table of a result drawn on a graph of its own (derivative graph, N1-03).
         QPointer<Table> plotTable;
+        //! Worksheet with the weights of a weighted fit (often the source worksheet).
+        QPointer<Table> weightTable;
         long summaryMarkerId = -1;
         RecalcMode mode = Auto;
         bool dirty = false;
@@ -267,6 +275,8 @@ private:
                                   QVector<QPointer<Graph>> &touchedGraphs);
     void reportLinkFailure(const RecalcLink &link, const QString &message);
     void connectLinkSources(Graph *g, Table *srcTable, Table *resultTable = nullptr);
+    //! Finds the worksheet with the weights of the link and watches it for changes.
+    void bindWeightTable(RecalcLink &link);
     QString serializeLinksXml(const QVector<const RecalcLink *> &links, const Graph *g) const;
     void restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, const QString &xml,
                                  const QStringList &renamedTables = QStringList());

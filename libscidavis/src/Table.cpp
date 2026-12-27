@@ -3296,6 +3296,17 @@ void Table::clearCol()
         d_future_table->clearSelectedColumns();
 }
 
+namespace {
+// A value (or nothing) written into cells by the user replaces the formulas of these cells, as
+// typing a value does (TableModel::setData); otherwise the next recalculation of the column
+// brings the old formula results back.
+void clearFormulas(Column *col, const Interval<int> &rows)
+{
+    if (!col->formulaIntervals().isEmpty())
+        col->setFormula(rows, QString());
+}
+} // namespace
+
 void Table::clearCell(int row, int col)
 {
     Column *colPtr = column(col);
@@ -3315,6 +3326,7 @@ void Table::clearCell(int row, int col)
             future::Table::setMixedCellText(colPtr, row, QString());
         colPtr->setInvalid(row, true);
     }
+    clearFormulas(colPtr, Interval<int>(row, row));
     if (d_future_table)
         d_future_table->endMacro();
 }
@@ -3375,8 +3387,9 @@ void Table::clearSelection()
             }
             for (int k = runs.size() - 1; k >= 0; --k) {
                 const Interval<int> &i = runs.at(k);
+                clearFormulas(colPtr, i);
                 if (formulaMode) {
-                    colPtr->setFormula(i, QString());
+                    continue;
                 } else if (colPtr->columnMode() == SciDAVis::ColumnMode::Text) {
                     QStringList empties;
                     for (int j = 0; j < i.size(); ++j)
@@ -5091,6 +5104,8 @@ int Table::replaceAllCells(const QString &what, const QString &with, bool matchC
         } else {
             col->asStringColumn()->setTextAt(pe.row, pe.nextVal);
         }
+        if (!formulaMode)
+            clearFormulas(col, Interval<int>(pe.row, pe.row));
         ++replaced;
     }
     d_future_table->endMacro();
@@ -5233,6 +5248,8 @@ void Table::showFindReplaceDialog(bool replace)
                             } else {
                                 col->asStringColumn()->setTextAt(curRow, nextStr);
                             }
+                            if (!formulaMode)
+                                clearFormulas(col, Interval<int>(curRow, curRow));
                             d_future_table->endMacro();
                             replacedCurrent = true;
                         }

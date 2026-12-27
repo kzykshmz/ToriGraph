@@ -214,6 +214,8 @@ void PolynomFitDialog::fit()
 
     fitter.ptr->setColor(color);
     fitter.ptr->suppressCurveOutput(!(plotCurve && hasGraph));
+    const QVariantMap fitSettings = fitter.ptr->settings(false);
+    const QVector<int> textsBefore = g ? g->textMarkerKeys() : QVector<int>();
     fitter.ptr->fit();
 
     if (!self || !appGuard || !fitter.ptr || fitter.ptr->error() || fitter.ptr->results().empty())
@@ -239,6 +241,10 @@ void PolynomFitDialog::fit()
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("order"), order);
         linkParams.insert(QStringLiteral("showFormula"), showLegend);
+        linkParams.insert(QStringLiteral("fit"), fitSettings);
+        linkParams.insert(QStringLiteral("legendText"),
+                          appGuard->pasteFitResultsToPlot ? QStringLiteral("details")
+                                                          : QStringLiteral("formula"));
         // An X range left at its default is stored as automatic (N1-05).
         if (d_frame)
             d_frame->writeRangeParams(linkParams, start, end, !hasGraph);
@@ -259,6 +265,12 @@ void PolynomFitDialog::fit()
                                                           RecalcManager::OpPolyFit, linkParams,
                                                           outSheet.data(), rMode);
                 linkRegistered = (linkId > 0);
+                // the equation the fit wrote on the graph
+                for (int key : g->textMarkerKeys()) {
+                    if (linkRegistered && !textsBefore.contains(key))
+                        RecalcManager::instance(appGuard.data())
+                                ->setLinkSummaryMarkerId(linkId, key);
+                }
             }
         } else if (!hasGraph && outSheet) {
             const QString wsLabel = QStringLiteral("%1:%2").arg(selectedXCol, selectedYCol);

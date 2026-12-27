@@ -77,6 +77,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSet>
+#include <QHash>
 #include <QPair>
 #include <QPointer>
 #include <QVector>
@@ -434,6 +435,7 @@ void FitDialog::initFitPage()
 
     gl1->addWidget(new QLabel(tr("Algorithm")), 4, 0);
     boxAlgorithm = new QComboBox();
+    boxAlgorithm->setObjectName(QStringLiteral("fitAlgorithmBox"));
     boxAlgorithm->addItem(tr("Scaled Levenberg-Marquardt"));
     boxAlgorithm->addItem(tr("Unscaled Levenberg-Marquardt"));
     boxAlgorithm->addItem(tr("Nelder-Mead Simplex"));
@@ -446,6 +448,7 @@ void FitDialog::initFitPage()
 
     gl1->addWidget(new QLabel(tr("Linear Constraints")), 6, 0);
     boxLinearConstraints = new QLineEdit();
+    boxLinearConstraints->setObjectName(QStringLiteral("fitLinearConstraintsEdit"));
     boxLinearConstraints->setPlaceholderText(tr("e.g. w1=w2; A2=0.5*A1"));
     boxLinearConstraints->setToolTip(
             tr("Optional semicolon-separated linear equality constraints (e.g. w1=w2; A2=0.5*A1)"));
@@ -457,9 +460,11 @@ void FitDialog::initFitPage()
     QGridLayout *gl2 = new QGridLayout();
     gl2->addWidget(new QLabel(tr("From x=")), 0, 0);
     boxFrom = new QLineEdit();
+    boxFrom->setObjectName(QStringLiteral("fitFromEdit"));
     gl2->addWidget(boxFrom, 0, 1);
     gl2->addWidget(new QLabel(tr("To x=")), 1, 0);
     boxTo = new QLineEdit();
+    boxTo->setObjectName(QStringLiteral("fitToEdit"));
     gl2->addWidget(boxTo, 1, 1);
     btnSelectRange = new QPushButton(tr("Select Range on &Graph"));
     btnSelectRange->setObjectName(QStringLiteral("fitSelectRangeButton"));
@@ -882,6 +887,7 @@ void FitDialog::initAdvancedPage()
     lblPoints = new QLabel(tr("Points"));
 
     generatePointsBox = new QSpinBox();
+    generatePointsBox->setObjectName(QStringLiteral("fitCurvePointsSpin"));
     generatePointsBox->setRange(2, 1000000);
     generatePointsBox->setSingleStep(10);
     generatePointsBox->setValue(app->fitPoints);
@@ -895,6 +901,7 @@ void FitDialog::initAdvancedPage()
     gl1->addLayout(hb, 0, 1);
 
     samePointsBtn = new QRadioButton(tr("Same X as Fitting &Data"));
+    samePointsBtn->setObjectName(QStringLiteral("fitSameXRadio"));
     gl1->addWidget(samePointsBtn, 1, 0);
     samePointsBtn->setChecked(!app->generateUniformFitPoints);
     connect(samePointsBtn, SIGNAL(clicked()), this, SLOT(enableApplyChanges()));
@@ -925,6 +932,7 @@ void FitDialog::initAdvancedPage()
     gl2->addWidget(btnResidualPlot, 3, 0, 1, 3);
 
     scaleErrorsBox = new QCheckBox(tr("Scale Errors with sqrt(Chi^2/doF)"));
+    scaleErrorsBox->setObjectName(QStringLiteral("fitScaleErrorsCheck"));
     scaleErrorsBox->setChecked(app->fit_scale_errors);
     connect(scaleErrorsBox, SIGNAL(stateChanged(int)), this, SLOT(enableApplyChanges(int)));
 
@@ -1775,10 +1783,23 @@ void FitDialog::autoGuessInitialValues()
     if ((categoryBox->currentRow() == 1 || categoryBox->currentRow() >= 4) && funcBox->currentItem())
         fnName = funcBox->currentItem()->text().trimmed();
 
-    NonLinearFit tmpFit(app, d_graph);
+    // Several peaks: the peaks are looked for in the data, like in a fit of its own.
+    static const QHash<QString, MultiPeakFit::PeakProfile> kPeakModels = {
+        { QStringLiteral("GaussAmp"), MultiPeakFit::GaussAmp },
+        { QStringLiteral("Gauss"), MultiPeakFit::Gauss },
+        { QStringLiteral("Lorentz"), MultiPeakFit::Lorentz },
+        { QStringLiteral("PseudoVoigt"), MultiPeakFit::PseudoVoigt },
+        { QStringLiteral("PearsonVII"), MultiPeakFit::PearsonVII }
+    };
+    const int peakCount = polynomOrderBox->value();
+    const bool severalPeaks = peakCount > 1 && kPeakModels.contains(fnName)
+            && paramList.size() == 3 * peakCount + 1;
+    NonLinearFit builtInFit(app, d_graph);
+    MultiPeakFit peakFit(app, d_graph, kPeakModels.value(fnName), peakCount);
+    Fit &tmpFit = severalPeaks ? static_cast<Fit &>(peakFit) : builtInFit;
     tmpFit.setSilent(true);
-    tmpFit.setParametersList(paramList);
-    tmpFit.setFormula(editBox->toPlainText().simplified());
+    builtInFit.setParametersList(paramList);
+    builtInFit.setFormula(editBox->toPlainText().simplified());
     double xStart = 0.0, xEnd = 0.0;
     const bool rangeOk = resolveEffectiveRange(&xStart, &xEnd) && xStart < xEnd;
     bool guessDataOk = false;
@@ -1798,7 +1819,10 @@ void FitDialog::autoGuessInitialValues()
     if (!self)
         return;
     if (guessDataOk) {
-        tmpFit.guessBuiltInParameters(fnName);
+        if (severalPeaks)
+            peakFit.guessInitialValues();
+        else
+            builtInFit.guessBuiltInParameters(fnName);
         boxParams->blockSignals(true);
         for (int i = 0; i < paramList.count() && i < tmpFit.numParameters(); ++i) {
             QCheckBox *cb = qobject_cast<QCheckBox *>(boxParams->cellWidget(i, 2));
@@ -2833,6 +2857,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
         for (int i = 0; i < d_graph->curves(); ++i)
             curveKeysBefore.append(d_graph->curveKey(i));
     }
+    QVariantMap fitSettings = d_fitter->settings();
     d_fitter->fit();
     if (!self || !d_fitter)
         return false;
@@ -2982,6 +3007,9 @@ bool FitDialog::performFit(int maxIterationsOverride)
                     lp.insert(QStringLiteral("predBand"),
                               predBandBox && predBandBox->isChecked());
                     lp.insert(QStringLiteral("confLevel"), 0.95);
+                    if (d_fitter->converged() && std::isfinite(d_fitter->rSquare()))
+                        fitSettings.insert(QStringLiteral("r2"), d_fitter->rSquare());
+                    lp.insert(QStringLiteral("fit"), fitSettings);
                 };
                 auto registerFitLink = [&](RecalcManager::OpType opType, const QVariantMap &lp) {
                     RecalcManager *rm = RecalcManager::instance(app);
@@ -3021,6 +3049,10 @@ bool FitDialog::performFit(int maxIterationsOverride)
                 } else if (useBuiltInCat && !builtInFuncName.isEmpty()) {
                     QVariantMap lp;
                     lp.insert(QStringLiteral("model"), builtInFuncName);
+                    if (!NonLinearFit::builtInModelNames().contains(builtInFuncName)) {
+                        lp.insert(QStringLiteral("formula"), d_fitter->formula());
+                        lp.insert(QStringLiteral("paramNames"), d_fitter->parameterNames());
+                    }
                     populateCommonParams(lp);
                     registerFitLink(RecalcManager::OpNonLinearBuiltIn, lp);
                 } else if (outSheet) {
@@ -3176,7 +3208,11 @@ void FitDialog::applyFitThemeSettings(const QVariantMap &settings)
             categoryBox->setCurrentRow(row);
     }
     const QString fn = settings.value(QStringLiteral("functionName")).toString();
-    if (!fn.isEmpty())
+    // The saved category lists the function itself; jumpToModel() knows only the built-in models.
+    const QList<QListWidgetItem *> hits = funcBox->findItems(fn, Qt::MatchExactly);
+    if (!hits.isEmpty())
+        funcBox->setCurrentItem(hits.first());
+    else if (!fn.isEmpty())
         jumpToModel(fn);
     if (settings.contains(QStringLiteral("algorithm")) && boxAlgorithm) {
         const int alg = settings.value(QStringLiteral("algorithm")).toInt();

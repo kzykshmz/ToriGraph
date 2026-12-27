@@ -148,6 +148,8 @@ public:
     static void showBatchPeakDialog(ApplicationWindow *app, Graph *g);
 
     Table *createPeakSummaryTable(const QString &tableName = QString());
+    //! Writes the peaks of the last fit into a worksheet made by createPeakSummaryTable().
+    void writePeakSummary(Table *t) const;
     std::vector<PeakSummaryRow> computePeakSummary(const std::vector<double> &res) const;
     std::vector<PeakSummaryRow> initialPeakSummary() const;
 

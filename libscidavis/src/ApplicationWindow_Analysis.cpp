@@ -1215,6 +1215,7 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
                 fitter.ptr->generateFunction(generateUniformFitPoints, fitPoints);
 
             const QStringList curvesBefore = safeG->curvesList();
+            const QVariantMap fitSettings = fitter.ptr->settings(false);
             fitter.ptr->fit();
             if (!self || !safeG || !fitter.ptr)
                 return;
@@ -1250,6 +1251,8 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
                 && !outCurveTitle.isEmpty()) {
                 RecalcManager::OpType op = RecalcManager::OpLinearFit;
                 QVariantMap lp;
+                lp.insert(QStringLiteral("fit"), fitSettings);
+                RecalcManager::storeSelectedRange(safeG.data(), curveTitle, lp);
                 if (whichFit == "fitApparentLinear") {
                     op = RecalcManager::OpLinearFit;
                     lp.insert(QStringLiteral("apparent"), true);
@@ -1260,21 +1263,16 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
                     op = RecalcManager::OpMultiPeakFit;
                     lp.insert(QStringLiteral("profile"), int(MultiPeakFit::Gauss));
                     lp.insert(QStringLiteral("peaks"), 1);
+                    lp.insert(QStringLiteral("singlePeak"), true);
                 } else if (whichFit == "fitLorentz") {
                     op = RecalcManager::OpMultiPeakFit;
                     lp.insert(QStringLiteral("profile"), int(MultiPeakFit::Lorentz));
                     lp.insert(QStringLiteral("peaks"), 1);
+                    lp.insert(QStringLiteral("singlePeak"), true);
                 }
                 const int linkId = RecalcManager::instance(this)->registerLink(
                         this, safeG.data(), srcTbl, curveTitle, outCurveTitle, op, lp, outSheet);
-                if (linkId > 0 && summaryMrk) {
-                    for (int k : safeG->textMarkerKeys()) {
-                        if (safeG->textMarker(k) == summaryMrk) {
-                            RecalcManager::instance(this)->setLinkSummaryMarkerId(linkId, k);
-                            break;
-                        }
-                    }
-                }
+                RecalcManager::instance(this)->setLinkSummaryMarker(linkId, summaryMrk);
             } else if (srcTbl && outSheet) {
                 RecalcManager::instance(this)->markStaticResultTable(srcTbl, outSheet,
                                                                     fitter.ptr->objectName());
@@ -1310,9 +1308,11 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
             if (RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled && srcTbl) {
                 // The derivative is drawn on a graph of its own; the link keeps its hidden table
                 // up to date (N1-03).
+                QVariantMap lp;
+                RecalcManager::storeSelectedRange(safeG.data(), curveTitle, lp);
                 RecalcManager::instance(this)->registerLink(
                         this, safeG.data(), srcTbl, curveTitle, outCurveTitle,
-                        RecalcManager::OpDifferentiate, QVariantMap(), outSheet,
+                        RecalcManager::OpDifferentiate, lp, outSheet,
                         RecalcManager::Auto, diff.ptr->lastPlotTable());
             } else if (srcTbl && outSheet) {
                 RecalcManager::instance(this)->markStaticResultTable(srcTbl, outSheet,
@@ -1570,9 +1570,13 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
     if (fitter.ptr->setDataFromCurve(targetCurve)) {
         if (!self || !safeG || !fitter.ptr)
             return;
-        const QStringList curvesBefore = safeG->curvesList();
+        QVector<long> curvesBefore;
+        for (int i = 0; i < safeG->curves(); ++i)
+            curvesBefore.append(safeG->curveKey(i));
+        const QVector<int> textsBefore = safeG->textMarkerKeys();
+        const QVariantMap fitSettings = fitter.ptr->settings(false);
+        const int maxP = (numPeaks > 0) ? numPeaks : 10;
         if (autoCount || numPeaks <= 0) {
-            int maxP = (numPeaks > 0) ? numPeaks : 10;
             fitter.ptr->autoDetectAndUpdateNumPeaks(maxP, prominence);
         } else {
             fitter.ptr->setNumPeaks(numPeaks);
@@ -1585,8 +1589,9 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
             fitter.ptr->insertBaselineCurve();
         if (pasteFitResultsToPlot && fitter.ptr)
             fitter.ptr->showLegend();
+        Table *summary = nullptr;
         if (createSummary && fitter.ptr)
-            fitter.ptr->createPeakSummaryTable();
+            summary = fitter.ptr->createPeakSummaryTable();
         if (integratePeaks && fitter.ptr)
             fitter.ptr->integratePeaksToTable();
         if (createResiduals && fitter.ptr)
@@ -1595,22 +1600,38 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
             return;
         safeG->replot();
         if (RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled) {
-            const QStringList curvesAfter = safeG->curvesList();
-            QString outCurveTitle;
-            for (int i = curvesAfter.size() - 1; i >= 0; --i) {
-                if (!curvesBefore.contains(curvesAfter[i])) {
-                    outCurveTitle = curvesAfter[i];
-                    break;
-                }
+            // the fitted curve first, then the peaks and the baseline
+            QStringList newCurves;
+            for (int i = 0; i < safeG->curves(); ++i) {
+                if (safeG->curve(i) && !curvesBefore.contains(safeG->curveKey(i)))
+                    newCurves.append(safeG->curve(i)->title().text());
             }
-            if (Table *srcTbl = RecalcManager::sourceTableForCurve(safeG.data(), targetCurve)) {
-                if (!outCurveTitle.isEmpty()) {
-                    QVariantMap lp;
-                    lp.insert(QStringLiteral("profile"), profile);
-                    lp.insert(QStringLiteral("peaks"), fitter.ptr->peaks());
-                    RecalcManager::instance(this)->registerLink(
-                            this, safeG.data(), srcTbl, targetCurve, outCurveTitle,
-                            RecalcManager::OpMultiPeakFit, lp);
+            Table *srcTbl = RecalcManager::sourceTableForCurve(safeG.data(), targetCurve);
+            if (srcTbl && !newCurves.isEmpty() && fitter.ptr->chiSquare() >= 0.0) {
+                QVariantMap lp{ { QStringLiteral("profile"), profile },
+                                { QStringLiteral("peaks"), fitter.ptr->peaks() },
+                                { QStringLiteral("autoCount"), autoCount || numPeaks <= 0 },
+                                { QStringLiteral("maxPeaks"), maxP },
+                                { QStringLiteral("prominence"), prominence },
+                                { QStringLiteral("peakCurves"), plotPeakCurves },
+                                { QStringLiteral("plotBaseline"), plotBaseline },
+                                { QStringLiteral("voigtMu"), voigtMu },
+                                { QStringLiteral("pearsonM"), pearsonM },
+                                { QStringLiteral("baselineMode"), baselineMode },
+                                { QStringLiteral("asymAlpha"), asymAlpha },
+                                { QStringLiteral("tailTau"), tailTau },
+                                { QStringLiteral("peakSummary"), summary != nullptr },
+                                { QStringLiteral("legendText"), QString() },
+                                { QStringLiteral("fit"), fitSettings } };
+                RecalcManager::storeSelectedRange(safeG.data(), targetCurve, lp);
+                RecalcManager *recalc = RecalcManager::instance(this);
+                const int linkId = recalc->registerLink(
+                        this, safeG.data(), srcTbl, targetCurve, newCurves.takeFirst(),
+                        RecalcManager::OpMultiPeakFit, lp, summary);
+                recalc->setLinkExtraCurveTitles(linkId, newCurves);
+                for (int key : safeG->textMarkerKeys()) {
+                    if (!textsBefore.contains(key))
+                        recalc->setLinkSummaryMarkerId(linkId, key);
                 }
             }
         }
