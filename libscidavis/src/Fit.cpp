@@ -6206,6 +6206,7 @@ void ensureFitSummaryBoxFits(Graph *g, Legend *mrk)
     if (!g || !mrk || !g->plotWidget() || !g->plotWidget()->canvas())
         return;
     Plot *pw = g->plotWidget();
+    const CanvasPaintPause noPaint(pw);
     const QRect cRect = pw->canvas()->rect();
     if (cRect.width() < 40 || cRect.height() < 40)
         return;

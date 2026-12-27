@@ -272,4 +272,20 @@ private:
     bool d_data_in_front = false;
     QPointer<QWidget> d_data_edge_overlay;
 };
+
+//! Placing a box tries many positions and axis ranges, and every replot() of the search would paint
+//! the whole canvas at once. While this object lives the layout is computed as always, but nothing
+//! is painted; at the end the canvas is painted once.
+class CanvasPaintPause
+{
+public:
+    explicit CanvasPaintPause(Plot *plot);
+    ~CanvasPaintPause();
+    CanvasPaintPause(const CanvasPaintPause &) = delete;
+    CanvasPaintPause &operator=(const CanvasPaintPause &) = delete;
+
+private:
+    QPointer<QWidget> d_canvas;
+};
+
 #endif

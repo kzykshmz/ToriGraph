@@ -588,6 +588,7 @@ void finalizeRecalcGraphLayout(Graph *g, Legend *sumMrk, bool hasUserSummaryOrig
     if (!g || !g->plotWidget())
         return;
     Plot *pw = g->plotWidget();
+    const CanvasPaintPause noPaint(pw);
     Legend *mainLeg = (g->isLegendVisible() && g->legend()) ? g->legend() : nullptr;
     const QVariant legAnchorVar = pw->property("_toriLegendAnchor");
     const bool canAutoPlaceLegend = pw->canvas() && mainLeg
@@ -863,6 +864,9 @@ RecalcManager *RecalcManager::instance(ApplicationWindow *app)
                 || mgr->effectiveMode(lnk) == Disabled) {
                 continue;
             }
+            // Many cells are being written: the recalculation at the end places everything.
+            if (mgr->d_defer_auto_depth > 0 && lnk.dirty && mgr->effectiveMode(lnk) == Auto)
+                continue;
             Graph *g = lnk.graph.data();
             Plot *pw = g->plotWidget();
             if (!pw)
