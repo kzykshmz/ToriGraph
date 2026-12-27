@@ -7824,13 +7824,46 @@ void Table::assignImportedPlotDesignations(QList<Column *> &cols, const QVector<
                 QRegularExpression::CaseInsensitiveOption);
         static const QRegularExpression kYErrRe(
                 QStringLiteral("(?:^|[\\s_\\(\\[\\-])(sd|se|sem|stddev|std\\.?\\s*dev|stdev|err|"
-                               "error|yerr|\\x{00B1}|\\+/-|sigma)(?:$|[\\s_\\)\\]\\d])"),
+                               "error|yerr|\\x{00B1}|\\+/-)(?:$|[\\s_\\)\\]\\d])"),
                 QRegularExpression::CaseInsensitiveOption);
         const QString sName = col->name().trimmed();
         const QString lName = col->longName().trimmed();
         if (kXErrGuardRe.match(sName).hasMatch() || kXErrGuardRe.match(lName).hasMatch())
             return false;
         return kYErrRe.match(sName).hasMatch() || kYErrRe.match(lName).hasMatch();
+    };
+    // "sigma" is the stress as well as a standard deviation ("strain,sigma",
+    // "T,sigma_y,sigma_uts"): it is the error of the column before it only when it names that
+    // column ("Load,Load sigma", "y,sigma(y)") or follows a plain "y" or a mean without naming
+    // anything ("y1,sigma1").
+    auto isSigmaOf = [](const Column *col, const Column *before) -> bool {
+        if (!col || !before)
+            return false;
+        static const QRegularExpression kSigmaRe(
+                QStringLiteral("^(?:(.*?)[\\s_\\(\\[\\-]+)?sigma\\d*(?:[\\s_\\(\\[\\-]+(.*?)[\\)\\]]*)?$"),
+                QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kPlainRe(
+                QStringLiteral("^(?:y_?\\d*|mean|avg|average)$"),
+                QRegularExpression::CaseInsensitiveOption);
+        const QStringList names { before->name().trimmed(), before->longName().trimmed() };
+        for (const QString &own : { col->name().trimmed(), col->longName().trimmed() }) {
+            const QRegularExpressionMatch m = kSigmaRe.match(own);
+            if (!m.hasMatch())
+                continue;
+            QString of = (m.captured(1) + m.captured(2)).trimmed();
+            bool isIndex = false;
+            of.toInt(&isIndex);
+            const bool alone = of.isEmpty() || isIndex;
+            if (of.isEmpty())
+                of = col->units().trimmed(); // "sigma(y)" is split into a name and "units"
+            for (const QString &name : names) {
+                if (!name.isEmpty()
+                    && ((alone && kPlainRe.match(name).hasMatch())
+                        || of.compare(name, Qt::CaseInsensitive) == 0))
+                    return true;
+            }
+        }
+        return false;
     };
 
     auto looksLikeSecondaryX = [&](const Column *col, int colIdx) -> bool {
@@ -7899,7 +7932,7 @@ void Table::assignImportedPlotDesignations(QList<Column *> &cols, const QVector<
             continue;
         SciDAVis::PlotDesignation pd = SciDAVis::Y;
         if (isColNum(c)) {
-            if (seenY && looksLikeYErr(cols[c])) {
+            if (seenY && (looksLikeYErr(cols[c]) || isSigmaOf(cols[c], cols[c - 1]))) {
                 pd = SciDAVis::yErr;
             } else if (seenY && looksLikeSecondaryX(cols[c], c)) {
                 pd = SciDAVis::X;
