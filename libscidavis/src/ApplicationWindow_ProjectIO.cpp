@@ -1990,6 +1990,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
 
     BatchWindowUpdates batchGuard(this);
     ScopedSavedActiveCleanup savedActiveGuard(this);
+    std::optional<Table::ProjectLoadBlocker> recalcBlocker(std::in_place, this);
 
     Folder *cf = projectFolder();
     folders.blockSignals(true);
@@ -2396,6 +2397,13 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
 
     blockSignals(false);
     renamedTables.clear();
+    recalcBlocker.reset();
+    QList<Table *> loadedTables;
+    for (MyWidget *w : windowsList()) {
+        if (Table *tbl = qobject_cast<Table *>(w))
+            loadedTables << tbl;
+    }
+    Table::markFormulaErrorsAfterLoad(loadedTables);
 
     if (!d_headless_mode && !d_ole_embedded && !m_batch && !isNonInteractiveContext(this))
         show();
@@ -6105,6 +6113,7 @@ void ApplicationWindow::appendProject(const QString &fn)
             preExistingTables.insert(t);
     }
     ScopedAppendPreExistingTables appendPreExistingGuard(&preExistingTables);
+    std::optional<Table::ProjectLoadBlocker> recalcBlocker; // not for Origin projects
 
     if (fn.endsWith(".opju", Qt::CaseInsensitive)) {
         file->close();
@@ -6628,6 +6637,16 @@ void ApplicationWindow::appendProject(const QString &fn)
     }
     blockSignals(false);
     renamedTables = QStringList();
+    if (recalcBlocker) {
+        recalcBlocker.reset();
+        QList<Table *> loadedTables;
+        for (MyWidget *w : windowsList()) {
+            Table *tbl = qobject_cast<Table *>(w);
+            if (tbl && !preExistingTables.contains(tbl))
+                loadedTables << tbl;
+        }
+        Table::markFormulaErrorsAfterLoad(loadedTables);
+    }
     modifiedProject();
     if (!nonInteractive)
         QApplication::restoreOverrideCursor();

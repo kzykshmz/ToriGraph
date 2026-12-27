@@ -1888,6 +1888,14 @@ static QVector<int> collectFormulaColumnIndices(Table *tbl, int skipFirstCol, in
 
 static bool s_inCrossTableAutoRecalc = false;
 
+const char kLoadingProjectProperty[] = "_tg_loading_project"; // see Table::ProjectLoadBlocker
+
+bool isProjectLoading(const Table *tbl)
+{
+    const ApplicationWindow *aw = owningApplicationWindowForTable(tbl);
+    return aw && aw->property(kLoadingProjectProperty).toBool();
+}
+
 struct ScopedCrossTableRecalcGuard
 {
     ScopedCrossTableRecalcGuard() { s_inCrossTableAutoRecalc = true; }
@@ -2822,7 +2830,7 @@ void Table::scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount)
     if (d_future_table->isFormulaRecalcDeferred())
         return;
     // Masking rows does not change any formula result (formulas read masked cells too).
-    if (d_future_table->isMaskingChangeInProgress())
+    if (d_future_table->isMaskingChangeInProgress() || isProjectLoading(this))
         return;
 
     QUndoStack *us = d_future_table->undoStack();
@@ -2935,7 +2943,7 @@ void Table::scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount)
 void Table::autoRecalculateDependentColumns(int changedFirstCol, int changedCount)
 {
     if (!d_auto_recalc_formulas || d_in_auto_recalc || isUndoRedoReplaying() || !d_future_table
-        || !scriptEnv)
+        || !scriptEnv || isProjectLoading(this))
         return;
 
     const QVector<int> fCols = collectFormulaColumnIndices(this, changedFirstCol, changedCount);
@@ -7483,6 +7491,33 @@ Table::RenamePropagationBlocker::~RenamePropagationBlocker()
 {
     if (d_table)
         --d_table->d_rename_propagation_blocked;
+}
+
+Table::ProjectLoadBlocker::ProjectLoadBlocker(ApplicationWindow *app) : d_app(app)
+{
+    if (d_app) {
+        d_previous = d_app->property(kLoadingProjectProperty);
+        d_app->setProperty(kLoadingProjectProperty, true);
+    }
+}
+
+Table::ProjectLoadBlocker::~ProjectLoadBlocker()
+{
+    if (d_app)
+        d_app->setProperty(kLoadingProjectProperty, d_previous);
+}
+
+void Table::markFormulaErrorsAfterLoad(const QList<Table *> &tables)
+{
+    QScopedValueRollback<bool> valGuard(s_validateFormulaErrorsOnly, true);
+    for (Table *t : tables) {
+        if (!t || !t->autoRecalcFormulas() || !t->scriptEnv)
+            continue;
+        bool hasCross = false;
+        const QVector<int> cols = collectFormulaColumnIndices(t, -1, 0, &hasCross);
+        if (hasCross)
+            t->evaluateCrossTableDag(cols, false);
+    }
 }
 
 quint64 Table::tableRenamePropagationCount()

@@ -355,3 +355,56 @@ def test_uxd_with_counts_only_gets_its_angles(fresh_app: tg.Session, tmp_path: P
     f.write_text("_START=10.000000\n_COUNTS\n" + "\n".join(lines) + "\n")
     with pytest.raises(tg.ToriGraphError, match="_STEPSIZE"):
         fresh_app.import_csv(f)
+
+
+def _set_formula(t: tg.Table, column: str, formula: str) -> None:
+    t.add_column(name=column)
+    t.set_formula(column, formula)
+
+
+@pytest.mark.parametrize("name", ["p.sciprj", "p.sciprj.gz"])
+@pytest.mark.parametrize("ref", ['col("T2/A")', 'tablecol("T2","A")', 'cell("T2/A",i)'])
+def test_formula_on_a_sheet_stored_later_survives_reopening(
+    fresh_app: tg.Session, tmp_path: Path, name: str, ref: str
+) -> None:
+    app = fresh_app
+    t1 = app.create_table({"A": [1.0, 2, 3]}, name="T1")
+    t2 = app.create_table({"A": [10.0, 20, 30]}, name="T2")
+    _set_formula(t1, "F", f"{ref}*2")
+    _set_formula(t1, "G", 'col("F")+1')
+    _set_formula(t2, "B", 'col("T1/A")+100')
+    prj = tmp_path / name
+    app.save_project(prj)
+
+    def check(first: str, second: str) -> None:
+        t1, t2 = app.table(first), app.table(second)
+        assert t1.get_column("F") == [20.0, 40.0, 60.0]
+        assert t1.get_column("G") == [21.0, 41.0, 61.0]
+        assert t2.get_column("B") == [101.0, 102.0, 103.0]
+        for t, c in ((t1, "F"), (t1, "G"), (t2, "B")):
+            assert not t.get_meta(c).get("formula_error")
+        # ... and the formulas still follow their source
+        t2.set_cell(0, "A", 50.0)
+        assert t1.get_column("F") == [100.0, 40.0, 60.0]
+        assert t1.get_column("G") == [101.0, 41.0, 61.0]
+
+    app.open_project(prj, force=True)
+    check("T1", "T2")
+    app.open_project(prj, append=True)
+    names = [w["name"] for w in app.list_windows("Table")]
+    assert len(names) == 4
+    check(*sorted(n for n in names if n not in ("T1", "T2")))
+
+
+def test_formula_on_a_missing_sheet_is_still_marked_after_reopening(
+    fresh_app: tg.Session, tmp_path: Path
+) -> None:
+    app = fresh_app
+    t1 = app.create_table({"A": [1.0, 2, 3]}, name="T1")
+    app.create_table({"A": [10.0, 20, 30]}, name="T2")
+    _set_formula(t1, "F", 'col("T2/A")*2')
+    app.close_window("T2")
+    prj = tmp_path / "p.sciprj"
+    app.save_project(prj)
+    app.open_project(prj, force=True)
+    assert app.table("T1").get_meta("F").get("formula_error")
