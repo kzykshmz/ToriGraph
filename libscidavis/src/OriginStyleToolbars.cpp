@@ -736,7 +736,7 @@ void OriginStyleUiManager::buildOriginToolbars()
                 if (!d_app)
                     return;
                 if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow()))
-                    tbl->addCol();
+                    tbl->addColByUser();
             });
     d_col_btn_formula = addDirectBtn(
             d_tb_column, QStringLiteral("OriginTbCol_FormulaBtn"), QStringLiteral("col-formula"),

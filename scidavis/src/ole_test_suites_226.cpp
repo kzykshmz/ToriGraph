@@ -930,6 +930,43 @@ void saveQti226()
     }
 }
 
+//! A worksheet that a project could not be read with again is not saved, and the file stays.
+void oversizedSheet226(ApplicationWindow *mw)
+{
+    check226(future::Table::fitsProjectFile(25000000, 1)
+                     && !future::Table::fitsProjectFile(25000001, 1)
+                     && future::Table::fitsProjectFile(1, 65536)
+                     && !future::Table::fitsProjectFile(1, 65537)
+                     && future::Table::fitsProjectFile(1000000, 25)
+                     && !future::Table::fitsProjectFile(1000000, 26),
+             "226t: limits");
+    QTemporaryDir dir;
+    const QString prj = dir.filePath("big226.sciprj");
+    Table *t = mw->newTable(QStringLiteral("Big226"), 2, 1);
+    check226(mw->writeProjectFile(mw->projectFolder(), prj), "226t: first save");
+    const QByteArray content = readAll226(prj);
+    check226(t->d_future_table->canGrowTo(25000000, 1)
+                     && !t->d_future_table->canGrowTo(25000001, 1),
+             "226t: growth");
+    t->d_future_table->setRowCount(25000001);
+    check226(!t->d_future_table->canGrowTo(25000001, 2)
+                     && t->d_future_table->canGrowTo(25000001, 1),
+             "226t: growth of a large sheet");
+    t->addColByUser();
+    check226(t->numCols() == 1, "226t: Add Column on a large sheet");
+    bool saved = true;
+    QStringList messages;
+    drive226("226t: save", [&]() { saved = mw->writeProjectFile(mw->projectFolder(), prj); },
+             [](QDialog *dlg) { dlg->reject(); }, &messages);
+    check226(!saved, "226t: a sheet that cannot be opened was saved");
+    check226(messages.isEmpty() ? ApplicationWindow::isNonInteractiveContext(mw)
+                                : messages[0].contains("Big226"),
+             "226t: message to the user");
+    check226(readAll226(prj) == content, "226t: the project file was replaced");
+    close226(t);
+    check226(mw->writeProjectFile(mw->projectFolder(), prj), "226t: save again");
+}
+
 //! Whatever the texts of windows, folders, notes and the log are, the project opens again.
 void textSweep226()
 {
@@ -1006,6 +1043,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     uxdCounts226();
     damagedPresets226();
     saveQti226();
+    oversizedSheet226(mw);
     textSweep226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";

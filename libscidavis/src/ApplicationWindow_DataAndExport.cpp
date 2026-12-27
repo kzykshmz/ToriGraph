@@ -3011,7 +3011,7 @@ void ApplicationWindow::addColToTable()
 {
     Table *m = qobject_cast<Table *>(d_workspace.activeSubWindow());
     if (m)
-        m->addCol();
+        m->addColByUser();
 }
 
 void ApplicationWindow::clearSelection()

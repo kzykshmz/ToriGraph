@@ -3533,6 +3533,12 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         QHash<MultiLayer *, QString> fastMlSnapshots;
         QHash<MultiLayer *, int> fastMlUndoIdx;
         QByteArray fullWorkspaceSnapshot;
+        // Empty if the snapshot could not be read again: the rollback then leaves the workspace.
+        auto workspaceSnapshot = [d_app]() {
+            return ApplicationWindow::oversizedWorksheet(d_app->projectFolder())
+                    ? QByteArray()
+                    : d_app->saveProjectToByteArray();
+        };
         bool needFullWorkspaceRestore = false;
         bool hadUntouchedSingleTable = false;
         QString untouchedTblName;
@@ -3652,12 +3658,12 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                         untouchedTblCols = t0->numCols();
                     } else {
                         sanitizeAllProjectFunctionCurves(d_app);
-                        fullWorkspaceSnapshot = d_app->saveProjectToByteArray();
+                        fullWorkspaceSnapshot = workspaceSnapshot();
                         needFullWorkspaceRestore = true;
                     }
                 } else {
                     sanitizeAllProjectFunctionCurves(d_app);
-                    fullWorkspaceSnapshot = d_app->saveProjectToByteArray();
+                    fullWorkspaceSnapshot = workspaceSnapshot();
                     needFullWorkspaceRestore = true;
                 }
             }
@@ -4247,6 +4253,14 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             throwRpcRuntime(QStringLiteral("Project file '%1' is marked read-only; it has not "
                                            "been changed.")
                                     .arg(finalPath));
+
+        if (const Table *big = ApplicationWindow::oversizedWorksheet(d_app->projectFolder()))
+            throwRpcRuntime(QStringLiteral("Worksheet '%1' (%2x%3) exceeds the 25,000,000 cells a "
+                                           "project file can hold per worksheet; the project was "
+                                           "not saved.")
+                                    .arg(big->d_future_table->name(),
+                                         QString::number(big->d_future_table->rowCount()),
+                                         QString::number(big->d_future_table->columnCount())));
 
         if (!snapshot)
             sanitizeAllProjectFunctionCurves(d_app);

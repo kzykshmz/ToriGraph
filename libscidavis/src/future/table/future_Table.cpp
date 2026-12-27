@@ -1290,6 +1290,26 @@ void Table::clearMasks()
     RESET_CURSOR;
 }
 
+bool Table::fitsProjectFile(qint64 rows, qint64 columns)
+{
+    constexpr qint64 kMaxLoadRows = 25000000;
+    constexpr qint64 kMaxLoadColumns = 65536;
+    constexpr qint64 kMaxLoadCells = 25000000;
+    return rows <= kMaxLoadRows && columns <= kMaxLoadColumns && rows * columns <= kMaxLoadCells;
+}
+
+bool Table::canGrowTo(qint64 rows, qint64 columns)
+{
+    if ((rows <= rowCount() && columns <= columnCount()) || fitsProjectFile(rows, columns))
+        return true;
+    if (ApplicationWindow *app =
+                d_view ? qobject_cast<ApplicationWindow *>(d_view->window()) : nullptr)
+        app->showUxHint(app->tr("Worksheet %1 cannot have %2 rows and %3 columns: a project file "
+                                "holds at most 25,000,000 cells per worksheet.")
+                                .arg(name(), QString::number(rows), QString::number(columns)));
+    return false;
+}
+
 void Table::addColumn()
 {
     WAIT_CURSOR;
@@ -1316,6 +1336,10 @@ void Table::addColumns()
         return;
     WAIT_CURSOR;
     int count = d_view->selectedColumnCount(false);
+    if (!canGrowTo(rowCount(), qint64(columnCount()) + count)) {
+        RESET_CURSOR;
+        return;
+    }
     beginMacro(QObject::tr("%1: add %2 column(s)").arg(name()).arg(count));
     setColumnCount(columnCount() + count);
     endMacro();
@@ -2368,6 +2392,10 @@ void Table::addRows()
         return;
     WAIT_CURSOR;
     int count = d_view->selectedRowCount(false);
+    if (!canGrowTo(qint64(rowCount()) + count, columnCount())) {
+        RESET_CURSOR;
+        return;
+    }
     beginMacro(QObject::tr("%1: add %2 rows(s)").arg(name()).arg(count));
     exec(new TableSetNumberOfRowsCmd(d_table_private, rowCount() + count));
     endMacro();
@@ -2680,7 +2708,10 @@ void Table::connectActions()
     connect(action_fill_random, SIGNAL(triggered()), this,
             SLOT(fillSelectedCellsWithRandomNumbers()));
     connect(action_select_all, SIGNAL(triggered()), this, SLOT(selectAll()));
-    connect(action_add_column, SIGNAL(triggered()), this, SLOT(addColumn()));
+    connect(action_add_column, &QAction::triggered, this, [this]() {
+        if (canGrowTo(rowCount(), qint64(columnCount()) + 1))
+            addColumn();
+    });
     connect(action_clear_table, SIGNAL(triggered()), this, SLOT(clear()));
 
     // Export to TeX
@@ -3249,7 +3280,7 @@ void Table::dimensionsDialog()
     connect(ui.buttonBox, SIGNAL(rejected()), &dialog, SLOT(reject()));
     connect(ui.buttonBox, SIGNAL(accepted()), &dialog, SLOT(accept()));
 
-    if (dialog.exec()) {
+    if (dialog.exec() && canGrowTo(ui.rowsSpinBox->value(), ui.columnsSpinBox->value())) {
         setColumnCount(ui.columnsSpinBox->value());
         setRowCount(ui.rowsSpinBox->value());
     }
@@ -5167,11 +5198,7 @@ bool Table::load(XmlStreamReader *reader)
         }
         // Enforce both per-axis bounds and a 25M-cell product cap (matching OPJ/OPJU/Matrix
         // loaders) so crafted XML cannot allocate unbounded headers or column buffers.
-        constexpr int kMaxLoadRows = 25000000;
-        constexpr int kMaxLoadColumns = 65536;
-        constexpr qint64 kMaxLoadCells = 25000000LL;
-        if (rows < 0 || rows > kMaxLoadRows || cols < 0 || cols > kMaxLoadColumns
-            || static_cast<qint64>(rows) * cols > kMaxLoadCells) {
+        if (rows < 0 || cols < 0 || !fitsProjectFile(rows, cols)) {
             reader->raiseError(tr("row or column count out of range"));
             return false;
         }
@@ -5211,8 +5238,7 @@ bool Table::load(XmlStreamReader *reader)
                     }
                 } else if (reader->name() == "column") {
                     const int nextCols = columnCount() + pendingColumns.size() + 1;
-                    if (nextCols > cols || nextCols > kMaxLoadColumns
-                        || static_cast<qint64>(rows) * nextCols > kMaxLoadCells) {
+                    if (nextCols > cols || !fitsProjectFile(rows, nextCols)) {
                         cleanupOnLoadFailure();
                         reader->raiseError(tr("row or column count out of range"));
                         return false;

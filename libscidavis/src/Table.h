@@ -304,6 +304,8 @@ public slots:
     void insertCol();
     void insertCols(int start, int count);
     void addCol(SciDAVis::PlotDesignation pd = SciDAVis::Y);
+    //! addCol() for a button or menu: refuses, with a hint, what a project file cannot hold.
+    void addColByUser(SciDAVis::PlotDesignation pd = SciDAVis::Y);
     void addColumns(int c);
     //@}
 

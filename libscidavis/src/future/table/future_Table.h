@@ -273,6 +273,11 @@ public slots:
     //! Clear all mask in the table
     void clearMasks();
 
+    //! Can a project hold a worksheet of this size? load() refuses a larger one.
+    static bool fitsProjectFile(qint64 rows, qint64 columns);
+    //! False, with a hint for the user, if growing the table to this size makes it too large for
+    //! a project file.
+    bool canGrowTo(qint64 rows, qint64 columns);
     //! Append one column
     void addColumn();
     //! Append as many columns as are selected

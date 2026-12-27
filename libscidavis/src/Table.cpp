@@ -3295,6 +3295,12 @@ void Table::addCol(SciDAVis::PlotDesignation pd)
     }
 }
 
+void Table::addColByUser(SciDAVis::PlotDesignation pd)
+{
+    if (d_future_table && d_future_table->canGrowTo(numRows(), qint64(numCols()) + 1))
+        addCol(pd);
+}
+
 void Table::addColumns(int c)
 {
     if (d_future_table) {

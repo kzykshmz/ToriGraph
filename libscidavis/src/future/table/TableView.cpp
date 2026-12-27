@@ -3486,7 +3486,7 @@ void TableView::initWorksheetQuickBar(QWidget *parentWidget)
     btnAddCol->setCursor(Qt::PointingHandCursor);
     btnAddCol->setProperty("wsPlotBtn", true);
     connect(btnAddCol, &QToolButton::clicked, this, [this]() {
-        if (d_table) {
+        if (d_table && d_table->canGrowTo(d_table->rowCount(), qint64(d_table->columnCount()) + 1)) {
             d_table->addColumn();
             if (d_horizontal_header)
                 d_horizontal_header->refresh();
@@ -3826,7 +3826,7 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
                 return;
             }
         }
-        if (d_table)
+        if (d_table && d_table->canGrowTo(d_table->rowCount(), qint64(d_table->columnCount()) + 1))
             d_table->addColumn();
     });
     lay->addWidget(d_origin_sheet_add_btn);

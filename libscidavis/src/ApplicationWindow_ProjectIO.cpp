@@ -2649,6 +2649,24 @@ void ApplicationWindow::openTemplate()
     }
 }
 
+const Table *ApplicationWindow::oversizedWorksheet(Folder *folder)
+{
+    if (!folder)
+        return nullptr;
+    for (MyWidget *w : folder->windowsList()) {
+        const Table *t = qobject_cast<Table *>(w);
+        if (t && t->d_future_table && !t->inherits("TableStatistics")
+            && !future::Table::fitsProjectFile(t->d_future_table->rowCount(),
+                                               t->d_future_table->columnCount()))
+            return t;
+    }
+    for (Folder *sub : folder->folders()) {
+        if (const Table *t = oversizedWorksheet(sub))
+            return t;
+    }
+    return nullptr;
+}
+
 QByteArray ApplicationWindow::saveProjectToByteArray()
 {
     QByteArray bytes;
@@ -6782,6 +6800,21 @@ bool ApplicationWindow::saveFolder(Folder *folder, const QString &fn)
  */
 bool ApplicationWindow::writeProjectFile(Folder *folder, const QString &projectPath)
 {
+    if (const Table *big = oversizedWorksheet(folder)) {
+        if (!isNonInteractiveContext(this)) {
+            SafeModal::critical(
+                    this, tr("Project not saved"),
+                    tr("<html>Worksheet <b>%1</b> has %2 rows and %3 columns. A project file "
+                       "holds at most 25,000,000 cells per worksheet and could not be opened "
+                       "again.<br><br>Please remove rows or columns, or export the worksheet as "
+                       "text and delete it from the project. The file on disk has not been "
+                       "changed.</html>")
+                            .arg(big->d_future_table->name().toHtmlEscaped(),
+                                 QString::number(big->d_future_table->rowCount()),
+                                 QString::number(big->d_future_table->columnCount())));
+        }
+        return false;
+    }
     // Replacing by rename also works on a file marked read-only and would drop the mark.
     const QFileInfo target(projectPath);
     if (target.exists() && !target.isWritable()) {

@@ -829,7 +829,7 @@ bool OriginStyleUiManager::eventFilter(QObject *watched, QEvent *event)
                             ke->accept();
                             return true;
                         }
-                        tbl->addCol();
+                        tbl->addColByUser();
                         ke->accept();
                         return true;
                     }

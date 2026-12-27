@@ -422,7 +422,7 @@ void OriginStyleUiManager::buildOriginMenus()
         if (!d_app)
             return;
         if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow()))
-            tbl->addCol();
+            tbl->addColByUser();
     });
 
     d_act_paste_transposed = new QAction(IconLoader::duotoneIcon(QStringLiteral("paste"), 20, false),
