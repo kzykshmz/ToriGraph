@@ -6,6 +6,8 @@ Checks:
      Links to this repository's own files on github.com (blob/tree main) are checked too.
   2. Each user guide exists in Japanese and English, and the two link to each other.
   3. RPC methods, ToriGraph.exe options and TORIGRAPH_* variables named in the docs exist in the source.
+  4. The defaults given in python/API*.md are those of app.describe_api (which
+     python/tests/test_describe_api_defaults.py compares with what the server does).
 
 Not checked: 3rdparty/, ChangeLog.md and the dated development records in docs/.
 """
@@ -227,10 +229,44 @@ def check_names(docs: List[str], files: Set[str]) -> List[str]:
     return errors
 
 
+def default_value(text: str) -> object:
+    text = text.strip().strip("'\"")
+    if text in ("None", "null", ""):
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return text.lower()
+
+
+def check_defaults() -> List[str]:
+    """name=value in the API tables against the signature or the parameter list of describe_api."""
+    arg_re = re.compile(r"(\w+)\s*=\s*('[^']*'|\"[^\"]*\"|[^,;)\[]+)")
+    known: Dict[str, str] = {}
+    table = read("libscidavis/src/PythonAutomationServer.cpp")
+    for m in re.finditer(r'\{ "([a-z0-9_]+\.[a-z0-9_]+)", "\w+",((?:\s*"(?:[^"\\]|\\.)*",?)+)', table):
+        literals = re.sub(r'(?<!\\)"\s*"', "", m[2])  # adjacent parts of one string
+        signature, _summary, parameters = (re.findall(r'"((?:[^"\\]|\\.)*)"', literals) + [""] * 3)[:3]
+        known[m[1]] = f"{signature};{parameters}".replace('\\"', '"')
+    errors: List[str] = []
+    for rel in ("python/API.md", "python/API.ja.md"):
+        for no, line in enumerate(read(rel).splitlines(), 1):
+            m = re.match(r"\| `\w+\.\w+\((.*)\)`<br><sub>([\w.]+)</sub>", line)
+            if not m or m[2] not in known:
+                continue
+            # "name:str='x'[x|y]" (parameters) and "name='x'" (signature) both count
+            real = arg_re.findall(re.sub(r"(\w+):[\w|\[\]]+=", r"\1=", known[m[2]]))
+            for name, value in arg_re.findall(m[1]):
+                values = [default_value(v) for n, v in real if n == name]
+                if value != "…" and any(v is not None for v in values) and default_value(value) not in values:
+                    errors.append(f"{rel}:{no}: {m[2]}: default of {name} is not {value}")
+    return errors
+
+
 def main() -> int:
     files = set(repo_files())
     docs = [f for f in sorted(files) if f.endswith((".md", ".html")) and not EXCLUDED.match(f)]
-    errors = check_links(docs, files) + check_pairs(docs, files) + check_names(docs, files)
+    errors = check_links(docs, files) + check_pairs(docs, files) + check_names(docs, files) + check_defaults()
     for err in errors:
         print(err)
     if errors:

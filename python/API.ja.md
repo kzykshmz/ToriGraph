@@ -157,7 +157,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.plot_ternary(table, a_col=0, b_col=1, c_col=2, *, cols, graph_name)`<br><sub>plot.ternary</sub> | 三角図 |
 | `app.plot_polar(table, theta_col=0, r_cols, *, theta_in_radians=False, degrees, graph_name, r_col, theta, r, radians, style="line", color, lw)`<br><sub>plot.polar</sub> | 極座標グラフ |
 | `app.plot_function(formula, x_min=0.0, x_max=10.0, points=200, graph_name, *, type, variable, graph)`<br><sub>plot.function</sub> | 関数のグラフ（`f(x)`、媒介変数、極座標）`type`：`normal`、`parametric`、`polar` |
-| `app.plot_matrix(matrix, style="colormap", graph_name, *, palette="viridis", colormap, levels, use_colormap_pen, show_colorbar=True, colorbar_title)`<br><sub>plot.matrix</sub> | 行列のヒートマップ、等高線、グレースケール。`style`：`colormap`、`contour`、`gray`、`image` |
+| `app.plot_matrix(matrix, style="colormap", graph_name, *, palette="viridis", colormap, levels, use_colormap_pen, show_colorbar=True, colorbar_title)`<br><sub>plot.matrix</sub> | 行列のヒートマップ、等高線、グレースケール。`style`：`colormap`、`contour`、`grayscale` |
 | `app.plot_3d_matrix(matrix, style="surface", graph_name)`<br><sub>plot.3d_matrix</sub> | 行列の 3D 曲面・メッシュ・棒。`style`：`surface`、`wireframe`、`hidden_line`、`bars`、`scatter` |
 | `app.plot_3d_xyz(table, x_col=0, y_col=1, z_col=2, style="scatter", graph_name)`<br><sub>plot.3d_xyz</sub> | XYZ の 3D 散布図・軌跡・棒・リボン。リボンは `x_col` に対する `z_col` を一定の幅の帯で示し、`y_col` は使わない。`style`：`scatter`、`trajectory`、`bars`、`ribbon` |
 | `app.plot_3d_function(formula, x_min=-5.0, x_max=5.0, y_min=-5.0, y_max=5.0, graph_name, *, z_min, z_max)`<br><sub>plot.3d_function</sub> | z = f(x, y) の 3D 曲面 |
