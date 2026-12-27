@@ -400,7 +400,7 @@ public:
                          const QString &separator = QString(),
                          const QString &encoding = QString(), int ignoredLines = 0,
                          int unitsRow = -1, int importColumnCount = -1,
-                         const QString &numericLocaleName = QString());
+                         const QString &numericLocaleName = QString(), int options = 0);
     QString importSourcePath() const { return d_import_source_path; }
     QString importSourceSheet() const { return d_import_source_sheet; }
     QString importSourceSeparator() const { return d_import_source_separator; }
@@ -408,6 +408,20 @@ public:
     int importSourceIgnoredLines() const { return d_import_ignored_lines; }
     int importSourceUnitsRow() const { return d_import_units_row; }
     int importSourceColumnCount() const { return d_import_column_count; }
+    //! Choices of the import dialog that differ from its defaults, for the re-import.
+    enum ImportOption {
+        ImportNoHeader = 1, //!< the first row is data, not the column names
+        ImportKeepText = 2, //!< columns stay text ("007")
+        ImportKeepSpaces = 4, //!< no spaces stripped at the ends of the cells
+        ImportSimplifySpaces = 8
+    };
+    static int importOptions(bool firstRowNames, bool convertToNumeric, bool stripSpaces,
+                             bool simplifySpaces)
+    {
+        return (firstRowNames ? 0 : ImportNoHeader) | (convertToNumeric ? 0 : ImportKeepText)
+                | (stripSpaces ? 0 : ImportKeepSpaces) | (simplifySpaces ? ImportSimplifySpaces : 0);
+    }
+    int importSourceOptions() const { return d_import_options; }
     //! QLocale::name() of the numeric locale (decimal mark) used by the import; empty = C locale.
     QString importSourceNumericLocale() const { return d_import_numeric_locale; }
     //! Name to store for \a loc: empty for the C locale (the default when nothing is recorded).
@@ -742,6 +756,7 @@ private:
     int d_import_ignored_lines = 0;
     int d_import_units_row = -1;
     int d_import_column_count = -1;
+    int d_import_options = 0;
     QString d_import_numeric_locale;
 };
 

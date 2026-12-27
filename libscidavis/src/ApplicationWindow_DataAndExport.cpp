@@ -1692,7 +1692,9 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                         file, QString(), local_column_separator,
                         AsciiTableImportFilter::dialogDefaultEncoding(), local_ignored_lines,
                         AsciiTableImportFilter::dialogDefaultUnitsRow(), temp->columnCount(),
-                        future::Table::numericLocaleNameForImport(local_numeric_locale));
+                        future::Table::numericLocaleNameForImport(local_numeric_locale),
+                        future::Table::importOptions(local_rename_columns, local_convert_to_numeric,
+                                                     local_strip_spaces, local_simplify_spaces));
             }
             for (int c = temp->columnCount(); c < table->columnCount(); ++c) {
                 Column *uc = table->column(c);

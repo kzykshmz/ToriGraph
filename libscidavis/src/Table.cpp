@@ -767,7 +767,9 @@ Table::Table(ScriptingEnv *env, const QString &fname, const QString &sep, int ig
                                         ignoredLines,
                                         AsciiTableImportFilter::dialogDefaultUnitsRow(),
                                         d_future_table->columnCount(),
-                                        future::Table::numericLocaleNameForImport(numericLocale));
+                                        future::Table::numericLocaleNameForImport(numericLocale),
+                                        future::Table::importOptions(renameCols, convertToNumeric,
+                                                                     stripSpaces, simplifySpaces));
     }
     init();
 }
@@ -3486,6 +3488,7 @@ bool Table::reimportFromSource()
         return false;
     }
     const QString numericLocaleName = d_future_table->importSourceNumericLocale();
+    const int options = d_future_table->importSourceOptions();
     if (!QFileInfo::exists(path)) {
         const QString msg = tr("Source file not found:\n%1").arg(QDir::toNativeSeparators(path));
         if (!ApplicationWindow::isNonInteractiveContext(this))
@@ -3521,8 +3524,10 @@ bool Table::reimportFromSource()
             return false;
         }
         AsciiTableImportFilter filter;
-        filter.set_convert_to_numeric(true);
-        filter.set_trim_whitespace(true);
+        filter.set_first_row_names_columns(!(options & future::Table::ImportNoHeader));
+        filter.set_convert_to_numeric(!(options & future::Table::ImportKeepText));
+        filter.set_trim_whitespace(!(options & future::Table::ImportKeepSpaces));
+        filter.set_simplify_whitespace(options & future::Table::ImportSimplifySpaces);
         filter.set_separator(sep);
         filter.set_encoding(enc);
         filter.set_units_row(unitsRow);
@@ -3617,6 +3622,11 @@ bool Table::reimportFromSource()
         }
         dst->clearFormulas();
         dst->clearMasks();
+        // imported as text and changed to numbers in the worksheet since: stays numbers
+        if ((options & future::Table::ImportKeepText)
+            && src->columnMode() == SciDAVis::ColumnMode::Text
+            && dst->columnMode() == SciDAVis::ColumnMode::Numeric)
+            src->setColumnMode(SciDAVis::ColumnMode::Numeric);
         if (dst->columnMode() != src->columnMode())
             dst->setColumnMode(src->columnMode());
         dst->copy(src);
@@ -3666,7 +3676,7 @@ bool Table::reimportFromSource()
     }
     propagateRelabeledColumnNames(oldNames, namesBeforeImport);
     d_future_table->setImportSource(path, sheet, sep, enc, ignoredLines, unitsRow,
-                                    newCols.size(), numericLocaleName);
+                                    newCols.size(), numericLocaleName, options);
     const QVector<int> derivedCols =
             collectPreservedFormulaCols(d_future_table, newCols.size(), prevRows, maxRows);
     if (!derivedCols.isEmpty() && d_auto_recalc_formulas && !isUndoRedoReplaying()) {
