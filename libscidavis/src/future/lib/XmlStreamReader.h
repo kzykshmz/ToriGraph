@@ -81,6 +81,13 @@ public:
     int readAttributeInt(const QString &name, bool *ok);
     double readAttributeDouble(const QString &name, bool *ok);
 
+    //! \c text without the control characters that no XML document may contain
+    /**
+     * QXmlStreamWriter leaves them out of attributes and element texts, but not out of a CDATA
+     * section, and QXmlStreamReader stops at the first one.
+     */
+    static QString withoutIllegalCharacters(QString text);
+
 private:
     QStringList d_warnings;
     QString d_error_prefix;

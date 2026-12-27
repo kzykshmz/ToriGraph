@@ -3817,7 +3817,7 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
         QString xml(flist.at(index++));
         while (xml.length() < length && index < flist.size())
             xml += '\n' + flist.at(index++);
-        XmlStreamReader reader(xml);
+        XmlStreamReader reader(XmlStreamReader::withoutIllegalCharacters(xml));
         while (!reader.atEnd() && !reader.isStartElement())
             reader.readNext();
         QString xmlName = reader.attributes().value(QStringLiteral("name")).toString();
@@ -4089,10 +4089,10 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
             tmp.setCodec(QTextCodec::codecForName("UTF-8"));
             int read = 0;
             while (length - read >= 1024) {
-                tmp << stream.read(1024);
+                tmp << XmlStreamReader::withoutIllegalCharacters(stream.read(1024));
                 read += 1024;
             }
-            tmp << stream.read(length - read);
+            tmp << XmlStreamReader::withoutIllegalCharacters(stream.read(length - read));
             tmp.flush();
             tmp_file.seek(0);
             stream.readLine(); // skip to next newline
@@ -4113,7 +4113,8 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
         const bool geomHidden =
                 geomLine.trimmed().split(QLatin1Char('\t')).contains(QLatin1String("hidden"));
 
-        XmlStreamReader reader(tmp_string);
+        // (ToriGraph 1.1.0 and older wrote control characters of a comment as they are)
+        XmlStreamReader reader(XmlStreamReader::withoutIllegalCharacters(tmp_string));
         if (tmp_file.isOpen())
             reader.setDevice(&tmp_file);
 

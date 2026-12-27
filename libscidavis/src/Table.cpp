@@ -3055,6 +3055,14 @@ void Table::saveToDevice(QIODevice *device, const QString &geometry)
         if (tmp_file.open())
             xml.setDevice(&tmp_file);
         d_future_table->save(&xml);
+        if (tmp_file.isOpen() && (xml.hasError() || !tmp_file.flush())) {
+            // The writer drops all text after half of a surrogate pair, which has no UTF-8 form,
+            // and the disk for temporary files may be full: a string takes everything.
+            tmp_file.close();
+            tmp_string.clear();
+            QXmlStreamWriter stringXml(&tmp_string);
+            d_future_table->save(&stringXml);
+        }
     }
 
     // write number of characters of QXmlStreamWriter's output

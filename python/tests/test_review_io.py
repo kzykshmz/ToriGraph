@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import stat
 import time
 import zipfile
@@ -408,3 +409,66 @@ def test_formula_on_a_missing_sheet_is_still_marked_after_reopening(
     app.save_project(prj)
     app.open_project(prj, force=True)
     assert app.table("T1").get_meta("F").get("formula_error")
+
+
+_ODD_TEXTS = {
+    **{f"control {c:02x}": f"a{chr(c)}b" for c in range(0x20)},
+    "delete": "a\x7f\x85b",
+    "no character": "a\ufffe\uffffb",
+    "byte order mark": "\ufeffab",
+    "supplementary": "\U0001f600\U00020bb7",
+    "line separators": "a\u2028b\u2029c",
+    "cdata end": "a]]>b]]&gt;",
+    "entities": "&amp;<b>&#9;\"'",
+    "end marks": "</comment></table></folder></note></log><open>1</open>",
+    "long": "x" * 200000,
+}
+
+
+@pytest.mark.parametrize("field", ["cell", "name", "units", "comment", "long_name"])
+def test_any_text_of_a_sheet_can_be_opened_again(
+    fresh_app: tg.Session, tmp_path: Path, field: str
+) -> None:
+    app = fresh_app
+    prj = tmp_path / "p.sciprj"
+    for what, text in _ODD_TEXTS.items():
+        app.new_project(force=True)
+        cells = ["p", text if field == "cell" else "q"]
+        t = app.create_table({"x": [1.0, 2.0], "s": cells}, name="T")
+        if field in ("name", "units", "comment", "long_name"):
+            try:
+                t.set_meta(1, **{field: text})
+            except tg.ToriGraphError:
+                continue  # refused, nothing to save
+        before = [t.get_meta(1).get(k) for k in ("name", "units", "comment", "long_name")]
+        cells = t.get_column(1)
+        app.save_project(prj)
+        try:
+            app.open_project(prj, force=True)
+        except tg.ToriGraphError as e:
+            pytest.fail(f"{field}, {what}: {e}")
+        t = app.table("T")
+        assert t.get_column(0) == [1.0, 2.0], what
+        # XML has no way to write most control characters; everything else is kept.
+        if not re.search("[\x00-\x08\x0b-\x1f\ufffe\uffff]", text):
+            after = [t.get_meta(1).get(k) for k in ("name", "units", "comment", "long_name")]
+            assert after == before, what
+            assert t.get_column(1) == cells, what
+
+
+def test_project_with_a_control_character_in_a_comment_opens(
+    fresh_app: tg.Session, tmp_path: Path
+) -> None:
+    """Such files were written by ToriGraph 1.1.0 and older."""
+    app = fresh_app
+    t = app.create_table({"x": [1.0, 2.0]}, name="T")
+    t.set_meta(0, comment="run QQ1")
+    app.call("matrix.create", name="M", rows=2, cols=2)
+    prj = tmp_path / "p.sciprj"
+    app.save_project(prj)
+    data = prj.read_bytes()
+    assert data.count(b"run QQ1") == 1
+    prj.write_bytes(data.replace(b"run QQ1", b"run \x0b\x011"))
+    app.open_project(prj, force=True)
+    assert app.table("T").get_column(0) == [1.0, 2.0]
+    assert app.table("T").get_meta(0)["comment"] == "run 1"

@@ -908,6 +908,57 @@ void damagedPresets226()
     check226(all.contains(stylePart), "226o: the damaged style presets are gone");
 }
 
+//! Whatever the texts of windows, folders, notes and the log are, the project opens again.
+void textSweep226()
+{
+    QStringList texts { "a\tb",  "a\nb",    "</folder>",  "<folder>\tx",      "</note>",
+                        "<log>", "</table>", "<b>&amp;]]>", "<open>1</open>", "<multiLayer>",
+                        "  x ",  "</content>", QString::fromUtf8("\xf0\x9f\x98\x80"),
+                        QString(200000, QLatin1Char('x')) };
+    QString controls;
+    for (int c = 0; c < 32; ++c)
+        controls += QStringLiteral("a") + QChar(c);
+    const int controlsAt = texts.size(); // from here on not all can be kept in XML
+    texts << controls << QStringLiteral("a") + QChar(0xfffe) + QStringLiteral("b")
+          << QStringLiteral("a") + QChar(0xd800) + QStringLiteral("b");
+    InteractiveHost226 host, reader;
+    qApp->setProperty("torigraph_noninteractive", true);
+    ApplicationWindow *w = host.w;
+    for (int i = 0; i < texts.size(); ++i) {
+        Table *t = w->newTable(QStringLiteral("T%1").arg(i), 1, 1);
+        t->setCell(0, 0, i + 0.5);
+        t->setWindowLabel(texts[i]);
+        w->newMatrix(QStringLiteral("M%1").arg(i), 1, 1)->setWindowLabel(texts[i]);
+        w->newGraph(QStringLiteral("G%1").arg(i))->setWindowLabel(texts[i]);
+        Note *n = w->newNote(QStringLiteral("N%1").arg(i));
+        n->setWindowLabel(texts[i]);
+        n->findChild<QTextEdit *>()->setPlainText(texts[i] + QStringLiteral("\nend"));
+        w->logInfo += texts[i] + QStringLiteral("\n");
+    }
+    const int windows = w->projectFolder()->windowCount(true);
+    for (const char *name : { "sweep226.sciprj", "sweep226.sciprj.gz" }) {
+        const QString prj = host.dir.filePath(name);
+        check226(w->writeProjectFile(w->projectFolder(), prj), "226u: save");
+    }
+    ApplicationWindow *r = reader.w;
+    check226(r->loadProject(host.dir.filePath("sweep226.sciprj")),
+             "226u: the saved project cannot be opened");
+    check226(r->projectFolder()->windowCount(true) == windows, "226u: number of windows");
+    int notes = 0;
+    for (MyWidget *win : r->projectFolder()->windowsList()) {
+        auto *note = qobject_cast<Note *>(win);
+        notes += note && note->text().endsWith("\nend");
+    }
+    check226(notes == texts.size(), "226u: text of the notes");
+    for (int i = 0; i < texts.size(); ++i) {
+        const std::string what = "226u: text " + std::to_string(i);
+        Table *t = r->table(QStringLiteral("T%1").arg(i));
+        check226(t && t->cell(0, 0) == i + 0.5, (what + ": cell").c_str());
+        if (t && i < controlsAt)
+            check226(t->windowLabel() == texts[i], (what + ": label").c_str());
+    }
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -932,6 +983,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     labDefaultsAfterFirstRun226();
     uxdCounts226();
     damagedPresets226();
+    textSweep226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;
