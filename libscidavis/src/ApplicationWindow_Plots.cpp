@@ -7459,6 +7459,13 @@ void ApplicationWindow::plotStackedArea()
             ag->setXAxisTitle(srcX->formattedAxisTitle());
         }
         ag->setAutoScale();
+        // The height of a band is its value only if the axis starts at 0.
+        if (const QwtScaleDiv *y = ag->plotWidget()->axisScaleDiv(QwtPlot::yLeft)) {
+            if (y->lowerBound() > 0.0)
+                ag->setScale(QwtPlot::yLeft, 0.0, y->upperBound());
+            else if (y->upperBound() < 0.0)
+                ag->setScale(QwtPlot::yLeft, y->lowerBound(), 0.0);
+        }
         if (ag->legend()) {
             ag->reconstructLegend();
             ag->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
