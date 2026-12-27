@@ -155,8 +155,9 @@ void Plot3DDialog::initScalesPage()
     gl1->addWidget(new QLabel(tr("Type")), 2, 0);
     boxType = new QComboBox();
     boxType->addItem(tr("linear"));
-    boxType->addItem(tr("logarithmic"));
-    boxType->setMaximumWidth(150);
+    boxType->addItem(tr("10^n (data are log10)"));
+    boxType->setToolTip(tr("10^n: the data are logarithms (base 10) and are drawn as they are; the axis "
+                           "is numbered with powers of ten."));
     gl1->addWidget(boxType, 2, 1);
     gl1->setRowStretch(3, 1);
 

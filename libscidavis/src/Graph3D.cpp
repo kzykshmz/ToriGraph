@@ -1795,21 +1795,12 @@ void Graph3D::updateScale(int axis, const QStringList &options)
     const int newScaleType = (options[4] == "0") ? 0 : 1;
     const bool scaleTypeChanged = (scaleType[axis] != newScaleType);
     scaleType[axis] = newScaleType;
-    if (scaleTypeChanged || limitsChanged) {
-        static const int kAxisEdges[3][4] = {
-            { X1, X2, X3, X4 },
-            { Y1, Y2, Y3, Y4 },
-            { Z1, Z2, Z3, Z4 }
-        };
-        for (int a = 0; a < 3; ++a) {
-            if (a != axis && !limitsChanged)
-                continue;
-            const Qwt3D::SCALETYPE qwtSt = (scaleType[a] == 0) ? LINEARSCALE : LOG10SCALE;
-            for (int i = 0; i < 4; ++i)
-                sp->coordinates()->axes[kAxisEdges[a][i]].setScale(qwtSt);
-            if (a == 2)
-                sp->legend()->setScale(qwtSt);
-        }
+    if (scaleTypeChanged) {
+        const Qwt3D::SCALETYPE qwtSt = (newScaleType == 0) ? LINEARSCALE : LOG10SCALE;
+        for (int i = 0; i < 4; ++i)
+            targetAxes[i]->setScale(qwtSt);
+        if (axis == 2)
+            sp->legend()->setScale(qwtSt);
     }
 
     newMaj = options[2].toInt();
@@ -2854,7 +2845,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                              const QColor &titleCol, const QColor &fromColor,
                              const QColor &toColor, const QFont &titleFnt,
                              const QFont &labelFont, const QString &title,
-                             const QStringList &labels, bool legendOn)
+                             const QStringList &labels, const QVector<int> &scaleType,
+                             bool legendOn)
 {
     QImage im(fbSize, QImage::Format_ARGB32);
     const QColor effBg = bgCol.isValid() ? bgCol : QColor(Qt::white);
@@ -3154,15 +3146,19 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     const QFontMetricsF lblFm(lblF);
 
     // From here on "x" is the axis along the front edge and "y" the one along the right edge.
+    auto axisNum = [&](int axis, double v, double lo, double hi) {
+        // as LogScale::ticLabel()
+        return scaleType.value(axis) != 0 ? QString::number(std::pow(10.0, v)) : fmtNum(v, lo, hi);
+    };
     auto cornerNum = [&](const QPointF &c, bool alongY) {
-        return alongY ? fmtNum(c.y(), yLo, yHi) : fmtNum(c.x(), xLo, xHi);
+        return alongY ? axisNum(1, c.y(), yLo, yHi) : axisNum(0, c.x(), xLo, xHi);
     };
     const QString xLoText = cornerNum(cFrontL, turned);
     const QString xHiText = cornerNum(cFrontR, turned);
     const QString yLoText = cornerNum(cFrontR, !turned);
     const QString yHiText = cornerNum(cRight, !turned);
-    const QString zLoText = fmtNum(zLo, zLo, zHi);
-    const QString zHiText = fmtNum(zHi, zLo, zHi);
+    const QString zLoText = axisNum(2, zLo, zLo, zHi);
+    const QString zHiText = axisNum(2, zHi, zLo, zHi);
     QString xTitle = labels.size() > 0 ? labels.at(0) : QStringLiteral("X");
     QString yTitle = labels.size() > 1 ? labels.at(1) : QStringLiteral("Y");
     if (turned)
@@ -3847,7 +3843,7 @@ QImage Graph3D::renderExportImage(int *effDpiOut, int dpiOverride)
                 fbSize, renderScale, sp, col_, d_matrix.data(), func, worksheet.data(),
                 plotAssociation, style_, pointStyle, pointSize, d_base_zoom, alpha, bgCol, axesCol,
                 meshCol, gridCol, numCol, labelsCol, titleCol, fromColor, toColor, titleFnt,
-                normalizePlot3DFont(xAxisLabelFont(), 11), title, labels, legendOn);
+                normalizePlot3DFont(xAxisLabelFont(), 11), title, labels, scaleType, legendOn);
     }
 
     const int dpm = qRound(double(effDpi) / 0.0254);
@@ -4207,7 +4203,7 @@ void Graph3D::refreshLiveFallbackOverlay()
             targetSz, 1.0, sp, col_, d_matrix.data(), func, worksheet.data(), plotAssociation,
             style_, pointStyle, pointSize, d_base_zoom, alpha, bgCol, axesCol, meshCol, gridCol,
             numCol, labelsCol, titleCol, fromColor, toColor, titleFnt,
-            normalizePlot3DFont(xAxisLabelFont(), 11), title, labels, legendOn);
+            normalizePlot3DFont(xAxisLabelFont(), 11), title, labels, scaleType, legendOn);
     if (!fbIm.isNull()) {
         d_fallback_overlay->setPixmap(QPixmap::fromImage(fbIm));
         d_fallback_overlay->setGeometry(QRect(QPoint(0, 0), targetSz));

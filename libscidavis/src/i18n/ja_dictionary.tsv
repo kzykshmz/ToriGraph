@@ -8960,3 +8960,6 @@ The plot is empty: a ribbon needs at least 2 rows with numbers in both columns.	
 The plot is empty: no row has numbers in all of the columns X, Y and Z.	グラフは空です。X・Y・Z のすべての列に数値がある行がありません。
 <html>Worksheet <b>%1</b> has %2 rows and %3 columns. A project file holds at most 25,000,000 cells per worksheet and could not be opened again.<br><br>Please remove rows or columns, or export the worksheet as text and delete it from the project. The file on disk has not been changed.</html>	<html>ワークシート <b>%1</b> は %2 行 %3 列あります。プロジェクトファイルに保存できるのは 1 枚のワークシートにつき 25,000,000 セルまでで、保存しても開けなくなります。<br><br>行か列を減らすか、ワークシートをテキストに書き出してからプロジェクトから削除してください。ディスク上のファイルは変更していません。</html>
 Worksheet %1 cannot have %2 rows and %3 columns: a project file holds at most 25,000,000 cells per worksheet.	ワークシート %1 を %2 行 %3 列にはできません。プロジェクトファイルに保存できるのは 1 枚のワークシートにつき 25,000,000 セルまでです。
+10^n (data are log10)	10^n(データは log10)
+10^n: the data are logarithms (base 10) and are drawn as they are; the axis is numbered with powers of ten.	10^n: データは常用対数の値で、そのまま描きます。軸の数字は 10 のべき乗で示します。
+Leave both limits empty: the range follows the data.	両方を空欄にすると、範囲がデータに合わせて変わります。
