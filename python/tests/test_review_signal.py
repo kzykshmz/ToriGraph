@@ -759,3 +759,28 @@ def _redraw(app: tg.Session, g: Any) -> Any:
     exec(compile(source, "<to_python>", "exec"), {"app": app})
     graphs = [w["name"] for w in app.list_windows() if w["type"] == "MultiLayer"]
     return app.graph(graphs[-1])
+
+
+def test_merge_graphs_obeys_rows_or_cols_alone(tg_app: tg.Session) -> None:
+    """R5-docexamples-1: a single argument was replaced by the default layout."""
+    tg_app.new_project(force=True)
+    t = _table(tg_app, x=[1.0, 2, 3], y=[1.0, 2, 3])
+    graphs = [tg_app.plot_xy(t, x_col="x", y_cols=["y"]) for _ in range(5)]
+    for n, kw, want in (
+        (2, {}, (1, 2)),
+        (2, {"cols": 1}, (2, 1)),
+        (2, {"rows": 2}, (2, 1)),
+        (3, {}, (1, 3)),
+        (3, {"cols": 2}, (2, 2)),
+        (3, {"rows": 3}, (3, 1)),
+        (4, {}, (2, 2)),
+        (4, {"cols": 1}, (4, 1)),
+        (4, {"rows": 1}, (1, 4)),
+        (4, {"cols": 3}, (2, 3)),
+        (5, {"rows": 2}, (2, 3)),
+        (4, {"rows": 1, "cols": 2}, (2, 2)),
+    ):
+        m = tg_app.merge_graphs(graphs[:n], **kw)
+        info = m.info()
+        assert (info["rows"], info["cols"]) == want, (n, kw)
+        tg_app.close_window(m)

@@ -5942,8 +5942,13 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
 
         int cols = parseBoundedInt(params, QStringLiteral("cols"), 0, 0, 32);
         int rows = parseBoundedInt(params, QStringLiteral("rows"), 0, 0, 32);
-        if (cols <= 0 || rows <= 0) {
-            const int n = chosenGraphs.size();
+        const int n = chosenGraphs.size();
+        const bool onlyRowsGiven = (rows > 0 && cols <= 0);
+        if (cols > 0 && rows <= 0) {
+            rows = (n + cols - 1) / cols;
+        } else if (onlyRowsGiven) {
+            cols = (n + rows - 1) / rows;
+        } else if (cols <= 0) {
             if (n == 2) {
                 rows = 1;
                 cols = 2;
@@ -6028,6 +6033,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         d_app->d_file_version = savedFileVer;
         ScopedNewMultiLayerGuard mergedGuard(d_app, merged);
 
+        if (onlyRowsGiven && rows * cols < primaryPanelCount)
+            cols = (primaryPanelCount + rows - 1) / rows;
         if (rows * cols < primaryPanelCount)
             rows = (primaryPanelCount + cols - 1) / cols;
         merged->setCols(cols);
