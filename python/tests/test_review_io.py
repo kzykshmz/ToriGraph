@@ -775,6 +775,6 @@ def test_export_names_the_reason_of_a_failure(fresh_app: tg.Session, tmp_path: P
     t = app.create_table({"x": [0.0, 1.0], "y": [0.0, 1.0]}, name="R")
     g = app.plot_xy(t, "x", ["y"])
     g.set_page_size(300, 200, unit="mm", dpi=300)
-    with pytest.raises(tg.ToriGraphError, match="too large"):
+    with pytest.raises(tg.ToriGraphError, match="more than the limit of 200 million"):
         g.export(tmp_path / "big.png", dpi=2400)
     assert not list(tmp_path.glob("*.png"))

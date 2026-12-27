@@ -668,12 +668,24 @@ QPoint Legend::anchoredTopLeft(const QPoint &object, const QRect &canvas, int he
     }
     // The line spacing leaves some room above and below the letters already.
     const int away = py(2) + d_anchor.lift * text.height() / lines;
-    int top = object.y() - text.height() / 2;
-    if (dy != 0)
-        top = dy > 0 ? object.y() + away : object.y() - away - text.height();
+    const auto topOn = [&](int side) {
+        const int top = side > 0 ? object.y() + away
+                                 : (side < 0 ? object.y() - away - text.height()
+                                             : object.y() - text.height() / 2);
+        return qMax(canvas.top() + py(2), qMin(top, canvas.bottom() - py(2) - text.height()));
+    };
+    const auto coversObject = [&](int top) {
+        return object.y() > top && object.y() < top + text.height();
+    };
+    int top = topOn(dy);
+    // The side was chosen for the page of that time. Where the frame now pushes the text back
+    // onto its own line, the other side is the right one.
+    if (dy != 0 && (d_anchor.kind == ObjectAnchor::HorizontalLine
+                    || (d_anchor.kind == ObjectAnchor::Point && dx == 0))
+        && coversObject(top) && !coversObject(topOn(-dy)))
+        top = topOn(-dy);
 
     left = qMax(canvas.left() + px(3), qMin(left, canvas.right() - px(3) - text.width()));
-    top = qMax(canvas.top() + py(2), qMin(top, canvas.bottom() - py(2) - text.height()));
     return QPoint(left - lm, top - tm);
 }
 
