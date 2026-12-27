@@ -2516,6 +2516,28 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         calloutOverlaps = true;
                 }
 
+                // Labels that name a line, an arrow, a peak or a bracket stay beside it. They come
+                // first; the legend and the other callouts make way for them.
+                if (g->placeAnchoredLabels(true)) {
+                    g->replot();
+                    actionsTaken.append(
+                            QStringLiteral("Placed the labels of lines, arrows and peaks beside them on layer %1")
+                                    .arg(li));
+                }
+                const auto anchoredLabelRects = [g]() {
+                    QVector<QRect> rects;
+                    for (int tid : g->textMarkerKeys()) {
+                        const Legend *tm = g->textMarker(tid);
+                        if (tm && tm->isAnchored() && tm->isVisible())
+                            rects.append(tm->filledRect());
+                    }
+                    return rects;
+                };
+                if (g->isLegendVisible() && g->legend()) {
+                    for (const QRect &r : anchoredLabelRects())
+                        legOverlaps = legOverlaps || r.intersects(g->legend()->filledRect());
+                }
+
                 struct ScopedCalloutHideGuard
                 {
                     QVector<QPair<Legend *, bool>> saved;
@@ -2526,7 +2548,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         Legend *mainLeg = gr->legend();
                         for (int tid : gr->textMarkerKeys()) {
                             Legend *tm = gr->textMarker(tid);
-                            if (tm && tm != mainLeg && tm->isVisible()
+                            if (tm && tm != mainLeg && tm->isVisible() && !tm->isAnchored()
                                 && !isPinnedPeakOrBracketCallout(tm->text())) {
                                 saved.append(qMakePair(tm, true));
                                 tm->setVisible(false);
@@ -2813,10 +2835,10 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                     .arg(li));
                 }
                 if (!calloutOverlaps) {
-                    QVector<QRect> seenCallouts;
+                    QVector<QRect> seenCallouts = anchoredLabelRects();
                     for (int tid : g->textMarkerKeys()) {
                         Legend *tm = g->textMarker(tid);
-                        if (!tm || tm == legAfter || !tm->isVisible()
+                        if (!tm || tm == legAfter || !tm->isVisible() || tm->isAnchored()
                             || tm->text().trimmed().isEmpty() || tm->isCellLabel()
                             || ExtraPlotTypes::isPoleFigureSummary(g, tm)) {
                             continue;
@@ -2861,13 +2883,13 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     bool legVis =
                             g->isLegendVisible() && leg && !leg->text().trimmed().isEmpty();
                     QRect legRect = legVis ? leg->rect() : QRect();
-                    QVector<QRect> placedCalloutRects;
+                    QVector<QRect> placedCalloutRects = anchoredLabelRects();
                     bool addedCalloutHeadroom = false;
 
                     for (int tid : g->textMarkerKeys()) {
                         Legend *tm = g->textMarker(tid);
                         if (!tm || tm == leg || !tm->isVisible() || tm->text().trimmed().isEmpty()
-                            || tm->isCellLabel() || ExtraPlotTypes::isPoleFigureSummary(g, tm))
+                            || tm->isAnchored() || tm->isCellLabel() || ExtraPlotTypes::isPoleFigureSummary(g, tm))
                             continue;
                         QRect curRect = tm->rect();
                         const bool isOutsideBadge =
@@ -3152,12 +3174,13 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                     && !leg->text().trimmed().isEmpty();
                             legRect = legVis ? leg->rect() : QRect();
                             curRect = tm->rect();
-                            placedCalloutRects.clear();
+                            placedCalloutRects = anchoredLabelRects();
                             for (int prevTid : g->textMarkerKeys()) {
                                 if (prevTid == tid)
                                     break;
                                 Legend *prevTm = g->textMarker(prevTid);
                                 if (prevTm && prevTm != leg && prevTm->isVisible()
+                                    && !prevTm->isAnchored()
                                     && !prevTm->text().trimmed().isEmpty()) {
                                     QRect pr = prevTm->rect();
                                     if (isPinnedPeakOrBracketCallout(prevTm->text())
@@ -6736,6 +6759,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         targetSpec->enforceColorBarArialFont();
         targetSpec->syncColorScale();
         enforceArialGraphFonts(g);
+        // The color bar takes its room from the frame: keep the shape, as Graph::setScale() does.
+        if (!g->linkedParentLayer() && (ml->keepAspectRatio() || ml->hasFixedFrameSize()))
+            ml->arrangeLayers(false, false);
         replotGraphOrDefer(g);
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);

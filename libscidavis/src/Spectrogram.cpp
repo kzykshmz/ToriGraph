@@ -949,9 +949,11 @@ QPen Spectrogram::contourPen(double level) const
     QPen defPen = defaultContourPen();
     if (defPen.style() != Qt::NoPen) {
         defPen.setCosmetic(false);
-        const double baseW = (defPen.widthF() > 0.0)
+        double baseW = (defPen.widthF() > 0.0)
                 ? defPen.widthF()
                 : ((defPen.width() > 0) ? double(defPen.width()) : 1.2);
+        if (d_contour_width_limit > 0.0)
+            baseW = qMin(baseW, d_contour_width_limit);
         defPen.setWidthF(baseW * sc);
         return defPen;
     }

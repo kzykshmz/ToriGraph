@@ -9,7 +9,11 @@
 
 from __future__ import annotations
 
+import atexit
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterator
 
@@ -24,6 +28,13 @@ for p in (str(SDK_DIR), str(TESTS_DIR)):
 
 import torigraph as tg  # noqa: E402
 from torigraph.client import _discover_torigraph_executable  # noqa: E402
+
+
+# Every ToriGraph started by a test inherits this: the factory settings in a file of its own, so
+# that the results do not depend on the settings of the user (registry) and never change them.
+_SETTINGS_DIR = tempfile.mkdtemp(prefix="torigraph_tests_")
+atexit.register(shutil.rmtree, _SETTINGS_DIR, ignore_errors=True)
+os.environ["TORIGRAPH_SETTINGS_INI"] = str(Path(_SETTINGS_DIR) / "settings.ini")
 
 
 def _find_exe() -> Path | None:

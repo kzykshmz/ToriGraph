@@ -8559,7 +8559,7 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
                 g->legend()->setText(g->legendText());
             g->applyFramePreset(Graph::FrameBoxInwardTicks);
             g->setScale(QwtPlot::xBottom, 0.0, 460.0);
-            g->setScale(QwtPlot::yLeft, 0.0, 11.0);
+            g->setScale(QwtPlot::yLeft, 0.0, 13.0); // room for the legend above the tips
             applyArialToMatSciGraph(g);
             g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
             g->replot();
@@ -8652,7 +8652,7 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
                 g->legend()->setText(g->legendText());
             g->applyFramePreset(Graph::FrameBoxInwardTicks);
             g->setScale(QwtPlot::xBottom, -1.2, 1.2);
-            g->setScale(QwtPlot::yLeft, -520.0, 520.0);
+            g->setScale(QwtPlot::yLeft, -520.0, 800.0); // room for the legend above the loops
             applyArialToMatSciGraph(g);
             g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
             g->replot();
@@ -13005,7 +13005,6 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                 int markerId = -1;
                 double twoTheta = 0.0;
                 double apexY = 0.0;
-                QString text;
             };
             QVector<HklPin> pins;
             QFont hklFont(QStringLiteral("Arial"), 9, QFont::Normal);
@@ -13016,8 +13015,9 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                 Legend *lbl = targetGraph->newLegend(ipk.pub.hklLabel);
                 if (!lbl)
                     continue;
-                // ours until the user drags it, but not a callout that a style preset may move
-                lbl->setAutoCalloutMark(Legend::AutoCalloutMark::Unknown);
+                // above its peak until the user drags it; syncHklPins() finds the top of the peak
+                lbl->anchorToObject(ipk.pub.twoThetaDeg, ipk.rawApexY,
+                                    Legend::ObjectAnchor::Point, QPoint(0, -1));
                 lbl->setFrameStyle(Legend::None);
                 lbl->setBackgroundColor(QColor(255, 255, 255, 0));
                 lbl->setTextColor(QColor(20, 35, 65));
@@ -13030,7 +13030,7 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                     }
                 }
                 if (foundId >= 0)
-                    pins.append({ foundId, ipk.pub.twoThetaDeg, ipk.rawApexY, ipk.pub.hklLabel });
+                    pins.append({ foundId, ipk.pub.twoThetaDeg, ipk.rawApexY });
             }
 
             auto syncHklPins = [gPtr = QPointer<Graph>(targetGraph), pins, patternYAxis,
@@ -13041,14 +13041,9 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                 const int cw = plotW->canvas()->width();
                 if (cw <= 24)
                     return;
-                const QwtScaleMap xMap = plotW->canvasMap(QwtPlot::xBottom);
-                const QwtScaleMap yMap = plotW->canvasMap(patternYAxis);
-                QVector<QRectF> placedRects;
-                placedRects.reserve(pins.size());
-
                 for (const HklPin &pin : pins) {
                     Legend *lbl = gPtr->textMarker(pin.markerId);
-                    if (!lbl || lbl->isPlacedByUser())
+                    if (!lbl || !lbl->isAnchored())
                         continue;
                     QFont lf = lbl->font();
                     if (lf.bold() || lf.pointSize() > 11) {
@@ -13057,34 +13052,17 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                             lf.setPointSize(9);
                         lbl->setFont(lf);
                     }
-                    const QFontMetricsF fm(lf);
-                    const double textW = fm.horizontalAdvance(pin.text);
-                    const double textH = fm.height();
                     const QPointF apex =
                             PlotCurve::shownPoint(gPtr->curve(patternTitle), pin.twoTheta, pin.apexY);
-                    const double pxApex = xMap.xTransform(apex.x());
-                    const double pyApex = yMap.xTransform(apex.y());
-                    const double maxOriginL = std::max(1.0, double(cw) - textW - 8.0);
-                    const double boxLeftPx = std::clamp(pxApex - 0.5 * textW - 6.0, 1.0, maxOriginL);
-                    double boxTopPx = std::max(3.0, pyApex - textH - 6.0);
-
-                    QRectF candRect(boxLeftPx, boxTopPx, textW + 8.0, textH + 4.0);
-                    for (int attempt = 0; attempt < 4; ++attempt) {
-                        bool hit = false;
-                        for (const QRectF &pr : placedRects) {
-                            if (candRect.intersects(pr)) {
-                                boxTopPx = std::max(2.0, pr.top() - textH - 3.0);
-                                candRect.moveTop(boxTopPx);
-                                hit = true;
-                            }
-                        }
-                        if (!hit)
-                            break;
-                    }
-                    placedRects.append(candRect);
-                    lbl->setOriginCoord(plotW->invTransform(QwtPlot::xBottom, qRound(boxLeftPx)),
-                                        plotW->invTransform(QwtPlot::yLeft, qRound(boxTopPx)));
+                    // the label belongs to the left axis, the pattern perhaps to the right one
+                    const double y = patternYAxis == QwtPlot::yLeft
+                            ? apex.y()
+                            : plotW->canvasMap(QwtPlot::yLeft)
+                                      .invTransform(plotW->canvasMap(patternYAxis)
+                                                            .xTransform(apex.y()));
+                    lbl->moveObjectAnchor(apex.x(), y);
                 }
+                gPtr->placeAnchoredLabels();
             };
 
             syncHklPins();

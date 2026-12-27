@@ -827,6 +827,28 @@ void attachStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
     }
 }
 
+//! Finds the side of the labels tied to a line, an arrow, a peak or a bracket
+//! (Legend::anchorToObject()) and moves a legend that is in their way. The legend of a graph of
+//! the program's own (\a ownGraph) finds its place among them, now and later.
+void settleObjectLabels(Graph *g, bool ownGraph = true)
+{
+    g->replot();
+    if (ownGraph && g->isLegendVisible())
+        g->placeLegendAnchor(Graph::LegendAutoAvoidData);
+    g->placeAnchoredLabels();
+    if (g->isLegendVisible() && g->legend()) {
+        const QRect box = g->legend()->filledRect();
+        for (int id : g->textMarkerKeys()) {
+            const Legend *label = g->textMarker(id);
+            if (label && label->isAnchored() && label->filledRect().intersects(box)) {
+                g->placeLegendAnchor(Graph::LegendAutoAvoidData);
+                break;
+            }
+        }
+    }
+    g->replot();
+}
+
 Legend *addFramedBoxOnGraph(Graph *g, double x, double y, const QString &text,
                             const QColor &textColor = QColor(20, 30, 50), int ptSize = 9)
 {
@@ -2589,10 +2611,12 @@ Table *GraphStatsAndSurfaceFit::analyze2DPeaks(ApplicationWindow *app, Matrix *s
         overlayGraph->replot();
         for (int i = 0; i < static_cast<int>(refined.size()); ++i) {
             const Peak2DRecord &rec = refined[static_cast<size_t>(i)];
-            addTextLabelOnGraph(overlayGraph, rec.xc, rec.yc,
-                                QStringLiteral("P%1").arg(i + 1), QColor(220, 30, 30), true, -1);
+            if (Legend *label = addTextLabelOnGraph(overlayGraph, rec.xc, rec.yc,
+                                                    QStringLiteral("P%1").arg(i + 1),
+                                                    QColor(220, 30, 30), true, -1))
+                label->anchorToObject(rec.xc, rec.yc, Legend::ObjectAnchor::Point, QPoint(1, -1));
         }
-        overlayGraph->replot();
+        settleObjectLabels(overlayGraph, false);
     }
 
     return pt;
@@ -3699,7 +3723,10 @@ MultiLayer *GraphStatsAndSurfaceFit::plotROCCurve(ApplicationWindow *app, Table 
                                   .arg(bestCutoff, 0, 'g', 5)
                                   .arg(bestTPR, 0, 'f', 3)
                                   .arg(1.0 - bestFPR, 0, 'f', 3);
-        addTextLabelOnGraph(g, 0.42, 0.25, summary, QColor(25, 45, 90), false, -1);
+        if (g->isLegendVisible())
+            g->placeLegendAnchor(Graph::LegendAutoAvoidData);
+        attachStatsCalloutAutoAvoid(
+                g, addTextLabelOnGraph(g, 0.42, 0.25, summary, QColor(25, 45, 90), false, -1));
         g->replot();
     }
 
@@ -4031,14 +4058,17 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
         applyArialGraphFonts(g);
         g->replot();
 
+        if (g->isLegendVisible())
+            g->placeLegendAnchor(Graph::LegendAutoAvoidData);
         if (G >= 2) {
             QString lrBox = QObject::tr("Mantel-Cox Log-Rank Test\nChi^2 = %1 (df = %2)\np = %3 (%4)")
                                     .arg(logRankChi2, 0, 'f', 4)
                                     .arg(logRankDf)
                                     .arg(logRankP, 0, 'g', 4)
                                     .arg(starRatingForP(logRankP));
-            addTextLabelOnGraph(g, 0.52 * timeSpan, 0.25, lrBox,
-                                QColor(25, 25, 25), false, -1);
+            attachStatsCalloutAutoAvoid(
+                    g, addTextLabelOnGraph(g, 0.52 * timeSpan, 0.25, lrBox, QColor(25, 25, 25),
+                                           false, -1));
             g->replot();
         }
     }
@@ -4329,9 +4359,14 @@ MultiLayer *GraphStatsAndSurfaceFit::runPCAAndBiplot(ApplicationWindow *app, Tab
             const double vx = load1[static_cast<size_t>(j)] * vecScale;
             const double vy = load2[static_cast<size_t>(j)] * vecScale;
             addLineSegmentOnGraph(g, 0.0, 0.0, vx, vy, loadColor, 2, Qt::SolidLine, true, 9, 30);
-            addTextLabelOnGraph(g, 1.08 * vx, 1.08 * vy, varLabels[j], loadColor, true, -1);
+            if (Legend *label = addTextLabelOnGraph(g, vx, vy, varLabels[j], loadColor, true, -1)) {
+                const int octant = qRound(std::atan2(vy, vx) / (0.25 * kPi));
+                label->anchorToObject(vx, vy, Legend::ObjectAnchor::Point,
+                                      QPoint(qRound(std::cos(0.25 * kPi * octant)),
+                                             -qRound(std::sin(0.25 * kPi * octant))));
+            }
         }
-        g->replot();
+        settleObjectLabels(g);
     }
 
     return ml;
@@ -5504,17 +5539,15 @@ MultiLayer *GraphStatsAndSurfaceFit::plotBlandAltman(ApplicationWindow *app, Tab
         addLineSegmentOnGraph(g, xLo, loaUpper, xHi, loaUpper, loaColor, 2, Qt::DashLine, false);
         addLineSegmentOnGraph(g, xLo, loaLower, xHi, loaLower, loaColor, 2, Qt::DashLine, false);
 
-        const double calloutX = mMax + 0.02 * xSpan;
-        const double dyLabel = 0.055 * ySpan;
-        addTextLabelOnGraph(g, calloutX, meanBias + dyLabel,
-                            QObject::tr("Mean = %1").arg(meanBias, 0, 'g', 5), biasColor, true, -1);
-        addTextLabelOnGraph(g, calloutX, loaUpper + dyLabel,
-                            QObject::tr("+1.96 SD = %1").arg(loaUpper, 0, 'g', 5), loaColor, true,
-                            -1);
-        addTextLabelOnGraph(g, calloutX, loaLower + dyLabel,
-                            QObject::tr("-1.96 SD = %1").arg(loaLower, 0, 'g', 5), loaColor, true,
-                            -1);
-        g->replot();
+        const auto nameLine = [&](double y, const QString &text, const QColor &color, int below) {
+            if (Legend *label = addTextLabelOnGraph(g, xHi, y, text, color, true, -1))
+                label->anchorToObject(xHi, y, Legend::ObjectAnchor::HorizontalLine,
+                                      QPoint(1, below));
+        };
+        nameLine(meanBias, QObject::tr("Mean = %1").arg(meanBias, 0, 'g', 5), biasColor, -1);
+        nameLine(loaUpper, QObject::tr("+1.96 SD = %1").arg(loaUpper, 0, 'g', 5), loaColor, -1);
+        nameLine(loaLower, QObject::tr("-1.96 SD = %1").arg(loaLower, 0, 'g', 5), loaColor, 1);
+        settleObjectLabels(g);
     }
 
     return ml;
@@ -6650,9 +6683,7 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
 
     struct BracketLabelBinding {
         int markerId = -1;
-        double xMid = 0.0;
         double yBar = 0.0;
-        QString labelText;
     };
     QVector<BracketLabelBinding> bindings;
     bindings.reserve(static_cast<int>(orderedPairs.size()));
@@ -6676,8 +6707,9 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
         Legend *lbl = addTextLabelOnGraph(annotateGraph, 0.5 * (xLeft + xRight), yBar, lblTxt,
                                           bracketColor, false, 0);
         if (lbl) {
-            // ours until the user drags it, but not a callout that a style preset may move
-            lbl->setAutoCalloutMark(Legend::AutoCalloutMark::Unknown);
+            // on its bracket until the user drags it
+            lbl->anchorToObject(0.5 * (xLeft + xRight), yBar, Legend::ObjectAnchor::Bracket,
+                                QPoint(0, -1));
             int foundId = -1;
             for (int tid : annotateGraph->textMarkerKeys()) {
                 if (annotateGraph->textMarker(tid) == lbl) {
@@ -6686,7 +6718,7 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
                 }
             }
             if (foundId >= 0)
-                bindings.append({ foundId, 0.5 * (xLeft + xRight), yBar, lblTxt });
+                bindings.append({ foundId, yBar });
         }
     }
 
@@ -6703,12 +6735,8 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
             }
             const BracketLabelBinding &topB = bindings[topIdx];
             if (Legend *topLbl = gPtr->textMarker(topB.markerId)) {
-                QFont tf = topLbl->font();
-                tf.setBold(false);
-                const QFontMetricsF tfm(tf);
                 const double topBarPx = plotW->transform(QwtPlot::yLeft, topB.yBar);
-                const double lift = (topB.labelText == QLatin1String("ns")) ? 4.0 : 2.0;
-                const double neededTopPx = topBarPx - 4.0 - tfm.ascent() - lift;
+                const double neededTopPx = topBarPx - 2.0 - topLbl->filledRect().height();
                 if (neededTopPx < 10.0) {
                     const double curLo = std::min(yd->lowerBound(), yd->upperBound());
                     const double curHi = std::max(yd->lowerBound(), yd->upperBound());
@@ -6723,24 +6751,13 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
         }
         for (const BracketLabelBinding &bb : bindings) {
             Legend *lbl = gPtr->textMarker(bb.markerId);
-            if (!lbl || lbl->isPlacedByUser())
+            if (!lbl || !lbl->isAnchored())
                 continue;
             QFont lf = lbl->font();
             if (lf.bold()) {
                 lf.setBold(false);
                 lbl->setFont(lf);
             }
-            const QFontMetricsF fm(lf);
-            const double textW = fm.horizontalAdvance(bb.labelText);
-            const double xMidPx = plotW->transform(QwtPlot::xBottom, bb.xMid);
-            const double yBarPx = plotW->transform(QwtPlot::yLeft, bb.yBar);
-            const double originPxX = xMidPx - 6.0 - 0.5 * textW;
-            const double liftPx = (bb.labelText == QLatin1String("ns")) ? 4.0 : 2.0;
-            const double originPxY = std::max(3.0, yBarPx - 4.0 - fm.ascent() - liftPx);
-            const double dataX = plotW->invTransform(QwtPlot::xBottom, qRound(originPxX));
-            const double dataY = plotW->invTransform(QwtPlot::yLeft, qRound(originPxY));
-            if (std::isfinite(dataX) && std::isfinite(dataY))
-                lbl->setOriginCoord(dataX, dataY);
         }
     };
 
@@ -8657,7 +8674,10 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
                 .arg(starRatingForP(pVal))
                 .arg(useWilcoxon ? QStringLiteral("Wilcoxon") : QStringLiteral("Paired t"))
                 .arg(pVal, 0, 'g', 4);
-        addTextLabelOnGraph(g, 1.5, yBar + 0.06 * ySpan, bracketTxt, QColor(25, 25, 25), true, 0);
+        Legend *bracketLabel =
+                addTextLabelOnGraph(g, 1.5, yBar, bracketTxt, QColor(25, 25, 25), true, 0);
+        if (bracketLabel)
+            bracketLabel->anchorToObject(1.5, yBar, Legend::ObjectAnchor::Bracket, QPoint(0, -1));
 
         g->setLabelsTextFormat(Graph::Bottom, tbl->column(7), 0, 1);
         g->setScale(QwtPlot::xBottom, 0.55, 2.45, 1.0);
@@ -8669,6 +8689,38 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
             g->legend()->setText(g->legendText());
         applyArialGraphFonts(g);
         g->replot();
+        if (bracketLabel) {
+            // Room for the text above the bracket, and for the legend above the text when it
+            // finds no free corner.
+            const double yLo = yMin - 0.12 * ySpan;
+            const double canvasH = std::max(60, g->plotWidget()->canvas()->height());
+            const auto keepAboveBracket = [&](double px) {
+                // in steps, so that a frame a few pixels larger does not change the axis
+                const double share = 0.05 * qBound(2.0, std::ceil(20.0 * px / canvasH), 11.0);
+                const double yHi = (yBar - share * yLo) / (1.0 - share);
+                if (yHi > g->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->upperBound())
+                    g->setScale(QwtPlot::yLeft, yLo, yHi);
+                g->replot();
+            };
+            settleObjectLabels(g, false); // a text wider than the frame gets smaller letters
+            const int textH = bracketLabel->filledRect().height();
+            keepAboveBracket(textH + 10);
+            if (g->legend() && g->isLegendVisible()) {
+                QFont f = g->legend()->font(); // no more than a third of a small page
+                const double tooHigh = 3.0 * g->legend()->rect().height() / canvasH;
+                if (tooHigh > 1.0 && f.pointSizeF() > 7.0) {
+                    f.setPointSizeF(qMax(7.0, f.pointSizeF() / tooHigh));
+                    g->legend()->setFont(f);
+                }
+                double overlap = 0.0;
+                g->placeLegendAnchor(Graph::LegendAutoAvoidData, &overlap);
+                if (overlap > 12.0) { // as the placement: not free
+                    keepAboveBracket(textH + g->legend()->rect().height() + 20);
+                    g->placeLegendAnchor(Graph::LegendAutoAvoidData);
+                }
+            }
+            g->replot();
+        }
     }
     return ml;
 }

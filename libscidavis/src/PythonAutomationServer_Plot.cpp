@@ -1526,8 +1526,15 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
             tObj[QStringLiteral("id")] = tid;
             tObj[QStringLiteral("index")] = tIdx;
             tObj[QStringLiteral("text")] = tm->text();
-            tObj[QStringLiteral("x")] = safeJsonDouble(tm->xValue());
-            tObj[QStringLiteral("y")] = safeJsonDouble(tm->yValue());
+            if (tm->isAnchored() && plt) { // its origin is the object it names
+                tObj[QStringLiteral("x")] =
+                        safeJsonDouble(plt->invTransform(tm->xAxis(), tmLocal.left()));
+                tObj[QStringLiteral("y")] =
+                        safeJsonDouble(plt->invTransform(tm->yAxis(), tmLocal.top()));
+            } else {
+                tObj[QStringLiteral("x")] = safeJsonDouble(tm->xValue());
+                tObj[QStringLiteral("y")] = safeJsonDouble(tm->yValue());
+            }
             tObj[QStringLiteral("bbox_px")] = rectToJsonArray(tmInMl);
             tObj[QStringLiteral("font_family")] = tm->font().family();
             tObj[QStringLiteral("font_size")] = fontPtJson(tm->font());
@@ -1543,9 +1550,15 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
             if (tm->frameStyle() == Legend::None && tm->numColumns() <= 1
                 && (tmBack.alpha() == 0 || tmBack == QColor(Qt::black)) && tm->angle() == 0
                 && !tm->isCellLabel() && plt) {
-                const double z = qMax(0.25, plt->displayFontScale());
-                tmText.adjust(qMin(qRound(7.0 * z), tmLocal.width() / 4), 0,
-                              -qMin(qRound(15.0 * z), tmLocal.width() / 2), 0);
+                const QRect ink = tm->filledRect();
+                if (ink.width() < tmLocal.width()) {
+                    tmText.setLeft(ink.left());
+                    tmText.setRight(ink.right());
+                } else {
+                    const double z = qMax(0.25, plt->displayFontScale());
+                    tmText.adjust(qMin(qRound(7.0 * z), tmLocal.width() / 4), 0,
+                                  -qMin(qRound(15.0 * z), tmLocal.width() / 2), 0);
+                }
             }
 
             if (diagnose && tm->isVisible() && tmLocal.isValid() && !tm->text().trimmed().isEmpty()) {
@@ -1578,7 +1591,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                     .arg(li),
                             det);
                 }
-                if (legVis && legLocalRect.isValid() && tmLocal.intersects(legLocalRect)) {
+                if (legVis && legLocalRect.isValid() && tmText.intersects(legLocalRect)) {
                     QJsonObject det;
                     det[QStringLiteral("marker_id")] = tid;
                     det[QStringLiteral("marker_index")] = tIdx;
@@ -3640,7 +3653,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         || method == QStringLiteral("plot.violin")) {
         Table *t = resolveTable(d_app, params);
         QVector<int> statColIdxs;
-        QStringList cols;
+        QStringList cols, xColsLeftOut;
         const QJsonValue colsArrVal = params.contains(QStringLiteral("cols"))
                 ? params.value(QStringLiteral("cols"))
                 : params.value(QStringLiteral("y_cols"));
@@ -3660,11 +3673,16 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 if (t->colPlotDesignation(c) == SciDAVis::Y) {
                     statColIdxs.append(c);
                     cols << fullColumnName(t, c);
+                } else if (t->colPlotDesignation(c) == SciDAVis::X
+                           && t->column(c)->columnMode() == SciDAVis::ColumnMode::Numeric
+                           && countFiniteUnmaskedInTableColumn(t, c) > 0) {
+                    xColsLeftOut << t->colLabel(c);
                 }
             }
             if (cols.isEmpty() && t->numCols() > 0) {
                 statColIdxs.append(0);
                 cols << fullColumnName(t, 0);
+                xColsLeftOut.removeOne(t->colLabel(0));
             }
         }
         int totalStatFinite = 0;
@@ -4049,6 +4067,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             attachUndoGuard->commit();
         mlGuard.committed = true;
         outResult = serializeGraphInfo(ml);
+        if (!xColsLeftOut.isEmpty()) {
+            appendWarning(outResult,
+                          QStringLiteral("Not plotted: X column %1. Name the columns in 'cols' to "
+                                         "include it.")
+                                  .arg(xColsLeftOut.join(QStringLiteral(", "))));
+        }
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -4192,6 +4216,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             g->setYAxisTitle(yTitle.isEmpty() ? QStringLiteral("Count") : yTitle);
             g->setAxisTitleAuto(QwtPlot::yRight, false);
             g->setRightAxisTitle(QStringLiteral("Cumulative (%)"));
+            if (QwtScaleDraw *sd = g->plotWidget()->axisScaleDraw(QwtPlot::yRight))
+                sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
 
             const double maxBar = items.first().val;
             const double yLeftTop = std::max(totalSum * 1.12, maxBar * 1.24);

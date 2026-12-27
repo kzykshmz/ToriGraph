@@ -66,6 +66,9 @@ public:
     Matrix *matrix() { return d_matrix.data(); };
     const Matrix *matrix() const { return d_matrix.data(); }
     QPen contourPen(double level) const override;
+    //! Lines of one common pen are drawn no wider than this (pixels at 100 % page zoom, 0: no
+    //! limit). The pen that was set stays as it is.
+    void setContourWidthLimit(double px) { d_contour_width_limit = px; }
 
     int levels() { return (int)contourLevels().size() + 1; };
     void setLevelsNumber(int levels);
@@ -169,6 +172,7 @@ protected:
     bool d_mask_invalid = false;
     bool d_log_color = false;
     bool d_cell_blocks = false;
+    double d_contour_width_limit = 0.0;
     bool d_log_engine_applied = false;
 
     QwtLinearColorMap color_map;

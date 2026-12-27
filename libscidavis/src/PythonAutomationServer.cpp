@@ -2157,7 +2157,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "table:str=''; cols:list=null; test:str='auto'[auto|mann_whitney|wilcoxon|kruskal_wallis|friedman]; graph:str=''; add_brackets:bool=null; layer:int=null",
       "app.nonparametric(tbl, ['Before', 'After'], test='wilcoxon')" },
     { "stats.paired_plot", "stats", "Session.paired_plot(table=None, col_a=0, col_b=1)",
-      "Create a Gardner-Altman paired estimation plot with mean difference CI.",
+      "Create a before-after plot of paired samples: a line per pair, the means with their standard error and the p value of the paired test on a bracket.",
       "table:str=''; col_a:int|str=0; col_b:int|str=1; wilcoxon:bool=false",
       "app.paired_plot(tbl, 'Pre', 'Post')" },
     { "stats.bland_altman", "stats", "Session.bland_altman(table=None, col_a=0, col_b=1)",
@@ -4849,6 +4849,10 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 textX = lg->plotWidget()->invTransform(tm->xAxis(), p.x());
                 textY = lg->plotWidget()->invTransform(tm->yAxis(), p.y());
                 textFont = tm->cellLabelFont();
+            } else if (tm->isAnchored() && lg->plotWidget()) {
+                const QPoint p = tm->rect().topLeft();
+                textX = lg->plotWidget()->invTransform(tm->xAxis(), p.x());
+                textY = lg->plotWidget()->invTransform(tm->yAxis(), p.y());
             }
             QString txtExtra;
             const QFont txtFont = textFont;

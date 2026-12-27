@@ -486,7 +486,7 @@ void clampGraphCalloutMarkersInCanvas(Graph *gr)
 
     for (int key : txtKeys) {
         Legend *mrk = gr->textMarker(key);
-        if (!mrk || !mrk->isVisible() || mrk == mainLeg || mrk->isCellLabel()
+        if (!mrk || !mrk->isVisible() || mrk == mainLeg || mrk->isCellLabel() || mrk->isAnchored()
             || ExtraPlotTypes::isPoleFigureSummary(gr, mrk))
             continue;
         const QString rawTxt = mrk->text();

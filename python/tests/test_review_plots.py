@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import random
 import re
 import subprocess
 import warnings
@@ -875,3 +876,294 @@ def test_3d_bars_look_the_same_whatever_was_drawn_before(app_3d: tg.Session, tmp
     _export3d(g, tmp_path)
     g.set_3d_options(style="bars")
     assert _differing(_export3d(g, tmp_path), _export3d(_plot3d(app_3d, "m_bars"), tmp_path)) < 50
+
+
+# --------------------------------------------------------------------------- labels of objects
+
+
+def _noise(n: int, sd: float, seed: int = 5) -> List[float]:
+    rnd = random.Random(seed)
+    return [rnd.gauss(0, sd) for _ in range(n)]
+
+
+def _bland_altman(app: tg.Session) -> tg.GraphProxy:
+    a = [100 + v for v in _noise(40, 15)]
+    b = [v + 2 + e for v, e in zip(a, _noise(40, 4, 6))]
+    return app.graph(app.bland_altman({"A": a, "B": b}, 0, 1)["graph"])
+
+
+def _pca(app: tg.Session) -> tg.GraphProxy:
+    p, q = _noise(60, 1), _noise(60, 1, 6)
+    data = {
+        "a": p,
+        "b": [0.8 * v + e for v, e in zip(p, _noise(60, 0.3, 7))],
+        "c": q,
+        "d": [e - v for v, e in zip(q, _noise(60, 0.5, 8))],
+    }
+    return app.graph(app.pca(data)["graph"])
+
+
+HKL = {"(111)": 38.5, "(200)": 44.7, "(220)": 65.1, "(311)": 78.2, "(222)": 82.4}
+
+
+def _xrd(app: tg.Session) -> tg.GraphProxy:
+    x = [20 + 0.02 * i for i in range(3500)]
+    peaks = list(zip(HKL.values(), (3000, 1500, 900, 1000, 300)))
+    y = [50 + sum(h * math.exp(-44.4 * (v - c) ** 2) for c, h in peaks) for v in x]
+    g = app.plot_xy({"2theta": x, "I": y}, 0, 1)
+    app.analyze_xrd(g, 0, create_wh_plot=False)
+    return g
+
+
+@pytest.fixture()
+def factory_app(torigraph_exe: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A new user: no graph before this one has set the page and the fonts of new graphs."""
+    monkeypatch.setenv("TORIGRAPH_SETTINGS_INI", str(tmp_path / "factory.ini"))
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="en") as app:
+        yield app
+
+
+def _named_points(kind: str, layer: Dict[str, Any]) -> List[Tuple[Dict[str, Any], float, float]]:
+    """Every label with the pixel position of the line, arrow head or peak it names."""
+    x0, y0, w, h = layer["canvas_rect_px"]
+    ax, ay = layer["axes"]["x"], layer["axes"]["y"]
+
+    def px(x: float, y: float) -> Tuple[float, float]:
+        return (
+            x0 + w * (x - ax["min"]) / (ax["max"] - ax["min"]),
+            y0 + h * (ay["max"] - y) / (ay["max"] - ay["min"]),
+        )
+
+    labels = layer["text_markers"]
+    if kind == "bland_altman":
+        out = [(m, *px(ax["max"], float(m["text"].split("=")[1]))) for m in labels]
+        assert len(out) == 3
+    elif kind == "pca":
+        tips = [a for a in layer["arrows"] if a["end_arrow"]]
+        assert [m["text"] for m in labels] == list("abcd") and len(tips) == 4
+        out = [(m, *px(a["x2"], a["y2"])) for m, a in zip(labels, tips)]
+    else:
+        assert {m["text"] for m in labels} == set(HKL)
+        tops = dict(zip(HKL, (3050, 1550, 950, 1050, 350)))
+        out = [(m, *px(HKL[m["text"]], tops[m["text"]])) for m in labels]
+    return out
+
+
+@pytest.mark.parametrize("page", ["factory", "85mm"])
+@pytest.mark.parametrize("kind", ["bland_altman", "pca", "xrd"])
+def test_labels_stay_beside_the_object_they_name(
+    request: pytest.FixtureRequest, tmp_path: Path, kind: str, page: str
+) -> None:
+    """R5-figures-1, -10: labels of lines, arrows and peaks went elsewhere and changed colour."""
+    app = request.getfixturevalue("factory_app" if page == "factory" else "app_85mm")
+    g = {"bland_altman": _bland_altman, "pca": _pca, "xrd": _xrd}[kind](app)
+    colors = [m["color"] for m in g.inspect()["layers"][0]["text_markers"]]
+
+    def check(when: str) -> None:
+        layer = g.inspect()["layers"][0]
+        points = _named_points(kind, layer)
+        x0, y0, w, h = layer["canvas_rect_px"]
+        boxes = []
+        for m, x, y in points:
+            left, top, bw, bh = m["bbox_px"]
+            cx, cy = left + bw / 2, top + bh / 2
+            boxes.append((left + 0.42 * bw, top + 0.3 * bh, left + 0.58 * bw, top + 0.7 * bh))
+            where = f"{when}: {m['text']} at {m['bbox_px']}, object at {x:.0f}, {y:.0f}"
+            # the box has a blank margin on every side
+            assert x0 - 0.35 * bh <= left and left + bw <= x0 + w + 0.8 * bh, where
+            assert y0 - 0.35 * bh <= top and top + bh <= y0 + h + 0.35 * bh, where
+            if kind == "bland_altman":
+                assert 0.2 * bh < abs(cy - y) < 1.1 * bh, where
+                assert abs(cy - y) <= min(abs(cy - p[2]) for p in points), where
+            else:
+                reach = math.hypot(bw / 2, bh / 2) + 1.2 * bh
+                own = math.hypot(cx - x, cy - y)
+                assert own <= reach, where
+                assert own <= min(math.hypot(cx - p[1], cy - p[2]) for p in points) + 1, where
+            if kind == "xrd":
+                assert cy < y and abs(cx - x) < 0.75 * bw, where
+        for i, a in enumerate(boxes):
+            for b in boxes[:i]:
+                assert a[0] >= b[2] or b[0] >= a[2] or a[1] >= b[3] or b[1] >= a[3], (when, a, b)
+        marks = layer["text_markers"]
+        assert len({m["font_size"] for m in marks}) == 1, when
+        if kind != "xrd":
+            assert [m["color"] for m in marks] == colors, when
+
+    check("new")
+    g.auto_layout()
+    check("auto_layout")
+    for preset in ("isij_85mm", "lab_slide_83mm", "journal_2col_175mm"):
+        g.apply_style_preset(preset)
+        check(preset)
+        g.auto_layout()
+        check(preset + " + auto_layout")
+    app.call("graph.set_page_size", graph=g.name, width=120, height=90, unit="mm")
+    check("page size")
+    path = tmp_path / "labels.sciprj"
+    name = g.name
+    app.save_project(str(path))
+    app.open_project(str(path), force=True)
+    g = app.graph(name)
+    check("reopened")
+    g.apply_style_preset("isij_85mm")
+    check("preset after reopening")
+
+
+@pytest.mark.parametrize("language", ["en", "ja"])
+@pytest.mark.parametrize("page", ["factory", "85mm"])
+def test_paired_plot_text_is_in_the_frame(
+    request: pytest.FixtureRequest, page: str, language: str
+) -> None:
+    """R5-figures-3: the text ran over the title and the bracket through the legend."""
+    a = [100 + v for v in _noise(12, 15)]
+    b = [v + 12 + e for v, e in zip(a, _noise(12, 6, 6))]
+    app = request.getfixturevalue("factory_app" if page == "factory" else "app_85mm")
+    app.set_language(language)
+    try:
+        g = app.graph(app.paired_plot({"Before": a, "After": b}, 0, 1)["graph"])
+        for step in ("new", "auto", "isij_85mm", "auto", "lab_slide_83mm", "auto"):
+            if step == "auto":
+                g.auto_layout()
+            elif step != "new":
+                g.apply_style_preset(step)
+            layer = g.inspect()["layers"][0]
+            x0, y0, w, h = layer["canvas_rect_px"]
+            (text,) = layer["text_markers"]
+            left, top, bw, bh = text["bbox_px"]
+            assert x0 - 0.35 * bh <= left and left + bw <= x0 + w + 0.8 * bh, step
+            assert y0 - 0.35 * bh <= top, step
+            legend = layer["legend"]["bbox_px"]
+            bar = top + bh  # the bracket is just below the text
+            assert legend[1] >= bar or legend[1] + legend[3] <= top + 0.3 * bh, (step, text, legend)
+    finally:
+        app.set_language("ja" if page == "85mm" else "en")
+
+
+def _roc(app: tg.Session) -> Dict[str, Any]:
+    y = [i % 2 for i in range(80)]
+    return app.roc({"y": y, "m": [v + e for v, e in zip(y, _noise(80, 0.8))]}, 0, [1])
+
+
+def _survival(app: tg.Session) -> Dict[str, Any]:
+    rnd = random.Random(3)
+    data = {
+        "t": [rnd.expovariate(0.05) for _ in range(40)],
+        "e": [int(rnd.random() < 0.7) for _ in range(40)],
+        "g": [i % 2 for i in range(40)],
+    }
+    return app.kaplan_meier(data, 0, 1, group_col=2)
+
+
+@pytest.mark.parametrize("language", ["en", "ja"])
+@pytest.mark.parametrize("make", [_roc, _survival])
+def test_result_text_is_not_cut_off(factory_app: tg.Session, make: Any, language: str) -> None:
+    """R5-figures-8: the cut-off value in Japanese ran out of the frame."""
+    factory_app.set_language(language)
+    g = factory_app.graph(make(factory_app)["graph"])
+    for preset in (None, "isij_85mm", "lab_slide_83mm"):
+        if preset:
+            g.apply_style_preset(preset)
+        info = g.inspect()
+        codes = [w["code"] for w in info["warnings"]]
+        assert not [c for c in codes if c.startswith(("CALLOUT", "LEGEND"))], preset
+        x0, _, w, _ = info["layers"][0]["canvas_rect_px"]
+        left, _, bw, _ = info["layers"][0]["text_markers"][0]["bbox_px"]
+        assert x0 <= left and left + bw <= x0 + w + 8, preset
+
+
+@pytest.mark.parametrize("plot", ["plot_box", "plot_violin", "plot_histogram"])
+def test_every_sample_of_inline_data_is_plotted(tg_app: tg.Session, plot: str) -> None:
+    """R5-figures-6: the first group is the X column of the new table and was left out."""
+    data = {"Control": _noise(30, 1), "Drug A": _noise(30, 2), "Drug B": _noise(30, 3)}
+    draw = getattr(tg_app, plot)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        curves = draw(data).inspect()["layers"][0]["curves"]
+        named = draw(tg_app.create_table(data), cols=[0, 1, 2]).inspect()["layers"][0]["curves"]
+    assert len(curves) == len(named) >= 3
+    # a table with an X column keeps it out, and says so
+    table = tg_app.create_table(data)
+    with pytest.warns(UserWarning, match="Control"):
+        g = draw(table)
+    assert len(g.inspect()["layers"][0]["curves"]) < len(named)
+    assert table.info()["columns"][0]["plot_designation"] == "X"
+
+
+@pytest.mark.parametrize("distribution", ["lognormal", "gumbel"])
+def test_probability_plot_box_makes_way_after_a_preset(tg_app: tg.Session, distribution: str) -> None:
+    """R5-figures-7: a preset left the result box on the points and the fit line."""
+    for seed in range(3):
+        v = [math.exp(3 + 0.4 * e) for e in _noise(30, 1, seed)]
+        g = tg_app.graph(tg_app.probability_plot({"v": v}, 0, distribution=distribution)["graph"])
+        g.apply_style_preset("isij_85mm")
+        codes = [w["code"] for w in g.inspect()["warnings"]]
+        assert not [c for c in codes if c.startswith("CALLOUT")], (seed, codes)
+
+
+def test_sample_graphs_have_a_free_legend(factory_app: tg.Session) -> None:
+    """R5 lead-4: the legends of two samples covered their curves as delivered."""
+    for sample in ("nanoindentation_load_depth", "cyclic_hysteresis_bauschinger"):
+        name = factory_app.load_sample_dataset(sample)["graph"]
+        codes = [w["code"] for w in factory_app.graph(name).inspect()["warnings"]]
+        assert "LEGEND_OVERLAPS_DATA" not in codes, sample
+
+
+def test_pareto_shows_the_percent_scale(tg_app: tg.Session) -> None:
+    """R5-figures-13: the right axis had a title and ticks but no numbers."""
+    g = tg_app.plot_pareto({"c": ["Pore", "Scratch", "Crack"], "n": [45, 30, 12]}, 0, 1)
+    code = [c for c in g.to_python()["code"].splitlines() if c.startswith("g.set_axis('right'")]
+    assert len(code) == 1 and "show_labels=True" in code[0]
+
+
+def test_pole_figure_maxima_keep_their_colour_on_a_small_page(
+    tg_app: tg.Session, tmp_path: Path
+) -> None:
+    """R5-figures-11: at 85 mm the contour lines merged and the maxima were black."""
+    image = pytest.importorskip("PIL.Image")
+    data: Dict[str, List[float]] = {"a": [], "b": [], "I": []}
+    for a in range(0, 91, 5):
+        for b in range(0, 360, 5):
+            data["a"].append(a)
+            data["b"].append(b)
+            peak = math.cos(math.radians(4 * b)) > 0.7
+            data["I"].append(1 + 5 * math.exp(-(((a - 55) / 8) ** 2)) * peak)
+    g = tg_app.plot_pole_figure(data, 0, 1, 2)
+    shares = []
+    for preset in (None, "isij_85mm"):
+        if preset:
+            g.apply_style_preset(preset)
+        path = tmp_path / "pole.png"
+        g.export(str(path), dpi=600)
+        info = g.inspect()
+        with image.open(path) as im:
+            zoom = im.width / info["page"]["width_px"]
+            x, y, w, h = (v * zoom for v in info["layers"][0]["canvas_rect_px"])
+            shot = im.convert("RGB").crop((int(x), int(y), int(x + w), int(y + h)))
+        colours = shot.getcolors(shot.width * shot.height)
+        low = sum(n for n, (r, gr, b) in colours if gr < 15 and b > 70)  # most of the circle
+        high = sum(n for n, (r, gr, b) in colours if gr > 150 and b < 140)
+        shares.append(high / low)
+    assert shares[1] > 0.5 * shares[0], shares
+
+
+@pytest.mark.parametrize("kind", ["tauc", "weibull", "arrhenius"])
+def test_preset_makes_only_the_room_the_result_box_needs(tg_app: tg.Session, kind: str) -> None:
+    """R5 lead-3: the Y range became up to 3.9 times as long, with the data at the bottom."""
+    if kind == "tauc":
+        g = tg_app.graph(_result_graph(tg_app, "tauc"))
+    elif kind == "weibull":
+        s = [500 * (-math.log(1 - (i + 0.5) / 30)) ** (1 / 12) for i in range(30)]
+        g = tg_app.graph(tg_app.weibull({"s": s}, 0)["graph"])
+    else:
+        t = [300.0, 350, 400, 450, 500, 550, 600]
+        k = [1e3 * math.exp(-50000 / 8.314 / v) for v in t]
+        g = tg_app.graph(tg_app.arrhenius({"T": t, "k": k}, 0, 1, celsius=False)["graph"])
+    lo, hi = _axis(tg_app, g.name, "y")
+    for preset in ("isij_85mm", "lab_slide_83mm"):
+        g.apply_style_preset(preset)
+        g.auto_layout()
+        new_lo, new_hi = _axis(tg_app, g.name, "y")
+        assert (new_hi - new_lo) / (hi - lo) < 2.5, preset
+        codes = [w["code"] for w in g.inspect()["warnings"]]
+        assert not [c for c in codes if c.startswith(("CALLOUT", "LEGEND"))], (preset, codes)

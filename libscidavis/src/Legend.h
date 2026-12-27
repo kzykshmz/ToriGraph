@@ -111,6 +111,8 @@ public:
     {
         if (!on && d_auto_callout == AutoCalloutMark::Cell)
             return; // a cell number moved by hand is still drawn around its point
+        if (!on && isAnchored())
+            releaseFromObject();
         d_auto_callout = on ? AutoCalloutMark::Auto : AutoCalloutMark::User;
     }
 
@@ -119,12 +121,35 @@ public:
     //! text (fit / stats results) when a style preset decides what to re-place.
     //! Cell: the number of one heat-map cell (1 x 1 axis units, e.g. a correlation matrix). Its
     //! origin is the cell centre; the text is centred there and drawn no larger than the cell.
-    enum class AutoCalloutMark { User = 0, Auto = 1, Unknown = 2, Cell = 3 };
+    //! Anchored: names one object of the graph (a line, an arrow, a peak, a bracket). Its origin
+    //! is the point of that object and the text is drawn beside it, see ObjectAnchor.
+    enum class AutoCalloutMark { User = 0, Auto = 1, Unknown = 2, Cell = 3, Anchored = 4 };
     AutoCalloutMark autoCalloutMark() const { return d_auto_callout; }
     //! Dragged, nudged or aligned by the user: automatic placement leaves it where it is.
     bool isPlacedByUser() const { return d_auto_callout == AutoCalloutMark::User; }
     void setAutoCalloutMark(AutoCalloutMark m) { d_auto_callout = m; }
     bool isCellLabel() const { return d_auto_callout == AutoCalloutMark::Cell; }
+
+    //! Where the text of a label stands beside the object it names (AutoCalloutMark::Anchored).
+    struct ObjectAnchor {
+        enum Kind {
+            Point = 0, //!< a peak, an arrow head: any side of the point
+            HorizontalLine = 1, //!< above or below a line across the frame, at one end of it
+            Bracket = 2 //!< centred above the point
+        };
+        Kind kind = Point;
+        //! Direction from the object to the text, each -1, 0 or 1 (x to the right, y down).
+        QPoint home; //!< the side to prefer
+        QPoint side; //!< the side in use, chosen by Graph::placeAnchoredLabels()
+        int lift = 0; //!< lines of text between the object and the text (crowded peaks)
+    };
+    bool isAnchored() const { return d_auto_callout == AutoCalloutMark::Anchored; }
+    //! Ties the text to the point (\a x, \a y) of the object it names, on the side \a home.
+    void anchorToObject(double x, double y, ObjectAnchor::Kind kind, const QPoint &home);
+    //! The object moved to (\a x, \a y); its label follows.
+    void moveObjectAnchor(double x, double y);
+    const ObjectAnchor &objectAnchor() const { return d_anchor; }
+    void setObjectAnchor(const ObjectAnchor &a) { d_anchor = a; }
     //! The font a cell label is drawn with at 100 % page zoom.
     QFont cellLabelFont() const;
 
@@ -144,6 +169,12 @@ private:
     QRect screenCanvasRect() const;
     //! The text of a cell label (isCellLabel()) with the font that fits its cell.
     QwtText cellLabelText(const QwtScaleMap &xMap, const QwtScaleMap &yMap) const;
+    //! Width of the text alone, without the margins of the box (layout units).
+    int textOnlyWidth() const;
+    //! Top left corner (layout units) of the box of a label beside its object.
+    QPoint anchoredTopLeft(const QPoint &object, const QRect &canvas, int height) const;
+    //! The user moved the label: from now on its origin is the top left corner it has now.
+    void releaseFromObject();
 
     void computeCellsLayout(int baseX, int baseY, int symbolLineLength, QVector<int> &cellX,
                             QVector<int> &cellCenterY, int &totalWidth, int &totalHeight) const;
@@ -189,6 +220,7 @@ protected:
 
     //! See isAutoCallout().
     AutoCalloutMark d_auto_callout = AutoCalloutMark::User;
+    ObjectAnchor d_anchor;
 };
 
 #endif

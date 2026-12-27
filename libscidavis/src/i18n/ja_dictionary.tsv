@@ -746,7 +746,7 @@ ANOVA & Pairwise Comparison Summary	分散分析・多重比較サマリー
 ASCII Export Error	ASCII エクスポートエラー
 ASCII Import Failed	ASCII インポート失敗
 ASCII table	ASCII テーブル
-AUC = %1 (SE = %2)\nOptimal J = %3 @ Cutoff = %4\n(Sens = %5, Spec = %6)	AUC = %1 (標準誤差 SE = %2)\n最適 Youden J = %3 @ カットオフ = %4\n(感度 = %5, 特異度 = %6)
+AUC = %1 (SE = %2)\nOptimal J = %3 @ Cutoff = %4\n(Sens = %5, Spec = %6)	AUC = %1 (標準誤差 SE = %2)\n最適 J = %3 @ カットオフ = %4\n(感度 = %5, 特異度 = %6)
 Abbreviated day name	省略曜日名 (Mon/月)
 Abbreviated month name	省略月名 (Jan/1月)
 Abort	中止
