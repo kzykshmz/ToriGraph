@@ -97,7 +97,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `tbl.get_masked_rows(col)`<br><sub>table.get_masked_rows</sub> | Return 0-based indices of masked rows in a column. |
 | `tbl.sort(by_col, ascending=True, separately=False, *, by, only_column)`<br><sub>table.sort</sub> | Sort the entire worksheet (or a single column) by a leading column. |
 | `tbl.stats(col, ignore_masked=True)`<br><sub>table.column_stats</sub> | Compute descriptive statistics (n, mean, sd, se, min, q1, median, q3, iqr, max, sum) per column. |
-| `tbl.row_stats(rows, *, start_row, end_row)`<br><sub>table.row_stats</sub> | Compute descriptive statistics across numeric columns for each row. |
+| `tbl.row_stats(rows, *, start_row, end_row)`<br><sub>table.row_stats</sub> | Compute descriptive statistics for each row across all numeric columns, X included. |
 | `tbl.export_csv(path, separator=",", with_labels=True, with_comments=False, *, header)`<br><sub>table.export_csv</sub> | Export worksheet contents to an RFC 4180 UTF-8 CSV or TSV file. With `separator=" "` empty cells are written as `nan` or `""`. |
 | `tbl.to_matrix(name)`<br><sub>table.to_matrix</sub> | Convert to a matrix (invalid cells become NaN). |
 
@@ -234,15 +234,15 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.list_fit_models(category)`<br><sub>analysis.list_fit_models</sub> | List the built-in fit functions. |
 | `app.fit_linear(*, graph, curve, table, x_col, y_col, x_min, x_max, plot_curve, fit_label, weighting, scale_errors, apparent, weight_col)`<br><sub>analysis.fit_linear</sub> | Linear fit, with weights if wanted. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. |
 | `app.fit_york(table, x_col, y_col, x_err_col, y_err_col, *, graph)`<br><sub>analysis.fit_york</sub> | Linear fit with errors in both X and Y (York). |
-| `app.fit_polynomial(order=2, *, weighting, weight_col, scale_errors, graph, curve, table, x_col, y_col, plot_curve=True, fit_label, show_legend=False)`<br><sub>analysis.fit_polynomial</sub> | Polynomial fit. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. `show_legend=True` writes the equation on the graph. |
+| `app.fit_polynomial(order=2, *, weighting, weight_col, scale_errors, graph, curve, table, x_col, y_col, plot_curve=True, fit_label, show_legend=False)`<br><sub>analysis.fit_polynomial</sub> | Polynomial fit; needs at least `order` + 1 different X values. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. `show_legend=True` writes the equation on the graph. |
 | `app.fit_nonlinear(model, *, formula, param_names, graph, curve, table, x_col, y_col, init_params, bounds, fixed, x_min, x_max, max_iter, tolerance, points, weighting, weight_col, scale_errors, algorithm, conf_band, plot_curve, fit_label)`<br><sub>analysis.fit_nonlinear</sub> | Nonlinear fit with either `model` or `formula`. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. |
 | `app.fit_global(*, graph, curves, model, formula, param_names, shared_params, max_iter=200, tolerance=0.0001)`<br><sub>analysis.fit_global</sub> | Fit several curves with shared parameters. A name in `shared_params` that the model does not have is an error. |
 | `app.fit_piecewise(segments=2, *, graph, curve, table)`<br><sub>analysis.fit_piecewise</sub> | Piecewise linear fit; the break points are found for you. |
 | `app.fit_robust(method="bisquare", *, graph, curve)`<br><sub>analysis.fit_robust</sub> | Linear fit that resists outliers (`huber`, `bisquare`, `theil_sen`). |
 | `app.fit_quantile(tau=0.5, *, graph, curve)`<br><sub>analysis.fit_quantile</sub> | Quantile regression. |
-| `app.fit_logistic(table, x_col, y_col, *, x_cols)`<br><sub>analysis.fit_logistic</sub> | Binary logistic regression. |
-| `app.fit_mlr(table, x_cols, y_col)`<br><sub>analysis.fit_mlr</sub> | Multiple linear regression with VIF. |
-| `app.fit_implicit_odr(shape, x_col, y_col, *, table, model, graph)`<br><sub>analysis.fit_implicit_odr</sub> | Geometric fit of a circle, an ellipse or F(x, y) = 0. `model`: `circle`, `ellipse`, `superellipse`, `custom`. Check `r["converged"]`. |
+| `app.fit_logistic(table, x_col, y_col, *, x_cols)`<br><sub>analysis.fit_logistic</sub> | Binary logistic regression. If the predictors separate the two groups completely, `converged` is `False` and the coefficients have no meaning. |
+| `app.fit_mlr(table, x_cols, y_col)`<br><sub>analysis.fit_mlr</sub> | Multiple linear regression with VIF. Predictors that the data cannot tell apart are named in `notes`; their errors are `None`. |
+| `app.fit_implicit_odr(shape, x_col, y_col, *, table, model, graph)`<br><sub>analysis.fit_implicit_odr</sub> | Geometric fit of a circle, an ellipse or F(x, y) = 0. `model`: `circle`, `ellipse`, `superellipse`, `custom` (with `formula` and `param_names`). Starting values are estimated from the data; set them with `initial_values={"a": 1.0}` when `r["converged"]` is `False`. |
 | `app.fit_surface_3d(*, matrix, table, x_col, y_col, z_col, model="gaussian2d", formula, grid_side=40)`<br><sub>analysis.fit_surface_3d</sub> | Fit a surface z = f(x, y). `model`: `plane`, `paraboloid`, `gaussian2d`, `lorentzian2d`, `custom`. |
 | `app.compare_models(*, models, graph, curve)`<br><sub>analysis.compare_models</sub> | Compare models by AICc, BIC and F-test. |
 | `app.compare_datasets(*, graph, model="ExpDec1", curves)`<br><sub>analysis.compare_datasets</sub> | Test whether curves share the same parameters. |
@@ -366,6 +366,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 
 - Plotting methods return a graph `g`. `plot_vasp_dos`, `plot_vasp_bands` and `plot_vasp_band_dos` return a dictionary of results.
 - Fitting and analysis methods return a dictionary. Use `print(r)` to see what is in it.
+- If the data do not determine a parameter of a fit, `r["converged"]` is `False`, the error of that parameter is `None` and `r["convergence_message"]` names it.
 
 ### Which curve is used
 
@@ -377,6 +378,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 ### What tables accept
 
 - Numbers, text, dates and `None`. `True` and `False` become 1 and 0. For other types you get a `TypeError`; convert a duration first, for example with `values / np.timedelta64(1, "s")`.
+- Dates are stored as text, and a text column as X gives evenly spaced points. For a time axis call `tbl.set_meta("Date", mode="datetime")` before plotting.
 - If a DataFrame has two columns named `A`, the second one becomes `A 1`.
 
 ### Errors
@@ -389,6 +391,8 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `tg.ToriGraphDisconnectedError` | ToriGraph has ended or the connection was lost |
 | `tg.BatchReadError` | you tried to read a value inside `with app.batch():` |
 
+`plot_xy`, `add_curve`, `plot_double_y` and `plot_waterfall` give a `UserWarning` when X holds dates stored as text, `plot_3d_matrix` and `plot_3d_xyz` when the data are too few to draw.
+
 ### Warnings of `g.inspect()`
 
 | Warning | Meaning |
@@ -397,6 +401,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `CURVE_CLIPPED_BY_AXIS` | a curve goes beyond the axis range |
 | `NONPOSITIVE_DATA_ON_LOG_AXIS` | values of 0 or less on a logarithmic axis |
 | `TICK_LABEL_COLLISION` | tick numbers overlap |
+| `AXIS_TITLE_CLIPPED` | an axis title is longer than its axis or leaves the page |
 | `LEGEND_OVERLAPS_DATA`, `CALLOUT_OVERLAPS_DATA`, `CALLOUT_OVERLAPS_LEGEND` | the legend or a text overlaps something |
 | `CALLOUT_CLIPPED_BY_CANVAS` | a text is cut off |
 | `DISABLED_AXIS_HAS_TITLE_OR_CURVE` | a hidden axis has a title or a curve |

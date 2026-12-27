@@ -97,7 +97,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `tbl.get_masked_rows(col)`<br><sub>table.get_masked_rows</sub> | マスクした行の番号 |
 | `tbl.sort(by_col, ascending=True, separately=False, *, by, only_column)`<br><sub>table.sort</sub> | 並べ替える |
 | `tbl.stats(col, ignore_masked=True)`<br><sub>table.column_stats</sub> | 列の統計量（個数、平均、SD、SE、四分位など） |
-| `tbl.row_stats(rows, *, start_row, end_row)`<br><sub>table.row_stats</sub> | 行ごとの統計量 |
+| `tbl.row_stats(rows, *, start_row, end_row)`<br><sub>table.row_stats</sub> | 行ごとの統計量。X を含む数値の列をすべて使う |
 | `tbl.export_csv(path, separator=",", with_labels=True, with_comments=False, *, header)`<br><sub>table.export_csv</sub> | CSV / TSV に書き出す（UTF-8）。`separator=" "` では、空のセルを `nan` か `""` と書く |
 | `tbl.to_matrix(name)`<br><sub>table.to_matrix</sub> | 行列に変換する |
 
@@ -234,15 +234,15 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.list_fit_models(category)`<br><sub>analysis.list_fit_models</sub> | 内蔵フィット関数の一覧 |
 | `app.fit_linear(*, graph, curve, table, x_col, y_col, x_min, x_max, plot_curve, fit_label, weighting, scale_errors, apparent, weight_col)`<br><sub>analysis.fit_linear</sub> | 直線フィット（重み付き可）`weighting`：`none`、`instrumental`、`direct`、`statistical`、`proportional`、`variance`、`dataset` |
 | `app.fit_york(table, x_col, y_col, x_err_col, y_err_col, *, graph)`<br><sub>analysis.fit_york</sub> | X と Y の両方に誤差がある直線フィット（York） |
-| `app.fit_polynomial(order=2, *, weighting, weight_col, scale_errors, graph, curve, table, x_col, y_col, plot_curve=True, fit_label, show_legend=False)`<br><sub>analysis.fit_polynomial</sub> | 多項式フィット。`weighting`：`none`、`instrumental`、`direct`、`statistical`、`proportional`、`variance`、`dataset`。`show_legend=True` でグラフに式を書く |
+| `app.fit_polynomial(order=2, *, weighting, weight_col, scale_errors, graph, curve, table, x_col, y_col, plot_curve=True, fit_label, show_legend=False)`<br><sub>analysis.fit_polynomial</sub> | 多項式フィット。異なる X の値が `order` + 1 個以上必要。`weighting`：`none`、`instrumental`、`direct`、`statistical`、`proportional`、`variance`、`dataset`。`show_legend=True` でグラフに式を書く |
 | `app.fit_nonlinear(model, *, formula, param_names, graph, curve, table, x_col, y_col, init_params, bounds, fixed, x_min, x_max, max_iter, tolerance, points, weighting, weight_col, scale_errors, algorithm, conf_band, plot_curve, fit_label)`<br><sub>analysis.fit_nonlinear</sub> | 非線形フィット。`model` か `formula` のどちらかを指定。`weighting`：`none`、`instrumental`、`direct`、`statistical`、`proportional`、`variance`、`dataset` |
 | `app.fit_global(*, graph, curves, model, formula, param_names, shared_params, max_iter=200, tolerance=0.0001)`<br><sub>analysis.fit_global</sub> | 複数の曲線を、共通のパラメータで同時にフィット。`shared_params` にモデルにない名前を書くとエラーになる |
 | `app.fit_piecewise(segments=2, *, graph, curve, table)`<br><sub>analysis.fit_piecewise</sub> | 折れ線フィット（折れ点は自動） |
 | `app.fit_robust(method="bisquare", *, graph, curve)`<br><sub>analysis.fit_robust</sub> | 外れ値に強い直線フィット（`huber`、`bisquare`、`theil_sen`） |
 | `app.fit_quantile(tau=0.5, *, graph, curve)`<br><sub>analysis.fit_quantile</sub> | 分位点回帰 |
-| `app.fit_logistic(table, x_col, y_col, *, x_cols)`<br><sub>analysis.fit_logistic</sub> | 二値ロジスティック回帰 |
-| `app.fit_mlr(table, x_cols, y_col)`<br><sub>analysis.fit_mlr</sub> | 重回帰（VIF 付き） |
-| `app.fit_implicit_odr(shape, x_col, y_col, *, table, model, graph)`<br><sub>analysis.fit_implicit_odr</sub> | 円・楕円などの幾何フィット。`model`：`circle`、`ellipse`、`superellipse`、`custom`。収束したかは `r["converged"]` で確かめる |
+| `app.fit_logistic(table, x_col, y_col, *, x_cols)`<br><sub>analysis.fit_logistic</sub> | 二値ロジスティック回帰。2 群が完全に分かれるデータでは `converged` が `False` になり、係数に意味はない |
+| `app.fit_mlr(table, x_cols, y_col)`<br><sub>analysis.fit_mlr</sub> | 重回帰（VIF 付き）。データから区別できない説明変数は `notes` に入り、その誤差は `None` になる |
+| `app.fit_implicit_odr(shape, x_col, y_col, *, table, model, graph)`<br><sub>analysis.fit_implicit_odr</sub> | 円・楕円などの幾何フィット。`model`：`circle`、`ellipse`、`superellipse`、`custom`（`formula` と `param_names` を指定）。初期値はデータから決める。`r["converged"]` が `False` のときは、`initial_values={"a": 1.0}` のように指定する |
 | `app.fit_surface_3d(*, matrix, table, x_col, y_col, z_col, model="gaussian2d", formula, grid_side=40)`<br><sub>analysis.fit_surface_3d</sub> | 曲面フィット。`model`：`plane`、`paraboloid`、`gaussian2d`、`lorentzian2d`、`custom` |
 | `app.compare_models(*, models, graph, curve)`<br><sub>analysis.compare_models</sub> | 複数のモデルを AICc・BIC・F 検定で比べる |
 | `app.compare_datasets(*, graph, model="ExpDec1", curves)`<br><sub>analysis.compare_datasets</sub> | 曲線の間でパラメータが同じかを検定する |
@@ -366,6 +366,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 
 - 作図のメソッドはグラフ `g` を返します。`plot_vasp_dos`、`plot_vasp_bands`、`plot_vasp_band_dos` は結果の辞書を返します。
 - フィットと解析のメソッドは結果の辞書を返します。中身は `print(r)` で確かめられます。
+- フィットのパラメータがデータから決まらないときは、`r["converged"]` が `False`、そのパラメータの誤差が `None` になり、`r["convergence_message"]` に名前が入ります。
 
 ### どの曲線が使われるか
 
@@ -377,6 +378,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 ### 表に入れられる値
 
 - 数値、文字、日時、`None` です。`True` と `False` は 1 と 0 になります。ほかの型は `TypeError` になります。時間の長さは `values / np.timedelta64(1, "s")` のように数値に直してください。
+- 日付は文字として入り、文字の列を X にすると、点は等間隔に並びます。時間の軸にするには、作図の前に `tbl.set_meta("Date", mode="datetime")` と指定してください。
 - DataFrame に `A` という列が 2 つあると、2 つ目は `A 1` になります。
 
 ### エラー
@@ -389,6 +391,8 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `tg.ToriGraphDisconnectedError` | ToriGraph が終了した、接続が切れた |
 | `tg.BatchReadError` | `with app.batch():` の中で値を読もうとした |
 
+`plot_xy`、`add_curve`、`plot_double_y`、`plot_waterfall` は X が文字として入った日付のとき、`plot_3d_matrix` と `plot_3d_xyz` はデータが足りずに描けないとき、`UserWarning` を出します。
+
 ### `g.inspect()` の警告
 
 | 警告 | 意味 |
@@ -397,6 +401,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `CURVE_CLIPPED_BY_AXIS` | 曲線が軸の範囲からはみ出している |
 | `NONPOSITIVE_DATA_ON_LOG_AXIS` | 対数軸に 0 以下の値がある |
 | `TICK_LABEL_COLLISION` | 目盛りの数値が重なっている |
+| `AXIS_TITLE_CLIPPED` | 軸の題が軸より長い、またはページからはみ出している |
 | `LEGEND_OVERLAPS_DATA`、`CALLOUT_OVERLAPS_DATA`、`CALLOUT_OVERLAPS_LEGEND` | 凡例や文字が重なっている |
 | `CALLOUT_CLIPPED_BY_CANVAS` | 文字がはみ出している |
 | `DISABLED_AXIS_HAS_TITLE_OR_CURVE` | 非表示の軸に題や曲線がある |

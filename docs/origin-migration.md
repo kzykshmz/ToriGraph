@@ -20,7 +20,8 @@ What is imported depends on the file format.
 | 2D graphs, also with several layers (curve type, colour, line and symbol, axis titles and ranges, logarithmic axes, grid, legend, annotations) | yes | no |
 
 - Every sheet of a workbook becomes a table of its own: `Book1`, `Book1@2` and so on.
-- From an `.opju` file, column formulas, cell masks, the results log, the date and time formats and the X/Y ranges of matrices are not read either. Dates arrive as Origin's day numbers. A message after the import says what was left out; from Python, see `skipped_graphs`, `skipped_matrices`, `skipped_datasets` and `warnings` in the result of `app.import_opj`.
+- From an `.opju` file, column formulas, cell masks, complex numbers, the results log, the date and time formats and the X/Y ranges of matrices are not read either. Dates arrive as Origin's day numbers. A message after the import says what was left out; from Python, see `skipped_graphs`, `skipped_matrices`, `skipped_datasets` and `warnings` in the result of `app.import_opj`.
+- Graphs from `.opj` are placed on the default page. Layers that overlap in Origin, such as a double Y axis, are placed side by side. If texts overlap, enlarge the page or apply a style preset.
 - Custom templates, LabTalk scripts and special graph types are not reproduced as they are. Check the result after importing.
 - Missing cells of a matrix stay empty.
 - The original file is not changed. Your work is saved as a ToriGraph `.sciprj` file.
