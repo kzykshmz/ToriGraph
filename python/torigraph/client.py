@@ -3670,7 +3670,10 @@ class GraphProxy:
         smooth_mesh: Optional[bool] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        """Configure 3D graph appearance, colormap, camera angles, axes, and mesh options."""
+        """Configure 3D graph appearance, colormap, camera angles, axes, and mesh options.
+
+        The box keeps its shape when a range changes; ``scale`` is applied after the ranges.
+        """
         return self.session.call(
             "graph.set_3d_options",
             graph=self.name,
@@ -4307,6 +4310,9 @@ class Session:
         *,
         snapshot: bool = False,
     ) -> Dict[str, Any]:
+        """Save the project.  Raises :class:`RpcError` for a read-only file and for a
+        worksheet of more than 25,000,000 cells, which could not be opened again.
+        """
         return self.call(
             "app.save_project",
             path=_abs_path(path),
@@ -4328,6 +4334,11 @@ class Session:
         numeric: bool = True,
         **kwargs: Any,
     ) -> TableProxy:
+        """Read a text file into a new table (RPC ``app.import_csv``).
+
+        Without ``header``, the file decides whether the first row holds names: a row that
+        starts with a date or time is data.  ``header=True`` always takes it as names.
+        """
         res = self.call(
             "app.import_csv",
             path=_abs_path(path),
@@ -5788,7 +5799,8 @@ class Session:
 
         Returns:
             dict with ``slope``, ``intercept``, ``slope_se``, ``intercept_se``, ``r2``,
-            ``adj_r2``, ``pearson_r``, ``p_value``, ``n``, ``weighting`` (the weighting actually used, e.g. ``"instrumental"`` when error bars
+            ``adj_r2``, ``pearson_r``, ``p_value``, ``n`` (points used), ``notes`` (tells
+            when points were left out), ``weighting`` (the weighting actually used, e.g. ``"instrumental"`` when error bars
             were picked up on their own) and ``errors_scaled`` (whether the standard errors
             were scaled by sqrt(reduced chi^2)).
         """
@@ -5865,7 +5877,8 @@ class Session:
 
         Returns:
             dict with ``params`` (coefficients a0, a1, ...), ``errors``, ``param_names``,
-            ``r2``, ``adj_r2``, ``chi2_dof``, ``aic``, ``aicc``, ``bic``, ``weighting`` (the weighting actually used, e.g. ``"instrumental"`` when error bars
+            ``r2``, ``adj_r2``, ``chi2_dof``, ``aic``, ``aicc``, ``bic``, ``notes`` (tells when
+            points were left out), ``weighting`` (the weighting actually used, e.g. ``"instrumental"`` when error bars
             were picked up on their own) and ``errors_scaled`` (whether the standard errors
             were scaled by sqrt(reduced chi^2)).
         """
@@ -6913,6 +6926,12 @@ class Session:
         plot: Optional[bool] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        """Weibull analysis (RPC ``stats.weibull``).
+
+        ``censor_col`` holds 0 / 1 (see ``censor_coding``) or words that begin with ``fail``,
+        ``cens`` or ``susp``.  Rows with an empty, masked or unknown status are left out;
+        ``notes`` in the result says how many.
+        """
         tbl_ref = self._ensure_table_ref(table) if table is not None else None
         return self.call(
             "stats.weibull",
@@ -7114,6 +7133,11 @@ class Session:
         event_col: Optional[Union[int, str]] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        """Kaplan-Meier curves and log-rank test (RPC ``stats.kaplan_meier``).
+
+        ``event_col`` holds 1 (event) and 0 (censored), or words such as ``failed`` and
+        ``censored``.
+        """
         tbl_ref = self._ensure_table_ref(table) if table is not None else None
         return self.call(
             "stats.kaplan_meier",
@@ -7229,6 +7253,7 @@ class Session:
         cols: int = 0,
         **kwargs: Any,
     ) -> GraphProxy:
+        """Combine graphs into one figure; ``rows`` or ``cols`` alone is enough."""
         g_names = [_name_of(g) for g in graphs if g is not None]
         res = self.call(
             "graph.merge_graphs",

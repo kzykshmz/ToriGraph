@@ -40,8 +40,8 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.new_project(*, force)`<br><sub>app.new_project</sub> | Reset the workspace in-place to a clean empty project. |
 | `app.batch(commands, *, stop_on_error=True, atomic=True, defer_replot=True, raise_on_error=True)`<br><sub>app.batch</sub> | Run several operations as one step and roll back on error (`with app.batch():`). |
 | `app.open_project(path, append=False, *, force)`<br><sub>app.open_project</sub> | Open a .sciprj/.sciprj.gz project (or append it as a subfolder when `append=True`; an untitled project then stays untitled). |
-| `app.save_project(path, compress=False, *, snapshot=False)`<br><sub>app.save_project</sub> | Save the current project to .sciprj or gzip-compressed .sciprj.gz. A read-only file is not overwritten (error). |
-| `app.import_csv(path, separator, skip_lines=0, header, with_comments=False, name, *, encoding="auto", units_row, numeric=True, strip_spaces=True, simplify_spaces)`<br><sub>app.import_csv</sub> | Read CSV, text, `.xy`, `.ras` or `.uxd`. Encoding, separator, unit row and comment row are detected. `encoding`: `auto`, `utf-8`, `shift_jis`, `utf-16`. |
+| `app.save_project(path, compress=False, *, snapshot=False)`<br><sub>app.save_project</sub> | Save the current project to .sciprj or gzip-compressed .sciprj.gz. A read-only file is not overwritten, and a worksheet of more than 25,000,000 cells cannot be saved (error). |
+| `app.import_csv(path, separator, skip_lines=0, header, with_comments=False, name, *, encoding="auto", units_row, numeric=True, strip_spaces=True, simplify_spaces)`<br><sub>app.import_csv</sub> | Read CSV, text, `.xy`, `.ras` or `.uxd`. Encoding, separator, names, unit row and comment row are detected. A first row that starts with a date or time is data; use `header=True` if it holds names. `encoding`: `auto`, `utf-8`, `shift_jis`, `utf-16`. |
 | `app.import_opj(path, codec)`<br><sub>app.import_opj</sub> | Read an `.opj` or `.opju` project; from `.opju` only worksheets and matrices. The result of an `.opju` import has `skipped_graphs`, `skipped_matrices`, `skipped_datasets` and `warnings`. `codec` (such as `"Shift-JIS"`) applies to texts that are not valid UTF-8. |
 | `app.import_xlsx(path, sheet, *, workbook=True)`<br><sub>app.import_xlsx</sub> | Read an Excel workbook (Excel is not needed). |
 | `app.list_sample_datasets(category)`<br><sub>app.list_sample_datasets</sub> | List the sample data sets. |
@@ -132,7 +132,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `m.determinant()`<br><sub>matrix.determinant</sub> | Determinant of a square matrix. |
 | `m.flip(mode="h", *, direction)`<br><sub>matrix.flip</sub> | Mirror or rotate matrix ('h', 'v', 'rot90_cw', 'rot90_ccw'). `mode`: `h`, `v`, `rot90_cw`, `rot90_ccw`. |
 | `m.fft2d(inverse=False, shift=True, *, shift_center)`<br><sub>matrix.fft2d</sub> | Compute 2D FFT (or inverse 2D FFT) returning a new Matrix. |
-| `m.filter2d(method="gaussian", sigma=1.2, radius=1, in_place=True, plot_heatmap=False)`<br><sub>matrix.filter2d</sub> | Apply 2D image/surface filter ('gaussian', 'median', 'laplacian', 'sobel', 'planar_tilt'). `method`: `gaussian`, `median`, `laplacian`, `sobel`, `planar_tilt`. |
+| `m.filter2d(method="gaussian", sigma=1.2, radius=1, in_place=True, plot_heatmap=False)`<br><sub>matrix.filter2d</sub> | Apply 2D image/surface filter ('gaussian', 'median', 'laplacian', 'sobel', 'planar_tilt'). `method`: `gaussian`, `median`, `laplacian`, `sobel`, `planar_tilt`. The `radius` of `median` is 1 to 64. |
 | `m.analyze_2d_peaks(prominence, max_peaks=10, graph, *, min_prominence)`<br><sub>matrix.analyze_2d_peaks</sub> | Find 2D local maxima and fit 2D Gaussian centers, amplitudes, FWHMs, and volumes. |
 | `m.to_table(name)`<br><sub>matrix.to_table</sub> | Convert matrix into a numeric worksheet Table (preserving NaN cells as invalid). |
 
@@ -141,13 +141,13 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | Method | What it does |
 |---|---|
 | `app.plot_xy(table, x_col, y_cols, y_err_col, x_err_col, style="line_symbol", graph_name, *, x, y, y_err, y_err_cols, title, xlabel, ylabel, xlim, ylim, color, lw, ls, marker, ms, bar_gap, symbol_skip)`<br><sub>plot.xy</sub> | XY graph; choose the type with `style`. `style`: `line`, `scatter`, `line_symbol`, `spline`, `vertical_bars`, `horizontal_bars`, `area`, `vertical_steps`, `horizontal_steps`, `drop_lines`. |
-| `app.plot_stacked_bars(table, x_col, y_cols, horizontal=False, bar_gap=25, graph_name, *, percent_100=False)`<br><sub>plot.stacked_bars</sub> | Stacked bars; `percent_100=True` normalises to 100 %. The value axis is extended to make room for the legend; set the range you want with `g.set_axis`. |
+| `app.plot_stacked_bars(table, x_col, y_cols, horizontal=False, bar_gap=25, graph_name, *, percent_100=False, legend=True)`<br><sub>plot.stacked_bars</sub> | Stacked bars. `percent_100=True` draws shares on an axis of 0 to 100 %, with the legend to the right of the frame. Otherwise the value axis is extended to make room for the legend, and only a large legend goes outside; set the range you want with `g.set_axis`. |
 | `g.add_curve(table, y_col, x_col, style="line_symbol", right_axis=False, layer, *, color, lw, ls, marker, ms, symbol_skip)`<br><sub>plot.add_curve</sub> | Add a curve; `right_axis=True` uses the right Y axis (not possible when a colour bar is there). |
 | `g.remove_curve(curve, layer)`<br><sub>plot.remove_curve</sub> | Remove a curve from a graph layer by title or 0-based index. |
 | `g.add_error_bars(table_or_err_col, curve, err_col, direction="y", *, table, layer)`<br><sub>plot.add_error_bars</sub> | Add error bars from a numeric column. `direction`: `x`, `y`. |
 | `app.plot_double_y(table, x_col, y1_col, y2_col, graph_name, *, y_left_col, y_right_col)`<br><sub>plot.double_y</sub> | Create a dual-Y-axis plot with left and right Y curves. |
 | `app.plot_waterfall(table, x_col, y_cols, y_offset_pct=15.0, x_offset_pct=0.0, normalize=False, graph_name, *, offset_x, offset_y)`<br><sub>plot.waterfall</sub> | Offset (waterfall) graph of several curves. |
-| `app.plot_histogram(table, cols, graph_name, *, stacked, bins, bin_size, bin_min, bin_max, overlay_pdf, col)`<br><sub>plot.histogram</sub> | Histogram; `overlay_pdf=True` adds a normal curve. |
+| `app.plot_histogram(table, cols, graph_name, *, stacked, bins, bin_size, bin_min, bin_max, overlay_pdf, col)`<br><sub>plot.histogram</sub> | Histogram; `overlay_pdf=True` or `"normal"` adds a normal curve, `"lognormal"` a log-normal one. The curve follows the data. |
 | `app.plot_box(table, cols, graph_name, *, notched, whisker_mode, show_points)`<br><sub>plot.box</sub> | Create a statistical box-and-whisker plot across one or more columns. `whisker_mode`: `1.5iqr`, `sd`, `se`, `minmax`, `p5_95`, `p10_90`, `p1_99`. |
 | `app.plot_violin(table, cols, show_points=True, graph_name)`<br><sub>plot.violin</sub> | Create a kernel-density violin plot across numeric columns. |
 | `app.plot_pareto(table, col, value_col, *, category_col, graph_name)`<br><sub>plot.pareto</sub> | Create a sorted Pareto bar + cumulative percentage curve chart with category X labels. |
@@ -178,7 +178,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `g.add_inset(x_min, x_max, y_min, y_max, *, show_connectors=True, source_layer, rel_x, rel_y, rel_w, rel_h)`<br><sub>graph.add_inset_layer</sub> | Add an inset that shows a zoomed range. |
 | `g.add_inset(x_min, x_max, y_min, y_max, *, show_connectors=True, source_layer)`<br><sub>graph.add_inset</sub> | Alias of `graph.add_inset_layer`. |
 | `g.arrange_layers(rows, cols, *, row_spacing, col_spacing, left_margin, right_margin, top_margin, bottom_margin, share_x, share_y, fit)`<br><sub>graph.arrange_layers</sub> | Arrange the panels in rows × columns. `share_x=True` gives the panels of a column one common X range, `share_y=True` those of a row one common Y range. This range does not follow later changes in the data; set it with `set_axis`. |
-| `app.merge_graphs(graphs, rows=0, cols=0, *, name, panel_labels=True, close_sources)`<br><sub>graph.merge_graphs</sub> | Combine several graphs into one figure. |
+| `app.merge_graphs(graphs, rows=0, cols=0, *, name, panel_labels=True, close_sources)`<br><sub>graph.merge_graphs</sub> | Combine several graphs into one figure. `rows` or `cols` alone is enough. |
 | `g.set_page_size(width, height, unit="mm", dpi=300, *, page_view, zoom)`<br><sub>graph.set_page_size</sub> | Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI. `unit`: `mm`, `cm`, `inch`, `px`. |
 | `g.fit_page_to_layers(margin_px)`<br><sub>graph.fit_page_to_layers</sub> | Resize the page to tightly wrap all layers. |
 | `g.fit_layers_to_page()`<br><sub>graph.fit_layers_to_page</sub> | Refit all primary layers into the current physical page dimensions. |
@@ -199,7 +199,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `g.clear_reference_lines(*, include_bands=False, layer)`<br><sub>graph.clear_reference_lines</sub> | Clear all reference lines on a graph layer. |
 | `g.add_shaded_band(x, y_low, y_high, *, label, color="#1E66B8", alpha=55, layer)`<br><sub>graph.add_shaded_band</sub> | Shade a band between two limits. |
 | `g.set_grid(*, x_major, y_major, x_minor, y_minor, color, layer)`<br><sub>graph.set_grid</sub> | Configure major and minor X/Y grid lines. |
-| `g.set_curve_style(curve_index=0, *, curve, color, line_width, linewidth, lw, line_style, linestyle, ls, alpha, symbol_type, symbol_style, marker, symbol_size, markersize, ms, symbol_skip, symbol_hollow, symbol_fill, visible, y_axis, fill_area, bar_gap, bar_offset, label, layer)`<br><sub>graph.set_curve_style</sub> | Change colour, line, symbol and opacity of a curve. `line_style`: `-`, `--`, `:`, `-.`, `solid`, `dash`, `dot`, `dashdot`, `none`; `symbol_style`: `o`, `s`, `^`, `v`, `<`, `>`, `D`, `x`, `+`, `*`, `h`, `none`. |
+| `g.set_curve_style(curve_index=0, *, curve, color, line_width, linewidth, lw, line_style, linestyle, ls, alpha, symbol_type, symbol_style, marker, symbol_size, markersize, ms, symbol_skip, symbol_hollow, symbol_fill, visible, y_axis, fill_area, bar_gap, bar_offset, label, layer)`<br><sub>graph.set_curve_style</sub> | Change colour, line, symbol and opacity of a curve. `y_axis="right"` moves the curve and its error bars to the right axis. `line_style`: `-`, `--`, `:`, `-.`, `solid`, `dash`, `dot`, `dashdot`, `none`; `symbol_style`: `o`, `s`, `^`, `v`, `<`, `>`, `D`, `x`, `+`, `*`, `h`, `none`. |
 | `g.set_curve_visible(curve=0, visible=True, layer)`<br><sub>graph.set_curve_visible</sub> | Show or hide a curve without deleting it. |
 | `g.move_curve(from_index_or_curve, to_index_or_direction="up", layer, *, curve, direction, from_index, to_index)`<br><sub>graph.move_curve</sub> | Change the drawing order (`up`, `down`, `top`, `bottom`). |
 | `g.set_stack_offsets(mode, y_offset_pct=15.0, x_offset_pct=0.0, normalize=False, layer, *, y_offset, x_offset, auto_waterfall, y_gap_pct, x_gap_pct, reset=False)`<br><sub>graph.set_stack_offsets</sub> | Shift the curves from each other (in %); `reset=True` removes the shift. Analyses use the original data; `g.info()` gives the limits as shown. |
@@ -223,7 +223,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `g.auto_layout(*, pad_fraction=0.05, allow_outside_legend=True, allow_page_resize=True, allow_tick_rotation=True, max_passes=3, dry_run)`<br><sub>graph.auto_layout</sub> | Fix margins, tick labels and overlaps. |
 | `g.auto_layout(*, pad_fraction=0.05, allow_outside_legend=True, allow_page_resize=True, allow_tick_rotation=True, max_passes=3, dry_run)`<br><sub>graph.fix_layout</sub> | Alias of `graph.auto_layout`. |
 | `g.to_python_script(output_path, *, standalone=True, embed_data="inline", path)`<br><sub>graph.to_python</sub> | Write Python code that redraws the graph. `embed_data`: `inline`, `csv`, `reference`. |
-| `g.set_3d_options(*, title, title_color, title_font_size, colormap, palette, reverse_colormap, from_color, to_color, x_rotation, y_rotation, z_rotation, zoom, orthogonal, style, coord_style, axes_labels, x_scale, y_scale, z_scale, scale, x_range, y_range, z_range, resolution, legend, transparency, mesh_line_width, smooth_mesh)`<br><sub>graph.set_3d_options</sub> | Camera angles, zoom and title of a 3D graph. `zoom=1` shows the whole box, `zoom=2` twice that. |
+| `g.set_3d_options(*, title, title_color, title_font_size, colormap, palette, reverse_colormap, from_color, to_color, x_rotation, y_rotation, z_rotation, zoom, orthogonal, style, coord_style, axes_labels, x_scale, y_scale, z_scale, scale, x_range, y_range, z_range, resolution, legend, transparency, mesh_line_width, smooth_mesh)`<br><sub>graph.set_3d_options</sub> | Camera angles, zoom and title of a 3D graph. `zoom=1` shows the whole box, `zoom=2` twice that. The box keeps its shape when you change a range. |
 | `g.add_error_band(curve, err, *, err_minus, table, alpha, layer)`<br><sub>graph.add_error_band</sub> | Shade an error band, also asymmetric. |
 | `g.rebuild_density2d(*, layer)`<br><sub>graph.rebuild_density2d</sub> | Count a 2D histogram again from its source. |
 
@@ -232,7 +232,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | Method | What it does |
 |---|---|
 | `app.list_fit_models(category)`<br><sub>analysis.list_fit_models</sub> | List the built-in fit functions. |
-| `app.fit_linear(*, graph, curve, table, x_col, y_col, x_min, x_max, plot_curve, fit_label, weighting, scale_errors, apparent, weight_col, conf_band, pred_band, conf_level=0.95)`<br><sub>analysis.fit_linear</sub> | Linear fit, with weights if wanted. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. |
+| `app.fit_linear(*, graph, curve, table, x_col, y_col, x_min, x_max, plot_curve, fit_label, weighting, scale_errors, apparent, weight_col, conf_band, pred_band, conf_level=0.95)`<br><sub>analysis.fit_linear</sub> | Linear fit, with weights if wanted. `n` in the result is the number of points used. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. |
 | `app.fit_york(table, x_col, y_col, x_err_col, y_err_col, *, graph)`<br><sub>analysis.fit_york</sub> | Linear fit with errors in both X and Y (York). |
 | `app.fit_polynomial(order=2, *, weighting, weight_col, scale_errors, graph, curve, table, x_col, y_col, plot_curve=True, fit_label, show_legend=False, conf_band, pred_band, conf_level=0.95)`<br><sub>analysis.fit_polynomial</sub> | Polynomial fit; needs at least `order` + 1 different X values. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. `show_legend=True` writes the equation on the graph. |
 | `app.fit_nonlinear(model, *, formula, param_names, graph, curve, table, x_col, y_col, init_params, bounds, fixed, x_min, x_max, max_iter, tolerance, points, weighting, weight_col, scale_errors, algorithm, constraints, conf_band, pred_band, conf_level=0.95, bootstrap=0, plot_curve, fit_label)`<br><sub>analysis.fit_nonlinear</sub> | Nonlinear fit with either `model` or `formula`. `bootstrap=200` adds confidence intervals from 200 resamples. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. |
@@ -281,7 +281,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.intersections(graph, curve_a, curve_b, *, mark=True)`<br><sub>curvemath.intersections</sub> | Intersections of two curves. |
 | `app.lookup_xy(*, x, y, graph, curve)`<br><sub>curvemath.lookup_xy</sub> | Read Y at a given X, or X at a given Y. If X turns back (a loop), `y` is `None` and `y_values` has one value per branch. |
 | `app.polygon_area(*, graph, curve)`<br><sub>curvemath.polygon_area</sub> | Area enclosed by a loop. |
-| `app.fill_between(graph, curve_a, curve_b, *, color="#1E66B8", alpha=55)`<br><sub>curvemath.fill_between</sub> | Shade the region between two curves on a graph layer. |
+| `app.fill_between(graph, curve_a, curve_b, *, color="#1E66B8", alpha=55)`<br><sub>curvemath.fill_between</sub> | Shade the region between two curves on a graph layer. The band follows the data. |
 | `app.analyze_tensile(graph, curve, *, table, x_col, y_col, offset=0.002, strain_in_percent, elastic_min, elastic_max, plot_construction=True, add_callout=True, create_true_stress_table=False)`<br><sub>curvemath.offset_yield</sub> | Tensile test: Young's modulus, 0.2 % proof stress, tensile strength. |
 | `app.arrhenius(table, temp_col, rate_col, *, temp_in_celsius, use_1000_over_t=True)`<br><sub>curvemath.arrhenius</sub> | Arrhenius plot and activation energy. |
 | `app.tauc(table, x_col, alpha_col, *, y_col=1, direct=True, x_is_wavelength_nm=True)`<br><sub>curvemath.tauc</sub> | Tauc plot and band gap. |
@@ -306,9 +306,9 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.paired_plot(table, col_a, col_b, *, before_col, after_col, wilcoxon)`<br><sub>stats.paired_plot</sub> | Paired comparison plot with the confidence interval of the difference. |
 | `app.bland_altman(table, col_a, col_b)`<br><sub>stats.bland_altman</sub> | Bland-Altman plot. |
 | `app.passing_bablok(table, x_col, y_col, *, lambda=1, plot=True)`<br><sub>stats.passing_bablok</sub> | Passing-Bablok and Deming regression. |
-| `app.weibull(table, col, *, censor_col, three_param, mle, plot, censor_coding)`<br><sub>stats.weibull</sub> | Weibull analysis, also censored or with three parameters. `censor_coding`: `0`, `1`. |
+| `app.weibull(table, col, *, censor_col, three_param, mle, plot, censor_coding)`<br><sub>stats.weibull</sub> | Weibull analysis, also censored or with three parameters. Rows with an empty or unknown status are left out. `censor_coding`: `0`, `1`. |
 | `app.probability_plot(table, col, *, distribution="lognormal", position, return_period, plot)`<br><sub>stats.probability_plot</sub> | Lognormal or Gumbel probability plot, for example for maximum defect size. `distribution`: `lognormal`, `gumbel`; `position`: `median`, `mean`, `hazen`, `blom`. |
-| `app.kaplan_meier(table, time_col, event_col, *, group_col)`<br><sub>stats.kaplan_meier</sub> | Kaplan-Meier curves and log-rank test. |
+| `app.kaplan_meier(table, time_col, event_col, *, group_col)`<br><sub>stats.kaplan_meier</sub> | Kaplan-Meier curves and log-rank test. `event_col` holds 1 (event) and 0 (censored), or words such as `failed` and `censored`. |
 | `app.roc(table, state_col, score_cols, *, score_col, plot=True)`<br><sub>stats.roc</sub> | ROC curve and AUC. |
 | `app.pca(table, cols, *, standardize=True, biplot=True)`<br><sub>stats.pca</sub> | Principal component analysis. |
 | `app.correlation(table, cols, *, method="pearson", plot_heatmap=True)`<br><sub>stats.correlation</sub> | Correlation matrix (Pearson or Spearman). `method`: `pearson`, `spearman`. |
@@ -368,6 +368,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 - Fitting and analysis methods return a dictionary. Use `print(r)` to see what is in it.
 - If the data do not determine a parameter of a fit, `r["converged"]` is `False`, the error of that parameter is `None` and `r["convergence_message"]` names it.
 - With fewer points than parameters, a fit raises `tg.RpcError`, or returns `ok=False` with the reason in `convergence_message` or `message`.
+- `fit_linear`, `fit_polynomial`, `fit_nonlinear` and `weibull` say in `r["notes"]` when points were left out.
 
 ### Which curve is used
 

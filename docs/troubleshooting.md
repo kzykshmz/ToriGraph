@@ -12,10 +12,10 @@ Find your problem in the table and follow the link.
 | A pasted graph does not open on double-click, or became a picture | [PowerPoint](#powerpoint) |
 | A file does not open, text is garbled, decimal commas or dates are read wrongly | [Loading data](#loading-data) |
 | The wheel does not zoom, you are stuck in a mode, a plot button shows only a message | [Using the window](#using-the-window) |
-| Text sizes or 3D graphs look wrong | [Display](#display) |
+| Text sizes or 3D graphs look wrong, a 3D box is as thin as a needle | [Display](#display) |
 | Saving fails, EPS is not written, you want to reset the settings | [Saving and settings](#saving-and-settings) |
 | Python cannot start ToriGraph, or shows a warning | [Python](#python) |
-| Results differ from an older version | [Changes from older versions](#changes-from-older-versions) |
+| Results differ from an older version, a formula column is empty | [Changes from older versions](#changes-from-older-versions) |
 
 ## Installing and updating
 
@@ -93,6 +93,9 @@ No worksheet is active, the columns have no X and Y role, or the table is empty.
 
 ## Display
 
+**The box of a 3D graph is as thin as a needle**
+This could happen in 1.1.0 and earlier when an axis range was changed, and it is stored in the project. Choose **Graph → Fit frame to window** once and save.
+
 **Text sizes do not match, or a 3D graph stays white or is broken**
 This comes from the display scaling or the graphics driver. Set these variables before you start ToriGraph:
 
@@ -117,7 +120,7 @@ EPS and PS are not supported. Use PDF, SVG or EMF.
 The file may be locked while it is being synchronised. Wait a moment and save again, or save to a folder that is not synchronised.
 
 **Saving is refused**
-A read-only file is not overwritten. Save under another name, or clear "Read-only" in the properties of the file. A file name cannot contain `:`.
+A read-only file is not overwritten. Save under another name, or clear "Read-only" in the properties of the file. A file name cannot contain `:`. A project with a worksheet of more than 25,000,000 cells is not saved either, because it could not be opened again. Delete rows or columns you do not need, or split the worksheet.
 
 **You want the original settings back**
 Choose **Preferences → Settings File → Reset Settings...** and restart ToriGraph. Your projects and data are not deleted.
@@ -141,6 +144,12 @@ The graph has two curves with the same Y column but different X columns. Plot th
 Some results of 1.1.0 and earlier were wrong and have been corrected. The [ChangeLog](../ChangeLog.md) says which analyses and which data are affected. Check it if you have published such results.
 
 A fit in a project saved by 1.1.0 or earlier is calculated again without its weights, limits and range when you change the data. Make the fit again once in the present version.
+
+**A formula column is empty after opening a project**
+When 1.1.0 or earlier opened a project, it could empty formula columns that use another worksheet. If you then saved the project, the empty column was stored, but the formula is still there. To get the values back, choose **Analysis → Recalculation → Recalculate Pending Links Now** (`Ctrl+Shift+U`), or call `app.recalculate()` in Python, and save. If the project also has worksheets imported from Origin, their formulas are calculated too.
+
+**A curve over a histogram, or a band between two curves, does not follow the data**
+In projects saved by 1.1.0 or earlier it keeps its old shape. Make it again once.
 
 The table below only matters if you used a version before 1.0.0.
 
