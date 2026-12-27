@@ -14,6 +14,9 @@
 #include "GraphInspectorDock.h"
 #include "Matrix.h"
 #include "Plot3DDialog.h"
+#include "PlotDialog.h"
+#include "QwtHistogram.h"
+#include "QwtPieCurve.h"
 #include "Spectrogram.h"
 
 #include <QSpinBox>
@@ -1137,6 +1140,98 @@ void dialogTicks236(ApplicationWindow *w)
     check236(edited, QStringLiteral("236o: no box for the major ticks"));
 }
 
+// 236p: one field of the Histogram page leaves the other two exact.
+void dialogBins236(ApplicationWindow *w)
+{
+    const double lo = 1.23456789012678; // 12 digits round it up
+    Table *t = table236(w, { { lo, lo, 2.5, 3.1, 4.7, 5.9 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Histogram);
+    QwtHistogram *h = nullptr;
+    for (QwtPlotItem *it : ml->activeGraph()->plotWidget()->itemList())
+        if (auto *c = dynamic_cast<QwtHistogram *>(it))
+            h = c;
+    check236(h, QStringLiteral("236p: no histogram"));
+    if (!h)
+        return;
+    h->setBinning(false, 1.0, lo, 6.23456789012678);
+    h->loadData();
+    const double first = h->y(0);
+    PlotDialog dlg(true, w);
+    dlg.setMultiLayer(ml);
+    dlg.selectCurve(0);
+    QCheckBox *automatic = nullptr;
+    for (QCheckBox *c : dlg.findChildren<QCheckBox *>())
+        if (c->text() == PlotDialog::tr("Automatic Binning"))
+            automatic = c;
+    QTabWidget *tabs = nullptr;
+    for (QTabWidget *tw : dlg.findChildren<QTabWidget *>())
+        for (int i = 0; automatic && i < tw->count(); ++i)
+            if (tw->widget(i)->isAncestorOf(automatic)) {
+                tabs = tw;
+                tw->setCurrentIndex(i);
+            }
+    check236(tabs, QStringLiteral("236p: no Histogram page"));
+    if (!tabs)
+        return;
+    const QList<QLineEdit *> boxes = tabs->currentWidget()->findChildren<QLineEdit *>();
+    check236(boxes.size() == 3, QStringLiteral("236p: %1 boxes").arg(boxes.size()));
+    if (boxes.size() != 3)
+        return;
+    boxes.at(0)->setText(QLocale().toString(0.5));
+    bool ok = false;
+    QMetaObject::invokeMethod(&dlg, "acceptParams", Q_RETURN_ARG(bool, ok));
+    check236(ok && h->binSize() == 0.5 && h->begin() == lo && h->end() == 6.23456789012678
+                     && h->y(0) == first,
+             QStringLiteral("236p: bin size: begin %1, end %2, first bin %3 (was %4)")
+                     .arg(h->begin(), 0, 'g', 17).arg(h->end(), 0, 'g', 17).arg(h->y(0)).arg(first));
+}
+
+// 236q: another line style of a pie keeps the width of its outline, which the box shows rounded.
+void dialogPie236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 30, 45, 25 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Pie);
+    auto *pie = dynamic_cast<QwtPieCurve *>(ml->activeGraph()->curve(0));
+    check236(pie, QStringLiteral("236q: no pie"));
+    if (!pie)
+        return;
+    QPen pen = pie->pen();
+    pen.setWidthF(1.5);
+    pie->setPen(pen);
+    PlotDialog dlg(true, w);
+    dlg.setMultiLayer(ml);
+    dlg.selectCurve(0);
+    QComboBox *style = nullptr;
+    for (QComboBox *c : dlg.findChildren<QComboBox *>())
+        if (c->count() == 5 && c->itemText(1) == QLatin1String("- - -"))
+            style = c;
+    QTabWidget *tabs = nullptr;
+    for (QTabWidget *tw : dlg.findChildren<QTabWidget *>())
+        for (int i = 0; style && i < tw->count(); ++i)
+            if (tw->widget(i)->isAncestorOf(style)) {
+                tabs = tw;
+                tw->setCurrentIndex(i);
+            }
+    check236(tabs, QStringLiteral("236q: no Pie page"));
+    if (!tabs)
+        return;
+    style->setCurrentIndex(1);
+    bool ok = false;
+    QMetaObject::invokeMethod(&dlg, "acceptParams", Q_RETURN_ARG(bool, ok));
+    check236(ok && pie->pen().style() == Qt::DashLine && pie->pen().widthF() == 1.5,
+             QStringLiteral("236q: the outline of 1.5 became %1").arg(pie->pen().widthF()));
+    QSpinBox *width = nullptr;
+    for (QSpinBox *b : style->parentWidget()->findChildren<QSpinBox *>())
+        width = b;
+    check236(width, QStringLiteral("236q: no box for the width"));
+    if (!width)
+        return;
+    width->setValue(4);
+    QMetaObject::invokeMethod(&dlg, "acceptParams", Q_RETURN_ARG(bool, ok));
+    check236(ok && pie->pen().widthF() == 4.0,
+             QStringLiteral("236q: the width 4 became %1").arg(pie->pen().widthF()));
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1168,6 +1263,8 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
             same3D236(w);
         dialogAxis236(w);
         dialogTicks236(w);
+        dialogBins236(w);
+        dialogPie236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

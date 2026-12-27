@@ -4100,6 +4100,15 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
             return false;
         if (curveItem && (!safeG || !curveItem->isCurveAlive()))
             return false;
+        // The boxes show 12 digits: one that was not edited keeps the exact value.
+        if (auto *h = dynamic_cast<QwtHistogram *>(plotItem)) {
+            if (binSizeBox->text() == formatLocaleScalar(h->binSize()))
+                histBin = h->binSize();
+            if (histogramBeginBox->text() == formatLocaleScalar(h->begin()))
+                histBegin = h->begin();
+            if (histogramEndBox->text() == formatLocaleScalar(h->end()))
+                histEnd = h->end();
+        }
     }
 
     const QString beforeSnap = d_ml->captureUndoSnapshot();
@@ -4593,7 +4602,11 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
 
         if (tabsToCommit.contains(piePage) && curveItem->plotItemType() == Graph::Pie) {
             if (QwtPieCurve *pie = dynamic_cast<QwtPieCurve *>(plotItem)) {
-                pie->setPen(QPen(boxPieLineColor->color(), boxPieLineWidth->value(),
+                // The box shows whole pixels: a width that was not edited stays exact.
+                const qreal width = boxPieLineWidth->value() == pie->pen().width()
+                        ? pie->pen().widthF()
+                        : boxPieLineWidth->value();
+                pie->setPen(QPen(boxPieLineColor->color(), width,
                                  Graph::getPenStyle(boxPieLineStyle->currentIndex())));
                 pie->setRay(boxRadius->value());
                 pie->setBrushStyle(boxPiePattern->getSelectedPattern());
