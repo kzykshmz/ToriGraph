@@ -829,7 +829,104 @@ void testTitleLongerThanAxis227(ApplicationWindow *mw)
 }
 
 
+// 227q: a tick label formula may call functions whose name contains an x
+void testTickFormula227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Formula"), { 0, 1, 2, 3 }, { 0, 1, 2, 3 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227q: line plot created");
+    if (!g)
+        return;
+    struct Case
+    {
+        int row, axis;
+        const char *formula;
+        double at2;
+    };
+    const Case cases[] = {
+        { 1, QwtPlot::yLeft, "exp(y)", std::exp(2.0) }, { 1, QwtPlot::yLeft, "max(y,1)+y", 4.0 },
+        { 1, QwtPlot::yLeft, "10^y", 100.0 },           { 0, QwtPlot::xBottom, "exp(x)", std::exp(2.0) },
+        { 0, QwtPlot::xBottom, "2*x", 4.0 },
+    };
+    for (const Case &c : cases) {
+        AxesDialog dlg;
+        dlg.setGraph(g);
+        auto *list = dlg.findChild<QListWidget *>(QStringLiteral("AxesDialogAxisTitlesList"));
+        QCheckBox *on = nullptr;
+        for (QCheckBox *b : dlg.findChildren<QCheckBox *>())
+            if (b->text() == AxesDialog::tr("For&mula"))
+                on = b;
+        check227(list && on, "227q: formula box found");
+        if (!list || !on)
+            break;
+        for (QTabWidget *tabs : dlg.findChildren<QTabWidget *>())
+            for (int i = 0; i < tabs->count(); ++i)
+                if (tabs->widget(i)->isAncestorOf(on))
+                    tabs->setCurrentIndex(i);
+        list->setCurrentRow(c.row);
+        if (on->isChecked())
+            on->click();
+        on->click();
+        for (QTextEdit *e : on->parentWidget()->findChildren<QTextEdit *>())
+            if (!e->acceptRichText() && !e->isHidden())
+                e->setPlainText(QString::fromLatin1(c.formula));
+        check227(dlg.updatePlot(), QStringLiteral("227q: '%1' is refused").arg(c.formula));
+        check227(g->getAxesFormulas().value(c.axis) == QLatin1String(c.formula),
+                 "227q: the axis has the formula " + g->getAxesFormulas().value(c.axis));
+        const auto *sd = dynamic_cast<const ScaleDraw *>(g->plotWidget()->axisScaleDraw(c.axis));
+        check227(sd && qAbs(sd->transformValue(2.0) - c.at2) < 1e-9,
+                 QStringLiteral("227q: '%1' of 2 is %2").arg(c.formula)
+                         .arg(sd ? sd->transformValue(2.0) : -1.0));
+    }
+    close227(ml);
+    close227(t);
+}
 
+// 227r: the legend and the dialog of a polar / parametric function follow its formulas
+void testFunctionFormulas227(ApplicationWindow *mw)
+{
+    for (int type : { int(FunctionCurve::Normal), int(FunctionCurve::Parametric),
+                      int(FunctionCurve::Polar) }) {
+        MultiLayer *ml = mw->newGraph(QStringLiteral("S227Fn"));
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        if (!g)
+            continue;
+        const bool one = type == FunctionCurve::Normal;
+        const QString var = one ? QStringLiteral("x") : QStringLiteral("t");
+        const QStringList before = one ? QStringList { QStringLiteral("sin(x)") }
+                                       : QStringList { QStringLiteral("1+cos(t)"), QStringLiteral("t") };
+        const QStringList after = one ? QStringList { QStringLiteral("cos(x)") }
+                                      : QStringList { QStringLiteral("2+sin(t)"), QStringLiteral("2*t") };
+        QList<double> range { 0.0, 6.0 };
+        g->newLegend();
+        check227(g->addFunctionCurve(mw, type, before, var, range, 50), "227r: function plotted");
+        const QString old = g->legend()->text();
+        check227(old.contains(before[0]), "227r: legend at first '" + old + "'");
+
+        FunctionDialog dlg(mw);
+        dlg.setCurveToModify(g, 0);
+        if (!one) {
+            QStringList formulas;
+            for (QComboBox *b : dlg.findChildren<QStackedWidget *>().value(0)->currentWidget()
+                                        ->findChildren<QComboBox *>())
+                formulas << b->currentText();
+            check227(formulas == before,
+                     QStringLiteral("227r: type %1: the dialog shows '%2'")
+                             .arg(type).arg(formulas.join(QStringLiteral("' and '"))));
+        }
+
+        check227(g->modifyFunctionCurve(mw, 0, type, after, var, range, 50), "227r: changed");
+        const QString now = g->legend()->text();
+        check227(now.contains(after[0]) && !now.contains(before[0]),
+                 QStringLiteral("227r: type %1: legend after the change '%2'").arg(type).arg(now));
+        const FunctionCurve *fc = dynamic_cast<const FunctionCurve *>(g->curve(0));
+        g->modifyFunctionCurve(mw, 0, type, before, var, range, 50);
+        check227(fc && g->legend()->text() == old,
+                 "227r: legend after changing back '" + g->legend()->text() + "'");
+        close227(ml);
+    }
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -854,6 +951,8 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testSmallCustomZRange227(mw);
     testGraphOfSmallValues227(mw);
     testTitleLongerThanAxis227(mw);
+    testTickFormula227(mw);
+    testFunctionFormulas227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

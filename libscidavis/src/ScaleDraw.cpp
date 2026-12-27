@@ -332,10 +332,9 @@ double ScaleDraw::transformValue(double value) const
         auto tryEval = [&](const QString &expr, double &outVal) -> bool {
             try {
                 MyParser parser;
-                if (expr.contains(QLatin1Char('x')))
-                    parser.DefineVar(_T("x"), &value);
-                else if (expr.contains(QLatin1Char('y')))
-                    parser.DefineVar(_T("y"), &value);
+                // by name only: "exp(y)" contains an x too
+                parser.DefineVar(_T("x"), &value);
+                parser.DefineVar(_T("y"), &value);
 
                 parser.SetExpr(expr);
                 int nRes = 0;

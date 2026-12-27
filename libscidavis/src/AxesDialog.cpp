@@ -2826,10 +2826,8 @@ bool AxesDialog::updatePlot()
                 auto tryEvalTickFormula = [&](const QString &expr) {
                     double value = 1.0;
                     MyParser parser;
-                    if (expr.contains(QLatin1Char('x')))
-                        parser.DefineVar(_T("x"), &value);
-                    else if (expr.contains(QLatin1Char('y')))
-                        parser.DefineVar(_T("y"), &value);
+                    parser.DefineVar(_T("x"), &value);
+                    parser.DefineVar(_T("y"), &value);
                     parser.SetExpr(expr);
                     int nRes = 0;
                     const double *vals = parser.Eval(nRes);

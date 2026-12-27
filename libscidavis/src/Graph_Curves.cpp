@@ -2761,6 +2761,14 @@ void Graph::refreshAutoAxisTitlesAfterRemoval(bool removedDataCurve)
     d_refreshing_auto_titles = false;
 }
 
+//! The legend entry of a function that addFunctionCurve() writes.
+static QString functionLegendLabel(FunctionCurve &f)
+{
+    if (f.functionType() != FunctionCurve::Polar || f.formulas().isEmpty())
+        return f.legend();
+    return QStringLiteral("r(%1) = %2").arg(f.variable().trimmed(), f.formulas().first().trimmed());
+}
+
 bool Graph::modifyFunctionCurve(ApplicationWindow *parent, int curve, int type,
                                 const QStringList &formulas, const QString &var,
                                 QList<double> &ranges, int points)
@@ -2779,6 +2787,8 @@ bool Graph::modifyFunctionCurve(ApplicationWindow *parent, int curve, int type,
 
     FunctionCurve backup(parent);
     backup.copy(c);
+    const QString oldLabel = functionLegendLabel(*c);
+    const QString oldLegend = c->legend(); // as in a legend made later
 
     c->setFunctionType((FunctionCurve::FunctionType)type);
     c->setRange(ranges[0], ranges[1]);
@@ -2816,8 +2826,17 @@ bool Graph::modifyFunctionCurve(ApplicationWindow *parent, int curve, int type,
     if (legendMarkerID >= 0 && safeC) { // update the legend marker
         Legend *mrk = (Legend *)d_plot->marker(legendMarkerID);
         if (mrk) {
-            QString text = (mrk->text()).replace(backup.legend(), safeC->legend());
-            mrk->setText(text);
+            QStringList lines = mrk->text().split(QLatin1Char('\n'));
+            const QString own = QStringLiteral("\\c{%1}").arg(curve + 1);
+            for (QString &line : lines) {
+                if (line.contains(QLatin1String("\\c{")) && !line.contains(own))
+                    continue; // of another curve
+                if (line.contains(oldLegend))
+                    line.replace(oldLegend, safeC->legend());
+                else
+                    line.replace(oldLabel, functionLegendLabel(*safeC));
+            }
+            mrk->setText(lines.join(QLatin1Char('\n')));
         }
     }
     updatePlot();
@@ -2910,10 +2929,7 @@ bool Graph::addFunctionCurve(ApplicationWindow *parent, int type, const QStringL
         }
     }
 
-    const QString legLabel = (type == FunctionCurve::Polar && !formulas.isEmpty())
-            ? QStringLiteral("r(%1) = %2").arg(effVar, formulas[0].trimmed())
-            : c->legend();
-    addLegendItem(legLabel);
+    addLegendItem(functionLegendLabel(*c));
     if (type == FunctionCurve::Polar && hasLegend())
         placeLegendAnchor(LegendTopRight);
     if (parent) {
