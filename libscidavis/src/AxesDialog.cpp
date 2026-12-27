@@ -5296,6 +5296,7 @@ bool AxesDialog::commitScaleRow(int row)
     Graph::AxisBreakSpec prevBrk = d_graph->axisBreak(a);
     d_graph->setScale(a, start, end, stp, major, parseLeadingMinorInt(st.minorText, 0),
                       st.scaleType, st.inverted);
+    d_shownMajorTicks[row] = st.majorValue;
     d_graph->setAxisRangeUserFixed(a, true);
     if (prevBrk.enabled) {
         const double lo = std::min(start, end);
