@@ -1717,6 +1717,10 @@ private:
     };
     QVector<ShadedBandSpec> d_shaded_bands;
     QVector<DerivedCurve> d_derived_curves;
+    //! Arrows, texts and images in the order they are painted; empty for the order a project is
+    //! read in (images, arrows, texts).
+    QString markerStacking() const;
+    void restoreMarkerStacking(const QString &order);
     bool d_legend_frame_pinned = true;
     bool d_legend_rel_pos_valid = false;
     QPointF d_legend_rel_pos = QPointF(-1.0, -1.0);

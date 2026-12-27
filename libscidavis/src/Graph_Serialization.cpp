@@ -699,6 +699,51 @@ QString Graph::saveCurves()
     return s;
 }
 
+QString Graph::markerStacking() const
+{
+    QHash<const QwtPlotItem *, QString> names;
+    QStringList asRead, painted;
+    const auto addNames = [&](const QVector<int> &keys, const QString &kind) {
+        for (int i = 0; i < keys.size(); ++i) {
+            if (const QwtPlotMarker *m = d_plot->marker(keys[i])) {
+                asRead << kind + QString::number(i);
+                names.insert(m, asRead.last());
+            }
+        }
+    };
+    addNames(d_images, QStringLiteral("image"));
+    addNames(d_lines, QStringLiteral("line"));
+    addNames(d_texts, QStringLiteral("text"));
+    const double usualZ = QwtPlotMarker().z();
+    for (const QwtPlotItem *it : d_plot->itemList()) {
+        if (names.contains(it)) {
+            painted << names.value(it)
+                            + (it->z() != usualZ ? QStringLiteral(":%1").arg(it->z(), 0, 'g', 10)
+                                                 : QString());
+        }
+    }
+    return painted == asRead ? QString() : painted.join(QLatin1Char(' '));
+}
+
+void Graph::restoreMarkerStacking(const QString &order)
+{
+    const double usualZ = QwtPlotMarker().z();
+    for (const QString &entry : order.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        const QString name = entry.section(QLatin1Char(':'), 0, 0);
+        const QVector<int> &keys = name.startsWith(QLatin1String("image")) ? d_images
+                : name.startsWith(QLatin1String("line"))                   ? d_lines
+                                                                           : d_texts;
+        const int i = QString(name).remove(QRegularExpression(QStringLiteral("^[a-z]+"))).toInt();
+        QwtPlotMarker *m = (i >= 0 && i < keys.size()) ? d_plot->marker(keys[i]) : nullptr;
+        if (!m)
+            continue;
+        const double z =
+                entry.contains(QLatin1Char(':')) ? entry.section(QLatin1Char(':'), 1).toDouble() : usualZ;
+        m->setZ(z + 1.0); // an item gets above those of the same z when its z is set
+        m->setZ(z);
+    }
+}
+
 QString Graph::saveMarkers()
 {
     QString s;
@@ -1241,6 +1286,10 @@ QString Graph::saveToString(bool saveAsTemplate)
                     + attr("visible", QString::number(rl.visible ? 1 : 0))
                     + QStringLiteral("/>\n");
         }
+
+        const QString stacking = markerStacking();
+        if (!stacking.isEmpty())
+            s += QStringLiteral("<ToriMarkerOrder") + attr("order", stacking) + QStringLiteral("/>\n");
 
         if (!saveAsTemplate) {
             for (const ShadedBandSpec &bs : d_shaded_bands) {
@@ -1969,6 +2018,14 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     for (i = 0; i < (int)imag.size(); i++)
         addImage((ImageMarker *)g->imageMarker(imag[i]));
 
+    // images, arrows, texts: the order in which a project is read
+    QVector<int> l = g->lineMarkerKeys();
+    for (i = 0; i < (int)l.size(); i++) {
+        ArrowMarker *lmrk = (ArrowMarker *)g->arrow(l[i]);
+        if (lmrk)
+            addArrow(lmrk);
+    }
+
     QHash<int, long> dstTextKeys;
     QVector<int> txtMrkKeys = g->textMarkerKeys();
     for (i = 0; i < (int)txtMrkKeys.size(); i++) {
@@ -1991,13 +2048,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                 dstMrk->setText(remapped);
         }
     }
-
-    QVector<int> l = g->lineMarkerKeys();
-    for (i = 0; i < (int)l.size(); i++) {
-        ArrowMarker *lmrk = (ArrowMarker *)g->arrow(l[i]);
-        if (lmrk)
-            addArrow(lmrk);
-    }
+    restoreMarkerStacking(g->markerStacking());
 
     for (i = 0; i < QwtPlot::axisCnt; ++i) {
         if (g->drawAxesBackbone)
@@ -2773,6 +2824,11 @@ bool Graph::restorePhase5Tag(const QString &line)
             break;
         }
         syncCurveZOrder();
+        return true;
+    }
+
+    if (s.startsWith("<ToriMarkerOrder")) {
+        restoreMarkerStacking(attrs.value("order"));
         return true;
     }
 

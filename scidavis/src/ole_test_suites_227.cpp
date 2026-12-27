@@ -22,6 +22,7 @@
 #include "QwtErrorPlotCurve.h"
 #include "QwtHistogram.h"
 #include "RangeSelectorTool.h"
+#include "SelectionMoveResizer.h"
 
 #include <gsl/gsl_statistics.h>
 
@@ -1353,6 +1354,75 @@ void testEllipseAxes227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227x: arrows, texts and images keep their stacking order, bands their place under the grid
+void testStackingOrderKept227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Z"), { 0, 10 }, { 0, 10 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    const auto arrow = [](Graph *g, double y) {
+        ArrowMarker a;
+        a.setStartPoint(1.0, y);
+        a.setEndPoint(9.0, y);
+        g->addArrow(&a);
+    };
+    const auto order = [](Graph *g) {
+        QStringList l;
+        if (!g)
+            return QString();
+        for (QwtPlotItem *it : g->plotWidget()->itemList()) {
+            if (auto *a = dynamic_cast<ArrowMarker *>(it))
+                l << QStringLiteral("arrow%1").arg(a->startPointCoord().y());
+            else if (auto *leg = dynamic_cast<Legend *>(it)) {
+                if (leg != g->legend())
+                    l << leg->text();
+            } else if (dynamic_cast<ImageMarker *>(it))
+                l << QStringLiteral("image");
+            else if (it->rtti() == QwtPlotItem::Rtti_PlotUserItem + 43)
+                l << QStringLiteral("band%1").arg(it->z());
+        }
+        return l.join(' ');
+    };
+    Graph *g = ml->activeGraph();
+    g->addShadedBand({ 0, 10 }, { 1, 1 }, { 3, 3 }, QColor(200, 0, 0, 40), QString())->setZ(1.0);
+    // as the PCA biplot does: an arrow, its text, the next arrow ...
+    arrow(g, 1.0);
+    g->newLegend(QStringLiteral("one"));
+    arrow(g, 2.0);
+    g->newLegend(QStringLiteral("two"));
+    QImage img(8, 8, QImage::Format_RGB32);
+    img.fill(Qt::red);
+    g->addImage(img, QStringLiteral("img"));
+    const QString made = order(g);
+    check227(made == "band1 arrow1 one arrow2 two image", "227x: made as " + made);
+
+    const auto kept = [&](const QString &want, const char *when) {
+        const QString before = ml->captureUndoSnapshot();
+        ml->activeGraph()->setTitle(QStringLiteral("later"));
+        ml->pushUndoSnapshot(QStringLiteral("title"), before);
+        ml->undoStack()->undo();
+        check227(order(ml->activeGraph()) == want, QStringLiteral("227x %1, undone: ").arg(when) + order(ml->activeGraph()));
+        auto *copy = qobject_cast<MultiLayer *>(mw->clone(ml));
+        check227(copy && order(copy->activeGraph()) == want,
+                 QStringLiteral("227x %1, cloned: ").arg(when) + order(copy ? copy->activeGraph() : nullptr));
+        close227(copy);
+        reopened227(mw, QStringLiteral("227x"), [&](ApplicationWindow *back) {
+            const QString got = order(graph227(back, ml->name()));
+            check227(got == want, QStringLiteral("227x %1, reopened: ").arg(when) + got);
+        });
+    };
+    kept(made, "as made");
+
+    g = ml->activeGraph();
+    auto *smr = new SelectionMoveResizer(g->arrow(g->lineMarkerKeys().value(0)));
+    check227(smr->bringTargetsToFront(), "227x: Bring to Front");
+    delete smr;
+    const QString front = order(g);
+    check227(front.endsWith(QLatin1String("arrow1")), "227x: brought to front: " + front);
+    kept(front, "Bring to Front");
+    close227(ml);
+    close227(t);
+}
+
 // 227y: the alignment of the title of a hidden axis, and the width of contour lines, are saved
 void testHiddenAxisTitleAndContourWidth227(ApplicationWindow *mw)
 {
@@ -1471,6 +1541,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testLongWhiskersInRange227(mw);
     testDerivedPartsFollowData227(mw);
     testEllipseAxes227(mw);
+    testStackingOrderKept227(mw);
     testHiddenAxisTitleAndContourWidth227(mw);
     testIntersectOfStackedCurves227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
