@@ -331,6 +331,153 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         RoiGadgetTool::clearGadget(g);
     }
 
+    // --- 232f: a result box dragged by the user stays where it is ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Arr232"), 5, 2);
+        for (int r = 0; r < 5; ++r) {
+            const double temp = 300.0 + 50.0 * r;
+            t->setCell(r, 0, temp);
+            t->setCell(r, 1, 1e13 * std::exp(-80000.0 / (8.314 * temp)));
+        }
+        const auto res = CurveMathTools::createArrheniusPlot(mw, t, t->colName(0), t->colName(1));
+        Graph *g = res.plot ? res.plot->activeGraph() : nullptr;
+        check232(g != nullptr, "f: no Arrhenius graph");
+        if (g) {
+            Legend *box = nullptr;
+            for (int id : g->textMarkerKeys()) {
+                if (Legend *m = g->textMarker(id))
+                    if (m != g->legend() && m->text().contains(QLatin1String("mol")))
+                        box = m;
+            }
+            check232(box != nullptr, "f: no result box");
+            if (box) {
+                box->setOriginCoord(1.6, 2.0);
+                box->setAutoCallout(false); // what a drag or an arrow key does
+                emit g->modifiedGraph();
+                check232(std::fabs(box->xValue() - 1.6) < 1e-9 && std::fabs(box->yValue() - 2.0) < 1e-9,
+                         "f: result box jumped back");
+            }
+
+            // 232g: and the default graph is readable
+            check232(axisHigh(g, QwtPlot::yLeft) - axisLow(g, QwtPlot::yLeft) < 1.7 * 16.0,
+                     "g: Y axis much longer than the data");
+            Plot *p = g->plotWidget();
+            const QwtValueList major = p->axisScaleDiv(QwtPlot::xBottom)->ticks(QwtScaleDiv::MajorTick);
+            const int labelWidth = p->axisScaleDraw(QwtPlot::xBottom)
+                                           ->label(2.5)
+                                           .textSize(p->axisWidget(QwtPlot::xBottom)->font())
+                                           .width();
+            check232(major.size() >= 2
+                             && p->transform(QwtPlot::xBottom, major[1]) - p->transform(QwtPlot::xBottom, major[0])
+                                     > labelWidth,
+                     "g: X tick labels run into each other");
+            check232(g->legend() && g->legend()->rect().width() < p->canvas()->width(),
+                     "g: legend wider than the frame");
+            for (Graph *layer : res.plot->layersList()) {
+                if (layer->linkedParentLayer() != g)
+                    continue;
+                const auto frame = [&res](Graph *l) {
+                    const QwtPlotCanvas *c = l->plotWidget()->canvas();
+                    return QRect(c->mapTo(res.plot, QPoint(0, 0)), c->size());
+                };
+                const QRect a = frame(g), b = frame(layer);
+                check232(std::abs(a.left() - b.left()) <= 1 && std::abs(a.right() - b.right()) <= 1,
+                         "g: the frame of the temperature axis is beside that of the graph");
+            }
+        }
+    }
+
+    // --- 232h: hkl labels and the legend of an XRD pattern stay where the user puts them ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Xrd232"), 401, 2);
+        for (int r = 0; r < 401; ++r) {
+            const double x = 30.0 + 0.1 * r;
+            double y = 10.0;
+            for (double c : { 38.47, 44.72, 65.10 })
+                y += 500.0 * std::exp(-0.5 * std::pow((x - c) / 0.2, 2));
+            t->setCell(r, 0, x);
+            t->setCell(r, 1, y);
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        Graph *g = ml->activeGraph();
+        const QVector<int> before = g->textMarkerKeys();
+        const auto res = CurveMathTools::analyzeXRD(mw, g, t->colName(1), 1.540598, 0.05, 0.9,
+                                                    QStringLiteral("fcc"), true, false, false);
+        Legend *hkl = nullptr;
+        for (int id : g->textMarkerKeys())
+            if (!before.contains(id) && g->textMarker(id) != g->legend())
+                hkl = g->textMarker(id);
+        check232(res.valid && hkl != nullptr, "h: no hkl label");
+        // Each label stands at its peak, also after the axis range changed.
+        const auto atPeaks = [&]() {
+            for (double c : { 38.47, 44.72, 65.10 }) {
+                bool found = false;
+                for (int id : g->textMarkerKeys()) {
+                    const Legend *l = g->textMarker(id);
+                    const double px = g->plotWidget()->transform(QwtPlot::xBottom, c);
+                    found = found || (!before.contains(id) && l != g->legend()
+                                      && std::fabs(l->rect().center().x() - px) < 12.0);
+                }
+                if (!found)
+                    return false;
+            }
+            return true;
+        };
+        check232(atPeaks(), "h: hkl labels are not at their peaks");
+        g->setScale(QwtPlot::xBottom, 20.0, 90.0);
+        g->replot();
+        emit g->modifiedGraph();
+        g->replot();
+        check232(atPeaks(), "h: hkl labels do not follow the axis");
+        if (hkl) {
+            hkl->setOriginCoord(50.0, 300.0);
+            hkl->setAutoCallout(false);
+            emit g->modifiedGraph();
+            check232(std::fabs(hkl->xValue() - 50.0) < 1e-9 && std::fabs(hkl->yValue() - 300.0) < 1e-9,
+                     "h: hkl label jumped back");
+        }
+        if (g->legend()) {
+            g->placeLegendAnchor(Graph::LegendBottomLeft, nullptr, 12);
+            const QPoint pos = g->legend()->rect().topLeft();
+            emit g->modifiedGraph();
+            check232(g->legend()->rect().topLeft() == pos, "h: legend jumped back");
+        }
+    }
+
+    // --- 232o: the label of a significance bracket follows the axes until the user drags it ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Bracket232"), 6, 2);
+        for (int r = 0; r < 6; ++r) {
+            t->setCell(r, 0, 10.0 + 0.1 * r);
+            t->setCell(r, 1, 20.0 + 0.1 * r);
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(0) << t->colName(1), Graph::Box);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        const QVector<int> before = g ? g->textMarkerKeys() : QVector<int>();
+        GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(
+                mw, t, QStringList() << t->colName(0) << t->colName(1), g);
+        Legend *stars = nullptr;
+        for (int id : g ? g->textMarkerKeys() : QVector<int>())
+            if (!before.contains(id) && g->textMarker(id) != g->legend())
+                stars = g->textMarker(id);
+        check232(stars != nullptr, "o: no bracket label");
+        if (stars) {
+            const auto centred = [&]() { // groups at 1 and 2
+                return std::fabs(stars->rect().center().x() - g->plotWidget()->transform(QwtPlot::xBottom, 1.5)) < 12.0;
+            };
+            check232(centred(), "o: bracket label is not over the middle of its bracket");
+            g->setScale(QwtPlot::xBottom, 0.0, 8.0);
+            g->replot();
+            emit g->modifiedGraph();
+            g->replot();
+            check232(centred(), "o: bracket label does not follow the axis");
+            stars->setOriginCoord(3.0, 12.0);
+            stars->setAutoCallout(false);
+            emit g->modifiedGraph();
+            check232(std::fabs(stars->xValue() - 3.0) < 1e-9, "o: bracket label jumped back");
+        }
+    }
+
     // --- 232j: integration limits between two data points ---
     {
         Table *t = mw->newTable(QStringLiteral("Int232"), 11, 2);

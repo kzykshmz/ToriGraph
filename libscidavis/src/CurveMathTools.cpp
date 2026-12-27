@@ -3033,7 +3033,7 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
                              if (*guard || !gPtr)
                                  return;
                              Legend *liveBox = gPtr->textMarker(markerId);
-                             if (!liveBox || !liveBox->isVisible())
+                             if (!liveBox || !liveBox->isVisible() || liveBox->isPlacedByUser())
                                  return;
                              *guard = true;
                              const bool wasClear = isMatSciCalloutClear(gPtr.data(), liveBox);
@@ -12722,6 +12722,8 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                 Legend *lbl = targetGraph->newLegend(ipk.pub.hklLabel);
                 if (!lbl)
                     continue;
+                // ours until the user drags it, but not a callout that a style preset may move
+                lbl->setAutoCalloutMark(Legend::AutoCalloutMark::Unknown);
                 lbl->setFrameStyle(Legend::None);
                 lbl->setBackgroundColor(QColor(255, 255, 255, 0));
                 lbl->setTextColor(QColor(20, 35, 65));
@@ -12752,7 +12754,7 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
 
                 for (const HklPin &pin : pins) {
                     Legend *lbl = gPtr->textMarker(pin.markerId);
-                    if (!lbl)
+                    if (!lbl || lbl->isPlacedByUser())
                         continue;
                     QFont lf = lbl->font();
                     if (lf.bold() || lf.pointSize() > 11) {
@@ -12798,13 +12800,16 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
 
             if (!pins.isEmpty()) {
                 auto guard = std::make_shared<bool>(false);
+                // The legend is re-placed only as long as nobody moved it or chose a corner.
+                const QVariant autoAnchor = targetGraph->plotWidget()->property("_toriLegendAnchor");
                 QObject::connect(targetGraph, &Graph::modifiedGraph, targetGraph,
-                                 [gPtr = QPointer<Graph>(targetGraph), syncHklPins, guard]() {
+                                 [gPtr = QPointer<Graph>(targetGraph), syncHklPins, autoAnchor, guard]() {
                                      if (*guard || !gPtr)
                                          return;
                                      *guard = true;
                                      syncHklPins();
-                                     if (gPtr->isLegendVisible() && gPtr->legend())
+                                     if (gPtr->isLegendVisible() && gPtr->legend() && autoAnchor.isValid()
+                                         && gPtr->plotWidget()->property("_toriLegendAnchor") == autoAnchor)
                                          gPtr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
                                      *guard = false;
                                  });
