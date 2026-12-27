@@ -1421,6 +1421,9 @@ public:
     QString placeLegendAnchorWidenPage(LegendAnchor anchor, double *outOverlapScore = nullptr,
                                        int marginPx = 12);
     int countRectCurveOverlapSamples(const QRect &rectLocal, int padPx = 0);
+    //! After new data rescaled yLeft: makes the room above the data for a legend at the top again.
+    //! \a before: the ticks the program had set for it, invalid if the axis was automatic.
+    void restoreLegendHeadroom(const QwtScaleDiv &before);
     //! Re-anchors an OutsideRight legend relative to the right canvas edge (D1-2).
     bool repositionAnchoredOutsideRightLegend();
     void applySeriesStyleScheme(SeriesStyleScheme scheme);
@@ -1579,6 +1582,8 @@ private:
 
     //! Stores the step the user specified for the four scale. If step = 0.0, the step will be calculated automatically by the Qwt scale engine.
     QVector<double> d_user_step;
+    //! The program gave yLeft a range with room for the legend (see restoreLegendHeadroom).
+    bool d_legend_headroom = false;
     //! Curve types
     QVector<int> c_type;
     //! Curves on plot keys

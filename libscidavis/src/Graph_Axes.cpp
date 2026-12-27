@@ -3377,6 +3377,7 @@ void Graph::setAutoScale()
     const MarkerAxisState axesBefore = markerAxisState();
     if (!d_applying_zoom_history)
         recordZoomHistorySnapshot();
+    d_legend_headroom = false;
     for (int i = 0; i < QwtPlot::axisCnt; i++) {
         setToriAxisUserLocked(d_plot, i, false);
         d_plot->setAxisAutoScale(i);

@@ -987,3 +987,33 @@ def test_pole_figure_axes_shown_by_the_user_are_kept(rt: RoundTrip) -> None:
     rt.app.plot_xy(rt.table, "x", "y", graph_name="was_xy")
     rt.app.call("plot.pole_figure", graph="was_xy", table="Pole", alpha="a", beta="b", intensity="i")
     assert shown("was_xy") == [False] * 3
+
+
+def test_legend_headroom_survives_a_cell_edit(rt: RoundTrip) -> None:
+    """R4 lead-2: one edited cell autoscaled Y from 0..16 to 0..10 and the legend covered bars."""
+    a, b = [9.4, 9, 9.7, 1, 9.5, 9], [4, 8, 9, 9.2, 7, 9.4]
+    t = rt.app.create_table("Head", data={"x": [1, 2, 3, 4, 5, 6], "a": a, "b": b})
+    name = rt.app.plot_bars(t, "x", ["a", "b"], graph_name="head").name
+
+    def state() -> Any:
+        info = rt.app.graph(name).inspect()
+        codes = {w["code"] for w in info["warnings"]}
+        y = info["layers"][0]["axes"]["y"]
+        return [y["min"], y["max"], "LEGEND_OVERLAPS_DATA" in codes]
+
+    fresh = state()
+    assert fresh == [0, 16, False]
+    t.set_cell(0, "a", 9.3)
+    assert state() == fresh
+    t.undo()
+    assert state() == fresh
+    # a wrong value and its correction leave nothing behind
+    for wrong in (94, -5, 0.1):
+        t.set_cell(0, "a", wrong)
+        assert not state()[2], wrong
+        t.set_cell(0, "a", 9.4)
+        assert state() == fresh, wrong
+    # a range the user set stays
+    rt.app.call("graph.set_axis", graph=name, axis="y", min=0, max=10)
+    t.set_cell(0, "a", 9.2)
+    assert state()[:2] == [0, 10]
