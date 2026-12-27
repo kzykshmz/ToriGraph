@@ -1430,6 +1430,9 @@ public:
     //! different room for negative values if the categories are a text column. False if there is
     //! nothing to go by.
     bool horizontalBarRange(bool textCategories, double *lo, double *hi) const;
+    //! For a new graph with a fixed range: raises the top of yLeft until the legend, placed with
+    //! \a overlapScore, fits above the data. A legend that is already clear changes nothing.
+    void raiseTopForLegend(double overlapScore);
     //! Re-anchors an OutsideRight legend relative to the right canvas edge (D1-2).
     bool repositionAnchoredOutsideRightLegend();
     void applySeriesStyleScheme(SeriesStyleScheme scheme);

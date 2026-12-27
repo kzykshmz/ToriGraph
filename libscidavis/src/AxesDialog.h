@@ -477,6 +477,7 @@ protected:
         double end = 0.0;
     };
     ShownDateTimeScale d_shownDateTimeScale[4];
+    int d_shownMajorTicks[4] = { 0, 0, 0, 0 }; //!< the number of major ticks updateScale() showed
 };
 
 //! Limits of a date/time axis as text, the way the Scale tab writes and reads them

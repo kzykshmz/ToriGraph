@@ -1008,9 +1008,18 @@ void TableView::setOriginProStyle(bool enabled)
     if (d_model)
         d_model->setProperty("_tg_origin_pro_style", enabled);
     if (d_horizontal_header) {
-        d_horizontal_header->setDefaultSectionSize(
-                enabled ? qMax(135, future::Table::defaultColumnWidth())
-                        : future::Table::defaultColumnWidth());
+        // Qt gives a new default width to every column at once: put their own widths back.
+        QVector<int> widths(d_horizontal_header->count());
+        for (int i = 0; i < widths.size(); ++i)
+            widths[i] = d_horizontal_header->sectionSize(i);
+        {
+            const QSignalBlocker blocker(d_horizontal_header);
+            d_horizontal_header->setDefaultSectionSize(
+                    enabled ? qMax(135, future::Table::defaultColumnWidth())
+                            : future::Table::defaultColumnWidth());
+            for (int i = 0; i < widths.size(); ++i)
+                d_horizontal_header->resizeSection(i, widths.at(i));
+        }
         d_horizontal_header->setOriginProStyle(enabled);
     }
     if (d_view_widget) {
@@ -1220,6 +1229,13 @@ void TableView::autoExpandColumnWidthForHeader(int col, bool fitDataCellsToo)
 void TableView::setColumnWidth(int col, int width)
 {
     d_horizontal_header->resizeSection(col, width);
+}
+
+void TableView::showColumnWidth(int col, int width)
+{
+    const QSignalBlocker blocker(d_horizontal_header);
+    d_horizontal_header->resizeSection(col, width);
+    d_horizontal_header->scheduleRefresh();
 }
 
 int TableView::columnWidth(int col) const
@@ -4512,8 +4528,8 @@ void TableViewWidget::updateHeaderGeometry(Qt::Orientation o, int first, int las
     Q_UNUSED(last)
     if (o != Qt::Horizontal)
         return;
-    // The stretch toggle below relayouts every section; the double header does the same in
-    // its refresh(), merged over all header changes of one event loop pass.
+    // The double header does this in its refresh(), merged over all header changes of one event
+    // loop pass and without the stretch toggle, which resizes the last column.
     if (auto *doubleHeader = qobject_cast<TableDoubleHeaderView *>(horizontalHeader())) {
         doubleHeader->scheduleRefresh();
         return;

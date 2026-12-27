@@ -5773,6 +5773,28 @@ void Graph::restoreLegendHeadroom(const QwtScaleDiv &before)
     d_plot->replot();
 }
 
+void Graph::raiseTopForLegend(double overlapScore)
+{
+    const int y = QwtPlot::yLeft;
+    Legend *leg = legend();
+    if (!leg || overlapScore <= 12.0) // as the placement: free of the data
+        return;
+    double top = -std::numeric_limits<double>::infinity();
+    for (int i = 0; i < n_curves; ++i) {
+        const QwtPlotCurve *c = curve(i);
+        if (c && isCurveVisible(i) && c->yAxis() == y)
+            top = qMax(top, c->boundingRect().bottom());
+    }
+    const double lo = d_plot->axisScaleDiv(y)->lowerBound();
+    const double hi = d_plot->axisScaleDiv(y)->upperBound();
+    const double share = qBound(
+            0.18, double(leg->rect().height() + 20) / qMax(60, d_plot->canvas()->height()), 0.56);
+    const double needed = (top - share * lo) / (1.0 - share);
+    if (std::isfinite(needed) && needed > hi)
+        setScale(y, lo, needed, d_user_step[y], d_plot->axisMaxMajor(y), d_plot->axisMaxMinor(y));
+    placeLegendAnchor(LegendAutoAvoidData);
+}
+
 int Graph::countRectCurveOverlapSamples(const QRect &rectLocal, int padPx)
 {
     if (!d_plot || !rectLocal.isValid())
@@ -5798,6 +5820,10 @@ int Graph::countRectCurveOverlapSamples(const QRect &rectLocal, int padPx)
         const QList<DataCurve *> errList = dc ? dc->errorBarsList() : QList<DataCurve *>();
         const bool hasErr = !errList.isEmpty();
         const bool hasLineSegs = (c->style() != QwtPlotCurve::NoCurve);
+        auto *bar = dynamic_cast<QwtBarCurve *>(c);
+        if (bar && bar->stackMode() != QwtBarCurve::StackCumulative
+            && bar->stackMode() != QwtBarCurve::StackPercent100)
+            bar = nullptr; // drawn at its own value
         const int n = static_cast<int>(c->dataSize());
         bool hasPrev = false;
         QPoint prevPt;
@@ -5806,12 +5832,15 @@ int Graph::countRectCurveOverlapSamples(const QRect &rectLocal, int padPx)
                 hasPrev = false;
                 continue;
             }
-            const double xv = c->x(k);
-            const double yv = c->y(k);
+            double xv = c->x(k);
+            double yv = c->y(k);
             if (!std::isfinite(xv) || !std::isfinite(yv)) {
                 hasPrev = false;
                 continue;
             }
+            double base = 0.0;
+            if (bar)
+                bar->stackedValueRange(k, base, curveType(ci) == HorizontalBars ? xv : yv);
             const QPoint curPt(xMap.transform(xv), yMap.transform(yv));
             if (padRect.contains(curPt))
                 ++hits;

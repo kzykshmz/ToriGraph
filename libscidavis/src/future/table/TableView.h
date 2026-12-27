@@ -215,6 +215,8 @@ public:
     //@}
 
     void setColumnWidth(int col, int width);
+    //! Give the column the width that the table already has, whatever columns are selected
+    void showColumnWidth(int col, int width);
     int columnWidth(int col) const;
     void autoExpandColumnWidthForHeader(int col, bool fitDataCellsToo = false);
     bool formulaModeActive() const;

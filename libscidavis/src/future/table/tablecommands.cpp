@@ -102,12 +102,17 @@ TableRemoveColumnsCmd::TableRemoveColumnsCmd(future::Table::Private &private_obj
 
 void TableRemoveColumnsCmd::redo()
 {
+    d_old_widths.clear();
+    for (int i = 0; i < d_count; ++i)
+        d_old_widths << d_private_obj.columnWidth(d_first + i);
     d_private_obj.removeColumns(d_first, d_count);
 }
 
 void TableRemoveColumnsCmd::undo()
 {
     d_private_obj.insertColumns(d_first, d_old_cols);
+    for (int i = 0; i < d_old_widths.size(); ++i)
+        d_private_obj.restoreColumnWidth(d_first + i, d_old_widths.at(i));
 }
 
 ///////////////////////////////////////////////////////////////////////////

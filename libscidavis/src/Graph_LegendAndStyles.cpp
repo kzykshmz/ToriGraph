@@ -3563,6 +3563,9 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
                             bc ? ((0.5 - double(bc->offset()) * 0.01) * barW) : (0.5 * barW);
                     const double basePx = (ct == HorizontalBars) ? xMap.xTransform(c->baseline())
                                                                  : yMap.xTransform(c->baseline());
+                    // a bar the graph stacks starts on top of the bars below it
+                    const bool piled = bc && (bc->stackMode() == QwtBarCurve::StackCumulative
+                                              || bc->stackMode() == QwtBarCurve::StackPercent100);
                     Column *barXCol = nullptr;
                     Column *barYCol = nullptr;
                     const bool barHasMasks = dc && dc->hasAnyMaskedPoints();
@@ -3575,17 +3578,21 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
                         const double vy = c->y(p);
                         if (!std::isfinite(vx) || !std::isfinite(vy))
                             continue;
+                        double v0 = 0.0, v1 = 0.0;
+                        const bool range = piled && bc->stackedValueRange(p, v0, v1);
                         QRectF barRect;
                         if (ct == HorizontalBars) {
                             const double py = yMap.xTransform(vy);
-                            const double px = xMap.xTransform(vx);
-                            barRect = QRectF(qMin(basePx, px), py - shiftLeft,
-                                             std::fabs(px - basePx), barW);
+                            const double px = xMap.xTransform(range ? v1 : vx);
+                            const double from = range ? xMap.xTransform(v0) : basePx;
+                            barRect = QRectF(qMin(from, px), py - shiftLeft,
+                                             std::fabs(px - from), barW);
                         } else {
                             const double px = xMap.xTransform(vx);
-                            const double py = yMap.xTransform(vy);
-                            barRect = QRectF(px - shiftLeft, qMin(basePx, py), barW,
-                                             std::fabs(py - basePx));
+                            const double py = yMap.xTransform(range ? v1 : vy);
+                            const double from = range ? yMap.xTransform(v0) : basePx;
+                            barRect = QRectF(px - shiftLeft, qMin(from, py), barW,
+                                             std::fabs(py - from));
                         }
                         const QRectF inter = box.intersected(barRect);
                         if (!inter.isEmpty())
@@ -4217,8 +4224,16 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
                 if (const QwtPlotCurve *cv = curve(i)) {
                     if (cv->yAxis() == QwtPlot::yLeft) {
                         const int np = cv->dataSize();
+                        const auto *bar = (curveType(i) == VerticalBars)
+                                ? dynamic_cast<const QwtBarCurve *>(cv)
+                                : nullptr;
+                        if (bar && bar->stackMode() != QwtBarCurve::StackCumulative
+                            && bar->stackMode() != QwtBarCurve::StackPercent100)
+                            bar = nullptr;
                         for (int k = 0; k < np; ++k) {
-                            const double yv = cv->y(k);
+                            double v0 = 0.0, yv = cv->y(k);
+                            if (bar && !bar->stackedValueRange(k, v0, yv))
+                                continue;
                             if (std::isfinite(yv))
                                 maxCurveY = std::max(maxCurveY, yv);
                         }

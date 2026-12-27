@@ -10,12 +10,21 @@
 
 #include "ApplicationWindow.h"
 #include "AxesDialog.h"
+#include "Graph3D.h"
 #include "GraphInspectorDock.h"
+#include "Matrix.h"
 #include "Plot3DDialog.h"
+#include "PlotDialog.h"
+#include "QwtBarCurve.h"
+#include "QwtHistogram.h"
+#include "QwtPieCurve.h"
 #include "Spectrogram.h"
 
 #include <QSpinBox>
+#include <QUndoStack>
 #include <QToolButton>
+
+#include <functional>
 
 namespace {
 int g236Failures = 0;
@@ -811,6 +820,497 @@ void axisSweep236(ApplicationWindow *w)
         }
     }
 }
+
+QString widths236(Table *t)
+{
+    // The table stores the width that is saved, the view shows it. A new column of the Origin
+    // style is shown at 135 whatever is stored.
+    QStringList out;
+    for (int c = 0; c < t->numCols(); ++c) {
+        const int shown = t->columnWidth(c), stored = t->d_future_table->columnWidth(c);
+        out << (shown == stored || (t->isOriginProStyle() && shown == 135)
+                        ? QString::number(shown)
+                        : QStringLiteral("%1(stored %2)").arg(shown).arg(stored));
+    }
+    return out.join(QLatin1Char(' '));
+}
+
+// 236l: no change of a header, its Undo, or reopening the project resizes a column.
+void columnWidths236(ApplicationWindow *w, bool originStyle)
+{
+    const QString style = originStyle ? QStringLiteral("Origin style") : QStringLiteral("default style");
+    Table *t = table236(w, { { 3, 1, 2 }, { 4, 5, 6 }, { 7, 8, 9 } });
+    t->resize(900, 500);
+    t->show();
+    w->activateSubWindow(t);
+    t->setOriginProStyle(originStyle);
+    pump236();
+    auto *view = t->findChild<TableViewWidget *>();
+    QUndoStack *undo = t->d_future_table->undoStack();
+    check236(view && undo, QStringLiteral("236l: setup"));
+    if (!view || !undo)
+        return;
+    const auto reset = [&]() {
+        view->clearSelection();
+        undo->clear(); // index() stands still at the undo limit
+        t->setColWidths({ QStringLiteral("150"), QStringLiteral("170"), QStringLiteral("190"), QStringLiteral("210") });
+        pump236(20);
+    };
+    const QString want = QStringLiteral("150 170 190 210");
+    using Action = std::function<void()>;
+    const auto column = [&](int c) { return t->d_future_table->column(c); };
+    const QVector<QPair<QString, Action>> actions = {
+        { QStringLiteral("role"), [&] { click236(t, "WorksheetRoleXBtn"); } },
+        { QStringLiteral("designation"), [&] { t->d_future_table->setSelectionAs(SciDAVis::yErr); } },
+        { QStringLiteral("rename"), [&] { column(3)->setName(QStringLiteral("Zz")); } },
+        { QStringLiteral("long name"), [&] { column(3)->setLongName(QStringLiteral("Long")); } },
+        { QStringLiteral("units"), [&] { column(3)->setUnits(QStringLiteral("MPa")); } },
+        { QStringLiteral("comment"), [&] { column(3)->setComment(QStringLiteral("abc")); } },
+        { QStringLiteral("formula"), [&] { column(3)->setFormula(Interval<int>(0, 2), QStringLiteral("i")); } },
+        { QStringLiteral("type"), [&] { column(3)->setColumnMode(SciDAVis::ColumnMode::Text); } },
+        { QStringLiteral("sort"), [&] { t->d_future_table->sortColumns(column(1), { column(1), column(3) }, true); } },
+        { QStringLiteral("add rows"), [&] { t->d_future_table->appendRows(5); } },
+        { QStringLiteral("insert column"), [&] { t->insertCols(1, 1); } },
+        { QStringLiteral("append column"), [&] { t->addCol(); } },
+        { QStringLiteral("remove column"), [&] { t->d_future_table->removeColumns(3, 1); } },
+        { QStringLiteral("move column"), [&] { t->d_future_table->moveColumn(3, 1); } },
+        { QStringLiteral("comments off and on"), [&] { t->showComments(false); pump236(20); t->showComments(true); } },
+    };
+    for (const auto &a : actions) {
+        for (const QVector<int> &selected : { QVector<int>(), QVector<int>{ 3 }, QVector<int>{ 0, 1, 2, 3 } }) {
+            if (selected.isEmpty() && (a.first == QLatin1String("role") || a.first == QLatin1String("designation")))
+                continue;
+            reset();
+            for (int c : selected)
+                t->setCellsSelected(0, c, t->numRows() - 1, c);
+            pump236(20);
+            QStringList names;
+            for (int c : selected)
+                names << QString::number(c + 1);
+            const QString at = QStringLiteral("236l: %1, %2, columns selected '%3': ").arg(style, a.first, names.join(QLatin1Char(' ')));
+            check236(widths236(t) == want, at + QStringLiteral("before: ") + widths236(t));
+            const int index = undo->index();
+            a.second();
+            pump236(20);
+            const QString now = widths236(t);
+            QString expected = want;
+            if (a.first == QLatin1String("insert column"))
+                expected.replace(QLatin1String("150 "), QStringLiteral("150 %1 ").arg(t->columnWidth(1)));
+            else if (a.first == QLatin1String("append column"))
+                expected += QStringLiteral(" %1").arg(t->columnWidth(4));
+            else if (a.first == QLatin1String("remove column"))
+                expected = QStringLiteral("150 170 190");
+            else if (a.first == QLatin1String("move column"))
+                expected = QStringLiteral("150 210 170 190");
+            check236(now == expected, at + now);
+            for (int c = 0; c < t->numCols(); ++c)
+                check236(t->columnWidth(c) <= 210, at + QStringLiteral("column %1 is wide: %2").arg(c + 1).arg(now));
+            while (undo->index() > index)
+                undo->undo();
+            pump236(20);
+            check236(widths236(t) == want, at + QStringLiteral("Undo: ") + widths236(t));
+        }
+    }
+
+    // Another style of the user interface and back.
+    reset();
+    for (const bool on : { !originStyle, originStyle, !originStyle, originStyle }) {
+        t->setOriginProStyle(on);
+        pump236(20);
+        check236(widths236(t) == want, QStringLiteral("236l: from %1, switched to %2: ").arg(style).arg(on) + widths236(t));
+    }
+
+    for (int c = 0; c < t->numCols(); ++c)
+        t->setCellsSelected(0, c, t->numRows() - 1, c);
+    click236(t, "WorksheetRoleXBtn");
+    undo->undo();
+    pump236(20);
+    check236(widths236(t) == want, QStringLiteral("236l: before saving: ") + widths236(t));
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("widths.sciprj"));
+    check236(w->writeProjectFile(w->projectFolder(), path), QStringLiteral("236l: save"));
+    if (ApplicationWindow *back = w->openProject(path)) {
+        Table *r = back->table(t->name());
+        check236(r && widths236(r) == want, QStringLiteral("236l: reopened: ") + (r ? widths236(r) : QString()));
+        back->savedProject();
+        back->setOleEmbeddedMode(true);
+        delete back;
+    } else {
+        check236(false, QStringLiteral("236l: not reopened"));
+    }
+}
+
+// 236m: a 3D graph is the same when created, after an edit back to the same data and reopened.
+void same3D236(ApplicationWindow *w)
+{
+    QTemporaryDir dir;
+    const auto image = [&](Graph3D *g) {
+        for (int i = 0; i < 50 && (i == 0 || g->size() != QSize(420, 360)); ++i) {
+            g->showNormal();
+            g->resize(420, 360);
+            pump236(20);
+        }
+        const QString png = dir.filePath(QStringLiteral("g.png"));
+        QString err;
+        check236(g->exportImageChecked(png, 100, false, &err, 96), QStringLiteral("236m: ") + err);
+        return QImage(png).convertToFormat(QImage::Format_RGB32);
+    };
+    struct Case { QString name; QString what; QImage picture; int style; int point; bool empty; };
+    QVector<Case> cases;
+    static const char *const kinds[] = { "scatter", "trajectory", "bars", "ribbon", "cross hairs", "cones", "matrix" };
+    for (int kind = 0; kind < 7; ++kind) {
+        for (int n : { 1, 3 }) {
+            if (kind == 6 && n == 1)
+                continue; // refused with a message
+            const bool holes = n > 1;
+            const QString what = QStringLiteral("236m: %1, %2 points%3").arg(QLatin1String(kinds[kind])).arg(n)
+                                         .arg(holes ? QStringLiteral(", with empty cells") : QString());
+            Graph3D *g = nullptr;
+            std::function<void(double)> edit;
+            double first = 12;
+            if (kind == 6) {
+                Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("M236")), n, 3);
+                for (int r = 0; r < n; ++r)
+                    for (int c = 0; c < 3; ++c)
+                        m->setCell(r, c, holes && r == n - 1 && c == 2 ? qQNaN() : 12 + (r * 7 + c * 5) % 11);
+                w->activateSubWindow(m);
+                w->plot3DMatrix(Qwt3D::FILLEDMESH);
+                g = qobject_cast<Graph3D *>(w->activeWindow());
+                edit = [m](double v) { m->setCell(0, 0, v); m->notifyChanges(); };
+            } else {
+                QVector<double> y, z;
+                for (int i = 0; i < n; ++i) {
+                    y << 1 + (i * 3) % 5;
+                    z << 12 + (i * 7) % 11;
+                }
+                Table *t = table236(w, { y, z });
+                if (holes)
+                    t->d_future_table->insertRows(1, 2);
+                t->column(2)->setPlotDesignation(SciDAVis::Z);
+                const int col = kind == 3 ? 1 : 2;
+                first = kind == 3 ? y.at(0) : z.at(0);
+                g = kind == 3 ? w->dataPlot3D(t, t->colName(1))
+                              : w->dataPlotXYZ(t, 0, 1, 2, kind == 1 ? Graph3D::Trajectory
+                                                                     : (kind == 2 ? Graph3D::Bars : Graph3D::Scatter));
+                if (g && kind == 4)
+                    g->setCrossMesh();
+                if (g && kind == 5)
+                    g->setConesMesh();
+                edit = [t, col](double v) { t->setCell(0, col, v); };
+            }
+            check236(g != nullptr, what + QStringLiteral(": no graph"));
+            if (!g)
+                continue;
+            const QImage made = image(g);
+            const int style = g->sp->plotStyle();
+            edit(13.5);
+            pump236(20);
+            edit(first);
+            pump236(20);
+            const bool empty = n == 1 && kind == 3; // only gets another base zoom
+            const QImage edited = image(g);
+            check236(empty || made == edited, what + QStringLiteral(": another picture after the edit"));
+            check236(empty || int(g->sp->plotStyle()) == style,
+                     what + QStringLiteral(": plot style %1 became %2").arg(style).arg(int(g->sp->plotStyle())));
+            cases.append({ g->name(), what, edited, style, int(g->pointType()), empty });
+        }
+    }
+    const QString path = dir.filePath(QStringLiteral("p.sciprj"));
+    check236(w->writeProjectFile(w->projectFolder(), path), QStringLiteral("236m: save"));
+    ApplicationWindow *back = w->openProject(path);
+    check236(back != nullptr, QStringLiteral("236m: not reopened"));
+    if (!back)
+        return;
+    pump236(400);
+    for (const Case &c : cases) {
+        Graph3D *r = nullptr;
+        for (MyWidget *win : back->windowsList())
+            if (win->name() == c.name)
+                r = qobject_cast<Graph3D *>(win);
+        check236(r != nullptr, c.what + QStringLiteral(": not reopened"));
+        if (!r)
+            continue;
+        const QImage again = image(r);
+        check236(again == c.picture, c.what + QStringLiteral(": another picture when reopened (%1x%2, %3x%4)")
+                                                      .arg(again.width()).arg(again.height()).arg(c.picture.width()).arg(c.picture.height()));
+        check236((c.empty || int(r->sp->plotStyle()) == c.style) && int(r->pointType()) == c.point,
+                 c.what + QStringLiteral(": plot style %1 reopened as %2").arg(c.style).arg(int(r->sp->plotStyle())));
+    }
+    back->savedProject();
+    back->setOleEmbeddedMode(true);
+    delete back;
+}
+
+// 236n: the axis dialog shows, and writes, the axis it was opened for.
+void dialogAxis236(ApplicationWindow *w)
+{
+    const int x = QwtPlot::xBottom, y = QwtPlot::yLeft;
+    Table *t = table236(w, { { 1, 2, 3, 4 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    g->setAxisTitle(x, QStringLiteral("Strain"));
+    g->setAxisTitle(y, QStringLiteral("Stress"));
+    g->setTickLabelTransform(x, 1.0, QStringLiteral("p"), QStringLiteral("q"));
+    const auto align = [](AxesDialog &d) {
+        return d.findChild<QComboBox *>(QStringLiteral("AxesDialogAxisTitleAlignment"));
+    };
+    for (int way = 0; way < 3; ++way) {
+        const QString what = QStringLiteral("236n: way %1: ").arg(way);
+        const QString before = snapshot236(ml);
+        const int undoIndex = ml->undoStack()->index();
+        AxesDialog dlg;
+        dlg.setGraph(g);
+        if (way == 0) {
+            dlg.setCurrentQwtAxis(y); // double click, mini toolbar, inspector
+        } else if (way == 1) {
+            dlg.setCurrentScale(QwtScaleDraw::LeftScale);
+        } else {
+            dlg.setCurrentQwtAxis(x);
+            for (QListWidget *l : dlg.findChildren<QListWidget *>())
+                if (dlg.findChild<QTabWidget *>()->widget(0)->isAncestorOf(l))
+                    l->setCurrentRow(1); // Left on the Scale page, then the Title page
+        }
+        dlg.showTitlePage();
+        QComboBox *box = align(dlg);
+        check236(box, what + QStringLiteral("no alignment box"));
+        if (!box)
+            return;
+        QStringList texts;
+        for (QTextEdit *e : box->parentWidget()->findChildren<QTextEdit *>())
+            texts << e->toPlainText();
+        check236(texts.contains(QStringLiteral("Stress")),
+                 what + QStringLiteral("the Title page of the Left axis reads '%1'").arg(texts.join('|')));
+        box->setCurrentIndex(box->currentIndex() == 0 ? 1 : 0);
+        QMetaObject::invokeMethod(&dlg, "updatePlot");
+        check236(g->axisTitle(y) == QLatin1String("Stress") && g->axisTitle(x) == QLatin1String("Strain")
+                         && g->tickPrefix(y).isEmpty() && g->tickPrefix(x) == QLatin1String("p"),
+                 what + QStringLiteral("titles '%1' '%2', prefix '%3'")
+                                .arg(g->axisTitle(x), g->axisTitle(y), g->tickPrefix(y)));
+        const QStringList a = before.split('\n'), b = snapshot236(ml).split('\n');
+        for (int i = 0; i < qMin(a.size(), b.size()); ++i)
+            check236(a.at(i) == b.at(i) || a.at(i).startsWith(QLatin1String("AxesTitleAlignment")),
+                     what + QStringLiteral("changed too: ") + a.at(i) + QStringLiteral(" -> ") + b.at(i));
+        while (ml->undoStack()->index() > undoIndex)
+            ml->undoStack()->undo();
+    }
+}
+
+QString ticks236(Graph *g, int axis)
+{
+    QStringList out;
+    for (double v : g->plotWidget()->axisScaleDiv(axis)->ticks(QwtScaleDiv::MajorTick))
+        out << QString::number(v, 'g', 6);
+    std::sort(out.begin(), out.end());
+    return out.join(' ');
+}
+
+// 236o: one field of the Scale page leaves the major ticks alone.
+void dialogTicks236(ApplicationWindow *w)
+{
+    const int x = QwtPlot::xBottom;
+    Table *t = table236(w, { { 1, 2, 3, 4, 5, 6 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    g->setScale(x, 0.1, 5.9);
+    const QString ticks = ticks236(g, x);
+    const int most = g->plotWidget()->axisMaxMajor(x);
+    AxesDialog dlg;
+    dlg.setGraph(g);
+    dlg.setCurrentQwtAxis(x);
+    QCheckBox *invert = nullptr;
+    for (QCheckBox *c : dlg.findChildren<QCheckBox *>())
+        if (c->text() == AxesDialog::tr("Inverted"))
+            invert = c;
+    check236(invert, QStringLiteral("236o: no Inverted box"));
+    if (!invert)
+        return;
+    invert->click();
+    QMetaObject::invokeMethod(&dlg, "updatePlot");
+    check236(inverted236(g, x) && ticks236(g, x) == ticks && g->plotWidget()->axisMaxMajor(x) == most,
+             QStringLiteral("236o: Inverted: ticks %1 became %2").arg(ticks, ticks236(g, x)));
+    bool edited = false; // the number itself still works
+    for (QSpinBox *b : dlg.findChildren<QSpinBox *>()) {
+        if (b->toolTip() == AxesDialog::tr("Number of major ticks along the axis")) {
+            b->setValue(10);
+            QMetaObject::invokeMethod(&dlg, "updatePlot");
+            check236(ticks236(g, x) == QLatin1String("1 2 3 4 5"),
+                     QStringLiteral("236o: 10 major ticks: ") + ticks236(g, x));
+            edited = true;
+        }
+    }
+    check236(edited, QStringLiteral("236o: no box for the major ticks"));
+}
+
+// 236p: one field of the Histogram page leaves the other two exact.
+void dialogBins236(ApplicationWindow *w)
+{
+    const double lo = 1.23456789012678; // 12 digits round it up
+    Table *t = table236(w, { { lo, lo, 2.5, 3.1, 4.7, 5.9 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Histogram);
+    QwtHistogram *h = nullptr;
+    for (QwtPlotItem *it : ml->activeGraph()->plotWidget()->itemList())
+        if (auto *c = dynamic_cast<QwtHistogram *>(it))
+            h = c;
+    check236(h, QStringLiteral("236p: no histogram"));
+    if (!h)
+        return;
+    h->setBinning(false, 1.0, lo, 6.23456789012678);
+    h->loadData();
+    const double first = h->y(0);
+    PlotDialog dlg(true, w);
+    dlg.setMultiLayer(ml);
+    dlg.selectCurve(0);
+    QCheckBox *automatic = nullptr;
+    for (QCheckBox *c : dlg.findChildren<QCheckBox *>())
+        if (c->text() == PlotDialog::tr("Automatic Binning"))
+            automatic = c;
+    QTabWidget *tabs = nullptr;
+    for (QTabWidget *tw : dlg.findChildren<QTabWidget *>())
+        for (int i = 0; automatic && i < tw->count(); ++i)
+            if (tw->widget(i)->isAncestorOf(automatic)) {
+                tabs = tw;
+                tw->setCurrentIndex(i);
+            }
+    check236(tabs, QStringLiteral("236p: no Histogram page"));
+    if (!tabs)
+        return;
+    const QList<QLineEdit *> boxes = tabs->currentWidget()->findChildren<QLineEdit *>();
+    check236(boxes.size() == 3, QStringLiteral("236p: %1 boxes").arg(boxes.size()));
+    if (boxes.size() != 3)
+        return;
+    boxes.at(0)->setText(QLocale().toString(0.5));
+    bool ok = false;
+    QMetaObject::invokeMethod(&dlg, "acceptParams", Q_RETURN_ARG(bool, ok));
+    check236(ok && h->binSize() == 0.5 && h->begin() == lo && h->end() == 6.23456789012678
+                     && h->y(0) == first,
+             QStringLiteral("236p: bin size: begin %1, end %2, first bin %3 (was %4)")
+                     .arg(h->begin(), 0, 'g', 17).arg(h->end(), 0, 'g', 17).arg(h->y(0)).arg(first));
+}
+
+// 236q: another line style of a pie keeps the width of its outline, which the box shows rounded.
+void dialogPie236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 30, 45, 25 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Pie);
+    auto *pie = dynamic_cast<QwtPieCurve *>(ml->activeGraph()->curve(0));
+    check236(pie, QStringLiteral("236q: no pie"));
+    if (!pie)
+        return;
+    QPen pen = pie->pen();
+    pen.setWidthF(1.5);
+    pie->setPen(pen);
+    PlotDialog dlg(true, w);
+    dlg.setMultiLayer(ml);
+    dlg.selectCurve(0);
+    QComboBox *style = nullptr;
+    for (QComboBox *c : dlg.findChildren<QComboBox *>())
+        if (c->count() == 5 && c->itemText(1) == QLatin1String("- - -"))
+            style = c;
+    QTabWidget *tabs = nullptr;
+    for (QTabWidget *tw : dlg.findChildren<QTabWidget *>())
+        for (int i = 0; style && i < tw->count(); ++i)
+            if (tw->widget(i)->isAncestorOf(style)) {
+                tabs = tw;
+                tw->setCurrentIndex(i);
+            }
+    check236(tabs, QStringLiteral("236q: no Pie page"));
+    if (!tabs)
+        return;
+    style->setCurrentIndex(1);
+    bool ok = false;
+    QMetaObject::invokeMethod(&dlg, "acceptParams", Q_RETURN_ARG(bool, ok));
+    check236(ok && pie->pen().style() == Qt::DashLine && pie->pen().widthF() == 1.5,
+             QStringLiteral("236q: the outline of 1.5 became %1").arg(pie->pen().widthF()));
+    QSpinBox *width = nullptr;
+    for (QSpinBox *b : style->parentWidget()->findChildren<QSpinBox *>())
+        width = b;
+    check236(width, QStringLiteral("236q: no box for the width"));
+    if (!width)
+        return;
+    width->setValue(4);
+    QMetaObject::invokeMethod(&dlg, "acceptParams", Q_RETURN_ARG(bool, ok));
+    check236(ok && pie->pen().widthF() == 4.0,
+             QStringLiteral("236q: the width 4 became %1").arg(pie->pen().widthF()));
+}
+
+// 236r: the legend of a new stacked bar graph does not lie over the bars.
+int barsUnderLegend236(Graph *g)
+{
+    int hits = 0;
+    const QRectF box = QRectF(g->legend()->rect()).adjusted(2, 2, -2, -2);
+    for (int i = 0; i < g->curves(); ++i)
+        if (auto *b = dynamic_cast<QwtBarCurve *>(g->curve(i)))
+            for (const QRectF &r : b->barRects(g->plotWidget()->canvasMap(b->xAxis()),
+                                               g->plotWidget()->canvasMap(b->yAxis())))
+                hits += r.normalized().intersects(box) ? 1 : 0;
+    return hits;
+}
+
+void stackedLegend236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 3, 5, 4, 6, 5 }, { 4, 3, 5, 4, 6 }, { 2, 4, 3, 5, 4 } });
+    const QStringList names{ QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma") };
+    for (int c = 0; c < 3; ++c)
+        t->setColName(c + 1, names.at(c));
+    const QSize size = w->size();
+    for (int kind = 0; kind < 12; ++kind) {
+        const bool rpc = kind >= 4, flat = kind & 1, percent = kind & 2, narrow = kind >= 8;
+        const QString what = QStringLiteral("236r: %1%2%3%4: ")
+                                     .arg(rpc ? "rpc" : "menu", flat ? " horizontal" : "",
+                                          percent ? " 100%" : "", narrow ? " narrow" : "");
+        w->resize(narrow ? QSize(700, 520) : size); // the page of a new graph follows the window
+        pump236(20);
+        MultiLayer *ml = nullptr;
+        if (rpc) {
+            const QJsonObject reply = w->pythonAutomationServer()->handleRpcRequest(QJsonObject{
+                    { "jsonrpc", "2.0" },
+                    { "id", 1 },
+                    { "method", "plot.stacked_bars" },
+                    { "params", QJsonObject{ { "table", t->name() },
+                                             { "x_col", 0 },
+                                             { "y_cols", QJsonArray{ 1, 2, 3 } },
+                                             { "horizontal", flat },
+                                             { "percent_100", percent } } } });
+            check236(!reply.contains(QStringLiteral("error")), what + QStringLiteral("refused"));
+        } else {
+            w->activateSubWindow(t);
+            if (percent)
+                flat ? w->plotStackedHorizontalBars100() : w->plotStackedBars100();
+            else
+                flat ? w->plotStackedHorizontalBars() : w->plotStackedBars();
+        }
+        pump236(80);
+        ml = qobject_cast<MultiLayer *>(w->d_workspace.activeSubWindow());
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check236(g && g->curves() == 3 && g->legend(), what + QStringLiteral("no graph"));
+        if (!g || !g->legend())
+            continue;
+        // as created, and with the preset for new graphs (the program applies it a moment later)
+        for (int preset = 0; preset < (narrow ? 1 : 2); ++preset) {
+            if (preset)
+                ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+            pump236(40);
+            const int v = flat ? QwtPlot::xBottom : QwtPlot::yLeft;
+            check236(upper236(g, v) >= (percent ? 100.0 : 15.0) && lower236(g, v) == 0.0,
+                     what + QStringLiteral("range ") + range236(g, v));
+            // the 100 % graph of the menu fills its frame, 0..100 %, on purpose
+            const int hits = barsUnderLegend236(g);
+            check236(hits == 0 || (percent && !flat && !rpc),
+                     what + QStringLiteral("the legend covers %1 bars (preset %2)").arg(hits).arg(preset));
+        }
+        if (kind == 0) { // new data rescales the axis; the room for the legend stays
+            t->setCell(0, 1, 3.5);
+            t->notifyChanges();
+            pump236(200);
+            check236(barsUnderLegend236(g) == 0,
+                     what + QStringLiteral("after an edit the legend covers %1 bars").arg(barsUnderLegend236(g)));
+            t->setCell(0, 1, 3);
+            t->notifyChanges();
+        }
+    }
+    w->resize(size);
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -837,6 +1337,14 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         specialTicksPage236(w);
         axisSweep236(w);
         openedInPlace236(w, lang);
+        columnWidths236(w, lang == QLatin1String("en")); // no texts of the language in these two
+        if (lang == QLatin1String("ja"))
+            same3D236(w);
+        dialogAxis236(w);
+        dialogTicks236(w);
+        dialogBins236(w);
+        dialogPie236(w);
+        stackedLegend236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

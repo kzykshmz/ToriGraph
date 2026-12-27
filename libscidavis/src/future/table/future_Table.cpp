@@ -5430,6 +5430,13 @@ void Table::Private::removeColumns(int first, int count)
     updateHorizontalHeader(first, d_column_count - 1);
 }
 
+void Table::Private::restoreColumnWidth(int col, int width)
+{
+    setColumnWidth(col, width);
+    if (d_owner.d_view)
+        d_owner.d_view->showColumnWidth(col, width);
+}
+
 void Table::Private::appendColumns(QList<Column *> cols)
 {
     insertColumns(d_column_count, cols);

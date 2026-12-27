@@ -1186,7 +1186,7 @@ void Graph3D::updateDataXYZ(Table *table, int xCol, int yCol, int zCol)
         }
     }
 
-    if (columns < 2) {
+    if (columns == 0) { // one point is drawn, as in addData()
         sp->setPlotStyle(NOPLOT);
         update();
         return;
