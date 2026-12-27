@@ -100,9 +100,8 @@ double Filter::tableSample(Table *t, int row, int col)
     if (!c || row < 0 || row >= c->rowCount() || c->isInvalid(row) || c->isMasked(row))
         return missing;
     if (c->columnMode() == SciDAVis::ColumnMode::Text) {
-        bool ok = false;
-        const double v = QLocale().toDouble(c->textAt(row), &ok);
-        return ok ? v : missing;
+        double v = missing;
+        return Table::numberInText(c->textAt(row), v) ? v : missing;
     }
     return c->valueAt(row);
 }

@@ -258,11 +258,8 @@ bool readNumericColumnCell(const Column *col, int row, double &val)
         const QString s = col->asStringColumn()->textAt(row).trimmed();
         if (s.isEmpty())
             return false;
-        bool ok = false;
-        double v = s.toDouble(&ok);
-        if (!ok)
-            v = QLocale::c().toDouble(s, &ok);
-        if (ok && std::isfinite(v)) {
+        double v = 0.0;
+        if (Table::numberInText(s, v) && std::isfinite(v)) {
             val = v;
             return true;
         }

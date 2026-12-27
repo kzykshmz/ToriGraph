@@ -1001,10 +1001,7 @@ void Graph::plotPie(Table *w, const QString &name, int startRow, int endRow)
         if (!y_col_ptr->isInvalid(row) && !y_col_ptr->isMasked(row)) {
             double val = 0.0;
             if (yColType == SciDAVis::ColumnMode::Text) {
-                QString yval = y_col_ptr->textAt(row);
-                bool valid_data = true;
-                val = QLocale().toDouble(yval, &valid_data);
-                if (!valid_data)
+                if (!Table::numberInText(y_col_ptr->textAt(row), val))
                     continue;
             } else {
                 val = y_col_ptr->valueAt(row);

@@ -2123,9 +2123,7 @@ static void finalizePieGraphLegendAndLayout(Graph *ag, Table *w, const QStringLi
                     continue;
                 double val = 0.0;
                 if (yColType == SciDAVis::ColumnMode::Text) {
-                    bool ok = false;
-                    val = QLocale().toDouble(yColPtr->textAt(r), &ok);
-                    if (!ok)
+                    if (!Table::numberInText(yColPtr->textAt(r), val))
                         continue;
                 } else {
                     val = yColPtr->valueAt(r);

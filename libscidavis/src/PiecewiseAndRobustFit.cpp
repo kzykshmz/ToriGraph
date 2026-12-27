@@ -2330,11 +2330,8 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
             valOut = v;
             return true;
         }
-        bool okNum = false;
-        double v = QLocale().toDouble(rawTxt, &okNum);
-        if (!okNum)
-            v = rawTxt.toDouble(&okNum);
-        if (!okNum || !std::isfinite(v))
+        double v = 0.0;
+        if (!Table::numberInText(rawTxt, v) || !std::isfinite(v))
             return false;
         valOut = v;
         return true;

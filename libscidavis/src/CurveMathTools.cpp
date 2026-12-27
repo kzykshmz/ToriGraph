@@ -2197,11 +2197,7 @@ bool readMatSciCell(const Column *col, int row, double &val)
         txt = col->asStringColumn()->textAt(row).trimmed();
     if (txt.isEmpty())
         return false;
-    bool ok = false;
-    val = txt.toDouble(&ok);
-    if (!ok)
-        val = QLocale().toDouble(txt, &ok);
-    return ok && std::isfinite(val);
+    return Table::numberInText(txt, val) && std::isfinite(val);
 }
 
 bool matSciColumnHasNumeric(const Column *col)

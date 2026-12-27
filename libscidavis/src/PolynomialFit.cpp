@@ -1477,11 +1477,8 @@ bool LinearFit::fitWithXYErrors(const QString &xErrColName, const QString &yErrC
             const QString text = col->textAt(row).trimmed();
             if (text.isEmpty())
                 return nan;
-            bool ok = false;
-            double v = QLocale().toDouble(text, &ok);
-            if (!ok)
-                v = QLocale::c().toDouble(text, &ok);
-            return ok ? v : nan;
+            double v = nan;
+            return Table::numberInText(text, v) ? v : nan;
         }
         if (col->dataType() == SciDAVis::TypeDouble)
             return col->valueAt(row);

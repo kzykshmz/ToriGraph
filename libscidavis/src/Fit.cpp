@@ -3191,9 +3191,8 @@ bool Fit::setDataFromTable(Table *t, const QString &xColName, const QString &yCo
             out = double(col->dateAt(row).dayOfWeek());
             return std::isfinite(out);
         default: {
-            bool ok = false;
-            const double v = QLocale::c().toDouble(col->textAt(row).trimmed(), &ok);
-            if (ok && std::isfinite(v)) {
+            double v = 0.0;
+            if (Table::numberInText(col->textAt(row), v) && std::isfinite(v)) {
                 out = v;
                 return true;
             }
