@@ -130,6 +130,10 @@ public:
     //! backdrop when the zoom changes for an export) polishes the widget again and resets its
     //! palette, and eventFilter() then puts the remembered colours back.
     static void setInkColor(QWidget *w, QPalette::ColorRole role, const QColor &c);
+    //! True if any line of \a text has markup. Qt::mightBeRichText() reads the first line only.
+    static bool hasRichText(const QString &text);
+    //! \a text with its line breaks as "<br>", as the titles are drawn.
+    static QString richTextHtml(const QString &text);
     const QColor &paletteBackgroundColor() const;
 
     void print(QPainter *, const QRect &rect,
