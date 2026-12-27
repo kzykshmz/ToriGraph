@@ -77,6 +77,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSet>
+#include <QHash>
 #include <QPair>
 #include <QPointer>
 #include <QVector>
@@ -1775,10 +1776,23 @@ void FitDialog::autoGuessInitialValues()
     if ((categoryBox->currentRow() == 1 || categoryBox->currentRow() >= 4) && funcBox->currentItem())
         fnName = funcBox->currentItem()->text().trimmed();
 
-    NonLinearFit tmpFit(app, d_graph);
+    // Several peaks: the peaks are looked for in the data, like in a fit of its own.
+    static const QHash<QString, MultiPeakFit::PeakProfile> kPeakModels = {
+        { QStringLiteral("GaussAmp"), MultiPeakFit::GaussAmp },
+        { QStringLiteral("Gauss"), MultiPeakFit::Gauss },
+        { QStringLiteral("Lorentz"), MultiPeakFit::Lorentz },
+        { QStringLiteral("PseudoVoigt"), MultiPeakFit::PseudoVoigt },
+        { QStringLiteral("PearsonVII"), MultiPeakFit::PearsonVII }
+    };
+    const int peakCount = polynomOrderBox->value();
+    const bool severalPeaks = peakCount > 1 && kPeakModels.contains(fnName)
+            && paramList.size() == 3 * peakCount + 1;
+    NonLinearFit builtInFit(app, d_graph);
+    MultiPeakFit peakFit(app, d_graph, kPeakModels.value(fnName), peakCount);
+    Fit &tmpFit = severalPeaks ? static_cast<Fit &>(peakFit) : builtInFit;
     tmpFit.setSilent(true);
-    tmpFit.setParametersList(paramList);
-    tmpFit.setFormula(editBox->toPlainText().simplified());
+    builtInFit.setParametersList(paramList);
+    builtInFit.setFormula(editBox->toPlainText().simplified());
     double xStart = 0.0, xEnd = 0.0;
     const bool rangeOk = resolveEffectiveRange(&xStart, &xEnd) && xStart < xEnd;
     bool guessDataOk = false;
@@ -1798,7 +1812,10 @@ void FitDialog::autoGuessInitialValues()
     if (!self)
         return;
     if (guessDataOk) {
-        tmpFit.guessBuiltInParameters(fnName);
+        if (severalPeaks)
+            peakFit.guessInitialValues();
+        else
+            builtInFit.guessBuiltInParameters(fnName);
         boxParams->blockSignals(true);
         for (int i = 0; i < paramList.count() && i < tmpFit.numParameters(); ++i) {
             QCheckBox *cb = qobject_cast<QCheckBox *>(boxParams->cellWidget(i, 2));
@@ -3176,7 +3193,11 @@ void FitDialog::applyFitThemeSettings(const QVariantMap &settings)
             categoryBox->setCurrentRow(row);
     }
     const QString fn = settings.value(QStringLiteral("functionName")).toString();
-    if (!fn.isEmpty())
+    // The saved category lists the function itself; jumpToModel() knows only the built-in models.
+    const QList<QListWidgetItem *> hits = funcBox->findItems(fn, Qt::MatchExactly);
+    if (!hits.isEmpty())
+        funcBox->setCurrentItem(hits.first());
+    else if (!fn.isEmpty())
         jumpToModel(fn);
     if (settings.contains(QStringLiteral("algorithm")) && boxAlgorithm) {
         const int alg = settings.value(QStringLiteral("algorithm")).toInt();
