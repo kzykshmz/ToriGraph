@@ -1084,6 +1084,63 @@ void timeStampLog226()
              "226v: names");
 }
 
+//! Number of text items on the pages of a PDF, and of its pages.
+int pdfTexts226(const QString &path, int *pages)
+{
+    const QByteArray pdf = readAll226(path);
+    *pages = pdf.count("/Type /Page\n");
+    int texts = 0;
+    for (int pos = pdf.indexOf("stream\n"); pos >= 0; pos = pdf.indexOf("stream\n", pos + 1)) {
+        const int end = pdf.indexOf("endstream", pos);
+        if (end > pos)
+            texts += qUncompress(QByteArray("\0\x10\0\0", 4) + pdf.mid(pos + 7, end - pos - 7))
+                             .count("BT\n");
+    }
+    return texts;
+}
+
+//! PDF and print of a worksheet or matrix hold every column; long text is wrapped, not cut.
+void sheetPdf226(ApplicationWindow *mw)
+{
+    QTemporaryDir dir;
+    int pages = 0;
+    Table *t = mw->newTable(QStringLiteral("T226w"), 60, 12);
+    for (int r = 0; r < 60; ++r)
+        for (int c = 0; c < 12; ++c)
+            t->setCell(r, c, r + 100.0 * c);
+    t->exportPDF(dir.filePath("t.pdf"));
+    int texts = pdfTexts226(dir.filePath("t.pdf"), &pages);
+    std::cerr << "226w: worksheet: " << texts << " texts on " << pages << " pages\n";
+    check226(texts >= 60 * 12 + 12, "226w: columns missing in the PDF of a worksheet");
+    check226(pages >= 4 && pages <= 12, "226w: pages of the worksheet");
+
+    Matrix *m = mw->newMatrix(QStringLiteral("M226w"), 60, 20);
+    for (int r = 0; r < 60; ++r)
+        for (int c = 0; c < 20; ++c)
+            m->setCell(r, c, r + c);
+    m->exportPDF(dir.filePath("m.pdf"));
+    texts = pdfTexts226(dir.filePath("m.pdf"), &pages);
+    std::cerr << "226w: matrix: " << texts << " texts on " << pages << " pages\n";
+    check226(texts >= 60 * 20 + 20, "226w: columns missing in the PDF of a matrix");
+
+    Table *s = mw->newTable(QStringLiteral("T226x"), 1, 1);
+    s->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+    s->setText(0, 0, QString(120, QLatin1Char('x')));
+    s->exportPDF(dir.filePath("s.pdf"));
+    texts = pdfTexts226(dir.filePath("s.pdf"), &pages);
+    check226(pages == 1 && texts >= 5, "226w: long text is cut in the PDF");
+
+    // no rows, or a column wider than the paper
+    Table *e = mw->newTable(QStringLiteral("T226y"), 2, 2);
+    e->setColWidths(QStringList() << QStringLiteral("5000") << QStringLiteral("5000"));
+    e->exportPDF(dir.filePath("e.pdf"));
+    pdfTexts226(dir.filePath("e.pdf"), &pages);
+    check226(pages == 2, "226w: columns wider than the page");
+    for (MyWidget *w : { static_cast<MyWidget *>(t), static_cast<MyWidget *>(m),
+                         static_cast<MyWidget *>(s), static_cast<MyWidget *>(e) })
+        close226(w);
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -1114,6 +1171,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     oversizedSheet226(mw);
     textSweep226();
     timeStampLog226();
+    sheetPdf226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;
