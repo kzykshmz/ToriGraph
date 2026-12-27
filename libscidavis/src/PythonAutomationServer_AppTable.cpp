@@ -730,7 +730,11 @@ QJsonObject serializeColumnMeta(Table *t, int colIdx)
     meta[QStringLiteral("long_name")] = t->colLongName(colIdx);
     meta[QStringLiteral("units")] = t->colUnits(colIdx);
     meta[QStringLiteral("comment")] = t->colComment(colIdx);
-    meta[QStringLiteral("plot_designation")] = plotDesignationToString(t->colPlotDesignation(colIdx));
+    const bool isLabel = col && col->plotDesignation() == SciDAVis::noDesignation
+            && col->property("_tg_label_role").toBool();
+    meta[QStringLiteral("plot_designation")] = isLabel
+            ? QStringLiteral("Label")
+            : plotDesignationToString(t->colPlotDesignation(colIdx));
     meta[QStringLiteral("mode")] =
             col ? columnModeToString(col->columnMode()) : QStringLiteral("numeric");
     meta[QStringLiteral("formula")] = col ? col->formula(0) : QString();
@@ -1146,6 +1150,9 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
 
     bool hasNewPd = false;
     bool forceLabelTextMode = false;
+    // "Label" is no designation plus the label role, as with "Set As Label" of the worksheet
+    const bool wasLabel = col->property("_tg_label_role").toBool();
+    bool wantLabel = wasLabel;
     SciDAVis::PlotDesignation targetPd = t->colPlotDesignation(colIdx);
     if (meta.contains(QStringLiteral("plot_designation"))
         && !meta.value(QStringLiteral("plot_designation")).isNull()) {
@@ -1175,7 +1182,9 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
                 forceLabelTextMode = true;
             }
             targetPd = parsePlotDesignation(pdStr, t->colPlotDesignation(colIdx));
-            hasNewPd = (targetPd != t->colPlotDesignation(colIdx)) || forceLabelTextMode;
+            wantLabel = pdLower == QStringLiteral("label");
+            hasNewPd = (targetPd != t->colPlotDesignation(colIdx)) || forceLabelTextMode
+                    || wantLabel != wasLabel;
         }
     }
 
@@ -1252,6 +1261,8 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
     }
 
     if (hasNewPd) {
+        if (wantLabel != wasLabel)
+            col->setLabelRole(wantLabel);
         if (forceLabelTextMode && col->columnMode() != SciDAVis::ColumnMode::Text)
             future::Table::convertColumnToTextKeepingMixed(col);
         if (t->colPlotDesignation(colIdx) != targetPd)
@@ -6747,6 +6758,16 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 }
             }
             if (anyNameMatch) {
+                // Of several keys with one name the first has the column of that name; the others
+                // have "name 1", "name 2", ... since the dict was written for the first time.
+                for (int k = 0; k < keys.size(); ++k) {
+                    const int same = names[k].isEmpty() ? 0 : names.count(names[k]);
+                    for (int n = 1; n < same && targetCol[k] < 0; ++n) {
+                        const int c = t->colIndex(QStringLiteral("%1 %2").arg(names[k]).arg(n));
+                        if (c >= 0 && !targetCol.contains(c))
+                            targetCol[k] = c;
+                    }
+                }
                 // An empty key, or one whose name another key has as well: table.create gave the
                 // column at that place a name of its own.
                 for (int k = 0; k < keys.size() && k < t->numCols(); ++k) {

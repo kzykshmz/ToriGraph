@@ -2847,10 +2847,11 @@ void ModernRibbonBar::triggerTable3DPlot(int graph3dType)
         tbl->setColPlotDesignation(zCol, SciDAVis::Z);
     }
     if (zCol >= 0) {
-        d_app->dataPlotXYZ(tbl, tbl->colName(zCol), graph3dType);
+        Graph3D *plot = d_app->dataPlotXYZ(tbl, tbl->colName(zCol), graph3dType);
         ToriUx::dismissPlotThisDataBar(tbl);
         if (d_layout_mode == LayoutSplitTableGraph)
             applySplitWorkspaceGeometry();
+        d_app->warnIfEmpty3DPlot(plot);
         return;
     }
 

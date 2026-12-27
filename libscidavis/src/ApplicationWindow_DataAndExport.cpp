@@ -866,6 +866,7 @@ TableStatistics *ApplicationWindow::newTableStatistics(Table *base, int type, QL
     connect(base, SIGNAL(changedColHeader(const QString &, const QString &)), s,
             SLOT(renameCol(const QString &, const QString &)));
     connect(base, SIGNAL(removedCol(const QString &)), s, SLOT(removeCol(const QString &)));
+    connect(base->d_future_table, SIGNAL(columnsInserted(int, int)), s, SLOT(restoreRemovedCols()));
     connect(base->d_future_table, SIGNAL(aspectAboutToBeRemoved(const AbstractAspect *)), this,
             SLOT(removeDependentTableStatistics(const AbstractAspect *)));
     return s;

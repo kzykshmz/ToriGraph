@@ -201,6 +201,12 @@ def _parse_tcp_port(port_s: str, endpoint: str) -> int:
     return port
 
 
+def _emit_warnings(result: Any) -> None:
+    """Raise the ``warnings`` of a plot result as ``UserWarning`` at the caller of the SDK method."""
+    for message in result.get("warnings", []):
+        warnings.warn(message, UserWarning, stacklevel=3)
+
+
 def _is_missing_scalar(value: Any) -> bool:
     """Detect None, NaN/Inf floats, and duck-typed pandas/numpy NA/NaT scalars without imports."""
     if value is None:
@@ -2543,7 +2549,7 @@ class GraphProxy:
         **kwargs: Any,
     ) -> Dict[str, Any]:
         tbl_ref = self.session._ensure_table_ref(table)
-        return self.session.call(
+        res = self.session.call(
             "plot.add_curve",
             graph=self.name,
             table=tbl_ref,
@@ -2554,6 +2560,8 @@ class GraphProxy:
             layer=layer,
             **kwargs,
         )
+        _emit_warnings(res)
+        return res
 
     def remove_curve(
         self, curve: Union[int, str], layer: Optional[int] = None
@@ -4932,6 +4940,10 @@ class Session:
           several curves sharing ``x``; ``y_err`` gives error-bar values (one array,
           or one per curve).  A new worksheet is created for the arrays.
 
+        Dates are stored as text, and text X values make a category axis with the points at
+        1, 2, 3, ...; a ``UserWarning`` says so. For a time axis create the table first and call
+        ``table.set_meta(x_col, mode="datetime")`` before plotting.
+
         Args:
             y_err_col, x_err_col, y_err_cols: error-bar columns (worksheet mode).
             style: ``"line"``, ``"scatter"``, ``"line_symbol"`` (default), ``"spline"``,
@@ -5062,6 +5074,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_bars(
@@ -5191,6 +5204,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_waterfall(
@@ -5221,6 +5235,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_histogram(
@@ -5488,6 +5503,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_3d_xyz(
@@ -5517,8 +5533,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
-        for message in res.get("warnings", []):
-            warnings.warn(message, UserWarning, stacklevel=2)
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_3d_function(

@@ -361,6 +361,9 @@ public slots:
     Table *getTable() { return worksheet.data(); };
     void showWorksheet();
     void setPlotAssociation(const QString &s) { plotAssociation = s; };
+    //! The worksheet columns of the plot; \a yCol is -1 for a ribbon, which has no Y data.
+    //! False when the plot does not show worksheet columns.
+    bool plottedColumns(int &xCol, int &yCol, int &zCol);
     void setSmoothMesh(bool smooth);
 
     //! Used for the animation: rotates the scene with 1/360 degrees

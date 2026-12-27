@@ -448,6 +448,8 @@ public slots:
     void plot3DWireSurface();
 
     void plot3DMatrix(int style);
+    //! Says why a new 3D plot is empty: its data are too small to draw.
+    void warnIfEmpty3DPlot(Graph3D *plot);
 
     void plot3DRibbon();
     void plot3DScatter();

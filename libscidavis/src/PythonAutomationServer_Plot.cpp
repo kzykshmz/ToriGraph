@@ -591,6 +591,41 @@ QString axesNotSharedWarning()
                           "...) cannot share one scale; they keep their own tick labels.");
 }
 
+void appendWarning(QJsonObject &result, const QString &message)
+{
+    QJsonArray all = result.value(QStringLiteral("warnings")).toArray();
+    all.append(message);
+    result[QStringLiteral("warnings")] = all;
+}
+
+//! A text X column makes a category axis with the points at 1, 2, 3, ... Says so when its texts
+//! are dates, for which a time axis is expected (columns of dates arrive as text by default).
+void warnAboutDatesStoredAsText(Table *t, int xIdx, QJsonObject &result)
+{
+    Column *col = (t && xIdx >= 0) ? t->column(xIdx) : nullptr;
+    if (!col || col->columnMode() != SciDAVis::ColumnMode::Text)
+        return;
+    static const QRegularExpression isDate(QStringLiteral(
+            "^\\d{4}([-/])\\d{1,2}\\1\\d{1,2}([T ]\\d{1,2}:\\d{2}\\S*)?$"));
+    bool anyDate = false;
+    for (int r = 0; r < col->rowCount(); ++r) {
+        const QString text = col->isInvalid(r) ? QString() : col->textAt(r).trimmed();
+        if (text.isEmpty())
+            continue;
+        if (!isDate.match(text).hasMatch())
+            return;
+        anyDate = true;
+    }
+    if (anyDate) {
+        appendWarning(result,
+                      QStringLiteral("Column '%1' of '%2' holds dates stored as text: the points are "
+                                     "drawn at 1, 2, 3, ... with the dates as labels. For a time "
+                                     "axis call set_meta('%1', mode='datetime') on the table "
+                                     "before plotting.")
+                              .arg(t->colLabel(xIdx), t->name()));
+    }
+}
+
 } // namespace
 
 namespace rpc_internal {
@@ -3160,6 +3195,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         }
         mlGuard.committed = true;
         outResult = serializeGraphInfo(ml);
+        if (style != Graph::VerticalBars && style != Graph::HorizontalBars)
+            warnAboutDatesStoredAsText(t, xIdx, outResult);
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -3297,6 +3334,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         g->replot();
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);
+        if (style != Graph::VerticalBars && style != Graph::HorizontalBars)
+            warnAboutDatesStoredAsText(t, xIdx, outResult);
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -3481,6 +3520,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         applyRequestedWindowName(d_app, ml, params);
         mlGuard.committed = true;
         outResult = serializeGraphInfo(ml);
+        warnAboutDatesStoredAsText(t, xIdx, outResult);
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -3611,6 +3651,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         applyRequestedWindowName(d_app, ml, params);
         mlGuard.committed = true;
         outResult = serializeGraphInfo(ml);
+        warnAboutDatesStoredAsText(t, xIdx, outResult);
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -5187,6 +5228,13 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         applyRequestedWindowName(d_app, plot, params);
 
         outResult = serializeGraph3DInfo(plot);
+        if (!plot->hasData()) {
+            appendWarning(outResult,
+                          QStringLiteral("The 3D plot is empty: matrix '%1' is %2 x %3, but the plot "
+                                         "needs at least 2 rows and 2 columns.")
+                                  .arg(m->name(), QString::number(m->numRows()),
+                                       QString::number(m->numCols())));
+        }
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -5243,6 +5291,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         "y_col '%1' is not used. Use style='trajectory' for x, y, z data.")
                                                                              .arg(unusedY) };
             }
+            if (!plot->hasData()) {
+                appendWarning(outResult,
+                              QStringLiteral("The 3D plot is empty: a ribbon needs at least 2 rows "
+                                             "with numbers in X and Z."));
+            }
             outResult[QStringLiteral("ok")] = true;
             return true;
         }
@@ -5284,6 +5337,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         enforceArialGraph3DFonts(plot);
         applyRequestedWindowName(d_app, plot, params);
         outResult = serializeGraph3DInfo(plot);
+        if (!plot->hasData()) {
+            appendWarning(outResult,
+                          QStringLiteral("The 3D plot is empty: no row has numbers in all of the "
+                                         "columns X, Y and Z."));
+        }
         outResult[QStringLiteral("ok")] = true;
         return true;
     }

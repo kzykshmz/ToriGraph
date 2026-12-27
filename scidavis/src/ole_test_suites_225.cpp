@@ -13,6 +13,7 @@
 #include "XlsxImport.h"
 #include "DataSetDialog.h"
 #include "IntDialog.h"
+#include "GraphInspectorDock.h"
 #include "TableStatistics.h"
 #include "matrix/MatrixView.h"
 #include "Spectrogram.h"
@@ -20,12 +21,16 @@
 
 #include <QComboBox>
 #include <QDialog>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeWidget>
 
+#include <functional>
 #include <memory>
 
 namespace {
@@ -1552,6 +1557,184 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
             check225(state() == after, "225q: Redo restores the matrix");
             follows("after Redo");
         }
+        app.saved = true;
+    }
+
+    // 225r: Undo of removed columns brings their rows back into the live column statistics
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Stat225r", { "A", "B", "C", "D" }, { 0, 1, 2, 3 });
+        for (int r = 0; r < 4; ++r) {
+            t->setCell(r, 1, 10 * r);
+            t->setCell(r, 2, 100 * r);
+            t->setCell(r, 3, 1000 * r);
+        }
+        TableStatistics *st = app.newTableStatistics(t, TableStatistics::StatColumn,
+                                                     QList<int>() << 1 << 2 << 3);
+        auto state = [&]() {
+            QStringList s;
+            for (int r = 0; r < st->numRows(); ++r)
+                s << st->text(r, 0) + QLatin1Char('=') + QString::number(st->cell(r, 2));
+            return s.join(QLatin1Char(' '))
+                    + st->saveToString(QString()).section(QStringLiteral("Targets"), 1, 1)
+                              .section(QLatin1Char('\n'), 0, 0);
+        };
+        auto expect = [&](const char *want, const char *what) {
+            if (state() != QLatin1String(want))
+                std::cerr << "  [225r] " << state().toStdString() << std::endl;
+            check225(state() == QLatin1String(want), what);
+        };
+        const char *all = "B=15 C=150 D=1500\t1\t2\t3";
+        expect(all, "225r: before");
+        app.activateSubWindow(t);
+        t->d_future_table->removeColumns(1, 2);
+        expect("D=1500\t1", "225r: two columns removed");
+        app.undo();
+        expect(all, "225r: Undo of removing two columns");
+        app.redo();
+        expect("D=1500\t1", "225r: Redo");
+        app.undo();
+        expect(all, "225r: Undo again");
+        t->d_future_table->removeColumns(1, 1);
+        t->d_future_table->removeColumns(2, 1);
+        expect("C=150\t1", "225r: two columns removed one after the other");
+        app.undo();
+        expect("C=150 D=1500\t1\t2", "225r: Undo of the second removal");
+        app.undo();
+        expect(all, "225r: Undo of the first removal");
+        t->setCell(0, 1, 40);
+        expect("B=25 C=150 D=1500\t1\t2\t3", "225r: a restored row follows its column");
+        app.saved = true;
+    }
+
+    // 225s: "Set As" in the object tree of the inspector ends the Label role of a column
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Dock225", { "A", "B", "N" }, { 0, 1 });
+        auto isLabel = [&]() { return t->column(2)->property("_tg_label_role").toBool(); };
+        app.setHeadlessMode(false);
+        GraphInspectorDock dock(&app);
+        dock.setFloating(true);
+        dock.setOriginProObjectManagerMode(true); // worksheets are in the tree only in this mode
+        dock.show();
+        dock.setCollapsedRail(false);
+        for (const SciDAVis::PlotDesignation pd : { SciDAVis::noDesignation, SciDAVis::Y }) {
+            t->column(2)->setLabelRole(true);
+            t->column(2)->setPlotDesignation(SciDAVis::noDesignation);
+            dock.setTargetTable(t);
+            QCoreApplication::processEvents(); // lets the dock finish its layout and refreshes
+            dock.refreshObjectTree();
+            QTreeWidget *tree = dock.objectTree();
+            tree->expandAll();
+            QTreeWidgetItem *item = nullptr; // no events from here on: a refresh deletes the items
+            for (QTreeWidgetItemIterator it(tree); *it && !item; ++it) {
+                if ((*it)->data(0, Qt::UserRole + 7).toInt() == 2 // a column
+                    && (*it)->data(0, Qt::UserRole + 2).toInt() == 2
+                    && (*it)->data(0, Qt::UserRole + 8).value<QObject *>() == t)
+                    item = *it;
+            }
+            check225(item != nullptr, "225s: the column is in the object tree");
+            if (!item)
+                break;
+            tree->scrollToItem(item);
+            const QPoint pos = tree->visualItemRect(item).center();
+            check225(tree->itemAt(pos) == item, "225s: the column can be clicked");
+            int ticks = 0;
+            QTimer timer;
+            timer.setInterval(20);
+            QObject::connect(&timer, &QTimer::timeout, &timer, [&]() {
+                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                if (!menu)
+                    return;
+                if (++ticks > 100) {
+                    menu->close();
+                    return;
+                }
+                QAction *next = nullptr;
+                for (QAction *a : menu->actions()) {
+                    if (a->menu() && a->menu()->actions().size() == 6)
+                        next = a; // "Set As"
+                }
+                if (next) {
+                    if (menu->activeAction() != next)
+                        menu->setActiveAction(next);
+                    return;
+                }
+                if (menu->actions().size() != 6)
+                    return;
+                menu->setActiveAction(menu->actions().at(pd == SciDAVis::Y ? 1 : 5));
+                QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QApplication::sendEvent(menu, &enter);
+            });
+            timer.start();
+            QMetaObject::invokeMethod(tree, "customContextMenuRequested", Qt::DirectConnection,
+                                      Q_ARG(QPoint, pos));
+            timer.stop();
+            check225(!isLabel() && t->colPlotDesignation(2) == pd,
+                     "225s: Set As in the object tree ends the label role");
+            t->d_future_table->undoStack()->undo();
+            check225(isLabel() && t->colPlotDesignation(2) == SciDAVis::noDesignation,
+                     "225s: one Undo brings the label role back");
+        }
+        app.setHeadlessMode(true);
+        app.saved = true;
+    }
+
+    // 225t: a 3D plot whose data are too small to draw says so instead of showing an empty box
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        auto messageOf = [&](const std::function<void()> &plot) {
+            QString text;
+            QTimer timer;
+            timer.setInterval(20);
+            QObject::connect(&timer, &QTimer::timeout, &timer, [&]() {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                    text = box->text();
+                    box->reject();
+                }
+            });
+            app.setHeadlessMode(false);
+            timer.start();
+            plot();
+            timer.stop();
+            app.setHeadlessMode(true);
+            return text;
+        };
+        auto matrixMessage = [&](int rows, int cols) {
+            Matrix *m = app.newMatrix(rows, cols);
+            for (int r = 0; r < rows; ++r) {
+                for (int c = 0; c < cols; ++c)
+                    m->setCell(r, c, r + c);
+            }
+            return messageOf([&]() {
+                app.activateSubWindow(m);
+                app.plot3DMatrix(Qwt3D::FILLEDMESH);
+            });
+        };
+        const QString matrixText = ApplicationWindow::tr(
+                "The plot is empty: a 3D plot needs a matrix with at least 2 rows and 2 columns.");
+        check225(matrixMessage(1, 3) == matrixText, "225t: a matrix of one row");
+        check225(matrixMessage(3, 1) == matrixText, "225t: a matrix of one column");
+        check225(matrixMessage(2, 2).isEmpty(), "225t: no message for a plot that is drawn");
+
+        Table *t = table225(app, "Ribbon225", { "A", "B", "C" }, { 0 });
+        t->setCell(0, 2, 5);
+        t->setColPlotDesignation(2, SciDAVis::Z);
+        const QString ribbon = messageOf([&]() {
+            app.activateSubWindow(t);
+            t->deselectAll();
+            t->setCellsSelected(0, 2, 0, 2, true);
+            app.plot3DRibbon();
+        });
+        check225(ribbon == ApplicationWindow::tr("The plot is empty: a ribbon needs at least 2 rows "
+                                                 "with numbers in both columns."),
+                 "225t: a ribbon of one point");
         app.saved = true;
     }
 

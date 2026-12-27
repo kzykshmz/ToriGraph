@@ -1400,6 +1400,17 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
                     }
                 }
             };
+            auto setDesignation = [&](SciDAVis::PlotDesignation pd) {
+                future::Table *ft = safeSheet->d_future_table;
+                ft->beginMacro(tr("%1: set plot designation(s)").arg(safeSheet->name()));
+                Column *col = safeSheet->column(colIdx);
+                if (col->property("_tg_label_role").toBool())
+                    col->setLabelRole(false); // as the "Set As" commands of the worksheet do
+                col->setPlotDesignation(pd);
+                ft->endMacro();
+                if (self)
+                    self->refreshObjectTree();
+            };
             if (picked == actProps) {
                 safeSheet->goToCell(0, colIdx);
                 if (safeSheet)
@@ -1409,29 +1420,17 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
                 if (safeSheet && safeSheet->d_future_table)
                     safeSheet->d_future_table->editTypeAndFormatOfSelectedColumns();
             } else if (picked == actX) {
-                safeSheet->setColPlotDesignation(colIdx, SciDAVis::X);
-                if (self)
-                    self->refreshObjectTree();
+                setDesignation(SciDAVis::X);
             } else if (picked == actY) {
-                safeSheet->setColPlotDesignation(colIdx, SciDAVis::Y);
-                if (self)
-                    self->refreshObjectTree();
+                setDesignation(SciDAVis::Y);
             } else if (picked == actZ) {
-                safeSheet->setColPlotDesignation(colIdx, SciDAVis::Z);
-                if (self)
-                    self->refreshObjectTree();
+                setDesignation(SciDAVis::Z);
             } else if (picked == actYErr) {
-                safeSheet->setColPlotDesignation(colIdx, SciDAVis::yErr);
-                if (self)
-                    self->refreshObjectTree();
+                setDesignation(SciDAVis::yErr);
             } else if (picked == actXErr) {
-                safeSheet->setColPlotDesignation(colIdx, SciDAVis::xErr);
-                if (self)
-                    self->refreshObjectTree();
+                setDesignation(SciDAVis::xErr);
             } else if (picked == actNone) {
-                safeSheet->setColPlotDesignation(colIdx, SciDAVis::noDesignation);
-                if (self)
-                    self->refreshObjectTree();
+                setDesignation(SciDAVis::noDesignation);
             } else if (picked == actPlotLP || picked == actPlotL || picked == actPlotP) {
                 selectSingleCol();
                 if (!appGuard || !safeSheet)

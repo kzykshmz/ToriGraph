@@ -1,6 +1,8 @@
 """Regression tests of the review: worksheets, formulas and tabular import over JSON-RPC."""
 from __future__ import annotations
 
+import warnings
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -379,3 +381,120 @@ def test_rename_to_the_name_without_the_line_break(tg_app):
     t = tg_app.create_table({"x": [1, 2], "応力(MPa)": [3, 4]})
     t.set_meta(1, name="応力\n(MPa)", units="MPa")
     assert _names(t) == ["x", "応力(MPa)"]
+
+
+@pytest.mark.parametrize("style", ["scatter", "trajectory", "bars", "ribbon"])
+def test_script_of_a_3d_table_plot_uses_its_columns_and_style(tg_app, style):
+    # the script always plotted the first three columns as a scatter plot
+    t = tg_app.create_table(
+        {"id": ["a", "b", "c", "d"], "z": [9, 8, 6, 1], "n": [0, 0, 0, 0], "x": [1, 2, 3, 5], "y": [4, 5, 7, 6]}
+    )
+    y_col = "x" if style == "ribbon" else "y"  # a ribbon has no Y data
+    g = tg_app.plot_3d_xyz(t, "x", y_col, "z", style=style)
+    before = {w["name"] for w in tg_app.list_windows()}
+    exec(compile(g.to_python_script(standalone=False), "<to_python>", "exec"), {"app": tg_app})
+    (name,) = [w["name"] for w in tg_app.list_windows() if w["name"] not in before and w["type"] == "Graph3D"]
+    ranges = [f"{a}_{end}" for a in "xyz" for end in ("min", "max")]
+    old, new = g.info(), tg_app.graph(name).info()
+    assert [new[k] for k in ranges] == [old[k] for k in ranges]
+    assert f"style='{style}'" in g.to_python()["code"]
+    assert f"style='{style}'" in tg_app.graph(name).to_python()["code"]
+
+
+@pytest.mark.parametrize("style", ["surface", "wireframe", "hidden_line", "bars", "scatter"])
+def test_script_of_a_3d_matrix_plot_uses_its_style(tg_app, style):
+    g = tg_app.plot_3d_matrix(tg_app.create_matrix(data=[[1, 2, 3], [2, 4, 1]]), style=style)
+    assert f"style='{style}'" in g.to_python()["code"]
+
+
+def test_label_designation_is_the_label_role(tg_app, tmp_path):
+    def role(table, col="n"):
+        return table.get_meta(col)["plot_designation"]
+
+    t = tg_app.create_table({"x": [1, 2], "y": [3, 4], "n": [5, 6]}, designations=["X", "Y", "Label"])
+    t.add_column("m", plot_designation="label", data=["p", "q"])
+    assert (role(t), role(t, "m"), t.get_column("n")) == ("Label", "Label", ["5", "6"])
+    path = tmp_path / "label.sciprj"
+    tg_app.save_project(str(path))
+    assert path.read_text(encoding="utf-8").count('label_role="1"') == 2
+    g = tg_app.plot_xy(t, "x", "y")
+    before = {w["name"] for w in tg_app.list_windows()}
+    exec(compile(g.to_python_script(standalone=False), "<to_python>", "exec"), {"app": tg_app})
+    (copy,) = [w["name"] for w in tg_app.list_windows() if w["name"] not in before and w["type"] == "Table"]
+    assert role(tg_app.table(copy)) == "Label"
+    for other in ("None", "Y"):  # any other designation ends it, Undo brings it back
+        t.set_meta("n", plot_designation=other)
+        assert role(t) == other
+        t.undo()
+        assert role(t) == "Label"
+
+
+def test_keys_equal_after_cleaning_find_their_columns_again(tg_app):
+    # the second of the two got a new column each time the dict was written
+    data = {"応力\n(MPa)": [1, 2], "ひずみ": [3, 4], "応力(MPa)": [5, 6]}
+    t = tg_app.create_table(data)
+    names = _names(t)
+    for _ in range(2):
+        data = {k: [v + 10 for v in col] for k, col in data.items()}
+        t.set_data_dict(data)
+        assert _names(t) == names
+        assert list(t.get_data_dict().values()) == list(data.values())
+
+
+@pytest.mark.parametrize("shape", [[[1, 2, 3]], [[1], [2], [3]], [[5]]])
+def test_empty_3d_plot_of_a_matrix_warns(tg_app, shape):
+    m = tg_app.create_matrix(data=shape)
+    with pytest.warns(UserWarning, match="at least 2 rows and 2 columns"):
+        tg_app.plot_3d_matrix(m)
+
+
+def test_empty_3d_plot_of_a_table_warns(tg_app):
+    t = tg_app.create_table({"x": [1, None], "y": [2, 3], "z": [3, 4]})
+    with pytest.warns(UserWarning, match="empty.*ribbon"):
+        tg_app.plot_3d_xyz(t, "x", "x", "z", style="ribbon")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tg_app.plot_3d_xyz(t, "x", "y", "z")
+        tg_app.plot_3d_matrix(tg_app.create_matrix(data=[[1, 2], [3, 4]]))
+    t = tg_app.create_table({"x": [1, None], "y": [None, 3], "z": [3, 4]})
+    with pytest.warns(UserWarning, match="empty.*X, Y and Z"):
+        tg_app.plot_3d_xyz(t, "x", "y", "z")
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        [datetime(2026, 3, 1), datetime(2026, 3, 2), None, datetime(2026, 3, 9)],
+        [date(2026, 3, 1), date(2026, 3, 2), date(2026, 3, 9), None],
+        ["2026/3/1 9:00", "2026/3/2 9:00", "", "2026/3/9 9:00"],
+    ],
+)
+def test_dates_stored_as_text_on_the_x_axis_warn(tg_app, dates):
+    # the points stand at 1, 2, 3, ... whatever the time between them
+    data = {"t": dates, "y": [1, 2, 3, 4], "y2": [4, 3, 2, 1]}
+    t = tg_app.create_table(data)
+    g = tg_app.plot_xy(tg_app.create_table({"x": [1, 2], "y": [1, 2]}), "x", "y")
+    calls = [
+        lambda: tg_app.plot_xy(t, "t", "y"),
+        lambda: tg_app.plot_xy(data, "t", "y"),
+        lambda: tg_app.plot_xy(x=dates, y=[1, 2, 3, 4]),
+        lambda: tg_app.plot_double_y(t, "t", "y", "y2"),
+        lambda: tg_app.plot_waterfall(t, "t", ["y", "y2"]),
+        lambda: g.add_curve(t, "y", x_col="t"),
+    ]
+    for call in calls:
+        with pytest.warns(UserWarning, match="dates stored as text.*mode='datetime'"):
+            call()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tg_app.plot_bars(t, "t", "y")  # one bar per category
+        t.set_meta("t", mode="datetime")
+        curve = tg_app.plot_xy(t, "t", "y").info()["layers"][0]["curves"][0]
+    assert curve["x_max"] - curve["x_min"] == 8
+
+
+def test_text_labels_on_the_x_axis_do_not_warn(tg_app):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for labels in (["A1", "A2"], ["2026-03-01", "blank"], ["2024-7075-1", "2024-7075-2"]):
+            tg_app.plot_xy({"t": labels, "y": [1, 2]}, "t", "y")
