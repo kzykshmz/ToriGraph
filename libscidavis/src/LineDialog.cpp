@@ -30,6 +30,7 @@
 #include "ColorButton.h"
 #include "ArrowMarker.h"
 #include "PenWidget.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "Graph.h"
 #include "Plot.h"
 #include "ApplicationWindow.h"
@@ -205,6 +206,16 @@ void LineDialog::initGeometryTab()
     connect(yEndBox, &QLineEdit::textChanged, this, markGeomDirty);
 }
 
+//! Shows \a value in \a box and keeps it there, so that a coordinate that is not edited keeps all
+//! its digits.
+static void showCoordinate(QLineEdit *box, double value)
+{
+    const QString text = QString::number(value, 'g', 15);
+    box->setText(text);
+    box->setProperty("_shownText", text);
+    box->setProperty("_exactValue", value);
+}
+
 void LineDialog::displayCoordinates(int unit)
 {
     QSignalBlocker bx1(xStartBox);
@@ -213,21 +224,21 @@ void LineDialog::displayCoordinates(int unit)
     QSignalBlocker by2(yEndBox);
     if (unit == ScaleCoordinates) {
         QwtDoublePoint sp = lm->startPointCoord();
-        xStartBox->setText(QString::number(sp.x(), 'g', 15));
-        yStartBox->setText(QString::number(sp.y(), 'g', 15));
+        showCoordinate(xStartBox, sp.x());
+        showCoordinate(yStartBox, sp.y());
 
         QwtDoublePoint ep = lm->endPointCoord();
-        xEndBox->setText(QString::number(ep.x(), 'g', 15));
-        yEndBox->setText(QString::number(ep.y(), 'g', 15));
+        showCoordinate(xEndBox, ep.x());
+        showCoordinate(yEndBox, ep.y());
     } else {
         QPoint startPoint = lm->startPoint();
         QPoint endPoint = lm->endPoint();
 
-        xStartBox->setText(QString::number(startPoint.x()));
-        yStartBox->setText(QString::number(startPoint.y()));
+        showCoordinate(xStartBox, startPoint.x());
+        showCoordinate(yStartBox, startPoint.y());
 
-        xEndBox->setText(QString::number(endPoint.x()));
-        yEndBox->setText(QString::number(endPoint.y()));
+        showCoordinate(xEndBox, endPoint.x());
+        showCoordinate(yEndBox, endPoint.y());
     }
     d_geometryDirty = false;
 }
@@ -237,11 +248,9 @@ bool LineDialog::readCoordinates(double *coordinates)
     int i = 0;
     for (QLineEdit *box : { xStartBox, yStartBox, xEndBox, yEndBox }) {
         const QString s = box->text().trimmed();
-        bool ok = false;
-        double v = QLocale().toDouble(s, &ok);
-        if (!ok)
-            v = QLocale::c().toDouble(QString(s).replace(QLatin1Char(','), QLatin1Char('.')), &ok);
-        if (!ok || !std::isfinite(v)) {
+        double v = box->property("_exactValue").toDouble();
+        const bool edited = s != box->property("_shownText").toString();
+        if (edited && (!AsciiTableImportFilter::parseCellNumber(s, v) || !std::isfinite(v))) {
             QPointer<LineDialog> self(this);
             SafeModal::critical(this, tr("Input error"), tr("\"%1\" is not a number.").arg(s));
             if (self) {
