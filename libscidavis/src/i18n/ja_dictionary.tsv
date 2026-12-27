@@ -4992,6 +4992,7 @@ X Waterfall Shift:	Xウォーターフォールシフト:
 X Zoom (%)	X ズーム (%)
 X axis	X軸
 X values for Y = %1 (%2 match(es))	Y = %1 に対する X 値 (%2 件一致)
+Y values for X = %1 (%2 match(es), one per branch; X turns back %3 time(s))	X = %1 に対する Y 値 (%2 件一致、枝ごとに 1 件。X の折り返し %3 回)
 X-Cross (x)	斜め十字 (×)
 X/Y Lookup & Geometry	X/Y 座標検索・面積/弧長計算
 X1 =	X1 値 =

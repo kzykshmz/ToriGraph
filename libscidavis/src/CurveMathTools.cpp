@@ -1219,6 +1219,91 @@ int CurveMathTools::countXTurns(Graph *g, const QString &curveTitle, int *nPoint
     return nTurns;
 }
 
+// A step back of X counts as a turn only when X travels back from its furthest point
+// by more than 8 times its noise (robust spread of the second difference of X): an
+// almost monotonic X with noise (x = 0.01 i + N(0, 0.005), 1000 points) steps back
+// ~170 times, was taken for branches, and ~2 % of x gave several values and 'y'
+// null. Such a curve is one branch, sorted. The threshold does not depend on the X
+// range: a floor of 1 % of the range took a short real return for noise and sorted
+// the branches into one, e.g. a partial elastic unloading of 0.075 % strain in a
+// 0-10 % tensile test, which gave a value on neither branch. It is at least 2.5 times
+// the resolution of X (the smallest step between rows, ignoring floating-point
+// differences of equal readings): a quantized X (coarse extensometer, ADC) holds each
+// level for several rows, so most second differences are 0 and so is the noise, and
+// each 1-LSB flicker back was a turn (x on those levels gave several values). A tiny
+// floor of 1e-9 of the X range covers rounding when neither applies.
+CurveMathTools::XBranches CurveMathTools::xBranches(Graph *g, const QString &curveTitle)
+{
+    XBranches out;
+    out.turns = countXTurns(g, curveTitle, &out.points);
+    out.branchTurns = out.turns;
+    if (out.turns > 0 && 4 * out.turns <= out.points) {
+        std::vector<double> xr, yr;
+        extractUnmaskedCurvePoints(g, curveTitle, xr, yr, false, false);
+        if (xr.size() >= 3) {
+            std::vector<double> d2;
+            d2.reserve(xr.size());
+            for (size_t i = 1; i + 1 < xr.size(); ++i) {
+                const double v = xr[i] - 0.5 * (xr[i - 1] + xr[i + 1]);
+                if (std::isfinite(v))
+                    d2.push_back(v);
+            }
+            auto median = [](std::vector<double> v) {
+                if (v.empty())
+                    return 0.0;
+                auto mid = v.begin() + v.size() / 2;
+                std::nth_element(v.begin(), mid, v.end());
+                return *mid;
+            };
+            if (!d2.empty()) {
+                const double med = median(d2);
+                std::vector<double> absDev;
+                absDev.reserve(d2.size());
+                for (double v : d2) {
+                    const double ad = std::fabs(v - med);
+                    if (std::isfinite(ad))
+                        absDev.push_back(ad);
+                }
+                out.noise = 1.4826 * median(absDev) / std::sqrt(1.5);
+            }
+            const auto mm = std::minmax_element(xr.begin(), xr.end());
+            const double span = *mm.second - *mm.first;
+            const double scale = std::max(std::fabs(*mm.first), std::fabs(*mm.second));
+            // Steps below this are floating-point differences of one reading (e.g.
+            // 0.1 + 0.2 vs 0.3, ~1e-17), not the resolution of X.
+            const double tinyDx = std::max(1e-9 * span, 1e-12 * scale);
+            for (size_t i = 1; i < xr.size(); ++i) {
+                const double dx = std::fabs(xr[i] - xr[i - 1]);
+                if (dx > tinyDx && (out.resolution == 0.0 || dx < out.resolution))
+                    out.resolution = dx;
+            }
+            const double thr = std::max({ 8.0 * out.noise, 2.5 * out.resolution, 1e-9 * span });
+            out.threshold = thr;
+            // Direction 0 until X has left the start by more than thr; then the furthest
+            // X in the current direction, and a turn when X is thr back from it.
+            int dir = 0;
+            double ext = xr.front();
+            out.branchTurns = 0;
+            for (size_t i = 1; i < xr.size(); ++i) {
+                const double v = xr[i];
+                if (dir == 0) {
+                    if (std::fabs(v - xr.front()) > thr) {
+                        dir = (v > xr.front()) ? 1 : -1;
+                        ext = v;
+                    }
+                } else if (dir * (v - ext) >= 0.0) {
+                    ext = v;
+                } else if (std::fabs(v - ext) > thr) {
+                    ++out.branchTurns;
+                    dir = -dir;
+                    ext = v;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 QVector<double> CurveMathTools::findYValuesFromX(Graph *g, const QString &curveTitle,
                                                  double targetX)
 {
@@ -1650,6 +1735,22 @@ void CurveMathTools::showIntersectionLookupDialog(ApplicationWindow *app, Graph 
     QObject::connect(btnFindY, &QPushButton::clicked, dlgGuard.ptr.data(), [&]() {
         if (!appGuard || !gGuard || !dlgGuard.ptr)
             return;
+        const XBranches br = xBranches(gGuard.data(), cbLookCurve->currentText());
+        if (br.looped()) {
+            // One value per branch, as curvemath.lookup_xy returns them.
+            const QVector<double> ys = findYValuesFromX(gGuard.data(), cbLookCurve->currentText(),
+                                                        sbQueryVal->value());
+            QString txt = trMath("Y values for X = %1 (%2 match(es), one per branch; X turns back "
+                                 "%3 time(s)):\n")
+                                  .arg(sbQueryVal->value(), 0, 'g', 10)
+                                  .arg(ys.size())
+                                  .arg(br.branchTurns);
+            for (int i = 0; i < ys.size(); ++i)
+                txt += QString("  #%1: Y = %2\n").arg(i + 1).arg(ys[i], 0, 'g', 10);
+            outputBox->setPlainText(txt);
+            appGuard->updateLog(txt);
+            return;
+        }
         bool ok = false;
         const double yVal =
                 findYFromX(gGuard.data(), cbLookCurve->currentText(), sbQueryVal->value(), &ok);

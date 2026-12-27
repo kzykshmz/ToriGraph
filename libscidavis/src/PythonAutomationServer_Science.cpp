@@ -1041,90 +1041,9 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             // 'y' holds a value only when one branch reaches x. Many changes of direction
             // (more than one per 4 points, as for differentiate) are rows in no particular
             // order: those are sorted by X as before, with a notice.
-            // A step back of X counts as a turn only when X travels back from its furthest point
-            // by more than 8 times its noise (robust spread of the second difference of X): an
-            // almost monotonic X with noise (x = 0.01 i + N(0, 0.005), 1000 points) steps back
-            // ~170 times, was taken for branches, and ~2 % of x gave several values and 'y'
-            // null. Such a curve is one branch, sorted. The threshold does not depend on the X
-            // range: a floor of 1 % of the range took a short real return for noise and sorted
-            // the branches into one, e.g. a partial elastic unloading of 0.075 % strain in a
-            // 0-10 % tensile test, which gave a value on neither branch. It is at least 2.5 times
-            // the resolution of X (the smallest step between rows, ignoring floating-point
-            // differences of equal readings): a quantized X (coarse extensometer, ADC) holds each
-            // level for several rows, so most second differences are 0 and so is the noise, and
-            // each 1-LSB flicker back was a turn (x on those levels gave several values). A tiny
-            // floor of 1e-9 of the X range covers rounding when neither applies.
-            int nPts = 0;
-            const int nTurns = CurveMathTools::countXTurns(g, curveTitle, &nPts);
-            int nBranchTurns = nTurns;
-            double xNoise = 0.0;
-            double xLsb = 0.0;
-            double xThr = 0.0;
-            if (nTurns > 0 && 4 * nTurns <= nPts) {
-                std::vector<double> xr, yr;
-                extractValidUnmaskedCurveXY(g->curve(g->curveIndex(curveTitle)), xr, yr);
-                if (xr.size() >= 3) {
-                    std::vector<double> d2;
-                    d2.reserve(xr.size());
-                    for (size_t i = 1; i + 1 < xr.size(); ++i) {
-                        const double v = xr[i] - 0.5 * (xr[i - 1] + xr[i + 1]);
-                        if (std::isfinite(v))
-                            d2.push_back(v);
-                    }
-                    auto median = [](std::vector<double> v) {
-                        if (v.empty())
-                            return 0.0;
-                        auto mid = v.begin() + v.size() / 2;
-                        std::nth_element(v.begin(), mid, v.end());
-                        return *mid;
-                    };
-                    if (!d2.empty()) {
-                        const double med = median(d2);
-                        std::vector<double> absDev;
-                        absDev.reserve(d2.size());
-                        for (double v : d2) {
-                            const double ad = std::fabs(v - med);
-                            if (std::isfinite(ad))
-                                absDev.push_back(ad);
-                        }
-                        xNoise = 1.4826 * median(absDev) / std::sqrt(1.5);
-                    }
-                    const auto mm = std::minmax_element(xr.begin(), xr.end());
-                    const double span = *mm.second - *mm.first;
-                    const double scale = std::max(std::fabs(*mm.first), std::fabs(*mm.second));
-                    // Steps below this are floating-point differences of one reading (e.g.
-                    // 0.1 + 0.2 vs 0.3, ~1e-17), not the resolution of X.
-                    const double tinyDx = std::max(1e-9 * span, 1e-12 * scale);
-                    for (size_t i = 1; i < xr.size(); ++i) {
-                        const double dx = std::fabs(xr[i] - xr[i - 1]);
-                        if (dx > tinyDx && (xLsb == 0.0 || dx < xLsb))
-                            xLsb = dx;
-                    }
-                    const double thr = std::max({ 8.0 * xNoise, 2.5 * xLsb, 1e-9 * span });
-                    xThr = thr;
-                    // Direction 0 until X has left the start by more than thr; then the furthest
-                    // X in the current direction, and a turn when X is thr back from it.
-                    int dir = 0;
-                    double ext = xr.front();
-                    nBranchTurns = 0;
-                    for (size_t i = 1; i < xr.size(); ++i) {
-                        const double v = xr[i];
-                        if (dir == 0) {
-                            if (std::fabs(v - xr.front()) > thr) {
-                                dir = (v > xr.front()) ? 1 : -1;
-                                ext = v;
-                            }
-                        } else if (dir * (v - ext) >= 0.0) {
-                            ext = v;
-                        } else if (std::fabs(v - ext) > thr) {
-                            ++nBranchTurns;
-                            dir = -dir;
-                            ext = v;
-                        }
-                    }
-                }
-            }
-            if (nBranchTurns > 0 && 4 * nTurns <= nPts) {
+            const CurveMathTools::XBranches br = CurveMathTools::xBranches(g, curveTitle);
+            const int nPts = br.points, nTurns = br.turns;
+            if (br.looped()) {
                 const QVector<double> ysAt = CurveMathTools::findYValuesFromX(g, curveTitle, xq);
                 outResult[QStringLiteral("ok")] = !ysAt.isEmpty();
                 outResult[QStringLiteral("y")] =
@@ -1133,7 +1052,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                 outResult[QStringLiteral("notice")] =
                         QStringLiteral("X turns back %1 time(s); the curve has %2 value(s) at x = %3, "
                                        "one per branch in row order (y_values)%4.")
-                                .arg(nBranchTurns)
+                                .arg(br.branchTurns)
                                 .arg(ysAt.size())
                                 .arg(xq, 0, 'g', 10)
                                 .arg(ysAt.size() > 1 ? QStringLiteral("; 'y' is null because "
@@ -1154,9 +1073,9 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                                        "before interpolating.")
                                 .arg(nTurns)
                                 .arg(nPts)
-                                .arg(xThr, 0, 'g', 4)
-                                .arg(8.0 * xNoise, 0, 'g', 4)
-                                .arg(2.5 * xLsb, 0, 'g', 4);
+                                .arg(br.threshold, 0, 'g', 4)
+                                .arg(8.0 * br.noise, 0, 'g', 4)
+                                .arg(2.5 * br.resolution, 0, 'g', 4);
             } else if (nTurns > 0) {
                 outResult[QStringLiteral("notice")] =
                         QStringLiteral("X is not in order (%1 changes of direction in %2 points); "
@@ -3676,12 +3595,6 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         if (posStr == QStringLiteral("median"))
             pos = ExtraPlotTypes::MedianRank;
         else if (posStr == QStringLiteral("mean"))
-            if (hasZMin != hasZMax && zLo > zHi) {
-                throwInvalidParams(QStringLiteral("The color range would be empty: z_min = %1, "
-                                                  "z_max = %2. Give both limits.")
-                                           .arg(zLo)
-                                           .arg(zHi));
-            }
             pos = ExtraPlotTypes::MeanRank;
         else if (posStr == QStringLiteral("hazen"))
             pos = ExtraPlotTypes::Hazen;
@@ -3763,6 +3676,12 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             const double zLo = optionalJsonFiniteDouble(params, QStringLiteral("z_min"), dataLo);
             const double zHi = optionalJsonFiniteDouble(params, QStringLiteral("z_max"), dataHi);
             validateFiniteCoordRange(zLo, zHi, QStringLiteral("Colorbar [z_min, z_max]"));
+            if (hasZMin != hasZMax && zLo > zHi) {
+                throwInvalidParams(QStringLiteral("The color range would be empty: z_min = %1, "
+                                                  "z_max = %2. Give both limits.")
+                                           .arg(zLo)
+                                           .arg(zHi));
+            }
             parsedZMin = std::min(zLo, zHi);
             parsedZMax = std::max(zLo, zHi);
             hasZRange = true;
