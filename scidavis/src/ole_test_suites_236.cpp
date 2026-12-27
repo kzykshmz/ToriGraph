@@ -1037,6 +1037,106 @@ void same3D236(ApplicationWindow *w)
     delete back;
 }
 
+// 236n: the axis dialog shows, and writes, the axis it was opened for.
+void dialogAxis236(ApplicationWindow *w)
+{
+    const int x = QwtPlot::xBottom, y = QwtPlot::yLeft;
+    Table *t = table236(w, { { 1, 2, 3, 4 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    g->setAxisTitle(x, QStringLiteral("Strain"));
+    g->setAxisTitle(y, QStringLiteral("Stress"));
+    g->setTickLabelTransform(x, 1.0, QStringLiteral("p"), QStringLiteral("q"));
+    const auto align = [](AxesDialog &d) {
+        return d.findChild<QComboBox *>(QStringLiteral("AxesDialogAxisTitleAlignment"));
+    };
+    for (int way = 0; way < 3; ++way) {
+        const QString what = QStringLiteral("236n: way %1: ").arg(way);
+        const QString before = snapshot236(ml);
+        const int undoIndex = ml->undoStack()->index();
+        AxesDialog dlg;
+        dlg.setGraph(g);
+        if (way == 0) {
+            dlg.setCurrentQwtAxis(y); // double click, mini toolbar, inspector
+        } else if (way == 1) {
+            dlg.setCurrentScale(QwtScaleDraw::LeftScale);
+        } else {
+            dlg.setCurrentQwtAxis(x);
+            for (QListWidget *l : dlg.findChildren<QListWidget *>())
+                if (dlg.findChild<QTabWidget *>()->widget(0)->isAncestorOf(l))
+                    l->setCurrentRow(1); // Left on the Scale page, then the Title page
+        }
+        dlg.showTitlePage();
+        QComboBox *box = align(dlg);
+        check236(box, what + QStringLiteral("no alignment box"));
+        if (!box)
+            return;
+        QStringList texts;
+        for (QTextEdit *e : box->parentWidget()->findChildren<QTextEdit *>())
+            texts << e->toPlainText();
+        check236(texts.contains(QStringLiteral("Stress")),
+                 what + QStringLiteral("the Title page of the Left axis reads '%1'").arg(texts.join('|')));
+        box->setCurrentIndex(box->currentIndex() == 0 ? 1 : 0);
+        QMetaObject::invokeMethod(&dlg, "updatePlot");
+        check236(g->axisTitle(y) == QLatin1String("Stress") && g->axisTitle(x) == QLatin1String("Strain")
+                         && g->tickPrefix(y).isEmpty() && g->tickPrefix(x) == QLatin1String("p"),
+                 what + QStringLiteral("titles '%1' '%2', prefix '%3'")
+                                .arg(g->axisTitle(x), g->axisTitle(y), g->tickPrefix(y)));
+        const QStringList a = before.split('\n'), b = snapshot236(ml).split('\n');
+        for (int i = 0; i < qMin(a.size(), b.size()); ++i)
+            check236(a.at(i) == b.at(i) || a.at(i).startsWith(QLatin1String("AxesTitleAlignment")),
+                     what + QStringLiteral("changed too: ") + a.at(i) + QStringLiteral(" -> ") + b.at(i));
+        while (ml->undoStack()->index() > undoIndex)
+            ml->undoStack()->undo();
+    }
+}
+
+QString ticks236(Graph *g, int axis)
+{
+    QStringList out;
+    for (double v : g->plotWidget()->axisScaleDiv(axis)->ticks(QwtScaleDiv::MajorTick))
+        out << QString::number(v, 'g', 6);
+    std::sort(out.begin(), out.end());
+    return out.join(' ');
+}
+
+// 236o: one field of the Scale page leaves the major ticks alone.
+void dialogTicks236(ApplicationWindow *w)
+{
+    const int x = QwtPlot::xBottom;
+    Table *t = table236(w, { { 1, 2, 3, 4, 5, 6 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    g->setScale(x, 0.1, 5.9);
+    const QString ticks = ticks236(g, x);
+    const int most = g->plotWidget()->axisMaxMajor(x);
+    AxesDialog dlg;
+    dlg.setGraph(g);
+    dlg.setCurrentQwtAxis(x);
+    QCheckBox *invert = nullptr;
+    for (QCheckBox *c : dlg.findChildren<QCheckBox *>())
+        if (c->text() == AxesDialog::tr("Inverted"))
+            invert = c;
+    check236(invert, QStringLiteral("236o: no Inverted box"));
+    if (!invert)
+        return;
+    invert->click();
+    QMetaObject::invokeMethod(&dlg, "updatePlot");
+    check236(inverted236(g, x) && ticks236(g, x) == ticks && g->plotWidget()->axisMaxMajor(x) == most,
+             QStringLiteral("236o: Inverted: ticks %1 became %2").arg(ticks, ticks236(g, x)));
+    bool edited = false; // the number itself still works
+    for (QSpinBox *b : dlg.findChildren<QSpinBox *>()) {
+        if (b->toolTip() == AxesDialog::tr("Number of major ticks along the axis")) {
+            b->setValue(10);
+            QMetaObject::invokeMethod(&dlg, "updatePlot");
+            check236(ticks236(g, x) == QLatin1String("1 2 3 4 5"),
+                     QStringLiteral("236o: 10 major ticks: ") + ticks236(g, x));
+            edited = true;
+        }
+    }
+    check236(edited, QStringLiteral("236o: no box for the major ticks"));
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1066,6 +1166,8 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         columnWidths236(w, lang == QLatin1String("en")); // no texts of the language in these two
         if (lang == QLatin1String("ja"))
             same3D236(w);
+        dialogAxis236(w);
+        dialogTicks236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

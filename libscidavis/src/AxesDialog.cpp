@@ -3263,6 +3263,7 @@ void AxesDialog::updateScale()
     QwtValueList lst = scDiv->ticks(QwtScaleDiv::MajorTick);
     boxStep->setText(formatLocaleScalar(d_graph->axisStep(a), 12));
     boxMajorValue->setValue(lst.count());
+    d_shownMajorTicks[axis] = boxMajorValue->value();
 
     if (d_graph->axisStep(a) != 0.0) {
         btnStep->setChecked(true);
@@ -3544,13 +3545,17 @@ void AxesDialog::syncAxisListsRow(int row, QListWidget *source)
         return;
     // Keep the three views sharing d_stagedAxes (Tick Labels / Title / Line & Ticks) in sync
     // without mutating independent-model lists (Scale / Special Ticks / Break) behind signals.
+    bool titlesMoved = false;
     for (QListWidget *lw : { axesTitlesList, titleAxesList, lineTicksAxesList }) {
         if (!lw || lw == source || lw->currentRow() == row)
             continue;
         QSignalBlocker sb(lw);
         lw->setCurrentRow(row);
+        titlesMoved |= (lw == axesTitlesList);
     }
     updateDialogTitleForRow(row);
+    if (titlesMoved) // the fields of these pages still show, and would write, the previous axis
+        onAxesTitlesRowChanged(row);
 }
 
 void AxesDialog::updateDialogTitleForRow(int row)
@@ -5283,8 +5288,15 @@ bool AxesDialog::commitScaleRow(int row)
         }
     }
 
+    // The box shows the number of ticks drawn, the axis keeps the largest number allowed: the
+    // former written back for the latter would give fewer ticks.
+    const bool majorEdited = st.majorValue != d_shownMajorTicks[row]
+            || st.useStep != (d_graph->axisStep(a) != 0.0);
+    const int major =
+            majorEdited ? st.majorValue : d_graph->plotWidget()->axisMaxMajor(a);
+
     Graph::AxisBreakSpec prevBrk = d_graph->axisBreak(a);
-    d_graph->setScale(a, start, end, stp, st.majorValue, parseLeadingMinorInt(st.minorText, 0),
+    d_graph->setScale(a, start, end, stp, major, parseLeadingMinorInt(st.minorText, 0),
                       st.scaleType, st.inverted);
     d_graph->setAxisRangeUserFixed(a, true);
     if (prevBrk.enabled) {
