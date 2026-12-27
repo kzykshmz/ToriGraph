@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import warnings
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -458,3 +459,42 @@ def test_empty_3d_plot_of_a_table_warns(tg_app):
     t = tg_app.create_table({"x": [1, None], "y": [None, 3], "z": [3, 4]})
     with pytest.warns(UserWarning, match="empty.*X, Y and Z"):
         tg_app.plot_3d_xyz(t, "x", "y", "z")
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        [datetime(2026, 3, 1), datetime(2026, 3, 2), None, datetime(2026, 3, 9)],
+        [date(2026, 3, 1), date(2026, 3, 2), date(2026, 3, 9), None],
+        ["2026/3/1 9:00", "2026/3/2 9:00", "", "2026/3/9 9:00"],
+    ],
+)
+def test_dates_stored_as_text_on_the_x_axis_warn(tg_app, dates):
+    # the points stand at 1, 2, 3, ... whatever the time between them
+    data = {"t": dates, "y": [1, 2, 3, 4], "y2": [4, 3, 2, 1]}
+    t = tg_app.create_table(data)
+    g = tg_app.plot_xy(tg_app.create_table({"x": [1, 2], "y": [1, 2]}), "x", "y")
+    calls = [
+        lambda: tg_app.plot_xy(t, "t", "y"),
+        lambda: tg_app.plot_xy(data, "t", "y"),
+        lambda: tg_app.plot_xy(x=dates, y=[1, 2, 3, 4]),
+        lambda: tg_app.plot_double_y(t, "t", "y", "y2"),
+        lambda: tg_app.plot_waterfall(t, "t", ["y", "y2"]),
+        lambda: g.add_curve(t, "y", x_col="t"),
+    ]
+    for call in calls:
+        with pytest.warns(UserWarning, match="dates stored as text.*mode='datetime'"):
+            call()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tg_app.plot_bars(t, "t", "y")  # one bar per category
+        t.set_meta("t", mode="datetime")
+        curve = tg_app.plot_xy(t, "t", "y").info()["layers"][0]["curves"][0]
+    assert curve["x_max"] - curve["x_min"] == 8
+
+
+def test_text_labels_on_the_x_axis_do_not_warn(tg_app):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for labels in (["A1", "A2"], ["2026-03-01", "blank"], ["2024-7075-1", "2024-7075-2"]):
+            tg_app.plot_xy({"t": labels, "y": [1, 2]}, "t", "y")
