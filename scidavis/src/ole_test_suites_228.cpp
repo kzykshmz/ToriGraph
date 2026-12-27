@@ -439,6 +439,40 @@ void japaneseTexts228(ApplicationWindow *w)
     }
 }
 
+// 228af: short words with more than one meaning are translated as they are used.
+void wordSenses228()
+{
+    struct Case
+    {
+        const char *what;
+        QString shown;
+        const char *expected;
+    };
+    const QVector<Case> cases = {
+        { "3D dialog: tab with style and size of the points", Plot3DDialog::tr("Points"), "点" },
+        { "ribbon: menu of the peak tools", ModernRibbonBar::tr("Peaks"), "ピーク" },
+        { "ribbon: menu of the filters", ModernRibbonBar::tr("Filter"), "フィルタ" },
+        { "recovery question", ApplicationWindow::tr("Restore"), "復元する" },
+        { "properties: number of windows", ApplicationWindow::tr("Contents"), "内容" },
+        { "text editor: insert a unit", CanvasInlineTextEditor::tr("Unit"), "単位" },
+        { "symbol shape", OriginStyleUiManager::tr("Cross"), "バツ" },
+        { "symbol shape", GraphMiniToolbar::tr("Cross"), "バツ (×)" },
+        { "line style", OriginStyleUiManager::tr("Dot"), "点線" },
+        { "line style", Graph::tr("Dot"), "点線" },
+        { "line style", GraphMiniToolbar::tr("Dot"), "点線" },
+        { "name of a fit curve", MultiPeakFit::tr("Fit"), "フィット" },
+        { "name of a fit curve", Fit::tr("Fit"), "フィット" },
+        { "model in the log", NonLinearFit::tr("Fit"), "フィット" },
+        { "worksheet of residuals", Fit::tr("Residuals"), "残差" },
+        { "tab with the pen of a curve", PlotDialog::tr("Line"), "線" },
+        { "axis of the color bar", PlotDialog::tr("Axis"), "軸" },
+        { "axis list", AxesDialog::tr("Axis"), "軸" },
+    };
+    for (const Case &c : cases)
+        check228(c.shown == QString::fromUtf8(c.expected),
+                 qPrintable(QStringLiteral("228af: %1 reads '%2'").arg(QLatin1String(c.what), c.shown)));
+}
+
 MultiLayer *samplePlot228(ApplicationWindow *w, const QString &name)
 {
     Table *t = w->newTable(name, 11, 2);
@@ -1857,6 +1891,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
             japaneseTexts228(w);
             japaneseMessages228(w);
             untranslated228();
+            wordSenses228();
         } else {
             FilterDialog d(FFTFilter::BandBlock, w);
             check228(labels228(&d).contains(QStringLiteral("Subtract DC Offset")),
