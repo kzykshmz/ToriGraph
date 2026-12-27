@@ -1254,6 +1254,31 @@ public:
                                const QColor &fillColor = QColor(30, 102, 184, 55),
                                const QString &title = QString(), bool horizontal = false);
     void removeShadedBandByTitle(const QString &title);
+    //! The band fills the space between two curves of this graph and follows them.
+    void setShadedBandSources(QwtPlotItem *band, QwtPlotCurve *curveA, QwtPlotCurve *curveB);
+
+    //! A curve computed from another curve of this graph and shown together with it. Its helper
+    //! table is filled again whenever the data of that curve change.
+    struct DerivedCurve
+    {
+        enum Kind {
+            HistogramNormalPdf,
+            HistogramLognormalPdf,
+            HistogramCumulative,
+            NormalityPdf,
+            CurveDifference // source - source2
+        };
+        int kind = HistogramNormalPdf;
+        int curve = -1; // keys of the curves
+        int source = -1;
+        int source2 = -1;
+        int callout = -1; // key of the text box with the results
+        QString calloutText; // as computed; a text the user changed is left alone
+    };
+    void addDerivedCurve(DerivedCurve::Kind kind, QwtPlotCurve *curve, QwtPlotCurve *source,
+                         QwtPlotCurve *source2 = nullptr, Legend *callout = nullptr);
+    //! Computes the derived curves and bands again, all or those of column \a colName of \a t.
+    void updateDerivedCurves(Table *t = nullptr, const QString &colName = QString());
     void setStackOffsets(int mode /*0=Uniform,1=AutoGap*/, double yGapPct = 15.0,
                          double xGapPct = 0.0, bool normalize01 = false);
     void resetStackOffsets();
@@ -1687,8 +1712,11 @@ private:
         QString title;
         bool horizontal = false;
         QwtPlotItem *item = nullptr;
+        int curveA = -1; // keys of the curves the band lies between, if any
+        int curveB = -1;
     };
     QVector<ShadedBandSpec> d_shaded_bands;
+    QVector<DerivedCurve> d_derived_curves;
     bool d_legend_frame_pinned = true;
     bool d_legend_rel_pos_valid = false;
     QPointF d_legend_rel_pos = QPointF(-1.0, -1.0);

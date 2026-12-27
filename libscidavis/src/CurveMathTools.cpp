@@ -168,14 +168,13 @@ QwtPlotCurve *resolveCurve(Graph *g, const QString &curveTitle)
 
 // The points in data coordinates; asShown: where the graph draws them (stack offset and 0-1
 // normalisation included).
-bool extractUnmaskedCurvePoints(Graph *g, const QString &curveTitle,
-                                std::vector<double> &xOut, std::vector<double> &yOut,
-                                bool sortByX, bool mergeDuplicateX = false, bool asShown = false)
+bool extractUnmaskedCurvePoints(QwtPlotCurve *c, std::vector<double> &xOut,
+                                std::vector<double> &yOut, bool sortByX,
+                                bool mergeDuplicateX = false, bool asShown = false)
 {
     xOut.clear();
     yOut.clear();
 
-    QwtPlotCurve *c = resolveCurve(g, curveTitle);
     if (!c || c->dataSize() <= 0)
         return false;
 
@@ -245,6 +244,14 @@ bool extractUnmaskedCurvePoints(Graph *g, const QString &curveTitle,
         yOut[i] = pts[i].second;
     }
     return true;
+}
+
+bool extractUnmaskedCurvePoints(Graph *g, const QString &curveTitle, std::vector<double> &xOut,
+                                std::vector<double> &yOut, bool sortByX,
+                                bool mergeDuplicateX = false, bool asShown = false)
+{
+    return extractUnmaskedCurvePoints(resolveCurve(g, curveTitle), xOut, yOut, sortByX,
+                                      mergeDuplicateX, asShown);
 }
 
 double interpLinearSorted(const std::vector<double> &xs, const std::vector<double> &ys, double xq)
@@ -3856,6 +3863,86 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
     return res;
 }
 
+bool CurveMathTools::sampleBetweenCurves(QwtPlotCurve *curveA, QwtPlotCurve *curveB, bool asShown,
+                                         std::vector<double> &xg, std::vector<double> &yAg,
+                                         std::vector<double> &yBg)
+{
+    std::vector<double> xA, yA, xB, yB;
+    if (!extractUnmaskedCurvePoints(curveA, xA, yA, true, true, asShown)
+        || !extractUnmaskedCurvePoints(curveB, xB, yB, true, true, asShown))
+        return false;
+    if (xA.size() < 2 || xB.size() < 2)
+        return false;
+
+    const double ovLo = std::max(xA.front(), xB.front());
+    const double ovHi = std::min(xA.back(), xB.back());
+    if (!(ovHi > ovLo))
+        return false;
+    const double xStart = ovLo;
+    const double xEnd = ovHi;
+
+    // Collect union X knots + dense sampling + exact intersection X points
+    std::vector<double> knots;
+    knots.reserve(xA.size() + xB.size() + 128);
+    knots.push_back(xStart);
+    knots.push_back(xEnd);
+    for (double xv : xA) {
+        if (xv >= xStart && xv <= xEnd)
+            knots.push_back(xv);
+    }
+    for (double xv : xB) {
+        if (xv >= xStart && xv <= xEnd)
+            knots.push_back(xv);
+    }
+    constexpr int kMinDense = 100;
+    for (int k = 1; k < kMinDense; ++k)
+        knots.push_back(xStart + (xEnd - xStart) * static_cast<double>(k) / kMinDense);
+
+    std::sort(knots.begin(), knots.end());
+    const double dedupEps = 1e-12 * std::max(1e-300, xEnd - xStart);
+    std::vector<double> baseGrid;
+    baseGrid.reserve(knots.size());
+    for (double xv : knots) {
+        if (baseGrid.empty() || xv - baseGrid.back() > dedupEps)
+            baseGrid.push_back(xv);
+    }
+    if (baseGrid.size() < 2)
+        return false;
+
+    // Insert exact crossover roots where (yA - yB) changes sign
+    xg.reserve(baseGrid.size() + 16);
+    yAg.reserve(baseGrid.size() + 16);
+    yBg.reserve(baseGrid.size() + 16);
+
+    for (size_t k = 0; k < baseGrid.size(); ++k) {
+        const double x0 = baseGrid[k];
+        const double a0 = interpLinearSorted(xA, yA, x0);
+        const double b0 = interpLinearSorted(xB, yB, x0);
+        xg.push_back(x0);
+        yAg.push_back(a0);
+        yBg.push_back(b0);
+
+        if (k + 1 < baseGrid.size()) {
+            const double x1 = baseGrid[k + 1];
+            const double a1 = interpLinearSorted(xA, yA, x1);
+            const double b1 = interpLinearSorted(xB, yB, x1);
+            const double d0 = a0 - b0;
+            const double d1 = a1 - b1;
+            if ((d0 < 0.0 && d1 > 0.0) || (d0 > 0.0 && d1 < 0.0)) {
+                const double t = d0 / (d0 - d1);
+                if (t > 1e-6 && t < 1.0 - 1e-6) {
+                    const double xc = x0 + t * (x1 - x0);
+                    const double yc = a0 + t * (a1 - a0);
+                    xg.push_back(xc);
+                    yAg.push_back(yc);
+                    yBg.push_back(yc);
+                }
+            }
+        }
+    }
+    return xg.size() >= 2;
+}
+
 QwtPlotCurve *CurveMathTools::fillBetweenCurves(ApplicationWindow *app, Graph *g,
                                                 const QString &curveA, const QString &curveB,
                                                 const QColor &fillColor)
@@ -3871,86 +3958,9 @@ QwtPlotCurve *CurveMathTools::fillBetweenCurves(ApplicationWindow *app, Graph *g
 
     // The band lies between the curves as the graph shows them; the difference A - B is one of the
     // data, i.e. without a stack offset or a 0-1 normalisation.
-    auto sampleBoth = [&](bool asShown, std::vector<double> &xg, std::vector<double> &yAg,
-                          std::vector<double> &yBg) -> bool {
-        std::vector<double> xA, yA, xB, yB;
-        if (!extractUnmaskedCurvePoints(g, curveA, xA, yA, true, true, asShown)
-            || !extractUnmaskedCurvePoints(g, curveB, xB, yB, true, true, asShown))
-            return false;
-        if (xA.size() < 2 || xB.size() < 2)
-            return false;
-
-        const double ovLo = std::max(xA.front(), xB.front());
-        const double ovHi = std::min(xA.back(), xB.back());
-        if (!(ovHi > ovLo))
-            return false;
-        const double xStart = ovLo;
-        const double xEnd = ovHi;
-
-        // Collect union X knots + dense sampling + exact intersection X points
-        std::vector<double> knots;
-        knots.reserve(xA.size() + xB.size() + 128);
-        knots.push_back(xStart);
-        knots.push_back(xEnd);
-        for (double xv : xA) {
-            if (xv >= xStart && xv <= xEnd)
-                knots.push_back(xv);
-        }
-        for (double xv : xB) {
-            if (xv >= xStart && xv <= xEnd)
-                knots.push_back(xv);
-        }
-        constexpr int kMinDense = 100;
-        for (int k = 1; k < kMinDense; ++k)
-            knots.push_back(xStart + (xEnd - xStart) * static_cast<double>(k) / kMinDense);
-
-        std::sort(knots.begin(), knots.end());
-        const double dedupEps = 1e-12 * std::max(1e-300, xEnd - xStart);
-        std::vector<double> baseGrid;
-        baseGrid.reserve(knots.size());
-        for (double xv : knots) {
-            if (baseGrid.empty() || xv - baseGrid.back() > dedupEps)
-                baseGrid.push_back(xv);
-        }
-        if (baseGrid.size() < 2)
-            return false;
-
-        // Insert exact crossover roots where (yA - yB) changes sign
-        xg.reserve(baseGrid.size() + 16);
-        yAg.reserve(baseGrid.size() + 16);
-        yBg.reserve(baseGrid.size() + 16);
-
-        for (size_t k = 0; k < baseGrid.size(); ++k) {
-            const double x0 = baseGrid[k];
-            const double a0 = interpLinearSorted(xA, yA, x0);
-            const double b0 = interpLinearSorted(xB, yB, x0);
-            xg.push_back(x0);
-            yAg.push_back(a0);
-            yBg.push_back(b0);
-
-            if (k + 1 < baseGrid.size()) {
-                const double x1 = baseGrid[k + 1];
-                const double a1 = interpLinearSorted(xA, yA, x1);
-                const double b1 = interpLinearSorted(xB, yB, x1);
-                const double d0 = a0 - b0;
-                const double d1 = a1 - b1;
-                if ((d0 < 0.0 && d1 > 0.0) || (d0 > 0.0 && d1 < 0.0)) {
-                    const double t = d0 / (d0 - d1);
-                    if (t > 1e-6 && t < 1.0 - 1e-6) {
-                        const double xc = x0 + t * (x1 - x0);
-                        const double yc = a0 + t * (a1 - a0);
-                        xg.push_back(xc);
-                        yAg.push_back(yc);
-                        yBg.push_back(yc);
-                    }
-                }
-            }
-        }
-        return xg.size() >= 2;
-    };
-
     std::vector<double> xg, yAg, yBg, xd, yAd, yBd;
-    if (!sampleBoth(true, xg, yAg, yBg) || !sampleBoth(false, xd, yAd, yBd))
+    if (!sampleBetweenCurves(cA, cB, true, xg, yAg, yBg)
+        || !sampleBetweenCurves(cA, cB, false, xd, yAd, yBd))
         return nullptr;
 
     const int m = static_cast<int>(xg.size());
@@ -3975,6 +3985,7 @@ QwtPlotCurve *CurveMathTools::fillBetweenCurves(ApplicationWindow *app, Graph *g
     if (bandItem) {
         bandItem->setAxis(cA->xAxis(), cA->yAxis());
         bandItem->setZ(minCurveZ - 0.25);
+        g->setShadedBandSources(bandItem, cA, cB);
     }
 
     Column *colX = new Column(QStringLiteral("FillX"), SciDAVis::ColumnMode::Numeric);
@@ -4005,6 +4016,7 @@ QwtPlotCurve *CurveMathTools::fillBetweenCurves(ApplicationWindow *app, Graph *g
     g->insertPlotItem(diffCurve, Graph::Line);
     diffCurve->setAxis(cA->xAxis(), cA->yAxis());
     diffCurve->setZ(minCurveZ - 0.15);
+    g->addDerivedCurve(Graph::DerivedCurve::CurveDifference, diffCurve, cA, cB);
     g->updatePlot();
     return diffCurve;
 }

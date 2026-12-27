@@ -72,6 +72,11 @@ public:
     //! PlotCurve::followStackTransform().
     static void attachToSourceAxes(Graph *g, QwtPlotCurve *result, const QwtPlotCurve *source,
                                    bool sameUnits = true);
+    //! Both curves on one X grid over the range they share, with a point at every crossing: what
+    //! fillBetweenCurves() shades. In data coordinates or (asShown) where the graph draws them.
+    static bool sampleBetweenCurves(QwtPlotCurve *curveA, QwtPlotCurve *curveB, bool asShown,
+                                    std::vector<double> &x, std::vector<double> &yA,
+                                    std::vector<double> &yB);
     static QVector<QPointF> findCurveIntersections(Graph *g, const QString &curveA,
                                                    const QString &curveB,
                                                    bool markOnGraph = true,

@@ -1263,11 +1263,33 @@ QString Graph::saveToString(bool saveAsTemplate)
                         : QStringLiteral(" xaxis=\"%1\" yaxis=\"%2\"").arg(bxAxis).arg(byAxis);
                 const QString horizAttr =
                         bs.horizontal ? QStringLiteral(" horizontal=\"1\"") : QString();
+                const QString zAttr = (bs.item && bs.item->z() != 15.0)
+                        ? attr("z", QString::number(bs.item->z(), 'g', 10))
+                        : QString();
+                const int srcA = curveIndex(long(bs.curveA)), srcB = curveIndex(long(bs.curveB));
+                const QString srcAttr = (srcA >= 0 && srcB >= 0)
+                        ? attr("srcA", QString::number(srcA)) + attr("srcB", QString::number(srcB))
+                                + attr("n", QString::number(n_curves))
+                        : QString();
                 s += QStringLiteral("<ToriRefLine") + attr("kind", QStringLiteral("band"))
                         + attr("color", bs.fillColor.name(QColor::HexArgb))
                         + attr("title", bs.title) + attr("x", xStr.join(","))
                         + attr("yLow", ylStr.join(",")) + attr("yHigh", yhStr.join(","))
-                        + axesAttr + horizAttr + QStringLiteral("/>\n");
+                        + axesAttr + horizAttr + zAttr + srcAttr + QStringLiteral("/>\n");
+            }
+
+            for (const DerivedCurve &d : d_derived_curves) {
+                const int idx = curveIndex(long(d.curve)), src = curveIndex(long(d.source));
+                if (idx < 0 || src < 0)
+                    continue;
+                Legend *box = dynamic_cast<Legend *>(d_plot->marker(d.callout));
+                const int text = (box && box->text() == d.calloutText) ? d_texts.indexOf(d.callout)
+                                                                       : -1;
+                s += QStringLiteral("<ToriDerivedCurve") + attr("kind", QString::number(d.kind))
+                        + attr("idx", QString::number(idx)) + attr("src", QString::number(src))
+                        + attr("src2", QString::number(curveIndex(long(d.source2))))
+                        + attr("n", QString::number(n_curves)) + attr("text", QString::number(text))
+                        + QStringLiteral("/>\n");
             }
 
             // E11: error bands and colour-mapped scatter symbols (restored after the curves)
@@ -1947,6 +1969,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     for (i = 0; i < (int)imag.size(); i++)
         addImage((ImageMarker *)g->imageMarker(imag[i]));
 
+    QHash<int, long> dstTextKeys;
     QVector<int> txtMrkKeys = g->textMarkerKeys();
     for (i = 0; i < (int)txtMrkKeys.size(); i++) {
         Legend *mrk = (Legend *)g->textMarker(txtMrkKeys[i]);
@@ -1954,6 +1977,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
             continue;
 
         const long dstKey = insertTextMarker(mrk);
+        dstTextKeys.insert(txtMrkKeys[i], dstKey);
         if (txtMrkKeys[i] == g->legendMarkerID) {
             legendMarkerID = dstKey;
             d_legend_frame_pinned = g->d_legend_frame_pinned;
@@ -1986,11 +2010,25 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     if (!g->referenceLines().isEmpty())
         setReferenceLines(g->referenceLines());
 
+    const auto copyOf = [&](int srcKey) {
+        const int srcIdx = g->curveIndex(long(srcKey));
+        return curve(srcIdx >= 0 ? srcToDstIdx.value(srcIdx, -1) : -1);
+    };
     for (const ShadedBandSpec &bs : g->d_shaded_bands) {
         QwtPlotItem *band =
                 addShadedBand(bs.x, bs.yLow, bs.yHigh, bs.fillColor, bs.title, bs.horizontal);
-        if (band && bs.item)
+        if (band && bs.item) {
             band->setAxis(bs.item->xAxis(), bs.item->yAxis());
+            band->setZ(bs.item->z());
+            setShadedBandSources(band, copyOf(bs.curveA), copyOf(bs.curveB));
+        }
+    }
+    for (const DerivedCurve &d : g->d_derived_curves) {
+        Legend *box = dynamic_cast<Legend *>(g->d_plot->marker(d.callout));
+        const bool own = box && box->text() == d.calloutText;
+        addDerivedCurve(DerivedCurve::Kind(d.kind), copyOf(d.curve), copyOf(d.source),
+                        copyOf(d.source2),
+                        own ? textMarker(dstTextKeys.value(d.callout, -1)) : nullptr);
     }
     if (g->d_point_colorbar_active) {
         d_point_colorbar_active = true;
@@ -2738,6 +2776,18 @@ bool Graph::restorePhase5Tag(const QString &line)
         return true;
     }
 
+    if (s.startsWith("<ToriDerivedCurve")) {
+        if (attrs.value("n").toInt() != n_curves) // a curve could not be read: indices are off
+            return true;
+        const int text = attrs.value("text", "-1").toInt();
+        addDerivedCurve(DerivedCurve::Kind(attrs.value("kind").toInt()),
+                        curve(attrs.value("idx", "-1").toInt()),
+                        curve(attrs.value("src", "-1").toInt()),
+                        curve(attrs.value("src2", "-1").toInt()),
+                        (text >= 0 && text < d_texts.size()) ? textMarker(d_texts[text]) : nullptr);
+        return true;
+    }
+
     if (s.startsWith("<ToriCurveLabel")) {
         const QString label = attrs.value("label").trimmed();
         if (label.isEmpty())
@@ -2835,6 +2885,12 @@ bool Graph::restorePhase5Tag(const QString &line)
                     if (bxAxis >= 0 && bxAxis < QwtPlot::axisCnt && byAxis >= 0
                         && byAxis < QwtPlot::axisCnt)
                         band->setAxis(bxAxis, byAxis);
+                }
+                if (band && attrs.contains("z"))
+                    band->setZ(attrs.value("z").toDouble());
+                if (band && attrs.contains("srcA") && attrs.value("n").toInt() == n_curves) {
+                    setShadedBandSources(band, curve(attrs.value("srcA").toInt()),
+                                         curve(attrs.value("srcB").toInt()));
                 }
             }
             return true;

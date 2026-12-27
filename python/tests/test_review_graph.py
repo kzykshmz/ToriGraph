@@ -1274,3 +1274,36 @@ def test_text_beside_a_reference_line_cuts_only_its_own_width(rt: RoundTrip, tmp
     # with a frame or a background the whole box is left out, as before
     assert missing("ref_framed", frame=True) > 15
     assert missing("ref_filled", background_color="#ffffcc") > 15
+
+
+@pytest.mark.parametrize("pdf", ["normal", "lognormal"])
+def test_pdf_over_a_histogram_follows_the_data(rt: RoundTrip, pdf: str) -> None:
+    """R4d-1: after an edit the bars showed the new data and the PDF curve the old."""
+    t = rt.app.create_table("Pd", data={"v": [1, 2, 2.5, 3, 3, 3.5, 4, 4, 5, 6, 7, 9]})
+
+    def overlay(graph: str) -> Any:
+        curve = rt.layer(graph)["curves"][1]
+        data = rt.app.table(curve["title"].rsplit("_", 1)[0]).get_data_dict()
+        return pytest.approx(data["X"] + data["PDF"], rel=1e-9)
+
+    def fresh() -> List[float]:
+        rt.app.call("plot.histogram", table="Pd", col="v", overlay_pdf=pdf, name="hf")
+        want = overlay("hf").expected
+        rt.app.call("app.close_window", name="hf")
+        return want
+
+    rt.app.call("plot.histogram", table="Pd", col="v", overlay_pdf=pdf, name="hp")
+    first = fresh()
+    assert first == overlay("hp")
+    t.set_cell(11, "v", 30)
+    seen = overlay("hp")
+    rt.app.undo(table="Pd")
+    assert first == overlay("hp")
+    rt.app.redo(table="Pd")
+    edited = fresh()
+    assert edited != first
+    assert edited == seen
+    for way, seen in rt.after_each_way("hp", overlay):
+        assert edited == seen, way
+    rt.app.table("Pd").set_cell(11, "v", 9)
+    assert first == overlay("hp")

@@ -63,6 +63,7 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <numeric>
 
 namespace {
 
@@ -957,6 +958,89 @@ void ExtraPlotTypes::showColorScatterDialog(ApplicationWindow *app)
 // 3. Histogram + cumulative %
 // ============================================================================
 
+bool ExtraPlotTypes::histogramCumulative(const QwtHistogram *h, QVector<double> &edges,
+                                         QVector<double> &counts, QVector<double> &percent)
+{
+    const int bins = h->dataSize();
+    if (bins <= 0)
+        return false;
+    double w = h->binSize();
+    if (!(w > 0.0) && bins >= 2)
+        w = h->x(1) - h->x(0);
+    double total = 0.0;
+    for (int i = 0; i < bins; ++i)
+        total += h->y(i);
+    if (!(total > 0.0))
+        return false;
+
+    // histogram points are bin centres
+    edges = { h->x(0) - 0.5 * w };
+    counts = { 0.0 };
+    percent = { 0.0 };
+    double acc = 0.0;
+    for (int i = 0; i < bins; ++i) {
+        acc += h->y(i);
+        edges << h->x(i) + 0.5 * w;
+        counts << acc;
+        percent << ((i == bins - 1) ? 100.0 : 100.0 * acc / total);
+    }
+    return true;
+}
+
+bool ExtraPlotTypes::histogramPdf(const QwtHistogram *h, bool lognormal, QVector<double> &x,
+                                  QVector<double> &y)
+{
+    const double bw = h->binSize();
+    const Column *c = h->table() ? h->table()->column(h->title().text()) : nullptr;
+    if (!c || !(bw > 0.0))
+        return false;
+    std::vector<double> vals; // of the normal distribution: the values or their logarithms
+    double nSamp = 0.0;
+    double maxAbs = 0.0;
+    for (int r = 0; r < c->rowCount(); ++r) {
+        const double v = c->valueAt(r);
+        if (c->isInvalid(r) || c->isMasked(r) || !std::isfinite(v))
+            continue;
+        nSamp += 1.0;
+        if (!lognormal)
+            vals.push_back(v);
+        else if (v > 0.0)
+            vals.push_back(std::log(v));
+        maxAbs = std::max(maxAbs, std::fabs(v));
+    }
+    if (vals.size() < 2)
+        return false;
+    const double mu = std::accumulate(vals.begin(), vals.end(), 0.0) / double(vals.size());
+    double var = 0.0;
+    for (double v : vals)
+        var += (v - mu) * (v - mu);
+    const double sig = std::sqrt(var / double(vals.size() - 1));
+    // constant data only: sd within rounding of the values
+    if (!(sig > (lognormal ? 1e-15 : 1e-14 * maxAbs)))
+        return false;
+
+    const int n = 200;
+    const double x0 = h->begin() - 0.5 * bw;
+    const double x1 = h->end() + 0.5 * bw;
+    const double invDen = 1.0 / (sig * std::sqrt(2.0 * 3.14159265358979323846));
+    x.resize(n);
+    y.resize(n);
+    for (int i = 0; i < n; ++i) {
+        const double xv = x0 + (x1 - x0) * double(i) / double(n - 1);
+        double yv = 0.0;
+        if (!lognormal) {
+            const double z = (xv - mu) / sig;
+            yv = nSamp * bw * invDen * std::exp(-0.5 * z * z);
+        } else if (xv > 1e-300) {
+            const double z = (std::log(xv) - mu) / sig;
+            yv = nSamp * bw * (invDen / xv) * std::exp(-0.5 * z * z);
+        }
+        x[i] = xv;
+        y[i] = yv;
+    }
+    return true;
+}
+
 ExtraPlotTypes::HistogramCumulativeResult
 ExtraPlotTypes::plotHistogramCumulative(ApplicationWindow *app, Table *t, const QString &col,
                                         double binWidth, double begin)
@@ -1043,32 +1127,17 @@ ExtraPlotTypes::plotHistogramCumulative(ApplicationWindow *app, Table *t, const 
         closeEmptyGraph();
         return res;
     }
-    double w = h->binSize();
-    if (!(w > 0.0) && bins >= 2)
-        w = h->x(1) - h->x(0);
-    double total = 0.0;
-    for (int i = 0; i < bins; ++i)
-        total += h->y(i);
-    if (!(total > 0.0)) {
+    QVector<double> counts;
+    if (!histogramCumulative(h, res.upperEdges, counts, res.cumulativePct)) {
         closeEmptyGraph();
         return res;
     }
-
     res.bins = bins;
-    res.binWidth = w;
-    // histogram points are bin centres
-    res.begin = h->x(0) - 0.5 * w;
-    res.total = int(std::lround(total));
-    res.upperEdges.resize(bins + 1);
-    res.cumulativePct.resize(bins + 1);
-    res.upperEdges[0] = res.begin;
-    res.cumulativePct[0] = 0.0;
-    double acc = 0.0;
-    for (int i = 0; i < bins; ++i) {
-        acc += h->y(i);
-        res.upperEdges[i + 1] = h->x(i) + 0.5 * w;
-        res.cumulativePct[i + 1] = (i == bins - 1) ? 100.0 : 100.0 * acc / total;
-    }
+    res.binWidth = h->binSize();
+    if (!(res.binWidth > 0.0) && bins >= 2)
+        res.binWidth = h->x(1) - h->x(0);
+    res.begin = res.upperEdges.first();
+    res.total = int(std::lround(counts.last()));
 
     Table *tbl = app->newTable(bins + 1, 3,
                                app->generateUniqueName(t->name() + QStringLiteral("_HistCum"),
@@ -1087,12 +1156,9 @@ ExtraPlotTypes::plotHistogramCumulative(ApplicationWindow *app, Table *t, const 
     tbl->column(1)->setPlotDesignation(SciDAVis::Y);
     tbl->column(2)->setPlotDesignation(SciDAVis::Y);
     tbl->column(2)->setLongName(trE11("Cumulative (%)"));
-    acc = 0.0;
     for (int i = 0; i <= bins; ++i) {
-        if (i > 0)
-            acc += h->y(i - 1);
         tbl->column(0)->setValueAt(i, res.upperEdges[i]);
-        tbl->column(1)->setValueAt(i, acc);
+        tbl->column(1)->setValueAt(i, counts[i]);
         tbl->column(2)->setValueAt(i, res.cumulativePct[i]);
     }
 
@@ -1104,6 +1170,7 @@ ExtraPlotTypes::plotHistogramCumulative(ApplicationWindow *app, Table *t, const 
                                          QPen(QColor(150, 20, 30), 1.0), QSize(6, 6)));
         if (cc)
             cc->setAxis(QwtPlot::xBottom, QwtPlot::yRight);
+        g->addDerivedCurve(Graph::DerivedCurve::HistogramCumulative, cc, h);
     }
     g->enableAxis(QwtPlot::yRight, true);
     if (QwtScaleDraw *sd = g->plotWidget()->axisScaleDraw(QwtPlot::yRight))

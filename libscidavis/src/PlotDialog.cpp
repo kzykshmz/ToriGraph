@@ -4476,6 +4476,7 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
                 if (!h->autoBinning()) {
                     h->setBinning(true, optBin, optBegin, optEnd);
                     h->loadData();
+                    graph->updateDerivedCurves();
                     graph->updateScale();
                 }
                 needReplot = true;
@@ -4485,6 +4486,7 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
                       && h->begin() == histBegin && h->end() == histEnd)) {
                     h->setBinning(false, histBin, histBegin, histEnd);
                     h->loadData();
+                    graph->updateDerivedCurves();
                     graph->updateScale();
                 }
                 needReplot = true;

@@ -1130,6 +1130,205 @@ Graph *graph227(ApplicationWindow *app, const QString &name)
     return nullptr;
 }
 
+//! The parts of the graph computed from another curve: helper-table curves, bands, test results.
+QString derivedParts227(Graph *g)
+{
+    QStringList parts;
+    if (!g)
+        return QStringLiteral("no graph");
+    const auto num = [](double v) { return QString::number(v, 'g', 8); };
+    for (QwtPlotItem *it : g->plotWidget()->itemList()) {
+        if (it->rtti() == QwtPlotItem::Rtti_PlotUserItem + 43) {
+            const QwtDoubleRect r = it->boundingRect();
+            parts << QStringLiteral("band %1 %2 %3 %4").arg(num(r.left()), num(r.right()), num(r.top()), num(r.bottom()));
+        } else if (auto *dc = dynamic_cast<DataCurve *>(it)) {
+            if (!dc->title().text().contains(QRegularExpression("NormalOverlay|FillBetween|HistCum")))
+                continue;
+            double sx = 0.0, sy = 0.0;
+            for (int i = 0; i < dc->dataSize(); ++i) {
+                sx += dc->x(i);
+                sy += dc->y(i) * (i + 1);
+            }
+            parts << QStringLiteral("curve %1 %2 %3").arg(dc->dataSize()).arg(num(sx), num(sy));
+            for (int c = 0; c < dc->table()->numCols(); ++c) {
+                double sum = 0.0;
+                Column *col = dc->table()->column(c);
+                for (int r = 0; r < col->rowCount(); ++r)
+                    sum += col->isInvalid(r) ? 0.0 : col->valueAt(r) * (r + 1);
+                parts << num(sum);
+            }
+        }
+    }
+    for (int key : g->textMarkerKeys())
+        if (g->textMarker(key) && g->textMarker(key)->text().contains(QStringLiteral("AD A*2")))
+            parts << g->textMarker(key)->text();
+    return parts.join(QStringLiteral(" | "));
+}
+
+// 227v: a distribution or cumulative curve over a histogram and the band between two curves show
+// the data of the curves beside them after an edit, Undo, clone and reopen.
+void testDerivedPartsFollowData227(ApplicationWindow *mw)
+{
+    const QVector<double> a { 1.0, 2.0, 2.5, 3.0, 3.0, 3.5, 4.0, 4.0, 5.0, 6.0, 7.0, 9.0 };
+    QVector<double> x;
+    for (int i = 0; i < a.size(); ++i)
+        x << i;
+    const auto name = [](Table *t, int c) { return t->colName(c); };
+    struct Case
+    {
+        QString what;
+        std::function<MultiLayer *(Table *)> make;
+    };
+    const QVector<Case> cases {
+        { QStringLiteral("band"),
+          [&](Table *t) {
+              MultiLayer *ml = mw->multilayerPlot(t, QStringList() << name(t, 1) << name(t, 2), Graph::Line);
+              CurveMathTools::fillBetweenCurves(mw, ml->activeGraph(), name(t, 1), name(t, 2), QColor(30, 102, 184, 55));
+              return ml;
+          } },
+        { QStringLiteral("normality"),
+          [&](Table *t) {
+              MultiLayer *ml = mw->multilayerPlot(t, QStringList() << name(t, 1), Graph::Histogram);
+              GraphStatsAndSurfaceFit::runNormalityTest(mw, t, t->colLabel(1), ml->activeGraph());
+              return ml;
+          } },
+        { QStringLiteral("cumulative"),
+          [&](Table *t) { return ExtraPlotTypes::plotHistogramCumulative(mw, t, name(t, 1)).plot; } },
+    };
+    for (const Case &c : cases) {
+        const QString at = QStringLiteral("227v %1: ").arg(c.what);
+        Table *t = mw->newTable(QStringLiteral("S227Der"), a.size(), 3);
+        for (int r = 0; r < a.size(); ++r) {
+            t->setCell(r, 0, x[r]);
+            t->setCell(r, 1, a[r]);
+            t->setCell(r, 2, 10.0 - a[r]);
+        }
+        MultiLayer *ml = c.make(t);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check227(g != nullptr, at + "no graph");
+        if (!g)
+            continue;
+        // what a graph made from the present data shows
+        const auto fresh = [&]() {
+            MultiLayer *m = c.make(t);
+            const QString s = derivedParts227(m ? m->activeGraph() : nullptr);
+            close227(m);
+            return s;
+        };
+        const auto same = [&](const QString &got, const QString &want, const char *when) {
+            check227(got == want, at + QLatin1String(when) + "\n  shows " + got + "\n  data  " + want);
+        };
+        const QString first = derivedParts227(g);
+        check227(!first.isEmpty(), at + "nothing derived");
+        t->setCell(11, 1, 30.0);
+        const QString edited = fresh();
+        check227(first != edited, at + "the edit must matter");
+        same(derivedParts227(g), edited, "after an edit");
+
+        QUndoStack *us = mw->project()->undoStack();
+        t->setCell(11, 1, 9.0);
+        us->undo();
+        same(derivedParts227(g), edited, "after Undo in the table");
+        us->redo();
+        same(derivedParts227(g), first, "after Redo in the table");
+
+        const QString before = ml->captureUndoSnapshot();
+        g->setTitle(QStringLiteral("later"));
+        ml->pushUndoSnapshot(QStringLiteral("title"), before);
+        t->setCell(11, 1, 30.0);
+        ml->undoStack()->undo();
+        g = ml->activeGraph();
+        same(derivedParts227(g), edited, "after Undo in the graph");
+
+        auto *copy = qobject_cast<MultiLayer *>(mw->clone(ml));
+        t->setCell(11, 1, -4.0);
+        const QString again = fresh();
+        same(derivedParts227(g), again, "after a second edit");
+        same(derivedParts227(copy ? copy->activeGraph() : nullptr), again, "in a clone");
+        close227(copy);
+
+        // no value left to show, and back
+        for (int r = 0; r < a.size(); ++r)
+            t->column(1)->setInvalid(r, true);
+        for (int r = 0; r < a.size(); ++r)
+            t->setCell(r, 1, a[r]);
+        same(derivedParts227(g), first, "after the column was emptied and filled again");
+
+        t->setCell(11, 1, 30.0);
+        t->setCell(10, 1, -20.0);
+        const QString last = fresh();
+        t->setCell(10, 1, 7.0);
+        reopened227(mw, at + "file", [&](ApplicationWindow *back) {
+            Graph *r = graph227(back, ml->name());
+            same(derivedParts227(r), edited, "reopened");
+            if (Table *bt = back->table(t->name()))
+                bt->setCell(10, 1, -20.0);
+            same(derivedParts227(r), last, "after an edit of the reopened project");
+        });
+
+        if (c.what == QLatin1String("band")) { // lies between the curves where they are shown
+            g->setStackOffsets(0, 50.0, 0.0, false);
+            std::vector<double> xs, ya, yb;
+            CurveMathTools::sampleBetweenCurves(g->curve(0), g->curve(1), true, xs, ya, yb);
+            for (QwtPlotItem *it : g->plotWidget()->itemList()) {
+                if (it->rtti() != QwtPlotItem::Rtti_PlotUserItem + 43)
+                    continue;
+                const double top = qMax(*std::max_element(ya.begin(), ya.end()), *std::max_element(yb.begin(), yb.end()));
+                check227(qAbs(it->boundingRect().bottom() - top) < 1e-9,
+                         at + QStringLiteral("stacked curves reach %1, the band %2").arg(top).arg(it->boundingRect().bottom()));
+            }
+        } else {
+            const auto binned = [&]() {
+                auto *h = dynamic_cast<QwtHistogram *>(g->curve(0));
+                QVector<double> hx, hy, pct;
+                if (c.what == QLatin1String("cumulative"))
+                    ExtraPlotTypes::histogramCumulative(h, hx, pct, hy);
+                else
+                    GraphStatsAndSurfaceFit::normalityOverHistogram(h, hx, hy);
+                QwtPlotCurve *over = g->curve(1);
+                bool same = over->dataSize() == hx.size();
+                for (int i = 0; same && i < hx.size(); ++i)
+                    same = qAbs(over->x(i) - hx[i]) < 1e-9 && qAbs(over->y(i) - hy[i]) < 1e-9;
+                return QStringLiteral("%1 bins, %2 points").arg(h->dataSize()).arg(over->dataSize())
+                        + (same ? QString() : QStringLiteral(": not those of the bars"));
+            };
+            const QString was = binned();
+            PlotDialog dlg(true, mw);
+            dlg.setMultiLayer(ml);
+            dlg.selectCurve(0);
+            QCheckBox *automatic = nullptr;
+            for (QCheckBox *b : dlg.findChildren<QCheckBox *>())
+                if (b->text() == PlotDialog::tr("Automatic Binning"))
+                    automatic = b;
+            check227(automatic, at + "no page for the bins");
+            if (automatic) {
+                for (QTabWidget *tabs : dlg.findChildren<QTabWidget *>())
+                    for (int i = 0; i < tabs->count(); ++i)
+                        if (tabs->widget(i)->isAncestorOf(automatic))
+                            tabs->setCurrentIndex(i);
+                if (automatic->isChecked())
+                    automatic->click();
+                automatic->parentWidget()->findChildren<QLineEdit *>().value(0)->setText(QStringLiteral("3"));
+                QMetaObject::invokeMethod(&dlg, "acceptParams", Qt::DirectConnection);
+                const QString now = binned();
+                check227(now != was && !now.contains(QLatin1String("not those")), at + "wider bins: " + was + " -> " + now);
+            }
+        }
+
+        // a text the user wrote stays
+        for (int key : g->textMarkerKeys()) {
+            Legend *box = g->textMarker(key);
+            if (!box || !box->text().contains(QStringLiteral("AD A*2")))
+                continue;
+            box->setText(QStringLiteral("my note"));
+            t->setCell(10, 1, 8.0);
+            check227(box->text() == QStringLiteral("my note"), at + "the user's text was replaced");
+        }
+        close227(ml);
+        close227(t);
+    }
+}
+
 // 227w: the confidence ellipse of a curve on the right axis belongs to the right axis
 void testEllipseAxes227(ApplicationWindow *mw)
 {
@@ -1270,6 +1469,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testErrorsFromText227(mw);
     testErrorBarsOfConvertedCurve227(mw);
     testLongWhiskersInRange227(mw);
+    testDerivedPartsFollowData227(mw);
     testEllipseAxes227(mw);
     testHiddenAxisTitleAndContourWidth227(mw);
     testIntersectOfStackedCurves227(mw);

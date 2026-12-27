@@ -20,6 +20,7 @@ class Matrix;
 class Graph;
 class Legend;
 class MultiLayer;
+class QwtHistogram;
 class QwtPlotCurve;
 
 class GraphStatsAndSurfaceFit
@@ -57,6 +58,8 @@ public:
         int n = 0;
         double mean = 0.0;
         double sd = 0.0;
+        double min = 0.0;
+        double max = 0.0;
         double shapiroWilkW = 0.0;
         double shapiroWilkP = 1.0;
         double ksD = 0.0;
@@ -181,6 +184,10 @@ public:
     static NormalityResult runNormalityTest(ApplicationWindow *app, Table *srcTable,
                                             const QString &colName,
                                             Graph *histogramGraphToOverlay = nullptr);
+    //! The normal curve runNormalityTest() lays over the histogram \a hist and the text of its
+    //! box, for the present data. No points when the test needs more, or different, values.
+    static QString normalityOverHistogram(const QwtHistogram *hist, QVector<double> &x,
+                                          QVector<double> &y);
     static MultiLayer *plotBlandAltman(ApplicationWindow *app, Table *srcTable,
                                        const QString &methodACol, const QString &methodBCol,
                                        double *meanBiasOut = nullptr,
