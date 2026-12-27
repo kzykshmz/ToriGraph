@@ -1702,6 +1702,11 @@ private:
     bool d_point_colorbar_active = false;
     int d_pending_linked_parent_idx = -1;
     bool d_axis_title_auto[4] = { true, true, true, true };
+    //! The last title that was made from the columns alone. Unlike a title that was there before,
+    //! it is not kept once the columns no longer give it (unless all their tables are hidden, as
+    //! the sheets of a workbook are while another one is shown). Not saved: opening a project
+    //! sets it.
+    QString d_last_auto_axis_title[4];
     bool d_axis_color_auto[4] = { false, false, false, false };
     bool d_axis_color_manual[4] = { false, false, false, false };
     bool d_syncing_auto_axis_colors = false;
@@ -1725,9 +1730,16 @@ private:
     bool d_applying_zoom_history = false;
     AxisViewportState captureAxisViewportState() const;
     void applyAxisViewportState(const AxisViewportState &st);
-    QString resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt) const;
+    //! \a keptCurrent is set when the columns give no title and the present one is returned.
+    QString resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt,
+                                  bool *keptCurrent = nullptr) const;
     bool matchesAutoAxisTitleCandidate(int axis, const QString &text) const;
-    bool isAuxiliaryOrFitCurve(const QwtPlotCurve *pc, bool skipHiddenTables = true) const;
+    enum SkippedSheets { SkipNoSheets, SkipResultSheets, SkipHiddenSheets /*!< and result sheets */ };
+    bool isAuxiliaryOrFitCurve(const QwtPlotCurve *pc,
+                               SkippedSheets skipped = SkipHiddenSheets) const;
+    //! The sheets whose curves give no automatic axis title: those of results, once there is a
+    //! curve of another sheet, and hidden ones, once there is a curve of a sheet that is shown.
+    SkippedSheets sheetsWithoutAxisTitles() const;
     //! 軸題の元になるデータ曲線か（誤差棒・関数曲線・フィット曲線・スペクトログラムでなく、円・
     //! 三角・極座標の図でもない）。\a type はその曲線の c_type。
     bool isAutoAxisTitleSource(QwtPlotItem *it, int type) const;

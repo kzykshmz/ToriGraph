@@ -3281,12 +3281,15 @@ void ApplicationWindow::closeWindow(MyWidget *window)
         }
     }
 
+    const bool wasHidden = hidden(window);
     removeWindowFromLists(window);
     if (Folder *origFolder = window->folder()) {
         if (Table *tbl = qobject_cast<Table *>(window)) {
             if (tbl->d_future_table) {
                 tbl->d_future_table->setProperty(
                         "_tg_restore_folder", QVariant::fromValue(QPointer<QObject>(origFolder)));
+                tbl->d_future_table->setProperty("_tg_restore_hidden",
+                                                 wasHidden ? QVariant(true) : QVariant());
             }
         } else if (Matrix *mat = qobject_cast<Matrix *>(window)) {
             if (mat->d_future_matrix) {

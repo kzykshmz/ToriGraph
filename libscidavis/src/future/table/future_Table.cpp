@@ -5060,6 +5060,8 @@ void Table::save(QXmlStreamWriter *writer) const
     const QString sheetLabel = property("_tg_sheet_label").toString();
     if (!sheetLabel.isEmpty())
         writer->writeAttribute("sheet_label", sheetLabel);
+    if (property("_tg_result_sheet").toBool())
+        writer->writeAttribute("result_sheet", QStringLiteral("1"));
     if (!d_import_source_path.isEmpty()) {
         writer->writeAttribute("import_source_path", d_import_source_path);
         if (!d_import_source_sheet.isEmpty())
@@ -5139,6 +5141,8 @@ bool Table::load(XmlStreamReader *reader)
         const QString loadedSheetLabel = attrs.value("sheet_label").toString();
         setProperty("_tg_sheet_label",
                     loadedSheetLabel.isEmpty() ? QVariant() : QVariant(loadedSheetLabel));
+        setProperty("_tg_result_sheet",
+                    attrs.value("result_sheet").toInt() != 0 ? QVariant(true) : QVariant());
         const int loadedIgnored = attrs.hasAttribute("import_source_ignored")
                 ? attrs.value("import_source_ignored").toInt()
                 : 0;

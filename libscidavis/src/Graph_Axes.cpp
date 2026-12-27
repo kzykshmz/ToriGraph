@@ -2158,9 +2158,16 @@ bool isSingleColumnHijackCandidate(const QList<Column *> &cols, const QString &p
     }
     return false;
 }
+
+//! A sheet the program made for the result of a calculation starts hidden. Showing it later must
+//! not turn its curve into a data curve that takes part in the automatic axis titles.
+bool isResultSheet(const Table *t)
+{
+    return t->d_future_table && t->d_future_table->property("_tg_result_sheet").toBool();
+}
 } // namespace
 
-bool Graph::isAuxiliaryOrFitCurve(const QwtPlotCurve *pc, bool skipHiddenTables) const
+bool Graph::isAuxiliaryOrFitCurve(const QwtPlotCurve *pc, SkippedSheets skipped) const
 {
     if (!pc)
         return true;
@@ -2181,9 +2188,29 @@ bool Graph::isAuxiliaryOrFitCurve(const QwtPlotCurve *pc, bool skipHiddenTables)
         || tblName.startsWith(QStringLiteral("RpcFit"))) {
         return true;
     }
-    if (skipHiddenTables && dc->table()->status() == MyWidget::Hidden)
-        return true;
-    return false;
+    return (skipped != SkipNoSheets && isResultSheet(dc->table()))
+            || (skipped == SkipHiddenSheets && dc->table()->status() == MyWidget::Hidden);
+}
+
+Graph::SkippedSheets Graph::sheetsWithoutAxisTitles() const
+{
+    SkippedSheets skipped = SkipNoSheets;
+    for (int i = 0; i < n_curves; ++i) {
+        QwtPlotCurve *pc = curve(i);
+        if (!pc || pc->rtti() == QwtPlotItem::Rtti_PlotSpectrogram)
+            continue;
+        if (i < c_type.size() && c_type[i] == ErrorBars)
+            continue;
+        if (isAuxiliaryOrFitCurve(pc, SkipNoSheets))
+            continue;
+        DataCurve *dc = dynamic_cast<DataCurve *>(pc);
+        if (!dc || !dc->table() || isResultSheet(dc->table()))
+            continue;
+        if (dc->table()->status() != MyWidget::Hidden)
+            return SkipHiddenSheets;
+        skipped = SkipResultSheets;
+    }
+    return skipped;
 }
 
 QString Graph::curveCustomLabel(int curveIndex) const
@@ -2273,10 +2300,14 @@ QString Graph::columnCurveLabel(int curveIndex) const
             const QwtPlotCurve *opc = curve(j);
             if (!opc || (j != curveIndex && !opc->testItemAttribute(QwtPlotItem::Legend)))
                 continue;
-            if (j != curveIndex && isAuxiliaryOrFitCurve(opc, true))
-                continue;
             const DataCurve *odc = dynamic_cast<const DataCurve *>(opc);
             if (!odc || !odc->table())
+                continue;
+            // Columns of one sheet are told apart also while another sheet of the workbook is
+            // shown, which hides this one.
+            const bool sameSheet = odc->table() == t && !isResultSheet(t);
+            if (j != curveIndex
+                && isAuxiliaryOrFitCurve(opc, sameSheet ? SkipNoSheets : SkipHiddenSheets))
                 continue;
             Column *oxDummy = nullptr;
             Column *oyc = nullptr;
@@ -2313,27 +2344,15 @@ QString Graph::columnCurveLabel(int curveIndex) const
     return cleanShort;
 }
 
-QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt) const
+QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt, bool *keptCurrent) const
 {
+    if (keptCurrent)
+        *keptCurrent = false;
     if (axis < 0 || axis >= 4 || isPiePlot() || isTernaryPlot() || isPolarPlot()
         || isPoleFigurePlot())
         return QString();
 
-    bool hasNonHiddenDataCurve = false;
-    for (int i = 0; i < n_curves; ++i) {
-        QwtPlotCurve *pc = curve(i);
-        if (!pc || pc->rtti() == QwtPlotItem::Rtti_PlotSpectrogram)
-            continue;
-        if (i < c_type.size() && c_type[i] == ErrorBars)
-            continue;
-        if (isAuxiliaryOrFitCurve(pc, false))
-            continue;
-        DataCurve *dc = dynamic_cast<DataCurve *>(pc);
-        if (dc && dc->table() && dc->table()->status() != MyWidget::Hidden) {
-            hasNonHiddenDataCurve = true;
-            break;
-        }
-    }
+    const SkippedSheets skipped = sheetsWithoutAxisTitles();
 
     QList<Column *> xBottomCols, xTopCols, yLeftCols, yRightCols;
     // 軸題の種類（ヒストグラムの「Counts」など）は、関数曲線・フィット曲線・計算結果の曲線を
@@ -2353,13 +2372,13 @@ QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt) const
         if (firstCurveStyle < 0)
             firstCurveStyle = cType;
         if (detectedStyle < 0 && cType != Function && !dynamic_cast<FunctionCurve *>(pc)
-            && !isAuxiliaryOrFitCurve(pc, hasNonHiddenDataCurve))
+            && !isAuxiliaryOrFitCurve(pc, skipped))
             detectedStyle = cType;
 
         DataCurve *dc = dynamic_cast<DataCurve *>(pc);
         if (!dc || !dc->table())
             continue;
-        if (isAuxiliaryOrFitCurve(pc, hasNonHiddenDataCurve)
+        if (isAuxiliaryOrFitCurve(pc, skipped)
             || (!pc->testItemAttribute(QwtPlotItem::Legend) && n_curves > 1))
             continue;
         Table *t = dc->table();
@@ -2488,7 +2507,10 @@ QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt) const
         if (!curPlain.isEmpty() && !isAxisPlaceholderTitle(curPlain)
             && (!firstHasEmptyLongName || !isSingleColumnHijackCandidate(cols, curPlain))
             && curPlain != genericParen && curPlain != genericSlash
-            && curPlain != genericBracket) {
+            && curPlain != genericBracket
+            && (curPlain != d_last_auto_axis_title[axis] || skipped != SkipHiddenSheets)) {
+            if (keptCurrent)
+                *keptCurrent = true;
             return curPlain;
         }
 
@@ -2724,21 +2746,7 @@ void Graph::refreshAutoAxisTitlesFromColumns()
         }
     }
 
-    bool hasNonHiddenDataCurve = false;
-    for (int i = 0; i < n_curves; ++i) {
-        QwtPlotCurve *pc = curve(i);
-        if (!pc || pc->rtti() == QwtPlotItem::Rtti_PlotSpectrogram)
-            continue;
-        if (i < c_type.size() && c_type[i] == ErrorBars)
-            continue;
-        if (isAuxiliaryOrFitCurve(pc, false))
-            continue;
-        DataCurve *dc = dynamic_cast<DataCurve *>(pc);
-        if (dc && dc->table() && dc->table()->status() != MyWidget::Hidden) {
-            hasNonHiddenDataCurve = true;
-            break;
-        }
-    }
+    const SkippedSheets skipped = sheetsWithoutAxisTitles();
 
     QList<Column *> axisCols[4];
     QList<Column *> allGraphCols;
@@ -2751,7 +2759,7 @@ void Graph::refreshAutoAxisTitlesFromColumns()
         DataCurve *dc = dynamic_cast<DataCurve *>(pc);
         if (!dc || !dc->table())
             continue;
-        if (isAuxiliaryOrFitCurve(pc, hasNonHiddenDataCurve)
+        if (isAuxiliaryOrFitCurve(pc, skipped)
             || (!pc->testItemAttribute(QwtPlotItem::Legend) && n_curves > 1))
             continue;
         Table *t = dc->table();
@@ -2786,7 +2794,8 @@ void Graph::refreshAutoAxisTitlesFromColumns()
         if ((a == QwtPlot::xTop || a == QwtPlot::yRight) && !d_plot->axisEnabled(a))
             continue;
 
-        QString nextTitle = resolvedAutoAxisTitle(a, d_axis_unit_format);
+        bool keptTitle = false;
+        QString nextTitle = resolvedAutoAxisTitle(a, d_axis_unit_format, &keptTitle);
         if (nextTitle.isEmpty()) {
             QString curPlain = unwrapNoWrapAxisTitle(axisTitle(a)).trimmed();
             if (curPlain.startsWith("<b>") && curPlain.endsWith("</b>") && curPlain.length() >= 7)
@@ -2798,7 +2807,8 @@ void Graph::refreshAutoAxisTitlesFromColumns()
             const bool shouldClearHijack =
                     (isAxisPlaceholderTitle(curPlain) && !allGraphCols.isEmpty())
                     || (axisCols[a].size() >= 2 && firstAxisHasEmptyLongName
-                        && isSingleColumnHijackCandidate(axisCols[a], curPlain))
+                        && (isSingleColumnHijackCandidate(axisCols[a], curPlain)
+                            || (skipped == SkipHiddenSheets && curPlain == d_last_auto_axis_title[a])))
                     || (a < axisType.size() && axisType[a] == AxisType::Txt
                         && isSingleColumnHijackCandidate(allGraphCols, curPlain))
                     || ((a == QwtPlot::yRight || a == QwtPlot::xTop) && axisCols[a].isEmpty()
@@ -2813,6 +2823,8 @@ void Graph::refreshAutoAxisTitlesFromColumns()
         }
 
         nextTitle = formatScientificMarkupTokens(nextTitle);
+        if (!keptTitle)
+            d_last_auto_axis_title[a] = nextTitle.trimmed();
         const QString wrappedNext = wrapRichAxisTitleNoWrap(nextTitle);
         const QString curRawTitle = d_plot->axisTitle(a).text();
 
@@ -2964,8 +2976,13 @@ void Graph::setAxisTitle(int axis, const QString &text)
                     && stripped.length() >= 7) {
                     stripped = stripped.mid(3, stripped.length() - 7).trimmed();
                 }
-                const QString autoTitle = resolvedAutoAxisTitle(axis, d_axis_unit_format);
+                bool keptTitle = false;
+                const QString autoTitle =
+                        resolvedAutoAxisTitle(axis, d_axis_unit_format, &keptTitle);
                 finalText = !autoTitle.isEmpty() ? autoTitle : stripped;
+                if (!autoTitle.isEmpty() && !keptTitle)
+                    d_last_auto_axis_title[axis] =
+                            formatScientificMarkupTokens(autoTitle).trimmed();
             }
         }
     }
