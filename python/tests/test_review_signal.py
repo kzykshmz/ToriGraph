@@ -713,6 +713,43 @@ def test_fft_of_reversed_rows_keeps_the_phase(tg_app: tg.Session) -> None:
         assert cols[4][4] == pytest.approx(0.7, abs=1e-6), rows[0]
 
 
+def test_wide_2d_gaussian_filter_has_the_requested_sigma(tg_app: tg.Session) -> None:
+    """R5-formula-6: the kernel ended at 64 pixels, whatever sigma was asked for."""
+    n = 201
+    # A step along one axis: the smoothed step is the error function of the kernel.
+    z = [[0.0 if c < n // 2 else 1.0 for c in range(n)] for _ in range(3)]
+    for sigma in (5.0, 25.0, 40.0, 100.0):
+        m = tg_app.create_matrix(rows=3, cols=n)
+        m.set_data(z)
+        m.filter2d("gaussian", sigma=sigma, in_place=True)
+        row = m.get_data()[1]
+        for d in (-60, -20, 0, 20, 60):
+            want = 0.5 * (1 + math.erf((d + 0.5) / (sigma * math.sqrt(2))))
+            assert row[n // 2 + d] == pytest.approx(want, abs=0.006), (sigma, d)
+
+
+def test_wide_2d_median_filter_uses_the_requested_radius(tg_app: tg.Session) -> None:
+    n = 129
+    z = [[1.0 if abs(c - 64) <= 40 else 0.0 for c in range(n)] for _ in range(3)]
+    m = tg_app.create_matrix(rows=3, cols=n)
+    m.set_data(z)
+    m.filter2d("median", radius=64, in_place=True)
+    # Within 64 pixels of the centre 81 of 129 columns are 1, near column 0 41 of 65, near 20 61 of 85
+    row = m.get_data()[1]
+    assert row[64] == 1.0 and row[0] == 1.0 and row[20] == 1.0
+
+
+def test_decimation_by_a_large_factor_does_not_alias(tg_app: tg.Session) -> None:
+    """The anti-alias filter ended at 256 samples, too short for factors above 32."""
+    n, factor = 20000, 200
+    x = [float(i) for i in range(n)]
+    f = 1.3 * 0.5 / factor  # above the new Nyquist frequency
+    _, g = _plot(tg_app, x, [math.sin(2 * math.pi * f * v) for v in x])
+    r = tg_app.decimate(graph=g, factor=factor, anti_alias=True)
+    y = _output_y(tg_app, r["output_curve"])
+    assert max(abs(v) for v in y[20:-20]) < 0.01
+
+
 # ------------------------------------------------------------------ round 5: merged graphs, scripts
 
 
