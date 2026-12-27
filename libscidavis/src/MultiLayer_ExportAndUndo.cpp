@@ -174,6 +174,8 @@ void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
 
 ScopedUnzoomForExport::ScopedUnzoomForExport(MultiLayer *target) : ml(target)
 {
+    if (ml)
+        ml->settleFrames();
     if (ml && qAbs(ml->pageZoom() - 1.0) > 1e-4) {
         prevZoom = ml->pageZoom();
         prevWinPos = ml->pos();
@@ -184,10 +186,12 @@ ScopedUnzoomForExport::ScopedUnzoomForExport(MultiLayer *target) : ml(target)
             prevLayers << QPointer<Graph>(gr);
             prevLayerGeometry << gr->geometry();
             prevPlotSize << gr->plotWidget()->size();
+            prevFrames << MultiLayer::layerFrameRect(gr);
             prevZoomProps << QVector<QVariant>{ gr->property(kZoomBaseGeomProp),
                                                 gr->property(kZoomAppliedGeomProp),
                                                 gr->property(kZoomBaseFrameProp),
-                                                gr->property(kZoomAppliedFrameProp) };
+                                                gr->property(kZoomAppliedFrameProp),
+                                                gr->property(kArrangedGeomProp) };
             // Keep the on-screen ranges while the page is at 100 %: an autoscaled axis is held
             // at its current division (see pausedAutoAxes) and autoscales again on restore.
             Plot *pl = gr->plotWidget();
@@ -309,6 +313,7 @@ void ScopedUnzoomForExport::restoreNow()
         }
         const bool prevInternalZoom = ml->d_internal_zoom_change;
         ml->d_internal_zoom_change = true;
+        ml->d_changed_frames.clear(); // noted below, for the layers on their own rectangles
         ml->setPageZoom(prevZoom);
         ml->d_internal_zoom_change = prevInternalZoom;
         if (!ml->isMaximized() && !ml->isMinimized()) {
@@ -347,6 +352,9 @@ void ScopedUnzoomForExport::restoreNow()
             gr->setProperty(kZoomAppliedGeomProp, zp.value(1));
             gr->setProperty(kZoomBaseFrameProp, zp.value(2));
             gr->setProperty(kZoomAppliedFrameProp, zp.value(3));
+            gr->setProperty(kArrangedGeomProp, zp.value(4));
+            if (MultiLayer::layerFrameRect(gr).size() != prevFrames.at(i).size())
+                ml->noteFrameChange(gr, prevFrames.at(i));
         }
         ml->l_canvas_width = prevLayerCanvasW;
         ml->l_canvas_height = prevLayerCanvasH;
@@ -1291,6 +1299,20 @@ bool MultiLayer::restorePhase5Tag(const QString &line)
         return true;
     }
 
+    if (trimmed.startsWith("<ToriLayerFrames")) {
+        d_saved_frames.clear();
+        for (const QString &item :
+             parseAttrs(trimmed).value("frames").split(QLatin1Char(';'))) {
+            const QStringList v = item.split(QLatin1Char(','));
+            const QRect frame(v.value(0).toInt(), v.value(1).toInt(), v.value(2).toInt(),
+                              v.value(3).toInt());
+            const bool sane = v.size() == 5 && frame.width() >= 10 && frame.height() >= 10
+                    && frame.width() <= 20000 && frame.height() <= 20000;
+            d_saved_frames.append(qMakePair(sane ? frame : QRect(), v.value(4).toInt() != 0));
+        }
+        return true;
+    }
+
     if (trimmed.startsWith("<ToriAspectRatio")) {
         const QMap<QString, QString> a = parseAttrs(trimmed);
         d_keep_aspect_ratio = (a.value("keep", "0").toInt() != 0);
@@ -1515,6 +1537,7 @@ void MultiLayer::finalizePhase5Restore()
         }
     }
 
+    restoreSavedFrames();
     syncChildOverlayAndInsetGeometries();
     if (!d_pending_recalc_links.isEmpty()) {
         ApplicationWindow *app = findMultiLayerApp(this);
@@ -1547,6 +1570,8 @@ void MultiLayer::finalizePhase5Restore()
     refreshLayerButtonBadges();
     syncCanvasOverlayVisibility();
     updateCanvasStatusPill();
+    // The layouts made while the axes and curves were still being read changed no frame.
+    d_changed_frames.clear();
 }
 
 namespace {

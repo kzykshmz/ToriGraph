@@ -4656,7 +4656,8 @@ void ApplicationWindow::createActions()
     actionKeepAspectRatio = new QAction(tr("&Keep Aspect Ratio on Resize"), this);
     actionKeepAspectRatio->setCheckable(true);
     actionKeepAspectRatio->setChecked(true);
-    connect(actionKeepAspectRatio, SIGNAL(toggled(bool)), this, SLOT(setGraphKeepAspectRatio(bool)));
+    // not toggled(): customMenu() sets the check mark while another graph can still be active
+    connect(actionKeepAspectRatio, SIGNAL(triggered(bool)), this, SLOT(setGraphKeepAspectRatio(bool)));
 
     actionTabbedWorkspaceView = new QAction(tr("Tabbed Workspace &View"), this);
     actionTabbedWorkspaceView->setCheckable(true);

@@ -485,6 +485,16 @@ public slots:
     //! Moves and resizes layer \a g so that its frame becomes \a frame; the tick labels and
     //! axis titles stay outside it and keep their font size.
     static void setLayerFrameRect(Graph *g, const QRect &frame);
+    //! Plot::updateLayout() tells that new decorations (tick labels, titles, axes, legend, ...)
+    //! changed the frame of \a g inside its layer; \a before is the frame until then.
+    void noteFrameChange(Graph *g, const QRect &before);
+    //! Makes a layer smaller to leave room for the axes of a layer linked to it.
+    static void trimLayer(Graph *g, const QRect &geometry);
+    //! Gives the frames that noteFrameChange() reported their locked shape or fixed size again:
+    //! by a new layout, or in place on a page with layers the user has placed. Runs by itself
+    //! once the change is complete; call it to have the result at once. \a updateLayouts: also
+    //! look for changes no layout has been made for yet.
+    void settleFrames(bool updateLayouts = true);
 
     int horizontalAlignement() { return hor_align; };
     int verticalAlignement() { return vert_align; };
@@ -571,6 +581,19 @@ private:
     QSizeF d_frame_mm;
     bool d_frame_clamped = false;
     bool d_in_snapshot_restore = false;
+    //! The layers arrangeLayers() lays out: not linked, not an inset, within rows x columns.
+    QList<Graph *> gridLayers() const;
+    //! True if all of them are where arrangeLayers() put them.
+    bool gridLayersArranged() const;
+    //! The frames as saved (<ToriLayerFrames>), for finalizePhase5Restore().
+    QString layerFramesTag();
+    void restoreSavedFrames();
+    QVector<QPair<QRect, bool>> d_saved_frames; //!< frame, layer placed by arrangeLayers()
+    //! see noteFrameChange()
+    QVector<QPair<QPointer<Graph>, QRect>> d_changed_frames;
+    bool d_settle_scheduled = false;
+    bool d_settling_frames = false;
+    void scheduleSettleFrames(int delayMs);
     bool addTextOn;
     bool d_scale_on_print, d_print_cropmarks;
     bool d_keep_aspect_ratio;
@@ -764,21 +787,6 @@ private:
     QVector<QPair<QPointer<Graph>, QRect>> d_frames;
 };
 
-//! For commands that change the axes, titles or the legend of a page whose frames are locked or
-//! fixed: lays the layers out again when that changed the frames, as opening the project does.
-//! Frames that did not have the locked shape before are left alone.
-class LockedFrameKeeper
-{
-public:
-    explicit LockedFrameKeeper(MultiLayer *ml);
-    void restore();
-
-private:
-    QPointer<MultiLayer> d_ml;
-    QVector<QPair<QPointer<Graph>, QSize>> d_frames; //!< empty: nothing to keep
-    QSizeF d_fixed_mm;
-};
-
 //! Button with layer number
 class LayerButton : public QPushButton
 {
@@ -825,6 +833,7 @@ private:
     QList<QPointer<Graph>> prevLayers;
     QVector<QRect> prevLayerGeometry;
     QVector<QSize> prevPlotSize;
+    QVector<QRect> prevFrames; //!< the frames then: what was done at 100 % can change them
     // setPageZoom()'s per-layer zoom state (100 % rectangle and frame, last applied ones), put
     // back with the geometry so the next zoom starts from the same state as before the export.
     QVector<QVector<QVariant>> prevZoomProps;

@@ -6393,7 +6393,6 @@ void ApplicationWindow::refreshAllGraphsAutoAxisTitles()
         if (w && w->inherits("MultiLayer")) {
             MultiLayer *ml = static_cast<MultiLayer *>(w);
             const QWidgetList graphs = ml->graphPtrs();
-            LockedFrameKeeper keepFrames(ml);
             bool titlesChanged = false;
             for (QWidget *gw : graphs) {
                 Graph *g = static_cast<Graph *>(gw);
@@ -6407,7 +6406,7 @@ void ApplicationWindow::refreshAllGraphsAutoAxisTitles()
                     titlesChanged = titlesChanged || before[a] != g->axisTitle(a);
             }
             if (titlesChanged)
-                keepFrames.restore();
+                ml->settleFrames();
         }
     }
 }

@@ -2536,6 +2536,16 @@ void Plot::updateLayout()
     if (bottomHeight() != heightBefore)
         layOutWidgets();
 
+    const QRect frame = plotLayout()->canvasRect();
+    if (g && !g->isExporting()) {
+        if (size() == d_layout_size && frame.size() != d_layout_frame.size()) {
+            if (MultiLayer *ml = g->multiLayerParent())
+                ml->noteFrameChange(g, d_layout_frame.translated(g->pos() + pos()));
+        }
+        d_layout_size = size();
+        d_layout_frame = frame;
+    }
+
     const double zoom = qMax(0.05, d_display_font_scale);
 
     // Support negative Stand-off (baseline distance < 0) and pure visual normal/parallel shifts for axis scales

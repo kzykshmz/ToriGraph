@@ -603,6 +603,31 @@ int main(int argc, char **argv)
     return rc;
 }
 
+//! True if every argument is an option of this program. An unknown one (such as --help) must not
+//! start all suites, which use the desktop and the clipboard.
+static bool optionsAreKnown(const QStringList &args)
+{
+    static const QRegularExpression known(QStringLiteral(
+            "^--(list-suites|legacy-only|fail-fast|save-preview|suite\\d+-only|suite=.*\\d.*)$"));
+    for (int i = 1; i < args.size(); ++i) {
+        const bool takesValue = args[i] == "--suite" || args[i] == "--keep-clipboard-ms";
+        if (takesValue && args.value(i + 1).contains(QRegularExpression(QStringLiteral("^[\\d, ]*\\d")))) {
+            ++i;
+        } else if (!known.match(args[i]).hasMatch()) {
+            std::cerr << "[FAIL] Unknown or incomplete option: " << args[i].toStdString() << "\n"
+                      << "Without options all suites run. Options:\n"
+                         "  --list-suites            print the numbers and names of the suites\n"
+                         "  --suite=N[,N...]         run these suites (also: --suite N, --suiteN-only)\n"
+                         "  --legacy-only            run suites 1..35 only\n"
+                         "  --fail-fast              stop at the first failed suite\n"
+                         "  --save-preview           save the preview images of suite 1\n"
+                         "  --keep-clipboard-ms N    keep the clipboard for N ms at the end\n";
+            return false;
+        }
+    }
+    return true;
+}
+
 static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
 {
     const QString testIniPath =
@@ -635,6 +660,8 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     // No first-run guide (GUI improvement 11) on graphs created by the tests
     app.setProperty("torigraph_automated_test", true);
     QStringList args = app.arguments();
+    if (!optionsAreKnown(args))
+        return 2;
     std::cout << "[INFO] Scratch folder of this run: "
               << QDir::toNativeSeparators(QDir::tempPath()).toStdString() << "\n";
     // Recovery copies (Suite 53) live in a folder of this run, not in the per-user folder that

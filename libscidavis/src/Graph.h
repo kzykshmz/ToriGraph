@@ -1493,6 +1493,10 @@ public:
     bool restorePhase5Tag(const QString &line);
     int pendingLinkedParentIndex() const { return d_pending_linked_parent_idx; }
     void clearPendingLinkedParentIndex() { d_pending_linked_parent_idx = -1; }
+    //! The divisions of the autoscaled axes as read from the project (see
+    //! MultiLayer::restoreSavedFrames()).
+    void setSavedAutoDivs(const QVector<QwtScaleDiv> &divs) { d_saved_auto_divs = divs; }
+    QVector<QwtScaleDiv> savedAutoDivs() const { return d_saved_auto_divs; }
 
     //! \param keepUserRange keep the range the user chose for this axis as it is; otherwise the
     //! axis shows all the categories.
@@ -1758,6 +1762,7 @@ private:
     AxisDblClickRegion d_last_axis_dblclick_region = AxisDblClickRegion::DefaultScale;
     bool d_point_colorbar_active = false;
     int d_pending_linked_parent_idx = -1;
+    QVector<QwtScaleDiv> d_saved_auto_divs;
     bool d_axis_title_auto[4] = { true, true, true, true };
     //! The last title that was made from the columns alone. Unlike a title that was there before,
     //! it is not kept once the columns no longer give it (unless all their tables are hidden, as

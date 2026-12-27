@@ -1616,10 +1616,8 @@ bool Graph::fitCategoryLabels()
             }
         }
         if (tilt != shown) {
-            LockedFrameKeeper keepFrame(multiLayerParent());
             applyAxisLabelRotation(axis, tilt);
-            d_plot->updateLayout();
-            keepFrame.restore();
+            d_plot->updateLayout(); // a locked frame is put right by MultiLayer::noteFrameChange()
             changed = true;
         }
     }
@@ -1761,9 +1759,7 @@ void alignLinkedChildCanvasToParent(Graph *child)
         pGeo = QRect(pGeo.x() + shiftLeft, pGeo.y() + shiftTop,
                      pGeo.width() - shiftLeft - trimRight,
                      pGeo.height() - shiftTop - trimBottom);
-        parentLayer->setGeometry(pGeo);
-        pPlot->resize(pGeo.size());
-        pPlot->updateLayout();
+        MultiLayer::trimLayer(parentLayer, pGeo);
         parentLayer->setAutoscaleFonts(prevPAuto);
         parentLayer->setIgnoreResizeEvents(prevPIgnore);
         pCanvas = pPlot->plotLayout()->canvasRect();

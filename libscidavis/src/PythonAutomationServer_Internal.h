@@ -551,7 +551,6 @@ struct ScopedGraphUndoGuard
     int countBefore = 0;
     int indexBefore = 0;
     bool macroOpened = false;
-    LockedFrameKeeper keepFrames;
 
     ScopedGraphUndoGuard(MultiLayer *m, const QString &lbl, bool wrapMacro = false);
     ~ScopedGraphUndoGuard();
