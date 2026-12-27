@@ -6247,6 +6247,12 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             if (targetYAxis == QwtPlot::yRight)
                 requireRightAxisFreeOfColorBar(g, ml->name());
             c->setYAxis(targetYAxis);
+            if (auto *dc = dynamic_cast<DataCurve *>(c)) {
+                for (DataCurve *eb : dc->errorBarsList()) {
+                    if (eb)
+                        eb->setYAxis(targetYAxis);
+                }
+            }
             if (targetYAxis == QwtPlot::yRight) {
                 g->enableAxis(QwtPlot::yRight, true);
                 if (Plot *plt = g->plotWidget()) {
@@ -6263,6 +6269,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             } else {
                 g->setAutoScaleAxis(QwtPlot::yLeft);
             }
+            g->refreshAutoAxisTitlesFromColumns();
         }
 
         if (params.contains(QStringLiteral("visible"))
