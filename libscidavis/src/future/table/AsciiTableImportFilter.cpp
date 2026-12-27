@@ -2051,10 +2051,17 @@ future::Table *tryParseSpecTextInternal(const QString &decoded, const QString &e
     QStringList preamble;
     QVector<SpecScan> scans;
     bool inScan = false;
+    bool mcaContinues = false;
     for (const QString &rawLn : rawLines) {
         const QString t = rawLn.trimmed();
         if (t.isEmpty())
             continue;
+        // "@A 0 1 2 ..." is the spectrum of an MCA at the scan point, over several lines that
+        // end in a backslash: not a scan point
+        if (inScan && (mcaContinues || t.startsWith(QLatin1Char('@')))) {
+            mcaContinues = t.endsWith(QLatin1Char('\\'));
+            continue;
+        }
         if (t.startsWith(QLatin1String("#S")) && (t.size() == 2 || t.at(2).isSpace())) {
             SpecScan sc;
             sc.scanTitle = t.mid(2).trimmed();
