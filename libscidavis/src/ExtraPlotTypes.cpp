@@ -1463,6 +1463,7 @@ ExtraPlotTypes::plotProbability(ApplicationWindow *app, Table *t, const QString 
     const double by = vLo + 0.34 * (vHi - vLo);
     Legend *box = addSummaryBox(g, bx, by, summary);
     if (box && g->plotWidget()) {
+        box->setAutoCallout(true); // a style preset finds it another free place
         g->plotWidget()->updateLayout();
         const QRect cr = g->plotWidget()->plotLayout()->canvasRect();
         const QSize bsz = box->rect().size();
@@ -2856,6 +2857,12 @@ void ExtraPlotTypes::syncPoleFigureLayout(Graph *g)
     if (box) {
         const QRect r = box->rect();
         box->setOrigin(QPoint((canvas.width() - r.width()) / 2, canvas.height() - r.height() - 3));
+    }
+    // Sharp maxima put many lines close together: on a small circle lines of the full width merge
+    // to a black spot. A figure on the page of 640 x 640 px or more keeps the full width.
+    if (Spectrogram *sp = firstSpectrogram(g)) {
+        sp->setContourWidthLimit(qMin(canvas.width(), canvas.height()) / 420.0
+                                 / qMax(0.25, pl->displayFontScale()));
     }
     g->refreshMarkerPixelCaches();
     pl->replot();

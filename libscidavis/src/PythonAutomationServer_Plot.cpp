@@ -4252,6 +4252,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             g->setYAxisTitle(yTitle.isEmpty() ? QStringLiteral("Count") : yTitle);
             g->setAxisTitleAuto(QwtPlot::yRight, false);
             g->setRightAxisTitle(QStringLiteral("Cumulative (%)"));
+            if (QwtScaleDraw *sd = g->plotWidget()->axisScaleDraw(QwtPlot::yRight))
+                sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
 
             const double maxBar = items.first().val;
             const double yLeftTop = std::max(totalSum * 1.12, maxBar * 1.24);
