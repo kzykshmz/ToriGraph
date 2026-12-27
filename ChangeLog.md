@@ -7,135 +7,164 @@ The historical upstream SciDAVis changelog is preserved at the bottom of this fi
 
 ## Unreleased
 
-Corrections found in a review of 1.1.0. If you have published results from the analyses in the first section, please look through it: each item says when an old result is affected.
+Corrections found in a review of 1.1.0. If you have published results from ToriGraph, please look through "Results that were wrong and are now right": each item says when an old result is affected.
 
 ### English
 
-#### Results that were wrong and are now right
+#### Lost data and files that did not open
 
-All analyses
-- **Fits calculated again after a change in the data** (fits made from the menus or the fit dialog; automatic by default): the weights, fixed values, bounds and selected range of the first fit were not used. A fit in a project saved by an earlier version is still recalculated without them, because the file does not hold them. Make it again once.
-- **Curves shown with a stack or waterfall offset, or normalised to 0-1**: nearly all analyses used the shifted or normalised values instead of the data.
-- **Values written into a formula column** by Replace, Delete, Cut, Normalize Selection or row numbers, or from Python: the next recalculation put the result of the formula back.
-
-Tensile tests
-- **Curves with unloading and reloading**: the Hollomon and other work-hardening values were wrong (in our example n was 0.139 instead of 0.068), and the tensile analysis could stop with "fractured". The loops are now left out, with a warning. Curves without unloading are not affected.
-- **`youngs_modulus_gpa` in the Python result** was wrong when the stress was in ksi, psi, kN/mm² or kgf/mm². MPa, GPa, kPa and Pa were right.
-
-Statistics
-- **Two-way ANOVA**: F and p were wrong when at least one combination of the two factors had no data. Tables without empty combinations are not affected. The main effects now use Type II sums of squares in this case, and the table says so.
-- **Two-sample t-test with a mean difference other than 0 as the null hypothesis**: "Diff − H0" and its confidence interval did not subtract H0. t and p were right.
-- **Quantile regression** below 0.01 or above 0.99: 0.01 or 0.99 was used instead, while the result showed the value you had asked for.
-- **Passing-Bablok regression** could give a slightly different slope and interval for data with decimals than for the same data as whole numbers.
-- **Statistics on Rows** (menu) included the X and error columns. It now uses the columns you select, or all numeric columns except X and errors. `tbl.row_stats()` in Python still uses all numeric columns, as before.
-
-Fitting and peaks
-- **`PseudoVoigt`, `Voigt` and `PearsonVII`** in `analyze_peaks` and Batch Peak Analysis: the shape was held at μ = 0.5 or m = 2 without saying so, so widths, heights and areas were wrong for peaks of another shape. The shape is now fitted, one value for all peaks. In the Peak Analyzer you still enter it, or tick the box that fits μ.
-- **Nonlinear Curve Fit with two or more peaks**: Auto Guess gave every peak the same starting values, and the fit could end at wrong centres. Themes saved with `ExpDecay1` or `ExpGrowth` loaded `Boltzmann`.
-- **Fits with bounds**: with very wide bounds, or a true value at or close to a bound, a wrong value could be reported as converged. Fits without bounds are not affected.
-- **`compare_datasets` and global fits from Python**, called without `curves` on a graph that already had a fit curve: the fit curve was counted as data.
-- **Two curves with the same Y column and different X columns**: an analysis of the second curve silently used the first. Dialogs now use the curve you choose; Python stops with an error.
-- **3D surface fits**: standard errors were wrong or missing when X and Y were very small or very large numbers.
-- **Piecewise fits**: the standard error of the breakpoint depended on the unit of Y.
-- **Fits whose parameters cannot be determined from the data** (a peak on a flat line, or `a*b*x`) were reported as converged, with standard errors of 0 or meaningless ones. They are now reported as not converged and the errors stay empty. In the same way, multiple regression gave too small standard errors for collinear predictors, and logistic regression reported convergence for completely separated groups.
-- **Peaks far from X = 0** (from about 5e6): the centre or its standard error could be wrong.
-- **Implicit (ODR) fits**: an ellipse could be wrong but reported as converged when the scales of X and Y differed by a factor of 1000 or more, or when the points covered only a short arc. So could your own formula without initial values. With starting values far off, a circle could end as a huge one, almost a straight line.
-- **`EMG` and `Asym2Sig` in the Peak Analyzer**: the length of the tail is not fitted, and its default was 1.2 in X units, whatever the width of the peaks. The default is now "Auto" (half the typical peak width). Enter the value if you know it.
-- **Numbers that could not be read in a dialog**: the Kissinger analysis skipped such a heating rate or temperature and paired the following values wrongly, and it cut lists of different length without notice. The Peak Analyzer dropped the peak or used 0, and the implicit fit used 0.
-- **Very small numbers** (about 1e-9 and below in the unit of the column, such as lengths in m or currents in A): fits, peak analysis, ANOVA plots, stacked curves and several other tools compared such data with fixed limits and could give wrong values, no peaks or an empty plot.
-
-Signals, curves and column formulas
-- **Integration between limits that are not data points** ended at the last points inside the limits, so the area was too small (16 instead of 18 in our example).
-- **Gadgets**: the EC50 of Quick Sigmoidal was wrong on a logarithmic X axis. Quick fit, quick peaks, rise time, FFT, derivative and interpolation left out points above or below the box. The image profile and the 2D integration counted empty cells as 0. The vertical and delta cursors showed the end value of a curve beyond its end.
-- **Find Y at X** in the dialog gave a value between the branches when X turns back (a loop). It now lists one value per branch.
-- **Mean of several curves**: the SD was 0 where only one curve had data. It is now empty.
-- **Convolution and deconvolution** of worksheet columns added rows at the end, with a false spike.
-- **Moving a function curve up or down** with Translate changed only the last term of its formula.
-- **IIR filter**: a cutoff below 1/2000 of the sampling rate was raised to that limit without notice (at 1000 Hz, 0.02 Hz was filtered as 0.5 Hz). Cutoffs just below half the sampling rate were lowered in the same way.
-- **FFT, correlation and convolution of worksheet columns**: empty cells counted as 0 and masked cells as data. FFT of a curve with an explicit interval had a shifted frequency axis when Y cells were empty.
-- **Formulas that use the rows above in their own column**, such as a running sum, did not see the values just calculated.
-- **Convert to Matrix and ternary plots** used the digits shown in the cell (usually 6) and 0 for empty cells. They now use the full value and leave empty cells missing. Empty cells and text pasted into a matrix also became 0.
-
-Figures
-- **Histograms and 2D histograms**: a value on a bin edge could be counted in the bin below, for example 0.3 with bins of 0.1. Changing a setting in Plot Details could also round the start of the first bin and leave out the smallest value.
-- **Error bars from a text column** (cells such as `±0.5`) showed the row number as the error. Now only cells with a plain number get a bar, and Python stops with an error.
-- **Points of Bland-Altman, PCA, Arrhenius and some other analysis graphs** were joined by a line until the project was reopened.
-- **After editing data**: the legend of a pie chart kept the old names and percentages, new category names were lost when the project was reopened, and one of several panels with a shared axis could change its range although only the outer panel shows the numbers.
-- **Curves normalised to 0-1**: masked points counted for the minimum and maximum.
-- **Fit curves on a logarithmic X axis** were drawn as a straight line over the first decades. The fitted values were right.
-- **Tick numbers on a narrow range** could be rounded to wrong values (60000, 60000, 60001 for steps of 0.5).
-- **Heat maps** were drawn up to 1/8 of a cell out of place, images made of colour blocks and correlation matrices 1/4 of a cell.
-- **Kaplan-Meier curves** were drawn with slanted lines instead of steps. The statistics were right. Graphs saved by an earlier version keep the slanted lines; make them again.
-- **Contour, heat map and 3D surface from XYZ columns**: the map turned into stripes when X and Y had very different ranges. Masked cells were used too.
-- **Q-Q, Pareto, polar, ternary and grouped box plots from the menus** used masked cells. Q-Q and Pareto also used only the digits shown in the cell.
-- **Stacked bars and areas, bubble, scatter matrix, grouped box and polar plots** could draw another worksheet of the project when a graph, matrix, note or 3D graph was active.
-- **Selected rows** were ignored by multi-panel and bubble plots.
-- **Stacked area plots**: the Y axis did not start at 0, so the lowest band looked too thin.
-- **The tick format Engineering** in the Object Manager divided the numbers without saying so (1500 was shown as 1.5). It now shows 1.5k.
-- **VASP band structure dialog**: the k-point positions and labels filled in as an example were drawn unless you removed them.
-- **`to_python_script()` for 3D graphs of a table** always wrote the first three columns as a scatter plot.
-- **3D graphs exported from Python**: missing cells were drawn as 0, single peaks could vanish in tables of more than about 1500 rows, and axis ranges were ignored.
-- **Date axes that show only the date** had their ticks at 21:00 of that day in Japan. **Stacked bars** placed rows without X at the row number.
-
-Import
-- **Decimal commas**: with Japanese or English number settings, `0,125` was read as 125 when it was pasted or converted from text. With German settings, `1,234` was read as 1234.
-- **Dates with a two-digit year** were put in the 1900s, and `26/12/24` was read with the day first in every column. Two-digit years now mean 1950 to 2049, and the order is decided from the whole column.
-- **Columns named `sigma`, `sigma_y` and the like** in text and Excel files were taken as errors of the column before and left out of plots.
-- **CSV, text and Excel**: names were lost when the first data row was all missing or when a column of remarks had no name, a first record such as `A1, N/A, N/A` was dropped, and tab-separated text such as `Al 7075` was split at the blank.
-- **Reading the source file again (`Ctrl+4`)** did not use the options of the first import: `007` became 7, and a data row could become the names.
-- **`.opju`**: the sheets of a workbook were merged into one table, rows of 0 could follow the data, and names could be attached to the wrong columns. Text columns and many matrices were not read. Milliseconds were dropped from times.
-- **`.opj` / `.opju`**: missing cells of a matrix became 0.
-- **VASP `DOSCAR`**: for non-collinear runs, the magnetisation was added to the s, p and d densities. Reading stopped at values such as `0.1234-102`.
-- **SPEC files**: lines with MCA spectra (`@A`) were read as scan points.
-- **`.uxd` with counts only**: the angles in the file were ignored.
-
-#### Data loss
+- **Formula columns that use another worksheet** were emptied when the project was opened, if that worksheet came later in the file. Saving then stored the empty column. The formula is still there: choose **Analysis → Recalculation → Recalculate Pending Links Now** (`Ctrl+Shift+U`) once to get the values back.
+- **A control character in a column comment**, or half of a character pair in any text of a worksheet (both can come with pasted text), made a file that could not be opened. Projects with such a comment open again.
+- **Worksheets of more than 25,000,000 cells** were saved to a project that could not be opened. Saving is now refused with a message, and the old file stays as it is. Commands that add rows or columns stop at this limit.
+- **`.qti` files of QtiPlot**: `Ctrl+S` overwrote them with a file that did not open. It now asks for a new name, and files overwritten in this way open again.
+- **A damaged worksheet inside a folder** made ToriGraph hang when the project was opened. You now get an error.
+- **Old SciDAVis 0.1.x and QtiPlot 0.9.0 files** with the other decimal sign than your PC: numbers became 0 or 1000 times too large. The sign is now taken from the file. If a file holds only numbers such as `3,125`, the setting of your PC still decides.
+- **Undo did not bring back** error bars, histograms, box plots, pie charts and vectors after a cell or column became text or a date, the curves of a closed worksheet that also had a histogram, or the data of a 3D graph. These plots now stay and leave out the cells that are not numbers.
+- **Exporting all tables or graphs**: of names that differ only in upper and lower case (`Data`, `data`), only the last file was left. A number is now added.
 - OK in Worksheet Properties cut tables of more than 1,000,000 rows.
 - Fill Down and formulas for a selection also wrote to columns that were not selected.
-- Saving overwrote read-only project files. After appending a project to an untitled one, saving overwrote the appended file.
+- Saving overwrote read-only project files and, after appending a project to an untitled one, the appended file.
 - An output name with `:` (such as `fig:2.png`) reported success but left an empty file.
 - From Python, `True` / `False` were stored as empty cells, and of two DataFrame columns with the same name only one was kept.
 - **Delete Selection** in a note deleted the whole note, and Undo in a note that had just been opened emptied it.
 - After importing an Origin project, commands for your own `Book1` could act on the imported table of that name.
-- The settings dialog of 3D graphs kept only the changes on the tab and axis on screen.
-- The axes dialog, opened for the left axis, showed the settings of the bottom axis on some pages, and Apply wrote the title and number format of the bottom axis onto the left one.
-- Changing a curve to bars, or back, deleted its error bars.
-- OK on the unchanged "Special Ticks" page of the axes dialog removed the category names, which was seen only after reopening the project.
+- Settings were lost in dialogs: the 3D settings kept only the tab and axis on screen, the axes dialog could write the title and number format of the bottom axis onto the left one, and OK on its unchanged "Special Ticks" page removed the category names.
 - The Object Manager wrote back rounded axis limits, and with "All Panels" it copied the range of one panel to the others.
+- Changing a curve to bars, or back, deleted its error bars.
 - TeX export of a table lost everything after a `%` in a row and garbled Japanese text.
-- Table templates changed `_` in column names to `-`, so formulas did not find the column.
-- Templates lost some table, matrix and axis settings; batch plotting from a template made graphs without curves; a damaged preset file was overwritten (it is now kept as `<name>.damaged`).
+- Templates changed `_` in column names to `-`, lost some table, matrix and axis settings, and gave batch plots without curves. A damaged preset file was overwritten (it is now kept as `<name>.damaged`).
+
+#### 3D graphs
+
+These appeared with the graphics driver of a normal PC, on the screen and in exported pictures.
+- **After a change of an axis range** the box turned into a needle. It now keeps its shape. A graph saved like this is repaired with **Graph → Fit frame to window**.
+- **Very small X values** (about 1e-15) gave an empty picture, and **bars with large Z values** (about 1e6) filled all of it.
+- **Missing cells** and points where a function has no value were drawn. They are now holes.
+- **Ribbons** were evenly spaced. They now stand at their X values.
+- **SVG files** had the right side cut off and tiny points, and `.eps` files from Python were turned by 90°.
+- Bars, crosses and cones are now sized relative to the box, so old graphs can look a little different.
+
+#### Results that were wrong and are now right
+
+All analyses
+- **Fits calculated again after a change in the data** (made from the menus or the fit dialog; automatic by default) did not use the weights, fixed values, bounds and range of the first fit. Projects saved by an earlier version do not hold these settings: make the fit again once.
+- **Curves shown with an offset, or normalised to 0-1**: nearly all analyses used the shifted or normalised values instead of the data.
+- **Values written into a formula column** by Replace, Delete, Cut, Normalize Selection, row numbers or Python: the next recalculation put the result of the formula back.
+- **Masked cells in a column of weights or errors** were still used. The point is now left out, as with an empty cell, and `fit_linear` and `fit_polynomial` say so in `notes`.
+
+Tensile tests
+- **Curves with unloading and reloading**: the work-hardening values were wrong (in our example the Hollomon n was 0.139 instead of 0.068), and the tensile analysis could stop with "fractured". The loops are now left out, with a warning.
+- **`youngs_modulus_gpa` in the Python result** was wrong for stress in ksi, psi, kN/mm² or kgf/mm². MPa, GPa, kPa and Pa were right.
+
+Statistics
+- **Weibull analysis**: a row with an empty, masked or unknown status counted as a failure. It is now left out, with a note. **Kaplan-Meier** did not know words such as `Failure` and `Censored` and drew S = 1 throughout.
+- **Two-way ANOVA**: F and p were wrong when at least one combination of the two factors had no data. The main effects now use Type II sums of squares in this case, and the table says so.
+- **Two-sample t-test against a difference other than 0**: "Diff − H0" and its confidence interval did not subtract H0. t and p were right.
+- **Quantile regression** below 0.01 or above 0.99 used 0.01 or 0.99 but showed the value you had asked for.
+- **Passing-Bablok regression** could differ slightly between data with decimals and the same data as whole numbers.
+- **Statistics on Rows** (menu) included the X and error columns. It now uses the columns you select, or all numeric columns except X and errors.
+
+Fitting and peaks
+- **Statistical weighting (1/|Y|)**: when the largest |Y| was 1 or more, all points with |Y| < 1 got the same weight, so the fit depended on the unit of Y. Y = 0 now gets the weight of the smallest other |Y|.
+- **Peak integration** (table of areas, area percent and centroids): noise of the baseline was added to the area, more so the longer the baseline (16.7 instead of 16.0 in our example), and it shifted the centroid. Fitted peak areas are not affected.
+- **`PseudoVoigt`, `Voigt` and `PearsonVII`** in `analyze_peaks` and Batch Peak Analysis: the shape was held at μ = 0.5 or m = 2 without saying so, so widths, heights and areas were wrong for other shapes. The shape is now fitted, one value for all peaks. In the Peak Analyzer you still enter it or tick the box that fits μ, and the results log says when it was fixed.
+- **Nonlinear Curve Fit with two or more peaks**: Auto Guess gave every peak the same starting values, and the fit could end at wrong centres. Themes saved with `ExpDecay1` or `ExpGrowth` loaded `Boltzmann`.
+- **Fits with bounds**: with very wide bounds, or a true value at or near a bound, a wrong value could be reported as converged.
+- **`compare_datasets` and global fits from Python**, called without `curves`, counted an existing fit curve as data.
+- **Two curves with the same Y column and different X columns**: an analysis of the second silently used the first. Dialogs now use the curve you choose; Python stops with an error.
+- **Fits whose parameters the data cannot determine** (a peak on a flat line, or `a*b*x`) were reported as converged, with errors of 0 or meaningless ones. They are now "not converged" with empty errors. Likewise, multiple regression gave too small errors for collinear predictors, and logistic regression reported convergence for completely separated groups.
+- **Standard errors** were wrong or missing in 3D surface fits with very small or very large X and Y, depended on the unit of Y for the breakpoint of piecewise fits, and could be wrong, like the centre, for peaks far from X = 0 (from about 5e6).
+- **Implicit (ODR) fits**: an ellipse could be wrong but reported as converged when the scales of X and Y differed by 1000 or more, or when the points covered only a short arc. So could your own formula without initial values. With starting values far off, a circle could end as a huge one.
+- **`EMG` and `Asym2Sig` in the Peak Analyzer**: the length of the tail is not fitted, and its default was 1.2 in X units, whatever the width of the peaks. It is now "Auto" (half the typical peak width).
+- **Numbers that could not be read in a dialog** were skipped or taken as 0 in the Kissinger analysis (the following pairs were then wrong), the Peak Analyzer and the implicit fit.
+- **Very small numbers** (about 1e-9 and below in the unit of the column, such as lengths in m or currents in A) could give wrong values, no peaks or an empty plot in fits, peak analysis, ANOVA plots, stacked curves and other tools.
+
+Signals, curves and column formulas
+- **Column formulas**: `erfz` and other special functions gave an empty cell where the result is practically 0, so sums became empty too. `asinh` and `atanh` were wrong for large negative or very small numbers (-18.02 instead of -17.91 for `asinh(-3e7)`), and `round` for more than 15 decimals (`round(1.6e-19,22)` gave 0). This also applies to function curves and fit formulas.
+- **Renaming a column to `e`, `pi`, `i` or `j`**: formulas that used it silently took the constant or the row number instead.
+- **Formulas that use the rows above in their own column**, such as a running sum, did not see the values just calculated.
+- **FFT of evenly spaced data in descending X**: the phase was wrong. The amplitude was right.
+- **2D Gaussian filter** with sigma above about 21 smoothed less than asked for, as did the 2D median filter with a radius above 32. **Decimation** by a factor above 32 let false signals through.
+- **Integration between limits that are not data points** ended at the last points inside them, so the area was too small (16 instead of 18 in our example).
+- **Gadgets**: the EC50 of Quick Sigmoidal was wrong on a logarithmic X axis. Quick fit, quick peaks, rise time, FFT, derivative and interpolation left out points above or below the box. The image profile and the 2D integration counted empty cells as 0. The cursors showed the end value of a curve beyond its end. The intersection gadget used shifted or normalised curves as shown; it now uses the data.
+- **Find Y at X** in the dialog gave a value between the branches of a loop. It now lists one value per branch.
+- **Mean of several curves**: the SD was 0 where only one curve had data. It is now empty.
+- **Convolution and deconvolution** of worksheet columns added rows at the end, with a false spike.
+- **Moving a function curve up or down** with Translate changed only the last term of its formula.
+- **IIR filter**: a cutoff below 1/2000 of the sampling rate was raised to that limit without notice (at 1000 Hz, 0.02 Hz became 0.5 Hz). Cutoffs just below half the sampling rate were lowered in the same way.
+- **FFT, correlation and convolution of worksheet columns**: empty cells counted as 0 and masked cells as data. FFT of a curve with an explicit interval had a shifted frequency axis when Y cells were empty.
+- **Convert to Matrix and ternary plots** used the digits shown in the cell (usually 6) and 0 for empty cells. Empty cells and text pasted into a matrix also became 0.
+
+Figures
+- **Curves that did not follow edited data**: the normal, log-normal and cumulative curves over a histogram, and the band and difference curve of `fill_between`, kept their old shape. They now follow. In projects saved by an earlier version they stay as they are; make them again.
+- **Histograms and 2D histograms**: a value on a bin edge could be counted in the bin below, for example 0.3 with bins of 0.1. Changing a setting in Plot Details could also leave out the smallest value.
+- **Error bars from a text column** (cells such as `±0.5`) showed the row number as the error.
+- **100 % stacked bars from Python** had an axis up to 136 % or more. It now ends at 100 %.
+- **Heat maps** were drawn up to 1/8 of a cell out of place, images made of colour blocks and correlation matrices 1/4 of a cell.
+- **Contour, heat map and 3D surface from XYZ columns**: the map turned into stripes when X and Y had very different ranges.
+- **Masked cells** were used in maps from XYZ columns, in Q-Q, Pareto, polar, ternary and grouped box plots from the menus, in the colour scale of colour scatter plots, and in curves normalised to 0-1. Q-Q and Pareto also used only the digits shown in the cell.
+- **Another worksheet of the project** could be drawn by stacked bars and areas, bubble, scatter matrix, grouped box and polar plots when a graph, matrix or note was active. Multi-panel and bubble plots ignored selected rows.
+- **Confidence ellipse of a curve on the right axis** was drawn on the left axis and changed its range.
+- **Kaplan-Meier curves** were drawn with slanted lines instead of steps, and **fit curves on a logarithmic X axis** as a straight line over the first decades. The numbers were right. Make saved Kaplan-Meier graphs again.
+- **After editing data**: the legend of a pie chart kept the old names and percentages, new category names were lost on reopening, and one of several panels with a shared axis could change its range although only the outer panel shows the numbers.
+- **Tick numbers**: on a narrow range they could be rounded to wrong values (60000, 60000, 60001 for steps of 0.5). The format Engineering divided the numbers without saying so (1500 was shown as 1.5, now 1.5k).
+- **Date axes that show only the date** had their ticks at 21:00 of that day in Japan. **Stacked bars** placed rows without X at the row number. **Stacked areas** did not start at 0.
+- **Points of Bland-Altman, PCA, Arrhenius and some other analysis graphs** were joined by a line until the project was reopened.
+- **VASP band structure dialog**: the k-point positions and labels filled in as an example were drawn unless you removed them.
+- **3D graphs from Python**: single peaks could vanish in tables of more than about 1500 rows, axis ranges were ignored, and `to_python_script()` always wrote the first three columns as a scatter plot.
+
+Import
+- **The first data row taken as names**: a row such as `RT,250,300` below the names (and units), or the first line of a log without a header that starts with a date or time.
+- **Decimal commas**: with Japanese or English number settings, `0,125` was read as 125 when it was pasted or converted from text. With German settings, `1,234` was read as 1234.
+- **Dates with a two-digit year** were put in the 1900s, and `26/12/24` was read with the day first in every column. Two-digit years now mean 1950 to 2049, and the order is decided from the whole column.
+- **Columns named `sigma`, `sigma_y` and the like** were taken as errors of the column before and left out of plots.
+- **CSV, text and Excel**: names were lost when the first data row was all missing or a column of remarks had no name, a first record such as `A1, N/A, N/A` was dropped, and tab-separated text such as `Al 7075` was split at the blank.
+- **Reading the source file again (`Ctrl+4`)** did not use the options of the first import: `007` became 7, and a data row could become the names.
+- **Origin files**: missing cells of a matrix became 0. From `.opju`, the sheets of a workbook were merged into one table, rows of 0 could follow the data, names could be attached to the wrong columns, text columns and many matrices were not read, and times lost their milliseconds.
+- **VASP `DOSCAR`**: for non-collinear runs, the magnetisation was added to the s, p and d densities. Reading stopped at values such as `0.1234-102`.
+- **SPEC and `.uxd` files**: lines with MCA spectra (`@A`) were read as scan points, and the angles of `.uxd` files with counts only were ignored.
 
 #### Crashes
 - After messages or dialogs opened from a menu command, when opening a dialog taller than the screen, and when the graph or worksheet of an open dialog was closed.
 
 #### Graphs and windows
-- Axis titles longer than their axis were cut off. They are now drawn in full, unless they are longer than the whole layer. New Kaplan-Meier, ROC, Q-Q and similar graphs use smaller titles when needed, and new double-Y, colour scatter and 2D histogram graphs smaller tick numbers (9 pt or more).
-- Editing a cell no longer makes the legend cover the data. Axes you show on a pole figure stay visible, and the "Zero-Crossed Axes" frame keeps the right and top axes that curves use.
-- Result boxes, hkl labels and significance labels stay where you move them. In new Arrhenius, Kissinger and Williamson-Hall graphs the legend and the result box no longer cover the data.
-- The legend of a new stacked bar graph no longer covers the bars, except in the 100 % graph from the menu and in some horizontal graphs.
-- Column widths stay the same when you undo a change in the column headers. Boxes and whiskers given in SD or SE are no longer cut off.
-- The Pareto chart names its bars and stores the names in a new column `Category`. The scatter matrix draws points instead of lines and tells you which columns after the sixth it leaves out.
-- "From Current Graph" stores the right frame in a style preset. The Object Manager lists the layers right after a project is opened.
-- Plot buttons and curve calculations that did nothing now say why. A 3D graph with too few points says why it is empty.
+- **Legends of bar graphs** no longer cover the bars. For 100 % stacks, and when the legend is large, it stands to the right of the frame, and a page set in mm becomes wider.
+- **Result boxes and legends** of Tauc, Nyquist, Williamson-Hall, Considère, Kocks-Mecking, Arrhenius, Kissinger and tensile graphs stay inside the frame and off the data. For this, lines are broken and an axis can become longer. Boxes, hkl labels and significance labels stay where you move them.
+- **Axis titles** longer than their axis are drawn in full, unless they are longer than the whole layer. New Kaplan-Meier, ROC, Q-Q, double-Y, colour scatter, 2D histogram and similar graphs use smaller text when needed. A title made from the columns goes away when the columns no longer give it.
+- **Superscripts together with a line break** in a title are drawn correctly, and `^{-1}` and `_{x}` also work in the title of a colour bar.
+- **Paper presets** change `(MPa)` to `/ MPa` only for units. `Yield (theoretical)` stays as it is.
+- **OK in the options without a change** made graphs of 85 mm with 22 pt text after the next start.
+- **Kept as you set them**: a frame with a fixed shape when titles or ticks are changed from Python, a logarithmic axis when you add an axis break, the colour of the right axis in Paste Format, the order of arrows, texts and images after reopening or Undo, contour widths such as 1.2, axes shown on a pole figure, and column widths when you undo a change in the headers.
+- **Editing a cell** no longer makes the legend cover the data. Recalculating a filtered signal keeps the result worksheet and the columns you added.
+- **Residuals, peak integration and parameter worksheets of a fit** are not recalculated. After a change in the data their label now shows `[Stale]`.
+- The Pareto chart names its bars and stores the names in a new column `Category`. The scatter matrix draws points and tells you which columns after the sixth it leaves out.
+- The "Zero-Crossed Axes" frame keeps the right and top axes that curves use, and "From Current Graph" stores the right frame in a style preset. Boxes and whiskers given in SD or SE are no longer cut off.
+- Plot buttons, curve calculations and 3D graphs that gave nothing now say why. `Ctrl+4` works right after a file is opened, and the Object Manager lists the layers right after a project is opened.
 - "Print All Plots" no longer starts with a blank page and follows the page range.
 
 #### Changes that can affect your scripts
-- These now raise an error instead of being ignored or corrected silently: unknown names in `shared_params` and `compare_models`, unknown extensions in `export`, an unknown `codec`, IIR cutoffs out of range, `gamma` ≤ 0 or `k` outside 1 to 4 in `fsd`, an unknown `style` in `plot_polar`, a `to_pptx` path without `.pptx`, `fit_polynomial` with fewer different X values than coefficients, and a window given under the wrong name in `app.call` (such as `name` instead of `table`).
+- These now raise an error instead of being ignored or corrected silently: unknown names in `shared_params` and `compare_models`, unknown extensions in `export`, an unknown `codec`, an unknown `style` in `plot_polar`, IIR cutoffs out of range, `gamma` ≤ 0 or `k` outside 1 to 4 in `fsd`, a `to_pptx` path without `.pptx`, `fit_polynomial` with fewer different X values than coefficients, and a window given under the wrong name in `app.call` (such as `name` instead of `table`).
+- A value of the wrong type is now an error for many more parameters, and `describe_api` lists them.
+- `import_csv` keeps a first row that starts with a date or time as data. Use `header=True` if it holds names. A row such as `Run,1,2` below names and units is also data.
+- `save_project` raises an error for worksheets of more than 25,000,000 cells.
+- `merge_graphs` follows `rows` or `cols` given alone (it was ignored).
+- `fit_linear` returns in `n` the number of points used. `fit_linear`, `fit_polynomial` and `weibull` return `notes` when points were left out.
+- `set_curve_style(y_axis=...)` also moves the error bars. `set_3d_options` applies `scale` after the ranges of the same call.
+- `plot_stacked_bars(legend=False)` hides the legend. Without `percent_100`, the upper limit of the value axis can be higher, to make room for the legend.
 - `fit_global`, `compare_datasets`, `batch_peaks` and `average_curves` leave out fit curves and plotted functions unless you name them in `curves`.
 - `analyze_peaks` and `batch_peaks` fit the shape of `PseudoVoigt`, `Voigt` and `PearsonVII`. For the old behaviour give `analyze_peaks` the value `voigt_mu=0.5` or `pearson_m=2`. `shape_fixed` in its result tells you whether the shape was fixed.
+- The tail of `EMG` peaks is half the typical peak width and is not fitted; give `tail_tau` to set it yourself. The two- and three-term exponential decay fits take their start values from the data, so a model comparison may rank differently.
 - With too few points, `fit_implicit_odr` raises an error (it returned zeros), `compare_models` lists the model last with the reason (it left it out), and other fits say so in `convergence_message` or `message`.
+- When the data do not determine a parameter, `converged` is `False`, its error is `None`, and `convergence_message` names it. `fit_nonlinear` and `fit_surface_3d` then also return `ok=False`.
 - `set_cell`, `set_column`, `set_data_dict` and `paste_tsv` remove the formula from the rows they write.
 - For curves shown with an offset, `x_min`, `x_max` and the `x` of `lookup_xy` are now values of the data, not shifted positions.
-- `plot_xy` and `add_error_bars` refuse a text column as errors. `average_curves` leaves the SD empty (it was 0) where only one curve has data. `plot_stacked_bars` can give the value axis a higher upper limit, to make room for the legend.
+- `plot_xy` and `add_error_bars` refuse a text column as errors. `average_curves` leaves the SD empty (it was 0) where only one curve has data.
 - `set_colorbar` and `plot_color_scatter` accept `z_min` or `z_max` alone (it was ignored). `attach_gadget` accepts one X limit and uses all Y unless you limit it, and `set_gadget_roi` keeps what you do not give. On a logarithmic X axis the result table of `quick_sigmoidal` names the slope `dx_SlopeWidth_log10X`.
-- `fit_implicit_odr` and constant data in peak analysis now report `converged` truthfully. When the data do not determine a parameter, `converged` is `False`, its error is `None`, and `convergence_message` names it. `fit_nonlinear` and `fit_surface_3d` then also return `ok=False`.
 - `plot_xy`, `add_curve`, `plot_double_y` and `plot_waterfall` give a `UserWarning` when X holds dates stored as text, because the points are then evenly spaced. `plot_3d_matrix` and `plot_3d_xyz` give one when the graph is empty.
 - `get_meta` returns `Label` for a label column (it was `None`), and `plot_designation="Label"` now works.
 - From Origin files, each sheet becomes a table of its own (`Book1`, `Book1@2`). Labels in `.opj` files go to Long Name and units instead of the comment. The result of an `.opju` import says what was left out.
 - `fit_polynomial` writes the equation on the graph only with `show_legend=True`.
 - `share_x` / `share_y` give the panels one common range. `outside_right` legends can widen the page. `add_shaded_band` and `fill_between` stay transparent when you give only a colour.
-- In Python too, the tail of `EMG` peaks is half the typical peak width and is not fitted; give `tail_tau` to set it yourself. The two- and three-term exponential decay fits take their start values from the data, so a model comparison may rank differently.
 - Multi-line titles saved by this version show `&#10;` in older versions.
 
 #### Documentation
@@ -144,87 +173,18 @@ Import
 
 ### 日本語
 
-1.1.0 を見直して見つけた誤りの修正です。次の節の解析を論文などに使った方は、一度目を通してください。どんなときに以前の結果が影響を受けるかを、項目ごとに書きました。
+1.1.0 を見直して見つけた誤りの修正です。ToriGraph の結果を論文などに使った方は、「誤っていた結果の修正」に一度目を通してください。どんなときに以前の結果が影響を受けるかを、項目ごとに書きました。
 
-#### 誤っていた結果の修正
+#### 失われたデータと、開けなかったファイル
 
-解析全般
-- **データを直した後に計算し直されたフィット**（メニューやフィットの画面で行ったもの。既定では自動で計算し直します）：最初のフィットで指定した重み、固定値、上下限、データの範囲が使われていませんでした。以前の版で保存したプロジェクトにはこれらの設定が残っていないため、今の版で開いても、設定なしで計算し直されます。一度フィットをやり直してください。
-- **縦や横にずらして並べた曲線、0〜1 に正規化して表示した曲線**：ほとんどの解析が、元のデータではなく、ずらした値や正規化した値を使っていました。
-- **式のある列に書き込んだ値**：置換、削除、切り取り、選択範囲の正規化、行番号の入力と、Python からの書き込みでは、次の再計算で式の結果に戻っていました。
-
-引張試験
-- **途中で除荷・再負荷をしたデータ**：Hollomon の係数など、加工硬化の値が誤っていました（手元の例では、n が 0.068 のところ 0.139）。引張試験の解析が「破断」と判断して止まることもありました。今は除荷の部分を除いて計算し、警告を出します。除荷のないデータには影響ありません。
-- **Python の結果の `youngs_modulus_gpa`**：応力の単位が ksi、psi、kN/mm²、kgf/mm² のとき誤っていました。MPa、GPa、kPa、Pa では正しい値でした。
-
-統計
-- **二元配置分散分析**：2 つの因子の組み合わせのうち、データのないものが 1 つでもあると、F 値と p 値が誤っていました。すべての組み合わせにデータがあれば影響ありません。今は、この場合の主効果を Type II の平方和で計算し、結果の表にもそう書きます。
-- **0 以外の差を帰無仮説にした 2 標本 t 検定**：「Diff − H0」とその信頼区間から H0 が引かれていませんでした。t 値と p 値は正しい値でした。
-- **分位点回帰**：0.01 より小さい、または 0.99 より大きい分位点を指定すると、実際には 0.01 か 0.99 で計算していました。結果には指定した値が表示されていました。
-- **Passing-Bablok 回帰**：小数のデータでは、同じデータを整数で表したときと、傾きや信頼区間がわずかに違うことがありました。
-- **行の統計**（メニュー）：X の列と誤差の列まで計算に入っていました。今は選んだ列だけを使います。列を選ばないときは、X と誤差を除いた数値の列をすべて使います。Python の `tbl.row_stats()` は、これまでどおり数値の列をすべて使います。
-
-フィットとピーク
-- **`analyze_peaks` とバッチピーク解析の `PseudoVoigt`、`Voigt`、`PearsonVII`**：ピークの形を μ = 0.5、m = 2 に固定し、そのことを知らせていませんでした。形が違うピークでは、幅、高さ、面積が誤っていました。今は形もフィットします（全ピークで共通の値）。ピークアナライザでは、これまでどおり値を入力するか、μ を最適化するチェックを入れます。
-- **2 本以上のピークの非線形曲線フィット**：「初期値自動推定」がすべてのピークに同じ初期値を入れるため、誤った位置に収束することがありました。また、`ExpDecay1` や `ExpGrowth` で保存したテーマを読み込むと `Boltzmann` になっていました。
-- **範囲を指定したフィット**：範囲がとても広いときや、真の値が範囲の端かその近くにあるとき、誤った値が「収束」と報告されることがありました。範囲を指定しないフィットには影響ありません。
-- **Python の `compare_datasets` とグローバルフィット**：すでにフィット曲線のあるグラフで `curves` を省くと、フィット曲線までデータに数えていました。
-- **Y の列が同じで X の列が違う 2 本の曲線**：2 本目を解析したつもりでも、1 本目を解析していました。今は、画面では選んだ曲線を使い、Python ではエラーになります。
-- **3D 曲面フィット**：X と Y の値がとても小さい、または大きいとき、標準誤差が誤っているか、出ませんでした。
-- **折れ線フィット**：折れ点の標準誤差が、Y の単位によって変わっていました。
-- **データからパラメータが決まらないフィット**（平らなデータへのピーク、`a*b*x` のような式など）：「収束」と報告し、0 や意味のない大きさの標準誤差を付けていました。今は「収束していない」と報告し、誤差は空欄にします。同じように、重回帰では、互いに比例するような説明変数の標準誤差が小さすぎました。ロジスティック回帰では、2 群が完全に分かれるデータでも「収束」と報告していました。
-- **X = 0 から遠いピーク**（X がおよそ 5e6 以上）：中心の値やその標準誤差が誤ることがありました。
-- **陰関数（ODR）フィット**：X と Y の大きさが 1000 倍以上違うときや、測定点が楕円の短い弧にしかないとき、誤った楕円が「収束」と報告されることがありました。初期値を指定しない自分の式でも、同じことがありました。円のフィットでは、初期値が大きく外れていると、直線に近い巨大な円になることがありました。
-- **ピークアナライザの `EMG` と `Asym2Sig`**：尾の長さはフィットせず、指定した値をそのまま使います。この既定値が、ピークの幅に関係なく 1.2（X の単位）になっていました。今の既定は「自動」で、代表的なピークの幅の半分を使います。値が分かっているときは入力してください。
-- **数値として読めない入力**：Kissinger 解析では、読めない昇温速度や温度を飛ばしたため、その後の値の組み合わせがずれていました。昇温速度と温度の個数が違うときも、知らせずに短い方に合わせていました。ピークアナライザではそのピークを除くか 0 とみなし、陰関数フィットでは 0 とみなしていました。
-- **とても小さい数値のデータ**（列の単位でおよそ 1e-9 以下。m で書いた長さや A で書いた電流など）：フィット、ピーク解析、分散分析の図、曲線の積み重ねなどが固定のしきい値で判定していたため、値が誤る、ピークが見つからない、図が空になる、といったことがありました。
-
-信号処理、曲線の計算、列の式
-- **測定点と測定点の間を限界にした積分**：限界の内側にある最後の点までしか積分せず、面積が小さくなっていました（手元の例では、18 のところ 16）。
-- **ガジェット**：X が対数軸のとき、クイックシグモイドの EC50 が誤っていました。クイックフィット、クイックピーク、立ち上がり時間、FFT、微分、補間では、枠の上下にはみ出した点を除いていました。画像プロファイルと 2 次元積分では、行列の空のセルを 0 としていました。垂直カーソルとデルタカーソルは、曲線の端より外でも端の値を表示していました。
-- **画面の「指定 X に対する Y」**：X が途中で折り返す曲線（ループ）で、行きと帰りの間の値を返していました。今は、それぞれの値を並べて表示します。
-- **曲線の平均**：曲線が 1 本しかない範囲の標準偏差を 0 としていました。今は空欄にします。
-- **ワークシートの列の畳み込みと逆畳み込み**：結果の最後に余分な行が付き、そこに実際にはないピークが出ていました。
-- **数式の曲線の上下移動**（曲線移動）：移動した量が、式の最後の項にしか反映されていませんでした。
-- **IIR フィルタ**：サンプリング周波数の 1/2000 より低い遮断周波数は、知らせずにその値まで引き上げていました（1000 Hz のデータで 0.02 Hz を指定すると 0.5 Hz で処理）。サンプリング周波数の半分にごく近い値も、同じように引き下げていました。
-- **ワークシートの列の FFT、相関、畳み込み**：空のセルを 0、マスクしたセルをデータとして数えていました。曲線の FFT では、間隔を指定し、Y に空のセルがあると、周波数の軸がずれていました。
-- **自分の列の上の行を使う式**（累積和など）：直前に計算した値を読めていませんでした。
-- **行列へ変換、三角図**：セルに表示された桁（ふつう 6 桁）の値を使い、空のセルを 0 にしていました。今は元の精度の値を使い、空のセルは欠損値にします。行列に貼り付けた空のセルや文字も、0 になっていました。
-
-図
-- **ヒストグラムと 2 次元ヒストグラム**：区間の境界と同じ値が、1 つ下の区間に数えられることがありました（区間の幅が 0.1 のときの 0.3 など）。また、「作図の詳細」で設定を変えると最初の区間の開始値が丸められ、いちばん小さい値が集計から外れることがありました。
-- **文字の列から付けたエラーバー**（`±0.5` のようなセル）：行番号を誤差として描いていました。今は、数値として読めるセルにだけエラーバーを付け、Python ではエラーになります。
-- **Bland-Altman、主成分分析、アレニウスなどの解析のグラフ**：プロジェクトを開き直すまで、点が線で結ばれて表示されていました。
-- **データを直した後のグラフ**：円グラフの凡例に、古い名前と割合が残っていました。直した項目名は、プロジェクトを開き直すと元に戻っていました。軸を共有する複数パネルでは、数字が出ているのは外側のパネルだけなのに、1 つのパネルの範囲だけが変わることがありました。
-- **0〜1 に正規化した曲線**：最小値と最大値に、マスクした点も使っていました。
-- **X が対数軸のグラフのフィット曲線**：最初の数桁が直線で描かれていました。フィットの値は正しい値でした。
-- **狭い範囲の軸の数字**：誤った値に丸められることがありました（0.5 刻みの目盛りが 60000、60000、60001 と表示されるなど）。
-- **ヒートマップ**：最大で 1/8 セル、色のブロックで描いた画像と相関行列では 1/4 セル、位置がずれていました。
-- **Kaplan-Meier 曲線**：階段ではなく斜めの線で描いていました。統計量は正しい値でした。以前の版で保存したグラフは斜めの線のままなので、作り直してください。
-- **XYZ の列から描く等高線、ヒートマップ、3D 曲面**：X と Y の範囲が大きく違うと、縞模様の図になっていました。マスクしたセルも使っていました。
-- **メニューから描く Q-Q、パレート図、極座標、三角図、グループ別の箱ひげ図**：マスクしたセルも使っていました。Q-Q とパレート図は、セルに表示された桁の値で計算していました。
-- **積み上げ棒・積み上げ面、バブル、散布図行列、グループ別の箱ひげ図、極座標**：グラフ、行列、ノート、3D グラフが手前にあるときに描くと、別のワークシートのデータを使うことがありました。
-- **複数パネルとバブルチャート**：行を選んでいても、すべての行を描いていました。
-- **積み上げ面グラフ**：縦軸が 0 から始まらず、いちばん下の層が実際より薄く見えていました。
-- **オブジェクトマネージャの数値表記「工学単位換算」**：軸の数値を割るだけで、そのことを表示していませんでした（1500 が 1.5 と表示される）。今は 1.5k と表示します。
-- **VASP のバンド図の画面**：例として入っていた k 点の位置とラベルが、消さない限りそのまま描かれていました。
-- **表から作った 3D グラフの `to_python_script()`**：いつも先頭の 3 列の散布図として書き出していました。
-- **Python から書き出した 3D グラフ**：欠損セルを 0 として描き、約 1500 行を超える表では 1 点だけのピークが消えることがあり、軸の範囲の指定も効いていませんでした。
-- **日付だけを表示する日時軸**：日本では、目盛りがその日の 21:00 の位置にありました。**積み上げ棒**では、X のない行が行番号の位置に描かれていました。
-
-読み込み
-- **小数点のカンマ**：日本語や英語の数値設定では、貼り付けた `0,125` や、文字から数値に変えた `0,125` を 125 と読んでいました。ドイツ語の設定では、`1,234` を 1234 と読んでいました。
-- **年が 2 桁の日付**：1900 年代と読み、`26/12/24` はどの列でも日が先とみなしていました。今は 1950〜2049 年と読み、日・月・年の順は列全体から判断します。
-- **`sigma`、`sigma_y` などの名前の列**：テキストや Excel から読み込むと、直前の列の誤差とみなされ、グラフに描かれませんでした。
-- **CSV、テキスト、Excel**：最初のデータ行がすべて欠損のときや、備考の列に見出しがないときに列名が失われ、`A1, N/A, N/A` のような 1 件目のデータが消え、タブ区切りの `Al 7075` のような文字が空白で分かれていました。
-- **元ファイルの読み直し（`Ctrl+4`）**：最初に読み込んだときの設定を使わず、`007` が 7 になったり、データの行が列名になったりしていました。
-- **`.opju`**：ワークブックのシートが 1 つの表にまとめられ、データの後ろに 0 の行が付いたり、列名が別の列に付いたりすることがありました。文字の列と多くの行列は読めませんでした。時刻からミリ秒が落ちていました。
-- **`.opj` / `.opju`**：行列の欠損セルが 0 になっていました。
-- **VASP の `DOSCAR`**：非共線の計算では、磁化の成分を s、p、d の状態密度に足していました。また、`0.1234-102` のような値があると、そこで読み込みが止まっていました。
-- **SPEC ファイル**：MCA スペクトルの行（`@A`）を測定点として読んでいました。
-- **強度だけの `.uxd`**：ファイルにある角度の情報を無視していました。
-
-#### データが失われる不具合の修正
+- **別のワークシートを参照する式の列**：参照先のワークシートがファイルの後ろの方にあると、プロジェクトを開いたときに値が消えていました。そのまま保存すると、空の列が保存されます。式は残っているので、**解析 → 再計算 → 保留中の再計算リンクを今すぐ更新**（`Ctrl+Shift+U`）を一度実行すれば、値が戻ります。
+- **列のコメントに入った制御文字**や、ワークシートの壊れた文字（どちらも貼り付けた文章に混じることがあります）があると、保存したファイルを開けませんでした。コメントが原因で開けなかったプロジェクトは、開けるようになりました。
+- **25,000,000 セルを超えるワークシート**：保存はできるのに、そのプロジェクトを開けませんでした。今は理由を表示して保存を断り、元のファイルを残します。行や列を増やす操作も、この上限で止まります。
+- **QtiPlot の `.qti` ファイル**：`Ctrl+S` を押すと、開けないファイルで上書きしていました。今は新しい名前を尋ねます。上書きしてしまったファイルも開けます。
+- **フォルダの中のワークシートが壊れたプロジェクト**：開こうとすると、応答しなくなっていました。今はエラーを表示します。
+- **小数点の記号が PC の設定と違う、古い SciDAVis 0.1.x と QtiPlot 0.9.0 のファイル**：数値が 0 や 1000 倍になっていました。今はファイルの中の書き方から判断します。`3,125` のような数値しかないファイルでは、これまでどおり PC の設定に従います。
+- **「元に戻す」で戻らなかったグラフ**：セルや列を文字や日付に変えたときのエラーバー、ヒストグラム、箱ひげ図、円グラフ、ベクトル図と、ヒストグラムのあるワークシートを閉じたときの曲線、3D グラフのデータが戻りませんでした。今は、数値でないセルだけを除いて、グラフを残します。
+- **すべての表やグラフの書き出し**：`Data` と `data` のように大文字と小文字だけが違う名前があると、最後の 1 つしか残りませんでした。今は番号を付けます。
 - 100 万行を超える表で、ワークシートのプロパティの OK を押すと、超えた行が消えていました。
 - 下方向へのコピーと、選択範囲への式の適用が、選んでいない列にも書き込んでいました。
 - 読み取り専用のプロジェクトに上書きしていました。また、無題のプロジェクトに別のプロジェクトを追加して保存すると、追加した元のファイルに上書きしていました。
@@ -232,52 +192,148 @@ Import
 - Python から渡した `True` / `False` が空のセルになり、同じ名前の列が 2 つある DataFrame では片方しか残りませんでした。
 - ノートで **選択範囲を削除** を使うと、ノート全体が消えていました。開いたばかりのノートで「元に戻す」を使ったときも、本文が消えていました。
 - Origin のプロジェクトを取り込んだ後、自分の `Book1` への操作が、取り込んだ同じ名前の表に向くことがありました。
-- 3D グラフの設定画面では、表示中のタブと軸の変更しか反映されませんでした。
-- 軸の設定画面を左軸で開くと、一部のページに下軸の設定が表示され、「適用」を押すと下軸の題と数値の書式が左軸に書き込まれていました。
-- 曲線を棒グラフに変えたり、棒グラフから戻したりすると、エラーバーが消えていました。
-- 軸の設定画面の「特殊な目盛りラベル」で、何も変えずに OK を押すと、軸の項目名が失われていました。開き直すまで気づけない状態でした。
+- 設定画面で設定が失われていました。3D グラフの設定では、表示中のタブと軸の変更しか反映されませんでした。軸の設定では、下軸の題と数値の書式が左軸に書き込まれることがあり、「特殊な目盛りラベル」で何も変えずに OK を押すと項目名が消えていました。
 - オブジェクトマネージャで軸を編集すると、丸めた範囲の値が書き戻されていました。「全パネル」では、1 つのパネルの範囲がほかのパネルにも写っていました。
+- 曲線を棒グラフに変えたり、棒グラフから戻したりすると、エラーバーが消えていました。
 - 表の TeX 出力で、`%` から後ろが行の終わりまで失われ、日本語が文字化けしていました。
-- 表のテンプレートで列名の `_` が `-` に変わり、式が列を見つけられなくなっていました。
-- テンプレートで表・行列・軸の設定の一部が失われ、テンプレートを使った一括作図では曲線のないグラフができていました。壊れたプリセットのファイルは上書きしていましたが、今は `<名前>.damaged` として残します。
+- テンプレートで、列名の `_` が `-` に変わり、表・行列・軸の設定の一部が失われ、一括作図では曲線のないグラフができていました。壊れたプリセットのファイルは上書きしていましたが、今は `<名前>.damaged` として残します。
+
+#### 3D グラフ
+
+普通の PC のグラフィックドライバーで描いたときの不具合です。画面でも、書き出した画像でも起きていました。
+- **軸の範囲を変えると**、箱が針のように細くなっていました。今は形が変わりません。細いまま保存したグラフは、**グラフ → フレームをウィンドウサイズに合わせる** で直ります。
+- **X がとても小さいデータ**（1e-15 程度）では何も描かれず、**Z が大きい棒グラフ**（1e6 程度）では棒が画面全体を埋めていました。
+- **欠損セル** や、関数の値がない点まで描いていました。今は穴になります。
+- **リボン** は等間隔に並んでいました。今は X の値の位置に描きます。
+- **SVG** では右端が切れ、点がとても小さくなっていました。Python から書き出した `.eps` は 90 度回っていました。
+- 棒、十字、円錐の大きさは、箱に対する割合で決めるようになりました。以前のグラフとは、見た目が少し変わることがあります。
+
+#### 誤っていた結果の修正
+
+解析全般
+- **データを直した後に計算し直されたフィット**（メニューやフィットの画面で行ったもの。既定では自動で計算し直します）：最初のフィットで指定した重み、固定値、上下限、範囲が使われていませんでした。以前の版で保存したプロジェクトにはこれらの設定が残っていないので、一度フィットをやり直してください。
+- **ずらして並べた曲線、0〜1 に正規化して表示した曲線**：ほとんどの解析が、元のデータではなく、ずらした値や正規化した値を使っていました。
+- **式のある列に書き込んだ値**：置換、削除、切り取り、選択範囲の正規化、行番号の入力と、Python からの書き込みでは、次の再計算で式の結果に戻っていました。
+- **重みや誤差の列でマスクしたセル**：マスクしても値を使っていました。今は、空のセルと同じようにその点を除きます。`fit_linear` と `fit_polynomial` では、結果の `notes` にそのことを書きます。
+
+引張試験
+- **途中で除荷・再負荷をしたデータ**：加工硬化の値が誤っていました（手元の例では、Hollomon の n が 0.068 のところ 0.139）。引張試験の解析が「破断」と判断して止まることもありました。今は除荷の部分を除いて計算し、警告を出します。
+- **Python の結果の `youngs_modulus_gpa`**：応力の単位が ksi、psi、kN/mm²、kgf/mm² のとき誤っていました。MPa、GPa、kPa、Pa では正しい値でした。
+
+統計
+- **ワイブル解析**：破壊か打ち切りかの欄が空、マスク、または読めない語の行を、破壊と数えていました。今はその行を除き、除いたことを知らせます。**Kaplan-Meier** では `Failure` や `Censored` などの語を読めず、生存率がずっと 1 の曲線になっていました。
+- **二元配置分散分析**：2 つの因子の組み合わせのうち、データのないものが 1 つでもあると、F 値と p 値が誤っていました。今は、この場合の主効果を Type II の平方和で計算し、結果の表にもそう書きます。
+- **0 以外の差と比べる 2 標本 t 検定**：「Diff − H0」とその信頼区間から H0 が引かれていませんでした。t 値と p 値は正しい値でした。
+- **分位点回帰**：0.01 より小さい、または 0.99 より大きい分位点を指定すると、実際には 0.01 か 0.99 で計算し、結果には指定した値を表示していました。
+- **Passing-Bablok 回帰**：小数のデータでは、同じデータを整数で表したときと、結果がわずかに違うことがありました。
+- **行の統計**（メニュー）：X の列と誤差の列まで計算に入っていました。今は選んだ列だけを使います。列を選ばないときは、X と誤差を除いた数値の列をすべて使います。
+
+フィットとピーク
+- **統計重み（1/|Y|）**：|Y| の最大値が 1 以上のデータでは、|Y| が 1 より小さい点の重みがすべて同じになり、Y の単位によって結果が変わっていました。Y = 0 の点には、0 を除いて最も小さい |Y| の重みを使うようにしました。
+- **ピーク積分**（面積、面積の割合、重心の表）：ベースラインのノイズを面積に足していたため、ベースラインが長いほど面積が大きくなり（手元の例では、16.0 のところ 16.7）、重心もずれていました。フィットで求めたピーク面積には影響ありません。
+- **`analyze_peaks` とバッチピーク解析の `PseudoVoigt`、`Voigt`、`PearsonVII`**：ピークの形を μ = 0.5、m = 2 に固定し、そのことを知らせていませんでした。形が違うピークでは、幅、高さ、面積が誤っていました。今は形もフィットします（全ピークで共通の値）。ピークアナライザでは、これまでどおり値を入力するか、μ を最適化するチェックを入れます。形を固定したときは、結果ログにそう書きます。
+- **2 本以上のピークの非線形曲線フィット**：「初期値自動推定」がすべてのピークに同じ初期値を入れるため、誤った位置に収束することがありました。また、`ExpDecay1` や `ExpGrowth` で保存したテーマを読み込むと `Boltzmann` になっていました。
+- **上下限を指定したフィット**：範囲がとても広いときや、真の値が限界の近くにあるとき、誤った値が「収束」と報告されることがありました。
+- **Python の `compare_datasets` とグローバルフィット**：`curves` を省くと、すでにあるフィット曲線までデータに数えていました。
+- **Y の列が同じで X の列が違う 2 本の曲線**：2 本目を解析したつもりでも、1 本目を解析していました。今は、画面では選んだ曲線を使い、Python ではエラーになります。
+- **データからパラメータが決まらないフィット**（平らなデータへのピーク、`a*b*x` のような式など）：「収束」と報告し、0 や意味のない大きさの標準誤差を付けていました。今は「収束していない」と報告し、誤差は空欄にします。同じように、重回帰では、互いに比例するような説明変数の標準誤差が小さすぎました。ロジスティック回帰では、2 群が完全に分かれるデータでも「収束」と報告していました。
+- **標準誤差**：3D 曲面フィットでは、X と Y がとても小さい、または大きいと、誤っているか、出ませんでした。折れ線フィットでは、折れ点の誤差が Y の単位によって変わっていました。X = 0 から遠いピーク（およそ 5e6 以上）では、中心とその誤差が誤ることがありました。
+- **陰関数（ODR）フィット**：X と Y の大きさが 1000 倍以上違うときや、測定点が楕円の短い弧にしかないとき、誤った楕円が「収束」と報告されることがありました。初期値を指定しない自分の式でも、同じことがありました。円のフィットでは、初期値が大きく外れていると、巨大な円になることがありました。
+- **ピークアナライザの `EMG` と `Asym2Sig`**：尾の長さはフィットせず、指定した値をそのまま使います。この既定値が、ピークの幅に関係なく 1.2（X の単位）になっていました。今の既定は「自動」で、代表的なピークの幅の半分を使います。
+- **数値として読めない入力**：Kissinger 解析（その後の値の組み合わせもずれていました）、ピークアナライザ、陰関数フィットで、知らせずに飛ばすか 0 とみなしていました。
+- **とても小さい数値のデータ**（列の単位でおよそ 1e-9 以下。m で書いた長さや A で書いた電流など）：フィット、ピーク解析、分散分析の図、曲線の積み重ねなどで、値が誤る、ピークが見つからない、図が空になる、といったことがありました。
+
+信号処理、曲線の計算、列の式
+- **列の式**：`erfz` などの特殊関数は、結果がほぼ 0 になるところで空のセルを返し、それを含む和も空になっていました。`asinh` と `atanh` は、大きい負の数やとても小さい数で誤っていました（`asinh(-3e7)` が -17.91 ではなく -18.02）。`round` は、小数点以下 15 桁を超える指定で誤っていました（`round(1.6e-19,22)` が 0）。数式の曲線やフィットの式でも同じです。
+- **列の名前を `e`、`pi`、`i`、`j` に変えたとき**：その列を使う式が、知らせずに定数や行番号を使っていました。
+- **自分の列の上の行を使う式**（累積和など）：直前に計算した値を読めていませんでした。
+- **X が大きい順に並んだ等間隔データの FFT**：位相が誤っていました。振幅は正しい値でした。
+- **行列のガウシアンフィルタ**：sigma がおよそ 21 を超えると、指定より弱くしか平滑化していませんでした。メディアンフィルタも、半径が 32 を超えると同じでした。**間引き** では、32 分の 1 より粗くすると、実際にはない信号が混じっていました。
+- **測定点と測定点の間を限界にした積分**：限界の内側にある最後の点までしか積分せず、面積が小さくなっていました（手元の例では、18 のところ 16）。
+- **ガジェット**：X が対数軸のとき、クイックシグモイドの EC50 が誤っていました。クイックフィット、クイックピーク、立ち上がり時間、FFT、微分、補間では、枠の上下にはみ出した点を除いていました。画像プロファイルと 2 次元積分では、空のセルを 0 としていました。カーソルは、曲線の端より外でも端の値を表示していました。交点検出では、ずらした曲線や正規化した曲線を見えている位置のまま使っていましたが、今は元のデータを使います。
+- **画面の「指定 X に対する Y」**：X が途中で折り返す曲線（ループ）で、行きと帰りの間の値を返していました。今は、それぞれの値を並べて表示します。
+- **曲線の平均**：曲線が 1 本しかない範囲の標準偏差を 0 としていました。今は空欄にします。
+- **ワークシートの列の畳み込みと逆畳み込み**：結果の最後に余分な行が付き、そこに実際にはないピークが出ていました。
+- **数式の曲線の上下移動**（曲線移動）：移動した量が、式の最後の項にしか反映されていませんでした。
+- **IIR フィルタ**：サンプリング周波数の 1/2000 より低い遮断周波数は、知らせずにその値まで引き上げていました（1000 Hz のデータで 0.02 Hz を指定すると 0.5 Hz）。サンプリング周波数の半分にごく近い値も、同じように引き下げていました。
+- **ワークシートの列の FFT、相関、畳み込み**：空のセルを 0、マスクしたセルをデータとして数えていました。曲線の FFT では、間隔を指定し、Y に空のセルがあると、周波数の軸がずれていました。
+- **行列へ変換、三角図**：セルに表示された桁（ふつう 6 桁）の値を使い、空のセルを 0 にしていました。行列に貼り付けた空のセルや文字も、0 になっていました。
+
+図
+- **データを直しても変わらなかった曲線**：ヒストグラムに重ねた正規分布・対数正規分布・累積の曲線と、`fill_between` の帯と差の曲線が、元の形のまま残っていました。今はデータに合わせて変わります。以前の版で保存したプロジェクトでは変わらないままなので、作り直してください。
+- **ヒストグラムと 2 次元ヒストグラム**：区間の境界と同じ値が、1 つ下の区間に数えられることがありました（区間の幅が 0.1 のときの 0.3 など）。また、「作図の詳細」で設定を変えると、いちばん小さい値が集計から外れることがありました。
+- **文字の列から付けたエラーバー**（`±0.5` のようなセル）：行番号を誤差として描いていました。
+- **Python から作る 100 % 積み上げ棒**：軸が 136 % かそれ以上まで伸びていました。今は 100 % で終わります。
+- **ヒートマップ**：最大で 1/8 セル、色のブロックで描いた画像と相関行列では 1/4 セル、位置がずれていました。
+- **XYZ の列から描く等高線、ヒートマップ、3D 曲面**：X と Y の範囲が大きく違うと、縞模様の図になっていました。
+- **マスクしたセル**：XYZ の列から描く図、メニューから描く Q-Q、パレート図、極座標、三角図、グループ別の箱ひげ図、色付き散布図の色の範囲、0〜1 に正規化した曲線で使われていました。Q-Q とパレート図は、セルに表示された桁の値で計算していました。
+- **別のワークシートのデータ**：グラフ、行列、ノートが手前にあるときに、積み上げ棒・積み上げ面、バブル、散布図行列、グループ別の箱ひげ図、極座標を描くと、別のワークシートを使うことがありました。複数パネルとバブルチャートは、行を選んでいても、すべての行を描いていました。
+- **右軸の曲線の信頼楕円**：左軸に描かれ、左軸の範囲まで変わっていました。
+- **Kaplan-Meier 曲線** は階段ではなく斜めの線で、**X が対数軸のグラフのフィット曲線** は最初の数桁が直線で描かれていました。数値は正しい値でした。保存してある Kaplan-Meier のグラフは、作り直してください。
+- **データを直した後のグラフ**：円グラフの凡例に、古い名前と割合が残っていました。直した項目名は、プロジェクトを開き直すと元に戻っていました。軸を共有する複数パネルでは、数字が出ているのは外側のパネルだけなのに、1 つのパネルの範囲だけが変わることがありました。
+- **軸の数字**：狭い範囲では、誤った値に丸められることがありました（0.5 刻みの目盛りが 60000、60000、60001 など）。数値表記の「工学単位換算」は、知らせずに数値を割っていました（1500 が 1.5。今は 1.5k）。
+- **日付だけを表示する日時軸**：日本では、目盛りがその日の 21:00 の位置にありました。**積み上げ棒** では、X のない行が行番号の位置に描かれていました。**積み上げ面** は、縦軸が 0 から始まっていませんでした。
+- **Bland-Altman、主成分分析、アレニウスなどの解析のグラフ**：プロジェクトを開き直すまで、点が線で結ばれて表示されていました。
+- **VASP のバンド図の画面**：例として入っていた k 点の位置とラベルが、消さない限りそのまま描かれていました。
+- **Python の 3D グラフ**：約 1500 行を超える表では 1 点だけのピークが消えることがあり、軸の範囲の指定も効いていませんでした。`to_python_script()` は、いつも先頭の 3 列の散布図として書き出していました。
+
+読み込み
+- **列名と間違えた最初のデータ行**：列名（と単位）の下にある `RT,250,300` のような行と、見出しのないログの、日付や時刻で始まる 1 行目を、列名として読んでいました。
+- **小数点のカンマ**：日本語や英語の数値設定では、貼り付けた `0,125` や、文字から数値に変えた `0,125` を 125 と読んでいました。ドイツ語の設定では、`1,234` を 1234 と読んでいました。
+- **年が 2 桁の日付**：1900 年代と読み、`26/12/24` はどの列でも日が先とみなしていました。今は 1950〜2049 年と読み、日・月・年の順は列全体から判断します。
+- **`sigma`、`sigma_y` などの名前の列**：直前の列の誤差とみなされ、グラフに描かれませんでした。
+- **CSV、テキスト、Excel**：最初のデータ行がすべて欠損のときや、備考の列に見出しがないときに列名が失われ、`A1, N/A, N/A` のような 1 件目のデータが消え、タブ区切りの `Al 7075` のような文字が空白で分かれていました。
+- **元ファイルの読み直し（`Ctrl+4`）**：最初に読み込んだときの設定を使わず、`007` が 7 になったり、データの行が列名になったりしていました。
+- **Origin のファイル**：行列の欠損セルが 0 になっていました。`.opju` では、ワークブックのシートが 1 つの表にまとめられ、データの後ろに 0 の行が付いたり、列名が別の列に付いたりすることがありました。文字の列と多くの行列は読めず、時刻からミリ秒が落ちていました。
+- **VASP の `DOSCAR`**：非共線の計算では、磁化の成分を s、p、d の状態密度に足していました。また、`0.1234-102` のような値があると、そこで読み込みが止まっていました。
+- **SPEC と `.uxd` のファイル**：SPEC では MCA スペクトルの行（`@A`）を測定点として読み、強度だけの `.uxd` ではファイルにある角度の情報を無視していました。
 
 #### 異常終了の修正
 - メニューから開いた画面やメッセージを閉じた後、画面より縦に長いダイアログを開いたとき、ダイアログを開いたまま元のグラフやワークシートを閉じたときに落ちることがありました。
 
 #### グラフと画面
-- 軸より長い軸の題が切れていました。今は、レイヤーに収まる長さなら全体を描きます。新しく作る Kaplan-Meier、ROC、Q-Q などの図は、必要なときに題の文字を小さくします。左右 2 軸、色付き散布図、2 次元ヒストグラムは、必要なときに目盛りの数字を小さくします（9 pt まで）。
-- セルを直した後に、凡例がデータに重なることがなくなりました。極点図で表示した軸は、消えずに残ります。枠を「原点交差軸」にしても、曲線が使っている右軸と上軸は残ります。
-- 結果の枠、hkl のラベル、有意差のラベルは、動かした位置に残ります。新しく作るアレニウス、Kissinger、Williamson-Hall のグラフでは、凡例と結果の枠がデータに重ならなくなりました。
-- 新しく作る積み上げ棒グラフで、凡例が棒に重ならなくなりました。ただし、メニューから作る 100 % 積み上げと、一部の横棒では重なることがあります。
-- 列の見出しの変更を元に戻しても、列の幅が変わらなくなりました。標準偏差や標準誤差で指定した箱とひげが、軸の外に切れなくなりました。
-- パレート図の棒に項目名を付け、結果の表に `Category` の列を加えました。散布図行列は、線ではなく点で描きます。7 列目以降を省いたときは、その列名を知らせます。
-- スタイルプリセットの「現在のグラフから作成」で、枠の種類が正しく保存されます。プロジェクトを開いた直後から、オブジェクトマネージャにレイヤーが表示されます。
-- 押しても何も起きなかった作図ボタンと曲線の計算が、理由を表示します。点が足りずに空になる 3D グラフでも、理由を表示します。
+- **棒グラフの凡例** が、棒に重ならなくなりました。100 % 積み上げと、凡例が大きいときは、枠の右側に置きます。このとき、mm で決めたページは横に広がります。
+- **解析の結果の枠と凡例**：Tauc、ナイキスト、Williamson-Hall、Considère、Kocks-Mecking、アレニウス、Kissinger、引張のグラフで、枠からはみ出さず、データにも重ならないようにしました。そのために、行を折り返したり、軸を長くしたりすることがあります。結果の枠、hkl のラベル、有意差のラベルは、動かした位置に残ります。
+- **軸の題**：軸より長くても、レイヤーに収まる長さなら全体を描きます。新しく作る Kaplan-Meier、ROC、Q-Q、左右 2 軸、色付き散布図、2 次元ヒストグラムなどは、必要なときに文字を小さくします。列名から自動で付いた題は、列名や単位を消すと一緒に消えます。
+- **上付き文字と改行の両方がある題** を正しく描きます。`^{-1}` や `_{x}` は、カラーバーの題でも使えます。
+- **論文用のプリセット** が `(MPa)` を `/ MPa` に直すのは、単位のときだけになりました。`Yield (theoretical)` はそのまま残ります。
+- **オプションの画面で何も変えずに OK を押すと**、次に起動したときから、85 mm のページに 22 pt の文字で描いていました。
+- **設定したとおりに残るようになったもの**：Python から題や目盛りを変えたときの、比を固定した枠。軸の途中を省略したときの対数軸。書式の貼り付けでの右軸の色。開き直した後や元に戻した後の、矢印・文字・画像の重なり順。1.2 のような等高線の太さ。極点図で表示した軸。列の見出しの変更を元に戻したときの列の幅。
+- **セルを直した後** に、凡例がデータに重ならなくなりました。フィルタをかけた信号を計算し直しても、結果のワークシートと、そこに足した列が残ります。
+- **フィットの残差、ピーク積分、パラメータのワークシート** は計算し直しません。データを変えると、古くなった印の `[Stale]` がラベルに付きます。
+- パレート図の棒に項目名を付け、結果の表に `Category` の列を加えました。散布図行列は点で描き、7 列目以降を省いたときは、その列名を知らせます。
+- 枠を「原点交差軸」にしても、曲線が使っている右軸と上軸は残ります。スタイルプリセットの「現在のグラフから作成」で、枠の種類が正しく保存されます。標準偏差や標準誤差で指定した箱とひげが切れなくなりました。
+- 何も起きなかった作図ボタンや曲線の計算、空になる 3D グラフで、理由を表示します。`Ctrl+4` はファイルを開いた直後から使えます。オブジェクトマネージャには、プロジェクトを開いた直後からレイヤーが並びます。
 - 「全プロットを印刷」で、先頭に白紙が出なくなり、ページ範囲の指定が効くようになりました。
 
 #### スクリプトに影響する変更
-- 次のものは、黙って無視したり直したりせず、エラーになります。`shared_params` と `compare_models` の知らない名前、`export` の知らない拡張子、知らない `codec`、範囲外の IIR の遮断周波数、`fsd` の 0 以下の `gamma` と 1〜4 以外の `k`、`plot_polar` の知らない `style`、`.pptx` で終わらない `to_pptx` の保存先、異なる X の値が係数の数より少ない `fit_polynomial`、`app.call` で別の引数名を使ったウィンドウの指定（`table` の代わりに `name` など）。
+- 次のものは、黙って無視したり直したりせず、エラーになります。`shared_params` と `compare_models` の知らない名前、`export` の知らない拡張子、知らない `codec`、`plot_polar` の知らない `style`、範囲外の IIR の遮断周波数、`fsd` の 0 以下の `gamma` と 1〜4 以外の `k`、`.pptx` で終わらない `to_pptx` の保存先、異なる X の値が係数の数より少ない `fit_polynomial`、`app.call` で別の引数名を使ったウィンドウの指定（`table` の代わりに `name` など）。
+- 型の違う値をエラーにする引数が、大幅に増えました。`describe_api` でも、それらの引数を調べられます。
+- `import_csv` は、日付や時刻で始まる 1 行目をデータとして読みます。列名のときは `header=True` を指定してください。列名と単位の下にある `Run,1,2` のような行も、データになります。
+- `save_project` は、25,000,000 セルを超えるワークシートがあるとエラーになります。
+- `merge_graphs` は、`rows` と `cols` の片方だけの指定にも従います（以前は無視していました）。
+- `fit_linear` の `n` は、実際に使った点の数です。`fit_linear`、`fit_polynomial`、`weibull` は、除いた点があると、結果の `notes` で知らせます。
+- `set_curve_style(y_axis=...)` は、エラーバーも一緒に移します。`set_3d_options` の `scale` は、同じ呼び出しで指定した範囲の後に適用します。
+- `plot_stacked_bars(legend=False)` で凡例を隠せます。`percent_100` を使わないときは、凡例の場所を空けるために、値の軸の上限を大きくすることがあります。
 - `fit_global`、`compare_datasets`、`batch_peaks`、`average_curves` は、`curves` で指定しない限り、フィット曲線と数式の曲線を除きます。
 - `analyze_peaks` と `batch_peaks` は、`PseudoVoigt`、`Voigt`、`PearsonVII` の形もフィットします。以前と同じ計算にするには、`analyze_peaks` で `voigt_mu=0.5` か `pearson_m=2` を指定してください。形を固定したかどうかは、結果の `shape_fixed` で分かります。
+- `EMG` のピークの尾の長さは、代表的なピークの幅の半分に固定します。自分で決めるときは `tail_tau` を指定してください。2 項と 3 項の指数減衰は、初期値をデータから決めるようになったため、モデル比較の順位が変わることがあります。
 - 点が足りないとき、`fit_implicit_odr` はエラーになります（以前は 0 を返していました）。`compare_models` は、そのモデルを理由とともに最後に並べます（以前は表に出ませんでした）。ほかのフィットでは、`convergence_message` か `message` に理由が入ります。
+- データから決まらないパラメータがあると、`converged` は `False`、その誤差は `None` になり、`convergence_message` にパラメータの名前が入ります。`fit_nonlinear` と `fit_surface_3d` では `ok` も `False` になります。
 - `set_cell`、`set_column`、`set_data_dict`、`paste_tsv` は、書き込んだ行の式を外します。
 - ずらして並べた曲線では、`x_min`、`x_max` と `lookup_xy` の `x` は、ずらした位置ではなく元のデータの値です。
-- `plot_xy` と `add_error_bars` は、文字の列を誤差に指定するとエラーになります。`average_curves` の標準偏差は、曲線が 1 本しかない範囲では空欄です（以前は 0）。`plot_stacked_bars` は、凡例の場所を空けるために値の軸の上限を大きくすることがあります。
+- `plot_xy` と `add_error_bars` は、文字の列を誤差に指定するとエラーになります。`average_curves` の標準偏差は、曲線が 1 本しかない範囲では空欄です（以前は 0）。
 - `set_colorbar` と `plot_color_scatter` では、`z_min` と `z_max` の片方だけでも指定できます（以前は無視していました）。`attach_gadget` は X の片方の限界だけでも指定でき、Y を指定しなければすべての点を使います。`set_gadget_roi` は、指定しなかった値を変えません。X が対数軸のとき、`quick_sigmoidal` の結果の表では、傾きの名前が `dx_SlopeWidth_log10X` になります。
-- `fit_implicit_odr` と、一定値のデータのピーク解析は、収束したかどうかを `converged` で正しく返します。データから決まらないパラメータがあると、`converged` は `False`、その誤差は `None` になり、`convergence_message` にパラメータの名前が入ります。`fit_nonlinear` と `fit_surface_3d` では `ok` も `False` になります。
 - `plot_xy`、`add_curve`、`plot_double_y`、`plot_waterfall` は、X が文字として入った日付のとき `UserWarning` を出します。点が日付の間隔に関係なく等間隔に並ぶためです。`plot_3d_matrix` と `plot_3d_xyz` は、グラフが空になるときに出します。
 - ラベルの列では、`get_meta` が `Label` を返します（以前は `None`）。`plot_designation="Label"` の指定も効くようになりました。
 - Origin のファイルのシートは、1 枚ずつ別の表になります（`Book1`、`Book1@2`）。`.opj` の列のラベルは、コメントではなくロングネームと単位に入ります。`.opju` を読んだ結果には、取り込まれなかったものが入ります。
 - `fit_polynomial` がグラフに式を書くのは、`show_legend=True` のときだけです。
 - `share_x` / `share_y` を使うと、パネルの軸の範囲がそろいます。凡例の `outside_right` は紙面を広げることがあります。`add_shaded_band` と `fill_between` は、色だけを指定しても半透明のままです。
-- Python でも、`EMG` のピークの尾の長さは、代表的なピークの幅の半分に固定します。自分で決めるときは `tail_tau` を指定してください。2 項と 3 項の指数減衰は、初期値をデータから決めるようになったため、モデル比較の順位が変わることがあります。
 - 複数行の題は、この版で保存したファイルを古い版で開くと、改行が `&#10;` と表示されます。
 
 #### ドキュメント
 - ドキュメントを書き直しました。README を短くし、設定早見表と Python API 一覧を分けました。
 - `app.describe_api` の既定値に、実際の動作と違うものがありました。`anova_oneway` で `posthoc` を省いたときの多重比較は、Tukey と書かれていましたが、実際には以前から Holm です。`analyze_peaks` も `PseudoVoigt` と `als` と書かれていましたが、実際には `Gauss` と `linear` です。論文の方法の欄にこの既定値を書いた方は確かめてください。
-
----
 
 ## v1.1.0 (2026-12-25)
 
