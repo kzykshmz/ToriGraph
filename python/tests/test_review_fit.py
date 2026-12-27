@@ -984,3 +984,30 @@ def test_global_fit_with_an_undetermined_parameter_is_not_converged(tg_app):
     g = tg_app.plot_xy(t, "X", ["A", "B"]).name
     res = tg_app.fit_global(graph=g, model="Gauss", shared_params=["w"])
     assert not res["converged"] and "w" in res["convergence_message"], res
+
+
+def _odr(app, xy, **kw):
+    t = _table(app, X=xy[0], Y=xy[1])
+    return app.fit_implicit_odr(table=t, x_col="X", y_col="Y", plot_curve=False, **kw)
+
+
+def test_fits_with_too_few_points_say_so(tg_app):
+    x, y = [0.0, 1.0, 2.0, 3.5], [1.0, 2.5, 2.0, 4.0]
+    for model in ("ellipse", "superellipse"):
+        with pytest.raises(tg.ToriGraphError, match="requires >= 5 points"):
+            _odr(tg_app, (x, y), model=model)
+    t = _table(tg_app, X=x[:3], Y=[1, 0, 2], Z=y[:3], W=[2 * v for v in y[:3]])
+    col = dict(table=t, x_col="X", y_col="Y", z_col="Z")
+    assert "4" in tg_app.fit_surface_3d(model="plane", **col)["convergence_message"]
+    g = tg_app.plot_xy(t, "X", ["Z", "W"]).name
+    res = tg_app.fit_global(graph=g, model="Gauss", shared_params=["w"])
+    assert not res["ok"] and "4" in res["convergence_message"], res
+    assert tg_app.compare_datasets(graph=g, model="Gauss")["message"]
+    assert tg_app.fit_mlr(table=t, x_cols=["X", "Y", "W"], y_col="Z")["message"]
+    assert tg_app.fit_logistic(table=t, x_cols=["X", "Z"], y_col="Y")["convergence_message"]
+    res = tg_app.compare_models(models=["Gauss", "Linear"], table=t, x_col="X", y_col="Z")["comparison"]["data"]
+    assert [r["Model"] for r in res] == ["Linear", "Gauss"], res
+    assert res[1]["Rank"] is None and "4" in res[1]["Convergence"], res
+    t = _table(tg_app, X=[0, 1, 0, 1], Y=[0, 0, 1, 1], Z=[1, 2, 3, 5])
+    res = tg_app.fit_surface_3d(model="gaussian2d", table=t, x_col="X", y_col="Y", z_col="Z")
+    assert not res["ok"] and "7" in res["convergence_message"], res

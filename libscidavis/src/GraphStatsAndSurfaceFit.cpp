@@ -1448,17 +1448,23 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
                   int outRows, int outCols)
 {
     GraphStatsAndSurfaceFit::SurfaceFitResult out;
-    if (!app || ctx.z.size() < 4)
+    if (!app)
         return out;
     Fit::registerJapaneseStrings();
+    if (ctx.z.size() < 4) {
+        out.convergenceNote = Fit::tooFewPointsMessage(4);
+        return out;
+    }
     app->setProperty("torigraph_last_surface_fit_error", QVariant());
 
     std::vector<double> initParams;
     buildInitialSurfaceParameters(ctx, initParams);
     const size_t p = static_cast<size_t>(ctx.paramNames.size());
     const size_t n = ctx.z.size();
-    if (p == 0 || n < p)
+    if (p == 0 || n < p) {
+        out.convergenceNote = Fit::tooFewPointsMessage(static_cast<int>(p));
         return out;
+    }
     if (ctx.model == GraphStatsAndSurfaceFit::Custom2D && !ctx.ensureParser()) {
         app->setProperty("torigraph_last_surface_fit_error",
                          ctx.parserError.isEmpty() ? QStringLiteral("Invalid custom 2D formula")
@@ -1466,6 +1472,9 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
         if (app->writeFitResultsToLog && !isNonInteractiveApp(app))
             app->updateLog(QStringLiteral("[3D Surface Fit Error: ") + baseName
                            + QStringLiteral("] ") + ctx.parserError + QStringLiteral("\n"));
+        out.convergenceNote = ctx.parserError.isEmpty()
+                ? QStringLiteral("Invalid custom 2D formula")
+                : ctx.parserError;
         return out;
     }
 
@@ -1592,6 +1601,9 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
         out.converged = false;
         out.rSquare = 0.0;
         out.adjRSquare = 0.0;
+        out.convergenceNote = ctx.parserError.isEmpty()
+                ? QStringLiteral("Surface formula evaluation failed")
+                : ctx.parserError;
         return out;
     }
 
@@ -2155,9 +2167,6 @@ GraphStatsAndSurfaceFit::SurfaceFitResult GraphStatsAndSurfaceFit::fitSurfaceXYZ
         ctx.yMax = std::max(ctx.yMax, vy);
     }
 
-    if (ctx.z.size() < 4)
-        return empty;
-
     const int side = std::clamp(gridSide, 4, 512);
     return runSurfaceFitCore(app, ctx, srcTable->name(), side, side);
 }
@@ -2200,9 +2209,6 @@ GraphStatsAndSurfaceFit::SurfaceFitResult GraphStatsAndSurfaceFit::fitSurfaceMat
             ctx.z.push_back(pz);
         }
     }
-
-    if (ctx.z.size() < 4)
-        return empty;
 
     return runSurfaceFitCore(app, ctx, srcMatrix->name(), rows, cols);
 }
@@ -4483,6 +4489,9 @@ void GraphStatsAndSurfaceFit::showSurfaceFitDialog(ApplicationWindow *app)
 
     if (appGuard && res.fittedMatrix)
         appGuard->plotColorMap(res.fittedMatrix);
+    else if (appGuard && !res.convergenceNote.isEmpty())
+        execSafeMessageBox(QMessageBox::Warning, appGuard.data(),
+                           QObject::tr("3D Surface Fit (XYZ / Matrix)"), res.convergenceNote);
 }
 
 void GraphStatsAndSurfaceFit::show2DPeakDialog(ApplicationWindow *app)

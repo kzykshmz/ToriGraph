@@ -2032,8 +2032,14 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
         if (!d_model_name.isEmpty())
             loader.d_model_name = d_model_name;
         if (!loader.setDataFromCurve(uniqueCurveTitles[m], d_graph) || loader.error()
-            || loader.x().empty())
+            || loader.x().empty()) {
+            const QwtPlotCurve *c = d_graph->curve(uniqueCurveTitles[m]);
+            if (c && c->dataSize() < loader.d_min_points) {
+                d_convergence = TooFewPoints;
+                d_points_needed = loader.d_min_points;
+            }
             return false;
+        }
 
         ctx.curvesX[size_t(m)] = loader.x();
         ctx.curvesY[size_t(m)] = loader.y();
@@ -2140,8 +2146,11 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
     }
 
     const size_t n_free = ctx.freeSlots.size();
-    if (n_active_total < std::max<size_t>(1, n_free))
+    if (n_active_total < std::max<size_t>(1, n_free)) {
+        d_convergence = TooFewPoints;
+        d_points_needed = int(std::max<size_t>(1, n_free));
         return false;
+    }
 
     MyParser parser;
     double var_x = 0.0;
@@ -2704,8 +2713,13 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
     }
 
     const size_t n_free = ctx.freeSlots.size();
-    if (n < std::max<size_t>(1, n_free))
+    if (n < std::max<size_t>(1, n_free)) {
+        d_convergence = TooFewPoints;
+        d_points_needed = int(std::max<size_t>(1, n_free));
+        chi_2 = -1.0;
+        d_results.assign(d_p, std::numeric_limits<double>::quiet_NaN());
         return false;
+    }
 
     MyParser parser;
     double var_x = 0.0, var_y = 0.0;
@@ -3332,7 +3346,9 @@ void NonLinearFit::showGlobalFitDialog(ApplicationWindow *app, Graph *g)
     if (!fitOk) {
         if (!isNonInteractiveFit(safeApp.data())) {
             execSafeMessageBox(QMessageBox::Warning, safeApp.data(), tr("Global Curve Fit"),
-                               tr("Global nonlinear curve fit failed."));
+                               fitterGuard.ptr->convergenceState() == TooFewPoints
+                                       ? fitterGuard.ptr->convergenceMessage()
+                                       : tr("Global nonlinear curve fit failed."));
         }
     } else if (!fitterGuard.ptr->converged() && !isNonInteractiveFit(safeApp.data())) {
         execSafeMessageBox(QMessageBox::Warning, safeApp.data(), tr("Global Curve Fit"),
@@ -3418,8 +3434,11 @@ void NonLinearFit::showImplicitFitDialog(ApplicationWindow *app, Graph *g)
             execSafeMessageBox(QMessageBox::Warning, safeApp.data(), tr("Implicit / ODR Fit"),
                                fitterGuard.ptr->convergenceMessage());
     } else if (!isNonInteractiveFit(safeApp.data())) {
-        execSafeMessageBox(QMessageBox::Warning, safeApp.data(), tr("Implicit / ODR Fit"),
-                           tr("Implicit ODR curve fit failed. Check formula and initial guesses."));
+        execSafeMessageBox(
+                QMessageBox::Warning, safeApp.data(), tr("Implicit / ODR Fit"),
+                fitterGuard.ptr->convergenceState() == TooFewPoints
+                        ? fitterGuard.ptr->convergenceMessage()
+                        : tr("Implicit ODR curve fit failed. Check formula and initial guesses."));
     }
 }
 

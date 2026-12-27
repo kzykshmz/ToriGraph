@@ -2425,6 +2425,10 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (lr.separated)
             outResult[QStringLiteral("convergence_message")] =
                     PiecewiseAndRobustFit::logisticSeparationMessage();
+        else if (!lr.converged)
+            outResult[QStringLiteral("convergence_message")] = QObject::tr(
+                    "Logistic regression could not converge (ensure Y has two distinct binary "
+                    "outcomes and sufficient valid rows).");
         outResult[QStringLiteral("betas")] = toJsonArray(lr.betas);
         outResult[QStringLiteral("std_errors")] = toJsonArray(lr.stdErrors);
         outResult[QStringLiteral("wald_z")] = toJsonArray(lr.waldZ);
@@ -2464,6 +2468,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 enforceArialGraphFonts(lg);
         }
         outResult[QStringLiteral("ok")] = mlr.valid;
+        if (!mlr.valid)
+            outResult[QStringLiteral("message")] = QObject::tr(
+                    "Multiple linear regression failed (insufficient valid rows).");
         outResult[QStringLiteral("betas")] = toJsonArray(mlr.betas);
         outResult[QStringLiteral("std_errors")] = toJsonArray(mlr.stdErrors);
         outResult[QStringLiteral("t_values")] = toJsonArray(mlr.tValues);
@@ -2606,6 +2613,14 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             throwInvalidParams(
                     QStringLiteral("Unknown implicit ODR model '%1' (expected 'circle'|'ellipse'|'superellipse'|'custom').")
                             .arg(rawModelStr));
+        }
+
+        if (int(xv.size()) < pNames.size()) {
+            throwInvalidParams(QStringLiteral("Implicit ODR fit of %1 parameters requires >= %1 "
+                                              "points (curve '%2' has %3).")
+                                       .arg(pNames.size())
+                                       .arg(curveTitle)
+                                       .arg(xv.size()));
         }
 
         if (params.contains(QStringLiteral("initial_values"))) {
@@ -2869,6 +2884,10 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 : QStringLiteral("ExpDec1");
         const auto dc = PiecewiseAndRobustFit::compareDatasets(d_app, g, curveTitles, modelName);
         outResult[QStringLiteral("ok")] = dc.valid;
+        if (!dc.valid)
+            outResult[QStringLiteral("message")] = QObject::tr(
+                    "Dataset comparison failed (insufficient degrees of freedom or model "
+                    "mismatch).");
         outResult[QStringLiteral("rss_shared")] = safeJsonDouble(dc.rssShared);
         outResult[QStringLiteral("df_shared")] = dc.dfShared;
         outResult[QStringLiteral("rss_separate")] = safeJsonDouble(dc.rssSeparate);
