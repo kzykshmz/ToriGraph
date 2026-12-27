@@ -310,6 +310,21 @@ double inverseStandardNormalCDF(double p)
 
 } // anonymous namespace
 
+void ApplicationWindow::warnIfEmpty3DPlot(Graph3D *plot)
+{
+    if (!plot || plot->hasData() || isNonInteractiveContext(this))
+        return;
+    int xCol = -1, yCol = -1, zCol = -1;
+    QString reason;
+    if (plot->matrix())
+        reason = tr("The plot is empty: a 3D plot needs a matrix with at least 2 rows and 2 columns.");
+    else if (plot->plottedColumns(xCol, yCol, zCol) && yCol < 0)
+        reason = tr("The plot is empty: a ribbon needs at least 2 rows with numbers in both columns.");
+    else
+        reason = tr("The plot is empty: no row has numbers in all of the columns X, Y and Z.");
+    SafeModal::warning(this, tr("Plot error"), reason);
+}
+
 void ApplicationWindow::plot3DRibbon()
 {
     if (!activeWindow() || !activeWindow()->inherits("Table"))
@@ -319,7 +334,7 @@ void ApplicationWindow::plot3DRibbon()
     if (table->selectedColumns().count() == 1) {
         if (!validFor3DPlot(table))
             return;
-        dataPlot3D(table, table->colName(table->firstSelectedColumn()));
+        warnIfEmpty3DPlot(dataPlot3D(table, table->colName(table->firstSelectedColumn())));
     } else if (!isNonInteractiveContext(this))
         SafeModal::warning(this, tr("Plot error"),
                              tr("You must select exactly one column for plotting!"));
@@ -357,7 +372,8 @@ void ApplicationWindow::plot3DBars()
         if (table->selectedColumns().count() == 1) {
             if (!validFor3DPlot(table))
                 return;
-            dataPlotXYZ(table, table->colName(table->firstSelectedColumn()), Graph3D::Bars);
+            warnIfEmpty3DPlot(dataPlotXYZ(table, table->colName(table->firstSelectedColumn()),
+                                          Graph3D::Bars));
         } else if (!isNonInteractiveContext(this))
             SafeModal::warning(this, tr("Plot error"),
                                  tr("You must select exactly one column for plotting!"));
@@ -377,7 +393,8 @@ void ApplicationWindow::plot3DScatter()
         if (table->selectedColumns().count() == 1) {
             if (!validFor3DPlot(table))
                 return;
-            dataPlotXYZ(table, table->colName(table->firstSelectedColumn()), Graph3D::Scatter);
+            warnIfEmpty3DPlot(dataPlotXYZ(table, table->colName(table->firstSelectedColumn()),
+                                          Graph3D::Scatter));
         } else if (!isNonInteractiveContext(this))
             SafeModal::warning(this, tr("Plot error"),
                                  tr("You must select exactly one column for plotting!"));
@@ -397,7 +414,8 @@ void ApplicationWindow::plot3DTrajectory()
         if (table->selectedColumns().count() == 1) {
             if (!validFor3DPlot(table))
                 return;
-            dataPlotXYZ(table, table->colName(table->firstSelectedColumn()), Graph3D::Trajectory);
+            warnIfEmpty3DPlot(dataPlotXYZ(table, table->colName(table->firstSelectedColumn()),
+                                          Graph3D::Trajectory));
         } else if (!isNonInteractiveContext(this))
             SafeModal::warning(this, tr("Plot error"),
                                  tr("You must select exactly one column for plotting!"));
@@ -5461,6 +5479,7 @@ void ApplicationWindow::plot3DMatrix(int style)
 
     emit modified();
     QApplication::restoreOverrideCursor();
+    warnIfEmpty3DPlot(plot);
 }
 
 void ApplicationWindow::plotGrayScale()

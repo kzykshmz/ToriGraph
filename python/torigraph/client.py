@@ -201,6 +201,12 @@ def _parse_tcp_port(port_s: str, endpoint: str) -> int:
     return port
 
 
+def _emit_warnings(result: Any) -> None:
+    """Raise the ``warnings`` of a plot result as ``UserWarning`` at the caller of the SDK method."""
+    for message in result.get("warnings", []):
+        warnings.warn(message, UserWarning, stacklevel=3)
+
+
 def _is_missing_scalar(value: Any) -> bool:
     """Detect None, NaN/Inf floats, and duck-typed pandas/numpy NA/NaT scalars without imports."""
     if value is None:
@@ -5483,6 +5489,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_3d_xyz(
@@ -5512,8 +5519,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
-        for message in res.get("warnings", []):
-            warnings.warn(message, UserWarning, stacklevel=2)
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_3d_function(

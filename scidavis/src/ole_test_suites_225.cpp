@@ -24,11 +24,13 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 
+#include <functional>
 #include <memory>
 
 namespace {
@@ -1679,6 +1681,60 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
                      "225s: one Undo brings the label role back");
         }
         app.setHeadlessMode(true);
+        app.saved = true;
+    }
+
+    // 225t: a 3D plot whose data are too small to draw says so instead of showing an empty box
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        auto messageOf = [&](const std::function<void()> &plot) {
+            QString text;
+            QTimer timer;
+            timer.setInterval(20);
+            QObject::connect(&timer, &QTimer::timeout, &timer, [&]() {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                    text = box->text();
+                    box->reject();
+                }
+            });
+            app.setHeadlessMode(false);
+            timer.start();
+            plot();
+            timer.stop();
+            app.setHeadlessMode(true);
+            return text;
+        };
+        auto matrixMessage = [&](int rows, int cols) {
+            Matrix *m = app.newMatrix(rows, cols);
+            for (int r = 0; r < rows; ++r) {
+                for (int c = 0; c < cols; ++c)
+                    m->setCell(r, c, r + c);
+            }
+            return messageOf([&]() {
+                app.activateSubWindow(m);
+                app.plot3DMatrix(Qwt3D::FILLEDMESH);
+            });
+        };
+        const QString matrixText = ApplicationWindow::tr(
+                "The plot is empty: a 3D plot needs a matrix with at least 2 rows and 2 columns.");
+        check225(matrixMessage(1, 3) == matrixText, "225t: a matrix of one row");
+        check225(matrixMessage(3, 1) == matrixText, "225t: a matrix of one column");
+        check225(matrixMessage(2, 2).isEmpty(), "225t: no message for a plot that is drawn");
+
+        Table *t = table225(app, "Ribbon225", { "A", "B", "C" }, { 0 });
+        t->setCell(0, 2, 5);
+        t->setColPlotDesignation(2, SciDAVis::Z);
+        const QString ribbon = messageOf([&]() {
+            app.activateSubWindow(t);
+            t->deselectAll();
+            t->setCellsSelected(0, 2, 0, 2, true);
+            app.plot3DRibbon();
+        });
+        check225(ribbon == ApplicationWindow::tr("The plot is empty: a ribbon needs at least 2 rows "
+                                                 "with numbers in both columns."),
+                 "225t: a ribbon of one point");
         app.saved = true;
     }
 

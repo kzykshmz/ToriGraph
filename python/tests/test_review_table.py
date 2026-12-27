@@ -1,6 +1,7 @@
 """Regression tests of the review: worksheets, formulas and tabular import over JSON-RPC."""
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 import pytest
@@ -437,3 +438,23 @@ def test_keys_equal_after_cleaning_find_their_columns_again(tg_app):
         t.set_data_dict(data)
         assert _names(t) == names
         assert list(t.get_data_dict().values()) == list(data.values())
+
+
+@pytest.mark.parametrize("shape", [[[1, 2, 3]], [[1], [2], [3]], [[5]]])
+def test_empty_3d_plot_of_a_matrix_warns(tg_app, shape):
+    m = tg_app.create_matrix(data=shape)
+    with pytest.warns(UserWarning, match="at least 2 rows and 2 columns"):
+        tg_app.plot_3d_matrix(m)
+
+
+def test_empty_3d_plot_of_a_table_warns(tg_app):
+    t = tg_app.create_table({"x": [1, None], "y": [2, 3], "z": [3, 4]})
+    with pytest.warns(UserWarning, match="empty.*ribbon"):
+        tg_app.plot_3d_xyz(t, "x", "x", "z", style="ribbon")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tg_app.plot_3d_xyz(t, "x", "y", "z")
+        tg_app.plot_3d_matrix(tg_app.create_matrix(data=[[1, 2], [3, 4]]))
+    t = tg_app.create_table({"x": [1, None], "y": [None, 3], "z": [3, 4]})
+    with pytest.warns(UserWarning, match="empty.*X, Y and Z"):
+        tg_app.plot_3d_xyz(t, "x", "y", "z")

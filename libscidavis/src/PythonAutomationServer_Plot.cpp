@@ -591,6 +591,13 @@ QString axesNotSharedWarning()
                           "...) cannot share one scale; they keep their own tick labels.");
 }
 
+void appendWarning(QJsonObject &result, const QString &message)
+{
+    QJsonArray all = result.value(QStringLiteral("warnings")).toArray();
+    all.append(message);
+    result[QStringLiteral("warnings")] = all;
+}
+
 } // namespace
 
 namespace rpc_internal {
@@ -5182,6 +5189,13 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         applyRequestedWindowName(d_app, plot, params);
 
         outResult = serializeGraph3DInfo(plot);
+        if (!plot->hasData()) {
+            appendWarning(outResult,
+                          QStringLiteral("The 3D plot is empty: matrix '%1' is %2 x %3, but the plot "
+                                         "needs at least 2 rows and 2 columns.")
+                                  .arg(m->name(), QString::number(m->numRows()),
+                                       QString::number(m->numCols())));
+        }
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -5238,6 +5252,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         "y_col '%1' is not used. Use style='trajectory' for x, y, z data.")
                                                                              .arg(unusedY) };
             }
+            if (!plot->hasData()) {
+                appendWarning(outResult,
+                              QStringLiteral("The 3D plot is empty: a ribbon needs at least 2 rows "
+                                             "with numbers in X and Z."));
+            }
             outResult[QStringLiteral("ok")] = true;
             return true;
         }
@@ -5279,6 +5298,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         enforceArialGraph3DFonts(plot);
         applyRequestedWindowName(d_app, plot, params);
         outResult = serializeGraph3DInfo(plot);
+        if (!plot->hasData()) {
+            appendWarning(outResult,
+                          QStringLiteral("The 3D plot is empty: no row has numbers in all of the "
+                                         "columns X, Y and Z."));
+        }
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
