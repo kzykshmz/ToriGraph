@@ -1890,9 +1890,9 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
 #endif
     while (vl.size() < 3)
         vl << QStringLiteral("0");
-    if (fn.endsWith(".qti", Qt::CaseInsensitive) || fn.endsWith(".qti.gz", Qt::CaseInsensitive)
-        || fn.endsWith(".qti~", Qt::CaseInsensitive)
-        || fn.endsWith(".qti.gz~", Qt::CaseInsensitive)) {
+    // The program in the header counts, not the extension: older versions of ToriGraph saved over
+    // an opened .qti file in their own format.
+    if (list[0] == QLatin1String("QtiPlot")) {
         d_file_version = parseSchemaFileVersion(s, list[0], vl, true);
         if (d_file_version > 90) {
             releaseProjectFileLock();
@@ -2788,6 +2788,8 @@ bool ApplicationWindow::saveProject()
         || projectname.endsWith(".ogw", Qt::CaseInsensitive)
         || projectname.endsWith(".ogg", Qt::CaseInsensitive)
         || projectname.endsWith(".org", Qt::CaseInsensitive)
+        || projectname.endsWith(".qti", Qt::CaseInsensitive)
+        || projectname.endsWith(".qti.gz", Qt::CaseInsensitive)
         || projectname.endsWith("~")) {
         // An untitled (or foreign/backup-suffixed) project is only saved when the user picks a
         // valid target path; report that result so closing can proceed after a successful save.
@@ -5945,10 +5947,7 @@ void ApplicationWindow::appendProject(const QString &fn)
 #endif
         while (verParts.size() < 3)
             verParts << QStringLiteral("0");
-        const int parsedVersion = (fn.endsWith(".qti", Qt::CaseInsensitive)
-                                   || fn.endsWith(".qti.gz", Qt::CaseInsensitive)
-                                   || fn.endsWith(".qti~", Qt::CaseInsensitive)
-                                   || fn.endsWith(".qti.gz~", Qt::CaseInsensitive))
+        const int parsedVersion = (hdrParts[0] == QLatin1String("QtiPlot"))
                 ? (100 * verParts[0].toInt() + 10 * verParts[1].toInt() + verParts[2].toInt())
                 : ((verParts[0].toInt() << 16) + (verParts[1].toInt() << 8) + verParts[2].toInt());
         if (!preflightScanLegacyProjectComplete(file, parsedVersion)) {
@@ -6196,8 +6195,7 @@ void ApplicationWindow::appendProject(const QString &fn)
 #endif
         while (lst.size() < 3)
             lst << QStringLiteral("0");
-        const bool isQtiAppend =
-                fn.endsWith(".qti", Qt::CaseInsensitive) || fn.endsWith(".qti.gz", Qt::CaseInsensitive);
+        const bool isQtiAppend = appendFileType == QLatin1String("QtiPlot");
         d_file_version = parseSchemaFileVersion(s, appendFileType, lst, isQtiAppend);
 
         ScopedLoadingLogBase logBaseGuard(this, headerHasFormulaLogBase10(s) ? 10 : 0);

@@ -908,6 +908,28 @@ void damagedPresets226()
     check226(all.contains(stylePart), "226o: the damaged style presets are gone");
 }
 
+//! Ctrl+S on a QtiPlot project asks for a new name; ToriGraph cannot write that format.
+void saveQti226()
+{
+    for (const char *name : { "old226.qti", "old226.qti.gz" }) {
+        InteractiveHost226 host;
+        const QString qti = host.dir.filePath(name);
+        const QByteArray content = "QtiPlot 0.8.9 project file\n";
+        check226(writeAll226(qti, content), "226s: write");
+        host.w->newTable(QStringLiteral("T"), 2, 2);
+        host.w->projectname = qti;
+        host.w->modifiedProject();
+        int asked = 0;
+        drive226("226s: save", [&]() { host.w->saveProject(); },
+                 [&](QDialog *dlg) {
+                     ++asked;
+                     dlg->reject();
+                 });
+        check226(asked == 1, "226s: Save did not ask for a name");
+        check226(readAll226(qti) == content, "226s: the QtiPlot project was overwritten");
+    }
+}
+
 //! Whatever the texts of windows, folders, notes and the log are, the project opens again.
 void textSweep226()
 {
@@ -983,6 +1005,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     labDefaultsAfterFirstRun226();
     uxdCounts226();
     damagedPresets226();
+    saveQti226();
     textSweep226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";

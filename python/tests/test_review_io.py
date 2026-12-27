@@ -472,3 +472,16 @@ def test_project_with_a_control_character_in_a_comment_opens(
     app.open_project(prj, force=True)
     assert app.table("T").get_column(0) == [1.0, 2.0]
     assert app.table("T").get_meta(0)["comment"] == "run 1"
+
+
+def test_project_saved_over_a_qti_file_opens(fresh_app: tg.Session, tmp_path: Path) -> None:
+    """ToriGraph 1.1.0 and older wrote their own format into the .qti file on Ctrl+S."""
+    app = fresh_app
+    app.create_table({"x": [1.0, 2.0]}, name="T")
+    app.save_project(tmp_path / "p.sciprj")
+    qti = tmp_path / "p.qti"
+    qti.write_bytes((tmp_path / "p.sciprj").read_bytes())
+    app.open_project(qti, force=True)
+    assert app.table("T").get_column(0) == [1.0, 2.0]
+    app.open_project(qti, append=True)
+    assert len(app.list_windows("Table")) == 2
