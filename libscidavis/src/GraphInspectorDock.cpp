@@ -1641,6 +1641,13 @@ void GraphInspectorDock::setTargetMultiLayer(MultiLayer *ml, bool forceRefresh)
         }
     }
 
+    // A page can become the target while a project is still loading its layers with the signals
+    // blocked: bind those layers and list them now.
+    if (d_target_ml == ml && ml && !forceRefresh) {
+        for (Graph *g : ml->layersList())
+            forceRefresh = forceRefresh || !d_bound_layers.contains(QPointer<Graph>(g));
+    }
+
     if (d_target_ml == ml && !forceRefresh) {
         if (d_header_target_lbl && ml) {
             const QString winName = ml->name();
