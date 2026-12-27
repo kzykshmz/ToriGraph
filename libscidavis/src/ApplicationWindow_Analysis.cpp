@@ -268,12 +268,15 @@ QVector<QPointF> normalizeSortedAnchors(const QVector<QPointF> &anchors)
 
     QVector<QPointF> out;
     out.reserve(valid.size());
+    // Relative to the range of the anchors: with X in seconds, fs steps are 1e-15.
+    const double tolX =
+            valid.isEmpty() ? 0.0 : 1e-12 * std::abs(valid.last().x() - valid.first().x());
     for (int i = 0; i < valid.size();) {
         double xSum = valid[i].x();
         double ySum = valid[i].y();
         int cnt = 1;
         int j = i + 1;
-        while (j < valid.size() && std::abs(valid[j].x() - valid[i].x()) <= 1e-12) {
+        while (j < valid.size() && std::abs(valid[j].x() - valid[i].x()) <= tolX) {
             xSum += valid[j].x();
             ySum += valid[j].y();
             ++cnt;
@@ -298,7 +301,7 @@ void evaluateAnchorBaselineSamples(const QVector<QPointF> &rawAnchors, bool cubi
 
     if (xMax < xMin)
         std::swap(xMin, xMax);
-    if (std::abs(xMax - xMin) <= 1e-15) {
+    if (xMax == xMin) {
         xMin -= 0.5;
         xMax += 0.5;
     }
@@ -351,12 +354,12 @@ void evaluateAnchorBaselineSamples(const QVector<QPointF> &rawAnchors, bool cubi
         const double xi = outX[i];
         if (xi <= ax.front()) {
             const double dx0 = ax[1] - ax[0];
-            const double slope = (std::abs(dx0) > 1e-15) ? ((ay[1] - ay[0]) / dx0) : 0.0;
+            const double slope = (dx0 != 0.0) ? ((ay[1] - ay[0]) / dx0) : 0.0;
             outY[i] = ay[0] + slope * (xi - ax[0]);
         } else if (xi >= ax.back()) {
             const double dxEnd = ax[size_t(m - 1)] - ax[size_t(m - 2)];
             const double slope =
-                    (std::abs(dxEnd) > 1e-15) ? ((ay[size_t(m - 1)] - ay[size_t(m - 2)]) / dxEnd) : 0.0;
+                    (dxEnd != 0.0) ? ((ay[size_t(m - 1)] - ay[size_t(m - 2)]) / dxEnd) : 0.0;
             outY[i] = ay.back() + slope * (xi - ax.back());
         } else {
             auto it = std::upper_bound(ax.begin(), ax.end(), xi);
@@ -367,7 +370,7 @@ void evaluateAnchorBaselineSamples(const QVector<QPointF> &rawAnchors, bool cubi
                 k1 = size_t(m - 1);
             const size_t k0 = k1 - 1;
             const double dxSeg = ax[k1] - ax[k0];
-            const double frac = (std::abs(dxSeg) > 1e-15) ? ((xi - ax[k0]) / dxSeg) : 0.0;
+            const double frac = (dxSeg != 0.0) ? ((xi - ax[k0]) / dxSeg) : 0.0;
             outY[i] = ay[k0] + frac * (ay[k1] - ay[k0]);
         }
     }
@@ -1957,9 +1960,10 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             QStringList parts;
             parts.reserve(anchors.size());
             for (const QPointF &pt : anchors) {
+                // read back as the anchors of the fit: dates and Unix times need all digits
                 parts << QString("%1,%2")
-                                 .arg(pt.x(), 0, 'g', 6)
-                                 .arg(pt.y(), 0, 'g', 6);
+                                 .arg(pt.x(), 0, 'g', 15)
+                                 .arg(pt.y(), 0, 'g', 12);
             }
             syncingAnchorEdit = true;
             anchorEdit->setText(parts.join("; "));
@@ -3310,9 +3314,21 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
     st->addManualPeakFn = [st, addPeakRowToTable](double xv, double yv) {
         if (!st->peakTable)
             return;
+        // A click on a marked peak (found automatically or clicked before) is not a second peak
+        // there: the fit would divide the area between the two.
+        if (Plot *plt = (st->g ? st->g->plotWidget() : nullptr)) {
+            const int xAx = st->targetXAxis();
+            for (int r = 0; r < st->peakTable->rowCount(); ++r) {
+                bool ok = false;
+                const QTableWidgetItem *item = st->peakTable->item(r, 1);
+                const double px = item ? item->text().toDouble(&ok) : 0.0;
+                if (ok && std::abs(plt->transform(xAx, px) - plt->transform(xAx, xv)) <= 6)
+                    return;
+            }
+        }
         double cMin = 0.0, cMax = 0.0;
         st->targetCurveBounds(cMin, cMax);
-        const double wGuess = (cMax > cMin) ? qMax(1e-6, (cMax - cMin) * 0.05) : 1.0;
+        const double wGuess = (cMax > cMin) ? (cMax - cMin) * 0.05 : 1.0;
         st->autoCountCheck->blockSignals(true);
         st->autoCountCheck->setChecked(false);
         st->autoCountCheck->blockSignals(false);
