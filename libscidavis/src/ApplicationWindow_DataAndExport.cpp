@@ -3069,7 +3069,7 @@ void ApplicationWindow::clearSelection()
             }
         }
     } else if (m->inherits("Note"))
-        ((Note *)m)->textWidget()->clear();
+        ((Note *)m)->textWidget()->textCursor().removeSelectedText();
     emit modified();
 }
 
