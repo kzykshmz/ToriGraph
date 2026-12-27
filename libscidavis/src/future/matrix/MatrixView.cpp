@@ -35,6 +35,7 @@
 #include "matrix/matrixcommands.h"
 
 #include "core/AbstractFilter.h"
+#include "DataValueSpinBox.h"
 
 #include <QKeyEvent>
 #include <QtDebug>
@@ -106,45 +107,21 @@ void MatrixView::init()
         ui.tab_widget->tabBar()->setAccessibleName(tr("Matrix Control Tabs"));
     }
     {
-        class CompactCoordSpinBox : public QDoubleSpinBox
+        //! Holds every coordinate exactly and shows six digits of it.
+        class CompactCoordSpinBox : public DataValueSpinBox
         {
         public:
-            explicit CompactCoordSpinBox(QWidget *parent = nullptr) : QDoubleSpinBox(parent)
+            explicit CompactCoordSpinBox(QWidget *parent = nullptr) : DataValueSpinBox(parent)
             {
-                setDecimals(10);
-                setRange(-1e12, 1e12);
                 setSingleStep(0.1);
                 setMinimumWidth(110);
                 setMaximumWidth(16777215);
             }
             QString textFromValue(double val) const override
             {
-                return locale().toString(val, 'g', 6);
-            }
-            double valueFromText(const QString &text) const override
-            {
-                bool ok = false;
-                double v = locale().toDouble(text.trimmed(), &ok);
-                if (ok)
-                    return v;
-                return QLocale::c().toDouble(text.trimmed(), &ok);
-            }
-            QValidator::State validate(QString &input, int &) const override
-            {
-                const QString t = input.trimmed();
-                if (t.isEmpty() || t == QLatin1String("-") || t == QLatin1String("+")
-                    || t == QLatin1String(".") || t == QLatin1String("-.")
-                    || t == QLatin1String("+."))
-                    return QValidator::Intermediate;
-                if (t.endsWith(QLatin1Char('e'), Qt::CaseInsensitive)
-                    || t.endsWith(QLatin1String("e-"), Qt::CaseInsensitive)
-                    || t.endsWith(QLatin1String("e+"), Qt::CaseInsensitive))
-                    return QValidator::Intermediate;
-                bool ok = false;
-                locale().toDouble(t, &ok);
-                if (!ok)
-                    QLocale::c().toDouble(t, &ok);
-                return ok ? QValidator::Acceptable : QValidator::Invalid;
+                QLocale loc = locale();
+                loc.setNumberOptions(loc.numberOptions() | QLocale::OmitGroupSeparator);
+                return loc.toString(val, 'g', 6);
             }
         };
 
