@@ -140,6 +140,8 @@ The graph has two curves with the same Y column but different X columns. Plot th
 
 Some results of 1.1.0 and earlier were wrong and have been corrected. The [ChangeLog](../ChangeLog.md) says which analyses and which data are affected. Check it if you have published such results.
 
+A fit in a project saved by 1.1.0 or earlier is calculated again without its weights, limits and range when you change the data. Make the fit again once in the present version.
+
 The table below only matters if you used a version before 1.0.0.
 
 | Item | Now | What you need to do |

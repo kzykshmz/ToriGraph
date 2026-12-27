@@ -101,8 +101,8 @@ GUI はインスペクタの **曲線** タブ、Python は `g.set_curve_style(0
 |---|---|---|
 | 配色とシンボルの組 | インスペクタ **曲線** の「全曲線の配色・シンボルスキーム」 | `g.apply_series_scheme("okabe_ito")`。ほかに `bw_hollow_filled`, `blue_red_hollow`, `muted_categorical`, `cool_to_warm`, `viridis`, `origin_classic` |
 | 配色だけ | **書式 → カラーパレットを適用** | `g.apply_palette("okabe_ito")`。ほかに `"ISIJ Monochrome"`, `"Nature NPG"`, `"Viridis"` など |
-| 縦にずらして重ねる | **グラフ → ウォーターフォール / スタックオフセット...** | `g.set_stack_offsets(y_offset_pct=15)`（単位は %） |
-| 等高線・ヒートマップの色 | インスペクタ **曲線** の「カラースケール・等高線」 | `g.set_colorbar(palette="viridis", log=True)`。`palette` は `viridis`, `plasma`, `inferno`, `magma`, `cividis`, `jet`, `coolwarm`, `bwr`, `grayscale` |
+| 縦にずらして重ねる | **グラフ → ウォーターフォール / スタックオフセット...** | `g.set_stack_offsets(y_offset_pct=15)`（単位は %）。フィットや解析には元のデータを使う |
+| 等高線・ヒートマップの色 | インスペクタ **曲線** の「カラースケール・等高線」 | `g.set_colorbar(palette="viridis", log=True)`。範囲は `z_min` と `z_max`（片方だけでもよい）。`palette` は `viridis`, `plasma`, `inferno`, `magma`, `cividis`, `jet`, `coolwarm`, `bwr`, `grayscale` |
 
 ## 4. 凡例と注釈
 
@@ -116,7 +116,7 @@ GUI はインスペクタの **曲線** タブ、Python は `g.set_curve_style(0
 | 矢印を描く | **挿入 → 矢印を描画** | `g.add_arrow(1, 100, 2, 300)` | `width=1.0`, `end_arrow=True`, `start_arrow=False` |
 | 参照線 | インスペクタ **軸** の「参照線」 | `g.add_reference_line(235, orientation="horizontal", label="YS")` | `style` は `solid`, `dash`（既定）, `dot`, `dashdot` |
 | 帯を塗る | — | `g.add_shaded_band([0, 4], [200, 200], [260, 260])` | `color="#1E66B8"`, `alpha=55`（0〜255） |
-| エラーバー | **挿入 → エラーバー追加...** | `g.add_error_bars("SD")` | `direction="y"`（または `"x"`） |
+| エラーバー | **挿入 → エラーバー追加...** | `g.add_error_bars("SD")` | 数値の列だけ使える。`direction="y"`（または `"x"`） |
 | エラーバンド | **挿入 → エラーバンドを追加...** | `g.add_error_band(0, "SD")` | `alpha=64`（0〜255） |
 | (a), (b) の記号 | インスペクタ **全体** の「パネルラベル」 | `g.set_panel_labels()` | `placement` は `outside_top_left`（既定）か `inside_top_left` |
 
@@ -128,7 +128,7 @@ GUI はインスペクタの **曲線** タブ、Python は `g.set_curve_style(0
 | 縦横比を固定する | **書式 → グラフ縦横比** | `g.set_aspect_ratio(1.0)` | 1.0 = 正方形 |
 | 余白と重なりを自動で直す | **グラフ → 自動レイアウト** | `g.auto_layout()` | `dry_run=True` なら調べるだけ |
 | パネルを足す | **グラフ → 新しいレイヤ (軸)** | `g.add_layer()` | |
-| パネルを並べる | **グラフ → レイヤ管理...** | `g.arrange_layers(1, 2)`（1 行 2 列） | `share_x=True` で列ごとに X の範囲、`share_y=True` で行ごとに Y の範囲がそろう |
+| パネルを並べる | **グラフ → レイヤ管理...** | `g.arrange_layers(1, 2)`（1 行 2 列） | `share_x=True` で列ごとに X の範囲、`share_y=True` で行ごとに Y の範囲がそろう。データを変えても、この範囲は変わらない |
 | 別々のグラフを 1 枚にまとめる | **グラフ → グラフウィンドウを結合...** | `app.merge_graphs(["Graph1", "Graph2"], cols=2)` | |
 | 拡大図を入れる | **グラフ → 新しいレイヤ (軸)** | `g.add_inset(x_min=1, x_max=2, y_min=200, y_max=420)` | `rel_x=0.55`, `rel_y=0.10`, `rel_w=0.38`, `rel_h=0.38`（ページに対する割合） |
 
@@ -193,7 +193,7 @@ GUI は **解析 → 非線形曲線フィット...**（`Ctrl+Y`）と **解析 
 | 固定 | 動かさないパラメータ | `fixed` | なし | `fixed=["y0"]` |
 | 次数 | 多項式の次数 | `order` | `2` | `app.fit_polynomial(3, graph=g)` |
 | 式の表示 | グラフに式を書く（多項式） | `show_legend` | `False` | `show_legend=True` |
-| X の範囲 | 使う点の範囲（線形フィット） | `x_min`, `x_max` | 全体 | `x_min=0.1, x_max=0.5` |
+| X の範囲 | 使う点の範囲（線形・非線形フィット）。片方だけでもよい | `x_min`, `x_max` | 全体 | `x_min=0.1, x_max=0.5` |
 | 重み | 点ごとの重み（下の表） | `weighting` | エラーバーがあれば `"instrumental"`、なければ `"none"` | `weighting="none"` |
 | 重みの列 | 重みや誤差の入った列 | `weight_col` | なし | `weight_col="SD"` |
 | 誤差のスケーリング | 標準誤差に √(χ²/自由度) を掛ける | `scale_errors` | 重みなしでは掛け、重みありでは掛けない | `scale_errors=True` |

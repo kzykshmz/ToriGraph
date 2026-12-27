@@ -101,8 +101,8 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 |---|---|---|
 | Colours and symbols together | Inspector **Curve**, "Group Series Style Scheme" | `g.apply_series_scheme("okabe_ito")`; also `bw_hollow_filled`, `blue_red_hollow`, `muted_categorical`, `cool_to_warm`, `viridis`, `origin_classic` |
 | Colours only | **Format → Apply Color Palette** | `g.apply_palette("okabe_ito")`; also `"ISIJ Monochrome"`, `"Nature NPG"`, `"Viridis"` and others |
-| Shift curves vertically | **Graph → Waterfall / Stack Offset...** | `g.set_stack_offsets(y_offset_pct=15)` (in %) |
-| Colours of contours and heat maps | Inspector **Curve**, "Color Scale & Contours" | `g.set_colorbar(palette="viridis", log=True)`; `palette` is `viridis`, `plasma`, `inferno`, `magma`, `cividis`, `jet`, `coolwarm`, `bwr` or `grayscale` |
+| Shift curves vertically | **Graph → Waterfall / Stack Offset...** | `g.set_stack_offsets(y_offset_pct=15)` (in %); fits and analyses still use the original data |
+| Colours of contours and heat maps | Inspector **Curve**, "Color Scale & Contours" | `g.set_colorbar(palette="viridis", log=True)`; range with `z_min`, `z_max` or one of them; `palette` is `viridis`, `plasma`, `inferno`, `magma`, `cividis`, `jet`, `coolwarm`, `bwr` or `grayscale` |
 
 ## 4. Legend and annotations
 
@@ -116,7 +116,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 | Draw an arrow | **Insert → Draw Arrow** | `g.add_arrow(1, 100, 2, 300)` | `width=1.0`, `end_arrow=True`, `start_arrow=False` |
 | Reference line | Inspector **Axis**, "Reference Lines" | `g.add_reference_line(235, orientation="horizontal", label="YS")` | `style` is `solid`, `dash` (default), `dot` or `dashdot` |
 | Shade a band | — | `g.add_shaded_band([0, 4], [200, 200], [260, 260])` | `color="#1E66B8"`, `alpha=55` (0 to 255) |
-| Error bars | **Insert → Add Error Bars...** | `g.add_error_bars("SD")` | `direction="y"` (or `"x"`) |
+| Error bars | **Insert → Add Error Bars...** | `g.add_error_bars("SD")` | the column must be numeric; `direction="y"` (or `"x"`) |
 | Error band | **Insert → Add Error Band...** | `g.add_error_band(0, "SD")` | `alpha=64` (0 to 255) |
 | (a), (b) labels | Inspector **Overall**, "Panel Labels" | `g.set_panel_labels()` | `placement` is `outside_top_left` (default) or `inside_top_left` |
 
@@ -128,7 +128,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 | Fix the aspect ratio | **Format → Graph Aspect Ratio** | `g.set_aspect_ratio(1.0)` | 1.0 = square |
 | Fix margins and overlaps | **Graph → Automatic Layout** | `g.auto_layout()` | `dry_run=True` only reports |
 | Add a panel | **Graph → New Layer (Axes)** | `g.add_layer()` | |
-| Arrange panels | **Graph → Arrange Layers...** | `g.arrange_layers(1, 2)` (1 row, 2 columns) | `share_x=True`: one X range per column; `share_y=True`: one Y range per row |
+| Arrange panels | **Graph → Arrange Layers...** | `g.arrange_layers(1, 2)` (1 row, 2 columns) | `share_x=True`: one X range per column; `share_y=True`: one Y range per row; the range then stays as it is when the data changes |
 | Merge separate graphs | **Graph → Merge Graph Windows...** | `app.merge_graphs(["Graph1", "Graph2"], cols=2)` | |
 | Add a zoomed inset | **Graph → New Layer (Axes)** | `g.add_inset(x_min=1, x_max=2, y_min=200, y_max=420)` | `rel_x=0.55`, `rel_y=0.10`, `rel_w=0.38`, `rel_h=0.38` (fractions of the page) |
 
@@ -193,7 +193,7 @@ In the GUI use **Analysis → Nonlinear Curve Fit...** (`Ctrl+Y`) and **Analysis
 | Fixed | parameters that stay constant | `fixed` | none | `fixed=["y0"]` |
 | Order | order of the polynomial | `order` | `2` | `app.fit_polynomial(3, graph=g)` |
 | Equation | write the equation on the graph (polynomial) | `show_legend` | `False` | `show_legend=True` |
-| X range | points to use (linear fit) | `x_min`, `x_max` | all | `x_min=0.1, x_max=0.5` |
+| X range | points to use (linear and nonlinear fit); one limit is enough | `x_min`, `x_max` | all | `x_min=0.1, x_max=0.5` |
 | Weighting | weight of each point (see below) | `weighting` | `"instrumental"` with error bars, otherwise `"none"` | `weighting="none"` |
 | Weight column | column with weights or errors | `weight_col` | none | `weight_col="SD"` |
 | Scale Errors | multiply the standard errors by √(χ²/DoF) | `scale_errors` | on without weights, off with weights | `scale_errors=True` |
