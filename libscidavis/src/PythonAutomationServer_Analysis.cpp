@@ -685,6 +685,123 @@ int requireCurveMinPoints(Graph *g, const QString &curveTitle, int minPts, const
     return validPts;
 }
 
+// Mean, spread along the principal axes and direction of the points: the squared half axes of an
+// ellipse whose whole outline was sampled are twice the variances, whatever the units of x and y.
+struct PointSpread
+{
+    double xMean = 0.0, yMean = 0.0;
+    double major = 0.0, minor = 0.0; // variances
+    double angle = 0.0;              // of the major axis
+};
+
+PointSpread spreadOfPoints(const std::vector<double> &x, const std::vector<double> &y)
+{
+    PointSpread s;
+    const double n = double(x.size());
+    s.xMean = std::accumulate(x.begin(), x.end(), 0.0) / n;
+    s.yMean = std::accumulate(y.begin(), y.end(), 0.0) / n;
+    double xx = 0.0, xy = 0.0, yy = 0.0;
+    for (size_t i = 0; i < x.size(); ++i) {
+        const double dx = x[i] - s.xMean, dy = y[i] - s.yMean;
+        xx += dx * dx / n;
+        xy += dx * dy / n;
+        yy += dy * dy / n;
+    }
+    s.major = 0.5 * (xx + yy) + std::hypot(0.5 * (xx - yy), xy);
+    s.minor = (s.major > 0.0) ? std::max(0.0, (xx * yy - xy * xy) / s.major) : 0.0;
+    s.angle = 0.5 * std::atan2(2.0 * xy, xx - yy);
+    return s;
+}
+
+// Start values xc, yc, a, b, theta of the ellipse model; a is the axis closer to x.
+QVector<double> ellipseFromMoments(const std::vector<double> &x, const std::vector<double> &y)
+{
+    const PointSpread s = spreadOfPoints(x, y);
+    double a = std::sqrt(2.0 * s.major);
+    double b = std::max(std::sqrt(2.0 * s.minor), 1e-15 * a);
+    double theta = s.angle;
+    constexpr double kHalfPi = 1.5707963267948966;
+    if (std::abs(theta) > 0.5 * kHalfPi) {
+        std::swap(a, b);
+        theta -= std::copysign(kHalfPi, theta);
+    }
+    return { s.xMean, s.yMean, a, b, theta };
+}
+
+// Fits from initVals and, unless that converges with a sum of squares below goodEnough times that
+// of a straight line, from every other start (NaN: the guess of fitImplicitODR). Puts the start of
+// the best result into initVals. Returns false when the best result is not much better than a
+// straight line and another start ended elsewhere with about the same sum of squares, or none
+// confirms a result with uncertain parameters: then it is chance where the fit stopped.
+bool chooseImplicitStart(ApplicationWindow *app, Graph *g, const QString &curveTitle,
+                         int maxIterations, double tolerance, const QString &expr,
+                         const QStringList &names, const QList<QVector<double>> &otherStarts,
+                         double goodEnough, QVector<double> &initVals)
+{
+    struct Trial
+    {
+        QVector<double> start;
+        double ssr = std::numeric_limits<double>::infinity();
+        bool converged = false;
+        bool uncertain = false; // a parameter smaller than its standard error, or without one
+    };
+    QList<Trial> trials;
+    QList<QVector<double>> starts = otherStarts;
+    starts.prepend(initVals);
+    for (const QVector<double> &start : starts) {
+        if (!trials.isEmpty()
+            && std::equal(start.begin(), start.end(), initVals.begin(), initVals.end()))
+            continue; // every value was given
+        Trial t;
+        t.start = start;
+        trials << t;
+    }
+    if (trials.size() < 2)
+        return true;
+    double lineSsr = 0.0;
+    for (Trial &t : trials) {
+        RpcNonLinearFit fit(app, g);
+        fit.setSuppressCurveOutput(true);
+        fit.setMaximumIterations(maxIterations);
+        if (tolerance > 0.0)
+            fit.setTolerance(tolerance);
+        if (!fit.setDataFromCurve(curveTitle, g) || fit.error())
+            return true;
+        lineSsr = spreadOfPoints(fit.x(), fit.y()).minor * double(fit.x().size());
+        if (fit.fitImplicitODR(expr, names, t.start) && std::isfinite(fit.rss())) {
+            t.ssr = fit.rss();
+            t.converged = fit.converged();
+            for (int j = 0; j < names.size(); ++j)
+                t.uncertain = t.uncertain
+                        || !(fit.parameterStdError(j) < std::abs(fit.results()[size_t(j)]));
+        }
+        if (t.converged && t.ssr < goodEnough * lineSsr)
+            break;
+    }
+    const Trial *best = nullptr;
+    for (const Trial &t : trials) {
+        if (!std::isfinite(t.ssr))
+            continue;
+        if (!best || (t.converged && !best->converged)
+            || (t.converged == best->converged
+                && t.ssr < best->ssr * (1.0 - 1e-6) - 1e-20 * lineSsr))
+            best = &t;
+    }
+    if (!best)
+        return true;
+    initVals = best->start;
+    if (!(best->ssr > 0.1 * lineSsr))
+        return true;
+    int same = 0;
+    for (const Trial &t : trials) {
+        if (std::abs(t.ssr - best->ssr) <= 1e-3 * best->ssr)
+            ++same;
+        else if (t.converged && t.ssr < 1.5 * best->ssr)
+            return false;
+    }
+    return same > 1 || !best->uncertain;
+}
+
 bool resolveCurveXRange(Graph *g, const QString &curveTitle, const QJsonObject &params,
                         const QString &opName, double &xMin, double &xMax)
 {
@@ -2376,13 +2493,16 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         resolveGraphAndCurveOrAutoPlot(d_app, params, ml, g, curveTitle);
 
         RpcNonLinearFit nlf(d_app, g);
-        nlf.setMaximumIterations(
-                parseBoundedInt(params, QStringLiteral("max_iter"), 150, 1, 10000));
+        const int maxIterations =
+                parseBoundedInt(params, QStringLiteral("max_iter"), 150, 1, 10000);
+        nlf.setMaximumIterations(maxIterations);
+        double tolerance = 0.0; // the default of Fit
         if (params.contains(QStringLiteral("tolerance"))
             && !params.value(QStringLiteral("tolerance")).isNull()) {
-            nlf.setTolerance(std::clamp(
+            tolerance = std::clamp(
                     optionalJsonFiniteDouble(params, QStringLiteral("tolerance"), 1e-6, 1.0),
-                    1e-14, 1.0));
+                    1e-14, 1.0);
+            nlf.setTolerance(tolerance);
         }
         if (!nlf.setDataFromCurve(curveTitle, g) || nlf.error())
             throwRpcRuntime(QStringLiteral("Failed to load curve '%1' for implicit ODR fit.")
@@ -2402,8 +2522,10 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         const double minGuess = (std::max(rxGuess, ryGuess) > 0.0)
                 ? 1e-6 * std::min(1.0, std::max(rxGuess, ryGuess))
                 : 1e-6;
-        rxGuess = std::max(minGuess, rxGuess);
-        ryGuess = std::max(minGuess, ryGuess);
+        if (!(rxGuess > 0.0))
+            rxGuess = minGuess;
+        if (!(ryGuess > 0.0))
+            ryGuess = minGuess;
         double rGuess = 0.5 * (rxGuess + ryGuess);
 
         const QString rawModelStr = params.contains(QStringLiteral("model"))
@@ -2420,6 +2542,12 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         QString expr;
         QStringList pNames;
         QVector<double> initVals;
+        const double notGiven = std::numeric_limits<double>::quiet_NaN();
+        // Further start values, tried when the caller gives none and the first are not good enough
+        QList<QVector<double>> otherStarts;
+        // A formula may have better fits that nobody wants (a sine of high frequency through every
+        // point); an ellipse has not.
+        double goodEnough = 0.1;
 
         if (!customFormula.isEmpty() || model == QStringLiteral("custom")) {
             resolvedModel = QStringLiteral("custom");
@@ -2438,6 +2566,20 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             validateMuParserExprOrThrow(normalizeImplicitExprForValidation(expr), checkVars,
                                         QStringLiteral("analysis.fit_implicit_odr"));
             initVals.fill(1.0, pNames.size());
+            // Further starts: for these names the value that fitImplicitODR finds from the data,
+            // for the others 1 or the size of the data along x or y
+            static const QStringList guessed{ "x0", "xc", "cx", "y0", "yc", "cy", "a",
+                                              "rx", "b",  "ry", "r",  "r0" };
+            for (double other :
+                 { 1.0, 2.0 * std::max(rxGuess, ryGuess), 2.0 * std::min(rxGuess, ryGuess) }) {
+                QVector<double> start;
+                for (const QString &name : pNames)
+                    start << (guessed.contains(name.toLower()) ? notGiven : other);
+                if (start != initVals)
+                    otherStarts << start;
+                if (!start.contains(other))
+                    break; // a value from the data for every parameter
+            }
         } else if (model == QStringLiteral("circle") || model.isEmpty()) {
             // Algebraic Kasa linear pre-seed for exact circle starting point
             resolvedModel = QStringLiteral("circle");
@@ -2452,6 +2594,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             pNames << QStringLiteral("xc") << QStringLiteral("yc") << QStringLiteral("a")
                    << QStringLiteral("b") << QStringLiteral("theta");
             initVals << xMean << yMean << rxGuess << ryGuess << 0.1;
+            otherStarts << ellipseFromMoments(xv, yv);
+            goodEnough = 0.01;
         } else if (model == QStringLiteral("superellipse")) {
             resolvedModel = QStringLiteral("superellipse");
             expr = QStringLiteral("abs((x - xc)/a)^n + abs((y - yc)/b)^n - 1");
@@ -2470,12 +2614,16 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 const QJsonArray ia = iv.toArray();
                 for (int i = 0; i < std::min(initVals.size(), ia.size()); ++i)
                     initVals[i] = ia[i].toDouble();
+                otherStarts.clear();
             } else if (iv.isObject()) {
                 const QJsonObject io = iv.toObject();
                 requireKnownParamNames(io.keys(), pNames, method, QStringLiteral("initial_values"));
                 for (int i = 0; i < pNames.size(); ++i) {
-                    if (io.contains(pNames[i]))
-                        initVals[i] = io.value(pNames[i]).toDouble();
+                    if (!io.contains(pNames[i]))
+                        continue;
+                    initVals[i] = io.value(pNames[i]).toDouble();
+                    for (QVector<double> &start : otherStarts)
+                        start[i] = initVals[i];
                 }
             }
         }
@@ -2487,7 +2635,10 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             nlf.setSuppressCurveOutput(true);
 
         ScopedGraphUndoGuard undoGuard(plotCurve ? ml : nullptr, QObject::tr("Implicit ODR Fit"));
+        const bool agreed = chooseImplicitStart(d_app, g, curveTitle, maxIterations, tolerance, expr,
+                                                pNames, otherStarts, goodEnough, initVals);
         const bool ok = nlf.fitImplicitODR(expr, pNames, initVals);
+        const bool converged = ok && nlf.converged() && agreed;
         const auto &resVec = nlf.results();
         const auto &errVec = nlf.errors();
         if (ok && plotCurve && isAnalyticalConic) {
@@ -2555,8 +2706,11 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         }
         // converged follows the solver state, as in analysis.fit_global.
         outResult[QStringLiteral("ok")] = ok;
-        outResult[QStringLiteral("converged")] = ok && nlf.converged();
-        outResult[QStringLiteral("convergence_message")] = nlf.convergenceMessage();
+        outResult[QStringLiteral("converged")] = converged;
+        outResult[QStringLiteral("convergence_message")] = (ok && nlf.converged() && !agreed)
+                ? QObject::tr("Not converged (the result depends on the initial values, and none "
+                              "were given)")
+                : nlf.convergenceMessage();
         if (!nlf.fitNotes().isEmpty())
             outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(nlf.fitNotes());
         outResult[QStringLiteral("model")] = resolvedModel;

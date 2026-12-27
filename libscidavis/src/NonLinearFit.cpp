@@ -1749,12 +1749,16 @@ struct ImplicitODRContext
                     return result;
             }
         };
+        // relative to the coordinate, but short against the data far from the origin
+        auto coordinateStep = [](double value, double extent) {
+            return std::max(1e-7 * extent, std::min(1e-6 * std::abs(value), 1e-4 * extent));
+        };
         try {
             for (size_t i = 0; i < n; ++i) {
                 double xi = (*X)[i];
                 double yi = (*Y)[i];
-                double hx = std::max(1e-7 * extentX, 1e-6 * std::abs(xi));
-                double hy = std::max(1e-7 * extentY, 1e-6 * std::abs(yi));
+                double hx = coordinateStep(xi, extentX);
+                double hy = coordinateStep(yi, extentY);
 
                 *var_x = xi;
                 *var_y = yi;
@@ -1786,6 +1790,48 @@ struct ImplicitODRContext
         return true;
     }
 
+    //! Whether the sum of squares around the solution goes with the standard error of the free
+    //! parameter k: it must rise by about 0.01 sigma^2 for 0.1 standard errors. It does not where
+    //! the fit ran away (an exponent or an axis without limit) and stopped on a flat or broken
+    //! part; the standard error is then absurdly large or small.
+    bool standardErrorHolds(const std::vector<double> &pOpt, double ssr, const gsl_matrix *cov,
+                            size_t k) const
+    {
+        const double ckk = gsl_matrix_get(cov, k, k);
+        if (n <= freeSlots.size() || !(ckk > 0.0) || !std::isfinite(ckk))
+            return true; // undefined anyway
+        const double sigma2 = ssr / double(n - freeSlots.size());
+        const double predicted = 0.01 * sigma2;
+        std::vector<double> p = pOpt, r0, r;
+        for (double &v : p)
+            v *= 1.0 + 8.0 * std::numeric_limits<double>::epsilon();
+        if (!evalResiduals(pOpt, r0) || !evalResiduals(p, r))
+            return false;
+        double rounding = 0.0, reach = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            rounding += std::abs(r0[i]) * std::abs(r[i] - r0[i]);
+            reach = std::max({ reach, std::abs((*X)[i]), std::abs((*Y)[i]) });
+        }
+        if (rounding > ssr && ssr > double(n) * std::pow(1e-12 * reach, 2))
+            return false; // the last digits of the parameters decide
+        if (rounding > 0.1 * predicted)
+            return true; // points (nearly) on the curve: the rise would drown in the rounding
+        double rise = 0.0;
+        for (double side : { 0.1, -0.1 }) {
+            p = pOpt;
+            for (size_t m = 0; m < freeSlots.size(); ++m)
+                p[size_t(freeSlots[m].paramIdx)] +=
+                        side * std::sqrt(sigma2 / ckk) * gsl_matrix_get(cov, m, k);
+            if (!evalResiduals(p, r))
+                return false;
+            double sum = 0.0;
+            for (double v : r)
+                sum += v * v;
+            rise += 0.5 * (sum - ssr);
+        }
+        return rise > 0.05 * predicted && rise < 20.0 * predicted;
+    }
+
     static int gsl_f(const gsl_vector *u, void *data, gsl_vector *f)
     {
         ImplicitODRContext *ctx = static_cast<ImplicitODRContext *>(data);
@@ -1807,6 +1853,8 @@ struct ImplicitODRContext
         ctx->unpack(u, ctx->workP);
         ctx->workPPlus = ctx->workP;
         ctx->workPMinus = ctx->workP;
+        if (!ctx->evalResiduals(ctx->workP, ctx->workR))
+            return GSL_EINVAL;
         for (size_t k = 0; k < ctx->freeSlots.size(); ++k) {
             if (ctx->checkTimedOut())
                 return GSL_EBADFUNC;
@@ -1827,13 +1875,43 @@ struct ImplicitODRContext
                 okEval = ctx->evalResiduals(ctx->workPPlus, ctx->workRPlus)
                         && ctx->evalResiduals(ctx->workPMinus, ctx->workRMinus);
                 // The residuals are distances: a change near the rounding of the data (a centre
-                // at 1e-17) needs a longer step.
+                // at 1e-17) needs a longer step. Not so a step beyond the data, where both sides
+                // are the same but far from the residuals here.
                 double change = 0.0;
                 for (size_t i = 0; okEval && i < ctx->n; ++i)
-                    change = std::max(change, std::abs(ctx->workRPlus[i] - ctx->workRMinus[i]));
+                    change = std::max({ change, std::abs(ctx->workRPlus[i] - ctx->workRMinus[i]),
+                                        std::abs(ctx->workRPlus[i] - ctx->workR[i]) });
                 if (!okEval || change >= 1e-12 * extent || tries >= 12)
                     break;
                 h *= (change > 1e-14 * extent) ? 1e-10 * extent / change : 1e4;
+            }
+            // A centre far from the origin, or the angle of a long ellipse, needs a shorter step.
+            if (okEval) {
+                const double full = h;
+                h = Fit::limitedStep(full, [&](double step, double &change, double &bend,
+                                               double &size) {
+                    if (step != full) {
+                        ctx->workPPlus[pIdx] = pk + step;
+                        ctx->workPMinus[pIdx] = pk - step;
+                        if (!ctx->evalResiduals(ctx->workPPlus, ctx->workRPlus)
+                            || !ctx->evalResiduals(ctx->workPMinus, ctx->workRMinus))
+                            return false;
+                    }
+                    for (size_t i = 0; i < ctx->n; ++i) {
+                        const double up = ctx->workRPlus[i] - ctx->workR[i];
+                        const double down = ctx->workRMinus[i] - ctx->workR[i];
+                        change = std::max({ change, std::abs(up), std::abs(down) });
+                        bend = std::max(bend, std::abs(up + down));
+                    }
+                    size = extent;
+                    return true;
+                });
+                if (h != full) {
+                    ctx->workPPlus[pIdx] = pk + h;
+                    ctx->workPMinus[pIdx] = pk - h;
+                    okEval = ctx->evalResiduals(ctx->workPPlus, ctx->workRPlus)
+                            && ctx->evalResiduals(ctx->workPMinus, ctx->workRMinus);
+                }
             }
             ctx->workPPlus[pIdx] = ctx->workP[pIdx];
             ctx->workPMinus[pIdx] = ctx->workP[pIdx];
@@ -2544,12 +2622,12 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
     const double anySpan = (std::max(spanX, spanY) > 0.0) ? std::max(spanX, spanY) : 1.0;
     ctx.extentX = (spanX > 0.0) ? spanX : anySpan;
     ctx.extentY = (spanY > 0.0) ? spanY : anySpan;
-    const double halfSpanX = std::max(1e-3 * std::min(1.0, anySpan), 0.5 * spanX);
-    const double halfSpanY = std::max(1e-3 * std::min(1.0, anySpan), 0.5 * spanY);
+    const double halfSpanX = (spanX > 0.0) ? 0.5 * spanX : 1e-3 * std::min(1.0, anySpan);
+    const double halfSpanY = (spanY > 0.0) ? 0.5 * spanY : 1e-3 * std::min(1.0, anySpan);
 
     for (int j = 0; j < P; ++j) {
         double v = 1.0;
-        if (j < initVals.size()) {
+        if (j < initVals.size() && std::isfinite(initVals[j])) {
             v = initVals[j];
         } else {
             const QString pn = paramNames[j].trimmed().toLower();
@@ -2639,6 +2717,7 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
     ctx.var_p = &var_p;
 
     d_convergence = Converged;
+    clearUndetermined();
     d_last_iterations = 0;
     d_fit_notes.clear();
     d_covar_scaled = false;
@@ -2804,6 +2883,21 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
             }
         }
         gsl_multifit_covar(J_u, 0.0, cov_free);
+        // residuals over difference quotients: less accurate than the plain model functions
+        const std::vector<bool> undetermined = undeterminedColumns(J_u, 1e-9);
+        // points without a finite distance (1e25, see evalResiduals)
+        const bool noDistance = ssr >= 1e50;
+        if (d_convergence != MaxIterationsReached && noDistance)
+            d_convergence = NoProgress;
+        const bool singular =
+                std::find(undetermined.begin(), undetermined.end(), true) != undetermined.end();
+        for (size_t k = 0; k < n_free; ++k) {
+            const int j = ctx.freeSlots[k].paramIdx;
+            if (!slotPinned[k]
+                && (noDistance || undetermined[k]
+                    || (!singular && !ctx.standardErrorHolds(pOpt, ssr, cov_free, k))))
+                markUndetermined(j, d_param_names[j]);
+        }
 
         if (covar) {
             gsl_matrix_set_zero(covar);
@@ -2833,7 +2927,7 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
     for (int j = 0; j < P; ++j) {
         if (isParameterFixed(j))
             continue;
-        double initV = (j < initVals.size()) ? initVals[j] : 1.0;
+        double initV = (j < initVals.size() && std::isfinite(initVals[j])) ? initVals[j] : 1.0;
         if (initV > 0.0 && pOpt[size_t(j)] < 0.0) {
             double lo = -std::numeric_limits<double>::infinity();
             double hi = std::numeric_limits<double>::infinity();
@@ -2882,8 +2976,8 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
         double xMax = *std::max_element(d_x.begin(), d_x.end());
         double yMin = *std::min_element(d_y.begin(), d_y.end());
         double yMax = *std::max_element(d_y.begin(), d_y.end());
-        double xPad = std::max(1e-3 * std::min(1.0, anySpan), 0.35 * (xMax - xMin));
-        double yPad = std::max(1e-3 * std::min(1.0, anySpan), 0.35 * (yMax - yMin));
+        double xPad = (xMax > xMin) ? 0.35 * (xMax - xMin) : 1e-3 * std::min(1.0, anySpan);
+        double yPad = (yMax > yMin) ? 0.35 * (yMax - yMin) : 1e-3 * std::min(1.0, anySpan);
         xMin -= xPad;
         xMax += xPad;
         yMin -= yPad;
