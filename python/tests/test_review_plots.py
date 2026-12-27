@@ -834,3 +834,44 @@ def test_result_box_and_legend_are_clear_of_the_data(app_85mm: tg.Session, kind:
         restyle()
         codes = [d["code"] for d in g.diagnose_layout()]
         assert not [c for c in codes if c.startswith(("CALLOUT", "LEGEND"))]
+
+
+@pytest.mark.parametrize("style", ["surface", "scatter", "ribbon"])
+def test_3d_range_set_by_the_user_stays(tg_app: tg.Session, tmp_path: Path, style: str) -> None:
+    def ranges(g: tg.GraphProxy) -> list:
+        info = tg_app.call("graph.get_info", graph=g.name)
+        return [info[k] for k in ("x_min", "x_max", "z_min", "z_max")]
+
+    g = _plot3d(tg_app, style)
+    if style == "surface":
+        m = tg_app.create_matrix(data=[[1.0, 2.0], [3.0, 9.0]], x_min=0.0, x_max=4.0, y_min=0.0, y_max=4.0)
+        g = tg_app.plot_3d_matrix(m, style=style)
+        edit = lambda v: tg_app.call("matrix.set_data", matrix=m.name, data=[[1.0, 2.0], [3.0, v]])  # noqa: E731
+    else:
+        t = tg_app.create_table({"x": [0.0, 2.0, 4.0], "y": [0.0, 2.0, 4.0], "z": [1.0, 2.0, 9.0]})
+        g = tg_app.plot_3d_xyz(t, 0, 0 if style == "ribbon" else 1, 2, style=style)
+        edit = lambda v: t.set_cell(2, 2, v)  # noqa: E731
+
+    g.set_3d_options(z_range=[0.0, 20.0])
+    edit(12.0)
+    assert ranges(g) == [0.0, 4.0, 0.0, 20.0]
+    g.set_3d_options(style="bars")
+    g.set_3d_options(x_range=[0.0, 4.0])  # the range it has: now it is a fixed one
+    edit(13.0)
+    assert ranges(g) == [0.0, 4.0, 0.0, 20.0]
+    g.set_3d_options(z_range="auto")
+    assert ranges(g) == [0.0, 4.0, 1.0, 13.0]
+    edit(8.0)
+    assert ranges(g) == [0.0, 4.0, 1.0, 8.0]
+    with pytest.raises(tg.RpcError):
+        g.set_3d_options(z_range="automatic")
+    f = tg_app.plot_3d_function("x+y", 0.0, 1.0, 0.0, 1.0)
+    with pytest.raises(tg.RpcError):  # nothing to take the range from
+        f.set_3d_options(z_range="auto")
+
+
+def test_3d_bars_look_the_same_whatever_was_drawn_before(app_3d: tg.Session, tmp_path: Path) -> None:
+    g = _plot3d(app_3d, "surface")
+    _export3d(g, tmp_path)
+    g.set_3d_options(style="bars")
+    assert _differing(_export3d(g, tmp_path), _export3d(_plot3d(app_3d, "m_bars"), tmp_path)) < 50

@@ -3660,9 +3660,9 @@ class GraphProxy:
         y_scale: Optional[float] = None,
         z_scale: Optional[float] = None,
         scale: Optional[Sequence[float]] = None,
-        x_range: Optional[Sequence[float]] = None,
-        y_range: Optional[Sequence[float]] = None,
-        z_range: Optional[Sequence[float]] = None,
+        x_range: Optional[Union[Sequence[float], str]] = None,
+        y_range: Optional[Union[Sequence[float], str]] = None,
+        z_range: Optional[Union[Sequence[float], str]] = None,
         resolution: Optional[int] = None,
         legend: Optional[bool] = None,
         transparency: Optional[float] = None,
@@ -3670,7 +3670,15 @@ class GraphProxy:
         smooth_mesh: Optional[bool] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        """Configure 3D graph appearance, colormap, camera angles, axes, and mesh options."""
+        """Configure 3D graph appearance, colormap, camera angles, axes, and mesh options.
+
+        ``x_range``, ``y_range`` and ``z_range`` take ``[min, max]``, which stays when the data
+        change, or ``"auto"``: the range of the data, which follows them.
+        """
+
+        def limits(value: Optional[Union[Sequence[float], str]]) -> Any:
+            return value if value is None or isinstance(value, str) else list(value)
+
         return self.session.call(
             "graph.set_3d_options",
             graph=self.name,
@@ -3694,9 +3702,9 @@ class GraphProxy:
             y_scale=y_scale,
             z_scale=z_scale,
             scale=(list(scale) if scale is not None else None),
-            x_range=(list(x_range) if x_range is not None else None),
-            y_range=(list(y_range) if y_range is not None else None),
-            z_range=(list(z_range) if z_range is not None else None),
+            x_range=limits(x_range),
+            y_range=limits(y_range),
+            z_range=limits(z_range),
             resolution=resolution,
             legend=legend,
             transparency=transparency,

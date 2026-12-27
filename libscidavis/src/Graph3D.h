@@ -162,6 +162,7 @@ public slots:
     double zStart();
     double zStop();
     QStringList scaleLimits();
+    //! Range, ticks and type of an axis as in scaleLimits(); empty limits: automatic range
     void updateScale(int axis, const QStringList &options);
     void updateScales(double xl, double xr, double yl, double yr, double zl, double zr);
     void updateScales(double xl, double xr, double yl, double yr, double zl, double zr, int xcol,
@@ -173,6 +174,14 @@ public slots:
     QStringList scaleTicks();
     void setTicks(const QStringList &options);
     void setScaleTypes(const QStringList &types);
+
+    //! The present range of the axis (0 = X, 1 = Y, 2 = Z) was set by the user: it stays when the
+    //! data change. Other ranges follow the data.
+    void setUserRange(int axis);
+    //! Gives the axis the range of the data again (not for functions, which have none)
+    void setAutoRange(int axis);
+    //! Saved line "UserRanges": which of the present ranges were set by the user
+    void setUserRanges(const QStringList &flags);
 
     void updateTickLength(int, double majorLength, double minorLength);
     void adjustLabels(int val);
@@ -407,6 +416,12 @@ private:
     BoxLayout boxLayout() const;
     //! Gives the box of the present axis ranges this look
     void setBoxLayout(const BoxLayout &l);
+    //! Shows the data in a box of these ranges (updateScales() without the look of the box)
+    void loadInRanges(double xl, double xr, double yl, double yr, double zl, double zr);
+    //! Ends a reload of the changed data: ranges and tick lengths set by the user, best layout
+    void finishDataUpdate(const QVector<double> &ticksBefore);
+    //! Major and minor tick lengths of X, Y and Z in parts of the axis they point along
+    QVector<double> relativeTickLengths() const;
     //! Render the plot offscreen at export DPI (never shown on screen).
     QImage renderExportImage(int *effDpiOut, int dpiOverride = 0);
     bool exportVectorImpl(const QString &fileName, const QString &fileType, QString *errOut);
@@ -424,6 +439,13 @@ private:
     QFont titleFnt;
     bool legendOn, smoothMesh, d_autoscale;
     QVector<int> scaleType;
+    //! Ranges set by the user. The limits are kept here: loading data resets those of the axes.
+    struct UserRange
+    {
+        bool set = false;
+        double from = 0.0, to = 0.0;
+    };
+    UserRange d_userRange[3];
     QColor axesCol, labelsCol, titleCol, meshCol, bgCol, numCol, gridCol;
     //! Custom data colors.
     QColor fromColor, toColor;

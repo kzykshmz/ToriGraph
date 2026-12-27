@@ -5634,6 +5634,10 @@ Graph3D *ApplicationWindow::openSurfacePlot(ApplicationWindow *app, const QStrin
         fList = splitNonEmptyTabs(i);
         if (fList.size() >= 4 && fList.first() == QLatin1String("ScaleTypes"))
             plot->setScaleTypes(fList);
+        else if (fList.size() >= 4 && fList.first() == QLatin1String("UserRanges"))
+            plot->setUserRanges(fList);
+        else if (fList.size() >= 2 && fList.first() == QLatin1String("SmoothMesh"))
+            plot->setSmoothMesh(fList.value(1).toInt() != 0);
     }
 
     if (xl == xr || yl == yr || zl == zr) {

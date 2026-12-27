@@ -383,6 +383,7 @@ void Graph3D::initPlot()
     numCol = QColor(Qt::black);
     meshCol = QColor(Qt::black);
     gridCol = QColor(Qt::black);
+    sp->coordinates()->setGridLinesColor(Qt2GL(gridCol));
     bgCol = QColor(255, 255, 255);
     fromColor = QColor(Qt::red);
     toColor = QColor(Qt::blue);
@@ -469,6 +470,7 @@ void Graph3D::initCoord()
 void Graph3D::addFunction(const QString &s, double xl, double xr, double yl, double yr, double zl,
                           double zr)
 {
+    std::fill(std::begin(d_userRange), std::end(d_userRange), UserRange());
     sp->makeCurrent();
     if (this->width() > 100 && this->height() > 100)
         sp->resize(this->size());
@@ -536,6 +538,7 @@ void Graph3D::addData(Table *table, int xcol, int ycol)
 
     const bool first_time = !worksheet;
     worksheet = table;
+    std::fill(std::begin(d_userRange), std::end(d_userRange), UserRange());
     int r = table->numRows();
     int i, xmesh = 0;
     for (i = 0; i < r; i++) {
@@ -657,6 +660,8 @@ void Graph3D::addMatrixData(Matrix *m)
     bool first_time = false;
     if (!d_matrix)
         first_time = true;
+
+    std::fill(std::begin(d_userRange), std::end(d_userRange), UserRange());
 
     // Associate the plot with the matrix even when it cannot be drawn yet, so that it follows
     // the matrix (updateMatrixData()) and the association is saved with the project.
@@ -800,12 +805,13 @@ void Graph3D::changeDataColumn(Table *table, const QString &colName)
         return;
 
     worksheet = table;
+    std::fill(std::begin(d_userRange), std::end(d_userRange), UserRange());
     plotAssociation = table->colName(xCol) + "(X)," + table->colName(yCol) + "(Y),"
             + table->colName(zCol) + "(Z)";
 
+    const QVector<double> ticks = relativeTickLengths();
     updateDataXYZ(table, xCol, yCol, zCol);
-    if (d_autoscale)
-        findBestLayout();
+    finishDataUpdate(ticks);
 }
 
 void Graph3D::addData(Table *table, int xCol, int yCol, int zCol, int type)
@@ -820,6 +826,7 @@ void Graph3D::addData(Table *table, int xCol, int yCol, int zCol, int type)
 
     const bool first_time = !worksheet;
     worksheet = table;
+    std::fill(std::begin(d_userRange), std::end(d_userRange), UserRange());
     int r = table->numRows();
 
     QString s = table->colName(xCol) + "(X),";
@@ -1005,13 +1012,13 @@ void Graph3D::updateData(Table *table)
     if (!parsePlotAssociationColumns(table, plotAssociation, xCol, yCol, zCol, isXYZ))
         return;
 
+    const QVector<double> ticks = relativeTickLengths();
     if (isXYZ)
         updateDataXYZ(table, xCol, yCol, zCol);
     else
         updateDataXY(table, xCol, yCol);
 
-    if (d_autoscale)
-        findBestLayout();
+    finishDataUpdate(ticks);
     update();
 }
 
@@ -1201,6 +1208,7 @@ void Graph3D::updateMatrixData(Matrix *m)
         }
     }
 
+    const QVector<double> ticks = relativeTickLengths();
     sp->makeCurrent();
     resetNonEmptyStyle();
     sp->loadFromData(data, cols, rows, m->xStart(), m->xEnd(), m->yStart(), m->yEnd());
@@ -1217,8 +1225,7 @@ void Graph3D::updateMatrixData(Matrix *m)
     sp->legend()->setMajors(legendMajorTicks);
 
     Matrix::freeMatrixData(data, cols);
-    if (d_autoscale)
-        findBestLayout();
+    finishDataUpdate(ticks);
     update();
 }
 
@@ -1784,12 +1791,17 @@ void Graph3D::updateScale(int axis, const QStringList &options)
     sp->coordinates()->axes[Y1].limits(yMin, yMax);
     sp->coordinates()->axes[Z1].limits(zMin, zMax);
 
-    const bool limitsChanged = (*min != options[0].toDouble() || *max != options[1].toDouble());
+    const bool automatic = options[0].isEmpty() && options[1].isEmpty();
+    if (automatic)
+        setAutoRange(axis);
+    const bool limitsChanged = !automatic
+            && (*min != options[0].toDouble() || *max != options[1].toDouble());
     if (limitsChanged) {
         *min = options[0].toDouble();
         *max = options[1].toDouble();
         updateScales(xMin, xMax, yMin, yMax, zMin, zMax);
         sp->legend()->setLimits(zMin, zMax);
+        setUserRange(axis);
     }
 
     if (scaleType.size() < 3)
@@ -1827,6 +1839,15 @@ void Graph3D::updateScales(double xl, double xr, double yl, double yr, double zl
 
     // The box keeps its shape and size in the picture, whatever the new ranges are.
     const BoxLayout layout = boxLayout();
+    loadInRanges(xl, xr, yl, yr, zl, zr);
+    setBoxLayout(layout);
+
+    if (!nonInteractive)
+        QApplication::restoreOverrideCursor();
+}
+
+void Graph3D::loadInRanges(double xl, double xr, double yl, double yr, double zl, double zr)
+{
     if (func) {
         func->setDomain(xl, xr, yl, yr);
         func->setMinZ(zl);
@@ -1860,10 +1881,93 @@ void Graph3D::updateScales(double xl, double xr, double yl, double yr, double zl
         sp->legend()->setMajors(legendMajorTicks);
         update();
     }
-    setBoxLayout(layout);
+}
 
-    if (!nonInteractive)
-        QApplication::restoreOverrideCursor();
+void Graph3D::setUserRange(int axis)
+{
+    static const int kAxes[3] = { X1, Y1, Z1 };
+    if (axis < 0 || axis > 2 || func)
+        return;
+    UserRange &r = d_userRange[axis];
+    r.set = true;
+    sp->coordinates()->axes[kAxes[axis]].limits(r.from, r.to);
+}
+
+void Graph3D::setAutoRange(int axis)
+{
+    if (axis < 0 || axis > 2 || func)
+        return;
+    d_userRange[axis].set = false;
+    const BoxLayout layout = boxLayout(); // as for any other new range
+    int xCol = -1, yCol = -1, zCol = -1;
+    bool isXYZ = false;
+    if (d_matrix) {
+        updateMatrixData(d_matrix);
+    } else if (axis == 1 && worksheet
+               && parsePlotAssociationColumns(worksheet, plotAssociation, xCol, yCol, zCol, isXYZ)
+               && !isXYZ) { // the width of a ribbon is made when the data are added
+        const UserRange x = d_userRange[0], z = d_userRange[2];
+        addData(worksheet, xCol, yCol);
+        d_userRange[0] = x;
+        d_userRange[2] = z;
+        updateData(worksheet);
+    } else if (worksheet) {
+        updateData(worksheet);
+    }
+    setBoxLayout(layout);
+}
+
+void Graph3D::setUserRanges(const QStringList &flags)
+{
+    for (int axis = 0; axis < 3; ++axis)
+        if (flags.value(axis + 1).toInt() != 0)
+            setUserRange(axis);
+}
+
+QVector<double> Graph3D::relativeTickLengths() const
+{
+    static const int kAxes[3] = { X1, Y1, Z1 };
+    const Triple span = sp->coordinates()->second() - sp->coordinates()->first();
+    QVector<double> l;
+    for (int i = 0; i < 3; ++i) { // the ticks of X point along Y, those of Y and Z along X
+        const double along = std::fabs(i == 0 ? span.y : span.x);
+        double major = 0.0, minor = 0.0;
+        sp->coordinates()->axes[kAxes[i]].ticLength(major, minor);
+        l << (along > 0.0 ? major / along : 0.1) << (along > 0.0 ? minor / along : 0.06);
+    }
+    return l;
+}
+
+void Graph3D::finishDataUpdate(const QVector<double> &ticksBefore)
+{
+    if (sp->plotStyle() == NOPLOT)
+        return; // nothing to draw: the axes are as they were
+
+    if (d_userRange[0].set || d_userRange[1].set || d_userRange[2].set) {
+        static const int kAxes[3] = { X1, Y1, Z1 };
+        double from[3], to[3];
+        for (int i = 0; i < 3; ++i) {
+            sp->coordinates()->axes[kAxes[i]].limits(from[i], to[i]);
+            if (d_userRange[i].set) {
+                from[i] = d_userRange[i].from;
+                to[i] = d_userRange[i].to;
+            }
+        }
+        loadInRanges(from[0], to[0], from[1], to[1], from[2], to[2]);
+    }
+    if (d_autoscale)
+        findBestLayout();
+
+    // New ranges and the best layout have ticks of 0.1 and 0.06 of the box; others are the user's.
+    const Triple span = sp->coordinates()->second() - sp->coordinates()->first();
+    for (int i = 0; i < 3; ++i) {
+        const double major = ticksBefore[2 * i], minor = ticksBefore[2 * i + 1];
+        if (d_autoscale && std::fabs(major - 0.1) < 1e-6 && std::fabs(minor - 0.06) < 1e-6)
+            continue;
+        const double along = std::fabs(i == 0 ? span.y : span.x);
+        if (along > 0.0 && std::isfinite(along))
+            updateTickLength(i, major * along, minor * along);
+    }
 }
 
 void Graph3D::updateScalesFromMatrix(double xl, double xr, double yl, double yr, double zl,
@@ -4909,6 +5013,13 @@ QString Graph3D::saveToString(const QString &geometry)
         s += "ScaleTypes\t" + QString::number(scaleType[0]) + "\t"
                 + QString::number(scaleType[1]) + "\t" + QString::number(scaleType[2]) + "\n";
     }
+    if (d_userRange[0].set || d_userRange[1].set || d_userRange[2].set) {
+        s += "UserRanges\t" + QString::number(d_userRange[0].set) + "\t"
+                + QString::number(d_userRange[1].set) + "\t"
+                + QString::number(d_userRange[2].set) + "\n";
+    }
+    if (!smoothMesh)
+        s += "SmoothMesh\t0\n";
     s += "</SurfacePlot>\n";
     return s;
 }
@@ -5475,6 +5586,8 @@ void Graph3D::copy(Graph3D *g)
     setShift(g->xShift(), g->yShift(), g->zShift());
     setMeshLineWidth((int)g->meshLineWidth());
     setOrtho(g->isOrthogonal());
+    setSmoothMesh(g->smoothMesh);
+    std::copy(std::begin(g->d_userRange), std::end(g->d_userRange), std::begin(d_userRange));
     update();
     animate(g->isAnimated());
 }

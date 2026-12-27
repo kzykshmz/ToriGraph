@@ -152,6 +152,10 @@ void Plot3DDialog::initScalesPage()
     boxTo = new QLineEdit();
     boxTo->setMaximumWidth(150);
     gl1->addWidget(boxTo, 1, 1);
+    for (QLineEdit *box : { boxFrom, boxTo }) {
+        box->setPlaceholderText(tr("Auto"));
+        box->setToolTip(tr("Leave both limits empty: the range follows the data."));
+    }
     gl1->addWidget(new QLabel(tr("Type")), 2, 0);
     boxType = new QComboBox();
     boxType->addItem(tr("linear"));
@@ -1040,6 +1044,12 @@ bool Plot3DDialog::applyScale(int axis)
         return true;
     double start = 0.0, end = 0.0;
     QString errorText;
+    if (d_plot && !d_plot->userFunction() && row[0].trimmed().isEmpty()
+        && row[1].trimmed().isEmpty()) { // back to the range of the data
+        emit updateScale(axis, { QString(), QString(), row[2], row[3], row[4] });
+        d_scaleEdited[axis] = false;
+        return true;
+    }
     if (!evalAxisScalarExpr(row[0].toLower(), &start, &errorText)) {
         showEntryError(scale, axesList, axis, boxFrom, tr("Start limit error"), errorText);
         return false;
