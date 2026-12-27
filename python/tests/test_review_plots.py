@@ -468,6 +468,15 @@ def test_3d_text_is_grey_and_exports_repeat(app_3d: tg.Session, tmp_path: Path) 
     assert ImageChops.lighter(ImageChops.difference(r, gr), ImageChops.difference(gr, b)).getextrema()[1] < 12
 
 
+def test_3d_copy_of_a_graph_looks_the_same(app_3d: tg.Session, tmp_path: Path) -> None:
+    """The frame of the colour bar had the line width left over from the previous picture."""
+    g = _plot3d(app_3d, "surface")
+    want = _export3d(g, tmp_path, whole=True)
+    copy = app_3d.call("app.clone_window", name=g.name)
+    got = _export3d(app_3d.graph(copy.get("name") or copy.get("window")), tmp_path, whole=True)
+    assert _differing(want, got) == 0
+
+
 @pytest.mark.parametrize("style", ["surface", "scatter"])
 def test_3d_small_range_far_from_zero(app_3d: tg.Session, tmp_path: Path, style: str) -> None:
     sizes = []

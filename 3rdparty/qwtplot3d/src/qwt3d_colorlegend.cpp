@@ -181,6 +181,9 @@ void ColorLegend::draw()
     GLStateBewarer(GL_POLYGON_OFFSET_FILL, true);
     //	glPolygonOffset(0.0, 0.0);
 
+    // Not what the previous picture has left over.
+    glDisable(GL_LINE_SMOOTH);
+    setDeviceLineWidth(1);
     glColor4d(0, 0, 0, 1);
     glBegin(GL_LINE_LOOP);
     glVertex3d(one.x, one.y, one.z);
