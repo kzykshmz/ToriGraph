@@ -1947,11 +1947,12 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
 
     // 7. Interactive Gadgets (gadget.*)
     { "gadget.attach", "gadget", "Session.attach_gadget(graph=None, gadget_type='roi_stats', *, x_min=None, x_max=None)",
-      "Attach a live ROI/cursor gadget ('roi_stats', 'quick_fit', 'quick_peaks', 'integrate', 'delta_cursor', 'vertical_cursor', 'image_profile').",
+      "Attach a live ROI/cursor gadget ('roi_stats', 'quick_fit', 'quick_peaks', 'integrate', 'delta_cursor', 'vertical_cursor', 'image_profile'). "
+      "One X limit alone reaches to the end of the data; without y_min / y_max every point in the X range counts.",
       "graph:str=''; type:str='roi_stats'; curve:int|str=null; x_min:float=null; x_max:float=null",
       "app.attach_gadget(g, 'roi_stats', x_min=1.0, x_max=5.0)" },
     { "gadget.set_roi", "gadget", "Session.set_gadget_roi(graph=None, *, x_min=None, x_max=None)",
-      "Move an active gadget's ROI or cursor coordinates and recalculate.",
+      "Move an active gadget's ROI or cursor coordinates and recalculate. What is not given stays where it is.",
       "graph:str=''; x_min:float=null; x_max:float=null; x1:float=null; x2:float=null",
       "app.set_gadget_roi(g, x_min=2.0, x_max=6.0)" },
     { "gadget.query", "gadget", "Session.query_gadget(graph=None, *, create_table=False)",
