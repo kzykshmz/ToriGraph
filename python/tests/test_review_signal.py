@@ -242,3 +242,267 @@ def test_fft2d_axis_of_a_femtosecond_matrix(tg_app: tg.Session) -> None:
         tg_app.call("matrix.set_coordinates", matrix=name, x_min=0, x_max=end, y_min=0, y_max=end)
         ends.append(tg_app.call("matrix.fft2d", matrix=name, shift_center=True)["x_max"] * step)
     assert ends == pytest.approx([0.375, 0.375])
+
+
+# ------------------------------------------------------------------ gadgets: ranges and axes
+
+
+def _logspace(lo: float, hi: float, n: int) -> List[float]:
+    return [10 ** (lo + (hi - lo) * i / (n - 1)) for i in range(n)]
+
+
+@pytest.mark.parametrize(
+    ("lo", "hi", "ec50", "hill"),
+    [(-1, 2, 3.0, 2.0), (-1, 2, 3.0, 1.0), (-9, -5, 1e-7, 1.0)],
+)
+def test_quick_sigmoidal_ec50_on_a_log_axis(tg_app: tg.Session, lo: float, hi: float, ec50: float, hill: float) -> None:
+    x = _logspace(lo, hi, 13)
+    _, g = _plot(tg_app, x, [100 / (1 + (ec50 / v) ** hill) for v in x])
+    g.set_axis("x", scale="log10")
+    r = tg_app.attach_gadget(g, "quick_sigmoidal", x_min=x[0], x_max=x[-1])
+    assert r["primary_metric"] == pytest.approx(ec50, rel=1e-3), r["summary"]
+    assert r["secondary_metric"] == pytest.approx(1, abs=1e-6)
+
+
+def test_function_gadgets_use_every_point_of_the_x_range(tg_app: tg.Session) -> None:
+    """The box is 84 % of the Y axis high by default: plateaus and crests lie outside it."""
+    x = [i / 2 for i in range(201)]
+    _, g = _plot(tg_app, x, [1 / (1 + math.exp(-(v - 50) / 3)) for v in x])
+    r = tg_app.attach_gadget(g, "rise_time")
+    assert r["primary_metric"] == pytest.approx(2 * math.log(9) * 3, rel=0.01), r["summary"]
+    t = [i / 1000 for i in range(1000)]
+    _, g = _plot(tg_app, t, [math.sin(2 * math.pi * 20 * v) for v in t])
+    r = tg_app.attach_gadget(g, "fft", x_min=0, x_max=1, y_min=-0.8, y_max=0.8)
+    assert max(r["primary_metric"], r["secondary_metric"]) == pytest.approx(20, rel=0.05)
+    assert min(r["primary_metric"], r["secondary_metric"]) == pytest.approx(1, abs=0.02)
+
+
+def test_gadget_numbers_do_not_depend_on_the_axes(tg_app: tg.Session) -> None:
+    x = [1 + i / 2 for i in range(199)]
+    y = [2 + 100 * math.exp(-((v - 50) ** 2) / 50) + 0.1 * v for v in x]
+    seen: Dict[str, List[Any]] = {}
+    for axes in ("linear", "reversed", "log", "right"):
+        t = _table(tg_app, x=x, y=y, y2=[100 - 0.9 * v for v in x])
+        g = tg_app.plot_xy(t, x_col="x", y_cols=["y2" if axes == "right" else "y"])
+        curve = 0
+        if axes == "reversed":
+            g.set_axis("x", min=0, max=101, reversed=True)
+        elif axes == "log":
+            g.set_axis("x", scale="log10")
+            g.set_axis("y", scale="log10")
+        elif axes == "right":
+            tg_app.call("plot.add_curve", graph=g.name, table=t.name, x_col="x", y_col="y", right_axis=True)
+            curve = 1
+        for kind in ("roi_stats", "integrate", "differentiate", "rise_time", "quick_peaks", "fft"):
+            r = tg_app.attach_gadget(g, kind, x_min=20.2, x_max=80.7, curve=curve)
+            seen.setdefault(kind, []).append((r["primary_metric"], r["secondary_metric"]))
+        r = tg_app.attach_gadget(g, "delta_cursor", x1=20.2, x2=80.7, curve=curve)
+        seen.setdefault("delta", []).append((r["dy"], r["area"]))
+    for kind, values in seen.items():
+        for v in values[1:]:
+            assert v == pytest.approx(values[0], rel=1e-9), kind
+    inside = [b for a, b in zip(x, y) if 20.2 <= a <= 80.7]
+    assert seen["roi_stats"][0][0] == pytest.approx(sum(inside) / len(inside), rel=1e-9)
+    assert seen["quick_peaks"][0] == (1, pytest.approx(50))
+    assert seen["delta"][0][0] == pytest.approx(0.1 * 60.5, rel=1e-4)
+
+
+def test_gadget_x_limits_alone_keep_every_point(tg_app: tg.Session) -> None:
+    x = [i / 2 for i in range(201)]
+    y = [100 * math.exp(-((v - 50) ** 2) / 50) + 2 for v in x]
+    _, g = _plot(tg_app, x, y)
+    r = tg_app.attach_gadget(g, "roi_stats", x_min=0, x_max=100)
+    assert "201" in r["summary"], r["summary"]
+    assert r["primary_metric"] == pytest.approx(sum(y) / len(y), rel=1e-9)
+    inside = [b for a, b in zip(x, y) if 40 <= a <= 60]
+    r = tg_app.set_gadget_roi(g, x_min=40, x_max=60)
+    assert r["primary_metric"] == pytest.approx(sum(inside) / len(inside), rel=1e-9)
+    # A given Y range still selects a box, and moving it in X keeps that Y range.
+    r = tg_app.set_gadget_roi(g, x_min=40, x_max=60, y_min=0, y_max=50)
+    box = [v for v in inside if v <= 50]
+    assert r["primary_metric"] == pytest.approx(sum(box) / len(box), rel=1e-9)
+    r = tg_app.set_gadget_roi(g, x_min=0, x_max=100)
+    box = [v for v in y if v <= 50]
+    assert r["primary_metric"] == pytest.approx(sum(box) / len(box), rel=1e-9)
+
+
+def test_gadget_positions_that_are_not_given_are_kept(tg_app: tg.Session) -> None:
+    x = [float(i) for i in range(11)]
+    _, g = _plot(tg_app, x, [2 * v for v in x])
+    # one X limit: the other one stays
+    tg_app.attach_gadget(g, "roi_stats", x_min=1, x_max=9)
+    assert tg_app.set_gadget_roi(g, x_min=5)["primary_metric"] == pytest.approx(14)
+    r = tg_app.attach_gadget(g, "roi_stats", x_min=5)
+    assert r["primary_metric"] > 10, r["summary"]
+    # delta cursor: x1 stays when only x2 is given
+    tg_app.attach_gadget(g, "delta_cursor", x1=2, x2=8)
+    assert tg_app.set_gadget_roi(g, x2=5)["dx"] == pytest.approx(3)
+    assert tg_app.query_gadget(g)["x1"] == pytest.approx(2)
+    tg_app.attach_gadget(g, "delta_cursor", x1=2, x2=8)
+    # vertical cursor: a call without x moves nothing
+    tg_app.attach_gadget(g, "vertical_cursor", x=4)
+    tg_app.set_gadget_roi(g)
+    assert tg_app.query_gadget(g)["x"] == pytest.approx(4)
+
+
+def test_cursors_show_no_value_outside_a_curve(tg_app: tg.Session) -> None:
+    x = [i / 4 for i in range(41)]
+    t = _table(tg_app, x=x, y=[3 * v + 1 for v in x], y2=[2 * v if v <= 5 else None for v in x])
+    g = tg_app.plot_xy(t, x_col="x", y_cols=["y", "y2"])
+    tg_app.attach_gadget(g, "vertical_cursor", x=9)
+    values = tg_app.query_gadget(g)["values"]
+    assert [v for v in values.values() if v is not None] == [pytest.approx(28)], values
+    tg_app.set_gadget_roi(g, x=4)
+    assert sorted(tg_app.query_gadget(g)["values"].values()) == [pytest.approx(8), pytest.approx(13)]
+    r = tg_app.attach_gadget(g, "delta_cursor", x1=2, x2=9, curve=1)
+    assert r["dy"] is None and r["slope"] is None, r
+    q = tg_app.query_gadget(g)
+    assert (q["y1"], q["y2"]) == (pytest.approx(4), None)
+    r = tg_app.set_gadget_roi(g, x1=2, x2=5)
+    assert (r["dy"], r["slope"]) == (pytest.approx(6), pytest.approx(2))
+
+
+def test_matrix_gadgets_leave_empty_cells_out(tg_app: tg.Session) -> None:
+    n = 21
+    ax = [10 * i / (n - 1) for i in range(n)]
+
+    def z(xv: float, yv: float) -> Optional[float]:
+        d = (xv - 5) ** 2 + (yv - 5) ** 2
+        return 1000 + 100 * math.exp(-d / 4) if d <= 16 else None
+
+    cells = [[z(a, b) for a in ax] for b in ax]
+    m = tg_app.create_matrix(values=cells, x_min=0, x_max=10, y_min=0, y_max=10)
+    g = m.plot_heatmap()
+    r = tg_app.attach_gadget(g, "image_profile", x=5, y=5)
+    fwhm = 2 * math.sqrt(math.log(2) * 4)
+    assert r["horizontal_fwhm"] == pytest.approx(fwhm, rel=0.02)
+    assert r["vertical_fwhm"] == pytest.approx(fwhm, rel=0.02)
+    q = tg_app.query_gadget(g, create_table=True)
+    cols = _columns(tg_app, q["table"])
+    numbers = [[v for v in c if isinstance(v, (int, float))] for c in cols]
+    assert all(min(c) > 999 for c in (numbers[1], numbers[3])), "invented zeros in the profile"
+    assert len(numbers[1]) == 17
+    # 2D integral: the volume of the filled cells only, and a base plane that is not 0
+    r = tg_app.attach_gadget(g, "integrate_2d", x_min=0, x_max=10, y_min=0, y_max=10)
+    want = 0.0
+    for i in range(n - 1):
+        for j in range(n - 1):
+            corners = [cells[i][j], cells[i][j + 1], cells[i + 1][j], cells[i + 1][j + 1]]
+            if None not in corners:
+                want += sum(corners) / 4 * 0.25
+    assert r["primary_metric"] == pytest.approx(want, rel=0.05)
+    assert r["secondary_metric"] is None, "the base plane needs the corners of the box"
+
+
+# ------------------------------------------------------------------ fit curves, peaks, color bar
+
+
+def _fit_curve_points(app: tg.Session, path: str) -> List[Tuple[float, float]]:
+    """The points of the first function curve, as saved in the project."""
+    app.save_project(path)
+    with open(path, encoding="utf-8") as f:
+        body = f.read().split("\nFunctionCurve\t", 1)[1]
+    rows = body.split("<sampled_xy>\n", 1)[1].split("\n</sampled_xy>", 1)[0].splitlines()
+    return [(float(r.split("\t")[0]), float(r.split("\t")[1])) for r in rows]
+
+
+def test_fit_curve_on_a_log_axis_follows_the_function(tg_app: tg.Session, tmp_path: Any) -> None:
+    tg_app.new_project(force=True)
+    x = _logspace(-1, 3, 25)
+    _, g = _plot(tg_app, x, [100 + 20 * math.log10(v / 0.1) for v in x])
+    g.set_axis("x", scale="log10")
+    tg_app.fit_nonlinear(graph=g, formula="A+B*log10(x)", param_names=["A", "B"], conf_band=True)
+    path = str(tmp_path / "log.sciprj")
+    first = _fit_curve_points(tg_app, path)
+    tg_app.open_project(path, force=True)
+    again = _fit_curve_points(tg_app, str(tmp_path / "again.sciprj"))
+    for pts in (first, again):
+        assert (pts[0][0], pts[-1][0]) == (pytest.approx(x[0]), pytest.approx(x[-1]))
+        steps = [math.log10(b[0] / a[0]) for a, b in zip(pts, pts[1:])]
+        assert max(steps) < 0.2, "a decade is drawn as one straight segment"
+        want = [100 + 20 * math.log10(p[0] / 0.1) for p in pts]
+        assert [p[1] for p in pts] == pytest.approx(want, rel=1e-6)
+
+
+def test_fit_curve_on_a_linear_axis_keeps_even_steps(tg_app: tg.Session, tmp_path: Any) -> None:
+    tg_app.new_project(force=True)
+    x = [float(i) for i in range(1, 21)]
+    _, g = _plot(tg_app, x, [3 * v + 1 for v in x])
+    tg_app.fit_nonlinear(graph=g, formula="A+B*x", param_names=["A", "B"])
+    pts = _fit_curve_points(tg_app, str(tmp_path / "lin.sciprj"))
+    steps = [b[0] - a[0] for a, b in zip(pts, pts[1:])]
+    assert max(steps) == pytest.approx(min(steps), rel=1e-6)
+
+
+@pytest.mark.parametrize("profile", ["PseudoVoigt", "PearsonVII"])
+def test_analyze_peaks_fits_the_shape(tg_app: tg.Session, profile: str) -> None:
+    x = [38 + 0.02 * i for i in range(201)]
+    _, g = _plot(tg_app, x, [50 + 3000 / (1 + ((v - 40) / 0.15) ** 2) for v in x])
+    kw: Dict[str, Any] = {"graph": g, "curve": 0, "profile": profile, "peak_count": 1}
+    r = tg_app.analyze_peaks(baseline="constant", **kw)
+    p = r["peaks"][0]
+    assert p["fwhm"] == pytest.approx(0.300, rel=0.01), p
+    assert p["height"] == pytest.approx(3000, rel=0.01)
+    assert p["shape_param"] == pytest.approx(1, abs=0.02)
+    assert r["shape_fixed"] is False
+    # a given shape stays fixed, and the result says so
+    fixed = {"PseudoVoigt": {"voigt_mu": 0.5}, "PearsonVII": {"pearson_m": 2.0}}[profile]
+    r = tg_app.analyze_peaks(baseline="constant", **kw, **fixed)
+    assert r["peaks"][0]["shape_param"] == list(fixed.values())[0]
+    assert r["shape_fixed"] is True
+
+
+def _color_limits(app: tg.Session, graph: Any) -> Tuple[float, float]:
+    layer = app.call("graph.inspect", graph=graph.name)["layers"][0]
+    for v in layer.values():
+        for d in v if isinstance(v, list) else [v]:
+            if isinstance(d, dict) and "z_min" in d:
+                return d["z_min"], d["z_max"]
+    raise AssertionError(layer)
+
+
+def test_batch_peaks_fits_the_shape(tg_app: tg.Session) -> None:
+    x = [38 + 0.02 * i for i in range(201)]
+    t = _table(tg_app, x=x, y=[50 + 3000 / (1 + ((v - 40) / 0.15) ** 2) for v in x])
+    r = tg_app.batch_peaks(t, "x", ["y"], profile="PseudoVoigt", baseline="constant")
+    fwhm = _columns(tg_app, r["table"])[4]
+    assert fwhm[0] == pytest.approx(0.300, rel=0.01)
+
+
+def test_robust_and_global_fits_follow_the_function_on_a_log_axis(tg_app: tg.Session, tmp_path: Any) -> None:
+    x = _logspace(0, 3, 25)
+    for fit in ("robust", "global"):
+        tg_app.new_project(force=True)
+        t = _table(tg_app, x=x, y=[5 + 2 * v for v in x], y2=[1 + 3 * v for v in x])
+        g = tg_app.plot_xy(t, x_col="x", y_cols=["y", "y2"])
+        g.set_axis("x", scale="log10")
+        if fit == "robust":
+            tg_app.fit_robust(graph=g, curve=0, method="huber")
+        else:
+            tg_app.fit_global(graph=g, formula="A+B*x", param_names=["A", "B"], shared_params=[])
+        pts = _fit_curve_points(tg_app, str(tmp_path / f"{fit}.sciprj"))
+        assert (pts[0][0], pts[-1][0]) == (pytest.approx(1), pytest.approx(1000))
+        assert max(b[0] / a[0] for a, b in zip(pts, pts[1:])) < 1.1, fit
+        assert [p[1] for p in pts] == pytest.approx([5 + 2 * p[0] for p in pts], rel=1e-3), fit
+
+
+def test_colorbar_takes_one_limit(tg_app: tg.Session) -> None:
+    m = tg_app.create_matrix(values=[[float(6 * r + c) for c in range(6)] for r in range(5)])
+    g = m.plot_heatmap()
+
+    assert _color_limits(tg_app, g) == (0, 29)
+    g.set_colorbar(z_min=5)
+    assert _color_limits(tg_app, g) == (5, 29)
+    g.set_colorbar(z_max=20)
+    assert _color_limits(tg_app, g) == (5, 20)
+    with pytest.raises(tg.RpcError):
+        g.set_colorbar(z_min=25)
+    assert _color_limits(tg_app, g) == (5, 20)
+
+
+def test_color_scatter_takes_one_limit(tg_app: tg.Session) -> None:
+    t = _table(tg_app, x=[1, 2, 3, 4], y=[1, 2, 3, None], z=[10, 20, 30, 99])
+    r = tg_app.call("plot.color_scatter", table=t.name, x="x", y="y", z="z", z_min=15)
+    assert (r["z_min"], r["z_max"]) == (15, 30)
+    r = tg_app.call("plot.color_scatter", table=t.name, x="x", y="y", z="z", z_max=25)
+    assert (r["z_min"], r["z_max"]) == (10, 25)
