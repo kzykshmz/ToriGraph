@@ -67,6 +67,7 @@
 #include "Graph.h"
 #include "Table.h"
 #include "I18nJapanese.h"
+#include "MuParserScript.h"
 #include "IconLoader.h"
 #include "MenuDisposal.h"
 #include "ModernUiTheme.h"
@@ -3872,9 +3873,7 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
                     }
 
                     if (isSelfTarget && !assignedVars.contains(ident)
-                        && ident != QLatin1String("i") && ident != QLatin1String("j")
-                        && ident != QLatin1String("pi") && ident != QLatin1String("Pi")
-                        && ident != QLatin1String("PI") && ident != QLatin1String("e")) {
+                        && !isReservedFormulaName(ident)) {
                         out.append(rewriteColToken(ident, true, true, false, true));
                         continue;
                     }

@@ -58,6 +58,9 @@ MyParser::MyParser() : Parser()
     DefineFun(_T("gammaln"), gammaln);
     DefineFun(_T("hazard"), hazard);
     DefineFun(_T("log"), [](double x) -> double { return std::log10(x); });
+    DefineFun(_T("acosh"), MuParserScripting::acosh_fn);
+    DefineFun(_T("asinh"), MuParserScripting::asinh_fn);
+    DefineFun(_T("atanh"), MuParserScripting::atanh_fn);
     DefineFun(_T("prec"), MuParserScripting::prec_fn);
     DefineFun(_T("round"), MuParserScripting::round_var_fn);
 }

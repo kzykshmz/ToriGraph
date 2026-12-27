@@ -186,6 +186,7 @@ void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
 #include <cmath>
 #include <cstdlib>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -2373,6 +2374,28 @@ struct ScopedNewMultiLayerGuard
     }
 };
 
+//! Puts the column designations of a worksheet back when a plot command ends with an error.
+struct ScopedDesignationGuard
+{
+    QPointer<Table> table;
+    const QList<int> before;
+    const int exceptions = std::uncaught_exceptions();
+
+    explicit ScopedDesignationGuard(Table *t) : table(t), before(t->plotDesignations()) { }
+    ScopedDesignationGuard(const ScopedDesignationGuard &) = delete;
+    ScopedDesignationGuard &operator=(const ScopedDesignationGuard &) = delete;
+
+    ~ScopedDesignationGuard()
+    {
+        if (!table || std::uncaught_exceptions() <= exceptions)
+            return;
+        for (int c = 0; c < before.size() && c < table->numCols(); ++c) {
+            if (table->colPlotDesignation(c) != before.at(c))
+                table->setColPlotDesignation(c, SciDAVis::PlotDesignation(before.at(c)));
+        }
+    }
+};
+
 } // namespace
 
 int countFiniteUnmaskedInTableColumn(Table *t, int colIdx, int optXIdx)
@@ -2600,6 +2623,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
     // ------------------------------------------------------------------------
     if (method == QStringLiteral("plot.xy") || method == QStringLiteral("plot.stacked_bars")) {
         Table *t = resolveTable(d_app, params);
+        const ScopedDesignationGuard designations(t);
         int xIdx = -1;
         // x_col を名指ししたときは、曲線の X をその列に固定する（下の multilayerPlot に渡す）。
         bool explicitX = false;
@@ -3359,6 +3383,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
 
     if (method == QStringLiteral("plot.double_y")) {
         Table *t = resolveTable(d_app, params);
+        const ScopedDesignationGuard designations(t);
         const QJsonValue xParam = params.contains(QStringLiteral("x_col"))
                 ? params.value(QStringLiteral("x_col"))
                 : params.value(QStringLiteral("x"));
@@ -3481,6 +3506,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
 
     if (method == QStringLiteral("plot.waterfall")) {
         Table *t = resolveTable(d_app, params);
+        const ScopedDesignationGuard designations(t);
         int xIdx = params.contains(QStringLiteral("x_col"))
                 ? resolveColumnIndex(t, params.value(QStringLiteral("x_col")), true)
                 : t->firstXCol();

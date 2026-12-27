@@ -857,6 +857,11 @@ void Table::endUndoRedoReplay()
         const QVector<QPointer<Table>> tables = pendingUndoRedoErrorRefreshTables();
         pendingUndoRedoErrorRefreshTables().clear();
         for (const QPointer<Table> &tp : tables) {
+            // a column whose formula the step took away has no formula error any more
+            for (int c = 0; tp && c < tp->numCols(); ++c) {
+                if (tp->column(c) && tp->column(c)->formulaIntervals().isEmpty())
+                    tp->setColumnFormulaError(c, QString());
+            }
             QVector<int> fCols;
             if (tp && prepareRuntimeFormulaErrorRefresh(tp.data(), fCols)) {
                 QScopedValueRollback<bool> valGuard(s_validateFormulaErrorsOnly, true);
@@ -2130,6 +2135,7 @@ static void forEachBareFormulaIdent(const QString &formula, Fn &&fn)
 {
     const int n = formula.size();
     QHash<int, int> columnArgs; // start -> end of the column / table arguments of col(), cell() ...
+    QSet<QString> assignedVars;
     int i = 0;
     while (i < n) {
         const auto skip = columnArgs.constFind(i);
@@ -2197,14 +2203,16 @@ static void forEachBareFormulaIdent(const QString &formula, Fn &&fn)
             // Skip assignment LHS (ident = ... not followed by '==')
             if (nextNonWs < n && formula.at(nextNonWs) == QLatin1Char('=')
                 && (nextNonWs + 1 >= n || formula.at(nextNonWs + 1) != QLatin1Char('='))) {
+                assignedVars.insert(ident);
                 continue;
             }
-            if (ident == QLatin1String("i") || ident == QLatin1String("j")
-                || ident == QLatin1String("pi") || ident == QLatin1String("Pi")
-                || ident == QLatin1String("PI") || ident == QLatin1String("e")) {
-                continue;
-            }
+            // e[i] is the column e, e alone the constant (i[...] and j[...] are never columns)
             const bool hasBracket = (nextNonWs < n && formula.at(nextNonWs) == QLatin1Char('['));
+            if (isReservedFormulaName(ident)
+                && (!hasBracket || ident == QLatin1String("i") || ident == QLatin1String("j")))
+                continue;
+            if (assignedVars.contains(ident) && !hasBracket)
+                continue; // the variable, not a column of that name
             fn(ident, start, i, hasBracket);
             continue;
         }
@@ -2256,7 +2264,8 @@ static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
         if (!quotedFormulaArgument(arg, raw)) {
             idx = resolveBareColumnArgument(tbl, fn, arg);
         } else {
-            if (tableColumn || rowFirst || fn == QLatin1String("col"))
+            // the whole text can be the column's name, "I/A" (see normalizeQuotedColumnArg())
+            if (tableColumn || rowFirst || fn == QLatin1String("col") || fn == QLatin1String("cell"))
                 idx = resolveFormulaColIndex(tbl, decodeLegacyOrPathToken(raw));
             if (idx < 0 && !tableColumn) {
                 const QStringList parts = splitUnescapedFormulaPath(raw);
@@ -2321,7 +2330,8 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
         if (!quotedFormulaArgument(arg, raw)) {
             idx = resolveBareColumnArgument(targetTbl, fn, arg);
         } else {
-            if (tableColumn || rowFirst || fn == QLatin1String("col"))
+            // the whole text can be the column's name, "I/A" (see normalizeQuotedColumnArg())
+            if (tableColumn || rowFirst || fn == QLatin1String("col") || fn == QLatin1String("cell"))
                 idx = resolveFormulaColIndex(targetTbl, decodeLegacyOrPathToken(raw));
             if (idx < 0 && !tableColumn) {
                 const QStringList parts = splitUnescapedFormulaPath(raw);
@@ -6945,9 +6955,8 @@ const QRegularExpression &renameTableColRefRx()
 
 // How a function reads its quoted column argument (MuParserScript::translateLegacyFunctions):
 // - Legacy: col("...") and tablecol("...", "...") take the text as written (the translation
-//   escapes it for column()); muParser only turns \" into ". A name with " cannot be written
-//   back safely (and one ending in \ would escape the closing quote), so such a rename leaves
-//   the reference alone.
+//   escapes it for column()), with \" for ". A name ending in \ would escape the closing quote
+//   and \" in a name cannot be told from ", so such a rename leaves the reference alone.
 // - Path: column("..."), cell("...", i) (and column_ / cell_) take a path of
 //   resolveColumnPath(): '/' separates the table (and folders) from the column and \ escapes
 //   the next character (\\, \/, \").
@@ -6969,9 +6978,10 @@ QString legacyDecode(QString raw)
 
 bool legacyEncode(const QString &name, QString &out)
 {
-    if (name.contains(QLatin1Char('"')) || name.endsWith(QLatin1Char('\\')))
+    if (name.contains(QLatin1String("\\\"")) || name.endsWith(QLatin1Char('\\')))
         return false;
     out = name;
+    out.replace(QLatin1String("\""), QLatin1String("\\\""));
     return true;
 }
 
@@ -7363,6 +7373,12 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
                                   pathEscape(newCol) });
             continue;
         }
+        // cell("I/A", i): the whole text is first looked up as a column of the formula's table
+        if (m.captured(1) == QLatin1String("cell") && formulaTable == targetTable
+            && decodeLegacyOrPathToken(raw) == oldCol) {
+            edits.push_back({ rawStart, int(raw.size()), pathEscape(newCol) });
+            continue;
+        }
         // path argument: the last component is the column, the one before it the table
         const QVector<PathComponent> parts = splitPathArgument(raw);
         const PathComponent &colPart = parts.last();
@@ -7388,6 +7404,10 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
             if (!bareColumnArgument(newCol, RefArgStyle::Path, rep))
                 return;
             edits.push_back({ cm.argStart, cm.argLen, rep });
+            return;
+        }
+        if (formulaTable == targetTable && decodeLegacyOrPathToken(cm.text) == oldCol) {
+            edits.push_back({ cm.argStart, cm.argLen, pathEscape(newCol) });
             return;
         }
         const QVector<PathComponent> parts = splitPathArgument(cm.text);
@@ -7432,12 +7452,19 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
     }
 
     if (formulaTable == targetTable) {
+        // A name that means something else when written alone (e, pi, the row number i, a variable
+        // of the formula) needs the form col("e").
+        const bool ambiguous = isReservedFormulaName(newCol)
+                || formula.contains(QRegularExpression(QStringLiteral("(?<![A-Za-z0-9_])%1\\s*=(?!=)")
+                                                               .arg(QRegularExpression::escape(newCol))));
         forEachBareFormulaIdent(formula, [&](const QString &ident, int start, int end, bool) {
             if (ident != oldCol)
                 return;
             QString rep;
             if (!bareColumnArgument(newCol, RefArgStyle::Legacy, rep))
                 return;
+            if (ambiguous && !rep.startsWith(QLatin1Char('"')))
+                rep = QLatin1Char('"') + rep + QLatin1Char('"');
             if (!rep.startsWith(QLatin1Char('"'))) {
                 edits.push_back({ start, end - start, rep });
             } else {

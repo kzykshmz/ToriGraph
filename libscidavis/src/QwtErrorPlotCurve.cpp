@@ -685,12 +685,11 @@ bool QwtErrorPlotCurve::loadData()
             case SciDAVis::ColumnMode::Text:
                 e = numberInText(errCol->textAt(row));
                 break;
-            case SciDAVis::ColumnMode::DateTime:
-                e = errCol->dateTimeAt(row).toMSecsSinceEpoch() / 86400000. + 2440587.5;
-                break;
-            default:
+            case SciDAVis::ColumnMode::Numeric:
                 e = errCol->valueAt(row);
                 break;
+            default:
+                break; // a date is no length
             }
         }
         if (std::isfinite(e)) {

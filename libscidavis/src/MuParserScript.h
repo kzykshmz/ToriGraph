@@ -45,6 +45,10 @@ class Column;
 //! The parser's message in the language of the user interface.
 QString formatMuParserError(const mu::ParserError &e);
 
+//! True for a name that stands for a constant or the row / column number when written alone in a
+//! formula, also when a column has that name (which then needs the form col("e")).
+bool isReservedFormulaName(const QString &ident);
+
 class MuParserScript : public Script
 {
     Q_OBJECT

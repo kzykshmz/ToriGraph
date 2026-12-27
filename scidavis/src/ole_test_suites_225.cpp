@@ -18,6 +18,9 @@
 #include "matrix/MatrixView.h"
 #include "Spectrogram.h"
 #include "Matrix.h"
+#include "MyParser.h"
+#include "PythonAutomationServer.h"
+#include "QwtErrorPlotCurve.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -1735,6 +1738,372 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         check225(ribbon == ApplicationWindow::tr("The plot is empty: a ribbon needs at least 2 rows "
                                                  "with numbers in both columns."),
                  "225t: a ribbon of one point");
+        app.saved = true;
+    }
+
+    // 225u: functions at the ends of their range (a sum of narrow peaks must stay finite)
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        auto is = [](double got, double want) {
+            return want == 0.0 ? got == 0.0 : std::abs(got - want) <= 1e-12 * std::abs(want);
+        };
+        struct Case
+        {
+            const char *formula;
+            double want;
+            bool inMyParser; // also offered for function curves and fits
+        };
+        const Case cases[] = {
+            { "erfz(39)", 0.0, true },
+            { "erfz(-100)", 0.0, true },
+            { "hazard(-39)", 0.0, true },
+            { "beta(600,600)", 0.0, true },
+            { "bessel_jn(0.001,150)", 0.0, true },
+            { "erfz(1)", 0.24197072451914337, true },
+            { "asinh(-1e8)", -19.113827924512311, true },
+            { "asinh(-3e7)", -17.909855120186375, true },
+            { "asinh(1e8)", 19.113827924512311, true },
+            { "asinh(1e-17)", 1e-17, true },
+            { "asinh(-1e200)", -461.2101657793691, true },
+            { "acosh(1e200)", 461.2101657793691, true },
+            { "atanh(1e-17)", 1e-17, true },
+            { "atanh(0.5)", 0.54930614433405485, true },
+            { "round(1.602177e-19,22)", 1.602e-19, true },
+            { "round(6.62607015e-34,36)", 6.63e-34, true },
+            { "round(1.23456e20,-18)", 1.23e20, true },
+            { "round(1.23456e-305,307)", 1.23e-305, true },
+            { "round(1e300,5)", 1e300, true },
+            { "round(1.6e-19,3)", 0.0, true },
+            { "round(-2.5)", -3.0, true },
+            { "round(123.456,-2)", 100.0, true },
+            { "round(1.25,1)", 1.3, true },
+            { "prec(1.2345e-305,3)", 1.23e-305, true },
+            { "prec(1.602177e-19,4)", 1.602e-19, true },
+            { "prec(123456,2)", 120000.0, true },
+            { "prec(1.5,1e12)", 1.5, true },
+            { "bessel_jn_zero(1,2)", 7.0155866698156188, false },
+        };
+        Table *t = table225(app, "Spec", { "A", "R" }, { 1 });
+        for (const Case &c : cases) {
+            setFormula225(t, 1, QString::fromLatin1(c.formula));
+            const double cell = t->column(1)->isInvalid(0) ? NAN : t->cell(0, 1);
+            if (!is(cell, c.want))
+                std::cerr << "  [225u] " << c.formula << " = " << cell << std::endl;
+            check225(is(cell, c.want), "225u: value of a function in a column formula");
+            if (!c.inMyParser)
+                continue;
+            double v = NAN;
+            const bool ok = evalAxisScalarExpr(QString::fromLatin1(c.formula), &v) && is(v, c.want);
+            if (!ok)
+                std::cerr << "  [225u] MyParser: " << c.formula << " = " << v << std::endl;
+            check225(ok, "225u: the same function in a function curve");
+        }
+        for (const char *f : { "bessel_jn_zero(1,-1)", "asin(2)", "acosh(0.5)", "gamma(-1)" }) {
+            setFormula225(t, 1, QString::fromLatin1(f));
+            check225(t->column(1)->isInvalid(0) || !std::isfinite(t->cell(0, 1)),
+                     "225u: no value outside the domain");
+        }
+        app.saved = true;
+    }
+
+    // 225v: a renamed column keeps its formulas whatever the new and the old name look like
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        struct Case
+        {
+            const char *from;
+            const char *to;
+            const char *formula;
+            const char *renamed;
+        };
+        const Case cases[] = {
+            // names that are a constant or the row / column number when written alone
+            { "B", "e", "B*2", "col(\"e\")*2" },
+            { "B", "i", "B*2", "col(\"i\")*2" },
+            { "B", "j", "B*2", "col(\"j\")*2" },
+            { "B", "pi", "B*2", "col(\"pi\")*2" },
+            { "B", "Pi", "B*2", "col(\"Pi\")*2" },
+            { "B", "PI", "B*2", "col(\"PI\")*2" },
+            { "B", "i", "B[i]*2", "col(\"i\")[i]*2" },
+            { "e", "Q", "e[i]*2", "Q[i]*2" },
+            { "pi", "Q", "pi[i]*2", "Q[i]*2" },
+            { "B", "E", "B*2", "E*2" },
+            { "B", "Q", "B*2", "Q*2" },
+            // a variable of the formula
+            { "B", "x", "x=A*0, x+B*2", "x=A*0, x+col(\"x\")*2" },
+            // a name with '/' in cell()
+            { "I/A", "J", "cell(\"I/A\",i)*2", "cell(\"J\",i)*2" },
+            { "I/A", "J", "cell(i,\"I/A\")*2", "cell(i,\"J\")*2" },
+            { "I/A", "J", "Cell(i,\"I/A\")*2", "Cell(i,\"J\")*2" },
+            { "I/A", "J", "col(\"I/A\")+cell(\"I/A\",i)", "col(\"J\")+cell(\"J\",i)" },
+            { "I/A", "J/K", "cell(\"I/A\",i)*2", "cell(\"J\\/K\",i)*2" },
+            // a new name with quotes
+            { "B", "d \"in\"", "B*2", "col(\"d \\\"in\\\"\")*2" },
+            { "B", "d \"in\"", "col(\"B\")*2", "col(\"d \\\"in\\\"\")*2" },
+            { "B", "d \"in\"", "tablecol(\"%1\",\"B\")*2", "tablecol(\"%1\",\"d \\\"in\\\"\")*2" },
+        };
+        int k = 0;
+        for (const Case &c : cases) {
+            const QByteArray name = "Ren" + QByteArray::number(++k);
+            Table *t = table225(app, name.constData(), { "A", QString::fromLatin1(c.from), "F" },
+                                { 1, 2, 3 });
+            for (int r = 0; r < 3; ++r)
+                t->setCell(r, 1, 10 * (r + 1));
+            setFormula225(t, 2, QString::fromLatin1(c.formula).replace("%1", t->name()));
+            check225(equals225(t, 2, { 20, 40, 60 }, c.formula), "225v: before the rename");
+            t->setColName(1, QString::fromLatin1(c.to));
+            check225(t->column(2)->formula(0)
+                             == QString::fromLatin1(c.renamed).replace("%1", t->name()),
+                     "225v: the formula follows the renamed column");
+            t->recalculate(2, false);
+            check225(equals225(t, 2, { 20, 40, 60 }, c.renamed), "225v: after the rename");
+            t->setCell(1, 1, 25.0);
+            check225(equals225(t, 2, { 20, 50, 60 }, c.renamed), "225v: after an edit");
+        }
+        // a variable that has the old name is no reference to the column
+        Table *v = table225(app, "RenVar", { "A", "B", "F" }, { 1, 2, 3 });
+        setFormula225(v, 2, QStringLiteral("B=A*2, B+1"));
+        v->setColName(1, QStringLiteral("Q"));
+        v->recalculate(2, false);
+        check225(equals225(v, 2, { 3, 5, 7 }, "B=A*2, B+1"), "225v: a variable is not renamed");
+
+        // cell("I/A", i) reads the column "I/A": it is calculated after that column
+        Table *t = table225(app, "Dep", { "x", "F", "I/A" }, { 1, 2, 3 });
+        setFormula225(t, 2, QStringLiteral("x*2"));
+        setFormula225(t, 1, QStringLiteral("cell(\"I/A\",i)"));
+        t->setCell(1, 0, 10.0);
+        check225(equals225(t, 1, { 2, 20, 6 }, "cell(\"I/A\",i)"),
+                 "225v: cell(\"I/A\",i) must follow the column I/A");
+
+        // Undo of a faulty formula takes its error mark away
+        Table *u = table225(app, "ErrMark", { "A", "B" }, { 1, 2, 3 });
+        u->setCommand(1, QStringLiteral("col(\"Nope\")*2"));
+        check225(!u->column(1)->formulaError().isEmpty(), "225v: a faulty formula is marked");
+        Table::beginUndoRedoReplay();
+        u->d_future_table->undoStack()->undo();
+        Table::endUndoRedoReplay();
+        check225(u->column(1)->formulaIntervals().isEmpty() && u->column(1)->formulaError().isEmpty(),
+                 "225v: Undo of the formula takes the mark away");
+        app.saved = true;
+    }
+
+    // 225w: error bars, histograms, boxes, pies and vectors stay when their column gets a text or a
+    // date, and all curves of a closed table come back with it
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        PythonAutomationServer *srv = app.pythonAutomationServer();
+        int id = 22500;
+        auto rpc = [&](const char *method, const QJsonObject &params) {
+            const QJsonObject resp = srv->handleRpcRequest(QJsonObject{
+                    { "jsonrpc", "2.0" }, { "id", ++id }, { "method", method }, { "params", params } });
+            const QString error = resp.value("error").toObject().value("message").toString();
+            if (!error.isEmpty())
+                std::cerr << "  [225w] " << method << ": " << error.toStdString() << std::endl;
+            check225(error.isEmpty(), "225w: the command");
+        };
+        // every point of every curve, with the error values
+        auto drawn = [&](const char *graph) {
+            QStringList out;
+            for (MyWidget *w : app.windowsList()) {
+                if (!w->inherits("MultiLayer") || w->name() != QLatin1String(graph))
+                    continue;
+                for (QWidget *l : static_cast<MultiLayer *>(w)->graphPtrs()) {
+                    auto *g = static_cast<Graph *>(l);
+                    for (int c = 0; c < g->curves(); ++c) {
+                        QwtPlotCurve *curve = g->curve(c);
+                        QString s = curve->title().text() + QLatin1Char(':');
+                        const auto *er = dynamic_cast<QwtErrorPlotCurve *>(curve);
+                        for (int p = 0; p < curve->dataSize(); ++p)
+                            s += QStringLiteral(" %1,%2,%3")
+                                         .arg(curve->x(p))
+                                         .arg(curve->y(p))
+                                         .arg(er ? er->errorValue(p) : 0.0);
+                        out << s;
+                    }
+                }
+            }
+            return out;
+        };
+        auto fill = [&](const char *name) {
+            Table *t = table225(app, name, { "A", "B", "N" }, { 1, 2, 3, 4, 5 });
+            for (int r = 0; r < 5; ++r) {
+                t->setCell(r, 1, r + 3);
+                t->setCell(r, 2, 2 * r + 1);
+            }
+            return t;
+        };
+        struct Plot
+        {
+            const char *method;
+            QJsonObject params;
+            int curves;
+        };
+        const Plot plots[] = {
+            { "plot.xy", { { "x_col", "A" }, { "y_cols", QJsonArray{ "B" } }, { "y_err_col", "N" } }, 2 },
+            { "plot.histogram", { { "col", "N" } }, 1 },
+            { "plot.box", { { "cols", QJsonArray{ "B", "N" } } }, 2 },
+            { "plot.pie", { { "col", "N" } }, 1 },
+            { "plot.vectors",
+              { { "x_col", "A" }, { "y_col", "N" }, { "u_col", "B" }, { "v_col", "B" } },
+              1 },
+        };
+        int k = 0;
+        for (const Plot &p : plots) {
+            ++k;
+            const QByteArray name = "Keep" + QByteArray::number(k);
+            const QByteArray graph = "KeepG" + QByteArray::number(k);
+            Table *t = fill(name.constData());
+            QJsonObject params = p.params;
+            params["table"] = t->name();
+            params["graph_name"] = QString::fromLatin1(graph);
+            rpc(p.method, params);
+            const QStringList before = drawn(graph.constData());
+            check225(before.size() == p.curves, "225w: the plot");
+            const QJsonObject col{ { "table", t->name() }, { "col", "N" } };
+            QJsonObject cell = col, text = col, date = col;
+            cell["row"] = 1;
+            cell["value"] = "abc";
+            text["mode"] = "text";
+            date["mode"] = "datetime";
+            const QPair<const char *, QJsonObject> edits[] = {
+                { "table.set_cell", cell },
+                { "table.set_column_meta", text },
+                { "table.set_column_meta", date },
+            };
+            for (const auto &e : edits) {
+                rpc(e.first, e.second);
+                check225(t->column(2)->columnMode() != SciDAVis::ColumnMode::Numeric
+                                 && drawn(graph.constData()).size() == p.curves,
+                         "225w: the plot of a column that became text or a date must stay");
+                rpc("app.undo", { { "table", t->name() } });
+                const QStringList after = drawn(graph.constData());
+                if (after != before)
+                    std::cerr << "  [225w] " << p.method << " " << e.first << "\n    "
+                              << before.join(" | ").toStdString() << "\n    "
+                              << after.join(" | ").toStdString() << std::endl;
+                check225(after == before, "225w: Undo of the change must bring the plot back");
+            }
+            // the numbers in the other rows are still shown
+            rpc("table.set_cell", cell);
+            const QStringList edited = drawn(graph.constData());
+            check225(edited != before && edited.size() == p.curves
+                             && edited.last().count(QLatin1Char(',')) > 0,
+                     "225w: only the cell with the text is left out");
+            rpc("app.undo", { { "table", t->name() } });
+        }
+
+        // a table closed with a line graph, error bars and a histogram of it
+        const QString tn = fill("Hist225")->name();
+        rpc("plot.xy",
+            { { "table", tn }, { "x_col", "A" }, { "y_cols", QJsonArray{ "B", "N" } }, { "graph_name", "HL" } });
+        rpc("plot.xy",
+            { { "table", tn }, { "x_col", "A" }, { "y_cols", QJsonArray{ "B" } }, { "y_err_col", "N" }, { "graph_name", "HE" } });
+        rpc("plot.histogram", { { "table", tn }, { "col", "N" }, { "graph_name", "HH" } });
+        auto all = [&]() { return QList<QStringList>{ drawn("HL"), drawn("HE"), drawn("HH") }; };
+        const QList<QStringList> before = all();
+        check225(before.at(0).size() == 2 && before.at(1).size() == 2 && before.at(2).size() == 1,
+                 "225w: the three graphs");
+        rpc("app.close_window", { { "name", tn } });
+        check225(all().at(0).isEmpty() && all().at(2).isEmpty(), "225w: closed with the table");
+        rpc("app.undo", {});
+        check225(all() == before, "225w: Undo of closing the table must bring all curves back");
+        rpc("app.redo", {});
+        check225(all().at(0).isEmpty() && all().at(2).isEmpty(), "225w: Redo closes it again");
+        rpc("app.undo", {});
+        check225(all() == before, "225w: the second Undo must bring them back, too");
+        app.saved = true;
+    }
+
+    // 225x: a 3D plot is filled again when the column, the worksheet or the matrix it shows comes
+    // back with Undo
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        PythonAutomationServer *srv = app.pythonAutomationServer();
+        int id = 22600;
+        auto rpc = [&](const char *method, const QJsonObject &params) {
+            const QJsonObject resp = srv->handleRpcRequest(QJsonObject{
+                    { "jsonrpc", "2.0" }, { "id", ++id }, { "method", method }, { "params", params } });
+            const QString error = resp.value("error").toObject().value("message").toString();
+            if (!error.isEmpty())
+                std::cerr << "  [225x] " << method << ": " << error.toStdString() << std::endl;
+            check225(error.isEmpty(), "225x: the command");
+        };
+        auto shown = [&](const char *name) {
+            for (MyWidget *w : app.windowsList()) {
+                auto *g = qobject_cast<Graph3D *>(w);
+                if (g && g->name() == QLatin1String(name))
+                    return QStringLiteral("%1 %2 %3 %4..%5")
+                            .arg(g->hasData())
+                            .arg(g->getTable() ? g->getTable()->name() : QString(), g->formula())
+                            .arg(g->zStart())
+                            .arg(g->zStop());
+            }
+            return QString();
+        };
+        Table *t = table225(app, "Sheet3D", { "A", "B", "N" }, { 1, 2, 3, 4, 5 });
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 1, (r * r) % 7);
+            t->setCell(r, 2, 2 * r + 1);
+        }
+        const QString tn = t->name();
+        rpc("plot.3d_xyz", { { "table", tn }, { "x_col", "A" }, { "y_col", "B" }, { "z_col", "N" },
+                             { "style", "scatter" }, { "graph_name", "S3" } });
+        rpc("plot.3d_xyz", { { "table", tn }, { "x_col", "A" }, { "z_col", "N" },
+                             { "style", "ribbon" }, { "graph_name", "R3" } });
+        rpc("matrix.create", { { "name", "M3" },
+                               { "data", QJsonArray{ QJsonArray{ 1, 2, 3 }, QJsonArray{ 4, 5, 9 } } } });
+        rpc("plot.3d_matrix", { { "matrix", "M3" }, { "style", "surface" }, { "graph_name", "P3" } });
+        auto all = [&]() { return QStringList{ shown("S3"), shown("R3"), shown("P3") }; };
+        const QStringList before = all();
+        check225(before.filter(QRegularExpression("^1 ")).size() == 3, "225x: the 3D plots");
+        struct Step
+        {
+            const char *method;
+            QJsonObject params;
+            QList<int> cleared; // the plots it empties
+        };
+        const Step steps[] = {
+            { "table.remove_column", { { "table", tn }, { "col", "N" } }, { 0, 1 } },
+            { "table.remove_column", { { "table", tn }, { "col", "B" } }, { 0 } },
+            { "app.close_window", { { "name", tn } }, { 0, 1 } },
+            { "app.close_window", { { "name", "M3" } }, { 2 } },
+        };
+        for (const Step &s : steps) {
+            rpc(s.method, s.params);
+            for (int round = 0; round < 2; ++round) {
+                const QStringList out = all();
+                for (int i = 0; i < 3; ++i)
+                    check225(s.cleared.contains(i) ? out.at(i).startsWith("0 ")
+                                                   : out.at(i) == before.at(i),
+                             "225x: only the plots of the removed data are emptied");
+                rpc("app.undo", {});
+                if (all() != before)
+                    std::cerr << "  [225x] " << s.method << "\n    "
+                              << before.join(" | ").toStdString() << "\n    "
+                              << all().join(" | ").toStdString() << std::endl;
+                check225(all() == before, "225x: Undo must fill the 3D plots again");
+                if (round == 0)
+                    rpc("app.redo", {});
+            }
+        }
+        // two columns gone: the plot waits for both
+        rpc("table.remove_column", { { "table", tn }, { "col", "N" } });
+        rpc("table.remove_column", { { "table", tn }, { "col", "A" } });
+        rpc("app.undo", {});
+        check225(shown("S3").startsWith("0 "), "225x: one of the two columns is not enough");
+        rpc("app.undo", {});
+        check225(all() == before, "225x: both columns are back");
+        // the plot follows its data again
+        t->setCell(4, 2, 50.0);
+        check225(shown("S3") != before.at(0), "225x: an edit after Undo reaches the 3D plot");
         app.saved = true;
     }
 

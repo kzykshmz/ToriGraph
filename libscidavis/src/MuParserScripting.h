@@ -99,15 +99,21 @@ public:
             return NAN;
         if (!std::isfinite(x))
             return x;
-        const int digits = static_cast<int>(std::clamp(std::round(nRaw), -15.0, 15.0));
-        if (digits == 0)
-            return std::round(x);
-        if (digits > 0) {
-            const double scale = std::pow(10.0, digits);
-            return std::round(x * scale) / scale;
-        }
-        const double scale = std::pow(10.0, -digits);
-        return std::round(x / scale) * scale;
+        return roundToDecimals(x, nRaw);
+    }
+    //! \a x rounded to \a decimals places (negative: to tens, hundreds, ...).
+    static double roundToDecimals(double x, double decimals)
+    {
+        const int n = static_cast<int>(std::clamp(std::round(decimals), -600.0, 600.0));
+        // 10^|n| in two factors: it can exceed the range of double
+        const double scale = std::pow(10.0, std::min(std::abs(n), 300));
+        const double scale2 = std::pow(10.0, std::max(std::abs(n) - 300, 0));
+        if (n < 0)
+            return std::round(x / scale / scale2) * scale * scale2;
+        const double scaled = x * scale * scale2;
+        if (!(std::abs(scaled) < 4503599627370496.0)) // 2^52: no digits left to round
+            return x;
+        return std::round(scaled) / scale / scale2;
     }
     static double prec_fn(double x, double p)
     {
@@ -115,32 +121,30 @@ public:
             return x;
         if (!std::isfinite(p))
             return NAN;
-        const int sig = static_cast<int>(std::round(p));
+        const double sig = std::round(p);
         if (sig < 1)
             return NAN;
-        const int exp10 = static_cast<int>(std::floor(std::log10(std::abs(x))));
-        const int shift = sig - 1 - exp10;
-        if (shift >= 0) {
-            const double scale = std::pow(10.0, std::min(shift, 300));
-            return std::round(x * scale) / scale;
-        }
-        const double scale = std::pow(10.0, std::min(-shift, 300));
-        return std::round(x / scale) * scale;
+        return roundToDecimals(x, sig - 1 - std::floor(std::log10(std::abs(x))));
     }
+    // muParser's own ones cancel for negative (asinh) and small arguments
+    static double acosh_fn(double x) { return std::acosh(x); }
+    static double asinh_fn(double x) { return std::asinh(x); }
+    static double atanh_fn(double x) { return std::atanh(x); }
 
 private:
+    //! A result too small for a double (GSL_EUNDRFLW) is 0, not an error.
+    static double specialValue(int status, const gsl_sf_result &result)
+    {
+        return (status == GSL_SUCCESS || status == GSL_EUNDRFLW) ? result.val : NAN;
+    }
 #define SPECIAL(fname, arg)                                                                        \
     gsl_sf_result result;                                                                          \
-    if (gsl_sf_##fname##_e(arg, &result) == GSL_SUCCESS)                                           \
-        return result.val;                                                                         \
-    else                                                                                           \
-        return NAN
+    const int status = gsl_sf_##fname##_e(arg, &result);                                           \
+    return specialValue(status, result)
 #define SPECIAL2(fname, arg1, arg2)                                                                \
     gsl_sf_result result;                                                                          \
-    if (gsl_sf_##fname##_e(arg1, arg2, &result) == GSL_SUCCESS)                                    \
-        return result.val;                                                                         \
-    else                                                                                           \
-        return NAN
+    const int status = gsl_sf_##fname##_e(arg1, arg2, &result);                                    \
+    return specialValue(status, result)
     static double ceil(double x) { return ::ceil(x); }
     static double floor(double x) { return ::floor(x); }
     static double trunc_fn(double x) { return std::trunc(x); }
@@ -154,6 +158,8 @@ private:
     static double bessel_Yn(double x, double n) { SPECIAL2(bessel_Yn, (int)n, x); }
     static double bessel_Jn_zero(double n, double s)
     {
+        if (!(s >= 0.0 && s <= 4294967295.0))
+            return NAN;
         SPECIAL2(bessel_zero_Jnu, n, (unsigned int)s);
     }
     static double bessel_Y0(double x) { SPECIAL(bessel_Y0, x); }

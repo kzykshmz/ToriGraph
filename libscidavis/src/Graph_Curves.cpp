@@ -369,7 +369,6 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
     // positions in c_keys; walk a snapshot of the (never reused) curve keys instead, so no
     // curve is skipped and removed ones are simply not found any more.
     const QVector<int> keys = c_keys.mid(0, qMin(n_curves, c_keys.size()));
-    QList<int> to_remove; // keys of curves which changed too much to be kept
     for (int key : keys) {
         QwtPlotItem *it = d_plot->plotItem(key);
         if (!it)
@@ -390,8 +389,9 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
                 continue;
             }
             const bool isX = (c->xColumnName() == colName);
-            // Only curves loaded by DataCurve::loadData() can be held empty; the others load
-            // their own data (box position, bins, slices, vector ends, error values).
+            // Only curves loaded by DataCurve::loadData() turn the axis into a text / time axis
+            // and are held empty instead; the others load their own data (box position, bins,
+            // slices, vector ends, error values) and leave out the cells that are no numbers.
             const bool canHold = !dynamic_cast<QwtErrorPlotCurve *>(c)
                     && !dynamic_cast<BoxCurve *>(c) && !dynamic_cast<QwtHistogram *>(c)
                     && !dynamic_cast<QwtPieCurve *>(c) && !dynamic_cast<VectorCurve *>(c);
@@ -401,9 +401,7 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
                 Column *other = w->column(isX ? c->yColumnName() : c->xColumnName());
                 offAxis = other && c->columnShownOffAxis(other, !isX);
             }
-            if (offAxis && !canHold) {
-                to_remove << key; // as before
-            } else if (offAxis) {
+            if (offAxis && canHold) {
                 // The column became Text / DateTime under an axis that does not show it.
                 // Keep the curve (and its error bars) with no points instead of deleting it:
                 // the deletion was not recorded for Undo, so undoing the type change did not
@@ -417,13 +415,6 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
             }
         } else if (c->updateData(w, colName))
             updated_curves++;
-    }
-    foreach (int key, to_remove) {
-        const int idx = d_plot->plotItem(key) ? c_keys.indexOf(key) : -1;
-        if (idx < 0)
-            continue;
-        removeCurve(idx);
-        updated_curves++;
     }
     if (isPiePlot()) {
         auto *pie = dynamic_cast<QwtPieCurve *>(curve(0));

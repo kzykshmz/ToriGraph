@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+import torigraph as tg
+
 
 def _names(table):
     return [c["name"] for c in table.info()["columns"]]
@@ -498,3 +500,24 @@ def test_text_labels_on_the_x_axis_do_not_warn(tg_app):
         warnings.simplefilter("error")
         for labels in (["A1", "A2"], ["2026-03-01", "blank"], ["2024-7075-1", "2024-7075-2"]):
             tg_app.plot_xy({"t": labels, "y": [1, 2]}, "t", "y")
+
+
+@pytest.mark.parametrize(
+    "method, params",
+    [
+        ("plot.xy", {"x_col": "B", "y_cols": ["E"]}),
+        ("plot.xy", {"x_col": "B", "y_cols": ["A", "nope"]}),
+        ("plot.stacked_bars", {"x_col": "B", "y_cols": ["A", "nope"]}),
+        ("plot.double_y", {"x_col": "B", "y_left_col": "A", "y_right_col": "E"}),
+        ("plot.waterfall", {"x_col": "B", "y_cols": ["E"]}),
+    ],
+)
+def test_rejected_plot_leaves_the_designations(tg_app, method, params):
+    t = tg_app.create_table({"A": [1, 2], "B": [3, 4], "E": [None, None]})
+    t.set_meta("E", plot_designation="none")
+    before = [t.get_meta(c)["plot_designation"] for c in "ABE"]
+    with pytest.raises(tg.RpcError):
+        tg_app.call(method, table=t.name, **params)
+    assert [t.get_meta(c)["plot_designation"] for c in "ABE"] == before
+    tg_app.call("plot.xy", table=t.name, x_col="B", y_cols=["A"])  # an accepted one sets them
+    assert [t.get_meta(c)["plot_designation"] for c in "AB"] == ["Y", "X"]
