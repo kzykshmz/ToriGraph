@@ -3769,8 +3769,11 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
             inPlot->setMinorTicksType(QwtPlot::yRight, ScaleDraw::In);
             if (srcPlot && srcPlot->axisWidget(QwtPlot::yRight)
                 && inPlot->axisWidget(QwtPlot::yRight)) {
-                inPlot->axisWidget(QwtPlot::yRight)
-                        ->setPalette(srcPlot->axisWidget(QwtPlot::yRight)->palette());
+                // kept as ink colours, or the next style sheet turns them black
+                const QPalette src = srcPlot->axisWidget(QwtPlot::yRight)->palette();
+                for (QPalette::ColorRole role : { QPalette::WindowText, QPalette::Text })
+                    Plot::setInkColor(inPlot->axisWidget(QwtPlot::yRight), role,
+                                      src.color(QPalette::Active, role));
             }
         }
     }

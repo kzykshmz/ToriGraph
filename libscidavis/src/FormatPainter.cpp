@@ -698,6 +698,7 @@ void FormatPainter::takeLayer(Graph *g, LayerFormat &out)
         out.axisTitleColor[a] = g->axisTitleColor(a);
         out.tickFont[a] = g->axisFont(a);
         out.backbone[a] = g->isAxisBackboneVisible(a);
+        out.axisColorFixed[a] = p->axisEnabled(a) && !g->isAxisColorAuto(a);
     }
     out.tickColors = g->axesNumColors();
     out.majorTicksType = p->getMajorTicksType();
@@ -737,6 +738,9 @@ void FormatPainter::putLayer(Graph *g, const LayerFormat &f)
 {
     const bool linkedOverlay = g->linkedParentLayer() != nullptr;
     for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+        // An axis that follows its curve would be painted in the curve's colour again.
+        if (f.axisColorFixed[a] && g->isAxisColorAuto(a))
+            g->setAxisColorManual(a, true);
         g->setAxisTitleFont(a, f.axisTitleFont[a]);
         if (f.axisTitleColor[a].isValid())
             g->setAxisTitleColor(a, f.axisTitleColor[a]);

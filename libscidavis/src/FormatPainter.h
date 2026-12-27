@@ -121,6 +121,7 @@ private:
         QColor frameColor;
         int axesLineWidth = 1;
         QStringList axesColors;
+        bool axisColorFixed[4] = { false, false, false, false }; //!< drawn, not in its curve's colour
         bool backbone[4] = { true, true, true, true };
         QColor canvasBackground;
         QColor background;

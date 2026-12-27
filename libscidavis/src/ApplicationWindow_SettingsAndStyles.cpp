@@ -4253,6 +4253,7 @@ struct CopiedLayerFormatSpec
     QFont axisTitleFonts[4];
     QFont axisTickFonts[4];
     QColor axisTitleColors[4];
+    bool axisColorFixed[4] = { false, false, false, false }; //!< drawn, not in its curve's colour
     int axisTitleAlignments[4] = { Qt::AlignHCenter, Qt::AlignHCenter, Qt::AlignHCenter,
                                    Qt::AlignHCenter };
     int labelRotations[4] = { 0, 0, 0, 0 };
@@ -4409,6 +4410,7 @@ static CopiedLayerFormatSpec captureLayerFormat(Graph *g)
         if (spec.axisTickFonts[a].family().isEmpty())
             spec.axisTickFonts[a].setFamily("Arial");
         spec.axisTitleColors[a] = g->axisTitleColor(a);
+        spec.axisColorFixed[a] = g->plotWidget()->axisEnabled(a) && !g->isAxisColorAuto(a);
         spec.axisTitleAlignments[a] = g->axisTitleAlignment(a);
         spec.labelRotations[a] = g->labelsRotation(a);
         spec.tickDivideFactors[a] = g->tickDivideFactor(a);
@@ -4564,6 +4566,11 @@ static void applyLayerFormatNonDestructive(
     }
 
     if (doColors && !isPoleFig) {
+        // An axis that follows its curve would be painted in the curve's colour again.
+        for (int a = 0; a < 4; ++a) {
+            if (spec.axisColorFixed[a] && dstG->isAxisColorAuto(a))
+                dstG->setAxisColorManual(a, true);
+        }
         if (spec.axesColors.size() == 4)
             dstG->setAxesColors(spec.axesColors);
         if (spec.axesNumColors.size() == 4)
