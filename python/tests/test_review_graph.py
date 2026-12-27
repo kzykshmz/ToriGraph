@@ -60,6 +60,28 @@ def rt(tg_app: tg.Session, tmp_path: Path) -> Iterator["RoundTrip"]:
     tg_app.new_project(force=True)
 
 
+@pytest.fixture(scope="module")
+def app_85mm(torigraph_exe: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[tg.Session]:
+    """A user whose last graph had the page of a journal column, so that new graphs get it too."""
+    ini = tmp_path_factory.mktemp("page85mm") / "settings.ini"
+    page = {"HasSettings": "true", "PageUnit": 1, "PageWidth": 85, "PageHeight": 85}
+    page.update({"PageDpi": 600, "PageZoom": 1.4545454545454548})
+    lines = [f"LastGraphSettings\\{key}={value}" for key, value in page.items()]
+    ini.write_text("\n".join(["[2DPlots]", *lines, ""]), encoding="utf-8")
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("TORIGRAPH_SETTINGS_INI", str(ini))
+        with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+            yield app
+
+
+@pytest.fixture()
+def rt_85mm(app_85mm: tg.Session, tmp_path: Path) -> Iterator["RoundTrip"]:
+    """The same as rt on a page of 85 mm; the factory page is 640 x 640 px at zoom 1."""
+    app_85mm.new_project(force=True)
+    yield RoundTrip(app_85mm, tmp_path)
+    app_85mm.new_project(force=True)
+
+
 class RoundTrip:
     def __init__(self, app: tg.Session, tmp_path: Path) -> None:
         self.app = app
@@ -100,8 +122,9 @@ def _assert_all(seen: List[Tuple[str, Any]], expected: Any) -> None:
     assert seen == [(way, expected) for way, _ in seen]
 
 
-def test_export_keeps_the_axis_colours(rt: RoundTrip, tmp_path: Path) -> None:
+def test_export_keeps_the_axis_colours(rt_85mm: RoundTrip, tmp_path: Path) -> None:
     """R2-roundtrip-1: an export at page zoom != 1 turned coloured axes black for good."""
+    rt = rt_85mm
     g = rt.app.plot_xy(rt.table, "x", "y", graph_name="gc")
     assert g.info()["page_zoom"] != 1.0
     g.set_axis("y", color="#00aa55")
@@ -334,8 +357,15 @@ def test_axis_of_a_colour_bar_keeps_its_settings(rt: RoundTrip) -> None:
         _assert_all(rt.after_each_way(name, lambda n: state(n)[0]), False)
 
 
-def test_contour_plot_looks_the_same_after_reopen(rt: RoundTrip, tmp_path: Path) -> None:
-    """R2 lead-1: the colours of a new contour plot and the number of hidden levels changed."""
+@pytest.mark.parametrize("page", ["rt", "rt_85mm"])
+def test_contour_plot_looks_the_same_after_reopen(
+    request: pytest.FixtureRequest, tmp_path: Path, page: str
+) -> None:
+    """R2 lead-1: the colours of a new contour plot and the number of hidden levels changed.
+
+    R5b lead-6: on the factory page a color bar also changed the shape of the frame until then.
+    """
+    rt = request.getfixturevalue(page)
     m = rt.app.create_matrix(
         name="RM", data=[[(i - 5) * (j - 4) / 4 for j in range(9)] for i in range(10)]
     )
@@ -372,8 +402,9 @@ def test_remove_curve_rescales_at_once(rt: RoundTrip) -> None:
     _assert_all(rt.after_each_way("gd", limits), limits("gd"))
 
 
-def test_legend_outside_a_narrow_page_leaves_the_plot_its_width(rt: RoundTrip) -> None:
+def test_legend_outside_a_narrow_page_leaves_the_plot_its_width(rt_85mm: RoundTrip) -> None:
     """R2-roundtrip-9: the plot shrank to a few pixels and the X range changed."""
+    rt = rt_85mm
 
     def state(name: str) -> Tuple[Any, Any]:
         layer = rt.layer(name)
@@ -794,6 +825,8 @@ def test_plot_does_not_depend_on_the_size_of_the_data(
                     lo, hi = reference.get(f"{n}.{key}", ranges[f"{n}.{key}"])
                     g.set_axis(key, min=lo * f, max=hi * f, layer=n)
         if picture:
+            # a page of a fixed size is exported whole, so that the place of the frame is known
+            rt.app.call("graph.set_page_size", graph=g.name, width=85, height=85, unit="mm")
             for key in ("x", "y", "right"):
                 g.set_axis(key, show_labels=False, title="")
             info = g.inspect()
@@ -997,8 +1030,10 @@ def test_pole_figure_axes_shown_by_the_user_are_kept(rt: RoundTrip) -> None:
     assert shown("was_xy") == [False] * 3
 
 
-def test_legend_headroom_survives_a_cell_edit(rt: RoundTrip) -> None:
+@pytest.mark.parametrize("page", ["rt", "rt_85mm"])
+def test_legend_headroom_survives_a_cell_edit(request: pytest.FixtureRequest, page: str) -> None:
     """R4 lead-2: one edited cell autoscaled Y from 0..16 to 0..10 and the legend covered bars."""
+    rt = request.getfixturevalue(page)
     a, b = [9.4, 9, 9.7, 1, 9.5, 9], [4, 8, 9, 9.2, 7, 9.4]
     t = rt.app.create_table("Head", data={"x": [1, 2, 3, 4, 5, 6], "a": a, "b": b})
     name = rt.app.plot_bars(t, "x", ["a", "b"], graph_name="head").name
@@ -1010,7 +1045,7 @@ def test_legend_headroom_survives_a_cell_edit(rt: RoundTrip) -> None:
         return [y["min"], y["max"], "LEGEND_OVERLAPS_DATA" in codes]
 
     fresh = state()
-    assert fresh == [0, 16, False]
+    assert fresh[0] == 0 and fresh[1] > 10 and not fresh[2], fresh  # room for the legend
     t.set_cell(0, "a", 9.3)
     assert state() == fresh
     t.undo()

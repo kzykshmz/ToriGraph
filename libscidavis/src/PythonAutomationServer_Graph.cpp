@@ -6727,6 +6727,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         targetSpec->enforceColorBarArialFont();
         targetSpec->syncColorScale();
         enforceArialGraphFonts(g);
+        // The color bar takes its room from the frame: keep the shape, as Graph::setScale() does.
+        if (!g->linkedParentLayer() && (ml->keepAspectRatio() || ml->hasFixedFrameSize()))
+            ml->arrangeLayers(false, false);
         replotGraphOrDefer(g);
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);
