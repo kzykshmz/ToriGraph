@@ -1146,12 +1146,19 @@ static bool computeRobustOrQuantileCore(const std::vector<double> &xv,
         lastChisq = chisq;
         haveCov = true;
 
-        const double delta = std::fabs(nextInt - curIntercept)
-                + std::fabs(nextSlope - curSlope) * xSpan;
-        lastDelta = delta;
+        // Change of the line at the ends of the data: far from x = 0 the intercept alone moves
+        // by its rounding, which says nothing about the line.
+        const double dInt = nextInt - curIntercept;
+        const double dSlope = nextSlope - curSlope;
+        const double delta = std::min(std::fabs(dInt) + std::fabs(dSlope) * xSpan,
+                                      std::max(std::fabs(dInt + dSlope * xv.front()),
+                                               std::fabs(dInt + dSlope * xv.back())));
+        const double rounding = 8.0 * std::numeric_limits<double>::epsilon()
+                * std::max(std::fabs(nextInt), std::fabs(nextSlope * xv.back()));
+        lastDelta = std::max(0.0, delta - rounding);
         curIntercept = nextInt;
         curSlope = nextSlope;
-        if (delta <= 1e-11 * std::max(madY, 1e-15 * yScale)) {
+        if (lastDelta <= 1e-11 * std::max(madY, 1e-15 * yScale)) {
             converged = true;
             break;
         }
@@ -1307,6 +1314,9 @@ static bool computeRobustOrQuantileCore(const std::vector<double> &xv,
             if (std::fabs(u) <= cHuber)
                 ++nInlier;
         }
+        // A line through two of the points: nothing is known about the scatter.
+        if (nInlier <= 2 && !(curScaleMAD > minScaleFloor))
+            return usable;
         const double m = double(nInlier) / double(n);
         if (!(m > 1e-12) || !std::isfinite(sumPsi2))
             return usable;
@@ -1863,6 +1873,13 @@ PiecewiseAndRobustFit::fitMultipleLinearRegression(ApplicationWindow *app, Table
     res.betas.resize(p);
     for (int j = 0; j < p; ++j)
         res.betas[j] = gsl_vector_get(C, size_t(j));
+    // Collinear predictors (or a constant one next to the intercept): the solver returns one of
+    // infinitely many solutions, and its covariance is that of the remaining combination only.
+    const std::vector<bool> undetermined = Fit::undeterminedColumns(X, 1e-13);
+    for (int j = 0; j < p; ++j) {
+        if (undetermined[size_t(j)])
+            res.undetermined << ((j == 0) ? QStringLiteral("(Intercept)") : xLabels[j - 1]);
+    }
 
     std::vector<double> yHat(size_t(n), 0.0);
     std::vector<double> resid(size_t(n), 0.0);
@@ -1909,8 +1926,8 @@ PiecewiseAndRobustFit::fitMultipleLinearRegression(ApplicationWindow *app, Table
     // SE, so the diagonal is used as-is.  Only gsl_multifit_wlinear() returns
     // the unscaled (X^T W X)^-1.
     for (int j = 0; j < p; ++j) {
-        if (n <= p) {
-            // Residual degrees of freedom are zero: SE / t / p are undefined.
+        if (n <= p || undetermined[size_t(j)]) {
+            // No residual degrees of freedom, or not determined: SE / t / p are undefined.
             res.stdErrors[j] = nan;
             res.tValues[j] = nan;
             res.pValues[j] = nan;
@@ -2693,7 +2710,21 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
     res.mcFaddenR2 = (llNull < -1e-15) ? std::clamp(1.0 - (res.logLikelihood / llNull), 0.0, 1.0)
                                        : 0.0;
     res.aic = -2.0 * res.logLikelihood + 2.0 * double(p);
-    res.converged = mleConverged && fisherInvertible;
+    // Groups that the predictors separate have no finite maximum: the coefficients found are only
+    // where the ridge term or the iteration limit stopped them. A few points on the border between
+    // the groups (quasi-complete separation) leave a direction that the ridge alone decides.
+    bool allOnTheirSide = true;
+    for (int i = 0; i < n && allOnTheirSide; ++i) {
+        double eta = 0.0;
+        for (int m = 0; m < p; ++m)
+            eta += Z[size_t(i)][size_t(m)] * gamma[size_t(m)];
+        allOnTheirSide = (yBin[size_t(i)] == 1) ? (eta > 0.0) : (eta < 0.0);
+    }
+    bool ridgeDecides = false;
+    for (int j = 1; j < p && fisherInvertible; ++j)
+        ridgeDecides = ridgeDecides || covGamma[size_t(j)][size_t(j)] * ridgeLambda > 1e-2;
+    res.separated = allOnTheirSide || ridgeDecides;
+    res.converged = mleConverged && fisherInvertible && !res.separated;
 
     // Create Report Worksheet
     const int nSummaryMetrics = 8;
@@ -3417,6 +3448,12 @@ void PiecewiseAndRobustFit::showMLRDialog(ApplicationWindow *app)
     }
 }
 
+QString PiecewiseAndRobustFit::logisticSeparationMessage()
+{
+    return QObject::tr("Not converged: the predictors separate the two groups, so the coefficients "
+                       "have no finite best value.");
+}
+
 void PiecewiseAndRobustFit::showLogisticRegressionDialog(ApplicationWindow *app)
 {
     if (!app)
@@ -3530,7 +3567,9 @@ void PiecewiseAndRobustFit::showLogisticRegressionDialog(ApplicationWindow *app)
             execSafeMessageBox(
                     QMessageBox::Warning, appGuard.data(),
                     QObject::tr("Binary Logistic Regression"),
-                    QObject::tr("Logistic regression could not converge (ensure Y has two distinct binary outcomes and sufficient valid rows)."));
+                    out.separated
+                            ? logisticSeparationMessage()
+                            : QObject::tr("Logistic regression could not converge (ensure Y has two distinct binary outcomes and sufficient valid rows)."));
         }
     }
 }

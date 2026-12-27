@@ -698,9 +698,12 @@ struct ConstrainedFitContext
         }
     }
 
-    void populateFullCovariance(gsl_matrix *covarOut) const
+    //! undetermined (one entry per full parameter): see Fit::undeterminedColumns
+    void populateFullCovariance(gsl_matrix *covarOut, double jacobianAccuracy,
+                                std::vector<bool> &undetermined) const
     {
         const size_t p_free = free_to_full.size();
+        undetermined.assign(p_full, false);
         if (p_free == 0 || !covarOut)
             return;
 
@@ -736,6 +739,13 @@ struct ConstrainedFitContext
             }
         }
         gsl_multifit_covar(J_phys_free, 0.0, cov_free);
+        const std::vector<bool> freeFlags = Fit::undeterminedColumns(J_phys_free, jacobianAccuracy);
+        for (unsigned a = 0; a < p_full; ++a) {
+            for (size_t k = 0; k < p_free; ++k) {
+                if (freeFlags[k] && Tmat[a][k] != 0.0)
+                    undetermined[a] = true;
+            }
+        }
 
         gsl_matrix_set_zero(covarOut);
         for (unsigned a = 0; a < p_full; ++a) {
@@ -1011,6 +1021,8 @@ void registerFitJapaneseStrings()
             "未収束(最大反復到達/初期値を確認)");
         reg("Not converged (no further improvement; check the initial values)",
             "未収束(改善が止まった/初期値を確認)");
+        reg("Not converged (the data do not determine %1; check the model and the initial values)",
+            "未収束(データからは %1 が決まらない/モデルと初期値を確認)");
         reg("The parameters and the curve shown are the last iterate, not a converged result.",
             "表示中のパラメータと曲線は最後の反復値で、収束した結果ではありません。");
         reg("Peak centres that left the X range of the data were confined to it.",
@@ -1688,10 +1700,121 @@ QString Fit::convergenceMessage() const
         return tr("Not converged (maximum iterations reached; check the initial values)");
     case NoProgress:
         return tr("Not converged (no further improvement; check the initial values)");
+    case Undetermined:
+        return tr("Not converged (the data do not determine %1; check the model and the initial "
+                  "values)")
+                .arg(d_undetermined_names.join(QStringLiteral(", ")));
     case Converged:
         break;
     }
     return QString();
+}
+
+void Fit::markUndeterminedFlags(const std::vector<bool> &flags)
+{
+    for (size_t j = 0; j < flags.size() && j < size_t(d_param_names.size()); ++j) {
+        if (flags[j] && !isParameterFixed(int(j)))
+            markUndetermined(int(j), d_param_names[int(j)]);
+    }
+}
+
+void Fit::clearUndetermined()
+{
+    d_undetermined.clear();
+    d_undetermined_names.clear();
+}
+
+void Fit::markUndetermined(int index, const QString &name)
+{
+    if (index >= 0) {
+        if (size_t(index) >= d_undetermined.size())
+            d_undetermined.resize(size_t(index) + 1, false);
+        d_undetermined[size_t(index)] = true;
+    }
+    if (!d_undetermined_names.contains(name))
+        d_undetermined_names << name;
+    if (d_convergence == Converged)
+        d_convergence = Undetermined;
+}
+
+bool Fit::isUndetermined(int index) const
+{
+    return index >= 0 && size_t(index) < d_undetermined.size() && d_undetermined[size_t(index)];
+}
+
+std::vector<bool> Fit::undeterminedColumns(const gsl_matrix *J, double relTol)
+{
+    const size_t n = J->size1;
+    std::vector<bool> flags(J->size2, false);
+    std::vector<double> norm(J->size2, 0.0);
+    std::vector<size_t> cols;
+    for (size_t c = 0; c < J->size2; ++c) {
+        gsl_vector_const_view col = gsl_matrix_const_column(J, c);
+        norm[c] = gsl_blas_dnrm2(&col.vector);
+        if (norm[c] > 0.0 && std::isfinite(norm[c]))
+            cols.push_back(c);
+        else
+            flags[c] = true;
+    }
+    const size_t m = cols.size();
+    if (m < 2)
+        return flags;
+    if (n < m) {
+        flags.assign(J->size2, true);
+        return flags;
+    }
+
+    // Columns of unit length: their size depends on the units of the parameters only. The square
+    // root of sum_k (V_jk / s_k)^2 is 1 over the part of column j that the others leave.
+    std::vector<double> qr(n * m), tau(m), r(m * m, 0.0), v(m * m), sv(m), work(m);
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t c = 0; c < m; ++c)
+            qr[i * m + c] = gsl_matrix_get(J, i, cols[c]) / norm[cols[c]];
+    }
+    gsl_matrix_view qrView = gsl_matrix_view_array(qr.data(), n, m);
+    gsl_vector_view tauView = gsl_vector_view_array(tau.data(), m);
+    gsl_matrix_view rView = gsl_matrix_view_array(r.data(), m, m);
+    gsl_matrix_view vView = gsl_matrix_view_array(v.data(), m, m);
+    gsl_vector_view svView = gsl_vector_view_array(sv.data(), m);
+    gsl_vector_view workView = gsl_vector_view_array(work.data(), m);
+    if (gsl_linalg_QR_decomp(&qrView.matrix, &tauView.vector) != GSL_SUCCESS)
+        return flags;
+    for (size_t a = 0; a < m; ++a) {
+        for (size_t b = a; b < m; ++b)
+            r[a * m + b] = qr[a * m + b];
+    }
+    if (gsl_linalg_SV_decomp(&rView.matrix, &vView.matrix, &svView.vector, &workView.vector)
+        != GSL_SUCCESS)
+        return flags;
+    const double floor = 4.0 * std::numeric_limits<double>::epsilon() * sv[0];
+    for (size_t a = 0; a < m; ++a) {
+        double sum = 0.0;
+        for (size_t k = 0; k < m; ++k) {
+            const double q = v[a * m + k] / std::max(sv[k], floor);
+            sum += q * q;
+        }
+        if (!(sum * relTol * relTol < 1.0))
+            flags[cols[a]] = true;
+    }
+    return flags;
+}
+
+double Fit::limitedStep(double h,
+                        const std::function<bool(double, double &, double &, double &)> &probe)
+{
+    double step = h;
+    for (int i = 0; i < 16; ++i) {
+        double change = 0.0, bend = 0.0, size = 0.0;
+        if (probe(step, change, bend, size) && std::isfinite(change) && std::isfinite(bend)) {
+            // lost in the rounding of the values: the last longer step was better
+            if (!(change > 1e4 * std::numeric_limits<double>::epsilon() * size))
+                return (i == 0) ? h : 10.0 * step;
+            if (bend <= 1e-2 * change)
+                return step;
+        }
+        step *= 0.1;
+    }
+    return h;
 }
 
 QStringList Fit::fitNotes() const
@@ -1715,6 +1838,8 @@ double Fit::parameterStdError(int i) const
         return std::numeric_limits<double>::quiet_NaN();
     if (isParameterFixed(i))
         return 0.0;
+    if (isUndetermined(i))
+        return std::numeric_limits<double>::quiet_NaN();
     const bool scaled = (d_y_error_source == UnknownErrors || d_scale_errors);
     if (scaled && degreesOfFreedom() <= 0)
         return std::numeric_limits<double>::quiet_NaN();
@@ -1784,6 +1909,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
 {
     vector<double> result(d_p);
     d_convergence = Converged;
+    clearUndetermined();
     d_last_iterations = 0;
     d_covar_scaled = false;
     if (covar)
@@ -2167,8 +2293,11 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             gsl_vector_free(f_final);
 
         gsl_matrix_set_zero(covar);
-        if (d_df(ctx.x_full_buf, &data, ctx.J_full_buf) == GSL_SUCCESS)
-            ctx.populateFullCovariance(covar);
+        if (d_df(ctx.x_full_buf, &data, ctx.J_full_buf) == GSL_SUCCESS) {
+            std::vector<bool> undetermined;
+            ctx.populateFullCovariance(covar, d_jacobian_accuracy, undetermined);
+            markUndeterminedFlags(undetermined);
+        }
 
         gsl_multifit_fdfsolver_free(s);
         gsl_vector_free(u_init);
@@ -2383,6 +2512,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
     populateYFit(s->f, result);
 #if GSL_MAJOR_VERSION < 2
     gsl_multifit_covar(s->J, 0.0, covar);
+    markUndeterminedFlags(undeterminedColumns(s->J, d_jacobian_accuracy));
 #else
     {
         gsl_matrix *J = gsl_matrix_alloc(d_x.size(), d_p);
@@ -2399,6 +2529,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
         if (gsl_multifit_fdfsolver_jac(s, J) == GSL_SUCCESS) {
             if (covar)
                 gsl_multifit_covar(J, 0.0, covar);
+            markUndeterminedFlags(undeterminedColumns(J, d_jacobian_accuracy));
         } else if (covar) {
             gsl_matrix_set_zero(covar);
         }
@@ -2493,6 +2624,7 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
 {
     vector<double> result(d_p);
     d_convergence = Converged;
+    clearUndetermined();
     d_last_iterations = 0;
     d_covar_scaled = false;
     if (covar)
@@ -2829,8 +2961,12 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
             }
         }
         gsl_matrix_set_zero(covar);
-        if (status == GSL_SUCCESS && d_df && d_df(ctx.x_full_buf, &data, ctx.J_full_buf) == GSL_SUCCESS)
-            ctx.populateFullCovariance(covar);
+        if (status == GSL_SUCCESS && d_df
+            && d_df(ctx.x_full_buf, &data, ctx.J_full_buf) == GSL_SUCCESS) {
+            std::vector<bool> undetermined;
+            ctx.populateFullCovariance(covar, d_jacobian_accuracy, undetermined);
+            markUndeterminedFlags(undetermined);
+        }
 
         gsl_multimin_fminimizer_free(s_min);
         gsl_vector_free(ss);
@@ -2943,10 +3079,12 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
                 gsl_vector_free(ss);
                 return result;
             }
-            if (covar && d_df(s_min->x, (void *)f.params, J) == GSL_SUCCESS)
+            if (covar && d_df(s_min->x, (void *)f.params, J) == GSL_SUCCESS) {
                 gsl_multifit_covar(J, 0.0, covar);
-            else if (covar)
+                markUndeterminedFlags(undeterminedColumns(J, d_jacobian_accuracy));
+            } else if (covar) {
                 gsl_matrix_set_zero(covar);
+            }
             gsl_matrix_free(J);
         } else if (covar) {
             gsl_matrix_set_zero(covar);
@@ -3976,7 +4114,8 @@ Matrix *Fit::covarianceMatrix(const QString &matrixName)
 namespace {
 
 // Fills yPlus / yMinus with the model at p + h and p - h (evalPair) and returns h: 1e-5 of the
-// parameter, or of its standard error when it is 0. The step grows while the change of the model
+// parameter, but not more than its standard error (a peak centre of 1e9 is known much better), or
+// 1e-5 of its standard error when it is 0. The step grows while the change of the model
 // drowns in the rounding of y (an offset fitted as 1e-17 next to y of order 1). h = 0: failed.
 template<typename EvalPair>
 double symmetricDifference(double p, double stdErr, const std::vector<double> &yPlus,
@@ -3985,6 +4124,8 @@ double symmetricDifference(double p, double stdErr, const std::vector<double> &y
     double h = 1e-5 * std::abs(p);
     if (!(h > 0.0))
         h = (std::isfinite(stdErr) && stdErr > 0.0) ? 1e-5 * stdErr : 1e-12;
+    else if (std::isfinite(stdErr) && stdErr > 0.0)
+        h = std::min(h, stdErr);
     double lastGood = 0.0;
     for (int i = 0;; ++i) {
         if (!evalPair(h))
@@ -4271,7 +4412,7 @@ const vector<double> &Fit::errors()
             for (unsigned i = 0; i < d_p; i++) {
                 if (isParameterFixed(int(i)))
                     d_result_errors[i] = 0.0;
-                else if (undefined)
+                else if (undefined || isUndetermined(int(i)))
                     d_result_errors[i] = std::numeric_limits<double>::quiet_NaN();
                 else {
                     const double v = covScale * gsl_matrix_get(covar, i, i);
@@ -4333,6 +4474,7 @@ void Fit::fit()
     d_has_custom_r2 = false;
     d_straight_line_fit = false;
     d_convergence = Converged;
+    clearUndetermined();
     d_last_iterations = 0;
     d_fit_notes.clear();
     chi_2 = -1.0;
@@ -4697,6 +4839,43 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
         return GSL_EINVAL;
     data.success = true;
 
+    // The step of a position far from x = 0 must stay far below the width of what is there.
+    std::vector<double> stepLimit(d_p, std::numeric_limits<double>::infinity());
+    for (unsigned j = 0; j < d_p && self && xMax > xMin; ++j) {
+        const double xj = gsl_vector_get(x, j);
+        if (isParameterFixed(int(j)) || !(std::abs(xj) > 10.0 * (xMax - xMin)))
+            continue;
+        const double h = 1e-6 * std::max(std::abs(xj), stepScale[j]);
+        data.param = d_param_names[j];
+        const double limited = limitedStep(h, [&](double step, double &change, double &bend,
+                                                  double &size) {
+            for (size_t i = 0; i < d_x.size() && self; ++i) {
+                if (i >= d_y_errors.size() || !std::isfinite(d_y_errors[i])
+                    || !(d_y_errors[i] > 0.0))
+                    continue;
+                d_script->setDouble(d_x[i], "x");
+                data.success = true;
+                const double f0 = evaluate_df_helper(xj, &data);
+                const double up = evaluate_df_helper(xj + step, &data) - f0;
+                const double down = evaluate_df_helper(xj - step, &data) - f0;
+                if (!data.success || !std::isfinite(up) || !std::isfinite(down))
+                    return false;
+                change = std::max({ change, std::abs(up), std::abs(down) });
+                bend = std::max(bend, std::abs(up + down));
+                size = std::max(size, std::abs(f0));
+            }
+            return true;
+        });
+        if (self) {
+            d_script->setDouble(xj, d_param_names[j].toUtf8());
+            if (limited < h)
+                stepLimit[j] = limited;
+        }
+    }
+    if (!self)
+        return GSL_EINVAL;
+    data.success = true;
+
     // Column sums of the squared derivatives and of their squared errors.
     std::vector<double> derivSq(d_p, 0.0), errorSq(d_p, 0.0);
     // One-sided differences come without an error estimate: use the rounding of y.
@@ -4723,8 +4902,9 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
             const double xj = gsl_vector_get(x, j);
             data.param = d_param_names[j];
             bool ok = false;
-            if (stepScale[j] > 0.0) {
-                const double h = 1e-6 * std::max(std::abs(xj), stepScale[j]);
+            if (stepScale[j] > 0.0 || std::isfinite(stepLimit[j])) {
+                const double h = std::min(stepLimit[j],
+                                          1e-6 * std::max(std::abs(xj), stepScale[j]));
                 ok = derivAt(xj, h, result, abserr);
                 if (ok) {
                     derivSq[j] += (result / s) * (result / s);
@@ -4748,7 +4928,7 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
     // tests for a minimum or an active bound that use it are chance. Such a column is computed
     // again with the x / y range steps and replaced when those are more accurate.
     for (unsigned j = 0; j < d_p; j++) {
-        if (!(errorSq[j] > 1e-8 * derivSq[j]))
+        if (!(errorSq[j] > 1e-8 * derivSq[j]) || std::isfinite(stepLimit[j]))
             continue;
         const double xj = gsl_vector_get(x, j);
         const QByteArray name = d_param_names[j].toUtf8();
@@ -5225,6 +5405,8 @@ Fit::BootstrapResult Fit::runBootstrapCI(int nSamples, double confLevel, int mod
     const double savedChi2 = chi_2;
     const int savedMaxIter = d_max_iterations;
     const ConvergenceState savedConvergence = d_convergence;
+    const std::vector<bool> savedUndetermined = d_undetermined;
+    const QStringList savedUndeterminedNames = d_undetermined_names;
     const int savedIterations = d_last_iterations;
     const QStringList savedNotes = d_fit_notes;
     const bool savedStraightLine = d_straight_line_fit;
@@ -5370,6 +5552,8 @@ Fit::BootstrapResult Fit::runBootstrapCI(int nSamples, double confLevel, int mod
     chi_2 = savedChi2;
     d_max_iterations = savedMaxIter;
     d_convergence = savedConvergence;
+    d_undetermined = savedUndetermined;
+    d_undetermined_names = savedUndeterminedNames;
     d_last_iterations = savedIterations;
     d_fit_notes = savedNotes;
     d_straight_line_fit = savedStraightLine;

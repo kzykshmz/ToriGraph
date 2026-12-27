@@ -454,6 +454,43 @@ static void reportApparentFitShortage(Fit *fit, ApplicationWindow *app, bool sil
         SafeModal::warning(app, QObject::tr("Fit Error"), msg);
 }
 
+// Number of different X values among the points with a positive weight, counted up to maxCount.
+static int differentXValues(std::vector<double> x, const std::vector<double> &weights, int maxCount)
+{
+    size_t used = 0;
+    for (size_t i = 0; i < x.size(); ++i) {
+        if (std::isfinite(x[i])
+            && (i >= weights.size() || (std::isfinite(weights[i]) && weights[i] > 0.0)))
+            x[used++] = x[i];
+    }
+    x.resize(used);
+    std::sort(x.begin(), x.end());
+    int count = 0;
+    for (size_t i = 0; i < used && count < maxCount; ++i) {
+        if (i == 0 || x[i] > x[i - 1])
+            ++count;
+    }
+    return count;
+}
+
+// A polynomial through fewer different X values than it has coefficients is not determined; the
+// least-squares solver would pick one of the infinitely many.
+static bool reportTooFewXValues(Fit *fit, ApplicationWindow *app, bool silent, int needed, int found)
+{
+    if (found >= needed)
+        return false;
+    const QString msg = QObject::tr("This fit needs at least %1 different X values, but the data "
+                                    "have only %2.")
+                                .arg(needed)
+                                .arg(found);
+    if (app && app->writeFitResultsToLog && !silent)
+        app->updateLog(QStringLiteral("[") + fit->objectName() + QStringLiteral("] ") + msg
+                       + QStringLiteral("\n"));
+    if (!isNonInteractivePolyFit(app, silent))
+        SafeModal::critical(app, QObject::tr("Fit Error"), msg);
+    return true;
+}
+
 static bool isGraphAxisLog10(Graph *g, int axis)
 {
     if (!g || !g->plotWidget())
@@ -830,6 +867,7 @@ void PolynomialFit::fit()
     d_custom_p_free = 0;
     d_straight_line_fit = false;
     d_convergence = Converged;
+    clearUndetermined();
     d_fit_notes.clear();
 
     const int minNeeded = std::max(1, effectiveFreeParameters());
@@ -963,7 +1001,9 @@ void PolynomialFit::fit()
 
             std::vector<double> yfit_t;
             CenteredPolyCache cache;
-            if (!solveCenteredWeightedPolynomial(logData.xt, logData.yt, logData.wt, d_p, d_results,
+            if (reportTooFewXValues(this, (ApplicationWindow *)parent(), d_silent, int(d_p),
+                                    differentXValues(logData.xt, logData.wt, int(d_p)))
+                || !solveCenteredWeightedPolynomial(logData.xt, logData.yt, logData.wt, d_p, d_results,
                                                  covar, chi_2, &yfit_t, &cache)) {
                 chi_2 = -1.0;
                 d_y_fit.clear();
@@ -1010,7 +1050,9 @@ void PolynomialFit::fit()
         }
 
         CenteredPolyCache cache;
-        if (!solveCenteredWeightedPolynomial(d_x, d_y, weightsVec, d_p, d_results, covar, chi_2,
+        if (reportTooFewXValues(this, (ApplicationWindow *)parent(), d_silent, int(d_p),
+                                differentXValues(d_x, weightsVec, int(d_p)))
+            || !solveCenteredWeightedPolynomial(d_x, d_y, weightsVec, d_p, d_results, covar, chi_2,
                                              &d_y_fit, &cache)) {
             chi_2 = -1.0;
             d_y_fit.clear();
@@ -1153,6 +1195,7 @@ void LinearFit::fit()
     d_custom_p_free = 0;
     d_straight_line_fit = false;
     d_convergence = Converged;
+    clearUndetermined();
     d_fit_notes.clear();
 
     const int minNeeded = std::max(1, effectiveFreeParameters());
@@ -1762,6 +1805,7 @@ bool LinearFit::fitWithXYErrors(const QString &xErrColName, const QString &yErrC
     d_has_custom_rss = true;
     d_custom_rss = rssUsed;
     d_convergence = Converged;
+    clearUndetermined();
     d_fit_notes.clear();
     setStraightLinePearson(xs, ys);
     d_results.resize(2);

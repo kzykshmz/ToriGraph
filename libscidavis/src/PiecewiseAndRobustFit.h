@@ -69,6 +69,7 @@ public:
         QVector<double> tValues;
         QVector<double> pValues;
         QVector<double> vif;
+        QStringList undetermined;   // terms that the other terms replace: no standard error
         double rSquare = 0.0;
         double adjRSquare = 0.0;
         double fStatistic = 0.0;
@@ -79,6 +80,7 @@ public:
 
     struct LogisticResult {
         bool converged = false;
+        bool separated = false;     // the predictors separate the groups: no finite maximum
         QVector<double> betas;      // beta_0, beta_1..beta_k
         QVector<double> stdErrors;
         QVector<double> waldZ;
@@ -117,6 +119,8 @@ public:
     static void showRobustFitDialog(ApplicationWindow *app, Graph *g);
     static void showCompareDatasetsDialog(ApplicationWindow *app, Graph *g);
     static void showMLRDialog(ApplicationWindow *app);
+    //! Why separated groups (LogisticResult::separated) have no converged fit
+    static QString logisticSeparationMessage();
     static void showLogisticRegressionDialog(ApplicationWindow *app);
 };
 

@@ -8922,3 +8922,10 @@ The fit gave no usable result. Please check the start values and the range of th
 e.g. %1	例: %1
 Only the column '%1' is plotted. Plot the other columns one at a time.	列「%1」だけを描きました。ほかの列は1列ずつ描いてください。
 A scatter matrix shows up to 6 columns. Left out: %1	散布図行列に描けるのは6列までです。省いた列: %1
+Not converged (the data do not determine %1; check the model and the initial values)	未収束(データからは %1 が決まらない/モデルと初期値を確認)
+Not converged (the data do not determine all parameters)	未収束(データからは決まらないパラメータがある)
+Not converged (the result depends on the initial values, and none were given)	未収束(初期値によって結果が変わるが、初期値が指定されていない)
+Not converged: the predictors separate the two groups, so the coefficients have no finite best value.	未収束: 説明変数が2群を完全に分けるため、係数の最適値が有限の値になりません。
+The data do not determine %1 separately (collinear or constant predictors).	データからは %1 を分けて決められません(説明変数どうしの共線性、または定数の説明変数)。
+This fit needs at least %1 different X values, but the data have only %2.	このフィットには異なる X の値が %1 個以上必要ですが、データには %2 個しかありません。
+In X units. Auto (0): half the typical width of the peaks.	X 軸の単位で指定します。自動 (0) では、ピークの代表的な幅の半分になります。

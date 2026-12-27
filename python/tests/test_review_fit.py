@@ -161,8 +161,10 @@ def _ellipse(app):
 def test_implicit_odr_reports_an_exhausted_iteration_budget(tg_app):
     t = _ellipse(tg_app)
     kw = dict(table=t, x_col="X", y_col="Y", model="ellipse")
+    # a start that needs more than 3 steps (the start values found from the data do not)
+    start = {"xc": 3, "yc": 5, "a": 3.4, "b": 2.6, "theta": 0.1}
     for max_iter in (1, 3):
-        res = tg_app.fit_implicit_odr(max_iter=max_iter, **kw)
+        res = tg_app.fit_implicit_odr(max_iter=max_iter, initial_values=start, **kw)
         assert res["converged"] is False
         assert res["convergence_message"]
     res = tg_app.fit_implicit_odr(**kw)
@@ -798,3 +800,187 @@ def test_residuals_and_gadget_tables_are_written_in_one_go(tg_app):
     d = tg_app.table(res["table"]).get_data_dict()
     assert len(next(iter(d.values()))) == n
     assert took < 6
+
+
+def _rotated_ellipse(sx=1.0, sy=1.0, noise=0.02, n=40, theta=0.6):
+    rng = random.Random(1)
+    x, y = [], []
+    for i in range(n):
+        v = 2 * math.pi * i / n
+        u, w = 4 * math.cos(v), 1.5 * math.sin(v)
+        x.append((3 + u * math.cos(theta) - w * math.sin(theta) + noise * rng.gauss(0, 1)) * sx)
+        y.append((5 + u * math.sin(theta) + w * math.cos(theta) + noise * rng.gauss(0, 1)) * sy)
+    return x, y
+
+
+ELLIPSE_SCALES = [(1, 1), (1e3, 1), (1, 1e6), (1e6, 1), (1e-6, 1), (1, 1e-6), (1e-6, 1e6), (1e6, 1e6)]
+
+
+@pytest.mark.parametrize("sx,sy", ELLIPSE_SCALES)
+def test_implicit_ellipse_with_axes_of_very_different_size(tg_app, sx, sy):
+    x, y = _rotated_ellipse(sx, sy)
+    res = tg_app.fit_implicit_odr(
+        table=_table(tg_app, X=x, Y=y), x_col="X", y_col="Y", model="ellipse", plot_curve=False
+    )
+    p, e = res["params"], res["errors"]
+    assert res["converged"], res
+    c, s = math.cos(p["theta"]), math.sin(p["theta"])
+    # centre and the half width / half height of the ellipse, in units of the data
+    got = (p["xc"] / sx, p["yc"] / sy, math.hypot(p["a"] * c, p["b"] * s) / sx, math.hypot(p["a"] * s, p["b"] * c) / sy)
+    want = (3, 5, math.hypot(4 * math.cos(0.6), 1.5 * math.sin(0.6)), math.hypot(4 * math.sin(0.6), 1.5 * math.cos(0.6)))
+    assert got == pytest.approx(want, abs=0.05), res
+    assert all(v is not None and v > 0 for v in e.values()), res
+
+
+def test_superellipse_with_a_degenerate_exponent_is_not_converged(tg_app):
+    # points on a turned ellipse: the best upright superellipse has corners (n without limit)
+    x, y = _rotated_ellipse()
+    res = tg_app.fit_implicit_odr(
+        table=_table(tg_app, X=x, Y=y), x_col="X", y_col="Y", model="superellipse", plot_curve=False
+    )
+    assert abs(res["params"]["n"]) < 20 or not res["converged"], res
+    assert res["converged"] or res["convergence_message"]
+
+
+@pytest.mark.parametrize("sx,sy", ELLIPSE_SCALES + [(1e-6, 1e-6)])
+def test_implicit_custom_formula_is_right_or_not_converged(tg_app, sx, sy):
+    x, y = _rotated_ellipse(sx, sy, theta=0.0)
+    t = _table(tg_app, X=x, Y=y)
+    for names in (["p", "q", "a", "b"], ["x0", "y0", "rx", "ry"]):
+        res = tg_app.fit_implicit_odr(
+            table=t,
+            x_col="X",
+            y_col="Y",
+            formula="(x-{})^2/{}^2+(y-{})^2/{}^2-1".format(names[0], names[2], names[1], names[3]),
+            param_names=names,
+            plot_curve=False,
+        )
+        got = [abs(res["params"][n] or 0) / u for n, u in zip(names, (sx, sy, sx, sy))]
+        right = got == pytest.approx([3, 5, 4, 1.5], abs=0.05)
+        assert right or not res["converged"], res
+        assert res["converged"] or res["convergence_message"]
+        if names[0] == "x0" or sx == sy == 1:
+            assert right and res["converged"], res
+
+
+@pytest.mark.parametrize("formula,name", [("y-2*x-1+0*m", "m"), ("y-ln(-m*x-1)", "m")])
+def test_implicit_formula_without_a_solution_is_not_converged(tg_app, formula, name):
+    t = _table(tg_app, X=[0, 1, 2, 3, 4, 5], Y=[1, 3.1, 5, 7, 9.1, 11])
+    res = tg_app.fit_implicit_odr(table=t, x_col="X", y_col="Y", formula=formula, param_names=[name], plot_curve=False)
+    assert not res["converged"] and res["convergence_message"], res
+    assert res["errors"][name] is None
+
+
+FIT_X = [0.5 * i for i in range(21)]
+
+
+@pytest.mark.parametrize("model,free", [("Gauss", "xc"), ("Lorentz", "w"), ("Boltzmann", "x0")])
+@pytest.mark.parametrize("algorithm", ["", "simplex"])
+def test_parameters_without_influence_are_not_reported_as_exact(tg_app, model, free, algorithm):
+    t = _table(tg_app, X=FIT_X, Y=[5.0] * 21)
+    res = tg_app.fit_nonlinear(model, table=t, x_col="X", y_col="Y", plot_curve=False, algorithm=algorithm)
+    assert not res["converged"], res
+    assert res["errors"][free] is None, res
+    # the simplex may also run out of iterations on the flat valley
+    assert free in res["convergence_message"] or (algorithm and res["convergence_message"]), res
+
+
+def test_redundant_parameters_are_not_converged(tg_app):
+    rng = random.Random(3)
+    t = _table(tg_app, X=FIT_X, Y=[1 + 2 * v + 0.05 * rng.gauss(0, 1) for v in FIT_X])
+    kw = dict(table=t, x_col="X", y_col="Y", plot_curve=False)
+    res = tg_app.fit_nonlinear(formula="a*b*x+c", param_names=["a", "b", "c"], **kw)
+    assert not res["converged"], res
+    assert res["errors"]["a"] is None and res["errors"]["b"] is None
+    assert 0 < res["errors"]["c"] < 0.1  # determined, and its error as well
+    # one of the two fixed: an ordinary straight line
+    res = tg_app.fit_nonlinear(formula="a*b*x+c", param_names=["a", "b", "c"], fixed=["a"], **kw)
+    assert res["converged"], res
+    assert res["errors"]["b"] > 0
+
+
+@pytest.mark.parametrize("offset", [0, 5e6, 1e9])
+def test_peak_far_from_x_zero(tg_app, offset):
+    def gauss(u):
+        return 1 + 20 * math.exp(-2 * ((u - 3.3) / 10) ** 2)
+
+    rng = random.Random(4)
+    u = [i - 50 for i in range(101)]
+    x = [offset + v for v in u]
+    y = [gauss(v) + 0.2 * rng.gauss(0, 1) for v in u]
+    t = _table(tg_app, X=x, Y=y, Y2=[2 * v for v in y])
+    kw = dict(table=t, x_col="X", y_col="Y", plot_curve=False)
+    formula, names = "y0+A*exp(-2*((x-xc)/w)^2)", ["y0", "A", "xc", "w"]
+    init = {"y0": 0.8, "A": 18, "xc": offset + 3, "w": 9}
+    results = [
+        tg_app.fit_nonlinear("GaussAmp", **kw),
+        tg_app.fit_implicit_odr(formula="y-(" + formula + ")", param_names=names, initial_values=init, **kw),
+    ]
+    for res in results:
+        assert res["converged"], res
+        assert res["params"]["xc"] - offset == pytest.approx(3.3, abs=0.2), res
+        assert 0.005 < res["errors"]["xc"] < 0.2, res
+
+
+@pytest.mark.parametrize("method", ["huber", "bisquare", "quantile"])
+def test_robust_line_far_from_x_zero_converges(tg_app, method):
+    rng = random.Random(3)
+    y = [1 + 2 * v + 0.05 * rng.gauss(0, 1) for v in FIT_X]
+    res = []
+    for offset in (0, 1e9):
+        kw = dict(table=_table(tg_app, X=[offset + v for v in FIT_X], Y=y), x_col="X", y_col="Y")
+        res.append(tg_app.fit_quantile(tau=0.5, **kw) if method == "quantile" else tg_app.fit_robust(method=method, **kw))
+        assert res[-1]["converged"], res[-1]
+    assert res[1]["slope"] == pytest.approx(res[0]["slope"], rel=1e-4)
+
+
+def test_polynomial_needs_enough_different_x_values(tg_app):
+    t = _table(tg_app, X=[1, 1, 1, 2, 2, 2, 2], Y=[1, 1.1, 0.9, 2, 2.1, 1.9, 2])
+    for order in (2, 3):
+        with pytest.raises(tg.ToriGraphError, match="distinct X"):
+            tg_app.fit_polynomial(order=order, table=t, x_col="X", y_col="Y")
+    t = _table(tg_app, X=[1, 1, 2, 2, 3, 3], Y=[1, 1.1, 2, 2.1, 2.9, 3])
+    assert tg_app.fit_polynomial(order=2, table=t, x_col="X", y_col="Y")["ok"]
+
+
+def test_collinear_predictors_have_no_standard_errors(tg_app):
+    rng = random.Random(3)
+    t = _table(
+        tg_app,
+        A=FIT_X,
+        B=[2 * v for v in FIT_X],
+        C=[rng.random() for _ in FIT_X],
+        K=[1.0] * 21,
+        Y=[1 + v + 0.1 * rng.gauss(0, 1) for v in FIT_X],
+    )
+    res = tg_app.fit_mlr(table=t, x_cols=["A", "B"], y_col="Y")
+    assert res["std_errors"][0] > 0
+    assert res["std_errors"][1:] == [None, None] and res["p_values"][1:] == [None, None], res
+    res = tg_app.fit_mlr(table=t, x_cols=["A", "K"], y_col="Y")
+    assert res["std_errors"][1] > 0
+    assert res["std_errors"][0] is None and res["std_errors"][2] is None, res
+    res = tg_app.fit_mlr(table=t, x_cols=["A", "C"], y_col="Y")
+    assert all(v > 0 for v in res["std_errors"]), res
+
+
+def test_logistic_fit_of_separated_groups_is_not_converged(tg_app):
+    t = _table(tg_app, A=FIT_X, Y=[0] * 10 + [1] * 11)
+    assert not tg_app.fit_logistic(t, "A", "Y")["converged"]
+
+
+def test_surface_fit_on_a_line_of_points_is_not_converged(tg_app):
+    rng = random.Random(3)
+    a = [0.5 * i for i in range(30)]
+    t = _table(tg_app, X=a, Y=a, Z=[v + 0.1 * rng.gauss(0, 1) for v in a])
+    kw = dict(table=t, x_col="X", y_col="Y", z_col="Z")
+    for model in ({"model": "plane"}, {"model": "custom", "formula": "z0+a*x+b*y", "param_names": ["z0", "a", "b"]}):
+        res = tg_app.fit_surface_3d(**model, **kw)
+        assert not res["converged"], res
+        assert res["errors"]["a"] is None and res["errors"]["b"] is None, res
+
+
+def test_global_fit_with_an_undetermined_parameter_is_not_converged(tg_app):
+    t = _table(tg_app, X=FIT_X, A=[5.0] * 21, B=[6.0] * 21)
+    g = tg_app.plot_xy(t, "X", ["A", "B"]).name
+    res = tg_app.fit_global(graph=g, model="Gauss", shared_params=["w"])
+    assert not res["converged"] and "w" in res["convergence_message"], res

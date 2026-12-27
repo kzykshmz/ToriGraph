@@ -807,7 +807,7 @@ public slots:
                         bool plotPeakCurves = true, bool createSummary = true,
                         bool createResiduals = false, const QString &curveTitle = QString(),
                         double prominence = 0.08, double voigtMu = 0.5, double pearsonM = 2.0,
-                        int baselineMode = 0, double asymAlpha = 1.0, double tailTau = 1.0,
+                        int baselineMode = 0, double asymAlpha = 1.0, double tailTau = 0.0 /* auto */,
                         bool plotBaseline = false, bool integratePeaks = false);
     void copyGraphAsOleObject();
     //! Re-register the PowerPoint/Word OLE server for this executable (Help menu)
