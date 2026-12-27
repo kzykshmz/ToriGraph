@@ -10,7 +10,9 @@
 
 #include "ApplicationWindow.h"
 #include "AxesDialog.h"
+#include "Graph3D.h"
 #include "GraphInspectorDock.h"
+#include "Matrix.h"
 #include "Plot3DDialog.h"
 #include "Spectrogram.h"
 
@@ -934,6 +936,107 @@ void columnWidths236(ApplicationWindow *w, bool originStyle)
     }
 }
 
+// 236m: a 3D graph is the same when created, after an edit back to the same data and reopened.
+void same3D236(ApplicationWindow *w)
+{
+    QTemporaryDir dir;
+    const auto image = [&](Graph3D *g) {
+        for (int i = 0; i < 50 && (i == 0 || g->size() != QSize(420, 360)); ++i) {
+            g->showNormal();
+            g->resize(420, 360);
+            pump236(20);
+        }
+        const QString png = dir.filePath(QStringLiteral("g.png"));
+        QString err;
+        check236(g->exportImageChecked(png, 100, false, &err, 96), QStringLiteral("236m: ") + err);
+        return QImage(png).convertToFormat(QImage::Format_RGB32);
+    };
+    struct Case { QString name; QString what; QImage picture; int style; int point; bool empty; };
+    QVector<Case> cases;
+    static const char *const kinds[] = { "scatter", "trajectory", "bars", "ribbon", "cross hairs", "cones", "matrix" };
+    for (int kind = 0; kind < 7; ++kind) {
+        for (int n : { 1, 3 }) {
+            if (kind == 6 && n == 1)
+                continue; // refused with a message
+            const bool holes = n > 1;
+            const QString what = QStringLiteral("236m: %1, %2 points%3").arg(QLatin1String(kinds[kind])).arg(n)
+                                         .arg(holes ? QStringLiteral(", with empty cells") : QString());
+            Graph3D *g = nullptr;
+            std::function<void(double)> edit;
+            double first = 12;
+            if (kind == 6) {
+                Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("M236")), n, 3);
+                for (int r = 0; r < n; ++r)
+                    for (int c = 0; c < 3; ++c)
+                        m->setCell(r, c, holes && r == n - 1 && c == 2 ? qQNaN() : 12 + (r * 7 + c * 5) % 11);
+                w->activateSubWindow(m);
+                w->plot3DMatrix(Qwt3D::FILLEDMESH);
+                g = qobject_cast<Graph3D *>(w->activeWindow());
+                edit = [m](double v) { m->setCell(0, 0, v); m->notifyChanges(); };
+            } else {
+                QVector<double> y, z;
+                for (int i = 0; i < n; ++i) {
+                    y << 1 + (i * 3) % 5;
+                    z << 12 + (i * 7) % 11;
+                }
+                Table *t = table236(w, { y, z });
+                if (holes)
+                    t->d_future_table->insertRows(1, 2);
+                t->column(2)->setPlotDesignation(SciDAVis::Z);
+                const int col = kind == 3 ? 1 : 2;
+                first = kind == 3 ? y.at(0) : z.at(0);
+                g = kind == 3 ? w->dataPlot3D(t, t->colName(1))
+                              : w->dataPlotXYZ(t, 0, 1, 2, kind == 1 ? Graph3D::Trajectory
+                                                                     : (kind == 2 ? Graph3D::Bars : Graph3D::Scatter));
+                if (g && kind == 4)
+                    g->setCrossMesh();
+                if (g && kind == 5)
+                    g->setConesMesh();
+                edit = [t, col](double v) { t->setCell(0, col, v); };
+            }
+            check236(g != nullptr, what + QStringLiteral(": no graph"));
+            if (!g)
+                continue;
+            const QImage made = image(g);
+            const int style = g->sp->plotStyle();
+            edit(13.5);
+            pump236(20);
+            edit(first);
+            pump236(20);
+            const bool empty = n == 1 && kind == 3; // only gets another base zoom
+            const QImage edited = image(g);
+            check236(empty || made == edited, what + QStringLiteral(": another picture after the edit"));
+            check236(empty || int(g->sp->plotStyle()) == style,
+                     what + QStringLiteral(": plot style %1 became %2").arg(style).arg(int(g->sp->plotStyle())));
+            cases.append({ g->name(), what, edited, style, int(g->pointType()), empty });
+        }
+    }
+    const QString path = dir.filePath(QStringLiteral("p.sciprj"));
+    check236(w->writeProjectFile(w->projectFolder(), path), QStringLiteral("236m: save"));
+    ApplicationWindow *back = w->openProject(path);
+    check236(back != nullptr, QStringLiteral("236m: not reopened"));
+    if (!back)
+        return;
+    pump236(400);
+    for (const Case &c : cases) {
+        Graph3D *r = nullptr;
+        for (MyWidget *win : back->windowsList())
+            if (win->name() == c.name)
+                r = qobject_cast<Graph3D *>(win);
+        check236(r != nullptr, c.what + QStringLiteral(": not reopened"));
+        if (!r)
+            continue;
+        const QImage again = image(r);
+        check236(again == c.picture, c.what + QStringLiteral(": another picture when reopened (%1x%2, %3x%4)")
+                                                      .arg(again.width()).arg(again.height()).arg(c.picture.width()).arg(c.picture.height()));
+        check236((c.empty || int(r->sp->plotStyle()) == c.style) && int(r->pointType()) == c.point,
+                 c.what + QStringLiteral(": plot style %1 reopened as %2").arg(c.style).arg(int(r->sp->plotStyle())));
+    }
+    back->savedProject();
+    back->setOleEmbeddedMode(true);
+    delete back;
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -961,6 +1064,8 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         axisSweep236(w);
         openedInPlace236(w, lang);
         columnWidths236(w, lang == QLatin1String("en")); // no texts of the language in these two
+        if (lang == QLatin1String("ja"))
+            same3D236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;
