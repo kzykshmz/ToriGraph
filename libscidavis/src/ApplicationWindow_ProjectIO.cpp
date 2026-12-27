@@ -352,6 +352,111 @@ static bool headerHasFormulaLogBase10(const QString &headerLine)
             || headerLine.contains(QLatin1String("formula_log_base=10"));
 }
 
+namespace {
+//! The decimal sign of the cells of a project of QtiPlot 0.9.0 or SciDAVis 0.1.x: SciDAVis wrote
+//! the numbers as shown, in the locale of its user, and the file does not name the locale.
+//! \c file is read through a second handle. A null QChar if the cells do not tell ("3,125").
+QChar legacyDecimalSign(const QString &file)
+{
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly))
+        return QChar();
+    QTextStream t(&f);
+    t.setCodec(QTextCodec::codecForName("UTF-8"));
+    static const QRegularExpression number(
+            QStringLiteral("^[+-]?(\\d[\\d.,' \\x{a0}\\x{202f}]*)(e[+-]?\\d+)?$"),
+            QRegularExpression::CaseInsensitiveOption);
+    const QLatin1Char point('.'), comma(',');
+    int points = 0, commas = 0;
+    bool inData = false;
+    QStringList types; // of the columns; a matrix has none
+    while (!t.atEnd() && points + commas < 1000) {
+        const QString line = t.readLine();
+        if (line == QLatin1String("<table>") || line == QLatin1String("<matrix>")) {
+            types.clear();
+        } else if (line.startsWith(QLatin1String("ColType\t"))) {
+            types = line.split(QLatin1Char('\t')).mid(1);
+        } else if (line == QLatin1String("<data>") || line == QLatin1String("</data>")) {
+            inData = line.at(1) == QLatin1Char('d');
+        } else if (inData) {
+            const QStringList cells = line.split(QLatin1Char('\t')).mid(1);
+            for (int c = 0; c < cells.size(); ++c) {
+                if (types.value(c, QStringLiteral("0")).section(QLatin1Char(';'), 0, 0).toInt() != 0)
+                    continue;
+                const auto match = number.match(cells.at(c).trimmed());
+                const QString digits = match.captured(1);
+                const int nPoint = digits.count(point), nComma = digits.count(comma);
+                if (nPoint + nComma == 0)
+                    continue;
+                bool isPoint = digits.lastIndexOf(point) > digits.lastIndexOf(comma);
+                if (nPoint == 0 || nComma == 0) {
+                    if (nPoint + nComma > 1) { // "1,234,567"
+                        isPoint = !isPoint;
+                    } else {
+                        // "3,125" and "31,125" can be either
+                        const int at = digits.indexOf(isPoint ? point : comma);
+                        if (match.captured(2).isEmpty() && digits.size() - at - 1 == 3 && at <= 3
+                            && digits.at(0) != QLatin1Char('0'))
+                            continue;
+                    }
+                }
+                ++(isPoint ? points : commas);
+            }
+        }
+    }
+    if (points == commas)
+        return QChar();
+    return points > commas ? QChar(point) : QChar(comma);
+}
+
+//! Remembers the decimal sign of the project being read into \c app for legacyNumber().
+struct ScopedLegacyDecimalSign
+{
+    QPointer<ApplicationWindow> app;
+    ScopedLegacyDecimalSign(ApplicationWindow *a, int fileVersion, const QString &file) : app(a)
+    {
+        const QChar sign = (fileVersion >= 90 && fileVersion < 0x000200) ? legacyDecimalSign(file)
+                                                                        : QChar();
+        app->setProperty("_tg_legacy_decimal_sign", sign.isNull() ? QVariant() : QVariant(sign));
+    }
+    ~ScopedLegacyDecimalSign()
+    {
+        if (app)
+            app->setProperty("_tg_legacy_decimal_sign", QVariant());
+    }
+    ScopedLegacyDecimalSign(const ScopedLegacyDecimalSign &) = delete;
+    ScopedLegacyDecimalSign &operator=(const ScopedLegacyDecimalSign &) = delete;
+};
+
+//! The number in a cell of a project older than 0.2.0; \c ok is false if there is none.
+double legacyNumber(const ApplicationWindow *app, int fileVersion, QString cell, bool *ok)
+{
+    if (fileVersion < 90) // files up to QtiPlot 0.8.9: no group separators
+        return QLocale::c().toDouble(cell.replace(QLatin1Char(','), QLatin1Char('.')), ok);
+    const QVariant sign = app->property("_tg_legacy_decimal_sign");
+    if (!sign.isValid())
+        return QLocale().toDouble(cell, ok);
+    cell = cell.trimmed();
+    static const QRegularExpression grouped(
+            QStringLiteral("^([+-]?\\d{1,3})([.,' \\x{a0}\\x{202f}])(\\d{3})((?:\\2\\d{3})*)(?!\\d)"));
+    const auto match = grouped.match(cell);
+    if (match.hasMatch() && match.captured(2).at(0) != sign.toChar()) {
+        cell = match.captured(1) + match.captured(3)
+                + match.captured(4).remove(match.captured(2)) + cell.mid(match.capturedLength());
+    }
+    if (sign.toChar() == QLatin1Char(',')) {
+        if (cell.contains(QLatin1Char('.'))) {
+            *ok = false;
+            return 0.0;
+        }
+        cell.replace(QLatin1Char(','), QLatin1Char('.'));
+    }
+    QLocale c = QLocale::c();
+    c.setNumberOptions(QLocale::RejectGroupSeparator);
+    return c.toDouble(cell, ok);
+}
+} // namespace
+
 static int parseSchemaFileVersion(const QString &headerLine, const QString &fileType,
                                   const QStringList &vl, bool isQti)
 {
@@ -1906,6 +2011,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
     } else
         d_file_version = parseSchemaFileVersion(s, list[0], vl, false);
 
+    ScopedLegacyDecimalSign legacyDecimalGuard(this, d_file_version, file->fileName());
     const bool headerWrittenByToriGraph = headerHasFormulaLogBase10(s);
     ScopedLoadingLogBase logBaseGuard(this, headerWrittenByToriGraph ? 10 : 0);
 
@@ -3819,12 +3925,10 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
                 if (cell.isEmpty())
                     continue;
 
-                if (fileVersion < 90)
-                    safeW->setCell(row, col, QLocale::c().toDouble(cell));
-                else if (fileVersion >= 0x000100)
-                    safeW->setCell(row, col, QLocale().toDouble(cell));
-                else
-                    safeW->setText(row, col, cell);
+                bool okCell = false;
+                const double value = legacyNumber(safeApp.data(), fileVersion, cell, &okCell);
+                safeW->setCell(row, col,
+                               okCell ? value : std::numeric_limits<double>::quiet_NaN());
             }
             if (t.elapsed() > 1000) {
                 QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
@@ -4073,12 +4177,17 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
                         if (cell.isEmpty())
                             continue;
 
-                        if (fileVersion < 90 && safeW->columnType(col) == SciDAVis::ColumnMode::Numeric)
-                            safeW->setCell(row, col, QLocale::c().toDouble(cell.replace(",", ".")));
-                        else if (fileVersion >= 0x000100 && safeW->columnType(col) == SciDAVis::ColumnMode::Numeric)
-                            safeW->setCell(row, col, QLocale().toDouble(cell));
-                        else
+                        if (safeW->columnType(col) != SciDAVis::ColumnMode::Numeric) {
                             safeW->setText(row, col, cell);
+                            continue;
+                        }
+                        bool okCell = false;
+                        const double value =
+                                legacyNumber(safeApp.data(), fileVersion, cell, &okCell);
+                        if (okCell)
+                            safeW->setCell(row, col, value);
+                        else // not a number: an empty cell that shows the text, never 0
+                            future::Table::setMixedCellText(safeW->column(col), row, cell);
                     }
                 }
                 if (t.elapsed() > 1000) {
@@ -6221,6 +6330,8 @@ void ApplicationWindow::appendProject(const QString &fn)
         d_file_version = parseSchemaFileVersion(s, appendFileType, lst, isQtiAppend);
 
         ScopedLoadingLogBase logBaseGuard(this, headerHasFormulaLogBase10(s) ? 10 : 0);
+        ScopedLegacyDecimalSign legacyDecimalGuard(this, d_file_version, file->fileName());
+        recalcBlocker.emplace(this);
 
         t.readLine();
         if (d_file_version < 73)

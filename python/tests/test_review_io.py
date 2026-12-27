@@ -474,6 +474,48 @@ def test_project_with_a_control_character_in_a_comment_opens(
     assert app.table("T").get_meta(0)["comment"] == "run 1"
 
 
+_OLD_PROJECT = """{program} project file
+<scripting-lang>\tmuParser
+<windows>\t1
+<table>
+Table1\t3\t2\t2007-01-02 10:00:00
+geometry\t0\t0\t500\t350
+header\t1[X]\t2[Y]
+ColWidth\t100\t100
+<com>
+</com>
+ColType\t0;0/6\t0;0/6
+Comments\t\t
+WindowLabel\t\t2
+<data>
+0\t{0}\t{1}
+1\t{2}\t{3}
+2\t{4}\t{5}
+</data>
+</table>
+<log>
+</log>
+"""
+
+
+@pytest.mark.parametrize("sign", [".", ","])
+@pytest.mark.parametrize(
+    "program, ext",
+    [("SciDAVis 0.1.4", ".sciprj"), ("QtiPlot 0.8.9", ".qti"), ("QtiPlot 0.9.0", ".qti")],
+)
+def test_old_project_reads_both_decimal_signs(
+    fresh_app: tg.Session, tmp_path: Path, program: str, ext: str, sign: str
+) -> None:
+    numbers = ["1.5", "1.0e-3", "2.25", "1234.5", "3.125", "1.23400000000000e+03"]
+    prj = tmp_path / ("old" + ext)
+    text = _OLD_PROJECT.format(*[n.replace(".", sign) for n in numbers], program=program)
+    prj.write_text(text, encoding="utf-8", newline="\n")
+    fresh_app.open_project(prj, force=True)
+    t = fresh_app.table("Table1")
+    assert t.get_column(0) == [1.5, 2.25, 3.125]
+    assert t.get_column(1) == [0.001, 1234.5, 1234.0]
+
+
 def test_project_saved_over_a_qti_file_opens(fresh_app: tg.Session, tmp_path: Path) -> None:
     """ToriGraph 1.1.0 and older wrote their own format into the .qti file on Ctrl+S."""
     app = fresh_app
