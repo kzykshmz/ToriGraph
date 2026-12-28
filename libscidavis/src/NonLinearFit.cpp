@@ -2516,9 +2516,10 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
                 QString curveFormula;
                 for (int j = 0; j < P && j < d_param_names.size(); ++j)
                     curveFormula += QString("%1=%2\n")
-                                            .arg(d_param_names[j])
-                                            .arg(fittedParams[size_t(m)][size_t(j)], 0, 'g',
-                                                 d_prec);
+                                            .arg(d_param_names[j],
+                                                 QString::number(fittedParams[size_t(m)][size_t(j)],
+                                                                 'g',
+                                                                 QLocale::FloatingPointShortest));
                 curveFormula += "\n";
                 curveFormula += exprLine;
                 fc->setFormula(curveFormula);

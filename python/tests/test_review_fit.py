@@ -1247,6 +1247,105 @@ NOT_FOR = {
 }
 
 
+def _curve_ranges(app, graph, skip=0):
+    curves = app.call("graph.get_info", graph=graph)["layers"][0]["curves"][skip:]
+    return {c["title"]: [c[k] for k in ("points", "x_min", "x_max", "y_min", "y_max")] for c in curves}
+
+
+def _same_ranges(got, want, rel=1e-9):
+    assert got.keys() == want.keys()
+    for title, values in want.items():
+        size = max(abs(v) for v in values[3:])
+        assert got[title][:3] == pytest.approx(values[:3], rel=1e-12), title
+        assert got[title][3:] == pytest.approx(values[3:], rel=0, abs=rel * size), title
+
+
+def _far_line():
+    rng = random.Random(1)
+    x = [45000.0 + 10 * i for i in range(20)]
+    return x, [-3.21987654 * v + 144900.123 + rng.gauss(0, 0.5) for v in x]
+
+
+def _far_peak(second=False, base=0.0):
+    rng = random.Random(3)
+    x = [1560 + 0.5 * i for i in range(121)]
+
+    def g(v, c, w, a):
+        return a * math.exp(-4 * math.log(2) * ((v - c) / w) ** 2)
+
+    return x, [
+        20.123 + base * v + g(v, 1580.37, 4.2, 1234.5) + (g(v, 1601.66, 8, 500.7) if second else 0) + rng.gauss(0, 3)
+        for v in x
+    ]
+
+
+# (data, fit): positions that are large compared with the width of what is there
+FAR_FITS = {
+    "line": (_far_line, lambda a, g: a.fit_linear(graph=g, curve=0)),
+    "poly2": (_far_line, lambda a, g: a.fit_polynomial(2, graph=g, curve=0)),
+    "poly3": (_far_line, lambda a, g: a.fit_polynomial(3, graph=g, curve=0)),
+    "robust": (_far_line, lambda a, g: a.fit_robust(graph=g, curve=0)),
+    "piecewise": (_far_line, lambda a, g: a.fit_piecewise(graph=g, curve=0)),
+    "gauss": (_far_peak, lambda a, g: a.fit_nonlinear("Gauss", graph=g, curve=0)),
+    "global": (_far_peak, lambda a, g: a.fit_global(graph=g, curves=[0, 1], model="Gauss")),
+    "peak": (_far_peak, lambda a, g: a.analyze_peaks(graph=g, curve=0, max_peaks=1, baseline="none")),
+    "two peaks": (
+        lambda: _far_peak(True),
+        lambda a, g: a.analyze_peaks(graph=g, curve=0, max_peaks=2, baseline="none"),
+    ),
+    "constant baseline": (
+        lambda: _far_peak(True),
+        lambda a, g: a.analyze_peaks(graph=g, curve=0, max_peaks=2, baseline="constant"),
+    ),
+    "linear baseline": (
+        lambda: _far_peak(True, 0.5),
+        lambda a, g: a.analyze_peaks(graph=g, curve=0, max_peaks=2, baseline="linear"),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", FAR_FITS)
+def test_fit_curves_survive_undo_and_reopen(torigraph_exe, tmp_path, name):
+    data, fit = FAR_FITS[name]
+    x, y = data()
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+        g = app.plot_xy(_table(app, x=x, y=y, z=[0.5 * v for v in y]), "x", ["y", "z"], style="scatter").name
+        fit(app, g)
+        want = _curve_ranges(app, g, skip=2)
+        assert want
+        app.graph(g).set_title("later edit")
+        app.undo()
+        _same_ranges(_curve_ranges(app, g, skip=2), want)
+        app.save_project(tmp_path / "f.sciprj")
+        app.open_project(tmp_path / "f.sciprj", force=True)
+        _same_ranges(_curve_ranges(app, g, skip=2), want)
+
+
+def test_older_projects_draw_the_fit_curve_from_its_saved_points(torigraph_exe, tmp_path):
+    # versions up to 1.1.0 wrote the parameters with 4 digits next to the correct points
+    x, y = _far_line()
+    path = tmp_path / "old.sciprj"
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+        g = app.plot_xy(_table(app, x=x, y=y), "x", ["y"], style="scatter").name
+        app.fit_linear(graph=g, curve=0)
+        want = _curve_ranges(app, g, skip=1)
+        app.save_project(path)
+        text = path.read_bytes().decode("utf-8")
+        old = re.sub(
+            r"(?m)^([AB])=(-?[\d.]+(?:e[-+]\d+)?)(\r?)$",
+            lambda m: f"{m[1]}={float(m[2]):.4g}{m[3]}",
+            text,
+        )
+        assert len(old) < len(text) - 10  # both parameters
+        path.write_bytes(old.encode("utf-8"))
+        app.open_project(path, force=True)
+        _same_ranges(_curve_ranges(app, g, skip=1), want)
+        # and again after a second round
+        app.save_project(path)
+        app.open_project(path, force=True)
+        _same_ranges(_curve_ranges(app, g, skip=1), want)
+
+
 def parameters_read_by_the_server():
     """The parameter names that the handler of each RPC method reads, from the C++ sources."""
     sources = [

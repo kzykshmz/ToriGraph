@@ -4211,10 +4211,7 @@ Matrix *Fit::covarianceMatrix(const QString &matrixName)
                 m->setCell(i, j, nan);
             } else {
                 const double val = covScale * gsl_matrix_get(covar, i, j);
-                if (std::isfinite(val))
-                    m->setText(i, j, QLocale().toString(val, 'g', d_prec));
-                else
-                    m->setCell(i, j, nan);
+                m->setCell(i, j, std::isfinite(val) ? val : nan);
             }
         }
     }
@@ -5173,8 +5170,11 @@ void Fit::insertFitFunctionCurve(const QString &name, std::vector<double> &x,
     c->setLogSpacing(logSpacedX(d_x.front(), d_x.back()));
 
     QString formula;
+    // Exact values: the curve is calculated again from this text by undo and on reopening.
     for (unsigned j = 0; j < d_p; j++)
-        formula += QString("%1=%2\n").arg(d_param_names[j]).arg(d_results[j], 0, 'g', d_prec);
+        formula += QString("%1=%2\n").arg(
+                d_param_names[j],
+                QString::number(d_results[j], 'g', QLocale::FloatingPointShortest));
     formula += "\n";
     formula += d_formula;
     c->setFormula(formula);
