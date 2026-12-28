@@ -6989,8 +6989,8 @@ class Session:
     ) -> Dict[str, Any]:
         """Weibull analysis (RPC ``stats.weibull``).
 
-        ``censor_col`` holds 0 / 1 (see ``censor_coding``) or words that begin with ``fail``,
-        ``cens`` or ``susp``.  Rows with an empty, masked or unknown status are left out;
+        ``censor_col`` holds 1 (failure) and 0 (censored), with ``censor_coding=1`` 0 (failure) and
+        1 (censored), or words that begin with ``fail``, ``cens`` or ``susp``.  Rows with an empty, masked or unknown status are left out;
         ``notes`` in the result says how many.
         """
         tbl_ref = self._ensure_table_ref(table) if table is not None else None
