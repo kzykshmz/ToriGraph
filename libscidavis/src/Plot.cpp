@@ -3215,6 +3215,12 @@ bool Plot::hasAnyItemOnAxis(int axis) const
     return false;
 }
 
+bool Plot::movesWithCanvas(int secondaryAxis) const
+{
+    const Graph *g = qobject_cast<const Graph *>(parent());
+    return hasVisibleItemOnAxis(secondaryAxis) || (g && g->hasOwnSecondaryScale(secondaryAxis));
+}
+
 void Plot::setHighlightedCurveKey(int key)
 {
     if (d_highlighted_curve_key == key)
@@ -4456,12 +4462,12 @@ bool Plot::eventFilter(QObject *object, QEvent *e)
 
             if (zoomX) {
                 zoomAxisAroundPos(QwtPlot::xBottom, pos.x(), factor);
-                if (hasVisibleItemOnAxis(QwtPlot::xTop))
+                if (movesWithCanvas(QwtPlot::xTop))
                     zoomAxisAroundPos(QwtPlot::xTop, pos.x(), factor);
             }
             if (zoomY) {
                 zoomAxisAroundPos(QwtPlot::yLeft, pos.y(), factor);
-                if (hasVisibleItemOnAxis(QwtPlot::yRight))
+                if (movesWithCanvas(QwtPlot::yRight))
                     zoomAxisAroundPos(QwtPlot::yRight, pos.y(), factor);
             }
             if (g) {
@@ -4545,10 +4551,10 @@ bool Plot::eventFilter(QObject *object, QEvent *e)
                         g->recordZoomHistorySnapshot();
                     setProperty("_panMoved", true);
                     panAxisByPixels(QwtPlot::xBottom, d_pan_last_pos.x(), curPos.x());
-                    if (hasVisibleItemOnAxis(QwtPlot::xTop))
+                    if (movesWithCanvas(QwtPlot::xTop))
                         panAxisByPixels(QwtPlot::xTop, d_pan_last_pos.x(), curPos.x());
                     panAxisByPixels(QwtPlot::yLeft, d_pan_last_pos.y(), curPos.y());
-                    if (hasVisibleItemOnAxis(QwtPlot::yRight))
+                    if (movesWithCanvas(QwtPlot::yRight))
                         panAxisByPixels(QwtPlot::yRight, d_pan_last_pos.y(), curPos.y());
                     d_pan_last_pos = curPos;
                     if (g) {

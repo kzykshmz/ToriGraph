@@ -2464,6 +2464,76 @@ void testNumbersAtTheirTicks227(ApplicationWindow *mw)
     close227(ml);
     close227(t);
 }
+
+// 227ar: a top / right axis with its own scale goes along when the canvas is zoomed or moved
+void testOwnScaleFollowsCanvas227(ApplicationWindow *mw)
+{
+    Table *t =
+            table227(mw, QStringLiteral("S227Own"), { 0, 25, 50, 75, 100 }, { 0, 10, 20, 40, 50 });
+    auto send = [](QWidget *w, QEvent::Type type, const QPoint &at, Qt::MouseButton button,
+                   Qt::MouseButtons buttons, Qt::KeyboardModifiers mods) {
+        QMouseEvent me(type, at, w->mapToGlobal(at), button, buttons, mods);
+        QCoreApplication::sendEvent(w, &me);
+    };
+    for (int way = 0; way < 3; ++way) {
+        for (bool own : { true, false }) {
+            MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+            Graph *g = ml->activeGraph();
+            Plot *p = g->plotWidget();
+            g->setScale(QwtPlot::xBottom, 0, 100);
+            g->setScale(QwtPlot::yLeft, 0, 50);
+            for (int axis : { int(QwtPlot::xTop), int(QwtPlot::yRight) }) {
+                g->enableAxis(axis, true);
+                g->setTickLabelsOnAxis(axis, true);
+                if (own) {
+                    g->setScale(axis, 273.15, axis == QwtPlot::xTop ? 373.15 : 323.15);
+                    g->keepSecondaryScale(axis);
+                }
+            }
+            p->replot();
+            QwtPlotCanvas *canvas = p->canvas();
+            const QPoint at(canvas->width() / 3, canvas->height() / 3);
+            const QPoint to = at + QPoint(canvas->width() / 5, canvas->height() / 4);
+            if (way == 0) {
+                QWheelEvent we(QPointF(at), QPointF(canvas->mapToGlobal(at)), QPoint(),
+                               QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
+                               Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(canvas, &we);
+            } else if (way == 1) {
+                send(canvas, QEvent::MouseButtonPress, at, Qt::MiddleButton, Qt::MiddleButton, {});
+                send(canvas, QEvent::MouseMove, to, Qt::NoButton, Qt::MiddleButton, {});
+                send(canvas, QEvent::MouseButtonRelease, to, Qt::MiddleButton, Qt::NoButton, {});
+            } else { // Z held down: a zoom box
+                QKeyEvent press(QEvent::KeyPress, Qt::Key_Z, Qt::NoModifier, QStringLiteral("z"));
+                QCoreApplication::sendEvent(p, &press);
+                check227(p->isZKeyPressed(), "227ar: key Z");
+                send(canvas, QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton, {});
+                send(canvas, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton, {});
+                send(canvas, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, {});
+                QKeyEvent release(QEvent::KeyRelease, Qt::Key_Z, Qt::NoModifier,
+                                  QStringLiteral("z"));
+                QCoreApplication::sendEvent(p, &release);
+            }
+            const double shift = own ? 273.15 : 0.0;
+            const int pairs[2][2] = { { QwtPlot::xBottom, QwtPlot::xTop },
+                                      { QwtPlot::yLeft, QwtPlot::yRight } };
+            for (const auto &pair : pairs) {
+                const QwtScaleDiv *a = p->axisScaleDiv(pair[0]);
+                const QwtScaleDiv *b = p->axisScaleDiv(pair[1]);
+                const QString found = QStringLiteral("%1..%2 / %3..%4")
+                                              .arg(a->lowerBound()).arg(a->upperBound())
+                                              .arg(b->lowerBound()).arg(b->upperBound());
+                check227(std::fabs(a->lowerBound()) > 1.0,
+                         QStringLiteral("227ar: way %1 changed nothing: %2").arg(way).arg(found));
+                check227(std::fabs(a->lowerBound() + shift - b->lowerBound()) < 1e-6
+                                 && std::fabs(a->upperBound() + shift - b->upperBound()) < 1e-6,
+                         QStringLiteral("227ar: way %1, own %2: %3").arg(way).arg(own).arg(found));
+            }
+            close227(ml);
+        }
+    }
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -2518,6 +2588,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testSizeOfExportedLayer227(mw);
     testOwnScaleOfRightAxis227(mw);
     testNumbersAtTheirTicks227(mw);
+    testOwnScaleFollowsCanvas227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

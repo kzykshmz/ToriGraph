@@ -168,6 +168,9 @@ public:
     bool isMirrorOppositeAxis(int primaryAxis, int secondaryAxis) const;
     bool hasVisibleItemOnAxis(int axis) const;
     bool hasAnyItemOnAxis(int axis) const;
+    //! Whether zooming or moving the canvas changes the scale of this top / right axis too: it has
+    //! curves or a scale of its own (the others follow the opposite axis).
+    bool movesWithCanvas(int secondaryAxis) const;
     void setHighlightedCurveKey(int key);
     int highlightedCurveKey() const { return d_highlighted_curve_key; }
     void setHoverPoint(int curveKey, int pointIndex);
