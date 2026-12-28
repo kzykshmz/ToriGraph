@@ -3404,7 +3404,6 @@ void Graph::applyZeroSnapOnAutoAxes()
             QwtPlotCurve *cv = curve(i);
             if (!cv)
                 continue;
-            const DataCurve *dc = dynamic_cast<const DataCurve *>(cv);
             const int n = cv->dataSize();
             if (cType == ErrorBars) {
                 auto *eb = dynamic_cast<QwtErrorPlotCurve *>(cv);
@@ -3440,16 +3439,9 @@ void Graph::applyZeroSnapOnAutoAxes()
                 }
                 continue;
             }
-            Column *dcXCol = nullptr;
-            Column *dcYCol = nullptr;
-            const bool dcHasMasks = dc && dc->hasAnyMaskedPoints();
-            if (dcHasMasks)
-                dc->resolveColumns(dcXCol, dcYCol);
-            for (int k = 0; k < n; ++k) {
-                if (dcHasMasks && dc->isPointMaskedFast(k, dcXCol, dcYCol))
-                    continue;
+            // Masked points count: they are shown, and the range covers them.
+            for (int k = 0; k < n; ++k)
                 considerVal(isX ? cv->x(k) : cv->y(k));
-            }
         }
 
         const bool snapZero = hasData && dataMin >= 0.0 && dataMax > 0.0

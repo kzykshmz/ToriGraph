@@ -2404,6 +2404,41 @@ void Plot::setTickLength(int minLength, int majLength)
     minTickLength = minLength;
 }
 
+void Plot::updateAxes()
+{
+    // The bounding rectangle of a curve with symbols includes their size in pixels, converted
+    // with the scale in use (PlotCurve::boundingRect). When the data have changed that is still
+    // the scale of the old data (nA after A: an axis 100 times too long), so the scales are
+    // computed again until they fit themselves.
+    bool symbols = false;
+    const QwtPlotItemList &items = itemList();
+    for (const QwtPlotItem *item : items) {
+        if (!item->testItemAttribute(QwtPlotItem::AutoScale)
+            || !(axisAutoScale(item->xAxis()) || axisAutoScale(item->yAxis())))
+            continue;
+        const auto *pc = dynamic_cast<const PlotCurve *>(item);
+        symbols = symbols || (pc && pc->symbol().style() != QwtSymbol::NoSymbol);
+    }
+    const auto bounds = [this]() {
+        QVector<double> b;
+        for (int a = 0; a < axisCnt; ++a)
+            b << axisScaleDiv(a)->lowerBound() << axisScaleDiv(a)->upperBound();
+        return b;
+    };
+    QVector<double> older;
+    QVector<double> last = bounds();
+    for (int pass = 0; pass < 64; ++pass) {
+        QwtPlot::updateAxes();
+        if (!symbols)
+            return;
+        const QVector<double> now = bounds();
+        if (now == last || now == older) // settled, or two ranges that ask for each other
+            return;
+        older = last;
+        last = now;
+    }
+}
+
 void Plot::updateLayout()
 {
     for (int axis = 0; axis < QwtPlot::axisCnt; ++axis) {

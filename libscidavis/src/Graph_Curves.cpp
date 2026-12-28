@@ -445,7 +445,8 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
                     if (!isToriAxisUserLocked(d_plot, i))
                         d_plot->setAxisAutoScale(i);
                 }
-                applyLogAutoScalePositiveRange();
+                // whether zero belongs to the axis depends on the data, too
+                applyZeroSnapOnAutoAxes();
             }
             if (followBars && horizontalBarRange(textBarRange, &barLo, &barHi))
                 setScale(QwtPlot::xBottom, barLo, barHi, 0.0, d_plot->axisMaxMajor(QwtPlot::xBottom),

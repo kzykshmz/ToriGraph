@@ -303,6 +303,105 @@ double random231()
     return double(state >> 8) / double(1u << 24);
 }
 
+QVector<double> ranges231(Graph *g)
+{
+    QVector<double> out;
+    for (int axis : { int(QwtPlot::xBottom), int(QwtPlot::yLeft) }) {
+        const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(axis);
+        out << sd->lowerBound() << sd->upperBound();
+    }
+    return out;
+}
+
+// 231d: an automatic scale fits the data after they became much smaller or larger, too: it is
+// the scale of a new graph of the same data.
+void autoscaleAfterChange231(ApplicationWindow *w)
+{
+    const auto fill = [](Table *t, double fx, double fy, double y0) {
+        for (int r = 0; r < 21; ++r) {
+            const double x = 0.5 * r;
+            t->setCell(r, 0, fx * x);
+            t->setCell(r, 1, fy * (y0 + 10 * x + 3 * std::sin(x)));
+        }
+    };
+    const auto plot = [w](Table *t, int style) -> Graph * {
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, style);
+        pump231(20);
+        return ml ? ml->activeGraph() : nullptr;
+    };
+    const QList<QPair<double, double>> factors = { { 1.0, 1e-3 },   { 1.0, 1e-9 }, { 1.0, 1e-15 },
+                                                   { 1e-9, 1e-9 }, { 1e3, 1e6 } };
+    for (int style : { int(Graph::Scatter), int(Graph::LineSymbols) }) {
+        for (bool log : { false, true }) {
+            for (const auto &f : factors) {
+                // 1e3, 1e6: y no longer begins near zero, so zero does not belong to the axis
+                const double y0 = (f.second > 1.0) ? 200.0 : 0.0;
+                Table *t = w->newTable(w->generateUniqueName(QStringLiteral("Data231")), 21, 2);
+                fill(t, 1.0, 1.0, 0.0);
+                Graph *g = plot(t, style);
+                Table *t2 = w->newTable(w->generateUniqueName(QStringLiteral("Data231")), 21, 2);
+                fill(t2, f.first, f.second, y0);
+                Graph *fresh = plot(t2, style);
+                check231(g && fresh, "231d: setup");
+                if (!g || !fresh)
+                    return;
+                if (log) {
+                    for (Graph *gr : { g, fresh }) {
+                        gr->setScale(QwtPlot::yLeft, 1.0, 10.0, 0.0, 5, 8, 1);
+                        gr->setAutoScale();
+                    }
+                }
+                fill(t, f.first, f.second, y0);
+                w->updateCurves(t, t->colName(0));
+                w->updateCurves(t, t->colName(1));
+                pump231(20);
+                const QVector<double> a = ranges231(g), b = ranges231(fresh);
+                bool same = true;
+                for (int i = 0; i < a.size(); ++i)
+                    same = same && std::fabs(a[i] - b[i]) <= 1e-6 * std::fabs(b[i]);
+                if (!same) {
+                    std::cerr << "  factors " << f.first << " " << f.second << " log " << log << ": "
+                              << a[0] << ".." << a[1] << ", " << a[2] << ".." << a[3] << " new graph "
+                              << b[0] << ".." << b[1] << ", " << b[2] << ".." << b[3] << std::endl;
+                }
+                check231(same, "231d: the scale depends on the earlier data");
+                check231(log || a[3] <= 1.5 * f.second * (y0 + 98.4), "231d: the scale does not fit");
+                for (Graph *gr : { g, fresh }) {
+                    MultiLayer *ml = gr->multiLayerParent();
+                    ml->askOnCloseEvent(false);
+                    ml->close();
+                }
+            }
+        }
+    }
+}
+
+// Masking the points far outside keeps the automatic scale on a round number: they are still
+// shown and belong to the range, so they decide as well whether it begins at zero.
+void autoscaleWithMask231(ApplicationWindow *w)
+{
+    Table *t = w->newTable(w->generateUniqueName(QStringLiteral("Data231")), 20, 2);
+    for (int r = 0; r < 20; ++r) {
+        t->setCell(r, 0, r);
+        t->setCell(r, 1, r < 17 ? 6.4 + 5 * r : 1e8);
+    }
+    for (int i = 0; i < 2; ++i) { // a graph from before the mask, a new one
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check231(g != nullptr, "231d: setup of the mask");
+        if (!g)
+            return;
+        t->column(1)->setMasked(Interval<int>(17, 19), true);
+        w->updateCurves(t, t->colName(1));
+        pump231(20);
+        const QVector<double> a = ranges231(g);
+        std::cout << "[INFO] 231d: masked " << a[2] << ".." << a[3] << "\n";
+        check231(a[2] == 0.0 && a[3] >= 1e8, "231d: the scale does not begin at zero");
+        ml->askOnCloseEvent(false);
+        ml->close();
+    }
+}
+
 // 231e: the search for a free place for the legend stays quick with very many points, and does
 // not overlook a narrow peak.
 void legendOfManyCurves231(ApplicationWindow *w)
@@ -441,6 +540,8 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         curveToColorBarAxis231(w);
         colorBarOnCurveAxis231(w);
         graph3D231(w);
+        autoscaleAfterChange231(w);
+        autoscaleWithMask231(w);
         if (lang == QLatin1String("en"))
             legendOfManyCurves231(w);
         w->savedProject();
