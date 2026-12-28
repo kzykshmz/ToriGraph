@@ -217,6 +217,12 @@ inline QByteArray toriUserRangeAxisProp(int axis)
     return QByteArray("_toriUserRangeAxis_") + QByteArray::number(axis);
 }
 
+//! See Graph::hasOwnSecondaryScale().
+inline QByteArray toriOwnScaleAxisProp(int axis)
+{
+    return QByteArray("_toriOwnScaleAxis_") + QByteArray::number(axis);
+}
+
 inline void setToriAxisUserLocked(QwtPlot *plot, int axis, bool locked)
 {
     if (plot && axis >= 0 && axis < QwtPlot::axisCnt) {

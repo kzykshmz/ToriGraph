@@ -2000,6 +2000,8 @@ void GraphInspectorDock::applyAxisScaleFromUi(AxisScaleEdit what, int mergeId)
         lg->setScale(axis, from, to, step, lpw->axisMaxMajor(axis), minor, scaleType, inverted);
         if (what == EditAxisRange)
             lg->setAxisRangeUserFixed(axis, true);
+        else
+            lg->keepSecondaryScale(axis);
         syncLinkedChildrenOf(d_target_ml, lg);
         lg->replot();
     }

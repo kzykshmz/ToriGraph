@@ -1341,6 +1341,13 @@ public:
     //! Unlocking the axis clears it.
     bool isAxisRangeUserFixed(int axis) const;
     void setAxisRangeUserFixed(int axis, bool fixed);
+    //! True for a top / right axis without curves whose scale the user made different from the
+    //! bottom / left one (e.g. T in K beside T in °C). Any other such axis is a frame line that
+    //! follows the opposite axis, see updateSecondaryAxis().
+    bool hasOwnSecondaryScale(int axis) const;
+    //! The user chose the step, type or direction of this axis: a top / right axis without curves
+    //! then keeps its scale.
+    void keepSecondaryScale(int axis);
     void cancelInlineScaleEditor();
 
     enum class AxisDblClickRegion {

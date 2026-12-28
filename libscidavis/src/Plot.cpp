@@ -3749,7 +3749,7 @@ bool Plot::isMirrorOppositeAxis(int primaryAxis, int secondaryAxis) const
     if (hasAnyItemOnAxis(secondaryAxis))
         return false;
     const Graph *g = qobject_cast<const Graph *>(parent());
-    if (g && g->hasColorScaleOnAxis(secondaryAxis))
+    if (g && (g->hasColorScaleOnAxis(secondaryAxis) || g->hasOwnSecondaryScale(secondaryAxis)))
         return false;
     const ScaleDraw *secSd = dynamic_cast<const ScaleDraw *>(axisScaleDraw(secondaryAxis));
     if (!secSd)

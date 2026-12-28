@@ -2028,6 +2028,10 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
             }
         }
     }
+    for (int a : { int(QwtPlot::xTop), int(QwtPlot::yRight) }) {
+        if (g->hasOwnSecondaryScale(a))
+            keepSecondaryScale(a);
+    }
 
     drawAxesBackbones(g->drawAxesBackbone);
     setMajorTicksType(g->plotWidget()->getMajorTicksType());

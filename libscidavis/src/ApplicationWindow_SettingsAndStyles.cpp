@@ -4675,6 +4675,8 @@ static void applyLayerFormatNonDestructive(
                     dstG->setScale(a, spec.scaleStart[a], spec.scaleEnd[a], spec.scaleStep[a],
                                    spec.scaleMaxMajor[a], spec.scaleMaxMinor[a], spec.scaleType[a],
                                    spec.scaleInverted[a]);
+                    if (dstG->plotWidget()->axisEnabled(a))
+                        dstG->keepSecondaryScale(a);
                 }
             }
             if (doBreaksRef) {

@@ -1966,3 +1966,41 @@ def test_page_with_a_linked_top_axis_reopens_the_same(rt: RoundTrip, page: Any) 
     app.save_project(str(rt.path))
     app.open_project(str(rt.path), force=True)
     assert [frame for _, frame in _places(app, "top")] == frames
+
+
+def test_own_scale_of_an_axis_without_curves_is_kept(rt: RoundTrip) -> None:
+    """R9-inspector-3: right 273.15 to 323.15 was a copy of the left axis after opening."""
+
+    def scale(axis: str) -> Callable[[str], Tuple[Any, ...]]:
+        def read(name: str) -> Tuple[Any, ...]:
+            a = rt.layer(name)["axes"][axis]
+            return a["min"], a["max"], a["scale"], a["inverted"]
+
+        return read
+
+    own = {"min": 273.15, "max": 323.15}
+    cases = [
+        ("right", own, (273.15, 323.15, "linear", False)),
+        ("top", own, (273.15, 323.15, "linear", False)),
+        ("right", {"min": 1, "max": 100, "scale": "log10"}, (1, 100, "log10", False)),
+        ("right", {**own, "inverted": True}, (273.15, 323.15, "linear", True)),
+    ]
+    for i, (axis, chosen, expected) in enumerate(cases):
+        g = rt.app.plot_xy(rt.table, "x", "y", graph_name=f"own{i}")
+        g.set_axis(axis, show_labels=True, title="T (K)", **chosen)
+        _assert_all(rt.after_each_way(g.name, scale(axis)), expected)
+        g = rt.app.graph(g.name)
+        g.set_axis("x", min=0, max=8)
+        g.set_axis("y", min=0, max=9)
+        assert scale(axis)(g.name) == expected
+        rt.app.undo(graph=g.name)
+        rt.app.redo(graph=g.name)
+        assert scale(axis)(g.name) == expected
+
+    # an axis that was only switched on goes on showing the scale of the opposite axis
+    g = rt.app.plot_xy(rt.table, "x", "y", graph_name="mirror")
+    g.set_axis("right", show_labels=True)
+    g.set_axis("y", min=0, max=9)
+    _assert_all(rt.after_each_way("mirror", scale("right")), (0, 9, "linear", False))
+
+

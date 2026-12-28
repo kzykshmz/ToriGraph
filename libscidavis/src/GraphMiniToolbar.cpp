@@ -4717,6 +4717,7 @@ void GraphMiniToolbar::onAxisToggleLog()
     const int keepMajor = qMax(2, p->axisMaxMajor(scaleAxisId));
     const int keepMinor = (newType == 1) ? 8 : qMax(0, p->axisMaxMinor(scaleAxisId));
     d_graph->setScale(scaleAxisId, lo, hi, 0.0, keepMajor, keepMinor, newType, inverted);
+    d_graph->keepSecondaryScale(scaleAxisId);
     p->syncMirrorAxisIfNeeded(scaleAxisId);
     d_graph->syncChildLinkedLayers();
     d_graph->notifyChanges();
@@ -4754,6 +4755,7 @@ void GraphMiniToolbar::onAxisToggleReverse()
     const int keepMajor = qMax(2, p->axisMaxMajor(scaleAxisId));
     const int keepMinor = qMax(0, p->axisMaxMinor(scaleAxisId));
     d_graph->setScale(scaleAxisId, lo, hi, step, keepMajor, keepMinor, isLog ? 1 : 0, !inverted);
+    d_graph->keepSecondaryScale(scaleAxisId);
     p->syncMirrorAxisIfNeeded(scaleAxisId);
     d_graph->syncChildLinkedLayers();
     d_graph->notifyChanges();

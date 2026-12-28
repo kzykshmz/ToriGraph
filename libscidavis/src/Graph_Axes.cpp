@@ -3166,6 +3166,8 @@ void Graph::updateSecondaryAxis(int axis)
         syncCustomAndWeibullAxes();
         return;
     }
+    if (hasOwnSecondaryScale(axis))
+        return;
 
     for (int i = 0; i < n_curves; i++) {
         QwtPlotItem *it = plotItem(i);
@@ -3274,6 +3276,38 @@ void Graph::setAxisRangeUserFixed(int axis, bool fixed)
     if (fixed)
         setToriAxisUserLocked(d_plot, axis, true);
     d_plot->setProperty(toriUserRangeAxisProp(axis).constData(), fixed);
+    if (axis != QwtPlot::xTop && axis != QwtPlot::yRight)
+        return;
+
+    // Zooming a frame line marks it together with its axis, and projects store that mark: only
+    // a scale that differs from the opposite one is the axis' own.
+    bool own = false;
+    const int a = (axis == QwtPlot::yRight) ? QwtPlot::yLeft : QwtPlot::xBottom;
+    const QwtScaleDiv *sd = d_plot->axisScaleDiv(axis);
+    const QwtScaleDiv *opp = d_plot->axisScaleDiv(a);
+    if (fixed && sd && opp) {
+        const double eps = 1e-9 * std::fabs(opp->upperBound() - opp->lowerBound());
+        own = std::fabs(sd->lowerBound() - opp->lowerBound()) > eps
+                || std::fabs(sd->upperBound() - opp->upperBound()) > eps
+                || d_user_step[axis] != d_user_step[a]
+                || Plot::isLog10ScaleEngine(d_plot->axisScaleEngine(axis))
+                        != Plot::isLog10ScaleEngine(d_plot->axisScaleEngine(a));
+    }
+    d_plot->setProperty(toriOwnScaleAxisProp(axis).constData(), own);
+}
+
+bool Graph::hasOwnSecondaryScale(int axis) const
+{
+    return (axis == QwtPlot::xTop || axis == QwtPlot::yRight) && isAxisRangeUserFixed(axis)
+            && d_plot->property(toriOwnScaleAxisProp(axis).constData()).toBool()
+            && !d_plot->hasAnyItemOnAxis(axis) && !hasColorScaleOnAxis(axis);
+}
+
+void Graph::keepSecondaryScale(int axis)
+{
+    if ((axis == QwtPlot::xTop || axis == QwtPlot::yRight) && !d_plot->hasAnyItemOnAxis(axis)
+        && !hasColorScaleOnAxis(axis))
+        setAxisRangeUserFixed(axis, true);
 }
 
 void Graph::cancelInlineScaleEditor()
@@ -5347,8 +5381,11 @@ void Graph::setAutoScaleAxis(int qwtAxisId)
                 break;
             }
         }
-        if (!hasOwnItem)
+        if (!hasOwnItem) {
             targetAxis = (qwtAxisId == QwtPlot::xTop) ? QwtPlot::xBottom : QwtPlot::yLeft;
+            if (hasOwnSecondaryScale(qwtAxisId)) // it follows the opposite axis again
+                setAxisRangeUserFixed(qwtAxisId, false);
+        }
     }
 
     setToriAxisUserLocked(d_plot, targetAxis, false);

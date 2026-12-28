@@ -2356,6 +2356,7 @@ void ModernRibbonBar::toggleAxisLog10(MultiLayer *ml, Graph *g, int axisId, Appl
     const int keepMajor = qMax(2, p->axisMaxMajor(axisId));
     const int keepMinor = (newType == 1) ? 8 : qMax(0, p->axisMaxMinor(axisId));
     g->setScale(axisId, lo, hi, 0.0, keepMajor, keepMinor, newType, inverted);
+    g->keepSecondaryScale(axisId);
     g->notifyChanges();
     ml->pushUndoSnapshot(tr("Toggle Axis Scale Type"), before);
     if (app) {

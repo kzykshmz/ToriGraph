@@ -2141,6 +2141,56 @@ void testPresetOfMatrixGraph227(ApplicationWindow *mw)
     close227(byAnalysis);
     close227(m);
 }
+// 227an: a right axis without curves keeps the scale the user gave it, and is a frame line that
+// follows the left axis otherwise
+void testOwnScaleOfRightAxis227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Right"), { 1, 2, 3, 4 }, { 10, 30, 20, 40 });
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    auto range = [&](int axis) {
+        const QwtScaleDiv *d = g->plotWidget()->axisScaleDiv(axis);
+        return QStringLiteral("%1..%2").arg(d->lowerBound()).arg(d->upperBound());
+    };
+    auto scaleTo = [&](int axis, double lo, double hi) {
+        g->setScale(axis, lo, hi);
+        g->setAxisRangeUserFixed(axis, true);
+    };
+    auto follows = [&](const char *what) {
+        scaleTo(QwtPlot::yLeft, 0, 50);
+        check227(range(QwtPlot::yRight) == QLatin1String("0..50"),
+                 QStringLiteral("227an: %1: right axis %2").arg(QLatin1String(what), range(QwtPlot::yRight)));
+    };
+    g->enableAxis(QwtPlot::yRight, true);
+    // zooming the frame marks both axes
+    scaleTo(QwtPlot::yLeft, 0, 60);
+    g->setAxisRangeUserFixed(QwtPlot::yRight, true);
+    follows("after a zoom of the frame");
+
+    const std::function<void()> release[] = {
+        [&] { g->setAutoScaleAxis(QwtPlot::yRight); },
+        [&] { g->applyFramePreset(Graph::FrameBoxInwardTicks); },
+    };
+    for (const auto &back : release) {
+        scaleTo(QwtPlot::yRight, 273, 323);
+        scaleTo(QwtPlot::yLeft, 0, 70);
+        scaleTo(QwtPlot::xBottom, 0, 5);
+        g->updatePlot();
+        check227(range(QwtPlot::yRight) == QLatin1String("273..323"),
+                 QStringLiteral("227an: right axis %1").arg(range(QwtPlot::yRight)));
+        back();
+        follows("after giving up its scale");
+    }
+
+    // a curve moved to this axis decides about its scale
+    scaleTo(QwtPlot::yRight, 273, 323);
+    g->setCurveAxes(0, QwtPlot::xBottom, QwtPlot::yRight);
+    g->setAutoScaleAxis(QwtPlot::yRight);
+    check227(g->plotWidget()->axisScaleDiv(QwtPlot::yRight)->upperBound() < 100,
+             "227an: the scale of the right axis hides the curve");
+    close227(ml);
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -2188,6 +2238,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testLegendOfFinishedGraph227(mw);
     testInsetBesideLegend227(mw);
     testPresetOfMatrixGraph227(mw);
+    testOwnScaleOfRightAxis227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

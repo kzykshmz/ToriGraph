@@ -2635,6 +2635,15 @@ void Graph::applyFramePreset(FramePreset preset)
             sd->enableComponent(QwtAbstractScaleDraw::Labels, on);
     };
 
+    // The box presets make frame lines without numbers of the top / right axis without curves.
+    auto followOppositeAxes = [&]() {
+        for (int a : { int(QwtPlot::xTop), int(QwtPlot::yRight) }) {
+            if (hasOwnSecondaryScale(a))
+                setAxisRangeUserFixed(a, false);
+            updateSecondaryAxis(a);
+        }
+    };
+
     if (d_plot->grid()) {
         d_plot->grid()->enableZeroLineX(false);
         d_plot->grid()->enableZeroLineY(false);
@@ -2655,8 +2664,7 @@ void Graph::applyFramePreset(FramePreset preset)
             d_plot->setMajorTicksType(a, ScaleDraw::In);
             d_plot->setMinorTicksType(a, ScaleDraw::In);
         }
-        updateSecondaryAxis(QwtPlot::xTop);
-        updateSecondaryAxis(QwtPlot::yRight);
+        followOppositeAxes();
         break;
     }
     case FrameBoxPlainOpposite: {
@@ -2681,8 +2689,7 @@ void Graph::applyFramePreset(FramePreset preset)
             d_plot->setMajorTicksType(QwtPlot::xTop, hasTopCurve ? ScaleDraw::In : ScaleDraw::None);
             d_plot->setMinorTicksType(QwtPlot::xTop, hasTopCurve ? ScaleDraw::In : ScaleDraw::None);
         }
-        updateSecondaryAxis(QwtPlot::xTop);
-        updateSecondaryAxis(QwtPlot::yRight);
+        followOppositeAxes();
         break;
     }
     case FrameOpenL: {
@@ -3056,10 +3063,13 @@ void Graph::applyUserFramePreset(const UserFramePreset &preset)
         d_plot->setMinorTicksType(a, ax.minTicksType);
     }
 
-    if (preset.axes[QwtPlot::xTop].showAxis)
-        updateSecondaryAxis(QwtPlot::xTop);
-    if (preset.axes[QwtPlot::yRight].showAxis)
-        updateSecondaryAxis(QwtPlot::yRight);
+    for (int a : { int(QwtPlot::xTop), int(QwtPlot::yRight) }) {
+        if (!preset.axes[a].showAxis)
+            continue;
+        if (!preset.axes[a].showLabels && hasOwnSecondaryScale(a))
+            setAxisRangeUserFixed(a, false); // a frame line without numbers
+        updateSecondaryAxis(a);
+    }
 
     if (rightIsColorBar) {
         enableAxis(QwtPlot::yRight, true);

@@ -5413,6 +5413,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                         scaleType, inv || (lo > hi));
             if (hasLim || hasMin || hasMax)
                 g->setAxisRangeUserFixed(ax, true);
+            else
+                g->keepSecondaryScale(ax);
         }
 
         const bool hasUnitFormat = params.contains(QStringLiteral("unit_format"))

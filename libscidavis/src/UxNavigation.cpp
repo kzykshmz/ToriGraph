@@ -2537,6 +2537,7 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
                     const int keepMajor = qMax(2, p->axisMaxMajor(qwtAxis));
                     const int keepMinor = on ? 8 : qMax(0, p->axisMaxMinor(qwtAxis));
                     safeG->setScale(qwtAxis, lo, hi, 0.0, keepMajor, keepMinor, newType, inverted);
+                    safeG->keepSecondaryScale(qwtAxis);
                     safeG->notifyChanges();
                     safeMl->pushUndoSnapshot(
                             ApplicationWindow::tr("Toggle Axis Scale Type"), before);
