@@ -92,6 +92,9 @@ private:
                              const QString &yStr, int displayRow1Based,
                              const QPoint *overrideCanvasPos = nullptr);
     void hideDataInfoPopup();
+    //! The popup floats above all windows: hide it while the graph's window is not the active one.
+    void suspendDataInfoPopup();
+    void resumeDataInfoPopup();
 
     ApplicationWindow *d_app;
     QwtPlotMarker d_selection_marker;
@@ -103,6 +106,7 @@ private:
     QPointer<QFrame> d_info_popup;
     QPointer<QLabel> d_info_label;
     QString d_last_info_text;
+    bool d_popup_suspended = false;
 };
 
 #endif // ifndef DATA_PICKER_TOOL_H

@@ -1116,6 +1116,32 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         g->disableTools();
     }
 
+    // 234y: the popup of the Data Reader is hidden while another window is in front of the graph
+    {
+        const bool shown = mw->isVisible();
+        mw->show();
+        const auto style = mw->uiStyle();
+        mw->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        Table *t = dynamic_cast<DataCurve *>(g->curve(0))->table();
+        auto *reader = new DataPickerTool(g, mw, DataPickerTool::Display);
+        g->setActiveTool(reader);
+        reader->selectPoint(g->curve(0), 1);
+        QWidget *popup = reader->infoPopupWidget();
+        check234(popup && popup->isVisible(), "234y: popup of the point");
+        mw->activateSubWindow(t);
+        QCoreApplication::processEvents();
+        check234(popup && !popup->isVisible(), "234y: popup in front of the worksheet");
+        t->setCell(1, 1, 4.5);
+        mw->activateSubWindow(g->multiLayerParent());
+        QCoreApplication::processEvents();
+        check234(popup && popup->isVisible() && reader->dataInfoText().contains(QLatin1String("4.5")),
+                 "234y: popup after the return to the graph: " + reader->dataInfoText());
+        g->disableTools();
+        mw->setUiStyle(style, false);
+        mw->setVisible(shown);
+    }
+
     // 234z: a tool from the menu ends Zoom In; every click for the tool could zoom the axes
     {
         Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });

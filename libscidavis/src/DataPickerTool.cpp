@@ -54,6 +54,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QLocale>
+#include <QMdiArea>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QRegularExpression>
@@ -112,6 +113,16 @@ DataPickerTool::DataPickerTool(Graph *graph, ApplicationWindow *app, Mode mode,
     } else {
         setSelectionFlags(QwtPicker::PointSelection | QwtPicker::ClickSelection);
         d_graph->plotWidget()->canvas()->setCursor(QCursor(QPixmap(":/vizor.xpm"), -1, -1));
+    }
+
+    if (MultiLayer *ml = graph->multiLayerParent()) {
+        connect(ml, &QMdiSubWindow::windowStateChanged, this,
+                [this](Qt::WindowStates, Qt::WindowStates now) {
+                    if (now & Qt::WindowActive)
+                        resumeDataInfoPopup();
+                    else
+                        suspendDataInfoPopup();
+                });
     }
 
     if (status_target)
@@ -322,6 +333,16 @@ bool DataPickerTool::eventFilter(QObject *obj, QEvent *event)
     case QEvent::Close:
         hideDataInfoPopup();
         break;
+    case QEvent::WindowDeactivate:
+        suspendDataInfoPopup();
+        break;
+    case QEvent::WindowActivate: {
+        // the main window became active again, perhaps with another window in front of the graph
+        MultiLayer *ml = d_graph ? d_graph->multiLayerParent() : nullptr;
+        if (!ml || !ml->mdiArea() || ml->mdiArea()->activeSubWindow() == ml)
+            resumeDataInfoPopup();
+        break;
+    }
     case QEvent::MouseButtonDblClick:
         switch (d_mode) {
         case Remove:
@@ -773,8 +794,30 @@ QString DataPickerTool::resolveDisplayCurveName(QwtPlotCurve *curve) const
     return name.trimmed();
 }
 
+void DataPickerTool::suspendDataInfoPopup()
+{
+    if (!d_info_popup || !d_info_popup->isVisible())
+        return;
+    d_info_popup->hide();
+    d_popup_suspended = true;
+}
+
+void DataPickerTool::resumeDataInfoPopup()
+{
+    if (!d_popup_suspended)
+        return;
+    d_popup_suspended = false;
+    if (isActive() || !d_selected_curve || !d_graph || d_graph->curveIndex(d_selected_curve) < 0)
+        return;
+    // Select the point anew: the table or the window may have changed in the meantime.
+    QwtPlotCurve *curve = d_selected_curve;
+    d_selected_curve = nullptr;
+    setSelection(curve, d_selected_point);
+}
+
 void DataPickerTool::hideDataInfoPopup()
 {
+    d_popup_suspended = false;
     if (d_info_popup)
         d_info_popup->hide();
 }
@@ -941,6 +984,7 @@ void DataPickerTool::updateDataInfoPopup(QwtPlotCurve *curve, int pointIndex, co
 
     d_info_popup->move(bestPos);
     if (d_graph->isVisible() && canvas->isVisible()) {
+        d_popup_suspended = false;
         d_info_popup->show();
         d_info_popup->raise();
     }
