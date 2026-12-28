@@ -2925,8 +2925,10 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         QJsonObject paramDict, errDict;
         for (int i = 0; i < pNames.size() && size_t(i) < resVec.size(); ++i) {
             double pv = resVec[size_t(i)];
-            if (pNames[i] == QStringLiteral("R") || pNames[i] == QStringLiteral("a")
-                || pNames[i] == QStringLiteral("b"))
+            // The radius and the half axes of the built-in shapes, not a parameter of a formula.
+            if (resolvedModel != QStringLiteral("custom")
+                && (pNames[i] == QStringLiteral("R") || pNames[i] == QStringLiteral("a")
+                    || pNames[i] == QStringLiteral("b")))
                 pv = std::abs(pv);
             paramDict[pNames[i]] = safeJsonDouble(pv);
             errDict[pNames[i]] =
