@@ -1481,10 +1481,10 @@ int runSuite107PlotFixesRound3(ApplicationWindow *mw)
                     "right_axis=(True|False)\\)"));
             static const QRegularExpression rxFunction(QStringLiteral(
                     "^app\\.call\\('plot\\.function', graph=g\\.name, layer=\\d+, formula='([^']*)', "
-                    "variable='([^']*)', x_min=([^,]+), x_max=([^,]+), points=(\\d+), type='([^']*)', "
-                    "title='([^']*)'\\)"));
+                    "variable='([^']*)', x_min=([^,]+), x_max=([^,]+), points=(\\d+), type='([^']*)'\\)"));
             static const QRegularExpression rxStyle(
-                    QStringLiteral("^g\\.set_curve_style\\((\\d+), color='(#[0-9a-fA-F]{6})'"));
+                    QStringLiteral("^g\\.set_curve_style\\((\\d+), color='(#[0-9a-fA-F]{6})'"
+                                   "(?:.*, label='([^']*)')?"));
             static const QRegularExpression rxBars(QStringLiteral(
                     "^g\\.add_error_bars\\('([^']*)', curve=(\\d+), table=(\\w+)\\.name, "
                     "direction='([xy])'[,)]")); // the look of the bars follows
@@ -1532,13 +1532,14 @@ int runSuite107PlotFixesRound3(ApplicationWindow *mw)
                                      { "x_min", m.captured(3).toDouble() },
                                      { "x_max", m.captured(4).toDouble() },
                                      { "points", m.captured(5).toInt() },
-                                     { "type", m.captured(6) },
-                                     { "title", m.captured(7) } });
+                                     { "type", m.captured(6) } });
                 } else if ((m = rxStyle.match(line)).hasMatch()) {
-                    run(line, QStringLiteral("graph.set_curve_style"),
-                        QJsonObject{ { "graph", gReplay },
-                                     { "curve", m.captured(1).toInt() },
-                                     { "color", m.captured(2) } });
+                    QJsonObject p{ { "graph", gReplay },
+                                   { "curve", m.captured(1).toInt() },
+                                   { "color", m.captured(2) } };
+                    if (!m.captured(3).isEmpty())
+                        p.insert(QStringLiteral("label"), m.captured(3)); // the name of a function
+                    run(line, QStringLiteral("graph.set_curve_style"), p);
                 } else if ((m = rxBars.match(line)).hasMatch()) {
                     run(line, QStringLiteral("plot.add_error_bars"),
                         QJsonObject{ { "graph", gReplay },

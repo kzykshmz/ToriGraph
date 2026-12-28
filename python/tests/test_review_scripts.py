@@ -254,3 +254,19 @@ def test_date_columns_are_kept(app: tg.Session, tmp_path: Path, mode: str) -> No
     )
     before, after, _ = _replay(app, app.plot_xy("T", "when", ["y"]), tmp_path, mode)
     assert after == before
+
+
+# --- title of a fit or function curve (R8-links-10) -----------------------------------------------
+
+
+@pytest.mark.parametrize("title", ["", "My title"])
+def test_added_function_is_no_graph_title(app: tg.Session, tmp_path: Path, title: str) -> None:
+    t = app.create_table({"x": X, "y": [v**1.5 for v in X]}, name="C")
+    g = app.plot_xy(t, "x", ["y"], style="scatter")
+    app.fit_polynomial(graph=g, curve=0, order=2)
+    g.call("plot.function", formula="2*x", x_min=1, x_max=10)
+    g.set_title(title)
+    before, after, _ = _replay(app, g, tmp_path)
+    assert before["layers"][0][0] == title
+    assert after["layers"] == before["layers"]
+    assert after["curves"] == before["curves"]

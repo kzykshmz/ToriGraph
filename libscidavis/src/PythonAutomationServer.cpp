@@ -4554,13 +4554,13 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                 ? QStringLiteral("x")
                                 : fc->variable().trimmed();
                         lines << QStringLiteral(
-                                         "app.call('plot.function', graph=g.name, layer=%1, formula=%2, variable=%3, x_min=%4, x_max=%5, points=%6, type=%7, title=%8)")
+                                         "app.call('plot.function', graph=g.name, layer=%1, formula=%2, variable=%3, x_min=%4, x_max=%5, points=%6, type=%7)")
                                          .arg(li)
                                          .arg(fArg, pyEscapeStr(vStr),
                                               pyFormatNum(fc->startRange()),
                                               pyFormatNum(fc->endRange()))
                                          .arg(std::max(2, static_cast<int>(fc->dataSize())))
-                                         .arg(pyEscapeStr(tStr), pyEscapeStr(c->title().text()));
+                                         .arg(pyEscapeStr(tStr));
                         curvePresent = true;
                     }
                 }
@@ -4607,8 +4607,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     styleExtra += QStringLiteral(", fill_area=False");
                 }
                 // The user's own label; a function has no column and keeps it as its title.
-                const QString ownLabel = fc ? (addedHere ? QString() : c->title().text())
-                                            : lg->curveCustomLabel(ci);
+                const QString ownLabel = fc ? c->title().text() : lg->curveCustomLabel(ci);
                 const QString labelExtra = ownLabel.trimmed().isEmpty()
                         ? QString()
                         : QStringLiteral(", label=%1").arg(pyEscapeStr(ownLabel));
