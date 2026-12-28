@@ -2530,6 +2530,10 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         undoGuard.commit();
         outResult[QStringLiteral("ok")] = rf.converged;
         outResult[QStringLiteral("converged")] = rf.converged;
+        if (!rf.converged && std::isfinite(rf.slope))
+            outResult[QStringLiteral("convergence_message")] =
+                    QStringLiteral("The fit did not settle on one line; slope and intercept are the "
+                                   "values of its last step.");
         outResult[QStringLiteral("graph")] = ml->name();
         outResult[QStringLiteral("curve")] = curveTitle;
         outResult[QStringLiteral("method")] =
