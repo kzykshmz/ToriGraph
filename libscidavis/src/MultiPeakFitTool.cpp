@@ -54,6 +54,7 @@ MultiPeakFitTool::MultiPeakFitTool(Graph *graph, ApplicationWindow *app,
     d_fit->enablePeakCurves(app->generatePeakCurves);
     d_fit->setPeakCurvesColor(app->peakCurvesColor);
     d_fit->generateFunction(app->generateUniformFitPoints, app->fitPoints);
+    d_fit->scaleErrors(app->fit_scale_errors);
 
     if (status_target)
         connect(this, SIGNAL(statusText(const QString &)), status_target, status_slot);
