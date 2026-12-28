@@ -1260,6 +1260,27 @@ def _same_ranges(got, want, rel=1e-9):
         assert got[title][3:] == pytest.approx(values[3:], rel=0, abs=rel * size), title
 
 
+def _logistic_data(n=60):
+    rng = random.Random(5)
+    x = [rng.gauss(0, 1) for _ in range(n)]
+    return x, [float(v + rng.gauss(0, 1) > 0) for v in x]
+
+
+def test_logistic_curves_survive_undo_and_reopen(torigraph_exe, tmp_path):
+    x, y = _logistic_data()
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+        g = app.fit_logistic(_table(app, y=x, st=y), "y", "st")["graph"]
+        want = _curve_ranges(app, g, skip=1)
+        assert len(want) == 4
+        assert len({tuple(v[3:]) for v in want.values()}) == 4  # probability, two limits, 0.5
+        app.graph(g).set_title("later edit")
+        app.undo()
+        _same_ranges(_curve_ranges(app, g, skip=1), want)
+        app.save_project(tmp_path / "l.sciprj")
+        app.open_project(tmp_path / "l.sciprj", force=True)
+        _same_ranges(_curve_ranges(app, g, skip=1), want)
+
+
 def _far_line():
     rng = random.Random(1)
     x = [45000.0 + 10 * i for i in range(20)]

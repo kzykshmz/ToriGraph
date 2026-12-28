@@ -11,12 +11,15 @@
 #include "ApplicationWindow.h"
 #include "CurveMathTools.h"
 #include "FFT.h"
+#include "FunctionCurve.h"
 #include "Graph.h"
 #include "Legend.h"
+#include "Matrix.h"
 #include "MultiLayer.h"
 #include "MultiPeakFit.h"
 #include "NonLinearFit.h"
 #include "OriginGadgets.h"
+#include "PiecewiseAndRobustFit.h"
 #include "Table.h"
 #include "core/column/Column.h"
 
@@ -26,6 +29,8 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QLibrary>
+#include <QLocale>
+#include <QRegularExpression>
 
 #include <cmath>
 #include <limits>
@@ -472,6 +477,69 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
                              && nlf.convergenceMessage().contains(QStringLiteral("5")),
                      "223h: too few points are named");
         }
+    }
+
+    // 223l: undo and reopening calculate a fit curve again from its formula: it must give back the
+    //       curve that was drawn, also at positions that are large against the width of the peak
+    //       (the parameters were written with 4 digits), and each logistic curve its own formula.
+    {
+        const int n = 121;
+        Table *t = mw->newTable(QStringLiteral("T223l"), n, 4);
+        for (int i = 0; i < n; ++i) {
+            const double x = 1560.0 + 0.5 * i;
+            const double u = (x - 1580.37) / 4.2;
+            const double y = 20.0 + 1234.5 * std::exp(-4.0 * std::log(2.0) * u * u);
+            t->setCell(i, 0, x);
+            t->setCell(i, 1, y + 3.0 * std::sin(37.0 * i));
+            t->setCell(i, 2, 0.5 * y + 3.0 * std::cos(41.0 * i));
+            t->setCell(i, 3, (i + 11 * (i % 7)) > 90 ? 1.0 : 0.0);
+        }
+        auto givenBack = [](Graph *g, int first, int want, const char *what) {
+            check223(g && g->curves() == first + want, what);
+            for (int k = first; g && k < g->curves(); ++k) {
+                auto *fc = dynamic_cast<FunctionCurve *>(g->curve(k));
+                check223(fc != nullptr, what);
+                if (!fc)
+                    continue;
+                const int points = fc->dataSize();
+                std::vector<double> x, y;
+                double size = 0.0;
+                for (int i = 0; i < points; ++i) {
+                    x.push_back(fc->x(i));
+                    y.push_back(fc->y(i));
+                    size = std::max(size, std::abs(fc->y(i)));
+                }
+                check223(fc->loadData(points) && fc->dataSize() == points, what);
+                double off = 0.0;
+                for (int i = 0; i < points && i < fc->dataSize(); ++i)
+                    off = std::max(off, std::abs(fc->y(i) - y[size_t(i)]));
+                if (!(off <= 1e-9 * size)) {
+                    std::cout << "[INFO] 223l " << fc->title().text().toStdString() << ": off by "
+                              << off << " of " << size << "\n";
+                    check223(false, what);
+                }
+            }
+        };
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1) << t->colName(2),
+                                            Graph::Scatter);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g && g->curves() == 2, "223l: graph created");
+        if (!g)
+            return 1;
+        {
+            NonLinearFit nlf(mw, g);
+            check223(nlf.setBuiltInModel(QStringLiteral("Gauss"))
+                             && nlf.setDataFromCurve(g->curve(0)->title().text(), g),
+                     "223l: model set");
+            nlf.guessInitialValues();
+            check223(nlf.fitGlobal(g->curvesList(), QVector<bool>{ false, false, false, false }),
+                     "223l: global fit");
+            givenBack(g, 2, 2, "223l: curves of the global fit");
+        }
+        const auto logit = PiecewiseAndRobustFit::runLogisticRegression(
+                mw, t, t->colName(3), QStringList() << t->colName(0), true);
+        givenBack(logit.probGraph ? logit.probGraph->activeGraph() : nullptr, 1, 4,
+                  "223l: curves of the logistic regression");
     }
 
     if (g223Failures == 0)

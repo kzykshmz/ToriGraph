@@ -2577,22 +2577,6 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             for (Graph *lg : lr.probGraph->layersList()) {
                 if (!lg)
                     continue;
-                if (lr.betas.size() == 2) {
-                    for (int ci = 0; ci < lg->curves(); ++ci) {
-                        if (auto *fc = dynamic_cast<FunctionCurve *>(lg->plotItem(ci))) {
-                            if (fc->formulas().isEmpty() || fc->formulas().first().trimmed().isEmpty()) {
-                                fc->setFunctionType(FunctionCurve::Normal);
-                                fc->setVariable(QStringLiteral("x"));
-                                if (fc->dataSize() >= 2)
-                                    fc->setRange(PlotCurve::dataPoint(fc, 0).x(),
-                                 PlotCurve::dataPoint(fc, fc->dataSize() - 1).x());
-                                fc->setFormula(QStringLiteral("1/(1+exp(-((%1)+(%2)*x)))")
-                                                       .arg(lr.betas[0], 0, 'g', 15)
-                                                       .arg(lr.betas[1], 0, 'g', 15));
-                            }
-                        }
-                    }
-                }
                 sanitizeGraphFunctionCurves(d_app, lg);
                 enforceArialGraphFonts(lg);
                 lg->replot();

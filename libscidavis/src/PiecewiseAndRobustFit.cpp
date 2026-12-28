@@ -2971,24 +2971,42 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                         }
                     }
 
+                    // The curves are calculated again from their formulas by undo and on
+                    // reopening. Against several predictors the limits have none (the saved
+                    // points are drawn).
+                    const auto num = [](double v) {
+                        return QString::number(v, 'g', QLocale::FloatingPointShortest);
+                    };
+                    const auto formulaOf = [&](double z) {
+                        if (k != 1)
+                            return QString();
+                        QString eta = QStringLiteral("(%1)+(%2)*x")
+                                              .arg(num(res.betas[0]), num(res.betas[1]));
+                        if (z != 0.0)
+                            eta += QStringLiteral("+(%1)*sqrt((%2)+2*x*(%3)+x*x*(%4))")
+                                           .arg(num(z), num(covBeta[0][0]), num(covBeta[0][1]),
+                                                num(covBeta[1][1]));
+                        return QStringLiteral("1/(1+exp(-(%1)))").arg(eta);
+                    };
                     auto attachCurve = [&](const QString &name, const std::vector<double> &yvCurve,
-                                           const QPen &pen) {
+                                           const QPen &pen, double z) {
                         FunctionCurve *fc = new FunctionCurve(
                                 app, FunctionCurve::Normal, gp->generateFunctionName(name));
                         fc->setPen(pen);
                         fc->setData(gx.data(), yvCurve.data(), nGrid);
                         fc->setRange(tMin, tMax);
+                        fc->setFormula(formulaOf(z));
                         gp->insertPlotItem(fc, Graph::Line);
                         gp->addFitCurve(fc);
                     };
 
                     attachCurve(QStringLiteral("Logistic_P"), gyProb,
-                                QPen(QColor(215, 25, 28), 2, Qt::SolidLine));
+                                QPen(QColor(215, 25, 28), 2, Qt::SolidLine), 0.0);
                     if (plotCI) {
                         attachCurve(QStringLiteral("Logistic_95CI_Lower"), gyLo,
-                                    QPen(QColor(0, 114, 178), 1, Qt::DashLine));
+                                    QPen(QColor(0, 114, 178), 1, Qt::DashLine), -z95);
                         attachCurve(QStringLiteral("Logistic_95CI_Upper"), gyHi,
-                                    QPen(QColor(0, 114, 178), 1, Qt::DashLine));
+                                    QPen(QColor(0, 114, 178), 1, Qt::DashLine), z95);
                     }
 
                     // P = 0.5 decision threshold reference line
@@ -2999,6 +3017,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                     const double hy[2] = { 0.5, 0.5 };
                     halfLn->setData(hx, hy, 2);
                     halfLn->setRange(tMin, tMax);
+                    halfLn->setFormula(QStringLiteral("0.5"));
                     gp->insertPlotItem(halfLn, Graph::Line);
 
                     gp->setTitle(QObject::tr("Binary Logistic Regression (McFadden R² = %1, LR p = %2)")
