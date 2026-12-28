@@ -230,6 +230,9 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 240, "runSuite240ReviewGuiDialogs", &runSuite240ReviewGuiDialogs },
     { 241, "runSuite241ReviewGuiPlotButtons", &runSuite241ReviewGuiPlotButtons },
     { 242, "runSuite242ReviewRecalcSheets", &runSuite242ReviewRecalcSheets },
+    { 243, "runSuite243ReviewGraphCopies", &runSuite243ReviewGraphCopies },
+    { 244, "runSuite244ReviewWorkspace", &runSuite244ReviewWorkspace },
+    { 245, "runSuite245ReviewPageAndLinks", &runSuite245ReviewPageAndLinks },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

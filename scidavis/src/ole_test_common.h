@@ -821,6 +821,9 @@ int runSuite239ReviewRecalcFilters(ApplicationWindow *mw);
 int runSuite240ReviewGuiDialogs(ApplicationWindow *mw);
 int runSuite241ReviewGuiPlotButtons(ApplicationWindow *mw);
 int runSuite242ReviewRecalcSheets(ApplicationWindow *mw);
+int runSuite243ReviewGraphCopies(ApplicationWindow *mw);
+int runSuite244ReviewWorkspace(ApplicationWindow *mw);
+int runSuite245ReviewPageAndLinks(ApplicationWindow *mw);
 
 //! For a failed keyboard check: which window Qt treats as active, where the focus is, and
 //! which other top-level windows are still shown (a window left by an earlier suite takes the
