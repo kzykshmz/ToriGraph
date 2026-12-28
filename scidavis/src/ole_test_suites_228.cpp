@@ -2343,6 +2343,102 @@ void viewedProject228()
     }
 }
 
+// 228ah: another language in Preferences keeps the other choices of the same visit.
+void languageKeepsChoices228()
+{
+    SavedSettings228 restore;
+    const QLocale locale;
+    for (const QString &to : { QStringLiteral("ja"), QStringLiteral("en") }) {
+        ApplicationWindow *a = session228();
+        a->switchToLanguage(to == QLatin1String("ja") ? QStringLiteral("en") : QStringLiteral("ja"));
+        a->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        {
+            ConfigDialog dlg(a);
+            auto pick = [&dlg](const QString &item, int index) {
+                QComboBox *box = comboWith228(&dlg, item);
+                check228(box, qPrintable(QStringLiteral("228ah: no list with %1").arg(item)));
+                if (box)
+                    box->setCurrentIndex(index);
+                return box;
+            };
+            if (QComboBox *lang = comboWith228(&dlg, QString::fromUtf8("日本語 (Japanese)"))) {
+                lang->setCurrentIndex(a->locales.indexOf(to));
+                emit lang->activated(a->locales.indexOf(to));
+            }
+            dlg.findChild<QComboBox *>(QStringLiteral("ConfigUiStyleCombo"))->setCurrentIndex(1);
+            pick(QLocale(QLocale::German).toString(1000.0, 'f', 1), 2);
+            pick(ConfigDialog::tr("Scientific (e)"), 1);
+            pick(ConfigDialog::tr("Vertical drop lines"), 0);
+            QList<QComboBox *> ticks;
+            for (QComboBox *box : dlg.findChildren<QComboBox *>())
+                if (box->count() == 4 && box->itemText(2) == ConfigDialog::tr("In & Out"))
+                    ticks << box;
+            check228(ticks.size() == 2, "228ah: setup, ticks");
+            for (QComboBox *box : ticks)
+                box->setCurrentIndex(1);
+            dlg.apply();
+            // After Apply the dialog shows the same choices in the new language.
+            check228(dlg.findChild<QComboBox *>(QStringLiteral("ConfigUiStyleCombo"))->currentIndex() == 1
+                             && comboWith228(&dlg, ConfigDialog::tr("Scientific (e)"))->currentIndex() == 1
+                             && ticks[0]->currentIndex() == 1 && ticks[1]->currentIndex() == 1,
+                     "228ah: the dialog shows other choices after Apply");
+        }
+        pump228();
+        check228(a->appLanguage == to, "228ah: the language was not changed");
+        check228(a->uiStyleName() == QLatin1String("torigraph"), "228ah: the UI style is lost");
+        check228(QLocale().decimalPoint() == QLatin1Char(','), "228ah: the decimal separator is lost");
+        check228(a->d_default_numeric_format == 'e', "228ah: the numeric format is lost");
+        check228(a->defaultCurveStyle == Graph::Line, "228ah: the curve style is lost");
+        check228(a->majTicksStyle == 1 && a->minTicksStyle == 1, "228ah: the tick styles are lost");
+        close228(a);
+        QLocale::setDefault(locale);
+    }
+}
+
+// 228ai: Preferences change the open 3D graphs only where a 3D option was changed.
+void plot3DOptions228(ApplicationWindow *w)
+{
+    const bool ortho = w->orthogonal3DPlots;
+    Graph3D *g = w->newPlot3D(QStringLiteral("x+y"), 0, 1, 0, 1, 0, 2);
+    g->askOnCloseEvent(false);
+    g->setOrtho(!ortho);
+    g->setSmoothMesh(!w->smooth3DMesh);
+    g->setAutoscale(!w->autoscale3DPlots);
+    auto smooth = [](Graph3D *plot) {
+        return !plot->saveToString(QString()).contains(QLatin1String("SmoothMesh\t0"));
+    };
+    auto state = [g, smooth]() {
+        return QStringLiteral("%1 %2 %3").arg(g->isOrthogonal()).arg(smooth(g)).arg(g->autoscale());
+    };
+    const QString before = state();
+    pump228();
+    w->savedProject();
+    {
+        ConfigDialog dlg(w);
+        dlg.apply();
+    }
+    pump228();
+    check228(state() == before && w->saved,
+             qPrintable(QStringLiteral("228ai: OK without a change: %1 -> %2").arg(before, state())));
+    {
+        ConfigDialog dlg(w);
+        for (QCheckBox *box : dlg.findChildren<QCheckBox *>())
+            if (box->text() == ConfigDialog::tr("O&rthogonal"))
+                box->toggle();
+        dlg.apply();
+        check228(w->orthogonal3DPlots == !ortho && g->isOrthogonal() == !ortho && state() == before,
+                 "228ai: the option is not applied, or others are");
+        w->savedProject();
+        for (QCheckBox *box : dlg.findChildren<QCheckBox *>())
+            if (box->text() == ConfigDialog::tr("O&rthogonal"))
+                box->toggle();
+        dlg.apply();
+    }
+    check228(g->isOrthogonal() == ortho && smooth(g) == !w->smooth3DMesh && !w->saved,
+             "228ai: a changed option: not applied, or the project is not marked as modified");
+    w->savedProject();
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -2419,8 +2515,10 @@ int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
         resultSheetBehind228(w);
         tallDialogs228(w);
         unreadableNumbers228(w);
+        plot3DOptions228(w);
         if (lang == QLatin1String("en")) { // sessions of their own
             viewedProject228();
+            languageKeepsChoices228();
         }
     });
 }

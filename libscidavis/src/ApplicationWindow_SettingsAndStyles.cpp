@@ -3418,16 +3418,21 @@ void ApplicationWindow::setAppColors(const QColor &wc, const QColor &pc, const Q
     results->setPalette(panelPal);
 }
 
-void ApplicationWindow::setPlot3DOptions()
+void ApplicationWindow::setPlot3DOptions(bool smoothMesh, bool orthogonal, bool autoscale)
 {
-    QList<MyWidget *> windows = windowsList();
-    for (int i = 0; i < int(windows.count()); i++) {
-        if (windows.at(i)->inherits("Graph3D")) {
-            Graph3D *g = (Graph3D *)windows.at(i);
+    if (!smoothMesh && !orthogonal && !autoscale)
+        return;
+    for (MyWidget *w : windowsList()) {
+        Graph3D *g = qobject_cast<Graph3D *>(w);
+        if (!g)
+            continue;
+        if (smoothMesh)
             g->setSmoothMesh(smooth3DMesh);
+        if (orthogonal)
             g->setOrtho(orthogonal3DPlots);
+        if (autoscale)
             g->setAutoscale(autoscale3DPlots);
-        }
+        modifiedProject(g);
     }
 }
 

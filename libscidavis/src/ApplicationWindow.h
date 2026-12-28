@@ -450,7 +450,8 @@ public slots:
     void insert3DMatrixPlot(const QString &matrix_name);
     void initPlot3D(Graph3D *plot);
     void customPlot3D(Graph3D *plot);
-    void setPlot3DOptions();
+    //! Gives the open 3D graphs those of the three default options that are passed as true.
+    void setPlot3DOptions(bool smoothMesh = true, bool orthogonal = true, bool autoscale = true);
 
     void plot3DWireframe();
     void plot3DHiddenLine();
