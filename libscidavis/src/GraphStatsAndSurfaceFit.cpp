@@ -3769,7 +3769,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
 {
     const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (logRankPOut)
-        *logRankPOut = 1.0;
+        *logRankPOut = std::numeric_limits<double>::quiet_NaN();
     if (!app || !srcTable)
         return nullptr;
 
@@ -3909,7 +3909,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
 
     // Mantel-Cox Log-Rank Test across G >= 2 groups
     double logRankChi2 = 0.0;
-    double logRankP = 1.0;
+    double logRankP = (G >= 2) ? 1.0 : std::numeric_limits<double>::quiet_NaN(); // one group: no test
     int logRankDf = std::max(1, G - 1);
 
     if (G >= 2) {

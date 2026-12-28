@@ -30,7 +30,6 @@
 #include "Plot.h"
 #include "core/column/Column.h"
 #include <QPainter>
-#include <QLocale>
 #include <cmath>
 #include <limits>
 #include <qwt_scale_map.h>
@@ -436,11 +435,6 @@ bool QwtHistogram::loadData()
     const auto yColType = (ycol >= 0 && ycol < d_table->numCols())
             ? d_table->columnType(ycol)
             : y_col_ptr->columnMode();
-    QLocale locNoGroup;
-    locNoGroup.setNumberOptions((locNoGroup.numberOptions() & ~QLocale::OmitGroupSeparator)
-                                | QLocale::RejectGroupSeparator);
-    QLocale cLocNoGroup = QLocale::c();
-    cLocNoGroup.setNumberOptions(QLocale::RejectGroupSeparator);
     int size = 0;
     double minVal = 0.0, maxVal = 0.0;
     for (int row = startR; row <= endR; row++) {
@@ -448,12 +442,7 @@ bool QwtHistogram::loadData()
             continue;
         double val = 0.0;
         if (yColType == SciDAVis::ColumnMode::Text) {
-            const QString yval = y_col_ptr->textAt(row);
-            bool valid_data = false;
-            val = locNoGroup.toDouble(yval, &valid_data);
-            if (!valid_data)
-                val = cLocNoGroup.toDouble(yval, &valid_data);
-            if (!valid_data)
+            if (!Table::numberInText(y_col_ptr->textAt(row), val))
                 continue;
         } else if (yColType != SciDAVis::ColumnMode::Numeric) {
             continue; // a date, month or weekday is no value here

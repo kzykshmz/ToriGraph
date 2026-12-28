@@ -268,6 +268,8 @@ public slots:
 
     //! Return the value of the cell as a double
     /**
+     * A text that is no number ("n/a") gives NaN: as 0 it entered regressions, ROC curves and
+     * plots as a measured value.
      * If one of the indices or the cell content is invalid, return 0.0. For the next non-bugfix
      * SciDAVis release, indication of failure should be done by returning NaN (wherever
      * applicable).

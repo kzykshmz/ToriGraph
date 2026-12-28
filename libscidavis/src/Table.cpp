@@ -5305,7 +5305,7 @@ double Table::cell(int row, int col)
         if (colPtr->columnMode() == SciDAVis::ColumnMode::Text) {
             QString yval = colPtr->textAt(row);
             double dbval = 0.0;
-            return numberInText(yval, dbval) ? dbval : 0.0;
+            return numberInText(yval, dbval) ? dbval : std::numeric_limits<double>::quiet_NaN();
         }
         return colPtr->valueAt(row);
     } else

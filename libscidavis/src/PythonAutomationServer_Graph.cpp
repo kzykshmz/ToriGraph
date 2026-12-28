@@ -938,7 +938,7 @@ bool padAxisBoundKeepingStep(Graph *g, Plot *plt, MultiLayer *ml, int ax, bool p
 {
     bool isNum = false;
     bool isDt = false;
-    if (!g || !plt || !classifyLinearAxis(g, plt, ax, isNum, isDt))
+    if (!g || !plt || g->isAxisRangeUserFixed(ax) || !classifyLinearAxis(g, plt, ax, isNum, isDt))
         return false;
     const QwtScaleDiv *sdiv = plt->axisScaleDiv(ax);
     if (!sdiv)
@@ -1775,7 +1775,9 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
             }
         }
 
-        // Stage 2: CURVE_CLIPPED_BY_AXIS (expand axis envelope on non-inset layers)
+        // Stage 2: CURVE_CLIPPED_BY_AXIS (expand axis envelope on non-inset layers). A range that
+        // the user gave (xlim / ylim, set_axis) is kept if it shows any data, and the later stages
+        // take no room from it.
         for (int li = 0; li < layers.size(); ++li) {
             Graph *g = layers[li];
             Plot *plt = g ? g->plotWidget() : nullptr;
@@ -2591,7 +2593,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                                plt->axisScaleEngine(QwtPlot::yLeft))
                                        != nullptr);
                     const QwtScaleDiv *ysd = plt->axisScaleDiv(QwtPlot::yLeft);
-                    if (!yLog && ysd && ysd->lowerBound() < ysd->upperBound()) {
+                    if (!yLog && ysd && ysd->lowerBound() < ysd->upperBound()
+                        && !g->isAxisRangeUserFixed(QwtPlot::yLeft)) {
                         const double yLo = ysd->lowerBound();
                         const double yHi = ysd->upperBound();
                         const double ySpan = yHi - yLo;
@@ -2621,7 +2624,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                             != nullptr);
                         const QwtScaleDiv *yrsd = plt->axisScaleDiv(QwtPlot::yRight);
                         if (hasRightCurves && !yrLog && yrsd
-                            && yrsd->lowerBound() < yrsd->upperBound()) {
+                            && yrsd->lowerBound() < yrsd->upperBound()
+                            && !g->isAxisRangeUserFixed(QwtPlot::yRight)) {
                             const double yrLo = yrsd->lowerBound();
                             const double yrHi = yrsd->upperBound();
                             const double yrSpan = yrHi - yrLo;
@@ -3223,7 +3227,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                                        plt->axisScaleEngine(QwtPlot::xBottom))
                                                != nullptr);
                             const QwtScaleDiv *xsd = plt->axisScaleDiv(QwtPlot::xBottom);
-                            if (xLog || !xsd || xsd->lowerBound() >= xsd->upperBound())
+                            if (xLog || !xsd || xsd->lowerBound() >= xsd->upperBound()
+                                || g->isAxisRangeUserFixed(QwtPlot::xBottom))
                                 return false;
                             const double xLo = xsd->lowerBound();
                             const double xHi = xsd->upperBound();

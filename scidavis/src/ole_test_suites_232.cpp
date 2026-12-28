@@ -1304,6 +1304,37 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         }
     }
 
+    // --- 232ac: a text cell that is no number is no 0, and a histogram, a box and a pie read the
+    // numbers of a text column (R7-regrcalc-1, siblings) ---
+    {
+        const QStringList cells = { "3,125", "2,000.5", "n/a", "2,500", "", "2,750" };
+        Table *t = mw->newTable(QStringLiteral("Text232"), cells.size(), 2);
+        for (int c = 0; c < 2; ++c)
+            t->column(c)->setColumnMode(SciDAVis::ColumnMode::Text);
+        for (int r = 0; r < cells.size(); ++r) {
+            t->column(0)->setTextAt(r, cells[r]);
+            t->column(1)->setTextAt(r, QStringLiteral("word"));
+        }
+        check232(t->cell(0, 0) == 3125.0 && t->cell(1, 0) == 2000.5 && std::isnan(t->cell(2, 0)),
+                 "ac: value of a text cell");
+        const QStringList both = { t->colName(0), t->colName(1) };
+        for (int type : { int(Graph::Histogram), int(Graph::Box), int(Graph::Pie) }) {
+            const QByteArray what = "ac: plot type " + QByteArray::number(type);
+            MultiLayer *ml = mw->multilayerPlot(t, both, type, 0, t->numRows() - 1);
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            check232(g && g->curves() >= 1, what + " not drawn");
+            if (!g || g->curves() < 1)
+                continue;
+            if (type == Graph::Histogram)
+                check232(g->curves() == 1, what + ": a curve for a column of words");
+            const auto *c = dynamic_cast<QwtPlotCurve *>(g->plotItem(0));
+            double sum = 0.0;
+            for (int i = 0; c && i < c->dataSize(); ++i)
+                sum += type == Graph::Histogram ? c->y(i) : 1.0;
+            check232(sum == 4.0, what + ": not the four numbers");
+        }
+    }
+
     if (g232Failures == 0)
         std::cout << "[PASS] Suite 232 passed.\n";
     return g232Failures == 0 ? 0 : 1;

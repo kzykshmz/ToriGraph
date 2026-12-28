@@ -2216,7 +2216,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "app.plot_pole_figure(tbl, 'alpha', 'beta', 'I', projection='schmidt', label='(111)')" },
     { "stats.kaplan_meier", "stats",
       "Session.kaplan_meier(table=None, time_col=0, event_col=1, *, group_col=None)",
-      "Compute Kaplan-Meier survival curves and log-rank test.",
+      "Compute Kaplan-Meier survival curves and log-rank test (log_rank_p is null with a single group).",
       "table:str=''; time_col:int|str=0; event_col:int|str=1; group_col:int|str=null",
       "app.kaplan_meier(tbl, 'Cycles', 'Failed')" },
     { "stats.roc", "stats",

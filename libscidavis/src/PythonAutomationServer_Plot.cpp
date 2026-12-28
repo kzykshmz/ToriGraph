@@ -2445,6 +2445,21 @@ int countFiniteUnmaskedInTableColumn(Table *t, int colIdx, int optXIdx)
     return count;
 }
 
+double unmaskedCellValue(Table *t, int row, int colIdx)
+{
+    const Column *c = t->column(colIdx);
+    return c && !c->isMasked(row) ? t->exactCellValue(row, colIdx)
+                                  : std::numeric_limits<double>::quiet_NaN();
+}
+
+int countUnmaskedNumbersInTableColumn(Table *t, int colIdx)
+{
+    int count = 0;
+    for (int r = 0; r < t->numRows(); ++r)
+        count += std::isfinite(unmaskedCellValue(t, r, colIdx)) ? 1 : 0;
+    return count;
+}
+
 // plot.xy: like countFiniteUnmaskedInTableColumn, but a date/time, month or weekday Y column
 // counts as plottable (DataCurve converts it to Julian days / month / weekday numbers).
 int countPlottableUnmaskedInTableColumn(Table *t, int colIdx, int optXIdx)
@@ -3702,24 +3717,18 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         double globalMin = std::numeric_limits<double>::infinity();
         double globalMax = -std::numeric_limits<double>::infinity();
         for (int ci : statColIdxs) {
-            totalStatFinite += countFiniteUnmaskedInTableColumn(t, ci);
-            if (Column *cc = t->column(ci)) {
-                if (cc->columnMode() == SciDAVis::ColumnMode::Numeric) {
-                    for (int r = 0; r < t->numRows(); ++r) {
-                        if (cc->isInvalid(r) || cc->isMasked(r))
-                            continue;
-                        const double v = cc->valueAt(r);
-                        if (!std::isfinite(v))
-                            continue;
-                        if (std::abs(v) > 1e300) {
-                            throwInvalidParams(
-                                    QStringLiteral("%1 column '%2' exceeds numeric domain (|val| <= 1e300).")
-                                            .arg(method, t->colLabel(ci)));
-                        }
-                        globalMin = std::min(globalMin, v);
-                        globalMax = std::max(globalMax, v);
-                    }
+            for (int r = 0; r < t->numRows(); ++r) {
+                const double v = unmaskedCellValue(t, r, ci);
+                if (!std::isfinite(v))
+                    continue;
+                if (std::abs(v) > 1e300) {
+                    throwInvalidParams(
+                            QStringLiteral("%1 column '%2' exceeds numeric domain (|val| <= 1e300).")
+                                    .arg(method, t->colLabel(ci)));
                 }
+                ++totalStatFinite;
+                globalMin = std::min(globalMin, v);
+                globalMax = std::max(globalMax, v);
             }
         }
         if (totalStatFinite <= 0 || !std::isfinite(globalMax - globalMin)) {
@@ -4371,44 +4380,34 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         int posFinite = 0;
         double pieSum = 0.0;
         QStringList sliceLegendLines;
-        if (Column *pc = t->column(colIdx)) {
-            if (pc->columnMode() == SciDAVis::ColumnMode::Numeric) {
-                for (int r = 0; r < t->numRows(); ++r) {
-                    if (!pc->isInvalid(r) && !pc->isMasked(r)) {
-                        const double v = pc->valueAt(r);
-                        if (std::isfinite(v) && v >= 0.0 && v <= 1e300) {
-                            ++posFinite;
-                            pieSum += v;
-                        }
+        for (int r = 0; r < t->numRows(); ++r) {
+            const double v = unmaskedCellValue(t, r, colIdx);
+            if (v >= 0.0 && v <= 1e300) {
+                ++posFinite;
+                pieSum += v;
+            }
+        }
+        if (pieSum > 0.0) {
+            int pIdx = 1;
+            int fbLblCol = lblColIdx;
+            if (fbLblCol < 0) {
+                for (int c = 0; c < t->numCols(); ++c) {
+                    if (c != colIdx && t->column(c)) {
+                        fbLblCol = c;
+                        break;
                     }
                 }
-                if (pieSum > 0.0) {
-                    int pIdx = 1;
-                    int fbLblCol = lblColIdx;
-                    if (fbLblCol < 0) {
-                        for (int c = 0; c < t->numCols(); ++c) {
-                            if (c != colIdx && t->column(c)) {
-                                fbLblCol = c;
-                                break;
-                            }
-                        }
-                    }
-                    for (int r = 0; r < t->numRows(); ++r) {
-                        if (!pc->isInvalid(r) && !pc->isMasked(r)) {
-                            const double v = pc->valueAt(r);
-                            if (std::isfinite(v) && v > 0.0) { // 0: no slice
-                                QString sl = (fbLblCol >= 0) ? t->text(r, fbLblCol).trimmed()
-                                                             : QString();
-                                if (sl.isEmpty())
-                                    sl = QStringLiteral("Slice %1").arg(pIdx);
-                                const double pct = (v / pieSum) * 100.0;
-                                sliceLegendLines.append(
-                                        QStringLiteral("\\p{%1}%2 (%3%)")
-                                                .arg(pIdx++)
-                                                .arg(sl, QString::number(pct, 'f', 1)));
-                            }
-                        }
-                    }
+            }
+            for (int r = 0; r < t->numRows(); ++r) {
+                const double v = unmaskedCellValue(t, r, colIdx);
+                if (std::isfinite(v) && v > 0.0) { // 0: no slice
+                    QString sl = (fbLblCol >= 0) ? t->text(r, fbLblCol).trimmed() : QString();
+                    if (sl.isEmpty())
+                        sl = QStringLiteral("Slice %1").arg(pIdx);
+                    const double pct = (v / pieSum) * 100.0;
+                    sliceLegendLines.append(QStringLiteral("\\p{%1}%2 (%3%)")
+                                                    .arg(pIdx++)
+                                                    .arg(sl, QString::number(pct, 'f', 1)));
                 }
             }
         }
