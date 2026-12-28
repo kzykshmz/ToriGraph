@@ -11471,6 +11471,9 @@ void registerAnalysisNoticeTranslationsOnce()
     // Kissinger (F8, F12)
     reg("Kissinger: %1 of %2 pair(s) excluded (%3).", "Kissinger: %2 組中 %1 組を除外しました (%3)。");
     reg("%1 non-finite", "数値でない %1 組");
+    // VASP
+    reg("EIGENVAL has no lattice vectors: the k distances are those of the fractional coordinates, so the lengths of the path segments are in proportion only for a cubic cell.",
+        "EIGENVAL には格子ベクトルがないため、k の距離は分率座標での距離です。経路の区間どうしの長さの比が正しいのは、立方晶の単位胞のときだけです。");
     reg("%1 with heating rate <= 0", "昇温速度が 0 以下の %1 組");
     reg("%1 with Tp <= 0 K", "Tp <= 0 K の %1 組");
     reg("Kissinger analysis requires at least 2 valid (heating rate, peak temperature) pairs.",
@@ -13840,22 +13843,6 @@ QString normalizeKPointLabel(const QString &raw)
     return s;
 }
 
-bool extractAutoVaspFermiFromColumn(const Column *col, double &outFermi)
-{
-    if (!col)
-        return false;
-    const QString cmt = col->comment().trimmed();
-    if (cmt.startsWith(QLatin1String("VASP_EFERMI="))) {
-        bool ok = false;
-        const double v = cmt.mid(12).trimmed().toDouble(&ok);
-        if (ok && std::isfinite(v)) {
-            outFermi = v;
-            return true;
-        }
-    }
-    return false;
-}
-
 bool isDOrbitalColumnName(const Column *col)
 {
     if (!col)
@@ -13866,7 +13853,7 @@ bool isDOrbitalColumnName(const Column *col)
 }
 
 Table *importVaspFileAsProjectTable(ApplicationWindow *app, const QString &filePath,
-                                    double *outFermiEV)
+                                    double *outFermiEV, bool anyTable = true)
 {
     const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (outFermiEV)
@@ -13885,7 +13872,7 @@ Table *importVaspFileAsProjectTable(ApplicationWindow *app, const QString &fileP
     const QString uniqueName = app->generateUniqueName(baseStem);
     double ef = 0.0;
     future::Table *ft = AsciiTableImportFilter::importVaspTextData(raw, uniqueName, filePath, &ef);
-    if (!ft)
+    if (!ft && anyTable)
         ft = AsciiTableImportFilter::importLabTextData(raw, uniqueName, filePath);
     if (!ft)
         return nullptr;
@@ -13913,6 +13900,21 @@ Table *importVaspFileAsProjectTable(ApplicationWindow *app, const QString &fileP
 }
 
 } // namespace
+
+bool CurveMathTools::vaspFermiEnergyOfColumn(const Column *col, double *fermiEV)
+{
+    if (!col)
+        return false;
+    const QString cmt = col->comment().trimmed();
+    if (!cmt.startsWith(QLatin1String("VASP_EFERMI=")))
+        return false;
+    bool ok = false;
+    const double v = cmt.mid(12).trimmed().toDouble(&ok);
+    if (!ok || !std::isfinite(v))
+        return false;
+    *fermiEV = v;
+    return true;
+}
 
 static CurveMathTools::VaspPlotResult plotVaspDosImpl(
         ApplicationWindow *app, Table *srcTable, const QString &energyCol,
@@ -13966,7 +13968,7 @@ static CurveMathTools::VaspPlotResult plotVaspDosImpl(
 
     double effFermi = std::isfinite(fermiEnergyEV) ? fermiEnergyEV : 0.0;
     if (effFermi == 0.0)
-        extractAutoVaspFermiFromColumn(cE, effFermi);
+        CurveMathTools::vaspFermiEnergyOfColumn(cE, &effFermi);
     res.fermiEnergyEV = effFermi;
 
     int nRows = cE->rowCount();
@@ -14416,8 +14418,13 @@ CurveMathTools::VaspPlotResult CurveMathTools::plotVaspBands(
 
     double effFermi = std::isfinite(fermiEnergyEV) ? fermiEnergyEV : 0.0;
     if (effFermi == 0.0)
-        extractAutoVaspFermiFromColumn(cK, effFermi);
+        vaspFermiEnergyOfColumn(cK, &effFermi);
     res.fermiEnergyEV = effFermi;
+    double fermiOfFile = 0.0;
+    if (vaspFermiEnergyOfColumn(cK, &fermiOfFile)) { // the k column of an imported EIGENVAL
+        res.notice = QObject::tr(
+                "EIGENVAL has no lattice vectors: the k distances are those of the fractional coordinates, so the lengths of the path segments are in proportion only for a cubic cell.");
+    }
 
     int nRows = cK->rowCount();
     for (Column *c : bCols)
@@ -14672,8 +14679,28 @@ CurveMathTools::VaspPlotResult CurveMathTools::plotVaspBands(
         g->replot();
     }
 
+    if (!res.notice.isEmpty()) {
+        app->updateLog(QStringLiteral("[%1] VASP (%2)\n  %3\n")
+                               .arg(QLocale().toString(QDateTime::currentDateTime()),
+                                    srcTable->name(), res.notice));
+    }
     app->modifiedProject();
     return res;
+}
+
+bool CurveMathTools::importAndPlotVaspFile(ApplicationWindow *app, const QString &filePath)
+{
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
+    double ef = 0.0;
+    Table *t = importVaspFileAsProjectTable(app, filePath, &ef, false);
+    if (!t)
+        return false;
+    const VaspPlotResult vr = t->colLabel(0) == QLatin1String("k_dist")
+            ? plotVaspBands(app, t, t->colLabel(0), QStringList(), QVector<double>(), QStringList(), ef)
+            : plotVaspDos(app, t, t->colLabel(0), QStringList(), QStringList(), ef);
+    if (!vr.valid)
+        app->updateLog(vr.error + QLatin1Char('\n'));
+    return true;
 }
 
 void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
@@ -14816,7 +14843,7 @@ void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
             return;
         double autoEf = 0.0; // of this table, not of the one shown before
         if (t->numCols() > 0)
-            extractAutoVaspFermiFromColumn(t->column(0), autoEf);
+            vaspFermiEnergyOfColumn(t->column(0), &autoEf);
         sbDosEf->setValue(autoEf);
         sbBandEf->setValue(autoEf);
         bool looksLikeBands = false;

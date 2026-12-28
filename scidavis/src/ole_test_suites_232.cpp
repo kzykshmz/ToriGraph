@@ -33,9 +33,11 @@
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QDropEvent>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -1333,6 +1335,66 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
                 sum += type == Graph::Histogram ? c->y(i) : 1.0;
             check232(sum == 4.0, what + ": not the four numbers");
         }
+    }
+
+    // --- 232ad: a dropped VASP file gives what the import gives: both spins, energies relative to
+    // E_F, no cut at an exponent without E (R8-clipdrop-5) ---
+    {
+        QTemporaryDir dir;
+        const QByteArray head = "  1  1  1  2\n 0.1 0.2E-9 0.2E-9 0.2E-9 0.5E-15\n 1.0E-4\n CAR\n Fe\n";
+        const auto drop = [&](const QString &name, const QByteArray &body) {
+            QFile f(dir.filePath(name));
+            f.open(QIODevice::WriteOnly);
+            f.write(head + body);
+            f.close();
+            const QList<MyWidget *> before = mw->windowsList();
+            QMimeData mime;
+            mime.setUrls({ QUrl::fromLocalFile(f.fileName()) });
+            QDragEnterEvent enter(QPoint(50, 50), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(mw, &enter);
+            QDropEvent e(QPointF(50, 50), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(mw, &e);
+            QList<MyWidget *> added;
+            for (MyWidget *w : mw->windowsList()) {
+                if (!before.contains(w))
+                    added << w;
+            }
+            return added;
+        };
+        const auto plotted = [](const QList<MyWidget *> &windows, Table **source, Table **data) {
+            Graph *g = nullptr;
+            *source = *data = nullptr;
+            for (MyWidget *w : windows) {
+                if (auto *ml = qobject_cast<MultiLayer *>(w))
+                    g = ml->activeGraph();
+                else if (auto *t = qobject_cast<Table *>(w))
+                    (t->name().startsWith(QLatin1String("Vasp")) ? *data : *source) = t;
+            }
+            return g;
+        };
+        Table *source = nullptr, *data = nullptr;
+        Graph *g = plotted(drop(QStringLiteral("DOSCAR.exp"),
+                                "  3.0  -1.0  5  0.5  1.0\n -1.0 1.0 5.0 0.1 0.1\n 0.0 2.0 4.0 0.1 0.1\n"
+                                " 1.0 0.1234-102 3.0 0.1 0.1\n 2.0 4.0 2.0 0.1 0.1\n 3.0 5.0 1.0 0.1 0.1\n"),
+                           &source, &data);
+        check232(source && source->numRows() == 5 && source->colIndex("DOS_down") == 2
+                         && source->cell(2, 1) == 0.1234e-102,
+                 "ad: the dropped DOSCAR is cut or has no spin down");
+        check232(g && g->curves() == 2, "ad: not both spins of a dropped DOSCAR are drawn");
+        check232(data && data->cell(0, 0) == -1.5 && data->cell(4, 2) == -1.0, "ad: E - E_F of a dropped DOSCAR");
+
+        // the highest occupied level is -0.5 eV
+        g = plotted(drop(QStringLiteral("run1_EIGENVAL"),
+                         "  2  2  2\n\n 0.0 0.0 0.0 0.5\n 1 -1.0 -0.5 1.0 1.0\n 2 1.0 1.5 0.0 0.0\n\n"
+                         " 0.5 0.0 0.0 0.5\n 1 -1.1 -0.6 1.0 1.0\n 2 1.2 1.7 0.0 0.0\n"),
+                    &source, &data);
+        check232(g && g->curves() == 4, "ad: not both spins of a dropped EIGENVAL are drawn");
+        check232(data && std::fabs(data->cell(0, 1) + 0.5) < 1e-9 && std::fabs(data->cell(1, 4) - 2.2) < 1e-9,
+                 "ad: E - E_F of a dropped EIGENVAL");
+
+        // a file that only has the name is read as text
+        check232(plotted(drop(QStringLiteral("DOSCAR.notes"), "a b\n1 2\n"), &source, &data) == nullptr && !data,
+                 "ad: a text file was drawn as a DOS");
     }
 
     if (g232Failures == 0)

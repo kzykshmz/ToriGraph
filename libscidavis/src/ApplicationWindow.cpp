@@ -176,7 +176,6 @@
 #include <QDateTime>
 #include <QShortcut>
 #include <QDockWidget>
-#include <QTextStream>
 #include <QVarLengthArray>
 #include <QList>
 #include <QUrl>
@@ -3812,142 +3811,6 @@ void ApplicationWindow::dropEvent(QDropEvent *e)
         return true;
     };
 
-    auto importVaspDoscarDrop = [this](const QString &path) -> bool {
-        QFile f(path);
-        if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
-            return false;
-        QTextStream ts(&f);
-        QString header6;
-        for (int i = 0; i < 6 && !ts.atEnd(); ++i)
-            header6 = ts.readLine().trimmed();
-        const QStringList hParts = header6.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-        if (hParts.size() < 4)
-            return false;
-        bool okN = false, okEf = false;
-        const int nedos = hParts.at(2).toInt(&okN);
-        const double eFermi = hParts.at(3).toDouble(&okEf);
-        if (!okN || !okEf || nedos < 2 || nedos > 200000)
-            return false;
-
-        QVector<QVector<double>> rows;
-        rows.reserve(nedos);
-        int nCols = 0;
-        for (int i = 0; i < nedos && !ts.atEnd(); ++i) {
-            const QStringList parts = ts.readLine().trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
-            if (parts.size() < 2)
-                break;
-            QVector<double> vals;
-            vals.reserve(parts.size());
-            bool allOk = true;
-            for (const QString &p : parts) {
-                bool ok = false;
-                const double v = p.toDouble(&ok);
-                if (!ok) {
-                    allOk = false;
-                    break;
-                }
-                vals.append(v);
-            }
-            if (!allOk)
-                break;
-            nCols = qMax(nCols, vals.size());
-            rows.append(std::move(vals));
-        }
-        f.close();
-        if (rows.size() < 2 || nCols < 2)
-            return false;
-
-        Table *t = newTable(rows.size(), nCols, generateUniqueName(QStringLiteral("DOSCAR")), path);
-        if (!t)
-            return false;
-        t->setColName(0, QStringLiteral("Energy"));
-        t->setColUnits(0, QStringLiteral("eV"));
-        t->setColName(1, QStringLiteral("TDOS"));
-        for (int c = 2; c < nCols; ++c)
-            t->setColName(c, QStringLiteral("DOS_%1").arg(c));
-        for (int c = 0; c < nCols; ++c) {
-            if (Column *colPtr = t->column(c)) {
-                QVector<double> v(rows.size(), 0.0);
-                for (int r = 0; r < rows.size(); ++r)
-                    v[r] = (c < rows.at(r).size()) ? rows.at(r).at(c) : 0.0;
-                colPtr->replaceValues(0, v);
-            }
-        }
-        CurveMathTools::plotVaspDos(this, t, t->colName(0), QStringList() << t->colName(1),
-                                    QStringList(), eFermi, false);
-        return true;
-    };
-
-    auto importVaspEigenvalDrop = [this](const QString &path) -> bool {
-        QFile f(path);
-        if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
-            return false;
-        QTextStream ts(&f);
-        QString line6;
-        for (int i = 0; i < 6 && !ts.atEnd(); ++i)
-            line6 = ts.readLine().trimmed();
-        const QStringList hParts = line6.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-        if (hParts.size() < 3)
-            return false;
-        bool okK = false, okB = false;
-        const int nkpts = hParts.at(1).toInt(&okK);
-        const int nbands = hParts.at(2).toInt(&okB);
-        if (!okK || !okB || nkpts < 2 || nbands < 1 || nkpts > 50000 || nbands > 4096)
-            return false;
-
-        QVector<double> kDist;
-        QVector<QVector<double>> bandEnergies(nbands);
-        double prevKx = 0.0, prevKy = 0.0, prevKz = 0.0, cumDist = 0.0;
-        for (int ik = 0; ik < nkpts && !ts.atEnd(); ++ik) {
-            QString kLine;
-            while (!ts.atEnd()) {
-                kLine = ts.readLine().trimmed();
-                if (!kLine.isEmpty())
-                    break;
-            }
-            const QStringList kp = kLine.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-            if (kp.size() < 4)
-                break;
-            const double kx = kp.at(0).toDouble();
-            const double ky = kp.at(1).toDouble();
-            const double kz = kp.at(2).toDouble();
-            if (ik > 0) {
-                const double dx = kx - prevKx, dy = ky - prevKy, dz = kz - prevKz;
-                cumDist += std::sqrt(dx * dx + dy * dy + dz * dz);
-            }
-            prevKx = kx;
-            prevKy = ky;
-            prevKz = kz;
-            kDist.append(cumDist);
-
-            for (int ib = 0; ib < nbands && !ts.atEnd(); ++ib) {
-                const QStringList bp = ts.readLine().trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
-                bandEnergies[ib].append(bp.size() >= 2 ? bp.at(1).toDouble() : 0.0);
-            }
-        }
-        f.close();
-        if (kDist.size() < 2)
-            return false;
-
-        Table *t = newTable(kDist.size(), 1 + nbands,
-                            generateUniqueName(QStringLiteral("EIGENVAL")), path);
-        if (!t)
-            return false;
-        t->setColName(0, QStringLiteral("k_dist"));
-        if (Column *kc = t->column(0))
-            kc->replaceValues(0, kDist);
-        QStringList bandColNames;
-        for (int ib = 0; ib < nbands; ++ib) {
-            const QString bn = QStringLiteral("Band_%1").arg(ib + 1);
-            t->setColName(ib + 1, bn);
-            if (Column *bc = t->column(ib + 1))
-                bc->replaceValues(0, bandEnergies[ib]);
-            bandColNames.append(t->colName(ib + 1));
-        }
-        CurveMathTools::plotVaspBands(this, t, t->colName(0), bandColNames);
-        return true;
-    };
-
     const QList<QUrl> urls = e->mimeData()->urls();
     bool handledAny = false;
 
@@ -3964,16 +3827,11 @@ void ApplicationWindow::dropEvent(QDropEvent *e)
 
         if (lowerFileName == QLatin1String("doscar")
             || lowerFileName.startsWith(QLatin1String("doscar."))
-            || lowerFileName.endsWith(QLatin1String("_doscar"))) {
-            if (importVaspDoscarDrop(fileName)) {
-                handledAny = true;
-                continue;
-            }
-        }
-        if (lowerFileName == QLatin1String("eigenval")
+            || lowerFileName.endsWith(QLatin1String("_doscar"))
+            || lowerFileName == QLatin1String("eigenval")
             || lowerFileName.startsWith(QLatin1String("eigenval."))
             || lowerFileName.endsWith(QLatin1String("_eigenval"))) {
-            if (importVaspEigenvalDrop(fileName)) {
+            if (CurveMathTools::importAndPlotVaspFile(this, fileName)) {
                 handledAny = true;
                 continue;
             }
