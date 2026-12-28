@@ -2520,10 +2520,10 @@ void RoiGadgetTool::recalculate()
             modelLabel = tr("Linear");
             paramLine = QString("%1 = %2 ± %3\n%4 = %5 ± %6")
                                 .arg(tr("Slope"))
-                                .arg(c1, 0, 'g', 5)
+                                .arg(c1, 0, 'g', Fit::digitsForError(c1, se1, 5))
                                 .arg(se1, 0, 'g', 3)
                                 .arg(tr("Intercept"))
-                                .arg(c0, 0, 'g', 5)
+                                .arg(c0, 0, 'g', Fit::digitsForError(c0, se0, 5))
                                 .arg(se0, 0, 'g', 3);
             d_output_metrics << qMakePair(QString("R2"), r2)
                              << qMakePair(QString("Slope"), c1)
@@ -2575,9 +2575,9 @@ void RoiGadgetTool::recalculate()
             d_secondary_metric = c2;
             modelLabel = tr("Polynomial (Order 2)");
             paramLine = QString("c2 = %1 ± %2\nc1 = %3 ± %4")
-                                .arg(c2, 0, 'g', 4)
+                                .arg(c2, 0, 'g', Fit::digitsForError(c2, se2, 4))
                                 .arg(se2, 0, 'g', 3)
-                                .arg(c1, 0, 'g', 4)
+                                .arg(c1, 0, 'g', Fit::digitsForError(c1, se1, 4))
                                 .arg(se1, 0, 'g', 3);
             d_output_metrics << qMakePair(QString("R2"), r2)
                              << qMakePair(QString("c0"), c0)
@@ -2612,9 +2612,9 @@ void RoiGadgetTool::recalculate()
             d_secondary_metric = p[2]; // xc
             modelLabel = tr("Gauss");
             paramLine = QString("xc = %1 ± %2\nFWHM = %3 ± %4")
-                                .arg(p[2], 0, 'g', 5)
+                                .arg(p[2], 0, 'g', Fit::digitsForError(p[2], seXc, 5))
                                 .arg(seXc, 0, 'g', 3)
-                                .arg(fwhm, 0, 'g', 4)
+                                .arg(fwhm, 0, 'g', Fit::digitsForError(fwhm, seFwhm, 4))
                                 .arg(seFwhm, 0, 'g', 3);
             d_output_metrics << qMakePair(QString("R2"), r2)
                              << qMakePair(QString("xc"), p[2])
@@ -2650,9 +2650,9 @@ void RoiGadgetTool::recalculate()
             d_secondary_metric = p[2]; // xc
             modelLabel = tr("Lorentz");
             paramLine = QString("xc = %1 ± %2\nFWHM = %3 ± %4")
-                                .arg(p[2], 0, 'g', 5)
+                                .arg(p[2], 0, 'g', Fit::digitsForError(p[2], seXc, 5))
                                 .arg(seXc, 0, 'g', 3)
-                                .arg(p[3], 0, 'g', 4)
+                                .arg(p[3], 0, 'g', Fit::digitsForError(p[3], seFwhm, 4))
                                 .arg(seFwhm, 0, 'g', 3);
             d_output_metrics << qMakePair(QString("R2"), r2)
                              << qMakePair(QString("xc"), p[2])
@@ -2688,9 +2688,9 @@ void RoiGadgetTool::recalculate()
             d_secondary_metric = p[2]; // t1
             modelLabel = tr("Exponential Decay (ExpDec1)");
             paramLine = QString("t1 = %1 ± %2\nA = %3 ± %4")
-                                .arg(p[2], 0, 'g', 5)
+                                .arg(p[2], 0, 'g', Fit::digitsForError(p[2], seT1, 5))
                                 .arg(seT1, 0, 'g', 3)
-                                .arg(p[1], 0, 'g', 4)
+                                .arg(p[1], 0, 'g', Fit::digitsForError(p[1], seA, 4))
                                 .arg(seA, 0, 'g', 3);
             d_output_metrics << qMakePair(QString("R2"), r2)
                              << qMakePair(QString("t1"), p[2])
@@ -2719,9 +2719,9 @@ void RoiGadgetTool::recalculate()
             d_secondary_metric = p[2]; // x0
             modelLabel = tr("Boltzmann Sigmoidal");
             paramLine = QString("x0 = %1 ± %2, dx = %3 ± %4")
-                                .arg(p[2], 0, 'g', 5)
+                                .arg(p[2], 0, 'g', Fit::digitsForError(p[2], seX0, 5))
                                 .arg(seX0, 0, 'g', 3)
-                                .arg(p[3], 0, 'g', 4)
+                                .arg(p[3], 0, 'g', Fit::digitsForError(p[3], seDx, 4))
                                 .arg(seDx, 0, 'g', 3);
             d_output_metrics << qMakePair(QString("R2"), r2)
                              << qMakePair(QString("x0"), p[2])

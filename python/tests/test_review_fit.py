@@ -7,6 +7,7 @@ import math
 import random
 import re
 import time
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -1365,6 +1366,33 @@ def test_older_projects_draw_the_fit_curve_from_its_saved_points(torigraph_exe, 
         app.save_project(path)
         app.open_project(path, force=True)
         _same_ranges(_curve_ranges(app, g, skip=1), want)
+
+
+def test_printed_fit_results_have_the_digits_their_errors_need(torigraph_exe, tmp_path, monkeypatch):
+    monkeypatch.setenv("TORIGRAPH_SETTINGS_INI", str(tmp_path / "settings.ini"))
+    rng = random.Random(4)
+    temp = [2.5 * i for i in range(25)]
+    pos = [1580.46 + 2.3e-4 * v - 2.0e-4 * v * v + rng.gauss(0, 0.02) for v in temp]
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="en") as app:
+        g = app.plot_xy(_table(app, T=temp, pos=pos), "T", ["pos"]).name
+        res = app.fit_polynomial(2, graph=g, curve=0, show_legend=True)
+        text = app.call("graph.inspect", graph=g)["layers"][0]["text_markers"][-1]["text"]
+        a0 = re.search(r"a0 = (\S+) \+/- (\S+)", text)
+        assert float(a0[1]) == pytest.approx(res["params"][0], abs=0.1 * res["errors"][0]), text
+        assert float(a0[2]) == pytest.approx(res["errors"][0], rel=1e-2), text
+        far, high = _far_line()
+        for x, y, order in ((temp, pos, 2), (far, high, 1), (far, high, 2), (far, high, 3)):
+            g = app.plot_xy(_table(app, x=x, y=y), "x", ["y"]).name
+            res = app.fit_polynomial(order, graph=g, curve=0, show_legend=True)
+            text = app.call("graph.inspect", graph=g)["layers"][0]["text_markers"][-1]["text"]
+            line = re.sub(r"<sup>\d</sup>|X", "", text.splitlines()[0].split("=")[1]).replace(" ", "")
+            c = [Fraction(v) for v in re.findall(r"[-+]?[\d.]+(?:e[-+]?\d+)?", line)]
+            assert len(c) == order + 1, text
+            worst = max(
+                abs(sum((p - Fraction(q)) * Fraction(v) ** k for k, (p, q) in enumerate(zip(c, res["params"]))))
+                for v in x
+            )
+            assert worst < 0.01 * (max(y) - min(y)), text
 
 
 def parameters_read_by_the_server():

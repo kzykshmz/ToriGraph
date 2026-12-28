@@ -3483,10 +3483,12 @@ QString Fit::logFitInfo(const vector<double> &par, int iterations, int status,
     for (unsigned i = 0; i < d_p; i++) {
         const double se = parameterStdError(int(i));
         info += d_param_names[i] + " " + d_param_explain[i] + " = "
-                + QLocale().toString(par[i], 'g', d_prec) + " +/- " + fmtNum(se);
+                + parameterText(int(i), par[i], d_prec) + " +/- " + fmtNum(se);
         double lo = 0.0, hi = 0.0;
         if (!isParameterFixed(int(i)) && parameterConfidenceInterval(int(i), 0.95, &lo, &hi))
-            info += "   " + tr("95% CI") + " [" + fmtNum(lo) + ", " + fmtNum(hi) + "]";
+            info += "   " + tr("95% CI") + " ["
+                    + QLocale().toString(lo, 'g', digitsForError(lo, se, d_prec)) + ", "
+                    + QLocale().toString(hi, 'g', digitsForError(hi, se, d_prec)) + "]";
         info += "\n";
     }
     info += "--------------------------------------------------------------------------------------"
@@ -3682,6 +3684,23 @@ double Fit::pearsonR() const
     return d_line_pearson_r;
 }
 
+int Fit::digitsForError(double value, double error, int minDigits, int maxDigits)
+{
+    value = std::fabs(value);
+    if (!std::isfinite(value) || !std::isfinite(error) || !(value > 0.0) || !(error > 0.0))
+        return minDigits;
+    const double digits = std::floor(std::log10(value)) - std::floor(std::log10(error)) + 2.0;
+    return std::max(minDigits, int(std::min(digits, double(maxDigits))));
+}
+
+QString Fit::parameterText(int i, double value, int minDigits) const
+{
+    // A fixed value is exact.
+    const int digits = isParameterFixed(i) ? std::max(minDigits, 12)
+                                           : digitsForError(value, parameterStdError(i), minDigits);
+    return QLocale().toString(value, 'g', digits);
+}
+
 QString Fit::legendInfo()
 {
     const QString curveTitle =
@@ -3704,7 +3723,7 @@ QString Fit::legendInfo()
 
     for (unsigned i = 0; i < d_p; i++) {
         const double se = parameterStdError(int(i));
-        info += d_param_names[i] + " = " + QLocale().toString(d_results[i], 'g', dispPrec) + " +/- "
+        info += d_param_names[i] + " = " + parameterText(int(i), d_results[i], dispPrec) + " +/- "
                 + (std::isfinite(se) ? QLocale().toString(se, 'g', dispPrec)
                                      : QString::fromUtf8("—"))
                 + "\n";
@@ -6372,7 +6391,7 @@ QString Fit::formatFitSummaryBoxText() const
                 ? d_param_names[int(i)]
                 : QStringLiteral("p%1").arg(i);
         QString pLine = pName + QStringLiteral(" = ")
-                + QLocale().toString(d_results[i], 'g', valPrec);
+                + parameterText(int(i), d_results[i], valPrec);
         if (isParameterFixed(int(i))) {
             pLine += QStringLiteral(" (") + tr("fixed") + QStringLiteral(")");
         } else if (covar) {

@@ -1420,7 +1420,8 @@ PiecewiseAndRobustFit::fitPiecewiseLinear(ApplicationWindow *app, Graph *g,
             const double bpSE = (j < res.breakpointsXSE.size()) ? res.breakpointsXSE[j] : 0.0;
             lines << QObject::tr("Breakpoint %1: X = %2 ± %3, Y = %4")
                              .arg(j + 1)
-                             .arg(res.breakpointsX[j], 0, 'g', 6)
+                             .arg(res.breakpointsX[j], 0, 'g',
+                                  Fit::digitsForError(res.breakpointsX[j], bpSE, 6))
                              .arg(bpSE, 0, 'g', 4)
                              .arg(res.breakpointsY[j], 0, 'g', 6);
         }
@@ -1538,10 +1539,11 @@ PiecewiseAndRobustFit::fitRobustOrQuantileLinear(ApplicationWindow *app, Graph *
             return std::isfinite(v) ? QString::number(v, 'g', 4) : QObject::tr("n/a");
         };
         lines << QObject::tr("Slope = %1 ± %2")
-                         .arg(res.slope, 0, 'g', 6)
+                         .arg(res.slope, 0, 'g', Fit::digitsForError(res.slope, res.slopeSE, 6))
                          .arg(seText(res.slopeSE));
         lines << QObject::tr("Intercept = %1 ± %2")
-                         .arg(res.intercept, 0, 'g', 6)
+                         .arg(res.intercept, 0, 'g',
+                              Fit::digitsForError(res.intercept, res.interceptSE, 6))
                          .arg(seText(res.interceptSE));
         lines << QObject::tr("MAD Scale = %1").arg(res.scaleMAD, 0, 'g', 5);
         if (!res.converged)

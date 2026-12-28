@@ -479,6 +479,93 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
         }
     }
 
+    // 223i: a value is shown down to the second digit of its standard error: a peak at 1580.37 with
+    //       an error of 0.004 was written as "1580" (4 digits). The covariance matrix is stored
+    //       exactly.
+    {
+        const int n = 121;
+        Table *t = mw->newTable(QStringLiteral("T223i"), n, 2);
+        for (int i = 0; i < n; ++i) {
+            const double x = 1560.0 + 0.5 * i;
+            const double u = (x - 1580.37) / 4.2;
+            t->setCell(i, 0, x);
+            t->setCell(i, 1, 20.0 + 1234.5 * std::exp(-4.0 * std::log(2.0) * u * u)
+                               + 3.0 * std::sin(37.0 * i));
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g != nullptr, "223i: graph created");
+        if (!g)
+            return 1;
+        // Value and error after "name = ", "name peak centre = " and the like
+        auto shown = [](const QString &text, const QString &pattern, double &value, double &error) {
+            const QRegularExpressionMatch m =
+                    QRegularExpression(pattern
+                                       + QString::fromUtf8("([-0-9.e]+) *(?:±|\\+/-) *([-0-9.e]+)"))
+                            .match(text);
+            value = m.captured(1).toDouble();
+            error = m.captured(2).toDouble();
+            return m.hasMatch();
+        };
+        auto checkShown = [&](const QString &text, const QString &pattern, double value, double se,
+                              const char *what) {
+            double v = 0.0, e = 0.0;
+            const bool found = shown(text, pattern, v, e);
+            if (!found || !(std::abs(v - value) <= 0.1 * se) || !(std::abs(e - se) <= 0.05 * se)) {
+                std::cout << "[INFO] 223i want " << value << " +/- " << se << " in\n"
+                          << text.toStdString() << "\n";
+                check223(false, what);
+            }
+        };
+
+        const QString logBefore = mw->logInfo;
+        const bool writeLog = mw->writeFitResultsToLog;
+        mw->writeFitResultsToLog = true;
+        GaussFit fit(mw, g);
+        check223(fit.setDataFromCurve(g->curve(0)->title().text(), g), "223i: data set");
+        fit.fit();
+        mw->writeFitResultsToLog = writeLog;
+        const double xc = fit.results()[1], se = fit.parameterStdError(1);
+        check223(fit.converged() && std::abs(xc - 1580.37) < 0.05 && se > 1e-4 && se < 0.1,
+                 "223i: the fit itself");
+        const QString log = mw->logInfo.mid(logBefore.size());
+        checkShown(log, QStringLiteral("xc \\([^\n]*\\) = "), xc, se, "223i: results log");
+        const QRegularExpressionMatch ci =
+                QRegularExpression(QStringLiteral("xc \\([^\n]*\\[([0-9.]+), ([0-9.]+)\\]")).match(log);
+        double lo = 0.0, hi = 0.0;
+        check223(fit.parameterConfidenceInterval(1, 0.95, &lo, &hi) && ci.hasMatch()
+                         && std::abs(ci.captured(1).toDouble() - lo) < 0.1 * se
+                         && std::abs(ci.captured(2).toDouble() - hi) < 0.1 * se,
+                 "223i: confidence limits in the results log");
+        checkShown(log, QStringLiteral("\n1\t"), xc, se, "223i: peak list in the results log");
+        checkShown(fit.formatFitSummaryBoxText(), QStringLiteral("xc = "), xc, se,
+                   "223i: summary box");
+        checkShown(fit.legendInfo(), QStringLiteral("xc = "), xc, se, "223i: legend text");
+        {
+            GaussFit fixed(mw, g);
+            fixed.suppressCurveOutput(true);
+            check223(fixed.setDataFromCurve(g->curve(0)->title().text(), g), "223i: data set 2");
+            fixed.setParameterFixed(1, true);
+            fixed.setInitialGuess(1, 1580.3712);
+            fixed.fit();
+            check223(fixed.formatFitSummaryBoxText().contains(QStringLiteral("xc = 1580.3712 ")),
+                     "223i: a fixed value is shown as it was given");
+        }
+        Matrix *cov = fit.covarianceMatrix(QStringLiteral("Cov223i"));
+        check223(cov && std::abs(cov->cell(1, 1) / (se * se) - 1.0) < 1e-12,
+                 "223i: covariance matrix without rounding");
+
+        RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::QuickFit);
+        check223(roi != nullptr, "223i: quick fit gadget attached");
+        if (roi) {
+            roi->setTargetCurve(t->colName(1));
+            roi->setQuickFitModel(RoiGadgetTool::FitGauss);
+            roi->setRoiRect(QRectF(1560.0, 0.0, 60.0, 1400.0));
+            checkShown(roi->summaryText(), QStringLiteral("xc = "), xc, se, "223i: quick fit gadget");
+            RoiGadgetTool::clearGadget(g);
+        }
+    }
+
     // 223l: undo and reopening calculate a fit curve again from its formula: it must give back the
     //       curve that was drawn, also at positions that are large against the width of the peak
     //       (the parameters were written with 4 digits), and each logistic curve its own formula.

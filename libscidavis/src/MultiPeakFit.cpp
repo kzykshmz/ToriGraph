@@ -3271,7 +3271,7 @@ QString MultiPeakFit::logFitInfo(const vector<double> &par, int iterations, int 
         return info;
 
     auto fmtValSE = [this](double val, double se) -> QString {
-        QString s = QLocale().toString(val, 'g', d_prec);
+        QString s = QLocale().toString(val, 'g', digitsForError(val, se, d_prec));
         if (std::isfinite(se) && se > 0.0)
             s += QStringLiteral(" ± ") + QLocale().toString(se, 'g', std::max(3, d_prec - 1));
         return s;
