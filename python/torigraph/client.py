@@ -4395,6 +4395,8 @@ class Session:
 
         Without ``header``, the file decides whether the first row holds names: a row that
         starts with a date or time is data.  ``header=True`` always takes it as names.
+        A comment line right above the numbers (``# x,y``, as ``numpy.savetxt`` writes it)
+        names the columns; ``header=False`` leaves it out.
         """
         res = self.call(
             "app.import_csv",

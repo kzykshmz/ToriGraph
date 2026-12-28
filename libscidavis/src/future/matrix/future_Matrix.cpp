@@ -32,6 +32,7 @@
 #include "Matrix.h"
 #include "core/future_Folder.h"
 #include "matrixcommands.h"
+#include "CopiedCells.h"
 #include "table/AsciiTableImportFilter.h"
 #include "table/future_Table.h"
 #include "lib/ActionManager.h"
@@ -322,8 +323,8 @@ void Matrix::copySelection()
     for (int r = 0; r < rows; r++) {
         for (int c = 0; c < cols; c++) {
             if (d_view->isCellSelected(first_row + r, first_col + c))
-                output_str += QLocale().toString(cell(first_row + r, first_col + c), copyFormat,
-                                                 16); // copy with max. precision
+                output_str += CopiedCells::numberText(
+                        QLocale(), cell(first_row + r, first_col + c), copyFormat);
             if (c < cols - 1)
                 output_str += "\t";
         }
@@ -355,12 +356,19 @@ void Matrix::pasteIntoSelection()
     const QClipboard *clipboard = QApplication::clipboard();
     const QMimeData *mimeData = clipboard ? clipboard->mimeData() : nullptr;
     if (mimeData && mimeData->hasText()) {
-        QString input_str = clipboard->text();
-        while (input_str.endsWith(QLatin1Char('\n')) || input_str.endsWith(QLatin1Char('\r')))
-            input_str.chop(1);
-        if (!input_str.isEmpty()) {
+        const QString input_str = clipboard->text();
+        CopiedCells copied;
+        const bool fromWorksheet = copied.read(mimeData);
+        QStringList input_rows(input_str.split(QRegExp("\\r\\n|\\n|\\r")));
+        // The last line break of a foreign text opens no row; the empty lines above it are empty
+        // cells of a single column.
+        if (!fromWorksheet && input_rows.last().isEmpty())
+            input_rows.removeLast();
+        while (input_rows.size() > 1 && input_rows.last().isEmpty()
+               && input_str.contains(QLatin1Char('\t')))
+            input_rows.removeLast();
+        if (!input_rows.isEmpty()) {
             QList<QStringList> cell_texts;
-            QStringList input_rows(input_str.split(QRegExp("\\r\\n|\\n|\\r")));
             input_row_count = input_rows.count();
             input_col_count = 0;
             for (int i = 0; i < input_row_count; i++) {

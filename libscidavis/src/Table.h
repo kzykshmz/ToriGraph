@@ -51,6 +51,8 @@ class QCheckBox;
 class QLabel;
 class QPushButton;
 class ApplicationWindow;
+class QMimeData;
+struct CopiedCells;
 
 /*!\brief MDI window providing a spreadsheet table with column logic.
  */
@@ -355,8 +357,18 @@ public slots:
     //! Paste tab/comma/semicolon/space separated text at the current cell (the single paste
     //! implementation used by Ctrl+V, Edit > Paste and the context menu). Returns false if
     //! nothing was pasted.
-    bool pasteText(const QString &text, bool transposed = false);
+    //! \a separator, when given, is what stands between the cells (a tab in text copied in a
+    //! spreadsheet program); otherwise it is looked for in the text.
+    bool pasteText(const QString &text, bool transposed = false, QChar separator = QChar());
 public:
+    //! The separator of a clipboard that holds the cells of ToriGraph or of a spreadsheet program
+    //! (a tab, also when the text holds none: a single column), else a null character.
+    static QChar clipboardSeparator(const QMimeData *mime);
+    //! How many leading lines of pasted text are comments ('#' lines) above the table. Lines that
+    //! are rows are none: "#N/A" and the other error values of Excel, labels ("#1 10", "#2 20").
+    //! \a sep is the separator, ' ' for text split at its blanks. Shared by the GUI paste and
+    //! table.paste_tsv.
+    static int pastedCommentLines(const QStringList &lines, const QString &sep);
     //! Whether pasted lines without tab, comma or ';' are split into columns at their blanks
     //! (R8X-02, R9P-01). They are, with splitPastedLineAtBlanks(), unless
     //!  - no line holds a number or a date/time: words or sentences ("hello world") stay one
@@ -368,7 +380,7 @@ public:
     //!    split, R11V-01);
     //!  - no line has two tokens (a copied date/time column, "2026-12-11 10:20:30.000", is one
     //!    token per line).
-    //! Leading lines starting with '#' are comments and not looked at; a '#' further down is a
+    //! Comments above the table (pastedCommentLines()) are not looked at; a '#' further down is a
     //! cell ("#1 100", R10Q-03). Blank lines are not looked at.
     //! Shared by the GUI paste and table.paste_tsv.
     static bool pastedLinesSplitAtBlanks(const QStringList &lines);
@@ -557,6 +569,9 @@ protected slots:
     void syncAutoRecalcFromFuture(bool on);
 
 private:
+    //! Puts the cells of a paste into the worksheet at the current cell. \a copied holds the same
+    //! cells (before transposing) when they were copied in ToriGraph.
+    bool pasteGrid(QList<QStringList> grid, bool transposed, const CopiedCells *copied = nullptr);
     void scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount);
     void autoRecalculateDependentColumns(int changedFirstCol, int changedCount);
     bool recalculateColumnInternal(int col, bool only_selected_rows, bool silentErrors,
