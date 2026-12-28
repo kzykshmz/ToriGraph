@@ -2514,6 +2514,80 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225ah: an image copied after a layer or a text of a graph is what is pasted; a copied layer
+    // follows the names of its columns
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "LayerSrc", { "X", "Y" }, { 1, 2, 3 });
+        for (int r = 0; r < 3; ++r)
+            t->setCell(r, 1, r + 1);
+        t->setColPlotDesignation(0, SciDAVis::X);
+        t->setColPlotDesignation(1, SciDAVis::Y);
+        MultiLayer *src = app.multilayerPlot(t, QStringList() << t->colName(1), Graph::LineSymbols);
+        MultiLayer *dst = app.multilayerPlot(t, QStringList() << t->colName(1), Graph::LineSymbols);
+        const auto images = [&]() { return dst->activeGraph()->imageMarkerKeys().size(); };
+        const auto copyImage = []() {
+            QImage img(12, 9, QImage::Format_RGB32);
+            img.fill(Qt::magenta);
+            for (int k = 0; k < 20; ++k) {
+                QApplication::clipboard()->setImage(img);
+                QCoreApplication::processEvents();
+                if (QApplication::clipboard()->image().size() == img.size())
+                    return true;
+                QThread::msleep(100);
+            }
+            return false;
+        };
+        const auto activate = [&](MyWidget *w) {
+            app.d_workspace.setActiveSubWindow(w);
+            QCoreApplication::processEvents();
+        };
+        app.show();
+        activate(src);
+        app.copyActiveLayer();
+        activate(dst);
+        app.pasteSelection();
+        check225(dst->layers() == 2, "225ah: the copied layer");
+        t->setColName(1, QStringLiteral("Renamed"));
+        app.pasteSelection();
+        check225(dst->layers() == 3
+                         && dst->activeGraph()->curve(0)->title().text().endsWith(QLatin1String("Renamed")),
+                 "225ah: the copied layer follows a renamed column");
+        t->setName(QStringLiteral("LayerNew"));
+        app.updateTableNames(QStringLiteral("LayerSrc"), t->name());
+        app.pasteSelection();
+        check225(dst->layers() == 4
+                         && dst->activeGraph()->curve(0)->title().text() == t->colName(1),
+                 "225ah: the copied layer follows a renamed table");
+        const int before = images();
+        check225(copyImage(), "225ah: image on the clipboard");
+        app.pasteSelection();
+        check225(dst->layers() == 4 && images() == before + 1, "225ah: the newer image is pasted");
+        setClipboardTextVerified(QStringLiteral("text"));
+        app.pasteSelection();
+        check225(dst->layers() == 5, "225ah: a copied text does not replace the copied layer");
+        activate(src);
+        app.copyActiveLayer();
+        activate(dst);
+        app.pasteSelection();
+        check225(dst->layers() == 6, "225ah: a layer copied after the image");
+        // a text of the graph
+        Graph *g = dst->activeGraph();
+        g->setSelectedMarker(g->textMarkerKeys().value(0), false);
+        app.copyMarker();
+        const int texts = g->textMarkerKeys().size();
+        app.pasteSelection();
+        check225(g->textMarkerKeys().size() == texts + 1, "225ah: the copied text");
+        const int imagesBefore = images();
+        check225(copyImage(), "225ah: image on the clipboard");
+        app.pasteSelection();
+        check225(g->textMarkerKeys().size() == texts + 1 && images() == imagesBefore + 1,
+                 "225ah: the image copied after the text");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;

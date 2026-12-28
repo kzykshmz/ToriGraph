@@ -335,6 +335,8 @@ void ApplicationWindow::updateTableNames(const QString &oldName, const QString &
     }
     const QStringList renamedTableCols = renamedTable ? renamedTable->colNames() : QStringList();
 
+    if (lastCopiedLayer) // is pasted with the present names
+        lastCopiedLayer->updateCurveNames(oldName, newName);
     foreach (MyWidget *w, windows) {
         if (!w)
             continue;
@@ -415,6 +417,8 @@ void ApplicationWindow::updateColNames(const QString &oldName, const QString &ne
         }
     }
 
+    if (lastCopiedLayer) // is pasted with the present names
+        lastCopiedLayer->updateCurveNames(oldName, newName, false);
     QList<MyWidget *> windows = windowsList();
     foreach (MyWidget *w, windows) {
         if (!w)
@@ -3293,6 +3297,35 @@ void ApplicationWindow::cutSelection()
     emit modified();
 }
 
+void ApplicationWindow::rememberGraphCopy(bool asOleObject)
+{
+#ifdef Q_OS_WIN
+    d_graph_copy_ole_seq = asOleObject ? SciDAVisOle::lastCopyClipboardSequence() : 0;
+    d_graph_copy_seq = GetClipboardSequenceNumber();
+#else
+    Q_UNUSED(asOleObject);
+#endif
+}
+
+bool ApplicationWindow::clipboardHoldsNewerImage() const
+{
+#ifdef Q_OS_WIN
+    if (!copiedLayer && d_copied_markers.isEmpty() && copiedMarkerType == Graph::None)
+        return false;
+    // The sequence number also goes up when a format of the OLE object is rendered on demand: such
+    // a copy is recognized by the object itself.
+    if (d_graph_copy_seq == GetClipboardSequenceNumber()
+        || (d_graph_copy_ole_seq != 0
+            && d_graph_copy_ole_seq == SciDAVisOle::lastCopyClipboardSequence()
+            && SciDAVisOle::lastCopyStillOnClipboard()))
+        return false;
+    const QMimeData *md = QApplication::clipboard()->mimeData();
+    return md && md->hasImage();
+#else
+    return false;
+#endif
+}
+
 void ApplicationWindow::copyMarker()
 {
     QWidget *m = d_workspace.activeSubWindow();
@@ -3341,6 +3374,7 @@ void ApplicationWindow::copyMarker()
     copiedLayer = false;
 #ifdef Q_OS_WIN
     const SciDAVisOle::OleCopyResult res = SciDAVisOle::copyGraphForPowerPoint(this, plot, nullptr);
+    rememberGraphCopy(res.ok);
     SciDAVisOle::reportCopyResult(this, res, false);
     if ((res.ok || res.staticFallbackOnClipboard) && !res.registrationProblem && statusBar()) {
         statusBar()->showMessage(
@@ -3392,7 +3426,9 @@ void ApplicationWindow::pasteSelection()
             return;
         const QString before = plot->captureUndoSnapshot();
         const int prevCount = plot->undoStack() ? plot->undoStack()->count() : 0;
-        if (copiedLayer) {
+        // an image copied after the layer, text or line is what the user wants to paste
+        const bool newerImage = plot->layers() > 0 && clipboardHoldsNewerImage();
+        if (copiedLayer && !newerImage) {
             if (!lastCopiedLayer)
                 return;
             QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
@@ -3427,9 +3463,9 @@ void ApplicationWindow::pasteSelection()
             if (!g)
                 return;
 
-            if (!d_copied_markers.isEmpty()) {
+            if (!newerImage && !d_copied_markers.isEmpty()) {
                 g->pasteCopiedMarkers(d_copied_markers);
-            } else if (copiedMarkerType != Graph::None) {
+            } else if (!newerImage && copiedMarkerType != Graph::None) {
                 g->setCopiedMarkerType(copiedMarkerType);
                 g->setCopiedMarkerEnds(auxMrkStart, auxMrkEnd);
 
@@ -3541,11 +3577,13 @@ void ApplicationWindow::copyActiveLayer()
 #ifdef Q_OS_WIN
     // Ctrl+C on a graph: report in the status bar only (no dialog for a routine copy).
     const SciDAVisOle::OleCopyResult res = SciDAVisOle::copyGraphForPowerPoint(this, ml, nullptr);
+    rememberGraphCopy(res.ok);
     SciDAVisOle::reportCopyResult(this, res, false);
     if (res.ok || res.staticFallbackOnClipboard)
         return;
 #endif
     g->copyImage();
+    rememberGraphCopy(false);
 }
 
 void ApplicationWindow::connectTable(Table *w)

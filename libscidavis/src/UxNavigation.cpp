@@ -2701,7 +2701,11 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
             cm.addAction(actionShowLayerDialog);
     }
 
-    if (copiedLayer) {
+    if (plot->layers() > 0 && clipboardHoldsNewerImage()) {
+        cm.addSeparator();
+        cm.addAction(IconLoader::load("paste"), tr("&Paste Image"), this,
+                     SLOT(pasteSelection()));
+    } else if (copiedLayer) {
         cm.addSeparator();
         cm.addAction(IconLoader::load("paste"), tr("&Paste Layer"), this,
                      SLOT(pasteSelection()));

@@ -2113,6 +2113,12 @@ private:
     bool guardProjectActionOutsideOleEmbedded(const QString &actionDesc,
                                               const QString &filePathToOpen = QString());
     void clearLastCopiedLayerIfReferencing(MyWidget *w);
+    //! Remembers the clipboard right after a layer, text, line or image of a graph was copied.
+    void rememberGraphCopy(bool asOleObject);
+    //! Whether another copy has put an image on the clipboard since then.
+    bool clipboardHoldsNewerImage() const;
+    unsigned long d_graph_copy_seq = 0;
+    unsigned long d_graph_copy_ole_seq = 0;
     static bool isInternalHelperWindow(const MyWidget *w);
     void updateExplorerFolderPaneVisibility();
     void retranslateOpenModelessDialogs();
