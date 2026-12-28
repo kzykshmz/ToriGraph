@@ -3090,6 +3090,80 @@ void objectListOtherLayer240(ApplicationWindow *w)
                                 .arg(before, state())));
 }
 
+PlotDialog *plotDetails240(ApplicationWindow *w, MultiLayer *ml)
+{
+    w->activateSubWindow(ml);
+    auto *pd = new PlotDialog(true, w);
+    pd->setAttribute(Qt::WA_DeleteOnClose);
+    pd->setMultiLayer(ml);
+    pd->selectCurve(0);
+    pd->show();
+    pump228();
+    return pd;
+}
+
+// 240c: Plot Details, Symbol: white is a fill colour like any other.
+void whiteFill240(ApplicationWindow *w)
+{
+    Graph *g = plot228(w, table228(w, QStringLiteral("White240"), { { 1, 2, 3 }, { 4, 6, 5 } }));
+    const QColor edge(200, 0, 0);
+    QwtSymbol s(QwtSymbol::Ellipse, QBrush(edge), QPen(edge), QSize(9, 9));
+    g->curve(0)->setSymbol(s);
+    QPointer<PlotDialog> pd = plotDetails240(w, g->multiLayerParent());
+    showTab240(pd, PlotDialog::tr("Symbol"));
+    auto *fill = pd->findChild<ColorButton *>(QStringLiteral("PlotDialogSymbolFillColor"));
+    check228(fill && fill->isVisible() && fill->isEnabled(), "240c: setup");
+    for (const QColor &c : { QColor(255, 255, 0), QColor(Qt::white), QColor(254, 254, 254) }) {
+        fill->setColor(c);
+        emit fill->changed(c);
+        QMetaObject::invokeMethod(pd, "acceptParams", Qt::DirectConnection);
+        const QwtSymbol now = g->curve(0)->symbol();
+        check228(now.brush().color().rgb() == c.rgb() && now.pen().color().rgb() == edge.rgb(),
+                 qPrintable(QStringLiteral("240c: fill %1 gives %2, edge %3")
+                                    .arg(c.name(), now.brush().color().name(),
+                                         now.pen().color().name())));
+    }
+    pd->close();
+    pump228();
+}
+
+// 240f: Plot Details, Box/Whiskers: a typed coefficient counts also when another tab is in front
+// at the moment it is applied.
+void boxCoefficient240(ApplicationWindow *w)
+{
+    Table *t = table228(w, QStringLiteral("Coef240"), { { 5, 6, 7, 5, 4, 6 } });
+    t->setColPlotDesignation(0, SciDAVis::Y);
+    MultiLayer *ml = w->newGraph(QStringLiteral("CoefBox240"));
+    ml->askOnCloseEvent(false);
+    ml->activeGraph()->plotBoxDiagram(t, { t->colName(0) });
+    auto curve = [ml]() { return dynamic_cast<BoxCurve *>(ml->activeGraph()->curve(0)); };
+    check228(curve(), "240f: setup");
+    if (!curve())
+        return;
+    curve()->setBoxRange(BoxCurve::SD, 1.0);
+    curve()->setWhiskersRange(BoxCurve::SE, 1.0);
+    QPointer<PlotDialog> pd = plotDetails240(w, ml);
+    QWidget *page = showTab240(pd, PlotDialog::tr("Box/Whiskers"));
+    QList<QDoubleSpinBox *> boxes;
+    for (QDoubleSpinBox *b : page->findChildren<QDoubleSpinBox *>())
+        if (b->isVisible() && b->value() == 1.0)
+            boxes << b;
+    check228(boxes.size() == 2, "240f: setup, two coefficients");
+    if (boxes.size() == 2) {
+        boxes[0]->setValue(2.5);
+        boxes[1]->setValue(1.5);
+        showTab240(pd, PlotDialog::tr("Percentile"));
+        pump228(400);
+        check228(curve()->boxRange() == 2.5 && curve()->whiskersRange() == 1.5
+                         && curve()->boxRangeType() == BoxCurve::SD
+                         && curve()->whiskersRangeType() == BoxCurve::SE,
+                 qPrintable(QStringLiteral("240f: typed 2.5 and 1.5, got %1 and %2")
+                                    .arg(curve()->boxRange()).arg(curve()->whiskersRange())));
+    }
+    pd->close();
+    pump228();
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -3175,6 +3249,8 @@ int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
         plot3DOptions228(w);
         axisNamesStay240(w);
         objectListOtherLayer240(w);
+        whiteFill240(w);
+        boxCoefficient240(w);
         if (lang == QLatin1String("en")) { // sessions of their own
             viewedProject228();
             languageKeepsChoices228();
