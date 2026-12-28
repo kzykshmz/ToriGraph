@@ -831,7 +831,9 @@ public:
 
 private:
     void take(Graph *layer);
+    void settled(Graph *layer) const;
     QVector<QPair<QPointer<Graph>, QRect>> d_frames;
+    QVector<QPointer<Graph>> d_waiting; //!< changes noted before the frames were taken
 };
 
 //! Button with layer number

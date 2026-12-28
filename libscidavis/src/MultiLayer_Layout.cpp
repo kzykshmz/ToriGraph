@@ -1330,26 +1330,60 @@ void LayerFrameKeeper::take(Graph *layer)
             return;
     }
     const QRect frame = MultiLayer::layerFrameRect(layer);
-    if (frame.isValid())
+    if (frame.isValid()) {
         d_frames.append(qMakePair(QPointer<Graph>(layer), frame));
+        if (const MultiLayer *ml = layer->multiLayerParent()) {
+            for (const QPointer<Graph> &g : ml->d_changed_frames)
+                d_waiting.append(g);
+        }
+    }
 }
 
 void LayerFrameKeeper::restore() const
 {
     for (const auto &f : d_frames) {
         Graph *g = f.first.data();
-        if (!g || MultiLayer::layerFrameRect(g) == f.second)
+        if (!g)
             continue;
+        if (MultiLayer::layerFrameRect(g) == f.second) {
+            settled(g);
+            continue;
+        }
         const bool arranged = g->property(kArrangedGeomProp).toRect() == g->geometry();
         MultiLayer *ml = g->multiLayerParent();
         const MultiLayer::GivenPlace given = ml ? ml->givenPlace(g) : MultiLayer::GivenPlace();
+        const QRect before = g->geometry();
         MultiLayer::setLayerFrameRect(g, f.second);
         if (arranged)
             g->setProperty(kArrangedGeomProp, g->geometry());
-        if (given.noted)
-            ml->setGivenPlace(g, given.geometry, given.frame);
+        if (given.noted) {
+            // The layer got other margins for the same frame: so does its given place.
+            const QRect now = g->geometry();
+            ml->setGivenPlace(g,
+                              given.geometry.adjusted(now.left() - before.left(),
+                                                      now.top() - before.top(),
+                                                      now.right() - before.right(),
+                                                      now.bottom() - before.bottom()),
+                              given.frame);
+        }
         g->syncChildLinkedLayers();
         g->replot();
+        if (MultiLayer::layerFrameRect(g) == f.second)
+            settled(g);
+    }
+}
+
+void LayerFrameKeeper::settled(Graph *layer) const
+{
+    // The frame is as it was: MultiLayer::settleFrames() has nothing to do for this change.
+    MultiLayer *ml = layer->multiLayerParent();
+    if (!ml)
+        return;
+    auto &changed = ml->d_changed_frames;
+    for (int i = changed.size() - 1; i >= 0; --i) {
+        Graph *g = changed.at(i);
+        if (g && !d_waiting.contains(changed.at(i)) && (g == layer || g->linkedParentLayer() == layer))
+            changed.removeAt(i);
     }
 }
 
