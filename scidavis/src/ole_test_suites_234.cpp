@@ -991,6 +991,27 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         g->disableTools();
     }
 
+    // 234t: Translate moves the cells of rows without a point too; the X column stayed behind there
+    {
+        const auto moved = [&](TranslateCurveTool::Direction dir, int emptyCol, int lastRow) {
+            Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+            DataCurve *c = dynamic_cast<DataCurve *>(g->curve(0));
+            Table *t = c->table();
+            t->column(emptyCol)->setInvalid(2, true);
+            c->setRowRange(0, lastRow);
+            c->loadData();
+            TranslateCurveTool tool(g, mw, dir);
+            check234(tool.translateCurve(c, 1.5), "234t: translated");
+            return cells234(t);
+        };
+        const QString x = moved(TranslateCurveTool::Horizontal, 1, 4);
+        check234(x == QLatin1String("2.5 3.5 4.5 5.5 6.5|2 4 ? 6 5"), "234t: horizontal: " + x);
+        const QString y = moved(TranslateCurveTool::Vertical, 0, 4);
+        check234(y == QLatin1String("1 2 ? 4 5|3.5 5.5 4.5 7.5 6.5"), "234t: vertical: " + y);
+        const QString part = moved(TranslateCurveTool::Horizontal, 1, 3);
+        check234(part == QLatin1String("2.5 3.5 4.5 5.5 5|2 4 ? 6 5"), "234t: row range: " + part);
+    }
+
     // 234z: a tool from the menu ends Zoom In; every click for the tool could zoom the axes
     {
         Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });

@@ -40,6 +40,7 @@
 #include <QPointer>
 #include <QMessageBox>
 #include <QLocale>
+#include <QSet>
 #include <QUndoStack>
 #include <qwt_plot_curve.h>
 #include "core/Project.h"
@@ -180,6 +181,8 @@ bool TranslateCurveTool::translateCurve(QwtPlotCurve *curve, double delta)
     // points of the curve), and the curve shows its data with the stack offset (and possibly the
     // 0-1 normalisation) applied while the table holds the original values. All new values are
     // computed before the first write, so a refused translation leaves the table untouched.
+    // Rows of the curve's range that are no points of it (the other cell is empty) move by the same
+    // distance: another curve may use the column, and an X column must stay in order.
     Column *column = tab->column(col);
     const int n = curve->dataSize();
     QVector<QPair<int, double>> writes;
@@ -201,6 +204,25 @@ bool TranslateCurveTool::translateCurve(QwtPlotCurve *curve, double delta)
             return false;
         }
         writes.append(qMakePair(row, alongDisplayX ? rawX : rawY));
+    }
+    if (!writes.isEmpty()) {
+        double from = 0.0;
+        double to = 0.0;
+        double unused = 0.0;
+        if (!c->displayToRaw(0.0, 0.0, alongDisplayX ? &from : &unused,
+                             alongDisplayX ? nullptr : &from)
+            || !c->displayToRaw(alongDisplayX ? delta : 0.0, alongDisplayX ? 0.0 : delta,
+                                alongDisplayX ? &to : &unused, alongDisplayX ? nullptr : &to))
+            return false;
+        QSet<int> done;
+        for (const QPair<int, double> &w : writes)
+            done.insert(w.first);
+        const int lastRow = qMin(c->endRow(), column->rowCount() - 1);
+        for (int row = qMax(0, c->startRow()); row <= lastRow; ++row) {
+            if (!done.contains(row) && !column->isInvalid(row)
+                && std::isfinite(column->valueAt(row)))
+                writes.append(qMakePair(row, column->valueAt(row) + (to - from)));
+        }
     }
     if (writes.isEmpty()) {
         // Box plots, histograms...: the points are not table rows, nothing to write back.
