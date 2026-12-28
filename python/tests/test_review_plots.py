@@ -1202,3 +1202,138 @@ def test_axis_limits_of_a_plot_call_are_not_reported_as_ignored(tg_app: tg.Sessi
         tg_app.plot_waterfall(t, "a", ["b"], **limits),
     ):
         assert [list(_axis(tg_app, g.name, axis)) for axis in "xy"] == list(limits.values()), g.name
+
+
+# --------------------------------------------------------------------------- everything is drawn
+
+MAGENTA = "#ff00ff"
+
+
+def _pictures(g: tg.GraphProxy, tmp_path: Path) -> Dict[str, Any]:
+    """The graph as exported to PNG, SVG and PDF, all 700 pixels wide."""
+    fitz = pytest.importorskip("pymupdf", reason="PyMuPDF is needed to draw the SVG and PDF files")
+    out = {}
+    for kind in ("png", "svg", "pdf"):
+        path = tmp_path / f"drawn.{kind}"
+        g.export(path, dpi=200)
+        with fitz.open(path) as doc:
+            zoom = 700 / doc[0].rect.width
+            pix = doc[0].get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+            out[kind] = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    return out
+
+
+def _magenta(im: Any) -> Any:
+    """255 where the picture is magenta, also when blended with white at the edges."""
+    r, gr, b = im.split()
+    low = ImageChops.darker(r, b)
+    return ImageChops.subtract(low, gr).point(lambda v: 255 if v > 90 else 0)
+
+
+def _with_image(g: tg.GraphProxy, tmp_path: Path) -> tg.GraphProxy:
+    picture, project = tmp_path / "in.png", tmp_path / "in.sciprj"
+    Image.new("RGB", (8, 8), MAGENTA).save(picture)
+    g.session.save_project(project)
+    text = project.read_text(encoding="utf-8")
+    line = f"<image>\t{picture}\t2\t8\t4\t6</image>\n"
+    assert text.count("</graph>") == 1
+    project.write_text(text.replace("</graph>", line + "</graph>"), encoding="utf-8")
+    g.session.open_project(project)
+    return g.session.graph(g.name)
+
+
+# What is added to a line along y = 1, and the fewest magenta pixels it must bring into a picture
+# 700 pixels wide: about half of what it has now.
+DRAWN: Dict[str, Tuple[Any, int]] = {
+    "curve": (lambda g, t, p: g.add_curve(t, 2, x_col=0, style="line", color=MAGENTA, lw=2), 750),
+    "symbols": (lambda g, t, p: g.add_curve(t, 2, x_col=0, style="scatter", color=MAGENTA, ms=9), 500),
+    "error bars": (lambda g, t, p: g.add_error_bars(3, curve=0, color=MAGENTA), 500),
+    "legend": (
+        lambda g, t, p: g.set_legend(visible=True, text=f"<span style='color:{MAGENTA}'>Legend</span>"),
+        280,
+    ),
+    "text": (lambda g, t, p: g.add_text("Yield point", 3, 7, font_size=16, color=MAGENTA), 300),
+    "turned text": (
+        lambda g, t, p: g.add_text("Yield point", 3, 7, font_size=16, color=MAGENTA, angle=30),
+        300,
+    ),
+    "arrow": (lambda g, t, p: g.add_arrow(2, 3, 8, 8, color=MAGENTA, width=2), 500),
+    "band": (
+        lambda g, t, p: g.add_shaded_band([2, 8], [4, 4], [8, 8], color=MAGENTA, alpha=255),
+        36000,
+    ),
+    "reference line": (lambda g, t, p: g.add_reference_line(5, color=MAGENTA, width=2), 450),
+    "label of a line": (
+        lambda g, t, p: g.add_reference_line(5, label="Proof stress", color=MAGENTA, width=0.5),
+        1250,  # the line alone has 930
+    ),
+    "image": (lambda g, t, p: _with_image(g, p), 6000),
+}
+
+
+@pytest.mark.parametrize("item", DRAWN)
+def test_every_item_is_in_the_exported_pictures(tg_app: tg.Session, tmp_path: Path, item: str) -> None:
+    """R6-diffgraph-1: labels had the right box in graph.inspect and were not drawn at all."""
+    tg_app.new_project(force=True)
+    x = list(range(1, 10))
+    t = tg_app.create_table({"x": x, "y": [1.0] * 9, "y2": [float(v) for v in x], "e": [0.6] * 9})
+    g = tg_app.plot_xy(t, 0, 1, style="line")
+    g.set_axis("x", min=0, max=10)
+    g.set_axis("y", min=0, max=10)
+    g.set_legend(visible=False)
+    before = _pictures(g, tmp_path)
+    add, least = DRAWN[item]
+    changed = add(g, t, tmp_path)
+    after = _pictures(changed if isinstance(changed, tg.GraphProxy) else g, tmp_path)
+    for kind in before:
+        assert _count(_magenta(before[kind])) == 0, kind
+        mask = _magenta(after[kind])
+        assert _count(mask) >= least, (kind, _count(mask))
+        left, top, right, bottom = mask.getbbox()
+        if item in ("text", "turned text"):
+            assert (bottom - top > 0.45 * (right - left)) == (item == "turned text"), kind
+    tg_app.new_project(force=True)
+
+
+def test_labels_of_the_results_are_in_the_exported_pictures(tg_app: tg.Session, tmp_path: Path) -> None:
+    g = _bland_altman(tg_app)
+    seen = _pictures(g, tmp_path)
+    canvas = g.inspect()["layers"][0]["canvas_rect_px"]
+    for _ in range(3):
+        g.remove_marker(kind="text", index=0)
+    assert g.inspect()["layers"][0]["canvas_rect_px"] == canvas
+    for kind, im in _pictures(g, tmp_path).items():
+        assert _differing(seen[kind], im) > 2500, kind
+
+
+def test_colour_bar_and_axis_break_are_in_the_exported_pictures(tg_app: tg.Session, tmp_path: Path) -> None:
+    m = tg_app.create_matrix(data=[[float(r + c) for c in range(12)] for r in range(12)])
+    g = tg_app.plot_matrix(m, style="colormap")
+    g.apply_style_preset("isij_85mm")  # exported as a whole page
+    seen = {}
+    for visible in (True, False):
+        g.set_colorbar(palette="viridis", visible=visible)
+        x, y, w, h = g.inspect()["layers"][0]["canvas_rect_px"]
+        page = g.inspect()["page"]["width_px"]
+        for kind, im in _pictures(g, tmp_path).items():
+            zoom = im.width / page
+            right = int((x + w) * zoom)
+            bar = im.crop((right + 8, int(y * zoom), right + 28, int((y + h) * zoom)))
+            # not by colour: MuPDF draws the gradient of the SVG file black
+            seen[kind, visible] = _count(bar.convert("L").point(lambda v: 255 if v < 230 else 0))
+    for kind in ("png", "svg", "pdf"):
+        assert seen[kind, True] > 6000 and seen[kind, False] < 500, seen
+
+    t = tg_app.create_table({"x": [0.0, 100.0], "y": [5.0, 5.0]})
+    g = tg_app.plot_xy(t, 0, 1, style="line")
+    g.set_curve_style(0, color=MAGENTA, lw=2)
+    g.set_axis("x", min=0, max=100)
+    whole = _pictures(g, tmp_path)
+    g.set_axis_break("x", start=20, end=80)
+    for kind, im in _pictures(g, tmp_path).items():
+        columns = []
+        for picture in (whole[kind], im):
+            mask = _magenta(picture)
+            left, _, right, _ = mask.getbbox()
+            columns.append([mask.crop((c, 0, c + 1, mask.height)).getbbox() is None for c in range(left, right)])
+        assert not any(columns[0]) and sum(columns[1]) >= 3, (kind, sum(columns[1]))
