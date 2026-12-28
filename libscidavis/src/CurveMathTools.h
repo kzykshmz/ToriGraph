@@ -19,6 +19,7 @@
 #include <vector>
 
 class ApplicationWindow;
+class Column;
 class Graph;
 class Legend;
 class Matrix;
@@ -392,6 +393,7 @@ public:
         double fermiEnergyEV = 0.0;
         double bandgapEV = 0.0;
         double dBandCenterEV = std::numeric_limits<double>::quiet_NaN();
+        QString notice; // what the numbers do not say by themselves
         Table *dataTable = nullptr;
         MultiLayer *plot = nullptr;
     };
@@ -406,6 +408,11 @@ public:
                                         const QStringList &kTickLabels = QStringList(),
                                         double fermiEnergyEV = 0.0,
                                         double energyMinEV = -6.0, double energyMaxEV = 6.0);
+    //! E_F that the import of a DOSCAR or an EIGENVAL (there: the highest occupied level) stored
+    //! in the energy or k column. False when the column has none; *fermiEV is then unchanged.
+    static bool vaspFermiEnergyOfColumn(const Column *col, double *fermiEV);
+    //! Imports a DOSCAR or an EIGENVAL into a worksheet and draws it. False when it is neither.
+    static bool importAndPlotVaspFile(ApplicationWindow *app, const QString &filePath);
     static void showVaspPlotterDialog(ApplicationWindow *app);
 };
 

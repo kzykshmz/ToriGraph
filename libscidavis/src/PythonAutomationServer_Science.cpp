@@ -1859,6 +1859,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("r2")] = safeJsonDouble(kr.rSquare);
         outResult[QStringLiteral("heating_rates_k_min")] = toJsonArray(kr.heatingRatesKmin);
         outResult[QStringLiteral("peak_temps_k")] = toJsonArray(kr.peakTempsK);
+        if (!kr.notes.isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(kr.notes);
         if (kr.resultTable)
             outResult[QStringLiteral("table")] = kr.resultTable->name();
         if (kPlot)
@@ -2101,6 +2103,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         }
         outResult[QStringLiteral("peak_count")] = pksArr.size();
         outResult[QStringLiteral("peaks")] = pksArr;
+        if (!xr.notes.isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(xr.notes);
         if (xr.peakTable)
             outResult[QStringLiteral("table")] = xr.peakTable->name();
         if (xr.whPlot)
@@ -2505,6 +2509,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("fermi_energy_ev")] = safeJsonDouble(vr.fermiEnergyEV);
         outResult[QStringLiteral("bandgap_ev")] = safeJsonDouble(vr.bandgapEV);
+        if (!vr.notice.isEmpty())
+            outResult[QStringLiteral("notice")] = vr.notice;
         if (vr.dataTable)
             outResult[QStringLiteral("table")] = vr.dataTable->name();
         if (vr.plot)
@@ -2636,20 +2642,22 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             downCols << dosTbl->colLabel(resolveColumnIndex(dosTbl, dnVal, true));
         }
 
-        const bool hasExplicitFermi = (params.contains(QStringLiteral("fermi_energy"))
-                                       && !params.value(QStringLiteral("fermi_energy")).isNull())
-                || (params.contains(QStringLiteral("e_fermi"))
-                    && !params.value(QStringLiteral("e_fermi")).isNull());
         const double reqFermi = (params.contains(QStringLiteral("fermi_energy"))
                                  && !params.value(QStringLiteral("fermi_energy")).isNull())
                 ? optionalJsonFiniteDouble(params, QStringLiteral("fermi_energy"), 0.0, 1e6)
                 : optionalJsonFiniteDouble(params, QStringLiteral("e_fermi"), 0.0, 1e6);
-        // EIGENVAL carries no Fermi level (importedBandFermi is always 0.0), so unify both
-        // panels to DOSCAR's E_F unless the caller explicitly supplied fermi_energy/e_fermi.
-        const double unifiedFermi = hasExplicitFermi
-                ? reqFermi
-                : (hasImportedDosFermi ? importedDosFermi
-                                       : (hasImportedBandFermi ? importedBandFermi : reqFermi));
+        // Both panels use DOSCAR's E_F unless the caller gave one (0 = none): EIGENVAL has only
+        // the highest occupied level. A table without a stored E_F keeps its energies.
+        double bandTableFermi = 0.0;
+        double dosTableFermi = 0.0;
+        const bool bothTablesHaveFermi =
+                CurveMathTools::vaspFermiEnergyOfColumn(bandTbl->column(kIdx), &bandTableFermi)
+                && CurveMathTools::vaspFermiEnergyOfColumn(dosTbl->column(eIdx), &dosTableFermi);
+        const double unifiedFermi = (reqFermi != 0.0) ? reqFermi
+                : hasImportedDosFermi                 ? importedDosFermi
+                : bothTablesHaveFermi                 ? dosTableFermi
+                : hasImportedBandFermi                ? importedBandFermi
+                                                      : 0.0;
         const double eFermiBand = unifiedFermi;
         const double eFermiDos = unifiedFermi;
         const double eMin = optionalJsonFiniteDouble(params, QStringLiteral("e_min"), -6.0, 1e6);
@@ -2742,6 +2750,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("bandgap_ev")] = safeJsonDouble(vrBand.bandgapEV);
         outResult[QStringLiteral("dos_bandgap_ev")] = safeJsonDouble(vrDos.bandgapEV);
         outResult[QStringLiteral("d_band_center_ev")] = safeJsonDouble(vrDos.dBandCenterEV);
+        if (!vrBand.notice.isEmpty())
+            outResult[QStringLiteral("notice")] = vrBand.notice;
         if (vrBand.dataTable)
             outResult[QStringLiteral("band_table")] = vrBand.dataTable->name();
         if (vrDos.dataTable)
@@ -4013,6 +4023,11 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         }
         outResult[QStringLiteral("ok")] = (ml != nullptr);
         outResult[QStringLiteral("log_rank_p")] = safeJsonDouble(logRankP);
+        if (ml && !std::isfinite(logRankP)) {
+            notice = (notice + QStringLiteral(" There is only one group: nothing to compare, so "
+                                              "log_rank_p is null."))
+                             .trimmed();
+        }
         if (!notice.isEmpty())
             outResult[QStringLiteral("notice")] = notice;
         if (ml)

@@ -198,7 +198,7 @@ Use the **Statistics** menu.
 - Mann-Whitney and Wilcoxon: the p value is always the normal approximation, corrected for ties and continuity. With fewer than about 10 values it can differ from the exact one, for example 0.044 instead of 0.039 for 9 pairs. Say "normal approximation" when you report it.
 - Normality: `anderson_darling_a2` is A*², which is A² × (1 + 0.75/n + 2.25/n²). It has no p value below 8 values. `ks_p` is the Lilliefors p value, for a mean and standard deviation taken from the data. It needs 5 values.
 - Above 5000 values, the p value of the Shapiro-Wilk test is approximate, and normality is decided by the Anderson-Darling test.
-- With only one group, the survival curve has nothing to compare and `log_rank_p` is 1.
+- With only one group, the survival curve has nothing to compare and `log_rank_p` is `None`.
 - Passing-Bablok regression takes at most 10,000 rows, because it uses every pair of points; use a part of the rows if you have more.
 
 ## 8. Gadgets and digitizer

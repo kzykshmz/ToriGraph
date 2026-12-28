@@ -5519,6 +5519,18 @@ std::vector<bool> tensileUnloadRows(const std::vector<double> &x, const std::vec
     return drop;
 }
 
+// "N m<sup>-2</sup>", "N\u00B7m^-2" -> "Nm-2"; "N/m\u00B2" -> "N/m2"
+QString plainStressUnit(const QString &unit)
+{
+    static const QRegularExpression reTags(QStringLiteral("<[^>]*>|[\\s^\u00B7\u22C5]"));
+    QString u = unit;
+    u.remove(reTags);
+    u.replace(QChar(0x00B2), QLatin1Char('2'));
+    u.replace(QChar(0x207B), QLatin1Char('-'));
+    u.replace(QChar(0x2212), QLatin1Char('-'));
+    return u;
+}
+
 // Stress unit -> factor that converts a modulus in that unit to GPa.
 double tensileStressUnitToGPa(const QString &unitIn, bool *known = nullptr)
 {
@@ -5546,14 +5558,89 @@ double tensileStressUnitToGPa(const QString &unitIn, bool *known = nullptr)
                                           QRegularExpression::CaseInsensitiveOption);
     if (u.contains(rePsi))
         return 6.894757e-6;
-    if (u.compare(QLatin1String("Pa"), Qt::CaseInsensitive) == 0
-        || u.compare(QLatin1String("N/m^2"), Qt::CaseInsensitive) == 0
-        || u.compare(QLatin1String("N/m2"), Qt::CaseInsensitive) == 0
-        || u.compare(QStringLiteral("N/m²"), Qt::CaseInsensitive) == 0)
+    const QString plain = plainStressUnit(u).toLower();
+    if (plain == QLatin1String("pa") || plain == QLatin1String("n/m2")
+        || plain == QLatin1String("nm-2"))
         return 1.0e-9;
+    if (plain == QLatin1String("nmm-2") || plain == QLatin1String("mn/m2")
+        || plain == QLatin1String("mnm-2"))
+        return 1.0e-3;
     if (known)
         *known = u.isEmpty();
     return 1.0e-3; // unlabelled stress is assumed to be MPa
+}
+
+// The part of a column name or an axis title that is written like a stress unit: in brackets,
+// after a slash or after a comma ("Stress (kpsi)", "Stress / N m^-2"). A remark such as
+// "(engineering)" is none.
+QString stressUnitLikeText(const QString &txt)
+{
+    static const QRegularExpression reParts[] = {
+        QRegularExpression(QStringLiteral("[(\\[]([^()\\[\\]]+)[)\\]]")),
+        QRegularExpression(QStringLiteral("(?<!<)/\\s*(.+)$")),
+        QRegularExpression(QStringLiteral(",\\s*([^,]+)$"))
+    };
+    static const QRegularExpression reUnit(
+            QStringLiteral("^(?:[hkmgt\u00B5\u03BC]?pa|[km\u00B5\u03BC]?bar|m?atm|m?torr|[kmt]?psi|[kmto]si"
+                           "|[a-z\u00B5\u03BC]{1,4}(?:/(?:[cdkmn\u00B5\u03BC]?m|in|inch|ft)2"
+                           "|(?:[cdkmn\u00B5\u03BC]?m|in|inch|ft)-2))$"),
+            QRegularExpression::CaseInsensitiveOption);
+    for (const QRegularExpression &re : reParts) {
+        auto it = re.globalMatch(txt);
+        while (it.hasNext()) {
+            const QString part = it.next().captured(1).trimmed();
+            if (reUnit.match(plainStressUnit(part)).hasMatch())
+                return part.compare(QLatin1String("MPa"), Qt::CaseInsensitive) == 0
+                        ? QStringLiteral("MPa")
+                        : part;
+        }
+    }
+    return QString();
+}
+
+// The stress unit written in a column name or an axis title; empty when there is none.
+QString parseStressUnitText(const QString &txt)
+{
+    if (txt.isEmpty())
+        return QString();
+    if (txt.contains(QLatin1String("kgf/mm"), Qt::CaseInsensitive)
+        || txt.contains(QLatin1String("kg/mm"), Qt::CaseInsensitive))
+        return QStringLiteral("kgf/mm²");
+    if (txt.contains(QLatin1String("kN/mm"), Qt::CaseInsensitive))
+        return QStringLiteral("kN/mm²");
+    if (txt.contains(QLatin1String("GPa")))
+        return QStringLiteral("GPa");
+    if (txt.contains(QLatin1String("kPa")))
+        return QStringLiteral("kPa");
+    if (txt.contains(QLatin1String("MPa")))
+        return QStringLiteral("MPa");
+    if (txt.contains(QStringLiteral("N/mm²"), Qt::CaseInsensitive)
+        || txt.contains(QLatin1String("N/mm^2"), Qt::CaseInsensitive)
+        || txt.contains(QLatin1String("N/mm2"), Qt::CaseInsensitive)
+        || txt.contains(QLatin1String("N/mm<sup>2</sup>"), Qt::CaseInsensitive))
+        return QStringLiteral("N/mm²");
+    static const QRegularExpression reKsi(QStringLiteral("(?:^|[^a-zA-Z])ksi\\b"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    if (txt.contains(reKsi))
+        return QStringLiteral("ksi");
+    static const QRegularExpression rePsi(QStringLiteral("(?:^|[^a-zA-Z])psi\\b"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    if (txt.contains(rePsi))
+        return QStringLiteral("psi");
+    if (txt.contains(QLatin1String("(Pa)")) || txt.contains(QLatin1String("[Pa]"))
+        || txt.endsWith(QLatin1String("/ Pa")))
+        return QStringLiteral("Pa");
+    return stressUnitLikeText(txt);
+}
+
+QString stressUnitOfColumn(const Column *col)
+{
+    if (!col)
+        return QString();
+    if (!col->units().trimmed().isEmpty())
+        return col->units().trimmed();
+    const QString unit = parseStressUnitText(col->longName() + QLatin1Char(' ') + col->name());
+    return unit.isEmpty() ? stressUnitLikeText(col->longName()) : unit;
 }
 
 // Classify a strain unit or label text: 1 = percent, 0 = dimensionless fraction, -1 = unknown.
@@ -5836,41 +5923,7 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
     res.fractureY = pts[fracIdx].y;
 
     // Detect stress unit (default MPa)
-    QString stressUnit = yCol ? yCol->units().trimmed() : QString();
-    auto parseStressUnitText = [](const QString &txt) -> QString {
-        if (txt.isEmpty())
-            return QString();
-        if (txt.contains(QLatin1String("kgf/mm"), Qt::CaseInsensitive)
-            || txt.contains(QLatin1String("kg/mm"), Qt::CaseInsensitive))
-            return QStringLiteral("kgf/mm²");
-        if (txt.contains(QLatin1String("kN/mm"), Qt::CaseInsensitive))
-            return QStringLiteral("kN/mm²");
-        if (txt.contains(QLatin1String("GPa")))
-            return QStringLiteral("GPa");
-        if (txt.contains(QLatin1String("kPa")))
-            return QStringLiteral("kPa");
-        if (txt.contains(QLatin1String("MPa")))
-            return QStringLiteral("MPa");
-        if (txt.contains(QStringLiteral("N/mm²"), Qt::CaseInsensitive)
-            || txt.contains(QLatin1String("N/mm^2"), Qt::CaseInsensitive)
-            || txt.contains(QLatin1String("N/mm2"), Qt::CaseInsensitive)
-            || txt.contains(QLatin1String("N/mm<sup>2</sup>"), Qt::CaseInsensitive))
-            return QStringLiteral("N/mm²");
-        static const QRegularExpression reKsi(QStringLiteral("(?:^|[^a-zA-Z])ksi\\b"),
-                                              QRegularExpression::CaseInsensitiveOption);
-        if (txt.contains(reKsi))
-            return QStringLiteral("ksi");
-        static const QRegularExpression rePsi(QStringLiteral("(?:^|[^a-zA-Z])psi\\b"),
-                                              QRegularExpression::CaseInsensitiveOption);
-        if (txt.contains(rePsi))
-            return QStringLiteral("psi");
-        if (txt.contains(QLatin1String("(Pa)")) || txt.contains(QLatin1String("[Pa]"))
-            || txt.endsWith(QLatin1String("/ Pa")))
-            return QStringLiteral("Pa");
-        return QString();
-    };
-    if (stressUnit.isEmpty() && yCol)
-        stressUnit = parseStressUnitText(yCol->longName() + QLatin1Char(' ') + yCol->name());
+    QString stressUnit = stressUnitOfColumn(yCol);
     if (stressUnit.isEmpty() && targetGraph->plotWidget()) {
         stressUnit = parseStressUnitText(
                 targetGraph->plotWidget()->axisTitle(srcCurve->yAxis()).text());
@@ -6735,9 +6788,7 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
             if (vote >= 0)
                 return (vote == 1);
             if (cY && std::isfinite(slopeEst) && slopeEst > 0.0) {
-                const QString yUnit = cY->units().trimmed().isEmpty() ? QStringLiteral("MPa")
-                                                                      : cY->units().trimmed();
-                const double toGPa = tensileStressUnitToGPa(yUnit);
+                const double toGPa = tensileStressUnitToGPa(stressUnitOfColumn(cY));
                 const double ePct = slopeEst * 100.0 * toGPa;
                 const double eFrac = slopeEst * toGPa;
                 const bool pctOk = (ePct >= 5.0 && ePct <= 1000.0);
@@ -9293,6 +9344,10 @@ CurveMathTools::KissingerResult CurveMathTools::analyzeKissinger(
     res.preExponentialSInv =
             edOverR * std::exp(std::clamp(intercept - std::log(60.0), -500.0, 500.0));
 
+    if (slope >= 0.0) {
+        res.notes << QObject::tr("Kissinger: the activation energy is not positive, because the peak temperature does not rise with the heating rate. Check that every rate stands beside its own peak temperature.");
+    }
+
     res.heatingRatesKmin.reserve(n);
     res.peakTempsK.reserve(n);
     for (const KissPt &p : pts) {
@@ -11472,6 +11527,11 @@ void registerAnalysisNoticeTranslationsOnce()
     // Kissinger (F8, F12)
     reg("Kissinger: %1 of %2 pair(s) excluded (%3).", "Kissinger: %2 組中 %1 組を除外しました (%3)。");
     reg("%1 non-finite", "数値でない %1 組");
+    // VASP
+    reg("EIGENVAL has no lattice vectors: the k distances are those of the fractional coordinates, so the lengths of the path segments are in proportion only for a cubic cell.",
+        "EIGENVAL には格子ベクトルがないため、k の距離は分率座標での距離です。経路の区間どうしの長さの比が正しいのは、立方晶の単位胞のときだけです。");
+    reg("Kissinger: the activation energy is not positive, because the peak temperature does not rise with the heating rate. Check that every rate stands beside its own peak temperature.",
+        "Kissinger: 昇温速度を上げてもピーク温度が上がっていないため、活性化エネルギーが正になりません。昇温速度とピーク温度の組み合わせを確かめてください。");
     reg("%1 with heating rate <= 0", "昇温速度が 0 以下の %1 組");
     reg("%1 with Tp <= 0 K", "Tp <= 0 K の %1 組");
     reg("Kissinger analysis requires at least 2 valid (heating rate, peak temperature) pairs.",
@@ -12212,12 +12272,30 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
         const double xApex3 = xApex;
         const double hApex3 = hApex;
 
+        // The lowest points towards the neighbouring peaks: what lies beyond belongs to them.
+        int valleyL = 0, valleyR = N - 1;
+        const auto itSel = std::lower_bound(selIdx.begin(), selIdx.end(), ip);
+        if (itSel != selIdx.end() && itSel != selIdx.begin()) {
+            valleyL = pkIdx;
+            for (int k = pkIdx - 1; k > *(itSel - 1); --k) {
+                if (ySmooth[size_t(k)] < ySmooth[size_t(valleyL)])
+                    valleyL = k;
+            }
+        }
+        if (itSel != selIdx.end() && itSel + 1 != selIdx.end()) {
+            valleyR = pkIdx;
+            for (int k = pkIdx + 1; k < *(itSel + 1); ++k) {
+                if (ySmooth[size_t(k)] < ySmooth[size_t(valleyR)])
+                    valleyR = k;
+            }
+        }
+
         const double halfH = 0.5 * hApex;
         bool hasLeft = false, hasRight = false;
         double xLeft = xApex - avgStep;
         double xRight = xApex + avgStep;
 
-        for (int k = pkIdx; k > 0; --k) {
+        for (int k = pkIdx; k > valleyL; --k) {
             if (yNet[size_t(k - 1)] <= halfH && yNet[size_t(k)] >= halfH) {
                 const double dy = yNet[size_t(k)] - yNet[size_t(k - 1)];
                 const double frac = (dy > 0.0) ? ((halfH - yNet[size_t(k - 1)]) / dy) : 0.5;
@@ -12230,7 +12308,7 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                 break;
             }
         }
-        for (int k = pkIdx; k + 1 < N; ++k) {
+        for (int k = pkIdx; k < valleyR; ++k) {
             if (yNet[size_t(k + 1)] <= halfH && yNet[size_t(k)] >= halfH) {
                 const double dy = yNet[size_t(k)] - yNet[size_t(k + 1)];
                 const double frac = (dy > 0.0) ? ((yNet[size_t(k)] - halfH) / dy) : 0.5;
@@ -12251,10 +12329,22 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
             fwhm0 = std::max(0.5 * avgStep, 2.0 * (xApex - xLeft));
         else if (hasRight)
             fwhm0 = std::max(0.5 * avgStep, 2.0 * (xRight - xApex));
+        else {
+            // Neighbours on both sides hide the half maximum: the width of the Gaussian through
+            // the apex and the points half-way to the nearer valley.
+            const int q = std::min(pkIdx - valleyL, valleyR - pkIdx) / 2;
+            const double side = 0.5 * (yNet[size_t(pkIdx - q)] + yNet[size_t(pkIdx + q)]);
+            if (valleyL > 0 && valleyR < N - 1 && side > 0.0 && side < hApex)
+                fwhm0 = std::max(fwhm0, 2.0 * q * avgStep * std::sqrt(M_LN2 / std::log(hApex / side)));
+        }
 
         // Local Pseudo-Voigt core refinement (I >= 0.30 * hApex within +-1.1 * fwhm0)
+        // towards a neighbour that hides the half maximum, only the half-way to the valley: the
+        // neighbour's tail is still small there
         std::vector<int> corePts;
-        for (int k = std::max(0, pkIdx - promSpan); k <= std::min(N - 1, pkIdx + promSpan); ++k) {
+        const int coreLo = (hasLeft || valleyL == 0) ? valleyL : (pkIdx + valleyL + 1) / 2;
+        const int coreHi = (hasRight || valleyR == N - 1) ? valleyR : (pkIdx + valleyR) / 2;
+        for (int k = std::max(coreLo, pkIdx - promSpan); k <= std::min(coreHi, pkIdx + promSpan); ++k) {
             if (std::fabs(ttGrid[size_t(k)] - xApex) <= 1.15 * fwhm0
                 && yNet[size_t(k)] >= 0.28 * hApex) {
                 corePts.push_back(k);
@@ -12369,27 +12459,8 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
         // Gauss + constant fit to 1.6 % rms (at most 7 %). Noise-free data keep the path above.
         if (noisyPeak) {
             // Window limits: +-promSpan, and the lowest point towards each neighbouring peak.
-            int kMin = std::max(0, pkIdx - promSpan);
-            int kMax = std::min(N - 1, pkIdx + promSpan);
-            const auto itSel = std::lower_bound(selIdx.begin(), selIdx.end(), ip);
-            if (itSel != selIdx.end() && itSel != selIdx.begin()) {
-                const int prev = *(itSel - 1);
-                int arg = pkIdx;
-                for (int k = pkIdx - 1; k > prev; --k) {
-                    if (ySmooth[size_t(k)] < ySmooth[size_t(arg)])
-                        arg = k;
-                }
-                kMin = std::max(kMin, arg);
-            }
-            if (itSel != selIdx.end() && itSel + 1 != selIdx.end()) {
-                const int next = *(itSel + 1);
-                int arg = pkIdx;
-                for (int k = pkIdx + 1; k < next; ++k) {
-                    if (ySmooth[size_t(k)] < ySmooth[size_t(arg)])
-                        arg = k;
-                }
-                kMax = std::min(kMax, arg);
-            }
+            const int kMin = std::max(valleyL, pkIdx - promSpan);
+            const int kMax = std::min(valleyR, pkIdx + promSpan);
 
             // (1) Start width: half-maximum crossings of a moving average over +-0.02 deg.
             const int mAvg = std::clamp(static_cast<int>(std::llround(0.02 / avgStep)), 0, 3);
@@ -13841,22 +13912,6 @@ QString normalizeKPointLabel(const QString &raw)
     return s;
 }
 
-bool extractAutoVaspFermiFromColumn(const Column *col, double &outFermi)
-{
-    if (!col)
-        return false;
-    const QString cmt = col->comment().trimmed();
-    if (cmt.startsWith(QLatin1String("VASP_EFERMI="))) {
-        bool ok = false;
-        const double v = cmt.mid(12).trimmed().toDouble(&ok);
-        if (ok && std::isfinite(v)) {
-            outFermi = v;
-            return true;
-        }
-    }
-    return false;
-}
-
 bool isDOrbitalColumnName(const Column *col)
 {
     if (!col)
@@ -13867,7 +13922,7 @@ bool isDOrbitalColumnName(const Column *col)
 }
 
 Table *importVaspFileAsProjectTable(ApplicationWindow *app, const QString &filePath,
-                                    double *outFermiEV)
+                                    double *outFermiEV, bool anyTable = true)
 {
     const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (outFermiEV)
@@ -13886,7 +13941,7 @@ Table *importVaspFileAsProjectTable(ApplicationWindow *app, const QString &fileP
     const QString uniqueName = app->generateUniqueName(baseStem);
     double ef = 0.0;
     future::Table *ft = AsciiTableImportFilter::importVaspTextData(raw, uniqueName, filePath, &ef);
-    if (!ft)
+    if (!ft && anyTable)
         ft = AsciiTableImportFilter::importLabTextData(raw, uniqueName, filePath);
     if (!ft)
         return nullptr;
@@ -13914,6 +13969,21 @@ Table *importVaspFileAsProjectTable(ApplicationWindow *app, const QString &fileP
 }
 
 } // namespace
+
+bool CurveMathTools::vaspFermiEnergyOfColumn(const Column *col, double *fermiEV)
+{
+    if (!col)
+        return false;
+    const QString cmt = col->comment().trimmed();
+    if (!cmt.startsWith(QLatin1String("VASP_EFERMI=")))
+        return false;
+    bool ok = false;
+    const double v = cmt.mid(12).trimmed().toDouble(&ok);
+    if (!ok || !std::isfinite(v))
+        return false;
+    *fermiEV = v;
+    return true;
+}
 
 static CurveMathTools::VaspPlotResult plotVaspDosImpl(
         ApplicationWindow *app, Table *srcTable, const QString &energyCol,
@@ -13967,7 +14037,7 @@ static CurveMathTools::VaspPlotResult plotVaspDosImpl(
 
     double effFermi = std::isfinite(fermiEnergyEV) ? fermiEnergyEV : 0.0;
     if (effFermi == 0.0)
-        extractAutoVaspFermiFromColumn(cE, effFermi);
+        CurveMathTools::vaspFermiEnergyOfColumn(cE, &effFermi);
     res.fermiEnergyEV = effFermi;
 
     int nRows = cE->rowCount();
@@ -14417,8 +14487,13 @@ CurveMathTools::VaspPlotResult CurveMathTools::plotVaspBands(
 
     double effFermi = std::isfinite(fermiEnergyEV) ? fermiEnergyEV : 0.0;
     if (effFermi == 0.0)
-        extractAutoVaspFermiFromColumn(cK, effFermi);
+        vaspFermiEnergyOfColumn(cK, &effFermi);
     res.fermiEnergyEV = effFermi;
+    double fermiOfFile = 0.0;
+    if (vaspFermiEnergyOfColumn(cK, &fermiOfFile)) { // the k column of an imported EIGENVAL
+        res.notice = QObject::tr(
+                "EIGENVAL has no lattice vectors: the k distances are those of the fractional coordinates, so the lengths of the path segments are in proportion only for a cubic cell.");
+    }
 
     int nRows = cK->rowCount();
     for (Column *c : bCols)
@@ -14673,8 +14748,28 @@ CurveMathTools::VaspPlotResult CurveMathTools::plotVaspBands(
         g->replot();
     }
 
+    if (!res.notice.isEmpty()) {
+        app->updateLog(QStringLiteral("[%1] VASP (%2)\n  %3\n")
+                               .arg(QLocale().toString(QDateTime::currentDateTime()),
+                                    srcTable->name(), res.notice));
+    }
     app->modifiedProject();
     return res;
+}
+
+bool CurveMathTools::importAndPlotVaspFile(ApplicationWindow *app, const QString &filePath)
+{
+    const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
+    double ef = 0.0;
+    Table *t = importVaspFileAsProjectTable(app, filePath, &ef, false);
+    if (!t)
+        return false;
+    const VaspPlotResult vr = t->colLabel(0) == QLatin1String("k_dist")
+            ? plotVaspBands(app, t, t->colLabel(0), QStringList(), QVector<double>(), QStringList(), ef)
+            : plotVaspDos(app, t, t->colLabel(0), QStringList(), QStringList(), ef);
+    if (!vr.valid)
+        app->updateLog(vr.error + QLatin1Char('\n'));
+    return true;
 }
 
 void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
@@ -14817,7 +14912,7 @@ void CurveMathTools::showVaspPlotterDialog(ApplicationWindow *app)
             return;
         double autoEf = 0.0; // of this table, not of the one shown before
         if (t->numCols() > 0)
-            extractAutoVaspFermiFromColumn(t->column(0), autoEf);
+            vaspFermiEnergyOfColumn(t->column(0), &autoEf);
         sbDosEf->setValue(autoEf);
         sbBandEf->setValue(autoEf);
         bool looksLikeBands = false;
