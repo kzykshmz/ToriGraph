@@ -347,6 +347,45 @@ def test_passing_bablok_refuses_too_many_rows(tg_app):
 
 
 # --------------------------------------------------------------------------------------------------
+# Normality
+# --------------------------------------------------------------------------------------------------
+
+
+def _t30(seed, n=20000):
+    rng = random.Random(seed)
+    return [rng.gauss(0, 1) / math.sqrt(rng.gammavariate(15, 2) / 30) for _ in range(n)]
+
+
+def test_normality_of_a_large_sample_uses_all_values(tg_app):
+    """Shapiro-Wilk came from 5000 evenly spaced quantiles: these data were called normal."""
+    res = tg_app.normality(_table(tg_app, A=_t30(1)), "A")
+    assert res["shapiro_wilk_w"] == pytest.approx(0.9995215, abs=2e-6)  # scipy.stats.shapiro
+    assert res["shapiro_wilk_p"] < 0.001  # 3.8e-5
+    assert res["anderson_darling_p"] < 0.05 and res["is_normal"] is False
+    assert "approximate" in res["notice"]
+    assert "N > 5000" in str(list(tg_app.table(res["table"]).get_data_dict().values())[0][1])
+
+
+def test_normality_sheet_has_only_p_values_in_the_p_column(tg_app):
+    """The first row had the SD under p_value and the mean under Statistic."""
+    rng = random.Random(3)
+    vals = [rng.gauss(1.2e-11, 5.6e-12) for _ in range(20)]
+    res = tg_app.normality(_table(tg_app, A=vals), "A")
+    test, stat, p, decision = list(tg_app.table(res["table"]).get_data_dict().values())[:4]
+    assert "N=20" in test[0] and f"{res['mean']:.6g}" in test[0] and f"{res['sd']:.5g}" in test[0]
+    assert (stat[0], p[0]) == (None, None) and not decision[0]
+    assert stat[1] == pytest.approx(res["shapiro_wilk_w"]) and p[1] == pytest.approx(res["shapiro_wilk_p"])
+    assert "notice" not in res
+
+
+def test_normality_of_equal_values_has_no_statistics(tg_app):
+    res = tg_app.normality(_table(tg_app, A=[5.1] * 8), "A")
+    for key in ("shapiro_wilk_w", "shapiro_wilk_p", "ks_d", "ks_p", "anderson_darling_a2", "anderson_darling_p"):
+        assert res[key] is None, key
+    assert res["is_normal"] is False and "equal" in res["notice"]
+
+
+# --------------------------------------------------------------------------------------------------
 # FFT
 # --------------------------------------------------------------------------------------------------
 

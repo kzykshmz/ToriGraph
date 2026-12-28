@@ -4064,7 +4064,7 @@ Sample	サンプル
 Sample Count	サンプル点数
 Sample Points:	サンプル点数:
 Sample Quantiles (%1)	標本分位点 (%1)
-Sample Summary (N=%1, SD=%2)	標本要約 (N=%1, 標準偏差=%2)
+Sample Summary (N=%1, Mean=%2, SD=%3)	標本要約 (N=%1, 平均=%2, 標準偏差=%3)
 Sample X-Y Data	X-Y サンプル
 Samples X	X方向サンプル点数
 Sampling	サンプリング
@@ -8965,4 +8965,6 @@ Worksheet %1 cannot have %2 rows and %3 columns: a project file holds at most 25
 10^n (data are log10)	10^n(データは log10)
 10^n: the data are logarithms (base 10) and are drawn as they are; the axis is numbered with powers of ten.	10^n: データは常用対数の値で、そのまま描きます。軸の数字は 10 のべき乗で示します。
 Leave both limits empty: the range follows the data.	両方を空欄にすると、範囲がデータに合わせて変わります。
+Shapiro-Wilk W (N > 5000: p approximate)	Shapiro-Wilk W (N > 5000: p は近似値)
+A normality test needs at least 3 values that are not all equal.	正規性検定には、すべて同じではない 3 個以上の値が必要です。
 Passing-Bablok regression uses every pair of points and supports at most %1 rows (%2 found). Use a part of the rows.	Passing-Bablok 回帰は点のすべての組を使うため、扱えるのは %1 行までです (%2 行ありました)。一部の行を使ってください。

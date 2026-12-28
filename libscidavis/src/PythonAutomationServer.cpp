@@ -2135,7 +2135,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
 
     // 10. Statistical Analysis (stats.*)
     { "stats.normality", "stats", "Session.normality(table=None, col=0)",
-      "Run Shapiro-Wilk / Anderson-Darling / Kolmogorov-Smirnov normality tests.",
+      "Run Shapiro-Wilk / Anderson-Darling / Kolmogorov-Smirnov normality tests. Above 5000 values shapiro_wilk_p is approximate and is_normal follows anderson_darling_p ('notice' says so).",
       "table:str=''; col:int|str=0; graph:str=''; layer:int=null", "app.normality(tbl, 'Strength')" },
     { "stats.outlier", "stats",
       "Session.outlier(table=None, col=0, *, method='grubbs', alpha=0.05, mask_outliers=False)",

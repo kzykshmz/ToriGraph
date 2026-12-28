@@ -2782,6 +2782,16 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         // Stephens / nortest::ad.test p as in the GUI report; null below 8 values.
         outResult[QStringLiteral("anderson_darling_p")] = safeJsonDouble(nr.andersonDarlingP);
         outResult[QStringLiteral("is_normal")] = nr.isNormalAt005;
+        if (!std::isfinite(nr.shapiroWilkP)) {
+            outResult[QStringLiteral("shapiro_wilk_w")] = QJsonValue::Null;
+            outResult[QStringLiteral("notice")] = QStringLiteral(
+                    "All values are equal: there is no distribution to test, so the statistics are "
+                    "null and no report table was made.");
+        } else if (nr.n > 5000) {
+            outResult[QStringLiteral("notice")] = QStringLiteral(
+                    "n > 5000: shapiro_wilk_p is approximate; is_normal is decided by "
+                    "anderson_darling_p.");
+        }
         if (nr.reportTable)
             outResult[QStringLiteral("table")] = nr.reportTable->name();
         return true;

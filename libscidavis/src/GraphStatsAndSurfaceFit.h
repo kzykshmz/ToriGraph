@@ -60,8 +60,8 @@ public:
         double sd = 0.0;
         double min = 0.0;
         double max = 0.0;
-        double shapiroWilkW = 0.0;
-        double shapiroWilkP = 1.0;
+        double shapiroWilkW = 0.0; // 0 for equal values: no test, the other statistics are NaN
+        double shapiroWilkP = 1.0; // approximate for n > 5000, where isNormalAt005 takes the AD p
         double ksD = 0.0;
         double ksP = 1.0; // NaN for n < 5 (Lilliefors p not defined)
         double andersonDarlingA2 = 0.0;

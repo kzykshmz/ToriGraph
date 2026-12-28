@@ -1863,51 +1863,24 @@ QString starRatingForP(double p)
     return QStringLiteral("ns");
 }
 
+constexpr int kShapiroMaxExactN = 5000;
+
 void computeShapiroWilkRoyston(const std::vector<double> &sortedX, double ss,
                                double &wOut, double &pOut)
 {
-    const int nFull = static_cast<int>(sortedX.size());
-    if (nFull < 3 || !(ss > 0.0) || isEffectivelyConstantSorted(sortedX)) {
+    // Royston's p (AS R94) is fitted up to n = kShapiroMaxExactN; above it p is approximate.
+    const std::vector<double> &x = sortedX;
+    const int n = static_cast<int>(x.size());
+    if (n < 3 || !(ss > 0.0) || isEffectivelyConstantSorted(x)) {
         wOut = 0.0;
         pOut = 0.0;
         return;
     }
 
-    // Subsample evenly if n > 5000 (AS R94 domain is 3 <= n <= 5000)
-    std::vector<double> xSub;
-    const std::vector<double> *xPtr = &sortedX;
-    if (nFull > 5000) {
-        xSub.resize(5000);
-        for (int i = 0; i < 5000; ++i) {
-            const size_t idx = static_cast<size_t>(
-                    std::round(static_cast<double>(i) * static_cast<double>(nFull - 1) / 4999.0));
-            xSub[static_cast<size_t>(i)] = sortedX[std::min(sortedX.size() - 1, idx)];
-        }
-        xPtr = &xSub;
-    }
-
-    const std::vector<double> &x = *xPtr;
-    const int n = static_cast<int>(x.size());
-
-    double ssUse = ss;
-    if (n != nFull) {
-        const double mSub = std::accumulate(x.begin(), x.end(), 0.0) / static_cast<double>(n);
-        ssUse = 0.0;
-        for (double v : x) {
-            const double d = v - mSub;
-            ssUse += d * d;
-        }
-        if (!(ssUse > 0.0) || isEffectivelyConstantSorted(x)) {
-            wOut = 0.0;
-            pOut = 0.0;
-            return;
-        }
-    }
-
     if (n == 3) {
         const double a1 = 0.70710678118654752440;
         const double num = a1 * (x[2] - x[0]);
-        double w = (num * num) / ssUse;
+        double w = (num * num) / ss;
         w = std::clamp(w, 0.75, 1.0);
         wOut = w;
         const double p = (6.0 / kPi) * (std::asin(std::sqrt(w)) - std::asin(std::sqrt(0.75)));
@@ -1970,7 +1943,7 @@ void computeShapiroWilkRoyston(const std::vector<double> &sortedX, double ss,
     for (int i = 0; i < n; ++i)
         linComb += a[static_cast<size_t>(i)] * x[static_cast<size_t>(i)];
 
-    double w = (linComb * linComb) / ssUse;
+    double w = (linComb * linComb) / ss;
     w = std::clamp(w, 1e-15, 1.0);
     wOut = w;
 
@@ -5210,7 +5183,8 @@ QString normalityCallout(const QString &colName, const GraphStatsAndSurfaceFit::
             .arg(res.mean, 0, 'g', 5)
             .arg(res.sd, 0, 'g', 5)
             .arg(res.shapiroWilkW, 0, 'f', 4)
-            .arg(res.shapiroWilkP, 0, 'g', 4)
+            .arg((res.n > kShapiroMaxExactN ? QStringLiteral("~") : QString())
+                 + QString::number(res.shapiroWilkP, 'g', 4))
             .arg(res.ksD, 0, 'f', 4)
             .arg(res.andersonDarlingA2, 0, 'f', 4);
 }
@@ -5275,12 +5249,9 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
     // Constant data (up to rounding of their magnitude): the sd of exactly-constant data comes
     // out as rounding residue (~1e-14 * |x|), not 0, and used to slip past `sd <= 1e-30`.
     if (!(sd > 0.0) || isEffectivelyConstantSorted(vals)) {
-        res.shapiroWilkW = 0.0;
-        res.shapiroWilkP = 0.0;
-        res.ksD = 1.0;
-        res.ksP = 0.0;
-        res.andersonDarlingA2 = 1e6;
-        res.andersonDarlingP = 0.0;
+        res.shapiroWilkW = 0.0; // no test: see the callers
+        res.shapiroWilkP = res.ksD = res.ksP = res.andersonDarlingA2 = res.andersonDarlingP =
+                std::numeric_limits<double>::quiet_NaN();
         res.isNormalAt005 = false;
         return res;
     }
@@ -5289,7 +5260,9 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
     computeLillieforsKS(vals, mean, sd, res.ksD, res.ksP);
     computeAndersonDarlingStephens(vals, mean, sd, res.andersonDarlingA2, res.andersonDarlingP);
     const double adP = res.andersonDarlingP;
-    res.isNormalAt005 = (res.shapiroWilkP >= 0.05);
+    // The approximate Shapiro-Wilk p of a large sample rejects too few normal samples (3 in 1000
+    // at the 5 % level for N = 100,000); the Anderson-Darling p holds for any size.
+    res.isNormalAt005 = ((n > kShapiroMaxExactN ? adP : res.shapiroWilkP) >= 0.05);
 
     if (!app)
         return res;
@@ -5315,14 +5288,17 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
         const QString normalYes = QObject::tr("Normal (p >= 0.05)");
         const QString normalNo = QObject::tr("Reject Normality (p < 0.05)");
 
-        repTbl->column(0)->setTextAt(0, QObject::tr("Sample Summary (N=%1, SD=%2)")
+        // The mean and the SD stand in the text: the columns hold test statistics and p only.
+        repTbl->column(0)->setTextAt(0, QObject::tr("Sample Summary (N=%1, Mean=%2, SD=%3)")
                                                 .arg(n)
+                                                .arg(mean, 0, 'g', 6)
                                                 .arg(sd, 0, 'g', 5));
-        repTbl->column(1)->setValueAt(0, mean);
-        repTbl->column(2)->setValueAt(0, sd);
-        repTbl->column(3)->setTextAt(0, res.isNormalAt005 ? normalYes : normalNo);
+        repTbl->column(1)->setInvalid(0, true);
+        repTbl->column(2)->setInvalid(0, true);
 
-        repTbl->column(0)->setTextAt(1, QObject::tr("Shapiro-Wilk W"));
+        repTbl->column(0)->setTextAt(
+                1, n > kShapiroMaxExactN ? QObject::tr("Shapiro-Wilk W (N > 5000: p approximate)")
+                                         : QObject::tr("Shapiro-Wilk W"));
         repTbl->column(1)->setValueAt(1, res.shapiroWilkW);
         repTbl->column(2)->setValueAt(1, res.shapiroWilkP);
         repTbl->column(3)->setTextAt(1, (res.shapiroWilkP >= 0.05) ? normalYes : normalNo);
@@ -6013,8 +5989,13 @@ void GraphStatsAndSurfaceFit::showNormalityDialog(ApplicationWindow *app, Graph 
     const int ti = tableCombo->currentIndex();
     if (ti < 0 || ti >= tables.size() || !tables[ti])
         return;
-    runNormalityTest(appGuard.data(), tables[ti].data(), colCombo->currentText(),
-                     overlayCheck->isChecked() ? safeG.data() : nullptr);
+    const NormalityResult res =
+            runNormalityTest(appGuard.data(), tables[ti].data(), colCombo->currentText(),
+                             overlayCheck->isChecked() ? safeG.data() : nullptr);
+    if (!res.reportTable && appGuard) {
+        appGuard->showUxHint(
+                QObject::tr("A normality test needs at least 3 values that are not all equal."));
+    }
 }
 
 void GraphStatsAndSurfaceFit::showBlandAltmanDialog(ApplicationWindow *app)
@@ -8154,7 +8135,7 @@ GraphStatsAndSurfaceFit::NonparamResult GraphStatsAndSurfaceFit::runNonparametri
         bool allNormal = true;
         for (const GroupSample &gs : groups) {
             const NormalityResult nr = runNormalityTest(nullptr, srcTable, gs.name, nullptr);
-            if (nr.n < 3 || nr.shapiroWilkP < 0.05) {
+            if (!nr.isNormalAt005) {
                 allNormal = false;
                 break;
             }
