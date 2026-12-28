@@ -3538,7 +3538,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             cbArgs << QStringLiteral("z_max=%1").arg(pyFormatNum(zInt.maxValue()));
         }
         cbArgs << QStringLiteral("title=%1").arg(pyEscapeStr(sp->colorBarTitle()));
-        cbArgs << QStringLiteral("levels=%1").arg(sp->levels());
+        if (sp->levels() >= 2) // a matrix of equal cells has one, which set_colorbar() refuses
+            cbArgs << QStringLiteral("levels=%1").arg(sp->levels());
         const bool showContours = sp->testDisplayMode(QwtPlotSpectrogram::ContourMode);
         cbArgs << QStringLiteral("show_contour_lines=%1")
                           .arg(showContours ? QStringLiteral("True") : QStringLiteral("False"));

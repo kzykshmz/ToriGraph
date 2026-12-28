@@ -318,8 +318,132 @@ def test_matrix_keeps_all_digits(app: tg.Session, tmp_path: Path) -> None:
     assert (info["x_min"], info["x_max"], info["y_min"]) == (1735689600.001, 1735689600.002, 1 / 3)
 
 
+@pytest.mark.parametrize("style", ["colormap", "contour"])
+@pytest.mark.parametrize("value", [0.0, 5.0])
+def test_matrix_of_equal_cells(app: tg.Session, tmp_path: Path, value: float, style: str) -> None:
+    m = app.create_matrix(name="M", data=[[value] * 4 for _ in range(3)])
+    before, after, _ = _replay(app, app.plot_matrix(m, style=style), tmp_path)
+    assert after == before
+
+
 def test_short_numbers_stay_short(app: tg.Session) -> None:
     t = app.create_table({"x": [0.1, 0.2, 100000000.0], "y": [1e-19, 1602.0, 10.0]}, name="C")
     code = app.plot_xy(t, "x", ["y"]).to_python_script()
     assert "'x': [0.1, 0.2, 100000000]" in code
     assert "'y': [1e-19, 1602, 10]" in code
+
+
+# --- round trip of different kinds of graphs (lead) -----------------------------------------------
+
+
+def _base(app: tg.Session) -> tg.TableProxy:
+    t = app.create_table(
+        {
+            "時間 (s)": [v / 3 for v in X],
+            "応力 / MPa": [v**1.5 for v in X],
+            "y2": [70 - 5 * v / 7 for v in X],
+            "f": X,
+            "e": [0.5 + v / 30 for v in X],
+        },
+        name="試料1",
+    )
+    t.set_formula("f", 'col("時間 (s)")*2+0.1')
+    return t
+
+
+def _errors(app: tg.Session) -> tg.GraphProxy:
+    return app.plot_xy(
+        _base(app), "時間 (s)", ["応力 / MPa", "f"], style="scatter", y_err_cols=["e", "e"]
+    )
+
+
+def _double_y(app: tg.Session) -> tg.GraphProxy:
+    return app.plot_double_y(_base(app), "時間 (s)", "応力 / MPa", "y2")
+
+
+def _merged(app: tg.Session) -> tg.GraphProxy:
+    t = _base(app)
+    a = app.plot_xy(t, "時間 (s)", ["応力 / MPa"], graph_name="P1")
+    b = app.plot_xy(t, "時間 (s)", ["f"], graph_name="P2")
+    b.set_axis("y", scale="log")
+    return app.merge_graphs([a, b], cols=2)
+
+
+def _log_reversed(app: tg.Session) -> tg.GraphProxy:
+    g = app.plot_xy(_base(app), "時間 (s)", ["応力 / MPa"])
+    g.set_axis("y", scale="log", min=1 / 3, max=300 / 7)
+    g.set_axis("x", min=11 / 3, max=0.1)
+    g.set_title("応力 $sigma")
+    return g
+
+
+def _bars(app: tg.Session) -> tg.GraphProxy:
+    return app.plot_xy(_base(app), "時間 (s)", ["f", "y2"], style="vertical_bars")
+
+
+def _box(app: tg.Session) -> tg.GraphProxy:
+    return app.plot_box(_base(app).name, ["応力 / MPa", "f"])
+
+
+def _histogram(app: tg.Session) -> tg.GraphProxy:
+    return app.plot_histogram(_base(app).name, ["応力 / MPa"], bins=4)
+
+
+def _heatmap(app: tg.Session) -> tg.GraphProxy:
+    m = app.create_matrix(name="行列1", data=[[i * j / 7 for j in range(6)] for i in range(5)])
+    m.set_coordinates(-1 / 3, 1 / 3, 10, 20)
+    return m.plot_heatmap()
+
+
+def _color_scatter(app: tg.Session) -> tg.GraphProxy:
+    return app.plot_color_scatter(_base(app).name, "時間 (s)", "応力 / MPa", "f")
+
+
+def _function(app: tg.Session) -> tg.GraphProxy:
+    return app.plot_function("exp(-x^2)*sin(3*x)", -math.pi, math.pi)
+
+
+def _fit(app: tg.Session) -> tg.GraphProxy:
+    g = app.plot_xy(_base(app), "時間 (s)", ["応力 / MPa"], style="scatter")
+    app.fit_polynomial(graph=g, curve=0, order=3)
+    return g
+
+
+def _inset(app: tg.Session) -> tg.GraphProxy:
+    g = app.plot_xy(_base(app), "時間 (s)", ["応力 / MPa"])
+    g.add_inset(x_min=1 / 3, x_max=4 / 3, y_min=0.5, y_max=20 / 3)
+    return g
+
+
+def _pie(app: tg.Session) -> tg.GraphProxy:
+    return app.plot_pie(_base(app).name, "応力 / MPa")
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    "make",
+    [
+        _errors,
+        _double_y,
+        _merged,
+        _log_reversed,
+        _bars,
+        _box,
+        _histogram,
+        _heatmap,
+        _color_scatter,
+        _function,
+        _fit,
+        _inset,
+        _pie,
+    ],
+)
+def test_round_trip(
+    app: tg.Session, tmp_path: Path, mode: str, make: Callable[[tg.Session], tg.GraphProxy]
+) -> None:
+    before, after, _ = _replay(app, make(app), tmp_path, mode)
+    if make is _inset:  # the labels of the small frame are fewer than on a frame of its own
+        for state in (before, after):
+            state["layers"][1] = {k: v[:5] for k, v in state["layers"][1][1].items()}
+    for part in before:
+        assert after[part] == before[part], part
