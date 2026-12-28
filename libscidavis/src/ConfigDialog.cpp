@@ -277,6 +277,23 @@ void ConfigDialog::initTablesPage()
     tablesPageLayout->addStretch();
 }
 
+QLabel *ConfigDialog::addPresetNote()
+{
+    auto *note = new QLabel();
+    note->setObjectName(QStringLiteral("ConfigNewGraphPresetNote"));
+    note->setWordWrap(true);
+    note->setStyleSheet(QStringLiteral("color:#555;"));
+    d_presetNotes << note;
+    return note;
+}
+
+void ConfigDialog::updatePresetNotes()
+{
+    const bool preset = !boxNewGraphStylePreset->currentData().toString().isEmpty();
+    for (QLabel *note : d_presetNotes)
+        note->setVisible(preset);
+}
+
 void ConfigDialog::initPlotsPage()
 {
     ApplicationWindow *app = (ApplicationWindow *)parentWidget();
@@ -369,7 +386,11 @@ void ConfigDialog::initPlotsPage()
     lblNewGraphStylePreset->setBuddy(boxNewGraphStylePreset);
     optionsLayout->addWidget(boxNewGraphStylePreset, 8, 1);
 
-    optionsLayout->setRowStretch(9, 1);
+    optionsLayout->addWidget(addPresetNote(), 9, 0, 1, 2);
+    connect(boxNewGraphStylePreset, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            &ConfigDialog::updatePresetNotes);
+
+    optionsLayout->setRowStretch(10, 1);
 
     boxResize = new QCheckBox();
     boxResize->setChecked(!app->autoResizeLayers);
@@ -427,6 +448,8 @@ void ConfigDialog::initPlotsPage()
     lblTicksLineWidth->setBuddy(boxTicksLineWidth);
     ticksLayout->addWidget(boxTicksLineWidth, 2, 1);
 
+    ticksLayout->addWidget(addPresetNote(), 3, 0, 1, 4);
+
     ticksLayout->setRowStretch(4, 1);
 
     plotsTabWidget->addTab(plotTicks, QString());
@@ -449,6 +472,7 @@ void ConfigDialog::initPlotsPage()
     buttonLegendFont->setObjectName(QStringLiteral("ConfigDefaultLegendFont"));
     buttonAxesFont->setObjectName(QStringLiteral("ConfigDefaultAxisTitleFont"));
     buttonNumbersFont->setObjectName(QStringLiteral("ConfigDefaultTickNumberFont"));
+    fontsLayout->addWidget(addPresetNote());
     fontsLayout->addStretch();
 
     plotsTabWidget->addTab(plotFonts, QString());
@@ -870,7 +894,9 @@ void ConfigDialog::initCurvesPage()
     lblDefaultCurvePalette->setBuddy(boxDefaultCurvePalette);
     curvesBoxLayout->addWidget(boxDefaultCurvePalette, 3, 1);
 
-    curvesBoxLayout->setRowStretch(4, 1);
+    curvesBoxLayout->addWidget(addPresetNote(), 4, 0, 1, 2);
+
+    curvesBoxLayout->setRowStretch(5, 1);
 
     QHBoxLayout *curvesPageLayout = new QHBoxLayout(curves);
     curvesPageLayout->addWidget(curvesGroupBox);
@@ -1022,6 +1048,20 @@ void ConfigDialog::languageChange()
             pIdx = boxNewGraphStylePreset->count() - 1;
         }
         boxNewGraphStylePreset->setCurrentIndex(pIdx >= 0 ? pIdx : 0);
+        // in the order in which the tabs are made: Options, Curves, Ticks, Fonts
+        const QString replaced = tr("The preset for new graphs (Options tab) replaces these "
+                                    "values. Choose None there to use them.");
+        const QString notes[] = {
+            tr("In new graphs the preset replaces the axes line width, backbones and canvas frame, "
+               "and the values of the tabs Curves, Ticks and Fonts. Choose None to use your own "
+               "values."),
+            tr("The preset for new graphs (Options tab) replaces the line width and the symbol "
+               "size. Choose None there to use these values."),
+            replaced, replaced
+        };
+        for (int i = 0; i < d_presetNotes.size(); ++i)
+            d_presetNotes[i]->setText(notes[i]);
+        updatePresetNotes();
     }
     labelFrameWidth->setText(tr("Frame width"));
     boxBackbones->setText(tr("Axes &backbones"));
@@ -1091,6 +1131,8 @@ void ConfigDialog::languageChange()
         boxUiStyle->setCurrentIndex(idx >= 0 ? idx : 0);
     }
     lblUndoLimit->setText(tr("Undo/Redo History limit"));
+    boxUndoLimit->setToolTip(tr("A project or graph that already has steps to undo keeps its old "
+                                "limit until it is opened again."));
     // D5-8: this timer writes a recovery copy (ApplicationWindow::timerEvent ->
     // writeRecoveryFile); it never overwrites the open project file, so "Save every" misled.
     boxSave->setText(tr("Create a recovery copy every"));
@@ -1933,17 +1975,11 @@ void ConfigDialog::checkForUpdatesFromDialog()
     if (!app)
         return;
 
-    if (boxUpdatePreRelease) {
-        ApplicationWindow::getSettings().setValue("AutoUpdate/IncludePreReleases",
-                                                  boxUpdatePreRelease->isChecked());
-    }
-    if (boxSearchUpdates) {
-#ifdef SEARCH_FOR_UPDATES
-        app->autoSearchUpdates = boxSearchUpdates->isChecked();
-#endif
-        ApplicationWindow::getSettings().setValue("/General/AutoSearchUpdates",
-                                                  boxSearchUpdates->isChecked());
-    }
+    // The check reads this setting at its start. Only OK and Apply store the check boxes.
+    const QString preKey = QStringLiteral("AutoUpdate/IncludePreReleases");
+    const QVariant storedPre = ApplicationWindow::getSettings().value(preKey);
+    if (boxUpdatePreRelease)
+        ApplicationWindow::getSettings().setValue(preKey, boxUpdatePreRelease->isChecked());
 
 #ifdef SEARCH_FOR_UPDATES
     app->autoSearchUpdatesRequest = false;
@@ -1958,4 +1994,8 @@ void ConfigDialog::checkForUpdatesFromDialog()
         updater->checkForUpdates(false);
     }
 #endif
+    if (storedPre.isValid())
+        ApplicationWindow::getSettings().setValue(preKey, storedPre);
+    else
+        ApplicationWindow::getSettings().remove(preKey);
 }

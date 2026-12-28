@@ -17,8 +17,16 @@ function Write-Info {
 
 function Resolve-PythonCommand {
     param([string]$Explicit)
-    if ($Explicit -and (Test-Path $Explicit)) {
-        return @{ Exe = (Resolve-Path $Explicit).Path; PrefixArgs = @() }
+    if ($Explicit) {
+        if (-not (Test-Path -LiteralPath $Explicit -PathType Leaf)) {
+            # a command name such as "python"
+            $cmd = Get-Command -Name $Explicit -CommandType Application -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($cmd) { return @{ Exe = $cmd.Source; PrefixArgs = @() } }
+            [Console]::Error.WriteLine("[ToriGraph Python SDK] Python was not found: $Explicit")
+            exit 1
+        }
+        return @{ Exe = (Resolve-Path -LiteralPath $Explicit).ProviderPath; PrefixArgs = @() }
     }
 
     $candidates = @(
@@ -56,11 +64,14 @@ function Resolve-PythonCommand {
     return $null
 }
 
+# With -Silent (the installer) a missing Python or a failure of pip is no error.
+$failCode = if ($Silent -or $Uninstall) { 0 } else { 1 }
+
 $py = Resolve-PythonCommand -Explicit $PythonExe
 if (-not $py) {
     Write-Info "Python 3.8+ was not found on PATH. Skipping automatic torigraph SDK installation."
     Write-Info "You can install it later with: pip install `"$SdkDir`""
-    exit 0
+    exit $failCode
 }
 
 Write-Info "Using Python: $($py.Exe) $($py.PrefixArgs -join ' ')"
@@ -93,17 +104,17 @@ if (-not $SdkDir) {
     $SdkDir = Join-Path $installRoot "python"
 }
 
-if (-not (Test-Path $SdkDir)) {
+if (-not (Test-Path -LiteralPath $SdkDir)) {
     Write-Info "SDK directory not found: $SdkDir"
-    exit 0
+    exit $failCode
 }
 
 # Prefer bundled offline wheel if present
 $wheelDir = Join-Path $SdkDir "wheels"
 $wheelFile = $null
-if (Test-Path $wheelDir) {
+if (Test-Path -LiteralPath $wheelDir) {
     # Compare the versions as numbers: as text, 1.9.0 comes after 1.10.0.
-    $wheelFile = Get-ChildItem -Path $wheelDir -Filter "torigraph-*.whl" |
+    $wheelFile = Get-ChildItem -LiteralPath $wheelDir -Filter "torigraph-*.whl" |
         Sort-Object @{ Expression = { ($_.Name -split "-")[1] -as [version] } } -Descending |
         Select-Object -First 1
 }
@@ -122,6 +133,12 @@ if ($wheelFile) {
     $pipArgs = @($py.PrefixArgs + @("-m", "pip", "install", "--upgrade", "--no-build-isolation", "--no-deps", $SdkDir))
     & $py.Exe @pipArgs
     if ($LASTEXITCODE -ne 0) {
+        # A new virtual environment has no setuptools or wheel: let pip download them.
+        Write-Info "Retrying with build isolation..."
+        $pipArgsIsolated = @($py.PrefixArgs + @("-m", "pip", "install", "--upgrade", "--no-deps", $SdkDir))
+        & $py.Exe @pipArgsIsolated
+    }
+    if ($LASTEXITCODE -ne 0) {
         Write-Info "Retrying with --user..."
         $pipArgsUser = @($py.PrefixArgs + @("-m", "pip", "install", "--user", "--upgrade", "--no-build-isolation", "--no-deps", $SdkDir))
         & $py.Exe @pipArgsUser
@@ -132,5 +149,6 @@ if ($LASTEXITCODE -eq 0) {
     Write-Info "torigraph Python SDK installed successfully."
 } else {
     Write-Info "Warning: pip install exited with code $LASTEXITCODE. You can install manually via pip install `"$SdkDir`"."
+    exit $failCode
 }
 exit 0

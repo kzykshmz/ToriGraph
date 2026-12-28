@@ -10,6 +10,7 @@
 #include "I18nJapanese.h"
 #include "MultiLayer.h"
 #include "SafeModalDialog.h"
+#include "ShortcutManager.h"
 
 #include <QAction>
 #include <QApplication>
@@ -830,8 +831,11 @@ void SettingsTransfer::importInteractive(ApplicationWindow *app)
         return;
     }
     setSaveSuppressed(true);
+    bool graphDefaults = false;
+    for (const QString &key : QSettings(path, QSettings::IniFormat).allKeys())
+        graphDefaults |= key.startsWith(QLatin1String("2DPlots/")) && !isPersonalKey(key);
     bool appliedToCaller = false;
-    auto applyLiveToWindow = [](ApplicationWindow *aw, bool isPrimary) {
+    auto applyLiveToWindow = [graphDefaults](ApplicationWindow *aw, bool isPrimary) {
         if (!aw)
             return;
         const QString prevLang = aw->appLanguage;
@@ -846,17 +850,27 @@ void SettingsTransfer::importInteractive(ApplicationWindow *app)
         aw->autoSave = prevAutoSave;
         aw->autoSaveTime = prevAutoSaveTime;
         aw->setSaveSettings(newAutoSave, newAutoSaveTime);
+        ToriShortcuts::applySavedOverrides(aw);
+        // The look of a graph open now must not replace the imported one at exit.
+        if (graphDefaults)
+            aw->setProperty("_tg_imported_graph_defaults", true);
     };
+    // Applying the settings deletes menus and other top-level widgets: find the windows first.
+    QList<QPointer<ApplicationWindow>> windows;
     for (QWidget *tlw : QApplication::topLevelWidgets()) {
-        if (auto *aw = qobject_cast<ApplicationWindow *>(tlw)) {
-            const bool isCaller = (aw == callerGuard.data());
-            applyLiveToWindow(aw, isCaller);
-            if (isCaller)
-                appliedToCaller = true;
-        }
+        if (auto *aw = qobject_cast<ApplicationWindow *>(tlw))
+            windows << aw;
+    }
+    for (const QPointer<ApplicationWindow> &aw : windows) {
+        const bool isCaller = aw && aw == callerGuard;
+        applyLiveToWindow(aw.data(), isCaller);
+        if (isCaller)
+            appliedToCaller = true;
     }
     if (!appliedToCaller && callerGuard)
         applyLiveToWindow(callerGuard.data(), true);
+    // The windows hold the imported settings now: later changes are stored as usual.
+    setSaveSuppressed(false);
     ApplicationWindow::getSettings().sync();
     if (!callerGuard)
         return;
