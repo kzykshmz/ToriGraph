@@ -202,6 +202,12 @@ namespace {
 const QString kNoVariationNotice = QStringLiteral(
         "There is no variation within the groups: a null statistic is infinite.");
 
+QString groupsLeftOutNotice(const QStringList &names)
+{
+    return QStringLiteral("Group(s) without a numeric value were left out: %1.")
+            .arg(names.join(QStringLiteral(", ")));
+}
+
 class RpcIntegration : public Integration
 {
 public:
@@ -2753,7 +2759,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                            : QJsonValue(0),
                 true);
         const QString colName = t->colLabel(colIdx);
-        const int nFinite = countFiniteUnmaskedInTableColumn(t, colIdx);
+        const int nFinite = countUnmaskedNumbersInTableColumn(t, colIdx);
         if (nFinite < 3) {
             throwInvalidParams(
                     QStringLiteral("stats.normality requires at least 3 finite unmasked values in column '%1' (got %2).")
@@ -2898,13 +2904,16 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             int n = 0;
         };
         std::vector<AnovaGroupData> groups;
+        QStringList emptyGroups;
         int N = 0;
         for (const QString &cn : colNames) {
             const int ci = resolveColumnIndex(t, cn, true);
-            const int nValues = countFiniteUnmaskedInTableColumn(t, ci);
+            const int nValues = countUnmaskedNumbersInTableColumn(t, ci);
             if (nValues > 0) {
                 N += nValues;
                 groups.push_back({ cn, nValues });
+            } else {
+                emptyGroups << cn;
             }
         }
         if (groups.size() < 2) {
@@ -3036,6 +3045,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                                                           "pooled within-group variance")
                                          : QString());
         }
+        if (!emptyGroups.isEmpty())
+            notices << groupsLeftOutNotice(emptyGroups);
         if (!notices.isEmpty())
             outResult[QStringLiteral("notice")] = notices.join(QLatin1Char(' '));
         outResult[QStringLiteral("comparisons")] = compArr;
@@ -3233,8 +3244,25 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         }
         outResult[QStringLiteral("statistic")] = safeJsonDouble(np.statistic);
         outResult[QStringLiteral("p_value")] = safeJsonDouble(np.pValue);
+        QStringList notices, emptyGroups, usedGroups;
         if (np.valid && std::isinf(np.statistic))
-            outResult[QStringLiteral("notice")] = kNoVariationNotice;
+            notices << kNoVariationNotice;
+        for (int ci : colIdxs) {
+            if (countUnmaskedNumbersInTableColumn(t, ci) == 0)
+                emptyGroups << t->colLabel(ci);
+            else
+                usedGroups << t->colLabel(ci);
+        }
+        if (np.valid && !emptyGroups.isEmpty())
+            notices << groupsLeftOutNotice(emptyGroups);
+        if (np.valid && usedGroups.size() > 2
+            && (nm == GraphStatsAndSurfaceFit::TestMannWhitneyU
+                || nm == GraphStatsAndSurfaceFit::TestWilcoxonSignedRank)) {
+            notices << QStringLiteral("This test compares two groups; not used: %1.")
+                               .arg(usedGroups.mid(2).join(QStringLiteral(", ")));
+        }
+        if (!notices.isEmpty())
+            outResult[QStringLiteral("notice")] = notices.join(QLatin1Char(' '));
         if (annMl && annG)
             outResult[QStringLiteral("annotated_graph")] = annMl->name();
         if (np.reportTable) {
@@ -3361,16 +3389,9 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         const bool threeP = optionalJsonBool(params, QStringLiteral("three_param"), false);
         const int minWeibullRows = threeP ? 3 : 2;
         int posFinite = 0;
-        if (Column *dc = t->column(dColIdx)) {
-            if (dc->columnMode() == SciDAVis::ColumnMode::Numeric) {
-                for (int r = 0; r < t->numRows(); ++r) {
-                    if (dc->isInvalid(r) || dc->isMasked(r))
-                        continue;
-                    const double v = dc->valueAt(r);
-                    if (std::isfinite(v) && v > 0.0)
-                        ++posFinite;
-                }
-            }
+        for (int r = 0; r < t->numRows(); ++r) {
+            if (unmaskedCellValue(t, r, dColIdx) > 0.0)
+                ++posFinite;
         }
         if (posFinite < minWeibullRows) {
             throwInvalidParams(
@@ -4124,9 +4145,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         for (int r = 0; r < t->numRows(); ++r) {
             bool okRow = true;
             for (int ci : colIdxs) {
-                Column *cc = t->column(ci);
-                if (!cc || cc->columnMode() != SciDAVis::ColumnMode::Numeric || cc->isInvalid(r)
-                    || cc->isMasked(r) || !std::isfinite(cc->valueAt(r))) {
+                if (std::isnan(unmaskedCellValue(t, r, ci))) {
                     okRow = false;
                     break;
                 }
@@ -4230,11 +4249,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         // the cells of each column, read once for all pairs (NaN: empty, masked or no number)
         std::vector<std::vector<double>> colVals(static_cast<size_t>(colIdxs.size()));
         for (int k = 0; k < colIdxs.size(); ++k) {
-            const Column *c = t->column(colIdxs[k]);
-            for (int r = 0; c && r < t->numRows(); ++r) {
-                const double v = !c->isInvalid(r) && !c->isMasked(r) ? t->cell(r, colIdxs[k]) : NAN;
-                colVals[static_cast<size_t>(k)].push_back(std::isfinite(v) ? v : NAN);
-            }
+            for (int r = 0; r < t->numRows(); ++r)
+                colVals[static_cast<size_t>(k)].push_back(unmaskedCellValue(t, r, colIdxs[k]));
         }
         auto countPairwiseValid = [&](int idxA, int idxB) -> int {
             if (idxA < 0 || idxA >= colIdxs.size() || idxB < 0 || idxB >= colIdxs.size())
@@ -4352,9 +4368,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         for (int r = 0; r < t->numRows(); ++r) {
             bool okRow = true;
             for (int ci : colIdxs) {
-                Column *cc = t->column(ci);
-                if (!cc || cc->columnMode() != SciDAVis::ColumnMode::Numeric || cc->isInvalid(r)
-                    || cc->isMasked(r) || !std::isfinite(cc->valueAt(r))) {
+                if (std::isnan(unmaskedCellValue(t, r, ci))) {
                     okRow = false;
                     break;
                 }
@@ -4397,13 +4411,11 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                 bool okRow = true;
                 std::vector<double> pt(size_t(D), 0.0);
                 for (int d = 0; d < D; ++d) {
-                    Column *cc = t->column(colIdxs[d]);
-                    if (!cc || cc->columnMode() != SciDAVis::ColumnMode::Numeric || cc->isInvalid(r)
-                        || cc->isMasked(r) || !std::isfinite(cc->valueAt(r))) {
+                    pt[size_t(d)] = unmaskedCellValue(t, r, colIdxs[d]);
+                    if (std::isnan(pt[size_t(d)])) {
                         okRow = false;
                         break;
                     }
-                    pt[size_t(d)] = cc->valueAt(r);
                 }
                 if (okRow) {
                     validRows.push_back(r);

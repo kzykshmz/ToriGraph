@@ -1200,11 +1200,15 @@ bool Graph::plotHistogram(Table *w, QStringList names, int startRow, int endRow)
     bool success = false;
     foreach (QString col, names) {
         Column *col_ptr = w->column(col);
-        if (!col_ptr || col_ptr->columnMode() != SciDAVis::ColumnMode::Numeric)
+        const bool isText = col_ptr && col_ptr->columnMode() == SciDAVis::ColumnMode::Text;
+        if (!col_ptr || (!isText && col_ptr->columnMode() != SciDAVis::ColumnMode::Numeric))
             continue;
 
         QwtHistogram *c = new QwtHistogram(w, col, startRow, endRow);
-        c->loadData();
+        if (!c->loadData() && isText) { // words only
+            delete c;
+            continue;
+        }
         c->setStyle(QwtPlotCurve::UserCurve);
 
         c_type.resize(++n_curves);

@@ -442,6 +442,7 @@ def test_anova_twoway_of_constant_cells(tg_app):
 
 def test_paired_plot_draws_the_pairs_as_one_curve(tg_app, tmp_path):
     """An arrow object per pair: 12,500 pairs took over a minute."""
+    tg_app.new_project(force=True)
     n = 3000
     rng = random.Random(2)
     a = [rng.gauss(50, 5) for _ in range(n)]
@@ -514,3 +515,82 @@ def test_weibull_box_says_which_error_it_shows(tg_app, tmp_path, mle):
         for w in ("error of the regression line only", "\u56de\u5e30\u76f4\u7dda\u306e\u8aa4\u5dee\u306e\u307f")
     )
     assert said is not mle
+
+
+# --------------------------------------------------------------------------------------------------
+# Text columns
+# --------------------------------------------------------------------------------------------------
+
+TEXT_GAPS = {3: "n/a", 10: "", 17: "-"}
+TEXT_CASES = {
+    "normality": lambda app: app.normality("T", "C"),
+    "outlier": lambda app: app.outlier("T", "C"),
+    "anova": lambda app: app.anova_oneway("T", ["A", "B", "C"]),
+    "anova_dunnett": lambda app: app.anova_oneway("T", ["A", "B", "C"], posthoc="dunnett", control="C"),
+    "anova_twoway": lambda app: app.anova_twoway("T", "G", "H", "C"),
+    "kruskal": lambda app: app.nonparametric("T", ["A", "B", "C"], test="kruskal_wallis"),
+    "wilcoxon": lambda app: app.nonparametric("T", ["A", "C"], test="wilcoxon"),
+    "paired": lambda app: app.paired_plot("T", "A", "C"),
+    "bland_altman": lambda app: app.bland_altman("T", "A", "C"),
+    "passing_bablok": lambda app: app.passing_bablok("T", "A", "C"),
+    "weibull": lambda app: app.weibull("T", "C"),
+    "weibull_censored": lambda app: app.weibull("T", "C", censor_col="E", mle=True),
+    "kaplan_meier": lambda app: app.kaplan_meier("T", "C", "E", group_col="H"),
+    "roc": lambda app: app.roc("T", "E", ["C"]),
+    "roc_two": lambda app: app.roc("T", "E", ["A", "C"]),
+    "pca": lambda app: app.pca("T", ["A", "B", "C"]),
+    "correlation": lambda app: app.correlation("T", ["A", "B", "C"]),
+    "spearman": lambda app: app.correlation("T", ["A", "B", "C"], method="spearman"),
+    "kmeans": lambda app: app.clustering("T", ["A", "C"], k=3),
+    "hierarchical": lambda app: app.clustering("T", ["A", "C"], k=3, method="hierarchical"),
+    "logistic": lambda app: app.fit_logistic("T", "C", "E"),
+    "mlr": lambda app: app.fit_mlr("T", ["B", "C"], "A"),
+    "box": lambda app: {"graph": app.plot_box("T", ["A", "C"]).name},
+    "violin": lambda app: {"graph": app.plot_violin("T", ["C"]).name},
+    "histogram": lambda app: {"graph": app.plot_histogram("T", ["C"]).name},
+    "histogram_bins": lambda app: {"graph": app.plot_histogram("T", ["G", "C"], bins=10).name},
+    "qq": lambda app: {"graph": app.plot_qq("T", "C").name},
+    "pareto": lambda app: {"graph": app.plot_pareto("T", "C").name},
+    "pie": lambda app: {"graph": app.plot_pie("T", "C").name},
+    "ternary": lambda app: {"graph": app.plot_ternary("T", "A", "B", "C").name},
+}
+
+
+@pytest.mark.parametrize("name", TEXT_CASES)
+def test_text_column_counts_like_the_same_numbers(tg_app, name):
+    """A column of text such as "5,812.30", with words and gaps, is the numeric column with empty cells."""
+
+    def run(text):
+        tg_app.new_project(force=True)
+        rows = len(DATA["A"])
+        cols = {k: [v * 100 for v in DATA[k]] if k in "ABC" else DATA[k] for k in "ABCEGH"}
+        tg_app.call("table.create", name="T", rows=rows, cols=len(cols), columns=list(cols))
+        for k, vals in cols.items():
+            tg_app.call("table.set_column_data", table="T", col=k, data=vals, mode="numeric")
+        gaps = [None if r in TEXT_GAPS else round(v, 2) for r, v in enumerate(cols["C"])]
+        words = [TEXT_GAPS[r] if v is None else f"{v:,.2f}" for r, v in enumerate(gaps)]
+        data, mode = (words, "text") if text else (gaps, "numeric")
+        tg_app.call("table.set_column_data", table="T", col="C", data=data, mode=mode)
+        return _numbers(tg_app, TEXT_CASES[name](tg_app))
+
+    want, got = run(False), run(True)
+    assert len(want) > 1
+    same = {k: v if v is None else pytest.approx(v, rel=1e-9, abs=1e-9) for k, v in want.items()}
+    bad = [(k, got.get(k), v) for k, v in want.items() if got.get(k) != same[k]]
+    assert got.keys() == want.keys() and not bad, bad[:12]
+
+
+def test_groups_without_a_value_are_named(tg_app):
+    """A group that cannot enter the test is named in the reply instead of vanishing."""
+    t = _table(tg_app, A=[5.1, 4.9, 5.3, 5.0], B=[5.6, 5.8, 5.5, 5.9], Empty=[None] * 4, Words=["x", "y", "z", "n/a"])
+    cols = ["A", "Empty", "B", "Words"]
+    res = tg_app.anova_oneway(t, cols)
+    assert res["df_between"] == 1 and "Empty, Words" in res["notice"]
+    res = tg_app.nonparametric(t, cols, test="kruskal_wallis")
+    assert res["ok"] and "Empty, Words" in res["notice"]
+    assert "notice" not in tg_app.anova_oneway(t, ["A", "B"])
+    assert "notice" not in tg_app.nonparametric(t, ["A", "B"], test="mann_whitney")
+    third = _table(tg_app, "Third", A=[1.0, 2.0, 3.0], B=[2.0, 3.0, 5.0], C=[9.0, 8.0, 7.0])
+    for test in ("mann_whitney", "wilcoxon"):
+        res = tg_app.nonparametric(third, ["A", "B", "C"], test=test)
+        assert "not used: C" in res["notice"], test

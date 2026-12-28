@@ -591,6 +591,10 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
 void closeAndDeleteEmptyPlot(ApplicationWindow *app, MultiLayer *ml);
 int countFiniteUnmaskedInTableColumn(Table *t, int colIdx, int optXIdx = -1);
 int countPlottableUnmaskedInTableColumn(Table *t, int colIdx, int optXIdx = -1);
+//! The number of a cell as the statistics read it, also from a text column: NaN if it is empty,
+//! masked or no number.
+double unmaskedCellValue(Table *t, int row, int colIdx);
+int countUnmaskedNumbersInTableColumn(Table *t, int colIdx);
 void applyInlineCurveStyleParams(Graph *g, int cIdx, const QJsonObject &params,
                                  bool applyColor = true);
 void sanitizeAllProjectFunctionCurves(ApplicationWindow *app);
