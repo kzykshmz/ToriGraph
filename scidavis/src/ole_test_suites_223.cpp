@@ -1122,6 +1122,46 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
         mw->setUiStyle(style, false);
     }
 
+    // 223r: the room for the result box must not squeeze the data into a fifth of the frame.
+    {
+        Table *t = mw->newTable(QStringLiteral("T223r"), 400, 3);
+        for (int i = 0; t && i < 400; ++i) {
+            if (i < 41) {
+                const double x = 0.25 * i;
+                t->setCell(i, 0, x);
+                t->setCell(i, 1, 20.0 + 1000.0 * std::exp(-0.5 * (x - 5.0) * (x - 5.0)));
+            }
+            // logistic quantiles: a bell-shaped histogram around 12
+            const double p = (i + 0.5) / 400.0;
+            t->setCell(i, 2, 12.0 + 1.4 * std::log(p / (1.0 - p)));
+        }
+        for (Graph::CurveType type : { Graph::Scatter, Graph::Histogram }) {
+            const int col = type == Graph::Histogram ? 2 : 1;
+            MultiLayer *ml = t ? mw->multilayerPlot(t, QStringList() << t->colName(col), type)
+                               : nullptr;
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            check223(g != nullptr, "223r: graph");
+            if (!g)
+                continue;
+            ml->applyStylePresetById(QStringLiteral("isij_85mm")); // page of one column
+            pump223();
+            const double before = upperY223(g);
+            mw->analyzeCurve(g, QStringLiteral("fitGauss"), g->curve(0)->title().text());
+            pump223();
+            const double after = upperY223(g);
+                check223(g->curves() == 2 && after <= 3.0 * before, "223r: Y range after the fit");
+            Legend *box = g->textMarkerKeys().isEmpty() ? nullptr
+                                                        : g->textMarker(g->textMarkerKeys().last());
+            check223(box && g->countRectCurveOverlapSamples(box->rect(), 2) == 0,
+                     "223r: the box covers no data");
+            for (int k = 1; k <= 4; ++k) {
+                t->setCell(20, col, t->cell(20, col) * (1.0 + 0.001 * k));
+                pump223();
+            }
+            check223(upperY223(g) <= 3.5 * before, "223r: Y range after calculating again");
+        }
+    }
+
     if (g223Failures == 0)
         std::cout << "[PASS] Suite 223 passed.\n";
     return g223Failures == 0 ? 0 : 1;

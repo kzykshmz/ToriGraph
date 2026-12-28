@@ -726,14 +726,9 @@ void finalizeRecalcGraphLayout(Graph *g, Legend *sumMrk, bool hasUserSummaryOrig
         const double maxAllowedYHi = (ySpanPre > 0.0 && std::isfinite(ySpanPre))
                 ? (yLoPre + 2.6 * ySpanPre)
                 : std::numeric_limits<double>::infinity();
-        auto canStillExpandY = [&]() -> bool {
-            if (!allowInitialExpand)
-                return false;
-            const QwtScaleDiv *cur = pw->axisScaleDiv(QwtPlot::yLeft);
-            return cur && cur->upperBound() < maxAllowedYHi - 1e-6;
-        };
 
-        CurveMathTools::placeCalloutAutoAvoid(g, box, 14, allowInitialExpand, true);
+        CurveMathTools::placeCalloutAutoAvoid(g, box, 14, allowInitialExpand, true,
+                                              maxAllowedYHi);
         g->replot();
 
         const QRect cRect0 = pw->canvas()->rect();
@@ -743,7 +738,8 @@ void finalizeRecalcGraphLayout(Graph *g, Legend *sumMrk, bool hasUserSummaryOrig
             const double savedX = box->xValue();
             const double savedY = box->yValue();
 
-            CurveMathTools::placeCalloutAutoAvoid(g, box, 6, canStillExpandY(), true);
+            CurveMathTools::placeCalloutAutoAvoid(g, box, 6, allowInitialExpand, true,
+                                                  maxAllowedYHi);
             g->replot();
             QFont fnt = box->font();
             double curPt = (fnt.pointSizeF() > 0.0) ? fnt.pointSizeF() : double(fnt.pointSize());
@@ -753,7 +749,13 @@ void finalizeRecalcGraphLayout(Graph *g, Legend *sumMrk, bool hasUserSummaryOrig
                 fnt.setPointSizeF(curPt);
                 fnt.setHintingPreference(QFont::PreferNoHinting);
                 box->setFont(fnt);
-                CurveMathTools::placeCalloutAutoAvoid(g, box, 6, canStillExpandY(), true);
+                CurveMathTools::placeCalloutAutoAvoid(g, box, 6, allowInitialExpand, true,
+                                                      maxAllowedYHi);
+                g->replot();
+            }
+            if (allowInitialExpand && hasCurveOverlap()) {
+                CurveMathTools::placeCalloutAutoAvoid(g, box, 6, true, true,
+                                                      yLoPre + 3.0 * ySpanPre);
                 g->replot();
             }
             if (!needsFrameOrLegendFix() && hasCurveOverlap()) {

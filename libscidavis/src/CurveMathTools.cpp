@@ -2420,7 +2420,8 @@ double matSciClipSegmentLengthInRect(double x0, double y0, double x1, double y1,
 }
 
 void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
-                               bool allowScaleExpand = true, bool preferUpperRight = false)
+                               bool allowScaleExpand = true, bool preferUpperRight = false,
+                               double maxYHigh = std::numeric_limits<double>::infinity())
 {
     if (!g || !box)
         return;
@@ -2872,7 +2873,8 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
                     const double snapped = loAligned
                             ? std::ceil((rawTarget - 1e-9 * ySpan) / step) * step
                             : yLo + std::ceil((rawTarget - yLo - 1e-9 * ySpan) / step) * step;
-                    if (snapped > yHi + 1e-4 * ySpan && snapped <= yLo + 2.25 * ySpan) {
+                    if (snapped > yHi + 1e-4 * ySpan && snapped <= yLo + 2.25 * ySpan
+                        && snapped <= maxYHigh) {
                         bool dup = false;
                         for (double existing : rawCands) {
                             if (std::fabs(existing - snapped) <= 1e-6 * step) {
@@ -3332,9 +3334,10 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
 } // namespace
 
 void CurveMathTools::placeCalloutAutoAvoid(Graph *g, Legend *box, int marginPx,
-                                          bool allowScaleExpand, bool preferUpperRight)
+                                          bool allowScaleExpand, bool preferUpperRight,
+                                          double maxYHigh)
 {
-    placeCalloutAutoAvoidImpl(g, box, marginPx, allowScaleExpand, preferUpperRight);
+    placeCalloutAutoAvoidImpl(g, box, marginPx, allowScaleExpand, preferUpperRight, maxYHigh);
 }
 
 CurveMathTools::ArrheniusResult CurveMathTools::createArrheniusPlot(

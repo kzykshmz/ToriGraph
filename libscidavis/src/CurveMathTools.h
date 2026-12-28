@@ -319,9 +319,10 @@ public:
     static void showWorkHardeningDialog(ApplicationWindow *app);
 
     //! Place a callout / summary Legend box inside the canvas while avoiding plotted data curves.
+    //! The Y axis is not widened beyond maxYHigh to make room.
     static void placeCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14,
-                                      bool allowScaleExpand = true,
-                                      bool preferUpperRight = false);
+                                      bool allowScaleExpand = true, bool preferUpperRight = false,
+                                      double maxYHigh = std::numeric_limits<double>::infinity());
 
     struct XRDPeakEntry {
         double twoThetaDeg = 0.0;
