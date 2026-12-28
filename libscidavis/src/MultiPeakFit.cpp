@@ -3093,7 +3093,8 @@ MultiPeakFit::computePeakSummary(const std::vector<double> &res) const
         rows[size_t(j)].height = height;
         rows[size_t(j)].area = area;
         rows[size_t(j)].areaPercent = 0.0;
-        rows[size_t(j)].baseline = y0;
+        // The height under the peak: a baseline subtracted before the fit is part of it.
+        rows[size_t(j)].baseline = y0 + evaluateSubtractedBaselineOnGrid({ xc }).front();
         totalAbsArea += std::abs(area);
     }
 

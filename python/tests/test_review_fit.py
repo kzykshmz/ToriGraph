@@ -1422,6 +1422,19 @@ def test_logistic_odds_ratio_is_never_made_up(tg_app, flip):
     assert res["convergence_message"] and not res.get("notes"), res
 
 
+@pytest.mark.parametrize("baseline", ["none", "constant", "linear", "als"])
+def test_peak_baseline_is_the_height_under_the_peak(tg_app, baseline):
+    rng = random.Random(5)
+    x = [0.05 * i for i in range(201)]
+    y = [300 + 5 * v + 100 * math.exp(-4 * math.log(2) * ((v - 4) / 1.2) ** 2) + rng.gauss(0, 0.5) for v in x]
+    g = tg_app.plot_xy(_table(tg_app, x=x, y=y), "x", ["y"]).name
+    res = tg_app.analyze_peaks(graph=g, curve=0, max_peaks=1, baseline=baseline, create_summary=True)
+    want = 320 if baseline in ("linear", "als") else 325  # a constant lies in the middle of the slope
+    assert res["peaks"][0]["baseline"] == pytest.approx(want, abs=8), res
+    summary = tg_app.table(res["summary_table"]).get_data_dict()
+    assert summary["y0"][0] == pytest.approx(res["peaks"][0]["baseline"])
+
+
 def parameters_read_by_the_server():
     """The parameter names that the handler of each RPC method reads, from the C++ sources."""
     sources = [
