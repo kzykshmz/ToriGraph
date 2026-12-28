@@ -4299,6 +4299,42 @@ QVector<int> buildSortPermutation(const Column *keyCol, int rows, bool ascending
     }
 }
 
+//! The formula of a cell moves with its row, and so does a cell without one: a value entered in a
+//! formula column would otherwise land on a row with a formula, which overwrites it.
+void sortFormulas(Column *col, const QVector<int> &perm)
+{
+    const int n = perm.size();
+    const QList<Interval<int>> oldIntervals = col->formulaIntervals();
+    QVector<QString> oldFormulas(n);
+    QList<Interval<int>> intervals;
+    QStringList formulas;
+    for (const Interval<int> &iv : oldIntervals) {
+        const QString formula = col->formula(iv.start());
+        for (int r = qMax(0, iv.start()); r <= iv.end() && r < n; ++r)
+            oldFormulas[r] = formula;
+    }
+    bool changed = false;
+    for (int k = 0; k < n; ++k) {
+        const QString &formula = oldFormulas.at(perm.at(k));
+        changed = changed || formula != oldFormulas.at(k);
+        if (k > 0 && formula == formulas.last()) {
+            intervals.last().setEnd(k);
+        } else {
+            intervals << Interval<int>(k, k);
+            formulas << formula;
+        }
+    }
+    if (!changed)
+        return;
+    for (const Interval<int> &iv : oldIntervals) { // rows the sort does not reach
+        if (iv.end() >= n) {
+            intervals << Interval<int>(qMax(n, iv.start()), iv.end());
+            formulas << col->formula(iv.end());
+        }
+    }
+    col->replaceFormulas(intervals, formulas);
+}
+
 void applySortPermutation(Column *col, const QVector<int> &perm)
 {
     if (!col || perm.isEmpty())
@@ -4407,6 +4443,7 @@ void applySortPermutation(Column *col, const QVector<int> &perm)
     if (!oldMasks.isEmpty() || anyNewMasked)
         col->replaceMaskedIntervals(
                 intervalsAfterSort(newMasked, oldMasks, qMax(oldRows, outRows)));
+    sortFormulas(col, perm);
 }
 
 } // namespace

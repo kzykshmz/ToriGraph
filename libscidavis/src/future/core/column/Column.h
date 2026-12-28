@@ -275,6 +275,12 @@ public:
     void setFormula(int row, QString formula);
     //! Clear all formulas
     void clearFormulas() override;
+    //! Replace all formulas in one Undo step: formulas.at(k) for the rows intervals.at(k)
+    /**
+     * The intervals must not overlap. One command for any number of them (see
+     * replaceInvalidIntervals).
+     */
+    void replaceFormulas(const QList<Interval<int>> &intervals, const QStringList &formulas);
     //@}
 
     //! \name type specific functions

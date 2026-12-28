@@ -496,6 +496,12 @@ void Column::clearFormulas()
     exec(new ColumnClearFormulasCmd(d_column_private));
 }
 
+void Column::replaceFormulas(const QList<Interval<int>> &intervals, const QStringList &formulas)
+{
+    exec(new ColumnReplaceFormulasCmd(d_column_private,
+                                      IntervalAttribute<QString>(intervals, formulas)));
+}
+
 void Column::enterValues(const QVector<QPair<int, double>> &cells)
 {
     if (!formulaIntervals().isEmpty()) {

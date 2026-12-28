@@ -2415,6 +2415,30 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225ad: a sort takes an entered value and a formula of a single cell along with its row
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Sort", { "A", "C", "D" }, { 3, 1, 4, 2 });
+        t->setCommand(1, QStringLiteral("A*2"));
+        t->setCommand(2, QStringLiteral("A*3"));
+        type225(t, 0, 1, QStringLiteral("100"));
+        t->column(1)->setFormula(1, QStringLiteral("A*7"));
+        t->recalculate(1, false);
+        is225(t, 1, "100 7 8 4; f 2 3 4", "225ad: before");
+        t->d_future_table->sortColumns(t->column(0), { t->column(0), t->column(1), t->column(2) }, true);
+        is225(t, 0, "1 2 3 4; f ", "225ad: sorted");
+        is225(t, 1, "7 4 100 8; f 1 2 4", "225ad: the entered value stays in its row");
+        is225(t, 2, "3 6 9 12; f 1 2 3 4", "225ad: plain formula");
+        t->setCell(0, 0, 10);
+        is225(t, 1, "70 4 100 8; f 1 2 4", "225ad: the formula of a single cell stays in its row");
+        t->d_future_table->undoStack()->undo();
+        t->d_future_table->undoStack()->undo();
+        is225(t, 1, "100 7 8 4; f 2 3 4", "225ad: Undo");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;
