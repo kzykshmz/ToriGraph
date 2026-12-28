@@ -232,6 +232,11 @@ public:
     int degreesOfFreedom() const;
     //! Standard error of parameter i; NaN when it cannot be estimated (e.g. dof <= 0)
     double parameterStdError(int i) const;
+    //! Significant digits (at least minDigits) that show a value down to the second digit of its
+    //! standard error: a position of 1580.463 +/- 0.011 is not "1580" with 4 digits.
+    static int digitsForError(double value, double error, int minDigits, int maxDigits = 12);
+    //! Parameter value for a log, box or legend, with the digits its standard error needs
+    QString parameterText(int i, double value, int minDigits) const;
     //! Two-sided Student-t confidence interval of parameter i; false when undefined
     bool parameterConfidenceInterval(int i, double level, double *lo, double *hi) const;
     //! Upper quantile of Student's t distribution: t such that P(T <= t) = p
@@ -567,6 +572,10 @@ protected:
     //! Optional worksheet source column names when fitting without a Graph (A-05)
     QString d_source_x_col;
     QString d_source_y_col;
+
+    //! Set by compareModels(): a model that stops improving on a long record is given up as not
+    //! converged instead of using up the iterations (100 s for 10000 points).
+    bool d_stop_when_stalled = false;
 
     //! Script used to evaluate user-defined functions.
     std::unique_ptr<Script> d_script;

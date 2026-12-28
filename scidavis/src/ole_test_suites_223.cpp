@@ -11,12 +11,15 @@
 #include "ApplicationWindow.h"
 #include "CurveMathTools.h"
 #include "FFT.h"
+#include "FunctionCurve.h"
 #include "Graph.h"
 #include "Legend.h"
+#include "Matrix.h"
 #include "MultiLayer.h"
 #include "MultiPeakFit.h"
 #include "NonLinearFit.h"
 #include "OriginGadgets.h"
+#include "PiecewiseAndRobustFit.h"
 #include "Table.h"
 #include "core/column/Column.h"
 
@@ -26,6 +29,8 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QLibrary>
+#include <QLocale>
+#include <QRegularExpression>
 
 #include <cmath>
 #include <limits>
@@ -472,6 +477,240 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
                              && nlf.convergenceMessage().contains(QStringLiteral("5")),
                      "223h: too few points are named");
         }
+    }
+
+    // 223i: a value is shown down to the second digit of its standard error: a peak at 1580.37 with
+    //       an error of 0.004 was written as "1580" (4 digits). The covariance matrix is stored
+    //       exactly.
+    {
+        const int n = 121;
+        Table *t = mw->newTable(QStringLiteral("T223i"), n, 2);
+        for (int i = 0; i < n; ++i) {
+            const double x = 1560.0 + 0.5 * i;
+            const double u = (x - 1580.37) / 4.2;
+            t->setCell(i, 0, x);
+            t->setCell(i, 1, 20.0 + 1234.5 * std::exp(-4.0 * std::log(2.0) * u * u)
+                               + 3.0 * std::sin(37.0 * i));
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g != nullptr, "223i: graph created");
+        if (!g)
+            return 1;
+        // Value and error after "name = ", "name peak centre = " and the like
+        auto shown = [](const QString &text, const QString &pattern, double &value, double &error) {
+            const QRegularExpressionMatch m =
+                    QRegularExpression(pattern
+                                       + QString::fromUtf8("([-0-9.e]+) *(?:±|\\+/-) *([-0-9.e]+)"))
+                            .match(text);
+            value = m.captured(1).toDouble();
+            error = m.captured(2).toDouble();
+            return m.hasMatch();
+        };
+        auto checkShown = [&](const QString &text, const QString &pattern, double value, double se,
+                              const char *what) {
+            double v = 0.0, e = 0.0;
+            const bool found = shown(text, pattern, v, e);
+            if (!found || !(std::abs(v - value) <= 0.1 * se) || !(std::abs(e - se) <= 0.05 * se)) {
+                std::cout << "[INFO] 223i want " << value << " +/- " << se << " in\n"
+                          << text.toStdString() << "\n";
+                check223(false, what);
+            }
+        };
+
+        const QString logBefore = mw->logInfo;
+        const bool writeLog = mw->writeFitResultsToLog;
+        mw->writeFitResultsToLog = true;
+        GaussFit fit(mw, g);
+        check223(fit.setDataFromCurve(g->curve(0)->title().text(), g), "223i: data set");
+        fit.fit();
+        mw->writeFitResultsToLog = writeLog;
+        const double xc = fit.results()[1], se = fit.parameterStdError(1);
+        check223(fit.converged() && std::abs(xc - 1580.37) < 0.05 && se > 1e-4 && se < 0.1,
+                 "223i: the fit itself");
+        const QString log = mw->logInfo.mid(logBefore.size());
+        checkShown(log, QStringLiteral("xc \\([^\n]*\\) = "), xc, se, "223i: results log");
+        const QRegularExpressionMatch ci =
+                QRegularExpression(QStringLiteral("xc \\([^\n]*\\[([0-9.]+), ([0-9.]+)\\]")).match(log);
+        double lo = 0.0, hi = 0.0;
+        check223(fit.parameterConfidenceInterval(1, 0.95, &lo, &hi) && ci.hasMatch()
+                         && std::abs(ci.captured(1).toDouble() - lo) < 0.1 * se
+                         && std::abs(ci.captured(2).toDouble() - hi) < 0.1 * se,
+                 "223i: confidence limits in the results log");
+        checkShown(log, QStringLiteral("\n1\t"), xc, se, "223i: peak list in the results log");
+        checkShown(fit.formatFitSummaryBoxText(), QStringLiteral("xc = "), xc, se,
+                   "223i: summary box");
+        checkShown(fit.legendInfo(), QStringLiteral("xc = "), xc, se, "223i: legend text");
+        {
+            GaussFit fixed(mw, g);
+            fixed.suppressCurveOutput(true);
+            check223(fixed.setDataFromCurve(g->curve(0)->title().text(), g), "223i: data set 2");
+            fixed.setParameterFixed(1, true);
+            fixed.setInitialGuess(1, 1580.3712);
+            fixed.fit();
+            check223(fixed.formatFitSummaryBoxText().contains(QStringLiteral("xc = 1580.3712 ")),
+                     "223i: a fixed value is shown as it was given");
+        }
+        Matrix *cov = fit.covarianceMatrix(QStringLiteral("Cov223i"));
+        check223(cov && std::abs(cov->cell(1, 1) / (se * se) - 1.0) < 1e-12,
+                 "223i: covariance matrix without rounding");
+
+        RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::QuickFit);
+        check223(roi != nullptr, "223i: quick fit gadget attached");
+        if (roi) {
+            roi->setTargetCurve(t->colName(1));
+            roi->setQuickFitModel(RoiGadgetTool::FitGauss);
+            roi->setRoiRect(QRectF(1560.0, 0.0, 60.0, 1400.0));
+            checkShown(roi->summaryText(), QStringLiteral("xc = "), xc, se, "223i: quick fit gadget");
+            RoiGadgetTool::clearGadget(g);
+        }
+    }
+
+    // 223j: numbers in text columns. With a decimal comma locale "0.125" was read as 125 (the point
+    //       as a separator of thousands).
+    {
+        struct TableReader : Filter
+        {
+            using Filter::tableSample;
+        };
+        const QLocale before;
+        for (const char *name : { "de_DE", "ja_JP" }) {
+            QLocale loc { QString::fromLatin1(name) };
+            loc.setNumberOptions(loc.numberOptions() | QLocale::OmitGroupSeparator);
+            QLocale::setDefault(loc);
+            const bool comma = loc.decimalPoint() == QLatin1Char(',');
+            Table *t = mw->newTable(QStringLiteral("T223j%1").arg(QLatin1String(name)), 40, 2);
+            t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+            for (int i = 0; i < 40; ++i) {
+                QString text = QString::number(1.0 + 0.125 * i, 'f', 3);
+                if (comma && i % 2)
+                    text.replace(QLatin1Char('.'), QLatin1Char(','));
+                t->column(0)->setTextAt(i, text);
+                t->setCell(i, 1, (i + (i % 7)) > 22 ? 1.0 : 0.0);
+            }
+            bool same = true;
+            for (int i = 0; i < 40; ++i)
+                same = same && std::abs(TableReader::tableSample(t, i, 0) - (1.0 + 0.125 * i)) < 1e-12;
+            check223(same, "223j: text cells read by an analysis");
+            const auto fit = PiecewiseAndRobustFit::runLogisticRegression(
+                    mw, t, t->colName(1), QStringList() << t->colName(0), true);
+            Table *numbers = mw->newTable(QStringLiteral("N223j%1").arg(QLatin1String(name)), 40, 2);
+            for (int i = 0; i < 40; ++i) {
+                numbers->setCell(i, 0, 1.0 + 0.125 * i);
+                numbers->setCell(i, 1, t->cell(i, 1));
+            }
+            const auto want = PiecewiseAndRobustFit::runLogisticRegression(
+                    mw, numbers, numbers->colName(1), QStringList() << numbers->colName(0), true);
+            check223(want.betas.size() == 2 && fit.betas.size() == 2
+                             && std::abs(fit.betas[1] - want.betas[1]) < 1e-9,
+                     "223j: logistic regression on a text column");
+            Table *pie = mw->newTable(QStringLiteral("P223j%1").arg(QLatin1String(name)), 2, 2);
+            pie->column(1)->setColumnMode(SciDAVis::ColumnMode::Text);
+            pie->column(1)->setTextAt(0, QStringLiteral("0.125"));
+            pie->column(1)->setTextAt(1, QStringLiteral("0.375"));
+            MultiLayer *ml = mw->newGraph(QStringLiteral("GP223j%1").arg(QLatin1String(name)));
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            if (g)
+                g->plotPie(pie, pie->colName(1), 0, 1);
+            const QwtPlotCurve *slices = (g && g->curves() == 1) ? g->curve(0) : nullptr;
+            check223(slices && slices->dataSize() == 2 && std::abs(slices->x(0) - 0.125) < 1e-12
+                             && std::abs(slices->x(1) - 0.375) < 1e-12,
+                     "223j: pie slices from a text column");
+        }
+        QLocale::setDefault(before);
+    }
+
+    // 223k: the report of a robust fit leaves cells without a value empty (they were 0, and the
+    //       quantile 0.5 for a fit that has none).
+    {
+        Table *t = mw->newTable(QStringLiteral("T223k"), 12, 2);
+        for (int i = 0; i < 12; ++i) {
+            t->setCell(i, 0, i);
+            t->setCell(i, 1, 2.0 * i + std::sin(37.0 * i));
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        for (bool quantile : { false, true }) {
+            const auto fit = PiecewiseAndRobustFit::fitRobustOrQuantileLinear(
+                    mw, g, t->colName(1),
+                    quantile ? PiecewiseAndRobustFit::QuantileReg
+                             : PiecewiseAndRobustFit::TukeyBisquare,
+                    0.25);
+            Table *r = fit.reportTable;
+            check223(r && r->numRows() == 6, "223k: report table");
+            if (!r)
+                continue;
+            bool empty = true;
+            for (int row = 2; row < 6; ++row)
+                empty = empty && r->column(2)->isInvalid(row);
+            check223(empty && !r->column(2)->isInvalid(0) && !r->column(2)->isInvalid(1),
+                     "223k: standard errors only where there are any");
+            check223(quantile ? r->cell(4, 1) == 0.25 : r->column(1)->isInvalid(4),
+                     "223k: the quantile only for a quantile regression");
+        }
+    }
+
+    // 223l: undo and reopening calculate a fit curve again from its formula: it must give back the
+    //       curve that was drawn, also at positions that are large against the width of the peak
+    //       (the parameters were written with 4 digits), and each logistic curve its own formula.
+    {
+        const int n = 121;
+        Table *t = mw->newTable(QStringLiteral("T223l"), n, 4);
+        for (int i = 0; i < n; ++i) {
+            const double x = 1560.0 + 0.5 * i;
+            const double u = (x - 1580.37) / 4.2;
+            const double y = 20.0 + 1234.5 * std::exp(-4.0 * std::log(2.0) * u * u);
+            t->setCell(i, 0, x);
+            t->setCell(i, 1, y + 3.0 * std::sin(37.0 * i));
+            t->setCell(i, 2, 0.5 * y + 3.0 * std::cos(41.0 * i));
+            t->setCell(i, 3, (i + 11 * (i % 7)) > 90 ? 1.0 : 0.0);
+        }
+        auto givenBack = [](Graph *g, int first, int want, const char *what) {
+            check223(g && g->curves() == first + want, what);
+            for (int k = first; g && k < g->curves(); ++k) {
+                auto *fc = dynamic_cast<FunctionCurve *>(g->curve(k));
+                check223(fc != nullptr, what);
+                if (!fc)
+                    continue;
+                const int points = fc->dataSize();
+                std::vector<double> x, y;
+                double size = 0.0;
+                for (int i = 0; i < points; ++i) {
+                    x.push_back(fc->x(i));
+                    y.push_back(fc->y(i));
+                    size = std::max(size, std::abs(fc->y(i)));
+                }
+                check223(fc->loadData(points) && fc->dataSize() == points, what);
+                double off = 0.0;
+                for (int i = 0; i < points && i < fc->dataSize(); ++i)
+                    off = std::max(off, std::abs(fc->y(i) - y[size_t(i)]));
+                if (!(off <= 1e-9 * size)) {
+                    std::cout << "[INFO] 223l " << fc->title().text().toStdString() << ": off by "
+                              << off << " of " << size << "\n";
+                    check223(false, what);
+                }
+            }
+        };
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1) << t->colName(2),
+                                            Graph::Scatter);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g && g->curves() == 2, "223l: graph created");
+        if (!g)
+            return 1;
+        {
+            NonLinearFit nlf(mw, g);
+            check223(nlf.setBuiltInModel(QStringLiteral("Gauss"))
+                             && nlf.setDataFromCurve(g->curve(0)->title().text(), g),
+                     "223l: model set");
+            nlf.guessInitialValues();
+            check223(nlf.fitGlobal(g->curvesList(), QVector<bool>{ false, false, false, false }),
+                     "223l: global fit");
+            givenBack(g, 2, 2, "223l: curves of the global fit");
+        }
+        const auto logit = PiecewiseAndRobustFit::runLogisticRegression(
+                mw, t, t->colName(3), QStringList() << t->colName(0), true);
+        givenBack(logit.probGraph ? logit.probGraph->activeGraph() : nullptr, 1, 4,
+                  "223l: curves of the logistic regression");
     }
 
     if (g223Failures == 0)

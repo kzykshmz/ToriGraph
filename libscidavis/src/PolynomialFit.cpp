@@ -32,6 +32,7 @@
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
 #include "Table.h"
+#include "table/AsciiTableImportFilter.h"
 #include "future/core/column/Column.h"
 
 #include <qwt_plot.h>
@@ -1088,7 +1089,24 @@ QString PolynomialFit::legendInfo()
     QString legend = "";
     const int dispPrec = qBound(3, d_prec, 5);
     if (show_legend) {
-        legend = "Y = " + QLocale().toString(d_results[0], 'g', dispPrec);
+        // Digits with which the equation gives the curve back over the data: a rounded coefficient
+        // may move it by 1/1000 of the height of the data (a slope at x = 45000 needs more digits
+        // than one at x = 1).
+        double xAbsMax = 0.0;
+        for (double x : d_x)
+            xAbsMax = std::max(xAbsMax, std::fabs(x));
+        double yLow = 0.0, yHigh = 0.0;
+        if (!d_y.empty()) {
+            const auto mm = std::minmax_element(d_y.begin(), d_y.end());
+            yLow = *mm.first;
+            yHigh = *mm.second;
+        }
+        auto coefficientText = [&](unsigned j) {
+            const double term = std::fabs(d_results[j]) * std::pow(xAbsMax, double(j));
+            return QLocale().toString(d_results[j], 'g',
+                                      digitsForError(term, 0.02 * (yHigh - yLow), dispPrec, 17));
+        };
+        legend = "Y = " + coefficientText(0);
         for (unsigned j = 1; j < d_p; j++) {
             double cj = d_results[j];
             if (cj >= 0 && !legend.isEmpty())
@@ -1096,10 +1114,9 @@ QString PolynomialFit::legendInfo()
             else if (cj < 0)
                 legend += " ";
 
-            QString s;
-            s.asprintf("%.5f", cj);
-            if (s != "1.00000")
-                legend += QLocale().toString(cj, 'g', dispPrec);
+            const QString s = coefficientText(j);
+            if (s != QLatin1String("1"))
+                legend += s;
 
             legend += "X";
             if (j > 1)
@@ -1477,11 +1494,8 @@ bool LinearFit::fitWithXYErrors(const QString &xErrColName, const QString &yErrC
             const QString text = col->textAt(row).trimmed();
             if (text.isEmpty())
                 return nan;
-            bool ok = false;
-            double v = QLocale().toDouble(text, &ok);
-            if (!ok)
-                v = QLocale::c().toDouble(text, &ok);
-            return ok ? v : nan;
+            double v = 0.0;
+            return AsciiTableImportFilter::parseCellNumber(text, v) ? v : nan;
         }
         if (col->dataType() == SciDAVis::TypeDouble)
             return col->valueAt(row);

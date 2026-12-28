@@ -1958,6 +1958,21 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
     struct FitData data = { d_x.size(), size_t(d_p), d_x.data(), d_y.data(), d_y_errors.data(),
                             this };
 
+    // See d_stop_when_stalled: chi^2 came down by less than 0.1 % in the last 25 iterations. The
+    // limit rises by as much every 25 iterations: a Gaussian on a decay moves its centre away
+    // without end, with less and less gain.
+    double chi2Before = std::numeric_limits<double>::infinity();
+    auto stalled = [&](const gsl_vector *residuals) {
+        if (!d_stop_when_stalled || iterations % 25 != 0)
+            return false;
+        double chi2 = 0.0;
+        gsl_blas_ddot(residuals, residuals, &chi2);
+        const bool noGain = std::isfinite(chi2Before)
+                && chi2 > (1.0 - 1e-3 * (iterations / 25)) * chi2Before;
+        chi2Before = chi2;
+        return noGain;
+    };
+
     const gsl_multifit_fdfsolver_type *T = nullptr;
     switch (d_solver) {
     case ScaledLevenbergMarquardt:
@@ -2245,6 +2260,11 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
                 status = GSL_SUCCESS;
                 break;
             }
+            if (stalled(s->f)) {
+                d_convergence = NoProgress;
+                status = GSL_SUCCESS;
+                break;
+            }
             status = GSL_CONTINUE;
         }
         if (status == GSL_CONTINUE) {
@@ -2482,6 +2502,11 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             break;
         }
         if (lmStepConverged(s, s->dx, s->x, d_tolerance)) {
+            status = GSL_SUCCESS;
+            break;
+        }
+        if (stalled(s->f)) {
+            d_convergence = NoProgress;
             status = GSL_SUCCESS;
             break;
         }
@@ -3483,10 +3508,12 @@ QString Fit::logFitInfo(const vector<double> &par, int iterations, int status,
     for (unsigned i = 0; i < d_p; i++) {
         const double se = parameterStdError(int(i));
         info += d_param_names[i] + " " + d_param_explain[i] + " = "
-                + QLocale().toString(par[i], 'g', d_prec) + " +/- " + fmtNum(se);
+                + parameterText(int(i), par[i], d_prec) + " +/- " + fmtNum(se);
         double lo = 0.0, hi = 0.0;
         if (!isParameterFixed(int(i)) && parameterConfidenceInterval(int(i), 0.95, &lo, &hi))
-            info += "   " + tr("95% CI") + " [" + fmtNum(lo) + ", " + fmtNum(hi) + "]";
+            info += "   " + tr("95% CI") + " ["
+                    + QLocale().toString(lo, 'g', digitsForError(lo, se, d_prec)) + ", "
+                    + QLocale().toString(hi, 'g', digitsForError(hi, se, d_prec)) + "]";
         info += "\n";
     }
     info += "--------------------------------------------------------------------------------------"
@@ -3682,6 +3709,23 @@ double Fit::pearsonR() const
     return d_line_pearson_r;
 }
 
+int Fit::digitsForError(double value, double error, int minDigits, int maxDigits)
+{
+    value = std::fabs(value);
+    if (!std::isfinite(value) || !std::isfinite(error) || !(value > 0.0) || !(error > 0.0))
+        return minDigits;
+    const double digits = std::floor(std::log10(value)) - std::floor(std::log10(error)) + 2.0;
+    return std::max(minDigits, int(std::min(digits, double(maxDigits))));
+}
+
+QString Fit::parameterText(int i, double value, int minDigits) const
+{
+    // A fixed value is exact.
+    const int digits = isParameterFixed(i) ? std::max(minDigits, 12)
+                                           : digitsForError(value, parameterStdError(i), minDigits);
+    return QLocale().toString(value, 'g', digits);
+}
+
 QString Fit::legendInfo()
 {
     const QString curveTitle =
@@ -3704,7 +3748,7 @@ QString Fit::legendInfo()
 
     for (unsigned i = 0; i < d_p; i++) {
         const double se = parameterStdError(int(i));
-        info += d_param_names[i] + " = " + QLocale().toString(d_results[i], 'g', dispPrec) + " +/- "
+        info += d_param_names[i] + " = " + parameterText(int(i), d_results[i], dispPrec) + " +/- "
                 + (std::isfinite(se) ? QLocale().toString(se, 'g', dispPrec)
                                      : QString::fromUtf8("—"))
                 + "\n";
@@ -4211,10 +4255,7 @@ Matrix *Fit::covarianceMatrix(const QString &matrixName)
                 m->setCell(i, j, nan);
             } else {
                 const double val = covScale * gsl_matrix_get(covar, i, j);
-                if (std::isfinite(val))
-                    m->setText(i, j, QLocale().toString(val, 'g', d_prec));
-                else
-                    m->setCell(i, j, nan);
+                m->setCell(i, j, std::isfinite(val) ? val : nan);
             }
         }
     }
@@ -4750,7 +4791,7 @@ double Fit::evaluate_d(const gsl_vector *x)
 typedef struct
 {
     Script *script;
-    QString param;
+    QByteArray param;
     bool success;
 } DiffData;
 
@@ -4758,7 +4799,7 @@ double Fit::evaluate_df_helper(double x, void *params)
 {
     DiffData *data = static_cast<DiffData *>(params);
     QPointer<Script> scriptGuard(data->script);
-    if (!scriptGuard || !scriptGuard->setDouble(x, (data->param).toUtf8())) {
+    if (!scriptGuard || !scriptGuard->setDouble(x, data->param)) {
         if (scriptGuard)
             scriptGuard->disconnect(SIGNAL(error(const QString &, const QString &, int)));
         data->success = false;
@@ -4942,7 +4983,7 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
         if (stepScale[j] > 0.0 || isParameterFixed(int(j)))
             continue;
         const double xj = gsl_vector_get(x, j);
-        data.param = d_param_names[j];
+        data.param = d_param_names[j].toUtf8();
         searchedStep[j] = searchStep(xj);
         if (self)
             d_script->setDouble(xj, d_param_names[j].toUtf8());
@@ -4958,7 +4999,7 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
         if (isParameterFixed(int(j)) || !(std::abs(xj) > 10.0 * (xMax - xMin)))
             continue;
         const double h = 1e-6 * std::max(std::abs(xj), stepScale[j]);
-        data.param = d_param_names[j];
+        data.param = d_param_names[j].toUtf8();
         const double limited = limitedStep(h, [&](double step, double &change, double &bend,
                                                   double &size) {
             for (size_t i = 0; i < d_x.size() && self; ++i) {
@@ -5012,7 +5053,7 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
                 continue;
             }
             const double xj = gsl_vector_get(x, j);
-            data.param = d_param_names[j];
+            data.param = d_param_names[j].toUtf8();
             bool ok = false;
             if (stepScale[j] > 0.0 || std::isfinite(stepLimit[j])) {
                 const double h = std::min(stepLimit[j],
@@ -5045,7 +5086,7 @@ int Fit::evaluate_df(const gsl_vector *x, gsl_matrix *J)
         const double xj = gsl_vector_get(x, j);
         const QByteArray name = d_param_names[j].toUtf8();
         const double h = 1e-6 * std::max(std::abs(xj), std::min(xStepScale, yStepScale));
-        data.param = d_param_names[j];
+        data.param = d_param_names[j].toUtf8();
         std::vector<double> column(d_x.size(), 0.0);
         double newErrorSq = 0.0;
         bool ok = true;
@@ -5173,8 +5214,11 @@ void Fit::insertFitFunctionCurve(const QString &name, std::vector<double> &x,
     c->setLogSpacing(logSpacedX(d_x.front(), d_x.back()));
 
     QString formula;
+    // Exact values: the curve is calculated again from this text by undo and on reopening.
     for (unsigned j = 0; j < d_p; j++)
-        formula += QString("%1=%2\n").arg(d_param_names[j]).arg(d_results[j], 0, 'g', d_prec);
+        formula += QString("%1=%2\n").arg(
+                d_param_names[j],
+                QString::number(d_results[j], 'g', QLocale::FloatingPointShortest));
     formula += "\n";
     formula += d_formula;
     c->setFormula(formula);
@@ -6372,7 +6416,7 @@ QString Fit::formatFitSummaryBoxText() const
                 ? d_param_names[int(i)]
                 : QStringLiteral("p%1").arg(i);
         QString pLine = pName + QStringLiteral(" = ")
-                + QLocale().toString(d_results[i], 'g', valPrec);
+                + parameterText(int(i), d_results[i], valPrec);
         if (isParameterFixed(int(i))) {
             pLine += QStringLiteral(" (") + tr("fixed") + QStringLiteral(")");
         } else if (covar) {
@@ -6584,6 +6628,7 @@ Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curve
         }
         if (maxIterations > 0)
             fitter->setMaximumIterations(maxIterations);
+        fitter->d_stop_when_stalled = fitter->d_x.size() >= 1000;
 
         fitter->fit();
         if (fitter->results().empty() || !std::isfinite(fitter->rss()))

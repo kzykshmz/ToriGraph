@@ -5072,12 +5072,23 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             if (fnLoaded && !sampledX.isEmpty()) {
                 // A formula that gives no number at all (the global fit curves of older files
                 // carry the bare expression without their parameter values, so every point is
-                // NaN) is drawn from the saved points instead, as when it cannot be read.
+                // NaN) is drawn from the saved points instead, as when it cannot be read. So is a
+                // curve that its formula does not give back: up to 1.1.0 a fit curve's formula
+                // had its parameters rounded to the digits of the results log, which moved a
+                // line at x = 45000 by many times the height of the data.
                 if (auto *fc = dynamic_cast<FunctionCurve *>(ag->curve(curveID))) {
                     bool anyFinite = false;
                     for (int k = 0; k < fc->dataSize() && !anyFinite; ++k)
                         anyFinite = std::isfinite(fc->x(k)) && std::isfinite(fc->y(k));
-                    if (!anyFinite)
+                    double yMax = 0.0;
+                    for (double y : sampledY)
+                        yMax = std::isfinite(y) ? std::max(yMax, std::fabs(y)) : yMax;
+                    bool asSaved = fc->dataSize() == sampledX.size();
+                    for (int k = 0; k < sampledY.size() && asSaved; ++k) {
+                        if (std::isfinite(sampledY[k]))
+                            asSaved = std::fabs(fc->y(k) - sampledY[k]) <= 1e-12 * yMax;
+                    }
+                    if (!anyFinite || !asSaved)
                         fc->setData(sampledX.constData(), sampledY.constData(), sampledX.size());
                 }
             }

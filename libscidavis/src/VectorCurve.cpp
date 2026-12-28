@@ -29,6 +29,7 @@
 #include "VectorCurve.h"
 #include "Plot.h"
 #include "core/column/Column.h"
+#include "table/AsciiTableImportFilter.h"
 
 #include <qwt_painter.h>
 #include <qwt_double_rect.h>
@@ -117,11 +118,8 @@ bool extractFiniteVectorValue(const Column *col, int row, double &outVal)
         const QString txt = col->textAt(row).trimmed();
         if (txt.isEmpty())
             return false;
-        bool ok = false;
-        double v = QLocale().toDouble(txt, &ok);
-        if (!ok)
-            v = QLocale::c().toDouble(txt, &ok);
-        if (!ok || !std::isfinite(v))
+        double v = 0.0;
+        if (!AsciiTableImportFilter::parseCellNumber(txt, v) || !std::isfinite(v))
             return false;
         outVal = v;
         return true;

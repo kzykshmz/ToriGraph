@@ -19,6 +19,7 @@
 #include "Plot.h"
 #include "PlotCurve.h"
 #include "Table.h"
+#include "table/AsciiTableImportFilter.h"
 #include "core/column/Column.h"
 
 #include <qwt_plot.h>
@@ -313,6 +314,14 @@ static QwtPlotCurve *addFittedLineToGraph(ApplicationWindow *app, Graph *g, cons
     return fc;
 }
 
+// exp(v), or NaN where the result is not a normal number (an odds ratio per metre of a crack
+// measured in millimetres can be exp(3600)).
+static double expInRange(double v)
+{
+    const double r = std::exp(v);
+    return std::isnormal(r) ? r : std::numeric_limits<double>::quiet_NaN();
+}
+
 // Normalized Hinge OLS Evaluator on u_i in [0, 1]:
 // y(u) = alpha0 + gamma1 * u + sum_{j=1}^{K} dGamma_j * max(0, u - tau_j)
 struct HingeContext
@@ -322,8 +331,108 @@ struct HingeContext
     int numKnots = 1;
     double minGap = 1e-4;
 
-    bool solveAtKnots(const std::vector<double> &tau, std::vector<double> &coeffsOut,
-                      double &rssOut) const
+    // For the search on long records: rssFromSums() takes the residual sum of squares for given
+    // knots from running sums instead of from a new fit to all n points (O(log n), not O(n)). It
+    // is correct to the rounding of the sums, so the search ends with evalObjective().
+    struct RunningSums
+    {
+        // lo[i]: sums over the points before i; hi[i]: over the points from i on. The abscissa
+        // counts from the near end (u or 1 - u), which keeps the short hinges exact.
+        struct Sum
+        {
+            double n = 0.0, t = 0.0, tt = 0.0, r = 0.0, tr = 0.0;
+            Sum plus(double ti, double ri) const
+            {
+                return { n + 1.0, t + ti, tt + ti * ti, r + ri, tr + ti * ri };
+            }
+        };
+        std::vector<Sum> lo, hi;
+        double uMean = 0.0, uVar = 0.0; // uVar: sum of (u - uMean)^2
+        double rssLine = 0.0;           // of the straight line, whose residuals r are used
+    };
+    RunningSums sums;
+
+    void prepareSums()
+    {
+        const size_t n = u.size();
+        double yMean = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            sums.uMean += u[i] / double(n);
+            yMean += y[i] / double(n);
+        }
+        double uy = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            const double du = u[i] - sums.uMean;
+            sums.uVar += du * du;
+            uy += du * (y[i] - yMean);
+        }
+        std::vector<double> r(n);
+        for (size_t i = 0; i < n; ++i) {
+            r[i] = (y[i] - yMean) - uy / sums.uVar * (u[i] - sums.uMean);
+            sums.rssLine += r[i] * r[i];
+        }
+        sums.lo.resize(n + 1);
+        sums.hi.resize(n + 1);
+        for (size_t i = 0; i < n; ++i)
+            sums.lo[i + 1] = sums.lo[i].plus(u[i], r[i]);
+        for (size_t i = n; i-- > 0;)
+            sums.hi[i] = sums.hi[i + 1].plus(1.0 - u[i], r[i]);
+    }
+
+    double rssFromSums(const std::vector<double> &tau) const
+    {
+        // Beside a straight line, max(0, u - tau) and max(0, tau - u) are the same term: use the
+        // one with the fewer points.
+        struct Hinge
+        {
+            bool left;
+            double s;               // tau from the end the hinge is on
+            const RunningSums::Sum *sum;
+            double one, lin, rhs;   // products with 1, u - uMean and the residuals
+        };
+        Hinge h[2];
+        const size_t K = tau.size();
+        for (size_t j = 0; j < K; ++j) {
+            const size_t m = size_t(std::lower_bound(u.begin(), u.end(), tau[j]) - u.begin());
+            Hinge &q = h[j];
+            q.left = tau[j] < 0.5;
+            q.s = q.left ? tau[j] : 1.0 - tau[j];
+            q.sum = q.left ? &sums.lo[m] : &sums.hi[m];
+            const RunningSums::Sum &a = *q.sum;
+            const double mean = q.left ? sums.uMean : 1.0 - sums.uMean;
+            q.one = q.s * a.n - a.t;
+            q.lin = (q.s + mean) * a.t - a.tt - q.s * mean * a.n;
+            if (!q.left)
+                q.lin = -q.lin;
+            q.rhs = q.s * a.r - a.tr;
+        }
+        const double n = double(u.size());
+        const auto product = [&](const Hinge &a, const Hinge &b) {
+            double p = 0.0;
+            if (a.left == b.left) {
+                const RunningSums::Sum &c = (a.s < b.s) ? *a.sum : *b.sum;
+                p = a.s * b.s * c.n - (a.s + b.s) * c.t + c.tt;
+            } // else the knots are in order and the terms have no point in common
+            return p - a.one * b.one / n - a.lin * b.lin / sums.uVar;
+        };
+        const double g00 = product(h[0], h[0]);
+        double gain = 0.0;
+        if (!(g00 > 0.0))
+            return std::numeric_limits<double>::infinity();
+        if (K == 1) {
+            gain = h[0].rhs * h[0].rhs / g00;
+        } else {
+            const double g01 = product(h[0], h[1]), g11 = product(h[1], h[1]);
+            const double rest = g11 - g01 * g01 / g00;
+            if (!(rest > 1e-12 * g11))
+                return std::numeric_limits<double>::infinity();
+            const double r1 = h[1].rhs - g01 / g00 * h[0].rhs;
+            gain = h[0].rhs * h[0].rhs / g00 + r1 * r1 / rest;
+        }
+        return std::max(0.0, sums.rssLine - gain);
+    }
+
+    bool knotsAllowed(const std::vector<double> &tau) const
     {
         const size_t n = u.size();
         const size_t K = tau.size();
@@ -348,15 +457,22 @@ struct HingeContext
         for (size_t seg = 0; seg <= K; ++seg) {
             const double segLo = (seg == 0) ? -1.0 : tau[seg - 1];
             const double segHi = (seg == K) ? 2.0 : tau[seg];
-            int cnt = 0;
-            for (size_t i = 0; i < n; ++i) {
-                if (u[i] >= segLo - 1e-12 && u[i] <= segHi + 1e-12)
-                    ++cnt;
-            }
-            const int req = (seg == 0 || seg == K) ? 2 : 2;
-            if (cnt < req)
+            // u is in ascending order
+            const auto first = std::lower_bound(u.begin(), u.end(), segLo - 1e-12);
+            if (std::upper_bound(first, u.end(), segHi + 1e-12) - first < 2)
                 return false;
         }
+        return true;
+    }
+
+    bool solveAtKnots(const std::vector<double> &tau, std::vector<double> &coeffsOut,
+                      double &rssOut) const
+    {
+        if (!knotsAllowed(tau))
+            return false;
+        const size_t n = u.size();
+        const size_t K = tau.size();
+        const size_t p = K + 2;
 
         gsl_matrix *X = gsl_matrix_alloc(n, p);
         gsl_vector *Y = gsl_vector_alloc(n);
@@ -414,6 +530,8 @@ struct HingeContext
 
     double evalObjective(const std::vector<double> &tau) const
     {
+        if (!sums.lo.empty())
+            return knotsAllowed(tau) ? rssFromSums(tau) : std::numeric_limits<double>::infinity();
         std::vector<double> c;
         double rss = std::numeric_limits<double>::infinity();
         if (!solveAtKnots(tau, c, rss) || !std::isfinite(rss))
@@ -665,6 +783,11 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
     double bestRss = std::numeric_limits<double>::infinity();
     bool haveBest = false;
 
+    // The search below takes n fits to n points and more: 65 s for 20000 points.
+    const bool longRecord = n > 2000;
+    if (longRecord)
+        ctx.prepareSums();
+
     if (S == 2) {
         struct IntervalCand {
             double lo;
@@ -721,6 +844,18 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
             bestTau[0] = xWideOpt;
             haveBest = true;
         }
+        if (longRecord && haveBest) {
+            ctx.sums = HingeContext::RunningSums();
+            bestRss = ctx.evalObjective(bestTau);
+            const double half = 1e-4 * (tauHi - tauLo);
+            double xOpt = bestTau[0];
+            const double fOpt = goldenSectionMinimize1D(ctx, std::max(tauLo, bestTau[0] - half),
+                                                        std::min(tauHi, bestTau[0] + half), xOpt);
+            if (fOpt < bestRss) {
+                bestRss = fOpt;
+                bestTau[0] = xOpt;
+            }
+        }
     } else {
         struct PairSeed {
             double t1;
@@ -751,8 +886,7 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
             haveBest = true;
         }
 
-        const size_t nStarts = std::min<size_t>(seeds.size(), 6);
-        for (size_t sIdx = 0; sIdx < nStarts; ++sIdx) {
+        const auto descend = [&](double t1, double t2, double step) {
             gsl_multimin_function fn;
             fn.n = 2;
             fn.f = &HingeContext::gslSimplexFn;
@@ -765,11 +899,11 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
                     gsl_vector_free(ss);
                 if (x0)
                     gsl_vector_free(x0);
-                continue;
+                return;
             }
-            gsl_vector_set(x0, 0, seeds[sIdx].t1);
-            gsl_vector_set(x0, 1, seeds[sIdx].t2);
-            gsl_vector_set_all(ss, 0.03 * (tauHi - tauLo));
+            gsl_vector_set(x0, 0, t1);
+            gsl_vector_set(x0, 1, t2);
+            gsl_vector_set_all(ss, step * (tauHi - tauLo));
 
             gsl_multimin_fminimizer *sim =
                     gsl_multimin_fminimizer_alloc(gsl_multimin_fminimizer_nmsimplex2, 2);
@@ -793,6 +927,14 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
             }
             gsl_vector_free(ss);
             gsl_vector_free(x0);
+        };
+        const size_t nStarts = std::min<size_t>(seeds.size(), 6);
+        for (size_t sIdx = 0; sIdx < nStarts; ++sIdx)
+            descend(seeds[sIdx].t1, seeds[sIdx].t2, 0.03);
+        if (longRecord && haveBest) {
+            ctx.sums = HingeContext::RunningSums();
+            bestRss = ctx.evalObjective(bestTau);
+            descend(bestTau[0], bestTau[1], 1e-4);
         }
     }
 
@@ -1420,7 +1562,8 @@ PiecewiseAndRobustFit::fitPiecewiseLinear(ApplicationWindow *app, Graph *g,
             const double bpSE = (j < res.breakpointsXSE.size()) ? res.breakpointsXSE[j] : 0.0;
             lines << QObject::tr("Breakpoint %1: X = %2 ± %3, Y = %4")
                              .arg(j + 1)
-                             .arg(res.breakpointsX[j], 0, 'g', 6)
+                             .arg(res.breakpointsX[j], 0, 'g',
+                                  Fit::digitsForError(res.breakpointsX[j], bpSE, 6))
                              .arg(bpSE, 0, 'g', 4)
                              .arg(res.breakpointsY[j], 0, 'g', 6);
         }
@@ -1538,10 +1681,11 @@ PiecewiseAndRobustFit::fitRobustOrQuantileLinear(ApplicationWindow *app, Graph *
             return std::isfinite(v) ? QString::number(v, 'g', 4) : QObject::tr("n/a");
         };
         lines << QObject::tr("Slope = %1 ± %2")
-                         .arg(res.slope, 0, 'g', 6)
+                         .arg(res.slope, 0, 'g', Fit::digitsForError(res.slope, res.slopeSE, 6))
                          .arg(seText(res.slopeSE));
         lines << QObject::tr("Intercept = %1 ± %2")
-                         .arg(res.intercept, 0, 'g', 6)
+                         .arg(res.intercept, 0, 'g',
+                              Fit::digitsForError(res.intercept, res.interceptSE, 6))
                          .arg(seText(res.interceptSE));
         lines << QObject::tr("MAD Scale = %1").arg(res.scaleMAD, 0, 'g', 5);
         if (!res.converged)
@@ -1580,20 +1724,17 @@ PiecewiseAndRobustFit::fitRobustOrQuantileLinear(ApplicationWindow *app, Graph *
 
         tbl->column(0)->setTextAt(2, QStringLiteral("MAD_Scale"));
         setNumOrInvalid(2, 1, res.scaleMAD);
-        tbl->column(2)->setValueAt(2, 0.0);
 
         tbl->column(0)->setTextAt(3, QStringLiteral("N_Points"));
         tbl->column(1)->setValueAt(3, double(n));
-        tbl->column(2)->setValueAt(3, 0.0);
 
         tbl->column(0)->setTextAt(4, QStringLiteral("Quantile_Tau"));
-        tbl->column(1)->setValueAt(4, (method == QuantileReg) ? clampedQuantileTau(quantileTau)
-                                                              : 0.5);
-        tbl->column(2)->setValueAt(4, 0.0);
+        setNumOrInvalid(4, 1, (method == QuantileReg) ? clampedQuantileTau(quantileTau) : qQNaN());
 
         tbl->column(0)->setTextAt(5, QStringLiteral("Converged"));
         tbl->column(1)->setValueAt(5, res.converged ? 1.0 : 0.0);
-        tbl->column(2)->setValueAt(5, 0.0);
+        for (int row = 2; row < 6; ++row) // no standard error
+            tbl->column(2)->setInvalid(row, true);
 
         res.reportTable = tbl;
     }
@@ -2330,11 +2471,8 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
             valOut = v;
             return true;
         }
-        bool okNum = false;
-        double v = QLocale().toDouble(rawTxt, &okNum);
-        if (!okNum)
-            v = rawTxt.toDouble(&okNum);
-        if (!okNum || !std::isfinite(v))
+        double v = 0.0;
+        if (!AsciiTableImportFilter::parseCellNumber(rawTxt, v) || !std::isfinite(v))
             return false;
         valOut = v;
         return true;
@@ -2715,7 +2853,12 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
         const double bj = gamma[size_t(j + 1)] / xScale[size_t(j)];
         res.betas[j + 1] = bj;
         res.betas[0] -= bj * xMean[size_t(j)];
-        res.oddsRatios[j] = std::exp(std::clamp(bj, -500.0, 500.0));
+        res.oddsRatios[j] = expInRange(bj);
+        if (std::isfinite(bj) && std::isnan(res.oddsRatios[j])) {
+            res.notes << QObject::tr("The odds ratio per unit of %1 is beyond the range of numbers "
+                                     "(ln OR = %2). Give %1 in a smaller unit.")
+                                 .arg(xLabels[j], QLocale().toString(bj, 'g', 6));
+        }
     }
 
     const double nanSE = std::numeric_limits<double>::quiet_NaN();
@@ -2755,6 +2898,8 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
     for (int j = 1; j < p && fisherInvertible; ++j)
         ridgeDecides = ridgeDecides || covGamma[size_t(j)][size_t(j)] * ridgeLambda > 1e-2;
     res.separated = allOnTheirSide || ridgeDecides;
+    if (res.separated)
+        res.notes.clear(); // a smaller unit does not help there
     res.converged = mleConverged && fisherInvertible && !res.separated;
 
     // Create Report Worksheet
@@ -2810,10 +2955,8 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                     const double se = res.stdErrors[r];
                     setNumOrInvalid(r, 5, res.oddsRatios[r - 1]);
                     if (fisherInvertible && std::isfinite(b) && std::isfinite(se)) {
-                        tbl->column(6)->setValueAt(
-                                r, std::exp(std::clamp(b - z95 * se, -500.0, 500.0)));
-                        tbl->column(7)->setValueAt(
-                                r, std::exp(std::clamp(b + z95 * se, -500.0, 500.0)));
+                        setNumOrInvalid(r, 6, expInRange(b - z95 * se));
+                        setNumOrInvalid(r, 7, expInRange(b + z95 * se));
                     } else {
                         tbl->column(6)->setInvalid(r, true);
                         tbl->column(7)->setInvalid(r, true);
@@ -2971,24 +3114,42 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                         }
                     }
 
+                    // The curves are calculated again from their formulas by undo and on
+                    // reopening. Against several predictors the limits have none (the saved
+                    // points are drawn).
+                    const auto num = [](double v) {
+                        return QString::number(v, 'g', QLocale::FloatingPointShortest);
+                    };
+                    const auto formulaOf = [&](double z) {
+                        if (k != 1)
+                            return QString();
+                        QString eta = QStringLiteral("(%1)+(%2)*x")
+                                              .arg(num(res.betas[0]), num(res.betas[1]));
+                        if (z != 0.0)
+                            eta += QStringLiteral("+(%1)*sqrt((%2)+2*x*(%3)+x*x*(%4))")
+                                           .arg(num(z), num(covBeta[0][0]), num(covBeta[0][1]),
+                                                num(covBeta[1][1]));
+                        return QStringLiteral("1/(1+exp(-(%1)))").arg(eta);
+                    };
                     auto attachCurve = [&](const QString &name, const std::vector<double> &yvCurve,
-                                           const QPen &pen) {
+                                           const QPen &pen, double z) {
                         FunctionCurve *fc = new FunctionCurve(
                                 app, FunctionCurve::Normal, gp->generateFunctionName(name));
                         fc->setPen(pen);
                         fc->setData(gx.data(), yvCurve.data(), nGrid);
                         fc->setRange(tMin, tMax);
+                        fc->setFormula(formulaOf(z));
                         gp->insertPlotItem(fc, Graph::Line);
                         gp->addFitCurve(fc);
                     };
 
                     attachCurve(QStringLiteral("Logistic_P"), gyProb,
-                                QPen(QColor(215, 25, 28), 2, Qt::SolidLine));
+                                QPen(QColor(215, 25, 28), 2, Qt::SolidLine), 0.0);
                     if (plotCI) {
                         attachCurve(QStringLiteral("Logistic_95CI_Lower"), gyLo,
-                                    QPen(QColor(0, 114, 178), 1, Qt::DashLine));
+                                    QPen(QColor(0, 114, 178), 1, Qt::DashLine), -z95);
                         attachCurve(QStringLiteral("Logistic_95CI_Upper"), gyHi,
-                                    QPen(QColor(0, 114, 178), 1, Qt::DashLine));
+                                    QPen(QColor(0, 114, 178), 1, Qt::DashLine), z95);
                     }
 
                     // P = 0.5 decision threshold reference line
@@ -2999,6 +3160,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                     const double hy[2] = { 0.5, 0.5 };
                     halfLn->setData(hx, hy, 2);
                     halfLn->setRange(tMin, tMax);
+                    halfLn->setFormula(QStringLiteral("0.5"));
                     gp->insertPlotItem(halfLn, Graph::Line);
 
                     gp->setTitle(QObject::tr("Binary Logistic Regression (McFadden R² = %1, LR p = %2)")
@@ -3024,7 +3186,11 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                     summaryLines << QObject::tr("McFadden R² = %1, AIC = %2")
                                             .arg(res.mcFaddenR2, 0, 'f', 4)
                                             .arg(res.aic, 0, 'g', 6);
-                    if (k == 1) {
+                    if (k == 1 && std::isnan(res.oddsRatios[0])) {
+                        summaryLines << QObject::tr("ln OR(%1) = %2")
+                                                .arg(xLabels[0])
+                                                .arg(res.betas[1], 0, 'g', 5);
+                    } else if (k == 1) {
                         summaryLines << QObject::tr("OR(%1) = %2")
                                                 .arg(xLabels[0])
                                                 .arg(res.oddsRatios[0], 0, 'g', 5);

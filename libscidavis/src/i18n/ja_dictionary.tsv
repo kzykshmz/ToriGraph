@@ -4584,6 +4584,7 @@ The name you chose is not valid: only letters and digits are allowed!	指定さ�
 The number of columns you've entered is greater than the number of graphs (%1)!	指定された列数がレイヤ数 (%1) を超えています。
 The number of points must be positive!	データ点数は正の値である必要があります。
 The number of rows you've entered is greater than the number of graphs (%1)!	指定された行数がレイヤ数 (%1) を超えています。
+The odds ratio per unit of %1 is beyond the range of numbers (ln OR = %2). Give %1 in a smaller unit.	%1 の1単位あたりのオッズ比は、数値で表せる範囲を超えています (ln OR = %2)。%1 をもっと小さい単位で与えてください。
 The original (corrupt) file is being left untouched, in case you want to try rescuing data manually. If you want to continue working with the automatically restored backup copy, you have to explicitly overwrite the original file.	元の破損ファイルは手動復旧用にそのまま残されています。自動復元されたバックアップで作業を続ける場合は、明示的に上書き保存してください。
 The plugin does not implement a %1 method necessary for Levenberg-Marquardt fitting.	プラグインにレーベンバーグ・マルカート法に必要なメソッド %1 が実装されていません。
 The plugin does not implement a %1 method necessary for simplex fitting.	プラグインにシンプレックス法に必要なメソッド %1 が実装されていません。
@@ -5257,6 +5258,7 @@ ln(Strength / Life)	ln(強度 / 寿命)
 ln(k * T)	修正アレニウス ln(k * T)
 ln(k)	対数速度定数 ln(k)
 ln(x):\n Calculate natural logarithm log_e.	ln(x):\n 自然対数 log_e(x) を計算します。
+ln OR(%1) = %2	オッズ比の対数 ln OR(%1) = %2
 log(x):\n Calculate decimal logarithm log_10.	log(x):\n 常用対数 log_10(x) を計算します。
 log10(f / Hz)	対数周波数 log10(f / Hz)
 log10(x):\n Calculate decimal logarithm log_10.	log10(x):\n 常用対数 log_10(x) を計算します。

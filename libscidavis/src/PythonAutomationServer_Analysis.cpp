@@ -2208,7 +2208,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                                     ? sumTbl->column(3)->valueAt(rowIdx)
                                     : 0.0;
                             fullFormula +=
-                                    QStringLiteral("%1=%2\n").arg(pNames[j]).arg(pv, 0, 'g', 15);
+                                    QStringLiteral("%1=%2\n")
+                                            .arg(pNames[j])
+                                            .arg(pv, 0, 'g', QLocale::FloatingPointShortest);
                         }
                         fullFormula += QLatin1Char('\n');
                         fullFormula += rawExpr;
@@ -2266,14 +2268,14 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (auto *fc = dynamic_cast<FunctionCurve *>(pw.fittedCurve)) {
             if (!pw.slopes.isEmpty()) {
                 QString expr = QStringLiteral("(%1)+(%2)*x")
-                                       .arg(pw.intercept0, 0, 'g', 15)
-                                       .arg(pw.slopes[0], 0, 'g', 15);
+                                       .arg(pw.intercept0, 0, 'g', QLocale::FloatingPointShortest)
+                                       .arg(pw.slopes[0], 0, 'g', QLocale::FloatingPointShortest);
                 for (int j = 0; j + 1 < pw.slopes.size() && j < pw.breakpointsX.size(); ++j) {
                     const double dSlope = pw.slopes[j + 1] - pw.slopes[j];
                     const double bp = pw.breakpointsX[j];
                     expr += QStringLiteral("+(%1)*0.5*((x-(%2))+abs(x-(%2)))")
-                                    .arg(dSlope, 0, 'g', 15)
-                                    .arg(bp, 0, 'g', 15);
+                                    .arg(dSlope, 0, 'g', QLocale::FloatingPointShortest)
+                                    .arg(bp, 0, 'g', QLocale::FloatingPointShortest);
                 }
                 fc->setFunctionType(FunctionCurve::Normal);
                 fc->setVariable(QStringLiteral("x"));
@@ -2344,8 +2346,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                     fc->setRange(PlotCurve::dataPoint(fc, 0).x(),
                                  PlotCurve::dataPoint(fc, fc->dataSize() - 1).x());
                 fc->setFormula(QStringLiteral("(%1)+(%2)*x")
-                                       .arg(rq.intercept, 0, 'g', 15)
-                                       .arg(rq.slope, 0, 'g', 15));
+                                       .arg(rq.intercept, 0, 'g', QLocale::FloatingPointShortest)
+                                       .arg(rq.slope, 0, 'g', QLocale::FloatingPointShortest));
             }
             sanitizeGraphFunctionCurves(d_app, g);
             enforceArialGraphFonts(g);
@@ -2519,8 +2521,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 fc->setRange(PlotCurve::dataPoint(fc, 0).x(),
                                  PlotCurve::dataPoint(fc, fc->dataSize() - 1).x());
             fc->setFormula(QStringLiteral("(%1)+(%2)*x")
-                                   .arg(rf.intercept, 0, 'g', 15)
-                                   .arg(rf.slope, 0, 'g', 15));
+                                   .arg(rf.intercept, 0, 'g', QLocale::FloatingPointShortest)
+                                   .arg(rf.slope, 0, 'g', QLocale::FloatingPointShortest));
         }
         sanitizeGraphFunctionCurves(d_app, g);
         enforceArialGraphFonts(g);
@@ -2575,22 +2577,6 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             for (Graph *lg : lr.probGraph->layersList()) {
                 if (!lg)
                     continue;
-                if (lr.betas.size() == 2) {
-                    for (int ci = 0; ci < lg->curves(); ++ci) {
-                        if (auto *fc = dynamic_cast<FunctionCurve *>(lg->plotItem(ci))) {
-                            if (fc->formulas().isEmpty() || fc->formulas().first().trimmed().isEmpty()) {
-                                fc->setFunctionType(FunctionCurve::Normal);
-                                fc->setVariable(QStringLiteral("x"));
-                                if (fc->dataSize() >= 2)
-                                    fc->setRange(PlotCurve::dataPoint(fc, 0).x(),
-                                 PlotCurve::dataPoint(fc, fc->dataSize() - 1).x());
-                                fc->setFormula(QStringLiteral("1/(1+exp(-((%1)+(%2)*x)))")
-                                                       .arg(lr.betas[0], 0, 'g', 15)
-                                                       .arg(lr.betas[1], 0, 'g', 15));
-                            }
-                        }
-                    }
-                }
                 sanitizeGraphFunctionCurves(d_app, lg);
                 enforceArialGraphFonts(lg);
                 lg->replot();
@@ -2628,6 +2614,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("wald_z")] = toJsonArray(lr.waldZ);
         outResult[QStringLiteral("p_values")] = toJsonArray(lr.pValues);
         outResult[QStringLiteral("odds_ratios")] = toJsonArray(lr.oddsRatios);
+        if (!lr.notes.isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(lr.notes);
         outResult[QStringLiteral("auc")] = safeJsonDouble(roc.auc);
         outResult[QStringLiteral("log_likelihood")] = safeJsonDouble(lr.logLikelihood);
         outResult[QStringLiteral("lr_chi2")] = safeJsonDouble(lr.lrChi2);

@@ -67,6 +67,7 @@
 #include "MultiLayer.h"
 #include "EmfPaintDevice.h"
 #include "MyParser.h"
+#include "table/AsciiTableImportFilter.h"
 #include <algorithm>
 #include <limits>
 #include <mutex>
@@ -1002,10 +1003,7 @@ void Graph::plotPie(Table *w, const QString &name, int startRow, int endRow)
         if (!y_col_ptr->isInvalid(row) && !y_col_ptr->isMasked(row)) {
             double val = 0.0;
             if (yColType == SciDAVis::ColumnMode::Text) {
-                QString yval = y_col_ptr->textAt(row);
-                bool valid_data = true;
-                val = QLocale().toDouble(yval, &valid_data);
-                if (!valid_data)
+                if (!AsciiTableImportFilter::parseCellNumber(y_col_ptr->textAt(row).trimmed(), val))
                     continue;
             } else {
                 val = y_col_ptr->valueAt(row);

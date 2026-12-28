@@ -2734,7 +2734,9 @@ void MultiPeakFit::insertPeakFunctionCurve(std::vector<double> &x, std::vector<d
         QString formula;
         for (int j = 0; j < 3; j++) {
             int p = 3 * peak + j;
-            formula += QString("%1=%2\n").arg(d_param_names[p]).arg(d_results[p], 0, 'g', d_prec);
+            formula += QString("%1=%2\n").arg(
+                    d_param_names[p],
+                    QString::number(d_results[p], 'g', QLocale::FloatingPointShortest));
         }
         const PeakProfile prof = peakProfileAt(peak);
         const double alpha =
@@ -2743,9 +2745,8 @@ void MultiPeakFit::insertPeakFunctionCurve(std::vector<double> &x, std::vector<d
                 ? peakTerm(QString(), prof, d_voigt_mu, d_pearson_m, alpha, d_tail_tau)
                 : instancePeakFormula(peak + 1, prof);
         formula += QString("%1=%2\n\ny0+%3")
-                           .arg(d_param_names[d_p - 1])
-                           .arg(effY0, 1, 'g', d_prec)
-                           .arg(term);
+                           .arg(d_param_names[d_p - 1],
+                                QString::number(effY0, 'g', QLocale::FloatingPointShortest), term);
         c->setFormula(formula);
     }
     attachToSourceAxes(c);
@@ -2822,13 +2823,15 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
                     QString formula;
                     for (unsigned p = 0; p + 1 < d_p; ++p) {
                         formula += QString("%1=%2\n")
-                                           .arg(d_param_names[p])
-                                           .arg(d_results[p], 0, 'g', d_prec);
+                                           .arg(d_param_names[p],
+                                                QString::number(d_results[p], 'g',
+                                                                QLocale::FloatingPointShortest));
                     }
                     formula += QString("%1=%2\n\n%3")
-                                       .arg(d_param_names[d_p - 1])
-                                       .arg(effY0, 0, 'g', d_prec)
-                                       .arg(d_formula);
+                                       .arg(d_param_names[d_p - 1],
+                                            QString::number(effY0, 'g',
+                                                            QLocale::FloatingPointShortest),
+                                            d_formula);
                     sumFc->setFormula(formula);
                 } else if (d_baseline_mode != BaselineZero) {
                     sumFc->setFormula(QString());
@@ -3090,7 +3093,8 @@ MultiPeakFit::computePeakSummary(const std::vector<double> &res) const
         rows[size_t(j)].height = height;
         rows[size_t(j)].area = area;
         rows[size_t(j)].areaPercent = 0.0;
-        rows[size_t(j)].baseline = y0;
+        // The height under the peak: a baseline subtracted before the fit is part of it.
+        rows[size_t(j)].baseline = y0 + evaluateSubtractedBaselineOnGrid({ xc }).front();
         totalAbsArea += std::abs(area);
     }
 
@@ -3268,7 +3272,7 @@ QString MultiPeakFit::logFitInfo(const vector<double> &par, int iterations, int 
         return info;
 
     auto fmtValSE = [this](double val, double se) -> QString {
-        QString s = QLocale().toString(val, 'g', d_prec);
+        QString s = QLocale().toString(val, 'g', digitsForError(val, se, d_prec));
         if (std::isfinite(se) && se > 0.0)
             s += QStringLiteral(" ± ") + QLocale().toString(se, 'g', std::max(3, d_prec - 1));
         return s;

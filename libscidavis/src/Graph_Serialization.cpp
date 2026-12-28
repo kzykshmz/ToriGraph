@@ -671,8 +671,9 @@ QString Graph::saveCurves()
                         for (int k = 0; k < fc->dataSize(); ++k) {
                             // <ToriBackbones stackOffsets> applies the offset again
                             const QPointF p = PlotCurve::dataPoint(fc, k);
-                            s += QString::number(p.x(), 'g', 15) + "\t"
-                                    + QString::number(p.y(), 'g', 15) + "\n";
+                            s += QString::number(p.x(), 'g', QLocale::FloatingPointShortest) + "\t"
+                                    + QString::number(p.y(), 'g', QLocale::FloatingPointShortest)
+                                    + "\n";
                         }
                         s += "</sampled_xy>\n";
                     }

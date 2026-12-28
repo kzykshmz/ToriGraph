@@ -7,6 +7,7 @@ import math
 import random
 import re
 import time
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -1245,6 +1246,268 @@ NOT_FOR = {
         " ms markersize symbol_size style symbol_skip symbol_hollow symbol_fill x_err_col"
     ),
 }
+
+
+def _curve_ranges(app, graph, skip=0):
+    curves = app.call("graph.get_info", graph=graph)["layers"][0]["curves"][skip:]
+    return {c["title"]: [c[k] for k in ("points", "x_min", "x_max", "y_min", "y_max")] for c in curves}
+
+
+def _same_ranges(got, want, rel=1e-9):
+    assert got.keys() == want.keys()
+    for title, values in want.items():
+        size = max(abs(v) for v in values[3:])
+        assert got[title][:3] == pytest.approx(values[:3], rel=1e-12), title
+        assert got[title][3:] == pytest.approx(values[3:], rel=0, abs=rel * size), title
+
+
+def _logistic_data(n=60):
+    rng = random.Random(5)
+    x = [rng.gauss(0, 1) for _ in range(n)]
+    return x, [float(v + rng.gauss(0, 1) > 0) for v in x]
+
+
+def test_logistic_curves_survive_undo_and_reopen(torigraph_exe, tmp_path):
+    x, y = _logistic_data()
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+        g = app.fit_logistic(_table(app, y=x, st=y), "y", "st")["graph"]
+        want = _curve_ranges(app, g, skip=1)
+        assert len(want) == 4
+        assert len({tuple(v[3:]) for v in want.values()}) == 4  # probability, two limits, 0.5
+        app.graph(g).set_title("later edit")
+        app.undo()
+        _same_ranges(_curve_ranges(app, g, skip=1), want)
+        app.save_project(tmp_path / "l.sciprj")
+        app.open_project(tmp_path / "l.sciprj", force=True)
+        _same_ranges(_curve_ranges(app, g, skip=1), want)
+
+
+def _far_line():
+    rng = random.Random(1)
+    x = [45000.0 + 10 * i for i in range(20)]
+    return x, [-3.21987654 * v + 144900.123 + rng.gauss(0, 0.5) for v in x]
+
+
+def _far_peak(second=False, base=0.0):
+    rng = random.Random(3)
+    x = [1560 + 0.5 * i for i in range(121)]
+
+    def g(v, c, w, a):
+        return a * math.exp(-4 * math.log(2) * ((v - c) / w) ** 2)
+
+    return x, [
+        20.123 + base * v + g(v, 1580.37, 4.2, 1234.5) + (g(v, 1601.66, 8, 500.7) if second else 0) + rng.gauss(0, 3)
+        for v in x
+    ]
+
+
+# (data, fit): positions that are large compared with the width of what is there
+FAR_FITS = {
+    "line": (_far_line, lambda a, g: a.fit_linear(graph=g, curve=0)),
+    "poly2": (_far_line, lambda a, g: a.fit_polynomial(2, graph=g, curve=0)),
+    "poly3": (_far_line, lambda a, g: a.fit_polynomial(3, graph=g, curve=0)),
+    "robust": (_far_line, lambda a, g: a.fit_robust(graph=g, curve=0)),
+    "piecewise": (_far_line, lambda a, g: a.fit_piecewise(graph=g, curve=0)),
+    "gauss": (_far_peak, lambda a, g: a.fit_nonlinear("Gauss", graph=g, curve=0)),
+    "global": (_far_peak, lambda a, g: a.fit_global(graph=g, curves=[0, 1], model="Gauss")),
+    "peak": (_far_peak, lambda a, g: a.analyze_peaks(graph=g, curve=0, max_peaks=1, baseline="none")),
+    "two peaks": (
+        lambda: _far_peak(True),
+        lambda a, g: a.analyze_peaks(graph=g, curve=0, max_peaks=2, baseline="none"),
+    ),
+    "constant baseline": (
+        lambda: _far_peak(True),
+        lambda a, g: a.analyze_peaks(graph=g, curve=0, max_peaks=2, baseline="constant"),
+    ),
+    "linear baseline": (
+        lambda: _far_peak(True, 0.5),
+        lambda a, g: a.analyze_peaks(graph=g, curve=0, max_peaks=2, baseline="linear"),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", FAR_FITS)
+def test_fit_curves_survive_undo_and_reopen(torigraph_exe, tmp_path, name):
+    data, fit = FAR_FITS[name]
+    x, y = data()
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+        g = app.plot_xy(_table(app, x=x, y=y, z=[0.5 * v for v in y]), "x", ["y", "z"], style="scatter").name
+        fit(app, g)
+        want = _curve_ranges(app, g, skip=2)
+        assert want
+        app.graph(g).set_title("later edit")
+        app.undo()
+        _same_ranges(_curve_ranges(app, g, skip=2), want)
+        app.save_project(tmp_path / "f.sciprj")
+        app.open_project(tmp_path / "f.sciprj", force=True)
+        _same_ranges(_curve_ranges(app, g, skip=2), want)
+
+
+def test_older_projects_draw_the_fit_curve_from_its_saved_points(torigraph_exe, tmp_path):
+    # versions up to 1.1.0 wrote the parameters with 4 digits next to the correct points
+    x, y = _far_line()
+    path = tmp_path / "old.sciprj"
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+        g = app.plot_xy(_table(app, x=x, y=y), "x", ["y"], style="scatter").name
+        app.fit_linear(graph=g, curve=0)
+        want = _curve_ranges(app, g, skip=1)
+        app.save_project(path)
+        text = path.read_bytes().decode("utf-8")
+        old = re.sub(
+            r"(?m)^([AB])=(-?[\d.]+(?:e[-+]\d+)?)(\r?)$",
+            lambda m: f"{m[1]}={float(m[2]):.4g}{m[3]}",
+            text,
+        )
+        assert len(old) < len(text) - 10  # both parameters
+        path.write_bytes(old.encode("utf-8"))
+        app.open_project(path, force=True)
+        _same_ranges(_curve_ranges(app, g, skip=1), want)
+        # and again after a second round
+        app.save_project(path)
+        app.open_project(path, force=True)
+        _same_ranges(_curve_ranges(app, g, skip=1), want)
+
+
+def test_printed_fit_results_have_the_digits_their_errors_need(torigraph_exe, tmp_path, monkeypatch):
+    monkeypatch.setenv("TORIGRAPH_SETTINGS_INI", str(tmp_path / "settings.ini"))
+    rng = random.Random(4)
+    temp = [2.5 * i for i in range(25)]
+    pos = [1580.46 + 2.3e-4 * v - 2.0e-4 * v * v + rng.gauss(0, 0.02) for v in temp]
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="en") as app:
+        g = app.plot_xy(_table(app, T=temp, pos=pos), "T", ["pos"]).name
+        res = app.fit_polynomial(2, graph=g, curve=0, show_legend=True)
+        text = app.call("graph.inspect", graph=g)["layers"][0]["text_markers"][-1]["text"]
+        a0 = re.search(r"a0 = (\S+) \+/- (\S+)", text)
+        assert float(a0[1]) == pytest.approx(res["params"][0], abs=0.1 * res["errors"][0]), text
+        assert float(a0[2]) == pytest.approx(res["errors"][0], rel=1e-2), text
+        far, high = _far_line()
+        for x, y, order in ((temp, pos, 2), (far, high, 1), (far, high, 2), (far, high, 3)):
+            g = app.plot_xy(_table(app, x=x, y=y), "x", ["y"]).name
+            res = app.fit_polynomial(order, graph=g, curve=0, show_legend=True)
+            text = app.call("graph.inspect", graph=g)["layers"][0]["text_markers"][-1]["text"]
+            line = re.sub(r"<sup>\d</sup>|X", "", text.splitlines()[0].split("=")[1]).replace(" ", "")
+            c = [Fraction(v) for v in re.findall(r"[-+]?[\d.]+(?:e[-+]?\d+)?", line)]
+            assert len(c) == order + 1, text
+            worst = max(
+                abs(sum((p - Fraction(q)) * Fraction(v) ** k for k, (p, q) in enumerate(zip(c, res["params"]))))
+                for v in x
+            )
+            assert worst < 0.01 * (max(y) - min(y)), text
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_logistic_odds_ratio_is_never_made_up(tg_app, flip):
+    rng = random.Random(5)
+    crack = [(0.2 + 2.0 * i / 59) * 1e-3 for i in range(60)]
+    hit = [float(rng.random() < 1 / (1 + math.exp(-(v - 1.1e-3) / 0.25e-3))) for v in crack]
+    if flip:
+        hit = [1 - v for v in hit]
+    fits = [
+        tg_app.fit_logistic(_table(tg_app, a=[k * v for v in crack], hit=hit), "a", "hit") for k in (1, 1e3)
+    ]
+    beta = fits[1]["betas"][1]
+    assert fits[0]["betas"][1] == pytest.approx(1e3 * beta, rel=1e-6)
+    assert abs(fits[0]["betas"][1]) > 1000
+    assert fits[1]["odds_ratios"] == [pytest.approx(math.exp(beta))]
+    assert fits[0]["odds_ratios"] == [None], fits[0]
+    assert "a" in " ".join(fits[0]["notes"]) and not fits[1].get("notes")
+    big, small = (tg_app.table(f["table"]).get_data_dict() for f in fits)
+    for name in ("Odds_Ratio", "OR_95CI_Low", "OR_95CI_High"):
+        assert big[name][1] is None or math.isnan(big[name][1]), big
+        assert small[name][1] > 0
+    text = tg_app.call("graph.inspect", graph=fits[0]["graph"])["layers"][0]["text_markers"][-1]["text"]
+    assert "e+217" not in text and "e-218" not in text and "ln OR(a)" in text, text
+    # groups that the predictor separates have no odds ratio in any unit
+    res = tg_app.fit_logistic(_table(tg_app, a=crack, hit=[(i > 29) != flip for i in range(60)]), "a", "hit")
+    assert res["convergence_message"] and not res.get("notes"), res
+
+
+@pytest.mark.parametrize("baseline", ["none", "constant", "linear", "als"])
+def test_peak_baseline_is_the_height_under_the_peak(tg_app, baseline):
+    rng = random.Random(5)
+    x = [0.05 * i for i in range(201)]
+    y = [300 + 5 * v + 100 * math.exp(-4 * math.log(2) * ((v - 4) / 1.2) ** 2) + rng.gauss(0, 0.5) for v in x]
+    g = tg_app.plot_xy(_table(tg_app, x=x, y=y), "x", ["y"]).name
+    res = tg_app.analyze_peaks(graph=g, curve=0, max_peaks=1, baseline=baseline, create_summary=True)
+    want = 320 if baseline in ("linear", "als") else 325  # a constant lies in the middle of the slope
+    assert res["peaks"][0]["baseline"] == pytest.approx(want, abs=8), res
+    summary = tg_app.table(res["summary_table"]).get_data_dict()
+    assert summary["y0"][0] == pytest.approx(res["peaks"][0]["baseline"])
+
+
+@pytest.mark.parametrize("formula", ["a*log(x)+b", "a/x+b", "log(x-5)*a+b"])
+def test_global_fit_without_a_model_value_is_not_converged(tg_app, formula):
+    x = [float(i) for i in range(11)]
+    y = [3 * math.log(v) + 5 if v else 1.0 for v in x]
+    g = tg_app.plot_xy(_table(tg_app, x=x, a=y, b=[v + 2 for v in y]), "x", ["a", "b"]).name
+    before = _curve_ranges(tg_app, g)
+    single = tg_app.fit_nonlinear(formula=formula, param_names=["a", "b"], graph=g, curve=0)
+    res = tg_app.fit_global(graph=g, curves=[0, 1], formula=formula, param_names=["a", "b"])
+    assert not single["ok"] and not single["converged"]
+    assert not res["ok"] and not res["converged"], res
+    assert res["convergence_message"] and res["notes"] == [single["convergence_message"]]
+    assert _curve_ranges(tg_app, g) == before
+    # the same model on the points where it has a value
+    g = tg_app.plot_xy(_table(tg_app, x=x[6:], a=y[6:], b=[v + 2 for v in y[6:]]), "x", ["a", "b"]).name
+    res = tg_app.fit_global(graph=g, curves=[0, 1], formula=formula, param_names=["a", "b"])
+    assert res["ok"] and res["converged"], res
+
+
+def _kinked(n, knots, slopes, noise=0.2):
+    rng = random.Random(1)
+    x = [0.001 * i for i in range(n)]
+    xs = x[-1]
+    y = []
+    for v in x:
+        s = slopes[0] * v
+        for k, a, b in zip(knots, slopes, slopes[1:]):
+            s += (b - a) * max(0.0, v - k * xs)
+        y.append(10 * s / xs + noise * rng.gauss(0, 1))
+    return x, y
+
+
+@pytest.mark.parametrize("n", [1500, 20000])
+@pytest.mark.parametrize("knots", [(0.4,), (0.3, 0.7)])
+def test_piecewise_fit_of_a_long_record(tg_app, n, knots):
+    x, y = _kinked(n, knots, (2, 0.5, 3))
+    t = _table(tg_app, X=x, Y=y)
+    start = time.perf_counter()
+    res = tg_app.fit_piecewise(segments=len(knots) + 1, table=t, x_col="X", y_col="Y", annotate=False)
+    took = time.perf_counter() - start
+    assert res["converged"], res
+    for got, want, se in zip(res["breakpoints_x"], knots, res["breakpoints_x_se"]):
+        assert 0 < se < 0.01 * x[-1]
+        assert abs(got - want * x[-1]) < 5 * se, res
+    assert took < 6 or len(knots) == 2 and took < 20, took
+
+
+def test_piecewise_fit_of_a_long_exact_record(tg_app):
+    x, y = _kinked(5000, (0.41234,), (2, 0.5), noise=0)
+    res = tg_app.fit_piecewise(table=_table(tg_app, X=x, Y=[1e6 + v for v in y]), x_col="X", y_col="Y")
+    assert res["breakpoint"] == pytest.approx(0.41234 * x[-1], rel=1e-7), res
+
+
+def test_model_comparison_gives_up_on_a_model_that_does_not_converge(tg_app):
+    x, y = _kinked(10000, (0.4,), (2, 0.5))
+    start = time.perf_counter()
+    res = tg_app.compare_models(table=_table(tg_app, X=x, Y=y), x_col="X", y_col="Y")
+    took = time.perf_counter() - start
+    rows = {r["Model"]: r for r in res["comparison"]["data"]}
+    assert rows.keys() == {"ExpDec1", "ExpDec2"} and res["best_model"] == "ExpDec1"
+    assert took < 25, took
+    # a decay: two models that fit it, one that creeps along a valley without end
+    rng = random.Random(2)
+    y = [2 + 5 * math.exp(-v / 0.5) + 3 * math.exp(-v / 3) + 0.05 * rng.gauss(0, 1) for v in x]
+    start = time.perf_counter()
+    res = tg_app.compare_models(
+        table=_table(tg_app, X=x, Y=y), x_col="X", y_col="Y", models=["Gauss", "ExpDec1", "ExpDec2"]
+    )
+    took = time.perf_counter() - start
+    rows = {r["Model"]: r for r in res["comparison"]["data"]}
+    assert res["best_model"] == "ExpDec2"
+    assert rows["ExpDec2"]["RSS"] == pytest.approx(25, rel=0.05)
+    assert rows["ExpDec2"]["Convergence"] == rows["ExpDec1"]["Convergence"] != rows["Gauss"]["Convergence"]
+    assert took < 30, took
 
 
 def parameters_read_by_the_server():

@@ -229,6 +229,12 @@ double *MuParserScript::variableFactory(const mu::string_type::value_type *name,
  */
 bool MuParserScript::setDouble(double value, const char *name)
 {
+    // A fit sets the same variable for every point: skip the search by name. (The values of a
+    // QMap stay where they are when others are added.)
+    if (m_lastSet && m_lastSetName == name) {
+        *m_lastSet = value;
+        return true;
+    }
     QString baName(name);
     auto entry = m_variables.find(baName);
     if (entry == m_variables.end()) {
@@ -244,6 +250,8 @@ bool MuParserScript::setDouble(double value, const char *name)
     } else
         // variable is known and only needs to be updated
         *entry = value;
+    m_lastSet = entry.operator->();
+    m_lastSetName = name;
     return true;
 }
 
