@@ -381,6 +381,9 @@ bool TableModel::setData(const QModelIndex &index, const QVariant &value, int ro
                 if (!col_ptr->isInvalid(row) && col_ptr->textAt(row) == rawStr)
                     return false;
             }
+        } else if (hasRowFormula && col_ptr->columnMode() != SciDAVis::ColumnMode::Numeric
+                   && rawStr == data(index, Qt::EditRole).toString()) {
+            return false; // the editor was closed without a change: the formula stays
         }
 
         if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric
@@ -487,6 +490,8 @@ bool TableModel::setData(const QModelIndex &index, const QVariant &value, int ro
                 }
             }
         } else {
+            if (hasRowFormula)
+                col_ptr->setFormula(row, QString());
             col_ptr->asStringColumn()->setTextAt(row, rawStr);
         }
         d_table->endMacro();

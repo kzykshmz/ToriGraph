@@ -22,6 +22,10 @@
 #include "MyParser.h"
 #include "PythonAutomationServer.h"
 #include "QwtErrorPlotCurve.h"
+#include "CurveMathTools.h"
+#include "DataPickerTool.h"
+#include "TranslateCurveTool.h"
+#include "future/table/TableModel.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -116,6 +120,34 @@ QString dumpCols225(const QList<Column *> &cols)
         out << s;
     }
     return out.join(QStringLiteral("; "));
+}
+
+//! The cells of one column, "v v -; formula rows: 1 3" ('-' = empty cell).
+QString cells225(Table *t, int col)
+{
+    QString s = dumpCols225({ t->column(col) }).section(QLatin1String(": "), 1);
+    QStringList rows;
+    for (int r = 0; r < t->numRows(); ++r) {
+        if (!t->column(col)->formula(r).isEmpty())
+            rows << QString::number(r + 1);
+    }
+    return s + QStringLiteral("; f ") + rows.join(QLatin1Char(' '));
+}
+
+void is225(Table *t, int col, const char *want, const char *what)
+{
+    const QString got = cells225(t, col);
+    if (got != QLatin1String(want))
+        std::cerr << "  [225] got \"" << got.toStdString() << "\" want \"" << want << '"'
+                  << std::endl;
+    check225(got == QLatin1String(want), what);
+}
+
+//! Types a text into a cell, as the cell editor does.
+void type225(Table *t, int row, int col, const QString &text)
+{
+    TableModel m(t->d_future_table);
+    m.setData(m.index(row, col), text, Qt::EditRole);
 }
 
 //! Keeps the dialog of a test off the desktop and answers it with OK.
@@ -2110,6 +2142,47 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         // the plot follows its data again
         t->setCell(4, 2, 50.0);
         check225(shown("S3") != before.at(0), "225x: an edit after Undo reaches the 3D plot");
+        app.saved = true;
+    }
+
+    // 225y: a date, a month or a text typed into a cell of a formula column replaces its formula
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Typed", { "A", "D", "W", "M" }, { 1, 2, 3 });
+        t->setColumnType(1, SciDAVis::ColumnMode::DateTime);
+        t->setColumnType(2, SciDAVis::ColumnMode::Text);
+        t->setColumnType(3, SciDAVis::ColumnMode::Month);
+        setFormula225(t, 1, QStringLiteral("A+20000"));
+        setFormula225(t, 2, QStringLiteral("A*2"));
+        setFormula225(t, 3, QStringLiteral("A"));
+        const QString month = t->column(3)->asStringColumn()->textAt(2);
+        const QString date = t->column(1)->asStringColumn()->textAt(0);
+        type225(t, 1, 1, date);
+        type225(t, 1, 2, QStringLiteral("x"));
+        type225(t, 1, 3, month);
+        t->setCell(0, 0, 5);
+        t->setCell(1, 0, 6);
+        is225(t, 1, "2024-10-09T00:00:00 2024-10-05T00:00:00 2024-10-07T00:00:00; f 1 3",
+              "225y: the typed date stays");
+        is225(t, 2, "10 x 6; f 1 3", "225y: the typed text stays");
+        check225(t->column(3)->asStringColumn()->textAt(1) == month && t->column(3)->formula(1).isEmpty(),
+                 "225y: the typed month stays");
+        // leaving the cell editor without a change is no typed value
+        {
+            TableModel m(t->d_future_table);
+            for (int c : { 1, 2, 3 })
+                m.setData(m.index(2, c), m.data(m.index(2, c), Qt::EditRole), Qt::EditRole);
+        }
+        check225(!t->column(1)->formula(2).isEmpty() && !t->column(2)->formula(2).isEmpty()
+                         && !t->column(3)->formula(2).isEmpty(),
+                 "225y: an unchanged cell keeps its formula");
+        QUndoStack *us = t->d_future_table->undoStack();
+        for (int k = 0; k < 3; ++k) // A2, A1, month
+            us->undo();
+        us->undo();
+        is225(t, 2, "2 4 6; f 1 2 3", "225y: Undo brings the formula back");
         app.saved = true;
     }
 
