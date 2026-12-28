@@ -704,6 +704,10 @@ public slots:
 
     //! \name List View in Project Explorer
     //@{
+    //! Row of a window in the project explorer list #lv, or nullptr. A folder in the same list may
+    //! have the name of the window.
+    QTreeWidgetItem *windowRow(const QString &name) const;
+    QTreeWidgetItem *windowRow(const MyWidget *w) const;
     void setListView(const QString &caption, const QString &view);
     void renameListViewItem(const QString &oldName, const QString &newName);
     void setListViewDate(const QString &caption, const QString &date);

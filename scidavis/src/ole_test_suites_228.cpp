@@ -2073,6 +2073,86 @@ void quickStartFits228(ApplicationWindow *w)
     pump228();
 }
 
+// 228ae: a folder and a window may have the same name. The list of the Project Explorer changes
+// and removes the row of the window, not the row of the folder.
+void folderNamedLikeWindow228(ApplicationWindow *w)
+{
+    // "F Same | W Table1 | ..."; a row of a window that no longer exists is "stale".
+    auto rows = [w]() {
+        QStringList s;
+        const QList<MyWidget *> windows = w->windowsList();
+        for (int i = 0; i < w->lv.topLevelItemCount(); ++i) {
+            QTreeWidgetItem *it = w->lv.topLevelItem(i);
+            if (it->type() != WindowListItem::WindowType)
+                s << QStringLiteral("F ") + it->text(0);
+            else if (!windows.contains(static_cast<WindowListItem *>(it)->window()))
+                s << QStringLiteral("stale ") + it->text(0);
+            else
+                s << QStringLiteral("W ") + it->text(0);
+        }
+        s.sort();
+        return s;
+    };
+    auto cell = [w](int type, int column) {
+        for (int i = 0; i < w->lv.topLevelItemCount(); ++i)
+            if (w->lv.topLevelItem(i)->type() == type
+                && w->lv.topLevelItem(i)->text(0).startsWith(QLatin1String("Same")))
+                return w->lv.topLevelItem(i)->text(column);
+        return QStringLiteral("no row");
+    };
+    Folder *root = w->projectFolder();
+    w->changeFolder(root, true);
+    w->addFolder();
+    Folder *folder = root->folders().last();
+    w->renameFolder(folder->folderListItem(), 0, QStringLiteral("Same228"));
+    check228(folder->name() == QLatin1String("Same228"), "228ae: setup, folder");
+    const QStringList start = rows();
+
+    Note *note = w->newNote(QStringLiteral("Same228"));
+    note->askOnCloseEvent(false);
+    Note *last = w->newNote(QStringLiteral("Last228"));
+    last->askOnCloseEvent(false);
+    w->changeFolder(root, true); // the folders come first in the list
+    const QStringList both = rows();
+    check228(note->name() == QLatin1String("Same228") && both.size() == start.size() + 2,
+             qPrintable(QStringLiteral("228ae: setup: %1").arg(joined228(both))));
+
+    const QString folderLabel = cell(FolderListItem::FolderType, 4);
+    w->setListViewLabel(note->name(), QStringLiteral("My label"));
+    w->setListViewDate(note->name(), QStringLiteral("My date"));
+    w->setListView(note->name(), QStringLiteral("My view"));
+    check228(cell(WindowListItem::WindowType, 4) == QLatin1String("My label")
+                     && cell(WindowListItem::WindowType, 3) == QLatin1String("My date")
+                     && cell(WindowListItem::WindowType, 2) == QLatin1String("My view")
+                     && cell(FolderListItem::FolderType, 4) == folderLabel,
+             "228ae: the texts of the window went to the folder");
+    w->renameListViewItem(note->name(), QStringLiteral("Same228b"));
+    check228(cell(FolderListItem::FolderType, 0) == QLatin1String("Same228")
+                     && cell(WindowListItem::WindowType, 0) == QLatin1String("Same228b"),
+             "228ae: the folder was renamed with the window");
+    w->renameListViewItem(QStringLiteral("Same228b"), note->name());
+
+    // Closing a note, a worksheet
+    for (MyWidget *doomed : { static_cast<MyWidget *>(note), static_cast<MyWidget *>(nullptr) }) {
+        if (!doomed) {
+            doomed = table228(w, QStringLiteral("Same228"), { { 1, 2 }, { 3, 4 } });
+            doomed->askOnCloseEvent(false);
+            w->changeFolder(root, true);
+            check228(rows() == both, "228ae: setup, worksheet");
+        }
+        w->closeWindow(doomed);
+        QStringList left = both;
+        left.removeOne(QStringLiteral("W Same228"));
+        check228(rows() == left,
+                 qPrintable(QStringLiteral("228ae: after closing the window: %1; not: %2")
+                                    .arg(joined228(rows()), joined228(left))));
+        w->changeFolder(root, true);
+        pump228();
+    }
+    w->deleteFolder(folder);
+    w->changeFolder(root, true);
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -2158,6 +2238,7 @@ int runSuite241ReviewGuiPlotButtons(ApplicationWindow *mw)
         plotNeedsWorksheet228(w);
         toolbarButtons228(w);
         quickStartFits228(w);
+        folderNamedLikeWindow228(w);
         if (lang == QLatin1String("en")) // no texts in it
             dialogLosesWindow228(w);
     });
