@@ -1980,7 +1980,7 @@ void Graph::updateScale(const MarkerAxisState &axesBefore)
     syncChildLinkedLayers();
 }
 
-void Graph::setBarsGap(int curve, int gapPercent, int offset)
+void Graph::setBarsGap(int curve, int gapPercent, int offset, bool gapOfGroup)
 {
     QwtBarCurve *bars = dynamic_cast<QwtBarCurve *>(this->curve(curve));
     if (!bars)
@@ -1996,8 +1996,9 @@ void Graph::setBarsGap(int curve, int gapPercent, int offset)
                     ++groupedCount;
             }
         }
-        if (groupedCount > 1 && gapPercent < 100 - qRound(88.0 / double(groupedCount))) {
-            gapPercent = qBound(
+        const int touching = groupedCount > 1 ? 100 - qRound(88.0 / double(groupedCount)) : 0;
+        if (gapPercent < touching) {
+            gapPercent = !gapOfGroup ? touching : qBound(
                     25,
                     100 - qRound((100.0 - double(qBound(0, gapPercent, 90))) / double(groupedCount)),
                     94);

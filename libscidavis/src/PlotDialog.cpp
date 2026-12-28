@@ -2375,6 +2375,17 @@ void PlotDialog::initSpacingPage()
     gapBox = new QSpinBox();
     gapBox->setRange(0, 100);
     gapBox->setSingleStep(10);
+    gapBox->setObjectName(QStringLiteral("PlotDialogBarGap"));
+    gapBox->setAccessibleName(tr("Gap Between Bars (in %)"));
+    gapBox->setToolTip(tr("Bars that stand side by side cannot overlap: a smaller gap stops at the "
+                          "value where they touch"));
+    connect(gapBox, &QSpinBox::editingFinished, this, [this]() {
+        const int applied = gapBox->property("_tg_applied_gap").toInt();
+        if (applied > gapBox->value() && d_dirtyTabs.isEmpty()) {
+            QSignalBlocker b(gapBox);
+            gapBox->setValue(applied);
+        }
+    });
     gl->addWidget(gapBox, 0, 1);
     gl->addWidget(new QLabel(tr("Offset (in %)")), 1, 0);
     offsetBox = new QSpinBox();
@@ -3505,6 +3516,7 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
         QwtBarCurve *b = dynamic_cast<QwtBarCurve *>(const_cast<QwtPlotItem *>(i));
         if (b) {
             gapBox->setValue(b->gap());
+            gapBox->setProperty("_tg_applied_gap", b->gap());
             offsetBox->setValue(b->offset());
         }
     }
@@ -4502,6 +4514,14 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
 
         if (tabsToCommit.contains(spacingPage)) {
             graph->setBarsGap(curveItem->plotItemIndex(), gapBox->value(), offsetBox->value());
+            if (const auto *bars = dynamic_cast<const QwtBarCurve *>(plotItem)) {
+                // The gap may have stopped at its limit; not shown while the value is being typed.
+                if (explicitAccept || !gapBox->hasFocus()) {
+                    QSignalBlocker b(gapBox);
+                    gapBox->setValue(bars->gap());
+                }
+                gapBox->setProperty("_tg_applied_gap", bars->gap());
+            }
             needReplot = true;
             anyHandled = true;
         }

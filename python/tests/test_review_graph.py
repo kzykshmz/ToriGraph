@@ -2004,6 +2004,32 @@ def test_own_scale_of_an_axis_without_curves_is_kept(rt: RoundTrip) -> None:
     _assert_all(rt.after_each_way("mirror", scale("right")), (0, 9, "linear", False))
 
 
+@pytest.mark.parametrize("style", ["vertical_bars", "horizontal_bars"])
+def test_smaller_gap_of_grouped_bars_gives_wider_bars(rt: RoundTrip, style: str) -> None:
+    """R9-inspector-11: a gap of 43 % was stored as 71 %, so the bars became narrower."""
+    app = rt.app
+
+    def gaps(name: str) -> List[int]:
+        return [c["bar_gap"] for c in rt.layer(name)["curves"]]
+
+    app.plot_xy(rt.table, "x", ["y", "y2"], style=style, graph_name="gb")
+    start = gaps("gb")
+    stored = []
+    for gap in (93, 80, 63, 57, 43, 20, 0):
+        for curve in (0, 1):
+            app.call("graph.set_curve_style", graph="gb", curve=curve, bar_gap=gap)
+        stored.append(gaps("gb"))
+    # two bars side by side touch at 56 %
+    assert stored == [[g, g] for g in (93, 80, 63, 57, 56, 56, 56)], start
+    _assert_all(rt.after_each_way("gb", gaps), [56, 56])
+
+    new = {}
+    for gap in (0, 25, 60):
+        app.plot_xy(rt.table, "x", ["y", "y2"], style=style, bar_gap=gap, graph_name=f"gn{gap}")
+        new[gap] = gaps(f"gn{gap}")[0]
+    assert new[0] < new[25] < new[60]
+
+
 def test_pie_keeps_what_is_shown(rt: RoundTrip) -> None:
     """R9-inspector-9: the outline that was switched off and the axes that were switched on."""
     app = rt.app

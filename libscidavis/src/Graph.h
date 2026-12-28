@@ -970,7 +970,9 @@ public slots:
 
 
     //!  Used for VerticalBars, HorizontalBars and Histograms
-    void setBarsGap(int curve, int gapPercent, int offset);
+    //! \a gapOfGroup: a gap that lets bars side by side overlap is the gap of the whole group (as
+    //! project files have it); otherwise it stops at the value where the bars would touch.
+    void setBarsGap(int curve, int gapPercent, int offset, bool gapOfGroup = false);
 
     //! \name Image Analysis Tools
     //@{

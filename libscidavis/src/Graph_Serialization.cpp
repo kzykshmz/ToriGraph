@@ -3166,7 +3166,7 @@ bool Graph::restorePhase5Tag(const QString &line)
             if (ok && bi >= 0 && bi < n_curves) {
                 if (QwtBarCurve *bc = dynamic_cast<QwtBarCurve *>(curve(bi))) {
                     bc->setStackMode(targetMode);
-                    setBarsGap(bi, savedGap, savedOffset);
+                    setBarsGap(bi, savedGap, savedOffset, true);
                 }
             }
         }

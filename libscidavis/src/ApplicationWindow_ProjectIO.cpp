@@ -4922,16 +4922,16 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                         && (plotType == Graph::VerticalBars || plotType == Graph::HorizontalBars
                             || plotType == Graph::Histogram)) {
                         if (d_file_version <= 76 && curve.count() > 15)
-                            ag->setBarsGap(curveID, curve[15].toInt(), 0);
+                            ag->setBarsGap(curveID, curve[15].toInt(), 0, true);
                         else if (curve.count() > (16 + s_offset))
                             ag->setBarsGap(curveID, curve[15 + s_offset].toInt(),
-                                           curve[16 + s_offset].toInt());
+                                           curve[16 + s_offset].toInt(), true);
                         if (d_file_version >= 0x030000 && plotType != Graph::Histogram
                             && curve.count() > (16 + s_offset)) {
                             barLayouts.append({ curveID, curve[15 + s_offset].toInt(),
                                                 curve[16 + s_offset].toInt() });
                             for (const BarLayout &bar : barLayouts)
-                                ag->setBarsGap(bar.curve, bar.gap, bar.offset);
+                                ag->setBarsGap(bar.curve, bar.gap, bar.offset, true);
                         }
                     }
                     if (curve_loaded)

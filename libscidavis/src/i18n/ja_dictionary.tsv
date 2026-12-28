@@ -8985,3 +8985,4 @@ Note: an empty statistic is infinite (no variation within the groups).	注: 空�
 Passing-Bablok regression uses every pair of points and supports at most %1 rows (%2 found). Use a part of the rows.	Passing-Bablok 回帰は点のすべての組を使うため、扱えるのは %1 行までです (%2 行ありました)。一部の行を使ってください。
 ±: error of the regression line only	±: 回帰直線の誤差のみ
 The worksheet or graph to analyze no longer exists. Please select a worksheet.	解析するワークシートまたはグラフがありません。ワークシートを選んでください。
+Bars that stand side by side cannot overlap: a smaller gap stops at the value where they touch	横に並ぶ棒は重ねられません。これより小さい間隔を入れると、棒どうしが接する値で止まります

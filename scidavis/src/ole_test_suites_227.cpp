@@ -2268,6 +2268,51 @@ void testControlsOfPie227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227al: Plot Details, Spacing: the gap of bars side by side stops where they touch, and says so
+void testGapOfGroupedBars227(ApplicationWindow *mw)
+{
+    Table *t = columns227(mw, QStringLiteral("S227Gap"), { { 1, 2, 3 }, { 3, 4, 5 }, { 5, 4, 3 } },
+                          { "x", "a", "b" });
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::VerticalBars);
+    auto *bars = dynamic_cast<QwtBarCurve *>(ml->activeGraph()->curve(0));
+    auto details = std::make_unique<PlotDialog>(mw, ml);
+    details->setMultiLayer(ml);
+    details->selectCurve(0);
+    auto *gap = details->findChild<QSpinBox *>(QStringLiteral("PlotDialogBarGap"));
+    check227(gap && bars && gap->value() == bars->gap() && bars->gap() > 56, "227al: gap field");
+    if (gap && bars) {
+        for (int wish : { 60, 43 }) {
+            gap->setValue(wish);
+            QMetaObject::invokeMethod(details.get(), "acceptParams", Qt::DirectConnection);
+            check227(bars->gap() == qMax(56, wish) && gap->value() == bars->gap(),
+                     QStringLiteral("227al: gap %1 gives %2, the dialog shows %3")
+                             .arg(wish).arg(bars->gap()).arg(gap->value()));
+        }
+        auto wait = [](int ms) {
+            QEventLoop loop;
+            QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+            loop.exec();
+        };
+        // Edits are applied while typing: the number typed so far stays until the field is left.
+        gap->setValue(80);
+        QMetaObject::invokeMethod(details.get(), "acceptParams", Qt::DirectConnection);
+        details->show();
+        details->activateWindow();
+        gap->setFocus();
+        wait(50);
+        const bool typing = gap->hasFocus();
+        gap->setValue(6);
+        wait(400);
+        check227(bars->gap() == 56 && gap->value() == (typing ? 6 : 56),
+                 QStringLiteral("227al: typing 6: gap %1, field %2").arg(bars->gap()).arg(gap->value()));
+        gap->clearFocus();
+        check227(gap->value() == 56, "227al: the field does not show the applied gap");
+    }
+    details.reset();
+    close227(ml);
+    close227(t);
+}
+
 // 227an: a right axis without curves keeps the scale the user gave it, and is a frame line that
 // follows the left axis otherwise
 void testOwnScaleOfRightAxis227(ApplicationWindow *mw)
@@ -2368,6 +2413,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testLineOfScatterCurve227(mw);
     testOpacityKeepsPattern227(mw);
     testControlsOfPie227(mw);
+    testGapOfGroupedBars227(mw);
     testOwnScaleOfRightAxis227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
