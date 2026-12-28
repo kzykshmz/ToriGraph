@@ -575,3 +575,33 @@ def test_pasted_ras_data_replace_a_formula(tg_app):
     assert pasted[0] == 100
     tg_app.call("table.recalculate", table=t.name)
     assert t.get_column(names[1]) == pasted
+
+
+@pytest.mark.parametrize(
+    "text, header, start_row, expected",
+    [
+        ("5\t6\n7\t8", None, 0, {"x": [5, 7, 3], "y": [6, 8, 6]}),
+        ("5,6\n7,8", None, 0, {"x": [5, 7, 3], "y": [6, 8, 6]}),
+        ("nan\t6\n7\t8", None, 0, {"x": [None, 7, 3], "y": [6, 8, 6]}),
+        ("9", None, 0, {"x": [9, 2, 3], "y": [4, 5, 6]}),
+        ("5\t6\n7\t8", False, 0, {"x": [5, 7, 3], "y": [6, 8, 6]}),
+        ("5\t6\n7\t8", None, 1, {"x": [1, 5, 7], "y": [4, 6, 8]}),
+        # names, also with a number among them, and numbers that are asked for as names
+        ("p\t2024\n7\t8", None, 0, {"p": [7, 2, 3], "2024": [8, 5, 6]}),
+        ("5\t6\n7\t8", True, 0, {"5": [7, 2, 3], "6": [8, 5, 6]}),
+    ],
+)
+def test_paste_tsv_keeps_a_first_row_of_numbers(tg_app, text, header, start_row, expected):
+    t = tg_app.create_table({"x": [1, 2, 3], "y": [4, 5, 6]})
+    t.paste_tsv(text, header=header, start_row=start_row)
+    assert t.get_data_dict() == expected
+
+
+def test_paste_tsv_into_a_new_table_reads_rows_as_import_csv(tg_app, tmp_path):
+    for i, text in enumerate(
+        ["5,6\n7,8\n9,10", "2024-01-01 00:00:00,1.5\n2024-01-01 00:10:00,2.5", "a,b\n1,2"]
+    ):
+        path = tmp_path / f"paste{i}.csv"
+        path.write_text(text, encoding="utf-8")
+        pasted = tg_app.paste_tsv(text, name=f"PastedNumbers{i}")
+        assert pasted.get_data_dict() == tg_app.import_csv(str(path)).get_data_dict()
