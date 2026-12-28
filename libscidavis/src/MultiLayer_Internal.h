@@ -67,6 +67,9 @@ inline constexpr const char *kZoomBaseFrameProp = "_toriZoomBaseFrame";
 inline constexpr const char *kZoomAppliedFrameProp = "_toriZoomAppliedFrame";
 //! Where arrangeLayers() put the layer. A layer that is elsewhere was placed by the user.
 inline constexpr const char *kArrangedGeomProp = "_toriArrangedGeom";
+//! See MultiLayer::givenPlace(): the rectangle and the frame (QRectF, at 100 %), and the rectangle
+//! (QRect) the layer has for its present labels. Void once the layer is elsewhere.
+inline constexpr const char *kGivenPlaceProp = "_toriGivenPlace";
 
 void syncMultiLayerPageHost(MultiLayer *ml, QWidget *mainWidget, QWidget *canvas,
                             MultiLayer::PageUnit pageUnit, bool pageViewMode,

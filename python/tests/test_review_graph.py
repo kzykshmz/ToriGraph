@@ -1761,6 +1761,114 @@ def test_older_polar_graph_with_a_table_curve(rt: RoundTrip) -> None:
     assert state() == before
 
 
+def _places(app: tg.Session, graph: str) -> List[Any]:
+    layers = app.call("graph.inspect", graph=graph, include_ticks=False)["layers"]
+    return [(layer["layer_rect_px"], layer["canvas_rect_px"]) for layer in layers]
+
+
+def _panel_by_hand(rt: RoundTrip, overlay: bool = False) -> tg.GraphProxy:
+    """The left panel of a 1 x 2 figure, with a right one that was placed by hand."""
+    g = rt.app.plot_xy(rt.table, "x", "y", xlabel="Time (s)", ylabel="Load (kN)", graph_name="ph")
+    g.add_layer()
+    g.arrange_layers(1, 2)
+    g.remove_layer(1)
+    size = rt.app.call("graph.inspect", graph="ph")["page"]["width_px"]
+    x, y, w, h = [int(v * size / 640) for v in (330, 60, 290, 300)]
+    g.add_layer(x=x, y=y, width=w, height=h, arrange=False)
+    g.add_curve(rt.table, "y3", x_col="x", layer=1)
+    if overlay:
+        rt.app.call("graph.add_linked_layer", graph="ph", parent_layer=0)
+        g.add_curve(rt.table, "y3", x_col="x", layer=2, right_axis=True)
+    return g
+
+
+@pytest.mark.parametrize("page", ["rt", "rt_85mm"])
+@pytest.mark.parametrize("overlay", [False, True])
+def test_layer_placed_by_hand_gets_its_place_back(
+    request: pytest.FixtureRequest, page: str, overlay: bool
+) -> None:
+    """R7-regrdraw-1: a value of 150000 made the panel small, and it stayed small for good."""
+    rt: RoundTrip = request.getfixturevalue(page)
+    app, g = rt.app, _panel_by_hand(rt, overlay)
+    app.table("RT").set_cell(0, "y3", 11)  # an edit after the last one of the graph
+    start = _places(app, "ph")
+
+    def cell(value: float) -> None:
+        app.table("RT").set_cell(4, "y", value)
+
+    for value in (12000, 150000, 2500000, 150000):
+        cell(value)
+        assert _places(app, "ph")[0] != start[0]
+        cell(2)
+        assert _places(app, "ph") == start, value
+        cell(value)
+        app.call("app.undo")
+        assert _places(app, "ph") == start, ("undo", value)
+
+    g.set_title("Two\nlines", font_size=20, layer=0)
+    assert _places(app, "ph")[1] == start[1]
+    g.set_title("", font_size=20, layer=0)
+    assert _places(app, "ph") == start
+
+    # the graph is changed, exported and undone while the labels are long
+    cell(150000)
+    small = _places(app, "ph")
+    _picture(rt, "ph")
+    assert _places(app, "ph") == small
+    g.set_title("Two\nlines", font_size=20, layer=0)
+    app.undo(graph="ph")
+    assert _places(app, "ph") == small
+    cell(2)
+    assert _places(app, "ph") == start
+
+    # so is the project saved and the graph copied
+    cell(150000)
+    app.clone_window("ph", "copy")
+    assert _places(app, "copy") == small
+    app.save_project(str(rt.path))
+    app.open_project(str(rt.path), force=True)
+    app.open_project(str(rt.path))  # refused if opening had modified the project
+    assert _places(app, "ph") == small
+    cell(2)
+    assert _places(app, "ph") == _places(app, "copy") == start
+
+
+_LOCKS: Dict[str, Callable[[tg.GraphProxy], Any]] = {
+    "square": lambda g: None,
+    "free": lambda g: g.set_aspect_ratio(False),
+    "ratio 1.5": lambda g: g.set_aspect_ratio(True, 1.5),
+    "fixed size": lambda g: g.set_page_size(200, 170, frame_width=100, frame_height=80),
+    "journal": lambda g: g.apply_style_preset("isij_85mm"),
+}
+
+
+@pytest.mark.parametrize("lock", _LOCKS)
+def test_linked_layer_stays_on_the_frame_of_its_parent(rt: RoundTrip, lock: str) -> None:
+    """R7-regrdraw-2: a tick font, a title or the right axis of the linked layer moved its frame,
+    and a point at x = 30 was drawn at 27 of the axis below it."""
+    g = rt.app.plot_xy(rt.table, "x", "y", xlabel="Time (s)", ylabel="Load", graph_name="lk")
+    g.add_linked_layer()
+    g.add_curve(rt.table, "y3", x_col="x", layer=1, right_axis=True)
+    _LOCKS[lock](g)
+    g.set_axis("right", layer=1, title="Temperature (K)", tick_font_size=20)
+    g.set_axis("y", layer=0, tick_font_size=20)
+    start = _places(rt.app, "lk")
+    edits = {
+        "right font": lambda on: g.set_axis("right", layer=1, tick_font_size=26 if on else 20),
+        "left font": lambda on: g.set_axis("y", layer=0, tick_font_size=30 if on else 20),
+        "title": lambda on: g.set_title("Two\nlines" if on else "", font_size=20, layer=1),
+        "labels": lambda on: g.set_axis("right", layer=1, show_labels=not on),
+        "top labels": lambda on: g.set_axis("top", layer=1, show_labels=not on),
+        "cell": lambda on: rt.app.table("RT").set_cell(2, "y3", 150000 if on else 50),
+    }
+    for what, edit in edits.items():
+        for on in (True, False):
+            edit(on)
+            (_, parent), (_, child) = _places(rt.app, "lk")
+            assert child == parent, (what, on)
+        assert _places(rt.app, "lk") == start, what
+
+
 def test_page_size_leaves_the_final_layout(rt: RoundTrip, tmp_path: Path) -> None:
     """R7-regrdraw-3: with a fixed value axis the names were turned only by the first export,
     which made the frame smaller and the saved project modified."""

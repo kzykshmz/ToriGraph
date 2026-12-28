@@ -371,6 +371,7 @@ public:
     {
         QPointer<Graph> graph;
         QRect geometry, frame, arranged;
+        QVariant given;
     };
     QVector<LayerPlace> layerPlaces();
     void restoreLayerPlaces(const QVector<LayerPlace> &places);
@@ -504,10 +505,13 @@ public slots:
     //! Makes a layer smaller to leave room for the axes of a layer linked to it.
     static void trimLayer(Graph *g, const QRect &geometry);
     //! Gives the frames that noteFrameChange() reported their locked shape or fixed size again:
-    //! by a new layout, or in place on a page with layers the user has placed. Runs by itself
+    //! by a new layout, or in place (see givenPlace()) on a page with layers the user has placed.
+    //! The frame of a linked layer is put on its parent's frame. Runs by itself
     //! once the change is complete; call it to have the result at once. \a updateLayouts: also
     //! look for changes no layout has been made for yet.
     void settleFrames(bool updateLayouts = true);
+    //! True if all layers of the grid are where arrangeLayers() put them.
+    bool gridLayersArranged() const;
 
     int horizontalAlignement() { return hor_align; };
     int verticalAlignement() { return vert_align; };
@@ -578,6 +582,7 @@ signals:
 
 private:
     friend class ScopedUnzoomForExport;
+    friend class LayerFrameKeeper;
     void resizeLayers(const QResizeEvent *re);
     void resizeLayers(const QSize &size, const QSize &oldSize, bool scaleFonts);
     QSize lastSize; // workaround for resize layers after hide/minimize
@@ -596,14 +601,41 @@ private:
     bool d_in_snapshot_restore = false;
     //! The layers arrangeLayers() lays out: not linked, not an inset, within rows x columns.
     QList<Graph *> gridLayers() const;
-    //! True if all of them are where arrangeLayers() put them.
-    bool gridLayersArranged() const;
     //! The frames as saved (<ToriLayerFrames>), for finalizePhase5Restore().
     QString layerFramesTag();
     void restoreSavedFrames();
-    QVector<QPair<QRect, bool>> d_saved_frames; //!< frame, layer placed by arrangeLayers()
-    //! see noteFrameChange()
-    QVector<QPair<QPointer<Graph>, QRect>> d_changed_frames;
+    //! The rectangle that the user, a preset or arrangeLayers() gave a layer, and its frame there.
+    //! settleFrames() makes the layer smaller or larger for its labels and for the axes of a linked
+    //! layer; it always starts from this place, so nothing is lost when the labels are short again.
+    struct GivenPlace
+    {
+        QRect geometry, frame;
+        bool noted = false;
+    };
+    //! Without a noted place: where \a g is now, with \a frame.
+    GivenPlace givenPlace(Graph *g, const QRect &frame = QRect()) const;
+    //! Notes the place for the rectangle that \a g has now.
+    void setGivenPlace(Graph *g, const QRect &geometry, const QRect &frame);
+    //! True if the program keeps the size or the shape of \a frame of layer \a g.
+    bool keepsFrame(Graph *g, const QSize &frame) const;
+    //! True if the frame of \a g should be, but is not, like \a frame.
+    bool lostFrame(Graph *g, const QSize &frame) const;
+    //! Lays \a g out anew from its given place, with its linked layers.
+    void fitLayer(Graph *g);
+    //! The same for a page on which all layers are where arrangeLayers() or a preset put them.
+    void fitArrangedLayers();
+    //! Lets the layers linked to \a g follow a new layout; \a scales: see scaleBounds(), before it.
+    void updateLinkedLayers(Graph *g, const QVector<double> &scales);
+    //! Puts the linked layers on the frames of their parents.
+    void alignLinkedLayers();
+    struct SavedFrame
+    {
+        QRect frame;
+        bool arranged = false; //!< layer placed by arrangeLayers()
+        QRect givenGeometry, givenFrame;
+    };
+    QVector<SavedFrame> d_saved_frames;
+    QVector<QPointer<Graph>> d_changed_frames; //!< see noteFrameChange()
     bool d_settle_scheduled = false;
     bool d_settling_frames = false;
     void scheduleSettleFrames(int delayMs);

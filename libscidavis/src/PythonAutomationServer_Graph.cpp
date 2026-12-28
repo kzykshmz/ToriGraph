@@ -5268,8 +5268,13 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                     parseColorValue(params.value(QStringLiteral("color")), QColor(Qt::black)));
         }
         g->replot();
-        if (syncLinkedTopAxisTitleSpacing(ml))
-            relayoutAfterTopTitleSpacing(ml);
+        const bool arranged = ml->gridLayersArranged();
+        if (syncLinkedTopAxisTitleSpacing(ml)) {
+            if (arranged)
+                relayoutAfterTopTitleSpacing(ml);
+            else
+                ml->settleFrames(); // layers placed by hand stay where they are
+        }
         undoGuard.commit();
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("graph")] = ml->name();

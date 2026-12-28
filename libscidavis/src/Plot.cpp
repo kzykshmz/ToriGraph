@@ -2573,7 +2573,7 @@ void Plot::updateLayout()
 
     const QRect frame = plotLayout()->canvasRect();
     if (g && !g->isExporting()) {
-        if (size() == d_layout_size && frame.size() != d_layout_frame.size()) {
+        if (size() == d_layout_size && frame != d_layout_frame) {
             if (MultiLayer *ml = g->multiLayerParent())
                 ml->noteFrameChange(g, d_layout_frame.translated(g->pos() + pos()));
         }

@@ -222,7 +222,7 @@ public:
         Function
     };
 
-    Plot *d_plot;
+    Plot *d_plot = nullptr;
     QwtPlotZoomer *d_zoomer[2];
     TitlePicker *titlePicker;
     ScalePicker *scalePicker;

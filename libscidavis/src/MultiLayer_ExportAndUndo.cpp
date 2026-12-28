@@ -191,7 +191,8 @@ ScopedUnzoomForExport::ScopedUnzoomForExport(MultiLayer *target) : ml(target)
                                                 gr->property(kZoomAppliedGeomProp),
                                                 gr->property(kZoomBaseFrameProp),
                                                 gr->property(kZoomAppliedFrameProp),
-                                                gr->property(kArrangedGeomProp) };
+                                                gr->property(kArrangedGeomProp),
+                                                gr->property(kGivenPlaceProp) };
             // Keep the on-screen ranges while the page is at 100 %: an autoscaled axis is held
             // at its current division (see pausedAutoAxes) and autoscales again on restore.
             Plot *pl = gr->plotWidget();
@@ -353,6 +354,7 @@ void ScopedUnzoomForExport::restoreNow()
             gr->setProperty(kZoomBaseFrameProp, zp.value(2));
             gr->setProperty(kZoomAppliedFrameProp, zp.value(3));
             gr->setProperty(kArrangedGeomProp, zp.value(4));
+            gr->setProperty(kGivenPlaceProp, zp.value(5));
             if (MultiLayer::layerFrameRect(gr).size() != prevFrames.at(i).size())
                 ml->noteFrameChange(gr, prevFrames.at(i));
         }
@@ -1301,14 +1303,28 @@ bool MultiLayer::restorePhase5Tag(const QString &line)
 
     if (trimmed.startsWith("<ToriLayerFrames")) {
         d_saved_frames.clear();
-        for (const QString &item :
-             parseAttrs(trimmed).value("frames").split(QLatin1Char(';'))) {
+        const QMap<QString, QString> a = parseAttrs(trimmed);
+        const auto rect = [](const QStringList &v, int first) {
+            const QRect r(v.value(first).toInt(), v.value(first + 1).toInt(),
+                          v.value(first + 2).toInt(), v.value(first + 3).toInt());
+            const bool sane = r.width() >= 10 && r.height() >= 10 && r.width() <= 20000
+                    && r.height() <= 20000 && qAbs(r.x()) <= 100000 && qAbs(r.y()) <= 100000;
+            return sane ? r : QRect();
+        };
+        const QStringList places = a.value("given").split(QLatin1Char(';'));
+        for (const QString &item : a.value("frames").split(QLatin1Char(';'))) {
             const QStringList v = item.split(QLatin1Char(','));
-            const QRect frame(v.value(0).toInt(), v.value(1).toInt(), v.value(2).toInt(),
-                              v.value(3).toInt());
-            const bool sane = v.size() == 5 && frame.width() >= 10 && frame.height() >= 10
-                    && frame.width() <= 20000 && frame.height() <= 20000;
-            d_saved_frames.append(qMakePair(sane ? frame : QRect(), v.value(4).toInt() != 0));
+            SavedFrame saved;
+            if (v.size() == 5)
+                saved.frame = rect(v, 0);
+            saved.arranged = v.value(4).toInt() != 0;
+            const QStringList given =
+                    places.value(d_saved_frames.size()).split(QLatin1Char(','));
+            if (given.size() == 8 && rect(given, 0).isValid() && rect(given, 4).isValid()) {
+                saved.givenGeometry = rect(given, 0);
+                saved.givenFrame = rect(given, 4);
+            }
+            d_saved_frames.append(saved);
         }
         return true;
     }
@@ -1537,6 +1553,8 @@ void MultiLayer::finalizePhase5Restore()
         }
     }
 
+    const bool wasSettling = d_settling_frames;
+    d_settling_frames = true; // the layouts made while a page is read change no frame
     restoreSavedFrames();
     syncChildOverlayAndInsetGeometries();
     if (!d_pending_recalc_links.isEmpty()) {
@@ -1570,8 +1588,11 @@ void MultiLayer::finalizePhase5Restore()
     refreshLayerButtonBadges();
     syncCanvasOverlayVisibility();
     updateCanvasStatusPill();
-    // The layouts made while the axes and curves were still being read changed no frame.
-    d_changed_frames.clear();
+    d_settling_frames = wasSettling;
+    if (d_is_restoring_snapshot && !d_changed_frames.isEmpty())
+        scheduleSettleFrames(0);
+    else
+        settleFrames(false);
 }
 
 namespace {

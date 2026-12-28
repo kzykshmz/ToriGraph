@@ -162,6 +162,9 @@
 using namespace std;
 #include "MultiLayer_Internal.h"
 using namespace MultiLayerInternal;
+namespace LayoutLint {
+void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
+}
 
 namespace {
 int computeOutsidePanelTopExtra(const QList<Graph *> &primaryGraphs, bool panelLabelsEnabled,
@@ -869,6 +872,7 @@ QSize MultiLayer::arrangeLayers(bool userSize)
         }
 
         gr->setGeometry(QRect(x, y, w, h));
+        gr->setProperty(kGivenPlaceProp, QVariant());
         gr->plotWidget()->resize(QSize(w, h));
         gr->plotWidget()->updateLayout();
 
@@ -1020,6 +1024,7 @@ void MultiLayer::arrangeLayers(bool fit, bool userSize)
         }
     }
 
+    alignLinkedLayers();
     for (Graph *g : gridLayers())
         g->setProperty(kArrangedGeomProp, g->geometry());
     d_changed_frames.clear();
@@ -1336,9 +1341,13 @@ void LayerFrameKeeper::restore() const
         if (!g || MultiLayer::layerFrameRect(g) == f.second)
             continue;
         const bool arranged = g->property(kArrangedGeomProp).toRect() == g->geometry();
+        MultiLayer *ml = g->multiLayerParent();
+        const MultiLayer::GivenPlace given = ml ? ml->givenPlace(g) : MultiLayer::GivenPlace();
         MultiLayer::setLayerFrameRect(g, f.second);
         if (arranged)
             g->setProperty(kArrangedGeomProp, g->geometry());
+        if (given.noted)
+            ml->setGivenPlace(g, given.geometry, given.frame);
         g->syncChildLinkedLayers();
         g->replot();
     }
@@ -1350,6 +1359,29 @@ bool hasLockedShape(const QSize &frame, double ratio)
     // both sides are rounded to pixels
     return frame.width() > 0 && frame.height() > 0
             && std::fabs(frame.width() - frame.height() * ratio) <= 0.5 + 0.5 * qMax(1.0, ratio);
+}
+
+void putLayer(Graph *g, const QRect &geometry)
+{
+    if (g->geometry() == geometry)
+        return;
+    const bool autoFonts = g->autoscaleFonts();
+    g->setAutoscaleFonts(false);
+    g->setGeometry(geometry);
+    g->plotWidget()->resize(geometry.size());
+    g->plotWidget()->updateLayout();
+    g->setAutoscaleFonts(autoFonts);
+}
+
+QVector<double> scaleBounds(const Graph *g)
+{
+    QVector<double> bounds;
+    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+        const QwtScaleDiv *div = g->plotWidget()->axisScaleDiv(a);
+        bounds << div->lowerBound() << div->upperBound()
+               << div->ticks(QwtScaleDiv::MajorTick).size();
+    }
+    return bounds;
 }
 } // namespace
 
@@ -1373,17 +1405,64 @@ bool MultiLayer::gridLayersArranged() const
     return true;
 }
 
+MultiLayer::GivenPlace MultiLayer::givenPlace(Graph *g, const QRect &frame) const
+{
+    const QRect now = g->geometry();
+    const QVariantList noted = g->property(kGivenPlaceProp).toList();
+    const QRect fitted = noted.value(2).toRect();
+    if (noted.size() == 3 && fitted.size() == now.size()) {
+        const auto onPage = [this](const QRectF &r) {
+            return QRect(qRound(r.x() * d_page_zoom), qRound(r.y() * d_page_zoom),
+                         qRound(r.width() * d_page_zoom), qRound(r.height() * d_page_zoom));
+        };
+        // A layer that was only moved keeps its size, if there is room for it.
+        const QPoint moved = now.topLeft() - fitted.topLeft();
+        const QRect geometry = onPage(noted.at(0).toRectF()).translated(moved);
+        if (moved.isNull() || canvas->rect().contains(geometry))
+            return { geometry, onPage(noted.at(1).toRectF()).translated(moved), true };
+    }
+    return { now, frame, false };
+}
+
+void MultiLayer::setGivenPlace(Graph *g, const QRect &geometry, const QRect &frame)
+{
+    const auto at100 = [this](const QRect &r) {
+        return QRectF(r.x() / d_page_zoom, r.y() / d_page_zoom, r.width() / d_page_zoom,
+                      r.height() / d_page_zoom);
+    };
+    g->setProperty(kGivenPlaceProp, QVariantList{ at100(geometry), at100(frame), g->geometry() });
+}
+
+bool MultiLayer::keepsFrame(Graph *g, const QSize &frame) const
+{
+    return (d_frame_mm.isValid()
+            || (d_keep_aspect_ratio && hasLockedShape(frame, d_target_aspect_ratio)))
+            && gridLayers().contains(g);
+}
+
+bool MultiLayer::lostFrame(Graph *g, const QSize &frame) const
+{
+    const QSize now = layerFrameRect(g).size();
+    return keepsFrame(g, frame)
+            && (d_frame_mm.isValid() ? now != frame : !hasLockedShape(now, d_target_aspect_ratio));
+}
+
 void MultiLayer::noteFrameChange(Graph *g, const QRect &before)
 {
-    if (d_is_restoring_snapshot || d_settling_frames || !before.isValid()
-        || !(d_frame_mm.isValid()
-             || (d_keep_aspect_ratio && hasLockedShape(before.size(), d_target_aspect_ratio))))
+    if (d_is_restoring_snapshot || d_settling_frames || !before.isValid() || !g->plotWidget())
         return;
-    for (const auto &c : d_changed_frames) {
-        if (c.first == g)
-            return;
-    }
-    d_changed_frames.append(qMakePair(QPointer<Graph>(g), before));
+    const QList<Graph *> layers = layersList();
+    const bool overlay = g->linkedParentLayer()
+            || std::any_of(layers.cbegin(), layers.cend(),
+                           [g](Graph *l) { return l && l->linkedParentLayer() == g; });
+    if (!overlay
+        && (before.size() == g->plotWidget()->plotLayout()->canvasRect().size()
+            || !keepsFrame(g, before.size())))
+        return;
+    if (!g->linkedParentLayer() && !givenPlace(g).noted)
+        setGivenPlace(g, g->geometry(), before);
+    if (!d_changed_frames.contains(g))
+        d_changed_frames.append(g);
     scheduleSettleFrames(0);
 }
 
@@ -1391,13 +1470,17 @@ void MultiLayer::trimLayer(Graph *g, const QRect &geometry)
 {
     const QRect frame = layerFrameRect(g);
     const bool arranged = g->property(kArrangedGeomProp).toRect() == g->geometry();
+    MultiLayer *ml = g->multiLayerParent();
+    const GivenPlace given = ml ? ml->givenPlace(g, frame) : GivenPlace();
     g->setGeometry(geometry);
     g->plotWidget()->resize(geometry.size());
     g->plotWidget()->updateLayout();
     if (arranged)
         g->setProperty(kArrangedGeomProp, g->geometry());
-    if (MultiLayer *ml = g->multiLayerParent())
+    if (ml) {
+        ml->setGivenPlace(g, given.geometry, given.frame);
         ml->noteFrameChange(g, frame);
+    }
 }
 
 void MultiLayer::scheduleSettleFrames(int delayMs)
@@ -1419,53 +1502,154 @@ void MultiLayer::scheduleSettleFrames(int delayMs)
 void MultiLayer::settleFrames(bool updateLayouts)
 {
     if (d_settling_frames || d_is_restoring_snapshot
-        || !(d_frame_mm.isValid() || d_keep_aspect_ratio)
         || (!updateLayouts && d_changed_frames.isEmpty()))
         return;
     const QList<Graph *> grid = gridLayers();
-    for (Graph *g : grid)
-        g->plotWidget()->updateLayout();
+    for (Graph *g : layersList()) {
+        if (g && g->plotWidget() && (grid.contains(g) || g->linkedParentLayer()))
+            g->plotWidget()->updateLayout();
+    }
     const auto changed = d_changed_frames;
     d_changed_frames.clear();
 
-    QVector<QPair<Graph *, QRect>> lost;
-    for (const auto &c : changed) {
-        const QSize now = c.first ? layerFrameRect(c.first).size() : QSize();
-        if (grid.contains(c.first)
-            && (d_frame_mm.isValid() ? now != c.second.size()
-                                     : !hasLockedShape(now, d_target_aspect_ratio)))
-            lost.append(qMakePair(c.first.data(), c.second));
+    const bool arrangedPage = gridLayersArranged();
+    bool arrange = false;
+    QList<Graph *> toFit;
+    for (Graph *g : changed) {
+        if (!g || !g->plotWidget())
+            continue;
+        const QRect frame = layerFrameRect(g);
+        for (int depth = 0; g->linkedParentLayer() && depth < 8; ++depth)
+            g = g->linkedParentLayer();
+        const GivenPlace given = givenPlace(g, layerFrameRect(g));
+        if (layerFrameRect(g) == frame && g->geometry() == given.geometry
+            && !lostFrame(g, given.frame.size()))
+            continue;
+        if (arrangedPage && keepsFrame(g, given.frame.size()))
+            arrange = true;
+        else if (!toFit.contains(g))
+            toFit << g;
     }
-    if (lost.isEmpty())
-        return;
     d_settling_frames = true;
-    if (gridLayersArranged()) {
-        arrangeLayers(false, false);
-    } else {
-        for (const auto &l : lost) {
-            const QRect page = canvas->rect(), room = l.first->geometry();
-            const QRect frame = layerFrameRect(l.first);
-            const auto give = [&l](const QRect &wanted) {
-                setLayerFrameRect(l.first, wanted);
-                l.first->replot(); // an autoscaled axis gets the labels for this size
-                if (layerFrameRect(l.first) != wanted)
-                    setLayerFrameRect(l.first, wanted);
-                l.first->syncChildLinkedLayers();
-            };
-            give(l.second);
-            if ((page.contains(room) && !page.contains(l.first->geometry()))
-                || layerFrameRect(l.first).size() != l.second.size()) {
-                // no room for the frame as it was: the largest one of its shape in the layer
-                QRect fit(QPoint(), l.second.size().scaled(frame.size(), Qt::KeepAspectRatio));
-                fit.moveCenter(frame.center());
-                give(fit);
-            }
-        }
+    const auto rectangles = [this]() {
+        QVector<QRect> r;
+        for (Graph *g : layersList())
+            r << (g ? g->geometry() : QRect());
+        return r;
+    };
+    const QVector<QRect> before = rectangles();
+    if (arrange)
+        fitArrangedLayers();
+    for (Graph *g : toFit)
+        fitLayer(g);
+    alignLinkedLayers();
+    if (!toFit.isEmpty())
         syncChildOverlayAndInsetGeometries();
+    if (rectangles() != before)
         emit modifiedPlot();
-    }
     d_changed_frames.clear();
     d_settling_frames = false;
+}
+
+void MultiLayer::fitLayer(Graph *g)
+{
+    const GivenPlace given = givenPlace(g, layerFrameRect(g));
+    const bool keep = keepsFrame(g, given.frame.size());
+    const bool arranged = g->property(kArrangedGeomProp).toRect() == g->geometry();
+    const QRect page = canvas->rect();
+    const auto give = [g](const QRect &wanted) {
+        setLayerFrameRect(g, wanted);
+        g->replot(); // an autoscaled axis gets the labels for this size
+        if (layerFrameRect(g) != wanted)
+            setLayerFrameRect(g, wanted);
+    };
+    const QVector<double> scales = scaleBounds(g);
+    if (keep) {
+        give(given.frame);
+        syncChildOverlayAndInsetGeometries();
+    }
+    if (!keep || (page.contains(given.geometry) && !page.contains(g->geometry()))
+        || layerFrameRect(g).size() != given.frame.size()) {
+        putLayer(g, given.geometry);
+        g->replot();
+        syncChildOverlayAndInsetGeometries();
+        if (keep) {
+            // no room for the frame as it was: the largest one of its shape in the layer
+            const QRect frame = layerFrameRect(g);
+            QRect fit(QPoint(), given.frame.size().scaled(frame.size(), Qt::KeepAspectRatio));
+            fit.moveCenter(frame.center());
+            give(fit);
+        }
+    }
+    updateLinkedLayers(g, scales);
+    setGivenPlace(g, given.geometry, given.frame);
+    if (arranged)
+        g->setProperty(kArrangedGeomProp, g->geometry());
+}
+
+void MultiLayer::fitArrangedLayers()
+{
+    const QList<Graph *> grid = gridLayers();
+    if (grid.isEmpty())
+        return;
+    QVector<GivenPlace> given;
+    for (Graph *g : grid)
+        given << givenPlace(g, layerFrameRect(g));
+    for (int i = 0; i < grid.size(); ++i) {
+        const QVector<double> scales = scaleBounds(grid.at(i));
+        putLayer(grid.at(i), given.at(i).geometry);
+        grid.at(i)->replot(); // an autoscaled axis gets the labels for this size
+        updateLinkedLayers(grid.at(i), scales);
+    }
+    bool lost = false;
+    for (int i = 0; i < grid.size(); ++i)
+        lost = lost || lostFrame(grid.at(i), given.at(i).frame.size());
+    if (lost) {
+        arrangeLayers(false, false);
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(this);
+    } else {
+        const QSize frame = layerFrameRect(grid.first()).size();
+        l_canvas_width = frame.width();
+        l_canvas_height = frame.height();
+        d_frame_clamped = d_frame_mm.isValid()
+                && frame.width() < int(d_frame_mm.width() * screenPxPerMm() * d_page_zoom);
+        for (Graph *g : grid)
+            g->setProperty(kArrangedGeomProp, g->geometry());
+        syncChildOverlayAndInsetGeometries();
+        updateCanvasStatusPill();
+    }
+    for (int i = 0; i < grid.size(); ++i)
+        setGivenPlace(grid.at(i), given.at(i).geometry, given.at(i).frame);
+}
+
+void MultiLayer::updateLinkedLayers(Graph *g, const QVector<double> &scales)
+{
+    if (scaleBounds(g) != scales) {
+        g->syncChildLinkedLayers();
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(this); // of the new scale, as for an export
+        return;
+    }
+    syncChildOverlayAndInsetGeometries();
+    for (Graph *l : layersList()) {
+        if (l && l->plotWidget() && l->linkedParentLayer() == g)
+            l->replot(); // its own autoscaled axis gets the labels for this size
+    }
+    syncChildOverlayAndInsetGeometries();
+}
+
+void MultiLayer::alignLinkedLayers()
+{
+    for (int pass = 0; pass < 3; ++pass) {
+        bool aligned = true;
+        for (Graph *g : layersList()) {
+            Graph *parent = g && g->plotWidget() ? g->linkedParentLayer() : nullptr;
+            if (parent && parent->plotWidget() && layerFrameRect(g) != layerFrameRect(parent))
+                aligned = false;
+        }
+        if (aligned)
+            break;
+        syncChildOverlayAndInsetGeometries();
+    }
 }
 
 QVector<MultiLayer::LayerPlace> MultiLayer::layerPlaces()
@@ -1474,7 +1658,8 @@ QVector<MultiLayer::LayerPlace> MultiLayer::layerPlaces()
     for (Graph *g : layersList()) {
         if (g && g->plotWidget())
             places.append({ g, g->geometry(), layerFrameRect(g),
-                            g->property(kArrangedGeomProp).toRect() });
+                            g->property(kArrangedGeomProp).toRect(),
+                            g->property(kGivenPlaceProp) });
     }
     return places;
 }
@@ -1495,8 +1680,10 @@ void MultiLayer::restoreLayerPlaces(const QVector<LayerPlace> &places)
             setLayerFrameRect(g, p.frame);
     }
     for (const LayerPlace &p : places) {
-        if (p.graph)
+        if (p.graph) {
             p.graph->setProperty(kArrangedGeomProp, p.arranged);
+            p.graph->setProperty(kGivenPlaceProp, p.given);
+        }
     }
     d_changed_frames.clear();
     d_settling_frames = wasSettling;
@@ -1504,7 +1691,8 @@ void MultiLayer::restoreLayerPlaces(const QVector<LayerPlace> &places)
 
 QString MultiLayer::layerFramesTag()
 {
-    QStringList frames;
+    QStringList frames, places;
+    bool fitted = false;
     for (Graph *g : layersList()) {
         const Plot *p = g->plotWidget();
         const bool own = p && !g->linkedParentLayer() && !d_inset_specs.contains(g)
@@ -1512,24 +1700,39 @@ QString MultiLayer::layerFramesTag()
         const QRect f = own ? layerFrameRect(g) : QRect();
         frames << QStringLiteral("%1,%2,%3,%4,%5").arg(f.x()).arg(f.y()).arg(f.width()).arg(f.height())
                           .arg(g->property(kArrangedGeomProp).toRect() == g->geometry() ? 1 : 0);
+        const GivenPlace given = own ? givenPlace(g) : GivenPlace();
+        if (given.noted && given.geometry != g->geometry()) {
+            const QRect &r = given.geometry, &gf = given.frame;
+            places << QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())
+                              .arg(gf.x()).arg(gf.y()).arg(gf.width()).arg(gf.height());
+            fitted = true;
+        } else {
+            places << QString();
+        }
     }
-    return QStringLiteral("<ToriLayerFrames frames=\"%1\"/>\n").arg(frames.join(QLatin1Char(';')));
+    return QStringLiteral("<ToriLayerFrames frames=\"%1\"%2/>\n")
+            .arg(frames.join(QLatin1Char(';')),
+                 fitted ? QStringLiteral(" given=\"%1\"").arg(places.join(QLatin1Char(';'))) : QString());
 }
 
 void MultiLayer::restoreSavedFrames()
 {
     const auto saved = d_saved_frames;
     d_saved_frames.clear();
+    d_changed_frames.clear();
+    for (QWidget *w : graphsList)
+        w->setProperty(kGivenPlaceProp, QVariant());
     if (saved.isEmpty() || saved.size() != graphsList.size())
         return;
     // The layers are where they belong on a page of the saved size: no new layout for it.
     lastSize = QSize(qMax(80, qRound(d_base_page_px.width() * d_page_zoom)),
                      qMax(80, qRound(d_base_page_px.height() * d_page_zoom)));
     const QRect page(QPoint(0, 0), lastSize);
-    bool noRoom = false;
+    QVector<QPointer<Graph>> noRoom;
     for (int i = 0; i < saved.size(); ++i) {
         Graph *g = qobject_cast<Graph *>(graphsList.at(i));
-        if (!g || !saved.at(i).first.isValid())
+        const QRect frame = saved.at(i).frame;
+        if (!g || !frame.isValid())
             continue;
         const QRect room = g->geometry();
         // An autoscaled range keeps room for the symbols at the present range and frame size, so
@@ -1544,25 +1747,34 @@ void MultiLayer::restoreSavedFrames()
                 autoAxes << a;
             }
         }
-        setLayerFrameRect(g, saved.at(i).first);
+        setLayerFrameRect(g, frame);
         for (int a : autoAxes)
             plot->setAxisAutoScale(a);
         g->replot(); // autoscaled axes get their final labels
-        if (layerFrameRect(g) != saved.at(i).first)
-            setLayerFrameRect(g, saved.at(i).first);
+        if (layerFrameRect(g) != frame)
+            setLayerFrameRect(g, frame);
+        QRect givenGeometry = saved.at(i).givenGeometry, givenFrame = saved.at(i).givenFrame;
         if (page.contains(room) && !page.contains(g->geometry())) {
             // The labels need more room than then (Undo after an edit of the table, another font).
-            noRoom = true;
+            noRoom << g;
             g->setGeometry(room);
             g->plotWidget()->resize(room.size());
             g->plotWidget()->updateLayout();
+            if (!givenGeometry.isValid()) {
+                givenGeometry = room;
+                givenFrame = frame;
+            }
         }
-        if (saved.at(i).second)
+        if (givenGeometry.isValid())
+            setGivenPlace(g, givenGeometry, givenFrame);
+        if (saved.at(i).arranged)
             g->setProperty(kArrangedGeomProp, g->geometry());
     }
     d_changed_frames.clear();
-    if (noRoom && gridLayersArranged())
-        arrangeLayers(false, false);
+    if (!noRoom.isEmpty() && gridLayersArranged())
+        fitArrangedLayers();
+    else
+        d_changed_frames = noRoom; // fitted by settleFrames(), when the linked layers are there
 }
 
 void MultiLayer::setKeepAspectRatio(bool keep)
@@ -2075,12 +2287,19 @@ void MultiLayer::setPageZoom(double factor)
     auto baseRect = [prevZoom](const QRect &r) {
         return QRectF(r.x() / prevZoom, r.y() / prevZoom, r.width() / prevZoom, r.height() / prevZoom);
     };
+    QHash<Graph *, QVariantList> fittedLayers;
     for (int i = 0; i < graphsList.count(); ++i) {
         Graph *gr = (Graph *)graphsList.at(i);
         if (!gr)
             continue;
         const QRect gRect = gr->geometry();
         const bool arranged = gr->property(kArrangedGeomProp).toRect() == gRect;
+        QVariantList given = gr->property(kGivenPlaceProp).toList();
+        if (given.value(2).toRect() == gRect) { // goes with the zoom, like the layer
+            const QRectF f = given.at(1).toRectF();
+            given[1] = QRectF(qRound(f.x()), qRound(f.y()), qRound(f.width()), qRound(f.height()));
+            fittedLayers.insert(gr, given);
+        }
         const QVariant appliedV = gr->property(kZoomAppliedGeomProp);
         const QVariant baseV = gr->property(kZoomBaseGeomProp);
         QRectF base = baseRect(gRect);
@@ -2168,6 +2387,11 @@ void MultiLayer::setPageZoom(double factor)
     for (int i = 0; i < graphsList.count(); ++i) {
         if (Graph *gr = (Graph *)graphsList.at(i)) {
             gr->setProperty(kZoomAppliedGeomProp, gr->geometry());
+            if (fittedLayers.contains(gr)) {
+                QVariantList given = fittedLayers.value(gr);
+                given[2] = gr->geometry();
+                gr->setProperty(kGivenPlaceProp, given);
+            }
             if (Plot *pl = gr->plotWidget()) {
                 // A hidden window gets no resize events: the plot of an inset moved by the sync
                 // above may still have its old size.
@@ -4679,6 +4903,7 @@ void MultiLayer::applySquareCanvasFrame70Percent()
             const int gh = ownT[i] + nextSide + ownB[i];
 
             gr->setGeometry(QRect(gx, gy, gw, gh));
+            gr->setProperty(kGivenPlaceProp, QVariant());
             pl->resize(QSize(gw, gh));
             pl->updateLayout();
 
