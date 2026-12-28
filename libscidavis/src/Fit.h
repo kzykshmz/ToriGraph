@@ -104,6 +104,16 @@ public:
                                    int mode /*0=Residual,1=Wild*/ = 0);
     bool evaluatePreviewCurve(std::vector<double> &X, std::vector<double> &Y, int nPoints = 200);
 
+    //! Values of a model at the given X: one vector for its curve, or one for each peak of a sum
+    using ModelParts = std::function<bool(const std::vector<double> &x,
+                                          std::vector<std::vector<double>> &y)>;
+    //! The number of points to draw a model with, evenly spaced from x0 to x1 (in log10(x) if
+    //! logX): 'points', or more where straight lines between so few miss a part of the model by
+    //! more than 1 % of its height at the data points or halfway between them. A peak much
+    //! narrower than the range was drawn too low, or fell between two of 100 points.
+    static int pointsToDraw(int points, const std::vector<double> &dataX, double x0, double x1,
+                            bool logX, const ModelParts &model);
+
     void setDataCurve(int curve, double start, double end) override;
     //! Populate fit data directly from a worksheet without creating a temporary graph (A-05).
     bool setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
@@ -403,6 +413,16 @@ protected:
     {
         return calculateFitCurveData(solverPar, X, Y);
     }
+
+    //! The model curve at the given X from solver parameters (or user parameters)
+    bool evaluateModelAt(const std::vector<double> &par, bool solverPar,
+                         const std::vector<double> &x, std::vector<double> &y);
+    //! The parts of the model curve that are drawn, for pointsToDraw()
+    virtual bool evaluateModelParts(const std::vector<double> &solverPar,
+                                    const std::vector<double> &x,
+                                    std::vector<std::vector<double>> &y);
+    //! d_points, or more if the generated curve needs them
+    int pointsToDraw(const std::vector<double> &solverPar);
 
     virtual double toInternalParameter(int index, double userVal) const
     {

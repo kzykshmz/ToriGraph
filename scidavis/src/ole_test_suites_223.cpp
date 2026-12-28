@@ -713,6 +713,135 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
                   "223l: curves of the logistic regression");
     }
 
+    // 223m: a drawn fit curve reaches the height of a peak that is narrow against the range (its
+    //       100 even points fell beside the peak): all peaks of a sum, single fits with bands, the
+    //       global fit, a log10 X axis, the quick fit gadget. Wide peaks keep the points asked for.
+    {
+        const int n = 3001;
+        const double peaks[4][3] = { { 38.47, 5000.0, 0.15 },
+                                     { 44.72, 2300.0, 0.15 },
+                                     { 65.10, 60.0, 0.17 },
+                                     { 78.23, 1500.0, 0.18 } };
+        const auto gauss = [](double x, const double *p) {
+            const double u = (x - p[0]) / p[2];
+            return p[1] * std::exp(-4.0 * std::log(2.0) * u * u);
+        };
+        Table *t = mw->newTable(QStringLiteral("T223m"), n, 4);
+        for (int i = 0; i < n; ++i) {
+            const double x = 30.0 + 0.02 * i;
+            double sum = 200.0;
+            for (const auto &p : peaks)
+                sum += gauss(x, p);
+            const double wide[3] = { 60.0, 1000.0, 12.0 };
+            t->setCell(i, 0, x);
+            t->setCell(i, 1, sum);
+            t->setCell(i, 2, 200.0 + gauss(x, peaks[1]));
+            t->setCell(i, 3, 200.0 + gauss(x, wide));
+        }
+        // Largest Y of a curve within 1 of x0
+        const auto top = [](const QwtPlotCurve *c, double x0) {
+            double y = -std::numeric_limits<double>::infinity();
+            for (int i = 0; c && i < c->dataSize(); ++i) {
+                if (std::abs(c->x(i) - x0) < 1.0)
+                    y = std::max(y, c->y(i));
+            }
+            return y;
+        };
+        const auto reaches = [&](const QwtPlotCurve *c, double x0, double height, const char *what) {
+            const double y = top(c, x0) - 200.0;
+            if (!(std::abs(y - height) <= 0.015 * height)) {
+                std::cout << "[INFO] " << what << ": " << y << " of " << height << " with "
+                          << (c ? c->dataSize() : 0) << " points\n";
+                check223(false, what);
+            }
+        };
+        const auto plot = [&](int col, bool logX = false) -> Graph * {
+            MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(col), Graph::Line);
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            check223(g && g->curves() == 1, "223m: graph created");
+            if (g && logX)
+                g->setScale(QwtPlot::xBottom, 30.0, 90.0, 0.0, 5, 5, 1); // 1 = Log10
+            return g;
+        };
+        if (Graph *g = plot(1)) {
+            MultiPeakFit fit(mw, g, MultiPeakFit::Gauss, 4);
+            check223(fit.setDataFromCurve(g->curve(0)->title().text(), g), "223m: data of the sum");
+            double start[13];
+            for (int k = 0; k < 4; ++k) {
+                start[3 * k] = 1.05 * peaks[k][1] * peaks[k][2]; // area, centre, width
+                start[3 * k + 1] = peaks[k][0];
+                start[3 * k + 2] = 0.85 * peaks[k][2];
+            }
+            start[12] = 200.0;
+            fit.setInitialGuesses(start);
+            fit.generateFunction(true, 100);
+            fit.fit();
+            check223(fit.converged() && g->curves() == 6, "223m: fit of four peaks");
+            for (int k = 0; k < 4 && g->curves() == 6; ++k) {
+                reaches(g->curve(1), peaks[k][0], peaks[k][1], "223m: total curve of the peak fit");
+                reaches(g->curve(2 + k), peaks[k][0], peaks[k][1], "223m: curve of one peak");
+            }
+            check223(fit.settings(false).value(QStringLiteral("points")).toInt() == 100,
+                     "223m: the number of points in the settings stays");
+            // calculated again from the formula (undo, reopening)
+            if (auto *fc = dynamic_cast<FunctionCurve *>(g->curve(1))) {
+                fc->loadData(fc->dataSize());
+                reaches(fc, peaks[0][0], peaks[0][1], "223m: total curve calculated again");
+            }
+        }
+        for (bool logX : { false, true }) {
+            Graph *g = plot(2, logX);
+            if (!g)
+                continue;
+            GaussFit fit(mw, g);
+            check223(fit.setDataFromCurve(g->curve(0)->title().text(), g), "223m: data of one peak");
+            fit.generateFunction(true, 100);
+            fit.enableConfidenceBand(true, 0.95);
+            fit.fit();
+            check223(g->curves() == 4, "223m: Gauss fit with a band");
+            for (int k = 1; k < g->curves(); ++k)
+                reaches(g->curve(k), peaks[1][0], peaks[1][1], "223m: Gauss fit and its band");
+        }
+        if (Graph *g = plot(2)) {
+            NonLinearFit nlf(mw, g);
+            check223(nlf.setBuiltInModel(QStringLiteral("Gauss"))
+                             && nlf.setDataFromCurve(g->curve(0)->title().text(), g),
+                     "223m: model set");
+            nlf.guessInitialValues();
+            check223(nlf.fitGlobal(g->curvesList(), QVector<bool>{ false, false, false, false })
+                             && g->curves() == 2,
+                     "223m: global fit");
+            reaches(g->curve(g->curves() - 1), peaks[1][0], peaks[1][1], "223m: global fit curve");
+            std::vector<double> x, y;
+            check223(nlf.evaluatePreviewCurve(x, y, 200) && !y.empty()
+                             && *std::max_element(y.begin(), y.end()) > 2000.0,
+                     "223m: preview of the start values");
+        }
+        if (Graph *g = plot(2)) {
+            RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::QuickFit);
+            check223(roi != nullptr, "223m: quick fit gadget attached");
+            if (roi) {
+                roi->setTargetCurve(t->colName(2));
+                roi->setQuickFitModel(RoiGadgetTool::FitGauss);
+                roi->setRoiRect(QRectF(30.0, 0.0, 60.0, 3000.0));
+                roi->keepFittedCurveOnGraph();
+                check223(roi->primaryMetric() > 0.999 && g->curves() == 2,
+                         "223m: curve of the quick fit kept");
+                reaches(g->curve(g->curves() - 1), peaks[1][0], peaks[1][1],
+                        "223m: curve of the quick fit");
+                RoiGadgetTool::clearGadget(g);
+            }
+        }
+        if (Graph *g = plot(3)) {
+            GaussFit fit(mw, g);
+            check223(fit.setDataFromCurve(g->curve(0)->title().text(), g), "223m: wide peak");
+            fit.generateFunction(true, 100);
+            fit.fit();
+            check223(g->curves() == 2 && g->curve(1)->dataSize() == 100,
+                     "223m: a wide peak keeps the 100 points");
+        }
+    }
+
     if (g223Failures == 0)
         std::cout << "[PASS] Suite 223 passed.\n";
     return g223Failures == 0 ? 0 : 1;

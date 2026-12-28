@@ -1904,7 +1904,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "res = app.fit_polynomial(graph=g, order=3)" },
     { "analysis.fit_nonlinear", "analysis",
       "Session.fit_nonlinear(*, model=None, formula=None, graph=None, curve=None, init_params=None, bounds=None, fixed=None, max_iter=1000, plot_curve=True, fit_label=None)",
-      "Fit a built-in nonlinear model ('Gauss'/'Gaussian', 'GaussAmp', 'Lorentz'/'Lorentzian', 'PseudoVoigt1', 'Boltzmann', 'Arrhenius', 'Hollomon', 'Voce') or custom muParser formula. Weighting defaults as in analysis.fit_linear; 'weighting' and 'errors_scaled' in the result tell which was used.",
+      "Fit a built-in nonlinear model ('Gauss'/'Gaussian', 'GaussAmp', 'Lorentz'/'Lorentzian', 'PseudoVoigt1', 'Boltzmann', 'Arrhenius', 'Hollomon', 'Voce') or custom muParser formula. Weighting defaults as in analysis.fit_linear; 'weighting' and 'errors_scaled' in the result tell which was used. The curve is drawn with 'points' points, or more where a narrow peak needs them.",
       "model:str=''; formula:str=''; param_names:list=null; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; init_params:dict=null; bounds:dict=null; fixed:list|dict=null; constraints:str=''; x_min:float=null; x_max:float=null; max_iter:int=1000; tolerance:float=1e-7; points:int=100; plot_curve:bool=true; fit_label:str=''; weighting:str=null[none|instrumental|direct|statistical|proportional|variance|dataset]; weight_col:int|str=null; scale_errors:bool=null; algorithm:str=''[lm|lm_unscaled|simplex]; conf_band:bool=false; pred_band:bool=false; conf_level:float=0.95; bootstrap:int=0; layer:int=null; new_graph:bool=false",
       "res = app.fit_nonlinear(graph=g, model='Gaussian')" },
     { "analysis.fit_global", "analysis",
@@ -1952,7 +1952,8 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Session.analyze_peaks(*, graph=None, curve=None, profile='Gauss', peak_count=None, baseline='linear', voigt_mu=None, pearson_m=None, tail_tau=None, plot_components=True)",
       "Baseline-subtract and deconvolve multi-peak spectra (XRD, XPS, Raman, TDS) with baseline-aware component & envelope curves. "
       "voigt_mu (Lorentz fraction of PseudoVoigt / Voigt, 0..1) and pearson_m (exponent of PearsonVII) fix the peak shape; "
-      "the shape, one for all peaks, is fitted when they are not given. The result has shape_param and shape_fixed.",
+      "the shape, one for all peaks, is fitted when they are not given. The result has shape_param and shape_fixed. "
+      "The curves are drawn with 'points' points, or more where a narrow peak needs them.",
       "graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; profile:str='Gauss'[Gauss|GaussAmp|Lorentz|PseudoVoigt|Voigt|PearsonVII|BiGaussian|EMG|LogNormal|DoniachSunjic]; peak_count:int=null; baseline:str='linear'[none|constant|linear|als|anchors]; voigt_mu:float=null; pearson_m:float=null; tail_tau:float=null; asymmetry:float=null; centers:list=null; doublets:list=null; max_peaks:int=10; prominence:float=0.08; use_second_derivative:bool=false; sg_window:int=9; allow_negative:bool=false; baseline_anchors:list=null; anchor_spline:bool=true; subtract_baseline:bool=null; integrate:bool=false; points:int=300; plot_components:bool=true; plot_curve:bool=true; plot_baseline:bool=false; create_summary:bool=false; create_residuals:bool=false; fit_label:str=''; layer:int=null; new_graph:bool=false",
       "res = app.analyze_peaks(graph=g, profile='PseudoVoigt', baseline='als')" },
     { "analysis.batch_peaks", "analysis",

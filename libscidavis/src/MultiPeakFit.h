@@ -159,6 +159,9 @@ public:
     void guessInitialValues() override;
 
 protected:
+    //! Each peak by itself: a small one next to a large one is to be drawn as well.
+    bool evaluateModelParts(const std::vector<double> &solverPar, const std::vector<double> &x,
+                            std::vector<std::vector<double>> &y) override;
     bool evaluateModelCurve(const std::vector<double> &solverPar, std::vector<double> &X,
                             std::vector<double> &Y) override;
     double toInternalParameter(int index, double userVal) const override;

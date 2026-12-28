@@ -1561,3 +1561,33 @@ def test_describe_api_lists_every_parameter(tg_app):
             if not other & known:
                 missing.setdefault(method, []).append(name)
     assert not missing
+
+
+def _xrd(app):
+    x = [round(30 + 0.02 * i, 4) for i in range(3001)]
+
+    def g(v, c, h, w):
+        return h * math.exp(-4 * math.log(2) * ((v - c) / w) ** 2)
+
+    peaks = [(38.47, 5000, 0.15), (44.72, 2300, 0.15), (65.10, 1400, 0.17), (78.23, 1500, 0.18)]
+    return peaks, _table(app, X=x, Sum=[200 + sum(g(v, *p) for p in peaks) for v in x], One=[
+        200 + g(v, 44.72, 2300, 0.10) for v in x
+    ])
+
+
+def test_drawn_fit_reaches_the_height_of_narrow_peaks(tg_app):
+    peaks, t = _xrd(tg_app)
+    g = tg_app.plot_xy(t, "X", ["Sum"], style="line")
+    tg_app.analyze_peaks(graph=g.name, peak_count=4, baseline="constant")
+    curves = g.info()["layers"][0]["curves"][1:]
+    assert len(curves) == 5
+    for c, height in zip(curves, [5000, *(p[1] for p in peaks)]):
+        assert c["y_max"] - c["y_min"] == pytest.approx(height, rel=0.015), c["title"]
+    g = tg_app.plot_xy(t, "X", ["Sum"], style="line")
+    tg_app.batch_peaks(graph=g.name)
+    assert g.info()["layers"][0]["curves"][1]["y_max"] == pytest.approx(5200, rel=0.015)
+    for kw in ({"model": "Gauss"}, {"formula": "y0+h*exp(-((x-c)/s)^2)", "param_names": ["y0", "h", "c", "s"],
+                                    "init_params": {"y0": 190, "h": 2000, "c": 44.7, "s": 0.07}}):
+        g = tg_app.plot_xy(t, "X", ["One"], style="line")
+        assert tg_app.fit_nonlinear(graph=g, points=50, **kw)["converged"]
+        assert g.info()["layers"][0]["curves"][1]["y_max"] == pytest.approx(2500, rel=0.015)

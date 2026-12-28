@@ -2524,13 +2524,18 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
         }
 
         if (!d_suppress_curve_output && d_graph && !ctx.curvesX[size_t(m)].empty()) {
-            int nGrid = std::max(2, d_points);
             double x0 = *std::min_element(ctx.curvesX[size_t(m)].begin(),
                                           ctx.curvesX[size_t(m)].end());
             double x1 = *std::max_element(ctx.curvesX[size_t(m)].begin(),
                                           ctx.curvesX[size_t(m)].end());
-            std::vector<double> xg(static_cast<size_t>(nGrid)), yg(static_cast<size_t>(nGrid));
             const bool logSpacing = logSpacedX(x0, x1, d_graph->curve(uniqueCurveTitles[m]));
+            const int nGrid = pointsToDraw(
+                    std::max(2, d_points), ctx.curvesX[size_t(m)], x0, x1, logSpacing,
+                    [&](const std::vector<double> &x, std::vector<std::vector<double>> &y) {
+                        y.resize(1);
+                        return ctx.evalCurveY(fittedParams[size_t(m)], x, y[0]);
+                    });
+            std::vector<double> xg(static_cast<size_t>(nGrid)), yg(static_cast<size_t>(nGrid));
             for (int i = 0; i < nGrid; ++i)
                 xg[size_t(i)] = FunctionCurve::sampleX(x0, x1, i, nGrid, logSpacing);
             if (ctx.evalCurveY(fittedParams[size_t(m)], xg, yg) && yg.size() == size_t(nGrid)) {
