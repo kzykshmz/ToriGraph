@@ -7047,9 +7047,8 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
                 return;
             if (ans == -2) {
                 if (createdMl) {
-                    appGuard->removeWindowFromLists(createdMl.data());
+                    createdMl->askOnCloseEvent(false);
                     createdMl->close();
-                    delete createdMl.data();
                 }
                 return;
             }
@@ -11309,9 +11308,8 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
                 return;
             if (ans == -2) {
                 if (createdMl) {
-                    appGuard->removeWindowFromLists(createdMl.data());
+                    createdMl->askOnCloseEvent(false);
                     createdMl->close();
-                    delete createdMl.data();
                 }
                 return;
             }
