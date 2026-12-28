@@ -5275,6 +5275,14 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             }
         }
 
+        if (g->isPiePlot()) {
+            for (const char *key : { "enabled", "show_labels", "show_ticks" }) {
+                if (optionalJsonBool(params, QLatin1String(key), false))
+                    throwInvalidParams(QStringLiteral("'%1' is a pie graph, which has no axes to show.")
+                                               .arg(ml->name()));
+            }
+        }
+
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Modify Axis"));
         if (params.contains(QStringLiteral("enabled"))
             && !params.value(QStringLiteral("enabled")).isNull()) {

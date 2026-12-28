@@ -1182,6 +1182,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     lay->addWidget(axisTrack);
 
     d_chk_axis_visible = new QCheckBox(page);
+    d_chk_axis_visible->setObjectName(QStringLiteral("InspectorAxisVisible"));
     connect(d_chk_axis_visible, &QCheckBox::toggled, this, [this](bool vis) {
         const QVector<Graph *> targets = targetLayersForScope();
         if (d_syncing_props || !d_target_ml || targets.isEmpty())

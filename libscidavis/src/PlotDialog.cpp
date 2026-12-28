@@ -4877,6 +4877,8 @@ bool PlotDialog::validInput()
 }
 void PlotDialog::setPiePenStyle(const Qt::PenStyle &style)
 {
+    if (style == Qt::NoPen)
+        boxPieLineStyle->setCurrentIndex(-1); // read back as NoPen by Graph::getPenStyle()
     if (style == Qt::SolidLine)
         boxPieLineStyle->setCurrentIndex(0);
     if (style == Qt::DashLine)

@@ -22,8 +22,10 @@
 #include "GraphStatsAndSurfaceFit.h"
 #include "IntDialog.h"
 #include "LayoutLint.h"
+#include "PlotDialog.h"
 #include "QwtErrorPlotCurve.h"
 #include "QwtHistogram.h"
+#include "QwtPieCurve.h"
 #include "RangeSelectorTool.h"
 #include "SelectionMoveResizer.h"
 
@@ -2217,6 +2219,55 @@ void testOpacityKeepsPattern227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227ak: a pie graph has no axes, frame and symbols to switch on, and stays without outline
+void testControlsOfPie227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Pie"), { 1, 2, 3 }, { 10, 20, 30 });
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Pie);
+    GraphInspectorDock *dock = curvePage227(mw, ml);
+    for (const char *name : { "InspectorCurveSymbolShape", "InspectorCurveSymbolSize",
+                              "InspectorCurveSymbolHollow", "InspectorAxisVisible" }) {
+        if (qstrcmp(name, "InspectorAxisVisible") == 0)
+            dock->switchToInspectorPage(GraphInspectorDock::PageTabAxis);
+        QApplication::processEvents();
+        auto *w = dock->findChild<QWidget *>(QLatin1String(name));
+        check227(w && !w->isEnabled(), QStringLiteral("227ak: %1 is on for a pie").arg(QLatin1String(name)));
+    }
+    auto *pen = curvePage227(mw, ml)->findChild<QComboBox *>(QStringLiteral("InspectorCurveLineStyle"));
+    pen->setCurrentIndex(pen->findData(int(Qt::NoPen)));
+    check227(reopened227(ml)->curve(0)->pen().style() == Qt::NoPen, "227ak: the outline came back");
+
+    { // the dialogs go before their graph
+        AxesDialog axes;
+        axes.setGraph(ml->activeGraph());
+        int off = 0;
+        for (QGroupBox *box : axes.findChildren<QGroupBox *>())
+            off += box->isCheckable() && box->title() == AxesDialog::tr("Canvas frame") && !box->isEnabled();
+        check227(off == 1, "227ak: the canvas frame can be switched on in the Axes dialog");
+
+        PlotDialog details(mw, ml);
+        details.setMultiLayer(ml);
+        details.selectCurve(0);
+        auto *pie = dynamic_cast<QwtPieCurve *>(ml->activeGraph()->curve(0));
+        const int ray = pie->ray();
+        for (QSpinBox *box : details.findChildren<QSpinBox *>())
+            if (box->maximum() == 10000 && box->singleStep() == 10) // the radius
+                box->setValue(ray + 10);
+        QMetaObject::invokeMethod(&details, "acceptParams", Qt::DirectConnection);
+        check227(pie->ray() == ray + 10, "227ak: the radius was not applied");
+        check227(pie->pen().style() == Qt::NoPen, "227ak: OK in Plot Details brought the outline back");
+    }
+    close227(ml);
+
+    // other graphs keep these controls
+    ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::LineSymbols);
+    dock = curvePage227(mw, ml);
+    check227(dock->findChild<QWidget *>(QStringLiteral("InspectorCurveSymbolShape"))->isEnabled(),
+             "227ak: no symbols for a line + symbol curve");
+    close227(ml);
+    close227(t);
+}
+
 // 227an: a right axis without curves keeps the scale the user gave it, and is a frame line that
 // follows the left axis otherwise
 void testOwnScaleOfRightAxis227(ApplicationWindow *mw)
@@ -2316,6 +2367,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testPresetOfMatrixGraph227(mw);
     testLineOfScatterCurve227(mw);
     testOpacityKeepsPattern227(mw);
+    testControlsOfPie227(mw);
     testOwnScaleOfRightAxis227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 

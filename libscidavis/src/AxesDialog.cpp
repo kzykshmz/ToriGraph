@@ -3079,6 +3079,10 @@ void AxesDialog::refreshGraphState()
         boxAxesLinewidth->setValue(p->axesLinewidth());
         boxBackbones->setChecked(d_graph->axesBackbones());
 
+        // A pie graph is always drawn without axes and frame.
+        for (QWidget *w : { static_cast<QWidget *>(boxShowAxis), static_cast<QWidget *>(boxBackbones),
+                            static_cast<QWidget *>(boxFramed) })
+            w->setEnabled(!d_graph->isPiePlot());
         boxFramed->setChecked(d_graph->framed());
         boxFrameColor->setColor(d_graph->canvasFrameColor());
         boxFrameWidth->setValue(d_graph->canvasFrameWidth());

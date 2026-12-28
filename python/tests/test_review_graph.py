@@ -2004,3 +2004,18 @@ def test_own_scale_of_an_axis_without_curves_is_kept(rt: RoundTrip) -> None:
     _assert_all(rt.after_each_way("mirror", scale("right")), (0, 9, "linear", False))
 
 
+def test_pie_keeps_what_is_shown(rt: RoundTrip) -> None:
+    """R9-inspector-9: the outline that was switched off and the axes that were switched on."""
+    app = rt.app
+    app.plot_pie(rt.table, "y", graph_name="pie")
+    app.call("graph.set_curve_style", graph="pie", curve=0, line_style="none")
+
+    def pen(name: str) -> int:
+        return rt.layer(name)["curves"][0]["line_style"]
+
+    _assert_all(rt.after_each_way("pie", pen), 0)
+    for wish in ({"enabled": True}, {"show_labels": True}, {"show_ticks": True}):
+        with pytest.raises(tg.RpcError, match="pie"):
+            app.call("graph.set_axis", graph="pie", axis="x", **wish)
+    assert rt.layer("pie")["axes"]["x"]["enabled"] is False
+    app.call("graph.set_axis", graph="pie", axis="x", enabled=False)

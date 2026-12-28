@@ -741,8 +741,8 @@ void GraphInspectorDock::refreshObjectTree()
             }
         }
 
-        // Axes Group (Bottom X, Left Y, Top X, Right Y)
-        if (g->plotWidget()) {
+        // Axes Group (Bottom X, Left Y, Top X, Right Y); a pie graph has no axes
+        if (g->plotWidget() && !g->isPiePlot()) {
             QTreeWidgetItem *axesGroup = new QTreeWidgetItem(layerItem);
             axesGroup->setText(0, tr("Axes"));
             axesGroup->setData(0, RoleSelKind, int(Graph::GraphSelection::Axis));

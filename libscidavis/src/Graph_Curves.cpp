@@ -3139,6 +3139,8 @@ QString Graph::penStyleName(Qt::PenStyle style)
         return "DashDotDotLine";
     else if (style == Qt::CustomDashLine)
         return "CustomDashLine";
+    else if (style == Qt::NoPen)
+        return "NoPen";
     else
         return "SolidLine";
 }
@@ -3190,6 +3192,8 @@ Qt::PenStyle Graph::getPenStyle(const QString &s)
         style = Qt::DashDotDotLine;
     else if (s == "CustomDashLine")
         style = Qt::CustomDashLine;
+    else if (s == "NoPen")
+        style = Qt::NoPen;
     return style;
 }
 

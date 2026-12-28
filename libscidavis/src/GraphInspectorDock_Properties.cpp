@@ -503,6 +503,7 @@ void GraphInspectorDock::syncAxisControls()
         QSignalBlocker bTckPt(d_spin_axis_tick_pt);
 
         d_chk_axis_visible->setChecked(pw->axisEnabled(ax));
+        d_chk_axis_visible->setEnabled(!g->isPiePlot()); // a pie graph has no axes
         if (d_chk_tick_labels) {
             d_chk_tick_labels->setChecked(g->hasTickLabelsOnAxis(ax));
             d_chk_tick_labels->setEnabled(pw->axisEnabled(ax));
@@ -762,22 +763,23 @@ void GraphInspectorDock::syncCurveControls()
     d_combo_line_pen->setEnabled(hasTargets);
     if (d_spin_curve_opacity)
         d_spin_curve_opacity->setEnabled(hasTargets);
-    d_combo_sym_shape->setEnabled(hasTargets);
-    d_spin_sym_size->setEnabled(hasTargets);
+    const bool hasSymbols = hasTargets && !g->isPiePlot();
+    d_combo_sym_shape->setEnabled(hasSymbols);
+    d_spin_sym_size->setEnabled(hasSymbols);
     if (d_spin_sym_skip)
-        d_spin_sym_skip->setEnabled(hasTargets);
+        d_spin_sym_skip->setEnabled(hasSymbols);
     // Item 28: hollow symbols, symbol edge / fill colours and error bars follow every curve
     // edited together, like the line width and colour; the fields show the first curve's value.
-    d_chk_sym_hollow->setEnabled(hasTargets);
+    d_chk_sym_hollow->setEnabled(hasSymbols);
     if (d_btn_sym_edge_color)
-        d_btn_sym_edge_color->setEnabled(hasTargets);
+        d_btn_sym_edge_color->setEnabled(hasSymbols);
     if (d_btn_sym_fill_color)
-        d_btn_sym_fill_color->setEnabled(hasTargets);
+        d_btn_sym_fill_color->setEnabled(hasSymbols);
     if (d_chk_link_sym_color)
-        d_chk_link_sym_color->setEnabled(hasTargets);
+        d_chk_link_sym_color->setEnabled(hasSymbols);
     if (d_spin_sym_edge_width)
-        d_spin_sym_edge_width->setEnabled(hasTargets);
-    d_chk_curve_right_y->setEnabled(hasCurve);
+        d_spin_sym_edge_width->setEnabled(hasSymbols);
+    d_chk_curve_right_y->setEnabled(hasCurve && !g->isPiePlot());
     if (d_btn_match_right_y_color)
         d_btn_match_right_y_color->setEnabled(hasCurve);
     d_btn_err_adjacent->setEnabled(hasCurve);
