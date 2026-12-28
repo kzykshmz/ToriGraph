@@ -2869,6 +2869,131 @@ void fileDropped228(ApplicationWindow *w)
     check228(w->project()->undoStack()->count() == undoSteps + 1, "228ar: more than one Undo step");
 }
 
+//! Shows the page with the given (translated) title.
+QWidget *showTab240(QWidget *dialog, const QString &title)
+{
+    for (QTabWidget *tabs : dialog->findChildren<QTabWidget *>())
+        for (int i = 0; i < tabs->count(); ++i)
+            if (tabs->tabText(i) == title) {
+                tabs->setCurrentIndex(i);
+                return tabs->widget(i);
+            }
+    return nullptr;
+}
+
+// 240a: labels of a text axis that no column gives (group names of a box plot, typed categories)
+// stay when something else is changed in the Axes dialog.
+void axisNamesStay240(ApplicationWindow *w)
+{
+    table228(w, QStringLiteral("Aaa240"), { { 1, 2, 3 }, { 4, 5, 6 } }); // first in the column list
+    Table *t = table228(w, QStringLiteral("Heat240"),
+                        { { 5, 6, 7, 5, 4, 6 }, { 8, 9, 7, 8, 10, 9 } });
+    t->setColName(0, QStringLiteral("asRolled"));
+    t->setColName(1, QStringLiteral("T6"));
+    for (int c = 0; c < 2; ++c)
+        t->setColPlotDesignation(c, SciDAVis::Y);
+    Table *words = w->newTable(QStringLiteral("Words240"), 2, 1);
+    words->setColumnType(0, SciDAVis::ColumnMode::Text);
+    words->setText(0, 0, QStringLiteral("one"));
+    words->setText(1, 0, QStringLiteral("two"));
+    const QString wordColumn = words->colName(0);
+    const int bottom = QwtPlot::xBottom;
+    auto ticks = [](Graph *g, int axis) {
+        const auto *sd = dynamic_cast<const QwtTextScaleDraw *>(g->plotWidget()->axisScaleDraw(axis));
+        return sd ? sd->labelsList().join(QLatin1Char('|')) : QString();
+    };
+    auto shown = [&](Graph *g) { return ticks(g, bottom); };
+    auto box = [&](const QString &name) {
+        MultiLayer *ml = w->newGraph(name);
+        ml->askOnCloseEvent(false);
+        ml->activeGraph()->plotBoxDiagram(
+                t, { QStringLiteral("Heat240_asRolled"), QStringLiteral("Heat240_T6") });
+        w->activateSubWindow(ml);
+        pump228();
+        return ml->activeGraph();
+    };
+    auto typed = [&](const QString &) {
+        Graph *g = plot228(w, table228(w, QStringLiteral("Typed240"), { { 1, 2 }, { 4, 5 } }));
+        g->setCategoryLabels(bottom, { QStringLiteral("asRolled"), QStringLiteral("T6") });
+        return g;
+    };
+    const QString names = QStringLiteral("asRolled|T6");
+    int n = 0;
+    for (const std::function<Graph *(const QString &)> &make :
+         { std::function<Graph *(const QString &)>(box), std::function<Graph *(const QString &)>(typed) }) {
+        Graph *g = make(QStringLiteral("Box240"));
+        const QString source = g->axisFormatInfo(bottom);
+        check228(shown(g) == names,
+                 qPrintable(QStringLiteral("240a: setup, labels %1").arg(shown(g))));
+        const char *steps[] = { "OK on Title", "OK on Tick Labels", "axis title", "axis colour",
+                                "labels off", "labels on" };
+        for (int step = 0; step < 6; ++step) {
+            AxesDialog d;
+            d.setParent(w, Qt::Dialog);
+            d.setGraph(g);
+            d.show();
+            showTab240(&d, step == 0 || step == 2 ? AxesDialog::tr("Title")
+                                                  : AxesDialog::tr("Tick Labels"));
+            if (step == 2)
+                for (QTextEdit *e : d.findChildren<QTextEdit *>())
+                    if (e->isVisible())
+                        e->setPlainText(QStringLiteral("Heat treatment"));
+            if (step == 3)
+                d.findChild<ColorButton *>(QStringLiteral("AxesDialogAxisColor"))
+                        ->setColor(QColor(200, 0, 0));
+            if (step >= 4)
+                for (QGroupBox *b : d.findChildren<QGroupBox *>())
+                    if (b->title() == AxesDialog::tr("Show Labels"))
+                        b->setChecked(step == 5);
+            const QStringList messages = runDialog228([&]() { d.updatePlot(); });
+            pump228(20);
+            const bool on = g->hasTickLabelsOnAxis(bottom);
+            check228(messages.isEmpty() && shown(g) == names && g->axisFormatInfo(bottom) == source
+                             && on == (step != 4),
+                     qPrintable(QStringLiteral("240a: graph %1, %2: labels %3 (%4) from '%5', "
+                                               "messages: %6")
+                                        .arg(n).arg(QLatin1String(steps[step]), shown(g))
+                                        .arg(on ? "on" : "off")
+                                        .arg(g->axisFormatInfo(bottom), joined228(messages))));
+        }
+        check228(g->axisTitle(bottom).contains(QLatin1String("Heat treatment")),
+                 "240a: the axis title was not set");
+        check228(g->axisColor(bottom) == QColor(200, 0, 0), "240a: the axis colour was not set");
+
+        // Choosing a column still works, also on an axis that shows numbers.
+        for (int qwtAxis : { int(QwtPlot::yLeft), bottom }) {
+            AxesDialog d;
+            d.setParent(w, Qt::Dialog);
+            d.setGraph(g);
+            d.show();
+            showTab240(&d, AxesDialog::tr("Tick Labels"));
+            QComboBox *column = comboWith228(&d, wordColumn);
+            check228(column && column->currentIndex() == -1,
+                     "240a: the dialog shows a column that does not give the labels");
+            if (!column)
+                break;
+            if (qwtAxis == QwtPlot::yLeft) {
+                d.findChild<QListWidget *>(QStringLiteral("AxesDialogAxisTitlesList"))
+                        ->setCurrentRow(1);
+                QComboBox *type = comboWith228(&d, AxesDialog::tr("Text from table"));
+                type->setCurrentIndex(type->findText(AxesDialog::tr("Text from table")));
+                emit type->activated(type->currentIndex());
+                check228(column->currentIndex() == 0, "240a: no column is offered");
+            }
+            column->setCurrentIndex(column->findText(wordColumn));
+            const QStringList messages = runDialog228([&]() { d.updatePlot(); });
+            check228(messages.isEmpty()
+                             && g->axisFormatInfo(qwtAxis) == wordColumn
+                             && ticks(g, qwtAxis) == QLatin1String("one|two"),
+                     qPrintable(QStringLiteral("240a: column on axis %1: '%2' from '%3', messages: %4")
+                                        .arg(qwtAxis)
+                                        .arg(ticks(g, qwtAxis), g->axisFormatInfo(qwtAxis),
+                                             joined228(messages))));
+        }
+        ++n;
+    }
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -2952,6 +3077,7 @@ int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
         tallDialogs228(w);
         unreadableNumbers228(w);
         plot3DOptions228(w);
+        axisNamesStay240(w);
         if (lang == QLatin1String("en")) { // sessions of their own
             viewedProject228();
             languageKeepsChoices228();

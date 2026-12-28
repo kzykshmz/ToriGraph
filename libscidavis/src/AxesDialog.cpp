@@ -2002,6 +2002,9 @@ void AxesDialog::showAxisFormatOptions(int format)
     case Graph::AxisType::Txt:
         label1->show();
         boxColName->show();
+        if (boxColName->currentIndex() < 0
+            && axesType.value(axis, Graph::AxisType::Numeric) != Graph::AxisType::Txt)
+            boxColName->setCurrentIndex(0);
         break;
 
     case Graph::AxisType::Day: {
@@ -2123,6 +2126,20 @@ void AxesDialog::showAxisFormatOptions(int format)
     d_loadingUi = prevLoading;
     if (!d_loadingUi)
         markAxisDirty();
+}
+
+void AxesDialog::showLabelColumn(int axis, const QString &colName)
+{
+    // The group names of a box plot and typed categories come from no column: then the box chooses
+    // none, and captureAxisRowFromUi() leaves the stored source as it is.
+    const int idx = boxColName->findText(colName);
+    const int names = d_graph ? d_graph->categoryLabels(axis).size() : 0;
+    QSignalBlocker blockCol(boxColName);
+    boxColName->setPlaceholderText(
+            idx < 0 && names > 0
+                    ? QCoreApplication::translate("GraphInspectorDock", "Custom (%1 labels)").arg(names)
+                    : QString());
+    boxColName->setCurrentIndex(idx);
 }
 
 void AxesDialog::insertColList(const QStringList &cols)
@@ -3472,12 +3489,8 @@ void AxesDialog::setAxisType(int)
     boxAxisType->setCurrentIndex(boxAxisType->findData(static_cast<int>(type)));
     showAxisFormatOptions(boxAxisType->findData(static_cast<int>(type)));
 
-    if (type == Graph::AxisType::Txt && a >= 0 && a < formatInfo.size()) {
-        QSignalBlocker b2(boxColName);
-        const int idx = boxColName->findText(formatInfo[a]);
-        if (idx >= 0)
-            boxColName->setCurrentIndex(idx);
-    }
+    if (type == Graph::AxisType::Txt && a >= 0 && a < formatInfo.size())
+        showLabelColumn(a, formatInfo[a]);
 }
 
 void AxesDialog::setBaselineDist(int)
@@ -4769,7 +4782,9 @@ void AxesDialog::showAxis(int axis, Graph::AxisType type, const QString &labelsC
 
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
     Table *w = app ? app->table(labelsColName) : nullptr;
-    if ((type == Graph::AxisType::Txt || type == Graph::AxisType::ColHeader) && !w)
+    const bool sameLabels = d_graph->axesType().value(axis) == type
+            && d_graph->axisFormatInfo(axis) == labelsColName;
+    if ((type == Graph::AxisType::Txt || type == Graph::AxisType::ColHeader) && !w && !sameLabels)
         return;
 
     d_graph->showAxis(axis, type, labelsColName, w, axisOn, majTicksType, minTicksType, labelsOn, c,
@@ -4953,8 +4968,8 @@ void AxesDialog::onAxesTitlesRowChanged(int row)
         boxMinorTicksType->setCurrentIndex(st.minTicksType);
         boxBaseline->setValue(st.baseline);
         boxShowLabels->setChecked(st.showLabels);
-        if (!st.colName.isEmpty())
-            boxColName->setCurrentText(st.colName);
+        if (st.axisType == Graph::AxisType::Txt)
+            showLabelColumn(Graph::mapToQwtAxis(row), st.colName);
         if (!st.tableName.isEmpty())
             boxTableName->setCurrentText(st.tableName);
         if (st.formatIndex >= 0 && st.formatIndex < boxFormat->count())
@@ -5083,7 +5098,8 @@ void AxesDialog::captureAxisRowFromUi(int row)
     st.minTicksType = boxMinorTicksType->currentIndex();
     st.baseline = boxBaseline->value();
     st.showLabels = boxShowLabels->isChecked();
-    st.colName = boxColName->currentText();
+    st.colName = boxColName->currentIndex() >= 0 ? boxColName->currentText()
+                                                 : formatInfo.value(Graph::mapToQwtAxis(row));
     st.tableName = boxTableName->currentText();
     st.formatIndex = boxFormat->currentIndex();
     st.formatText = boxFormat->currentText();

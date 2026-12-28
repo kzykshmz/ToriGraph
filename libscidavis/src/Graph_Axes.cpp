@@ -1367,7 +1367,13 @@ void Graph::showAxis(int axis, AxisType type, const QString &formatInfo, Table *
             setLabelsDateTimeFormat(axis, type, formatInfo);
             break;
         case AxisType::Txt:
-            setLabelsTextFormat(axis, table, formatInfo);
+            // Names that no column gives (groups of a box plot, typed categories) stay as they are.
+            if (axisType[axis] == type && axesFormatInfo[axis] == formatInfo
+                && (!d_custom_category_labels[axis].isEmpty() || !table
+                    || !table->column(formatInfo)))
+                sclDraw->enableComponent(QwtAbstractScaleDraw::Labels, true);
+            else
+                setLabelsTextFormat(axis, table, formatInfo);
             break;
         case AxisType::ColHeader:
             setLabelsColHeaderFormat(axis, table);
