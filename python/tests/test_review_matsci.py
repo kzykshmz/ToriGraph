@@ -85,3 +85,62 @@ def test_k_distance_of_an_eigenval_comes_with_a_notice(tg_app, tmp_path):
         assert "EIGENVAL" in r["notice"]
     own = tg_app.create_table({"k": [0, 1, 2], "b1": [-1, -2, -1], "b2": [1, 2, 1]})
     assert "notice" not in tg_app.plot_vasp_bands(own)
+
+
+# --- VASP: orbitals of an f element --------------------------------------------------------------
+
+ENERGIES = [round(-10 + 0.1 * i, 3) for i in range(201)]
+PEAKS = {"s": (1.0, -8.0, 0.5), "p": (3.0, -5.0, 0.8), "d": (5.0, -2.0, 0.6), "f": (7.0, -1.0, 0.3)}
+
+
+def _orbital(o, e):
+    height, centre, width = PEAKS[o]
+    return height * math.exp(-(((e - centre) / width) ** 2))
+
+
+def _split(o, e):  # s, 3 p, 5 d, 7 f: LORBIT = 11
+    n = {"s": 1, "p": 3, "d": 5, "f": 7}[o]
+    return [_orbital(o, e) / n] * n
+
+
+def _spinor(m):  # total, mx, my, mz: spin-orbit coupling
+    return [m, 0.3 * m, 0.0, -0.6 * m]
+
+
+LAYOUTS = {
+    "LORBIT10": (False, lambda e, oo: [_orbital(o, e) for o in oo]),
+    "LORBIT10 spin": (True, lambda e, oo: [x for o in oo for x in [_orbital(o, e) / 2] * 2]),
+    "LORBIT11": (False, lambda e, oo: [x for o in oo for x in _split(o, e)]),
+    "LORBIT11 spin": (True, lambda e, oo: [y for o in oo for x in _split(o, e) for y in [x / 2] * 2]),
+    "LORBIT10 spin-orbit": (False, lambda e, oo: [x for o in oo for x in _spinor(_orbital(o, e))]),
+    "LORBIT10 spin-orbit not magnetic": (
+        False,
+        lambda e, oo: [x for o in oo for x in (_orbital(o, e), 0.0, 0.0, 0.0)],
+    ),
+    "LORBIT11 spin-orbit": (False, lambda e, oo: [y for o in oo for x in _split(o, e) for y in _spinor(x)]),
+}
+
+
+@pytest.mark.parametrize("orbitals", ["spd", "spdf"])
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_doscar_orbitals_of_every_layout(tg_app, tmp_path, layout, orbitals):
+    # 5 and 9 columns were dropped, f was never read, 17 columns with spin-orbit were taken for LORBIT = 11
+    spin, columns = LAYOUTS[layout]
+
+    def total(e):
+        t = sum(_orbital(o, e) for o in orbitals)
+        return [t / 2, t / 2, 0.0, 0.0] if spin else [t, 0.0]
+
+    path = _doscar(tmp_path / "DOSCAR", ENERGIES, total, lambda e: columns(e, orbitals), ef=0.5)
+    t = _table(tg_app.import_csv(path))
+    ends = ("_up", "_dw") if spin else ("",)
+    assert [c for c in t if c.startswith("PDOS_")][: 3 * len(ends)] == [
+        "PDOS_" + o + end for end in ends for o in "spd"
+    ]
+    assert sum(c.startswith("PDOS_") for c in t) == len(orbitals) * len(ends)
+    for o in orbitals:
+        for end in ends:
+            want = [_orbital(o, e) / len(ends) for e in ENERGIES]
+            assert t["PDOS_" + o + end] == pytest.approx(want, abs=2e-3), o + end
+    r = tg_app.plot_vasp_dos(doscar_path=path)
+    assert r["d_band_center_ev"] == pytest.approx(-2.5, abs=1e-3)

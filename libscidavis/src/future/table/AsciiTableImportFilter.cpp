@@ -1460,10 +1460,17 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
             return nullptr;
         const bool spinPol = (totCols >= 5);
 
-        // Optional site-projected PDOS blocks (summed over ions into s, p, d channels)
+        // Optional site-projected PDOS blocks (summed over ions into s, p, d, f channels)
         bool hasPdos = false;
-        QVector<double> sUp(nActual, 0.0), pUp(nActual, 0.0), dUp(nActual, 0.0);
-        QVector<double> sDw(nActual, 0.0), pDw(nActual, 0.0), dDw(nActual, 0.0);
+        bool hasF = false;
+        QVector<double> sUp(nActual, 0.0), pUp(nActual, 0.0), dUp(nActual, 0.0), fUp(nActual, 0.0);
+        QVector<double> sDw(nActual, 0.0), pDw(nActual, 0.0), dDw(nActual, 0.0), fDw(nActual, 0.0);
+        // 17 columns are either s, py, pz, px, dxy, ..., f (LORBIT = 11) or total, mx, my, mz of
+        // s, p, d, f (spin-orbit, LORBIT = 10). There |m| cannot exceed the total; columns of
+        // LORBIT = 11 read in this way do so widely (three orbitals of a shell against one).
+        QVector<double> pSpinor(nActual, 0.0), dSpinor(nActual, 0.0), fSpinor(nActual, 0.0);
+        double momentExcess = 0.0, sumOf17 = 0.0;
+        bool has17 = false;
         while (pos < len) {
             const QString hdr = readLineTrimmed();
             if (hdr.isEmpty())
@@ -1480,49 +1487,89 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
                 if (!splitDoubles(pl, pv) || r >= nActual)
                     continue;
                 if (!spinPol) {
-                    if (pv.size() == 4) {
+                    if (pv.size() == 4 || pv.size() == 5) {
                         sUp[r] += pv[1];
                         pUp[r] += pv[2];
                         dUp[r] += pv[3];
+                        if (pv.size() == 5) {
+                            fUp[r] += pv[4];
+                            hasF = true;
+                        }
                         hasPdos = true;
                     } else if (pv.size() == 13 || pv.size() == 37 || pv.size() == 65) {
                         // non-collinear / spin-orbit: total, mx, my, mz of each of s, p, d or of
-                        // each s, py, pz, px, dxy, ... (, f)
+                        // each s, py, pz, px, dxy, ..., f
                         const bool lm = pv.size() > 13;
                         const int pEnd = lm ? 4 : 2, dEnd = lm ? 9 : 3;
                         sUp[r] += pv[1];
                         for (int o = 1; o < dEnd; ++o)
                             (o < pEnd ? pUp : dUp)[r] += pv[1 + 4 * o];
+                        for (int o = 9; 1 + 4 * o < pv.size(); ++o) {
+                            fUp[r] += pv[1 + 4 * o];
+                            hasF = true;
+                        }
                         hasPdos = true;
                     } else if (pv.size() == 10 || pv.size() == 17) {
                         sUp[r] += pv[1];
                         pUp[r] += pv[2] + pv[3] + pv[4];
-                        for (int k = 5; k < std::min(10, pv.size()); ++k)
+                        for (int k = 5; k < 10; ++k)
                             dUp[r] += pv[k];
+                        for (int k = 10; k < pv.size(); ++k)
+                            fUp[r] += pv[k];
+                        if (pv.size() == 17) {
+                            hasF = has17 = true;
+                            pSpinor[r] += pv[5];
+                            dSpinor[r] += pv[9];
+                            fSpinor[r] += pv[13];
+                            for (int k = 1; k < 17; k += 4) {
+                                const double m = std::sqrt(pv[k + 1] * pv[k + 1] + pv[k + 2] * pv[k + 2]
+                                                           + pv[k + 3] * pv[k + 3]);
+                                const double excess = m - std::fabs(pv[k]);
+                                if (std::isfinite(excess)) {
+                                    momentExcess += std::max(0.0, excess);
+                                    sumOf17 += m + std::fabs(pv[k]);
+                                }
+                            }
+                        }
                         hasPdos = true;
                     }
                 } else {
-                    if (pv.size() == 7) {
+                    if (pv.size() == 7 || pv.size() == 9) {
                         sUp[r] += pv[1];
                         sDw[r] += std::fabs(pv[2]);
                         pUp[r] += pv[3];
                         pDw[r] += std::fabs(pv[4]);
                         dUp[r] += pv[5];
                         dDw[r] += std::fabs(pv[6]);
+                        if (pv.size() == 9) {
+                            fUp[r] += pv[7];
+                            fDw[r] += std::fabs(pv[8]);
+                            hasF = true;
+                        }
                         hasPdos = true;
                     } else if (pv.size() == 19 || pv.size() == 33) {
                         sUp[r] += pv[1];
                         sDw[r] += std::fabs(pv[2]);
                         pUp[r] += pv[3] + pv[5] + pv[7];
                         pDw[r] += std::fabs(pv[4]) + std::fabs(pv[6]) + std::fabs(pv[8]);
-                        for (int k = 9; k + 1 < std::min(19, pv.size()); k += 2) {
+                        for (int k = 9; k < 19; k += 2) {
                             dUp[r] += pv[k];
                             dDw[r] += std::fabs(pv[k + 1]);
+                        }
+                        for (int k = 19; k < pv.size(); k += 2) {
+                            fUp[r] += pv[k];
+                            fDw[r] += std::fabs(pv[k + 1]);
+                            hasF = true;
                         }
                         hasPdos = true;
                     }
                 }
             }
+        }
+        if (has17 && momentExcess <= 0.02 * sumOf17) {
+            pUp = pSpinor;
+            dUp = dSpinor;
+            fUp = fSpinor;
         }
 
         auto makeCol = [&](const QString &shortNm, const QString &longNm, const QString &unit,
@@ -1566,6 +1613,10 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
                                 QStringLiteral("states/eV"), SciDAVis::Y, pUp);
                 cols << makeCol(QStringLiteral("PDOS_d"), QStringLiteral("d-PDOS"),
                                 QStringLiteral("states/eV"), SciDAVis::Y, dUp);
+                if (hasF) {
+                    cols << makeCol(QStringLiteral("PDOS_f"), QStringLiteral("f-PDOS"),
+                                    QStringLiteral("states/eV"), SciDAVis::Y, fUp);
+                }
             }
         } else {
             cols << makeCol(QStringLiteral("DOS_up"), QStringLiteral("Total DOS (Spin \u2191)"),
@@ -1585,6 +1636,12 @@ future::Table *tryParseVaspTextInternal(const QString &decoded, const QString &e
                                 QStringLiteral("states/eV"), SciDAVis::Y, pDw);
                 cols << makeCol(QStringLiteral("PDOS_d_dw"), QStringLiteral("d (Spin \u2193)"),
                                 QStringLiteral("states/eV"), SciDAVis::Y, dDw);
+                if (hasF) {
+                    cols << makeCol(QStringLiteral("PDOS_f_up"), QStringLiteral("f (Spin \u2191)"),
+                                    QStringLiteral("states/eV"), SciDAVis::Y, fUp);
+                    cols << makeCol(QStringLiteral("PDOS_f_dw"), QStringLiteral("f (Spin \u2193)"),
+                                    QStringLiteral("states/eV"), SciDAVis::Y, fDw);
+                }
             }
         }
 
