@@ -9,10 +9,13 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "ArrowMarker.h"
 #include "AxesDialog.h"
 #include "FormatPainter.h"
 #include "Graph3D.h"
 #include "GraphInspectorDock.h"
+#include "ImageDialog.h"
+#include "ImageMarker.h"
 #include "Matrix.h"
 #include "Plot3DDialog.h"
 #include "PlotDialog.h"
@@ -1576,6 +1579,119 @@ void journalPageAndFonts236()
     }
 }
 
+//! The ink on the canvas of \a g in parts of its area (\a red: only the red ink), and the box of the
+//! ink darker than pure red, i.e. of the label of a red reference line, in parts of the canvas.
+struct Ink236
+{
+    double amount = 0.0;
+    QRectF label;
+};
+
+Ink236 ink236(Graph *g, bool red)
+{
+    QWidget *canvas = g->plotWidget()->canvas();
+    QImage img(canvas->size(), QImage::Format_RGB32);
+    img.fill(Qt::white); // seen where the canvas is transparent
+    canvas->render(&img);
+    QRect box;
+    double sum = 0.0;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            const QRgb p = img.pixel(x, y);
+            const int redness = qMax(0, qRed(p) - qGreen(p));
+            sum += (red ? redness : 255 - qGray(p)) / 255.0;
+            if (redness > 76 && qRed(p) <= 245)
+                box |= QRect(x, y, 1, 1);
+        }
+    }
+    Ink236 ink;
+    ink.amount = sum / qMax(1, img.width() * img.height());
+    ink.label = QRectF(double(box.x()) / img.width(), double(box.y()) / img.height(),
+                       double(box.width()) / img.width(), double(box.height()) / img.height());
+    return ink;
+}
+
+// 236x: reference lines, histograms and the frames of polar and ternary plots grow with the page
+// zoom like the rest of the graph.
+void pageZoom236(ApplicationWindow *w)
+{
+    const auto page = [&](MultiLayer *ml) {
+        ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+        if (Legend *leg = ml->activeGraph()->legend())
+            leg->setVisible(false);
+        w->activateSubWindow(ml);
+        pump236();
+        return ml;
+    };
+    const auto zoomed = [](MultiLayer *ml, double zoom) {
+        ml->setPageZoom(zoom);
+        pump236();
+        check236(qAbs(ml->activeGraph()->plotWidget()->displayFontScale() - zoom) < 1e-6,
+                 QStringLiteral("236x: the page zoom is not %1").arg(zoom));
+    };
+    const auto compare = [&](const QString &what, MultiLayer *ml, bool red, bool place) {
+        Graph *g = ml->activeGraph();
+        zoomed(ml, 1.0);
+        const Ink236 one = ink236(g, red);
+        check236(one.amount > 0.0, QStringLiteral("236x: no %1").arg(what));
+        for (double zoom : { 1.6, 3.0 }) {
+            zoomed(ml, zoom);
+            const Ink236 big = ink236(g, red);
+            const double ratio = big.amount / one.amount;
+            check236(ratio > 0.85 && ratio < 1.18,
+                     QStringLiteral("236x: %1: at %2 there is %3 times the ink").arg(what).arg(zoom).arg(ratio));
+            if (place)
+                check236(qAbs(big.label.left() - one.label.left()) < 0.03
+                                 && qAbs(big.label.top() - one.label.top()) < 0.03
+                                 && qAbs(big.label.width() - one.label.width()) < 0.04
+                                 && qAbs(big.label.height() - one.label.height()) < 0.03,
+                         QStringLiteral("236x: %1: at %2 it is at %3 %4, %5 x %6, not at %7 %8, %9 x %10")
+                                 .arg(what).arg(zoom).arg(big.label.x()).arg(big.label.y())
+                                 .arg(big.label.width()).arg(big.label.height()).arg(one.label.x())
+                                 .arg(one.label.y()).arg(one.label.width()).arg(one.label.height()));
+        }
+    };
+
+    QVector<double> ys;
+    for (int i = 1; i <= 21; ++i)
+        ys << i * i / 4.0;
+    Table *t = table236(w, { ys });
+    for (int orientation : { 0, 1 }) {
+        for (bool label : { false, true }) {
+            MultiLayer *ml = page(w->multilayerPlot(t, { t->colName(1) }, Graph::Line));
+            ml->activeGraph()->curve(0)->setPen(QPen(Qt::black, 1.0));
+            Graph::ReferenceLineSpec line;
+            line.orientation = orientation;
+            line.value = orientation == 0 ? 75.0 : 8.0;
+            line.color = QColor(255, 0, 0);
+            line.style = Qt::SolidLine;
+            line.width = 8.0; // one pixel more or less does not matter
+            if (label)
+                line.label = QStringLiteral("Yield 75 MPa");
+            ml->activeGraph()->addReferenceLine(line);
+            compare(QStringLiteral("reference line %1, label %2").arg(orientation).arg(label), ml,
+                    true, label);
+        }
+    }
+
+    MultiLayer *bars = page(w->multilayerPlot(t, { t->colName(1) }, Graph::Histogram));
+    if (QwtPlotCurve *c = bars->activeGraph()->curve(0)) {
+        c->setBrush(Qt::NoBrush);
+        c->setPen(QPen(QColor(255, 0, 0), 6.0));
+    }
+    compare(QStringLiteral("histogram"), bars, true, false);
+
+    MultiLayer *polar = page(w->multilayerPlot(t, { t->colName(1) }, Graph::Line));
+    polar->activeGraph()->setupPolarPlot({ 0, 60, 120, 180 }, { 1, 2, 3, 4 }, QStringLiteral("P"), false);
+    MultiLayer *ternary = page(w->multilayerPlot(t, { t->colName(1) }, Graph::Line));
+    ternary->activeGraph()->setupTernaryPlot(QStringLiteral("Al"), QStringLiteral("Zn"), QStringLiteral("Mg"));
+    for (MultiLayer *ml : { polar, ternary }) {
+        for (int i = 0; i < ml->activeGraph()->curves(); ++i)
+            ml->activeGraph()->curve(i)->setVisible(false);
+        compare(ml == polar ? QStringLiteral("polar plot") : QStringLiteral("ternary plot"), ml, false, false);
+    }
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1614,6 +1730,9 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         logBreak236(w);
         pastedAxisColour236(w);
         titlesOfHiddenSheets236(w);
+        if (lang == QLatin1String("en")) { // no texts of the language in these two
+            pageZoom236(w);
+        }
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

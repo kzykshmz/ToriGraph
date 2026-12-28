@@ -4495,7 +4495,7 @@ void TernaryDiagramItem::draw(QPainter *painter, const QwtScaleMap &xMap, const 
             || !std::isfinite(pB.y()) || !std::isfinite(pC.x()) || !std::isfinite(pC.y()))
             return;
 
-        const double sc = Plot::printDeviceScale();
+        const double sc = d_graph->plotWidget()->axisDecorationScale(painter);
         QFont tickFont = d_graph->plotWidget()->displayFont(
                 const_cast<Graph *>(d_graph)->axisFont(QwtPlot::xBottom));
         tickFont.setFamily(QStringLiteral("Arial"));
@@ -4674,7 +4674,7 @@ public:
         if (!std::isfinite(cx) || !std::isfinite(cy) || rxOuter < 6.0 || ryOuter < 6.0)
             return;
 
-        const double sc = Plot::printDeviceScale();
+        const double sc = d_graph->plotWidget()->axisDecorationScale(painter);
         const double baseLw = qMax(
                 1.3,
                 double(d_graph->plotWidget() ? d_graph->plotWidget()->axesLinewidth() : 2));
@@ -4793,7 +4793,7 @@ public:
         if (!std::isfinite(cx) || !std::isfinite(cy) || rxOuter < 6.0 || ryOuter < 6.0)
             return;
 
-        const double sc = Plot::printDeviceScale();
+        const double sc = d_graph->plotWidget()->axisDecorationScale(painter);
         QFont tickFont = d_graph->plotWidget()->displayFont(
                 const_cast<Graph *>(d_graph)->axisFont(QwtPlot::xBottom));
         tickFont.setFamily(QStringLiteral("Arial"));
