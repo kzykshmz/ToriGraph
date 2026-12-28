@@ -1067,6 +1067,14 @@ void CanvasInlineTextEditor::cancelActiveForGraph(Graph *g)
         s_active->cancelAndClose();
 }
 
+void CanvasInlineTextEditor::discardActiveForGraph(Graph *g)
+{
+    if (!g || !s_active || s_active->d_graph.data() != g)
+        return;
+    s_active->d_finished = true; // nothing is written to or removed from the dying graph
+    s_active->close();
+}
+
 void CanvasInlineTextEditor::cancelAndClose()
 {
     const bool removeNew = d_new_text && !d_finished;
