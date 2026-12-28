@@ -1693,7 +1693,9 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
                                 fc.setAlpha(cv->brush().color().alpha() > 0
                                                     ? cv->brush().color().alpha()
                                                     : 65);
-                                cv->setBrush(QBrush(fc));
+                                QBrush b = cv->brush(); // keeps the pattern
+                                b.setColor(fc);
+                                cv->setBrush(b);
                             }
                             if (auto *dc = dynamic_cast<DataCurve *>(cv)) {
                                 for (DataCurve *eb : dc->errorBarsList()) {

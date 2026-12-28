@@ -2194,6 +2194,29 @@ void testLineOfScatterCurve227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227aj: the opacity of the inspector keeps the pattern and the transparency of the fill
+void testOpacityKeepsPattern227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Hatch"), { 1, 2, 3, 4 }, { 1, 3, 2, 4 });
+    for (int type : { int(Graph::VerticalBars), int(Graph::Histogram), int(Graph::Area) }) {
+        MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::CurveType(type));
+        QwtPlotCurve *c = ml->activeGraph()->curve(0);
+        c->setPen(QPen(QColor(0, 0, 255, 255)));
+        c->setBrush(QBrush(QColor(0, 0, 255, 80), Qt::BDiagPattern));
+        auto *opacity = curvePage227(mw, ml)->findChild<QSpinBox *>(QStringLiteral("InspectorCurveOpacity"));
+        check227(opacity && opacity->value() == 100, "227aj: opacity field");
+        if (opacity)
+            opacity->setValue(50);
+        c = ml->activeGraph()->curve(0);
+        check227(c->pen().color().alpha() == 127, "227aj: the opacity was not applied");
+        check227(c->brush().style() == Qt::BDiagPattern && c->brush().color().alpha() == 40,
+                 QStringLiteral("227aj: curve type %1: fill style %2, alpha %3").arg(type)
+                         .arg(int(c->brush().style())).arg(c->brush().color().alpha()));
+        close227(ml);
+    }
+    close227(t);
+}
+
 // 227an: a right axis without curves keeps the scale the user gave it, and is a frame line that
 // follows the left axis otherwise
 void testOwnScaleOfRightAxis227(ApplicationWindow *mw)
@@ -2292,6 +2315,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testInsetBesideLegend227(mw);
     testPresetOfMatrixGraph227(mw);
     testLineOfScatterCurve227(mw);
+    testOpacityKeepsPattern227(mw);
     testOwnScaleOfRightAxis227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 

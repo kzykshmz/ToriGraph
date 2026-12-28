@@ -2304,6 +2304,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
 
     d_lbl_curve_opacity = new QLabel(d_curve_regular_wrap);
     d_spin_curve_opacity = new QSpinBox(d_curve_regular_wrap);
+    d_spin_curve_opacity->setObjectName(QStringLiteral("InspectorCurveOpacity"));
     d_spin_curve_opacity->setRange(0, 100);
     d_spin_curve_opacity->setSingleStep(5);
     d_spin_curve_opacity->setValue(100);
@@ -2323,14 +2324,20 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                         continue;
                     QPen lp = cv->pen();
                     QColor lc = lp.color();
+                    const int prevAlpha = lc.alpha();
                     lc.setAlpha(alpha);
                     lp.setColor(lc);
                     cv->setPen(lp);
 
                     if (cv->brush().style() != Qt::NoBrush) {
+                        // A fill that is more transparent than the line stays so.
                         QColor bc = cv->brush().color();
-                        bc.setAlpha(alpha);
-                        cv->setBrush(QBrush(bc));
+                        bc.setAlpha(prevAlpha > 0
+                                            ? qBound(0, qRound(double(bc.alpha()) * alpha / prevAlpha), 255)
+                                            : alpha);
+                        QBrush b = cv->brush(); // keeps the pattern
+                        b.setColor(bc);
+                        cv->setBrush(b);
                     }
 
                     if (linkSym) {
@@ -2344,7 +2351,9 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                             && sym.brush().style() != Qt::NoBrush) {
                             QColor sfc = sym.brush().color();
                             sfc.setAlpha(alpha);
-                            sym.setBrush(QBrush(sfc));
+                            QBrush b = sym.brush();
+                            b.setColor(sfc);
+                            sym.setBrush(b);
                         }
                         cv->setSymbol(sym);
                     }
