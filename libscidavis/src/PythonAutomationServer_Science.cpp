@@ -1859,6 +1859,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("r2")] = safeJsonDouble(kr.rSquare);
         outResult[QStringLiteral("heating_rates_k_min")] = toJsonArray(kr.heatingRatesKmin);
         outResult[QStringLiteral("peak_temps_k")] = toJsonArray(kr.peakTempsK);
+        if (!kr.notes.isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(kr.notes);
         if (kr.resultTable)
             outResult[QStringLiteral("table")] = kr.resultTable->name();
         if (kPlot)
@@ -4021,6 +4023,11 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         }
         outResult[QStringLiteral("ok")] = (ml != nullptr);
         outResult[QStringLiteral("log_rank_p")] = safeJsonDouble(logRankP);
+        if (ml && !std::isfinite(logRankP)) {
+            notice = (notice + QStringLiteral(" There is only one group: nothing to compare, so "
+                                              "log_rank_p is null."))
+                             .trimmed();
+        }
         if (!notice.isEmpty())
             outResult[QStringLiteral("notice")] = notice;
         if (ml)

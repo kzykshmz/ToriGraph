@@ -369,8 +369,8 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 - フィットのパラメータがデータから決まらないときは、`r["converged"]` が `False`、そのパラメータの誤差が `None` になり、`r["convergence_message"]` に名前が入ります。
 - 点の数がパラメータの数より少ないと、`tg.RpcError` になるか、`ok=False` が返ります。
 - `ok` が `False` のときは、`error`、または `message`、`notice`、`convergence_message` などに理由が入ります。
-- `fit_linear`、`fit_polynomial`、`fit_nonlinear`、`weibull` は、除いた点があると `r["notes"]` で知らせます。
-- 統計量が `None` のときは、`notice` に理由が入ります。`anova_oneway`、`anova_twoway`、`nonparametric` では、群内の値にばらつきがなく、統計量が無限大です。`normality` では、値がすべて等しく、検定できません。
+- `fit_linear`、`fit_polynomial`、`fit_nonlinear`、`weibull` は、除いた点があると `r["notes"]` で知らせます。`analyze_xrd` の `notes` には、結晶子径や格子ひずみが `None` になった理由が入ります。`analyze_kissinger` では、活性化エネルギーが正にならないことを知らせます。
+- 統計量が `None` のときは、`notice` に理由が入ります。`anova_oneway`、`anova_twoway`、`nonparametric` では、群内の値にばらつきがなく、統計量が無限大です。`normality` では、値がすべて等しく、検定できません。`kaplan_meier` では、群が 1 つだけで、比べる相手がありません。
 
 ### どの曲線が使われるか
 

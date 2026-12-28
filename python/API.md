@@ -369,8 +369,8 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 - If the data do not determine a parameter of a fit, `r["converged"]` is `False`, the error of that parameter is `None` and `r["convergence_message"]` names it.
 - With fewer points than parameters, a fit raises `tg.RpcError` or returns `ok=False`.
 - When `ok` is `False`, the result says why, in `error` or in a field such as `message`, `notice` or `convergence_message`.
-- `fit_linear`, `fit_polynomial`, `fit_nonlinear` and `weibull` say in `r["notes"]` when points were left out.
-- `None` in place of a statistic comes with a `notice`. In `anova_oneway`, `anova_twoway` and `nonparametric` the statistic is infinite because the values within each group do not vary; in `normality` all values are equal and there is nothing to test.
+- `fit_linear`, `fit_polynomial`, `fit_nonlinear` and `weibull` say in `r["notes"]` when points were left out. In `analyze_xrd` the notes say why a size or a strain is `None`; in `analyze_kissinger` they say that the activation energy is not positive.
+- `None` in place of a statistic comes with a `notice`. In `anova_oneway`, `anova_twoway` and `nonparametric` the statistic is infinite because the values within each group do not vary; in `normality` all values are equal and there is nothing to test; in `kaplan_meier` there is only one group and nothing to compare.
 
 ### Which curve is used
 

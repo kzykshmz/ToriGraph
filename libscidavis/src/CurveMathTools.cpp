@@ -9342,6 +9342,10 @@ CurveMathTools::KissingerResult CurveMathTools::analyzeKissinger(
     res.preExponentialSInv =
             edOverR * std::exp(std::clamp(intercept - std::log(60.0), -500.0, 500.0));
 
+    if (slope >= 0.0) {
+        res.notes << QObject::tr("Kissinger: the activation energy is not positive, because the peak temperature does not rise with the heating rate. Check that every rate stands beside its own peak temperature.");
+    }
+
     res.heatingRatesKmin.reserve(n);
     res.peakTempsK.reserve(n);
     for (const KissPt &p : pts) {
@@ -11525,6 +11529,8 @@ void registerAnalysisNoticeTranslationsOnce()
     // VASP
     reg("EIGENVAL has no lattice vectors: the k distances are those of the fractional coordinates, so the lengths of the path segments are in proportion only for a cubic cell.",
         "EIGENVAL には格子ベクトルがないため、k の距離は分率座標での距離です。経路の区間どうしの長さの比が正しいのは、立方晶の単位胞のときだけです。");
+    reg("Kissinger: the activation energy is not positive, because the peak temperature does not rise with the heating rate. Check that every rate stands beside its own peak temperature.",
+        "Kissinger: 昇温速度を上げてもピーク温度が上がっていないため、活性化エネルギーが正になりません。昇温速度とピーク温度の組み合わせを確かめてください。");
     reg("%1 with heating rate <= 0", "昇温速度が 0 以下の %1 組");
     reg("%1 with Tp <= 0 K", "Tp <= 0 K の %1 組");
     reg("Kissinger analysis requires at least 2 valid (heating rate, peak temperature) pairs.",

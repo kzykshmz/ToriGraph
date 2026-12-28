@@ -262,3 +262,26 @@ def test_tensile_remark_in_the_name_is_no_unit(tg_app, name):
     r = _tensile(tg_app, name, 1.0)
     assert r["stress_unit"] == "MPa" and r["warnings"] == []
     assert r["youngs_modulus_gpa"] == pytest.approx(71, rel=0.02)
+
+
+# --- Kissinger and survival ------------------------------------------------------------------------
+
+
+def test_kissinger_says_that_the_peaks_run_the_wrong_way(tg_app):
+    # the peak temperature falls with the heating rate: a negative activation energy without a word
+    r = tg_app.analyze_kissinger(heating_rates=[5, 10, 20, 40], peak_temps=[327, 312, 298, 285])
+    assert r["ea_kj_mol"] < 0
+    assert len(r["notes"]) == 1
+    good = tg_app.analyze_kissinger(heating_rates=[5, 10, 20, 40], peak_temps=[285, 298, 312, 327])
+    assert good["ea_kj_mol"] > 0 and "notes" not in good
+
+
+def test_one_survival_curve_says_that_there_is_nothing_to_compare(tg_app):
+    t = tg_app.create_table(
+        {"t": [1, 2, 3, 4, 5, 6], "e": [1, 1, 0, 1, 0, 1], "one": [1] * 6, "two": [1, 1, 1, 2, 2, 2]}
+    )
+    for group in ({}, {"group_col": "one"}):
+        r = tg_app.kaplan_meier(t, "t", "e", **group)
+        assert r["log_rank_p"] is None and "one group" in r["notice"]
+    r = tg_app.kaplan_meier(t, "t", "e", group_col="two")
+    assert 0 < r["log_rank_p"] < 1 and "notice" not in r
