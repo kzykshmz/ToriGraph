@@ -48,6 +48,9 @@ QUndoStack *activeUndoStack(const AbstractAspect *aspect)
     return (proj && proj->isUndoSuppressed()) ? nullptr : aspect->undoStack();
 }
 
+//! What runAfterCommand() collects while exec() pushes a command into a macro; nullptr otherwise.
+QVector<std::function<void()>> *s_afterCommand = nullptr;
+
 } // namespace
 
 AbstractAspect::AbstractAspect(const QString &name) : d_aspect_private(new Private(this, name)) { }
@@ -281,11 +284,29 @@ void AbstractAspect::exec(QUndoCommand *cmd)
         markTouchedByUndoStack();
         if (Project *proj = project())
             proj->openUndoStep(cmd->text());
+        const bool inMacro = stack->count() > 0 && !stack->canUndo() && !stack->canRedo();
+        if (s_afterCommand || !inMacro) { // (s_afterCommand: from the redo() of another command)
+            stack->push(cmd);
+            return;
+        }
+        QVector<std::function<void()>> after;
+        s_afterCommand = &after;
         stack->push(cmd);
+        s_afterCommand = nullptr;
+        for (const auto &work : qAsConst(after))
+            work();
     } else {
         cmd->redo();
         delete cmd;
     }
+}
+
+void AbstractAspect::runAfterCommand(const std::function<void()> &work)
+{
+    if (s_afterCommand)
+        s_afterCommand->append(work);
+    else
+        work();
 }
 
 void AbstractAspect::beginMacro(const QString &text)

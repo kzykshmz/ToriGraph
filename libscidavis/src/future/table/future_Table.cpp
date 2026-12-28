@@ -884,7 +884,7 @@ void pushMixedTextsMapChange(Table *tbl, Column *col, const QVariantMap &oldMap,
     if (!col || oldMap == newMap)
         return;
     if (tbl && tbl->undoStack()) {
-        tbl->undoStack()->push(new ColumnMixedTextsMapCmd(tbl, col, oldMap, newMap));
+        tbl->exec(new ColumnMixedTextsMapCmd(tbl, col, oldMap, newMap));
     } else {
         col->setProperty("_tg_mixed_texts", newMap.isEmpty() ? QVariant() : QVariant(newMap));
         if (tbl) {
@@ -4779,8 +4779,8 @@ void Table::setMixedCellTextWithUndo(Column *col, int row, const QString &text)
     const QString oldText = mixedCellText(col, row);
     if (oldText == text)
         return;
-    if (QUndoStack *us = undoStack()) {
-        us->push(new TableMixedCellTextCmd(this, col, row, oldText, text));
+    if (undoStack()) {
+        exec(new TableMixedCellTextCmd(this, col, row, oldText, text));
     } else {
         setMixedCellText(col, row, text);
         const int ci = columnIndex(col);
@@ -4796,8 +4796,8 @@ void Table::clearMixedCellTextsWithUndo(Column *col)
     const QVariantMap saved = mixedCellTextsMap(col);
     if (saved.isEmpty())
         return;
-    if (QUndoStack *us = undoStack()) {
-        us->push(new TableClearMixedTextsCmd(this, col, saved));
+    if (undoStack()) {
+        exec(new TableClearMixedTextsCmd(this, col, saved));
     } else {
         clearMixedCellTexts(col);
         const int ci = columnIndex(col);

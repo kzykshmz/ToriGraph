@@ -2798,7 +2798,13 @@ void Table::scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount)
     QUndoStack *us = d_future_table->undoStack();
     const Project *proj = d_future_table->project();
     if (!us || (proj && proj->isUndoSuppressed()) || isUndoStackInMacro(us)) {
-        autoRecalculateDependentColumns(changedFirstCol, changedCount);
+        // Not from inside the redo() that sent the signal: a column that reads its own rows is
+        // written again, and Undo must take that back before the edit itself.
+        QPointer<Table> self(this);
+        AbstractAspect::runAfterCommand([self, changedFirstCol, changedCount]() {
+            if (self)
+                self->autoRecalculateDependentColumns(changedFirstCol, changedCount);
+        });
         return;
     }
 

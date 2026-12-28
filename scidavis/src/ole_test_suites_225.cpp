@@ -34,6 +34,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QTextEdit>
+#include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -2436,6 +2437,80 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         t->d_future_table->undoStack()->undo();
         t->d_future_table->undoStack()->undo();
         is225(t, 1, "100 7 8 4; f 2 3 4", "225ad: Undo");
+        app.saved = true;
+    }
+
+    // 225ae: Undo of an edit in a column that reads its own rows gives the replaced value back
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        PythonAutomationServer *srv = app.pythonAutomationServer();
+        const QString sum = QStringLiteral("if(i==1, col(\"A\"), cell(\"Sum\", i-1) + col(\"A\"))");
+        // Sum: row 2 entered (100), row 4 empty
+        const auto make = [&]() {
+            Table *t = table225(app, "Undo", { "A", "Sum", "E" }, { 1, 2, 3, 4, 5 });
+            t->setCommand(1, sum);
+            t->setCommand(2, QStringLiteral("Sum*10"));
+            type225(t, 1, 1, QStringLiteral("100"));
+            t->deselectAll();
+            return t;
+        };
+        const auto select = [](Table *t, std::initializer_list<int> rows) {
+            for (int r : rows)
+                t->setCellSelected(r, 1, true);
+        };
+        struct Step
+        {
+            const char *what;
+            std::function<void(Table *)> edit;
+        };
+        const Step steps[] = {
+            { "Delete", [&](Table *t) { select(t, { 1 }); t->clearSelection(); } },
+            { "Delete of two cells", [&](Table *t) { select(t, { 1, 2 }); t->clearSelection(); } },
+            { "clear cells", [&](Table *t) { select(t, { 1, 3 }); t->d_future_table->clearSelectedCells(); } },
+            { "clear a cell", [&](Table *t) { t->clearCell(1, 1); } },
+            { "Cut", [&](Table *t) { select(t, { 1 }); t->cutSelection(); } },
+            { "typed", [&](Table *t) { type225(t, 1, 1, QStringLiteral("7")); } },
+            { "typed text", [&](Table *t) { type225(t, 1, 1, QStringLiteral("bad")); } },
+            { "typed below", [&](Table *t) { type225(t, 2, 1, QStringLiteral("7")); } },
+            { "pasted", [&](Table *t) { t->goToCell(1, 1); t->pasteText(QStringLiteral("7\n8")); } },
+            { "row removed", [&](Table *t) { t->d_future_table->removeRows(1, 1); } },
+            { "set_cell(None)", [&](Table *t) {
+                  srv->handleRpcRequest(QJsonObject{
+                          { "jsonrpc", "2.0" }, { "id", 22801 }, { "method", "table.set_cell" },
+                          { "params", QJsonObject{ { "table", t->name() }, { "row", 1 }, { "col", "Sum" },
+                                                   { "value", QJsonValue() } } } });
+              } },
+        };
+        for (const Step &s : steps) {
+            Table *t = make();
+            QUndoStack *us = t->d_future_table->undoStack();
+            us->clear(); // (its length is limited)
+            const auto all = [&]() {
+                return QStringList{ cells225(t, 0), cells225(t, 1), cells225(t, 2) };
+            };
+            const QStringList before = all();
+            const int index = us->index();
+            s.edit(t);
+            const QStringList edited = all();
+            const int steps225 = us->index() - index;
+            check225(edited != before && steps225 > 0, "225ae: the edit");
+            for (int round = 0; round < 2; ++round) {
+                for (int k = 0; k < steps225; ++k)
+                    us->undo();
+                if (all() != before)
+                    std::cerr << "  [225ae] " << s.what << ": " << all().join(" | ").toStdString()
+                              << "\n   want " << before.join(" | ").toStdString() << std::endl;
+                check225(all() == before, "225ae: Undo gives the replaced values back");
+                for (int k = 0; k < steps225; ++k)
+                    us->redo();
+                if (all() != edited)
+                    std::cerr << "  [225ae] Redo " << s.what << ": " << all().join(" | ").toStdString()
+                              << "\n   want " << edited.join(" | ").toStdString() << std::endl;
+                check225(all() == edited, "225ae: Redo");
+            }
+        }
         app.saved = true;
     }
 
