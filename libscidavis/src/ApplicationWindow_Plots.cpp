@@ -887,8 +887,103 @@ static QVector<int> plotRows(Table *t)
     return rows;
 }
 
+namespace {
+
+//! Points that fill a rectangular grid: its lines, and the value of each grid point (the mean of
+//! repeated points, NaN where there is none).
+struct XyzGrid
+{
+    std::vector<double> x, y;
+    std::vector<double> z; // z[row * x.size() + column]; empty if the points form no grid
+
+    double at(size_t row, size_t col) const { return z[row * x.size() + col]; }
+};
+
+//! The different positions, in order. Positions that differ by rounding only are one line.
+std::vector<double> gridLines(const QVector<double> &positions)
+{
+    std::vector<double> sorted(positions.constBegin(), positions.constEnd());
+    std::sort(sorted.begin(), sorted.end());
+    const double tolerance = 1e-6 * (sorted.back() - sorted.front());
+    std::vector<double> lines;
+    for (double v : sorted) {
+        if (lines.empty() || v - lines.back() > tolerance)
+            lines.push_back(v);
+    }
+    return lines;
+}
+
+//! The interval of \a lines that holds \a v, and the relative position in it.
+std::pair<size_t, double> gridInterval(const std::vector<double> &lines, double v)
+{
+    const size_t next = std::upper_bound(lines.begin(), lines.end(), v) - lines.begin();
+    const size_t i = std::min(std::max<size_t>(next, 1), lines.size() - 1) - 1;
+    const double f = (v - lines[i]) / (lines[i + 1] - lines[i]);
+    return { i, f < 1e-9 ? 0.0 : f > 1.0 - 1e-9 ? 1.0 : f };
+}
+
+XyzGrid xyzGrid(const QVector<double> &xs, const QVector<double> &ys, const QVector<double> &zs)
+{
+    XyzGrid g;
+    g.x = gridLines(xs);
+    g.y = gridLines(ys);
+    const size_t nx = g.x.size(), ny = g.y.size();
+    // A few points may be missing or masked; scattered points have a line for nearly every point.
+    auto enough = [&](size_t points) {
+        return 3.0 * double(points) >= 2.0 * double(nx) * double(ny);
+    };
+    if (nx < 2 || ny < 2 || !enough(size_t(xs.size())))
+        return g;
+
+    std::vector<double> sum(nx * ny, 0.0);
+    std::vector<int> count(nx * ny, 0);
+    for (int i = 0; i < xs.size(); ++i) {
+        const size_t c = std::upper_bound(g.x.begin(), g.x.end(), xs.at(i)) - g.x.begin() - 1;
+        const size_t r = std::upper_bound(g.y.begin(), g.y.end(), ys.at(i)) - g.y.begin() - 1;
+        sum[r * nx + c] += zs.at(i);
+        ++count[r * nx + c];
+    }
+    if (!enough(size_t(nx * ny - std::count(count.begin(), count.end(), 0))))
+        return g;
+    // Contour lines and surfaces need at least one mesh with all four corners.
+    bool mesh = false;
+    for (size_t r = 0; r + 1 < ny && !mesh; ++r) {
+        for (size_t c = 0; c + 1 < nx && !mesh; ++c)
+            mesh = count[r * nx + c] && count[r * nx + c + 1] && count[(r + 1) * nx + c]
+                    && count[(r + 1) * nx + c + 1];
+    }
+    if (!mesh)
+        return g;
+    g.z.resize(nx * ny);
+    for (size_t i = 0; i < g.z.size(); ++i)
+        g.z[i] = count[i] ? sum[i] / count[i] : std::numeric_limits<double>::quiet_NaN();
+    return g;
+}
+
+//! The positions of the matrix rows or columns: the grid lines themselves if they are evenly
+//! spaced (up to positions rounded in the file) and the grid is kept, otherwise n even steps.
+std::vector<double> matrixPositions(const std::vector<double> &lines, int n, bool keepDataGrid)
+{
+    const double first = lines.front(), span = lines.back() - first;
+    if (keepDataGrid) {
+        const double step = span / double(lines.size() - 1);
+        bool even = true;
+        for (size_t i = 0; i < lines.size() && even; ++i)
+            even = std::fabs(lines[i] - (first + double(i) * step)) <= 0.02 * step;
+        if (even)
+            return lines;
+        n = std::max(n, int(lines.size()));
+    }
+    std::vector<double> out(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i)
+        out[size_t(i)] = first + i * span / (n - 1);
+    return out;
+}
+
+} // namespace
+
 Matrix *ApplicationWindow::gridXyzColumns(Table *t, int xCol, int yCol, int zCol, int gridN,
-                                          int minPoints, const QString &name)
+                                          int minPoints, const QString &name, bool keepDataGrid)
 {
     const ScopedProjectUndoStep oneStep(project());
     if (!t || !t->column(xCol) || !t->column(yCol) || !t->column(zCol))
@@ -920,12 +1015,41 @@ Matrix *ApplicationWindow::gridXyzColumns(Table *t, int xCol, int yCol, int zCol
     widen(xMin, xMax);
     widen(yMin, yMax);
 
+    const XyzGrid grid = xyzGrid(xs, ys, zs);
+    if (!grid.z.empty()) {
+        const std::vector<double> cols = matrixPositions(grid.x, gridN, keepDataGrid);
+        const std::vector<double> rows = matrixPositions(grid.y, gridN, keepDataGrid);
+        std::vector<double> cells;
+        cells.reserve(rows.size() * cols.size());
+        for (double gy : rows) {
+            const auto v = gridInterval(grid.y, gy);
+            for (double gx : cols) {
+                const auto u = gridInterval(grid.x, gx);
+                double z = 0.0;
+                for (size_t k = 0; k < 4; ++k) {
+                    const double w = (k & 1 ? u.second : 1.0 - u.second)
+                            * (k & 2 ? v.second : 1.0 - v.second);
+                    if (w > 0.0) // a missing corner that does not count is no gap
+                        z += w * grid.at(v.first + (k >> 1), u.first + (k & 1));
+                }
+                cells.push_back(z);
+            }
+        }
+        Matrix *m = newMatrix(name, int(rows.size()), int(cols.size()));
+        if (!m)
+            return nullptr;
+        m->setCoordinates(xMin, xMax, yMin, yMax);
+        m->replaceCells(cells);
+        m->notifyChanges();
+        return m;
+    }
+
     Matrix *m = newMatrix(name, gridN, gridN);
     if (!m)
         return nullptr;
     m->setCoordinates(xMin, xMax, yMin, yMax);
-    // Distances are relative to the range of each axis, so that the map does not depend on the
-    // units of X and Y.
+    // Scattered points: the mean of all points, weighted by 1 / distance^2. Distances are relative
+    // to the range of each axis, so that the map does not depend on the units of X and Y.
     const double xSpan = xMax - xMin, ySpan = yMax - yMin;
     std::vector<double> cells(size_t(gridN) * size_t(gridN));
     for (int r = 0; r < gridN; ++r) {

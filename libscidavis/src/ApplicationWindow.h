@@ -495,9 +495,11 @@ public slots:
     Matrix *matrix(const QString &name);
     Matrix *convertTableToMatrix();
     //! Grids the unmasked numbers of three columns (of the selected rows if there are two or more)
-    //! onto a new gridN x gridN matrix; nullptr if there are fewer than minPoints.
+    //! onto a new gridN x gridN matrix; nullptr if there are fewer than minPoints. Points that lie
+    //! on a rectangular grid keep their values: with keepDataGrid the matrix has the rows and
+    //! columns of an evenly spaced grid, otherwise it is interpolated between the grid points.
     Matrix *gridXyzColumns(Table *t, int xCol, int yCol, int zCol, int gridN, int minPoints,
-                           const QString &name);
+                           const QString &name, bool keepDataGrid = true);
     void initMatrix(Matrix *m);
     void invertMatrix();
     void matrixDeterminant();

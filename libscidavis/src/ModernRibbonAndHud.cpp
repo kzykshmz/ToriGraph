@@ -2653,14 +2653,15 @@ void ModernRibbonBar::triggerMatrixOrXyzPlot(int kind)
             applySplitWorkspaceGeometry();
     };
 
-    auto gridXyzColumnsToMatrix = [this, tbl](int xCol, int yCol, int zCol, int gridN) -> Matrix * {
+    auto gridXyzColumnsToMatrix = [this, tbl](int xCol, int yCol, int zCol, int gridN,
+                                              bool keepDataGrid) -> Matrix * {
         if (!tbl || !d_app || xCol < 0 || yCol < 0 || zCol < 0 || xCol >= tbl->numCols()
             || yCol >= tbl->numCols() || zCol >= tbl->numCols()) {
             return nullptr;
         }
         Matrix *m = d_app->gridXyzColumns(
                 tbl, xCol, yCol, zCol, qBound(4, gridN, 200), 1,
-                d_app->generateUniqueName(tbl->name() + QStringLiteral("_Grid")));
+                d_app->generateUniqueName(tbl->name() + QStringLiteral("_Grid")), keepDataGrid);
         if (!m)
             d_app->showUxHint(tr("No valid finite XYZ numeric rows found in the selected columns."));
         return m;
@@ -2693,7 +2694,7 @@ void ModernRibbonBar::triggerMatrixOrXyzPlot(int kind)
     // Non-interactive callers (tests/scripts): convert automatically without blocking dialog.
     if (qApp && qApp->property("torigraph_noninteractive").toBool()) {
         if (defX >= 0 && defY >= 0 && defZ >= 0) {
-            if (Matrix *m = gridXyzColumnsToMatrix(defX, defY, defZ, 32))
+            if (Matrix *m = gridXyzColumnsToMatrix(defX, defY, defZ, 32, true))
                 plotFromMatrix(m);
         } else {
             d_app->activateSubWindow(tbl);
@@ -2757,8 +2758,10 @@ void ModernRibbonBar::triggerMatrixOrXyzPlot(int kind)
     if (defZ >= 0)
         cbZ->setCurrentIndex(defZ);
     QSpinBox *sbGrid = new QSpinBox(xyzPanel);
-    sbGrid->setRange(8, 200);
-    sbGrid->setValue(40);
+    // Auto: the size of the data if they lie on an even grid, otherwise 40
+    sbGrid->setRange(7, 200);
+    sbGrid->setSpecialValueText(tr("Auto"));
+    sbGrid->setValue(sbGrid->minimum());
     flay->addRow(tr("X column:"), cbX);
     flay->addRow(tr("Y column:"), cbY);
     flay->addRow(tr("Z column:"), cbZ);
@@ -2785,9 +2788,10 @@ void ModernRibbonBar::triggerMatrixOrXyzPlot(int kind)
     if (rbDensity && rbDensity->isChecked()) {
         ExtraPlotTypes::showDensity2DDialog(safeApp);
     } else if (rbXyz->isChecked()) {
-        if (Matrix *m = gridXyzColumnsToMatrix(cbX->currentData().toInt(),
-                                               cbY->currentData().toInt(),
-                                               cbZ->currentData().toInt(), sbGrid->value())) {
+        const bool autoSize = sbGrid->value() == sbGrid->minimum();
+        if (Matrix *m = gridXyzColumnsToMatrix(
+                    cbX->currentData().toInt(), cbY->currentData().toInt(),
+                    cbZ->currentData().toInt(), autoSize ? 40 : sbGrid->value(), autoSize)) {
             plotFromMatrix(m);
         }
     } else {

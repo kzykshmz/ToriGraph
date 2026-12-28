@@ -11,6 +11,7 @@
 #include "ApplicationWindow.h"
 #include "Legend.h"
 #include "Matrix.h"
+#include "ModernRibbonAndHud.h"
 #include "MultiLayer.h"
 #include "Note.h"
 #include "SettingsTransfer.h"
@@ -22,6 +23,7 @@
 #include <QJsonObject>
 #include <QListWidget>
 #include <QSettings>
+#include <QTimer>
 
 #include <functional>
 
@@ -1199,6 +1201,122 @@ void printPageColor226(ApplicationWindow *mw)
     close226(t);
 }
 
+//! Maps from XYZ columns: points on a grid keep their values and are not smoothed.
+void xyzGrid226(ApplicationWindow *mw)
+{
+    // plane HV = 120 + 8 X; the rows are not in order, the x values carry rounding errors
+    auto fill = [mw](const QVector<double> &ys, int skip) {
+        Table *t = mw->newTable(mw->generateUniqueName(QStringLiteral("T226grid")),
+                                10 * ys.size() - (skip >= 0), 3);
+        t->setColPlotDesignation(2, SciDAVis::Z);
+        for (int i = 0, row = 0; i < 10 * ys.size(); ++i) {
+            const int k = (i * 7) % (10 * ys.size());
+            if (k == skip)
+                continue;
+            t->setCell(row, 0, (k % 10) * 0.1 * 10.0 + (i % 2) * 1e-14);
+            t->setCell(row, 1, ys.at(k / 10));
+            t->setCell(row, 2, 120.0 + 8.0 * (k % 10));
+            ++row;
+        }
+        return t;
+    };
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    //! The largest difference from the plane; a hole counts as one if it is not expected.
+    auto worst = [nan](Matrix *m, int holeRow, int holeCol) {
+        double d = 0.0;
+        for (int r = 0; m && r < m->numRows(); ++r)
+            for (int c = 0; c < m->numCols(); ++c) {
+                const double x = m->xStart() + c * (m->xEnd() - m->xStart()) / (m->numCols() - 1);
+                const double z = m->cell(r, c);
+                if (r == holeRow && c == holeCol)
+                    d = std::isnan(z) ? d : 1e9;
+                else
+                    d = std::isnan(z) ? 1e9 : qMax(d, std::fabs(z - (120.0 + 8.0 * x)));
+            }
+        return m ? d : nan;
+    };
+    auto grid = [mw](Table *t, bool keep) {
+        return mw->gridXyzColumns(t, 0, 1, 2, 31, 3, QStringLiteral("M226grid"), keep);
+    };
+    auto say = [](const char *what, Matrix *m, double d) {
+        std::cerr << "226y: " << what << ": " << (m ? m->numRows() : 0) << "x"
+                  << (m ? m->numCols() : 0) << ", largest error " << d << "\n";
+    };
+    const QVector<double> even = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    QList<MyWidget *> made;
+
+    Table *t = fill(even, -1);
+    Matrix *m = grid(t, true);
+    double d = worst(m, -1, -1);
+    say("even grid", m, d);
+    check226(m && m->numRows() == 8 && m->numCols() == 10 && d < 1e-9 && m->yEnd() == 7.0,
+             "226y: values of an even grid");
+    made << t << m;
+    m = grid(t, false); // the size is asked for: interpolated between the points
+    d = worst(m, -1, -1);
+    say("31 x 31 asked for", m, d);
+    check226(m && m->numRows() == 31 && m->numCols() == 31 && d < 1e-9, "226y: given size");
+    made << m;
+
+    t = fill(even, 34); // no point at x = 4, y = 3
+    m = grid(t, true);
+    d = worst(m, 3, 4);
+    say("one point missing", m, d);
+    check226(m && m->numRows() == 8 && d < 1e-9, "226y: grid with a missing point");
+    made << t << m;
+
+    t = fill({ 0, 1, 2, 5, 10 }, -1);
+    m = grid(t, true);
+    d = worst(m, -1, -1);
+    say("uneven rows", m, d);
+    check226(m && m->numRows() == 31 && m->numCols() == 10 && d < 1e-9, "226y: uneven grid");
+    made << t << m;
+
+    // points on no grid are averaged as before
+    t = mw->newTable(QStringLiteral("T226scatter"), 40, 3);
+    for (int i = 0; i < 40; ++i) {
+        t->setCell(i, 0, std::fmod(i * 0.618, 1.0));
+        t->setCell(i, 1, i / 39.0);
+        t->setCell(i, 2, 5.0);
+    }
+    m = grid(t, true);
+    check226(m && m->numRows() == 31 && m->numCols() == 31 && std::fabs(m->cell(11, 17) - 5) < 1e-9,
+             "226y: scattered points");
+    made << t << m;
+
+    // the button of the ribbon: its dialog proposes the size of the data
+    t = fill(even, -1);
+    mw->activateSubWindow(t);
+    auto *ribbon = mw->findChild<ModernRibbonBar *>();
+    const QList<MyWidget *> before = mw->windowsList();
+    QTimer answer;
+    QObject::connect(&answer, &QTimer::timeout, [&answer]() {
+        if (auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+            answer.stop();
+            dlg->accept();
+        }
+    });
+    answer.start(20);
+    if (ribbon)
+        ribbon->triggerMatrixOrXyzPlot(0);
+    answer.stop();
+    m = nullptr;
+    for (MyWidget *w : mw->windowsList()) {
+        if (before.contains(w))
+            continue;
+        if (auto *mat = qobject_cast<Matrix *>(w))
+            m = mat;
+        else
+            made << w;
+    }
+    d = worst(m, -1, -1);
+    say("ribbon", m, d);
+    check226(m && m->numRows() == 8 && d < 1e-9, "226y: heat map from the ribbon");
+    made << m << t;
+    for (MyWidget *w : made)
+        close226(w);
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -1231,6 +1349,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     timeStampLog226();
     sheetPdf226(mw);
     printPageColor226(mw);
+    xyzGrid226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;
