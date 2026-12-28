@@ -7179,7 +7179,6 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 : optionalJsonFiniteDouble(params, QStringLiteral("line_width"), 1.0, 32.0);
         if (rawLineW <= 0.0 || rawLineW > 32.0)
             throwInvalidParams(QStringLiteral("graph.add_arrow width must be in (0, 32]."));
-        const int lineW = std::clamp(qRound(rawLineW), 1, 32);
         const QJsonValue stV = params.contains(QStringLiteral("style"))
                 ? params.value(QStringLiteral("style"))
                 : params.value(QStringLiteral("line_style"));
@@ -7191,7 +7190,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         arr.setStartPoint(x1, y1);
         arr.setEndPoint(x2, y2);
         arr.setColor(parseColorValue(params.value(QStringLiteral("color")), QColor(Qt::black)));
-        arr.setWidth(lineW);
+        arr.setWidthF(rawLineW);
         arr.setStyle(parsePenStyleValue(stV, Qt::SolidLine));
         arr.setHeadLength(headLen);
         arr.setHeadAngle(headAng);
