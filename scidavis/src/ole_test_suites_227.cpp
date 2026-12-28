@@ -17,6 +17,7 @@
 #include "ExtraPlotTypes.h"
 #include "FunctionCurve.h"
 #include "FunctionDialog.h"
+#include "GraphInspectorDock.h"
 #include "GraphMiniToolbar.h"
 #include "GraphStatsAndSurfaceFit.h"
 #include "IntDialog.h"
@@ -2141,6 +2142,58 @@ void testPresetOfMatrixGraph227(ApplicationWindow *mw)
     close227(byAnalysis);
     close227(m);
 }
+
+//! The curve page of the inspector for the first curve of \a ml.
+GraphInspectorDock *curvePage227(ApplicationWindow *mw, MultiLayer *ml)
+{
+    GraphInspectorDock *dock = mw->graphInspectorDock();
+    dock->show();
+    dock->setCollapsedRail(false);
+    mw->activateSubWindow(ml);
+    ml->activeGraph()->setCurrentSelection({ Graph::GraphSelection::Curve, 0, -1 });
+    dock->setTargetMultiLayer(ml, true);
+    dock->switchToInspectorPage(GraphInspectorDock::PageTabCurve);
+    QApplication::processEvents();
+    return dock;
+}
+
+//! \a ml rebuilt from its project text by Undo and Redo, as after saving and opening.
+Graph *reopened227(MultiLayer *ml)
+{
+    ml->undoStack()->undo();
+    ml->undoStack()->redo();
+    QApplication::processEvents();
+    return ml->activeGraph();
+}
+
+// 227ai: a line style chosen for a scatter curve in the inspector gives a line that is saved
+void testLineOfScatterCurve227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Scatter"), { 1, 2, 3, 4 }, { 1, 3, 2, 4 });
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    auto *pen = curvePage227(mw, ml)->findChild<QComboBox *>(QStringLiteral("InspectorCurveLineStyle"));
+    check227(pen && pen->currentData().toInt() == int(Qt::NoPen),
+             "227ai: the inspector shows a line style for a scatter curve");
+    for (Qt::PenStyle style : { Qt::DashLine, Qt::NoPen, Qt::SolidLine }) {
+        pen->setCurrentIndex(pen->findData(int(style)));
+        QApplication::processEvents();
+        for (int reopen : { 0, 1 }) {
+            Graph *g = reopen ? reopened227(ml) : ml->activeGraph();
+            const QwtPlotCurve *c = g->curve(0);
+            const bool line = c->style() != QwtPlotCurve::NoCurve && c->pen().style() != Qt::NoPen;
+            check227(line == (style != Qt::NoPen) && (!line || c->pen().style() == style)
+                             && c->symbol().style() != QwtSymbol::NoSymbol,
+                     QStringLiteral("227ai: line style %1%2: curve style %3, pen %4, type %5")
+                             .arg(int(style)).arg(reopen ? QLatin1String(" reopened") : QLatin1String())
+                             .arg(int(c->style())).arg(int(c->pen().style())).arg(g->curveType(0)));
+        }
+        curvePage227(mw, ml);
+        check227(pen->currentData().toInt() == int(style), "227ai: the inspector shows another line style");
+    }
+    close227(ml);
+    close227(t);
+}
+
 // 227an: a right axis without curves keeps the scale the user gave it, and is a frame line that
 // follows the left axis otherwise
 void testOwnScaleOfRightAxis227(ApplicationWindow *mw)
@@ -2238,6 +2291,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testLegendOfFinishedGraph227(mw);
     testInsetBesideLegend227(mw);
     testPresetOfMatrixGraph227(mw);
+    testLineOfScatterCurve227(mw);
     testOwnScaleOfRightAxis227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 

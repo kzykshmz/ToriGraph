@@ -2260,7 +2260,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                     return;
                 const auto ps = static_cast<Qt::PenStyle>(d_combo_line_pen->itemData(idx).toInt());
                 const QString before = d_target_ml->captureUndoSnapshot();
-                bool shownOther = false;
+                bool shownOther = false, typeChanged = false;
                 for (int ci : targets) {
                     QwtPlotCurve *cv = g->curve(ci);
                     if (!cv)
@@ -2268,6 +2268,12 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                     QPen lp = cv->pen();
                     lp.setStyle(ps);
                     cv->setPen(lp);
+                    // A scatter curve has no line, also after opening the project: with a line it
+                    // is a line + symbol curve.
+                    if (g->curveType(ci) == Graph::Scatter && ps != Qt::NoPen) {
+                        g->setCurveType(ci, Graph::LineSymbols, false);
+                        typeChanged = true;
+                    }
                     const int ctype = g->curveType(ci);
                     const bool isVectorCurve =
                             (ctype == Graph::VectXYXY || ctype == Graph::VectXYAM);
@@ -2292,7 +2298,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                 emit g->modifiedGraph();
                 d_target_ml->pushUndoSnapshot(tr("Change Line Pen Style"), before);
                 refreshObjectTree();
-                if (shownOther)
+                if (shownOther || typeChanged)
                     syncCurveControls();
             });
 

@@ -928,7 +928,8 @@ void GraphInspectorDock::syncCurveControls()
         // shown as "Other (...)" so the field never keeps the previous curve's value.
         while (d_combo_line_pen->count() > 6)
             d_combo_line_pen->removeItem(6);
-        int penIdx = d_combo_line_pen->findData(int(lp.style()));
+        const bool noLine = cType == Graph::Scatter && cv->style() == QwtPlotCurve::NoCurve;
+        int penIdx = d_combo_line_pen->findData(int(noLine ? Qt::NoPen : lp.style()));
         if (penIdx < 0) {
             const QString what = (lp.style() == Qt::CustomDashLine) ? tr("Custom Dash")
                                                                     : QString::number(int(lp.style()));
