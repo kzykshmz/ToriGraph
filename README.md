@@ -26,7 +26,7 @@ There is also a portable ZIP that runs without installing. [Getting started](doc
 ## Your first graph
 
 1. Drop an `.xlsx` or `.csv` file onto the window (or copy cells in Excel and press `Ctrl+V`).
-2. Select the X and Y columns and click "Line + Symbol Plot" on the **2D Graphs** toolbar at the bottom.
+2. Select the X and Y columns and click "Line + Symbol" on the **2D Graphs** toolbar at the bottom.
 3. Click an axis or a curve, or use the **Object Manager** on the right, to change how it looks.
 4. With the graph selected, press `Ctrl+G` to save an image or PDF, or `Ctrl+J` to copy it for PowerPoint.
 

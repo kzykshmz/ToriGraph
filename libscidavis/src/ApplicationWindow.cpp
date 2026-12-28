@@ -4469,8 +4469,8 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                     + "\n\n";
 #ifdef ORIGIN_IMPORT
             s += "'" + tr("file") + "_" + tr("name") + "' "
-                    + tr("can be any .sciprj, .sciprj.gz, .qti, qti.gz, .opj, .ogm, .ogw, .ogg, "
-                         ".org, .py or ASCII file")
+                    + tr("can be any .sciprj, .sciprj.gz, .qti, .qti.gz, .opju, .opj, .ogm, .ogw, "
+                         ".ogg, .org, .xlsx, .xlsm, .py or ASCII file")
                     + "\n";
 #else
             s += "'" + tr("file") + "_" + tr("name") + "' "

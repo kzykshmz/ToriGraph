@@ -72,7 +72,7 @@ To calculate a column, press `Ctrl+Q` and type a formula, for example `col("A") 
 
 ### Step 3: plot
 
-Select the Y columns and click a type (Scatter Plot, Line + Symbol Plot and so on) on the **2D Graphs** toolbar at the bottom. The table and the graph are placed side by side.
+Select the Y columns and click a type (Scatter, Line + Symbol and so on) on the **2D Graphs** toolbar at the bottom. The table and the graph are placed side by side.
 
 A new graph gets the preset `isij_85mm` for one-column figures (85 mm square, Arial, inward ticks).
 

@@ -5161,7 +5161,7 @@ bind localhost JSON-RPC 2.0 server to <port> (0 = ephemeral)	ローカルJSON-RP
 black	黒
 blue	青
 bytes	バイト
-can be any .sciprj, .sciprj.gz, .qti, qti.gz, .opj, .ogm, .ogw, .ogg, .org, .py or ASCII file	.sciprj, .sciprj.gz, .qti, .opj, .ogm, .ogw, .ogg, .org, .py または ASCII ファイル
+can be any .sciprj, .sciprj.gz, .qti, .qti.gz, .opju, .opj, .ogm, .ogw, .ogg, .org, .xlsx, .xlsm, .py or ASCII file	.sciprj, .sciprj.gz, .qti, .qti.gz, .opju, .opj, .ogm, .ogw, .ogg, .org, .xlsx, .xlsm, .py または ASCII ファイル
 can be any .sciprj, .sciprj.gz, .qti, qti.gz, .py or ASCII file	.sciprj, .sciprj.gz, .qti, .py または ASCII ファイル
 ceil(x):\n Round to the next larger integer,\n smallest integer larger or equal to x.	ceil(x):\n 天井関数 (x 以上の最小の整数へ切り上げ) を返します。
 cell() works only on tables and matrices!	cell() はワークシートおよび行列でのみ使用できます。
