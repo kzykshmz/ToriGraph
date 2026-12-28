@@ -121,6 +121,14 @@ public:
     int activeLinkCount(Graph *g = nullptr) const;
     bool hasDirtyLinks(Graph *g = nullptr) const;
     int recalculateAll(Graph *filterGraph = nullptr);
+    //! Runs the links that are set to Auto and out of date.
+    void recalculatePending();
+    //! Number of the last change of a worksheet. An Undo step of a graph keeps it, see
+    //! markLinksOlderThanData().
+    quint64 dataSequence() const { return d_event_seq; }
+    //! Marks the links of \a g whose data were changed after the change number \a since as out of
+    //! date. True if there are any.
+    bool markLinksOlderThanData(Graph *g, quint64 since);
     void updateLockBadge(Graph *g);
 
     //! Error text of the last failed recalculation (empty if the links are healthy).

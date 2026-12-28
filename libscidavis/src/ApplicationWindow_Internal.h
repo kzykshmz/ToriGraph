@@ -105,8 +105,8 @@ struct ScopedUndoReplayGuard
         Table::endUndoRedoReplay();
         if (!Table::isUndoRedoReplaying() && app && !isBeingDestroyed(app.data())) {
             RecalcManager *rm = RecalcManager::instance(app.data());
-            if (rm && rm->recalcMode() == RecalcManager::Auto && rm->hasDirtyLinks()) {
-                rm->recalculateAll();
+            if (rm && rm->hasDirtyLinks()) {
+                rm->recalculatePending();
                 app->updateUndoRedoActionsForActiveWindow();
             }
         }

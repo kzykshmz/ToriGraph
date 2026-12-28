@@ -318,6 +318,7 @@ public:
     {
         int id = 0;
         int lastKey = 0;
+        quint64 dataSequence = 0; //!< RecalcManager::dataSequence() at that time
         QVector<int> keys;
         QStringList curves;
     };

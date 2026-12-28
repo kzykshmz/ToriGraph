@@ -5330,6 +5330,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             ~ScopedTableReplayGuard() { Table::endUndoRedoReplay(); }
         };
 
+        auto recalculatePending = [&]() {
+            if (RecalcManager *rm = RecalcManager::existing(d_app))
+                rm->recalculatePending();
+        };
         auto refreshAfterProjectUndoRedo = [&]() {
             for (MyWidget *w : d_app->windowsList()) {
                 if (!w)
@@ -5343,10 +5347,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 }
             }
             d_app->refreshAllGraphsAutoAxisTitles();
-            if (RecalcManager *rm = RecalcManager::existing(d_app);
-                rm && rm->recalcMode() == RecalcManager::Auto && rm->hasDirtyLinks()) {
-                rm->recalculateAll();
-            }
+            recalculatePending();
         };
 
         const QString graphParam = optionalJsonString(params, QStringLiteral("graph")).trimmed();
@@ -5364,6 +5365,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 else if (!isUndo && us->canRedo())
                     us->redo();
             }
+            recalculatePending();
             d_app->updateUndoRedoActionsForActiveWindow();
             outResult[QStringLiteral("ok")] = true;
             outResult[QStringLiteral("graph")] = ml->name();
@@ -5433,6 +5435,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 }
                 if (isProj)
                     refreshAfterProjectUndoRedo();
+                else
+                    recalculatePending();
             }
             d_app->updateUndoRedoActionsForActiveWindow();
             outResult[QStringLiteral("ok")] = true;
@@ -5528,6 +5532,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 }
                 if (!recordedMl)
                     refreshAfterProjectUndoRedo();
+                else
+                    recalculatePending();
                 d_app->updateUndoRedoActionsForActiveWindow();
                 QUndoStack *other = recordedMl ? projStack
                                                : (fallbackMl ? fallbackMl->undoStack() : nullptr);
@@ -5568,6 +5574,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     }
                     if (isProj)
                         refreshAfterProjectUndoRedo();
+                    else
+                        recalculatePending();
                     return true;
                 }
                 if (!isUndo && us->canRedo()) {
@@ -5577,6 +5585,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     }
                     if (isProj)
                         refreshAfterProjectUndoRedo();
+                    else
+                        recalculatePending();
                     return true;
                 }
                 return false;

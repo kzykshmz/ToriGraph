@@ -1757,6 +1757,7 @@ void MultiLayer::flushPendingWheelUndo()
 QVector<MultiLayer::LayerIdentity> MultiLayer::layerIdentities()
 {
     QVector<LayerIdentity> ids;
+    const RecalcManager *rm = RecalcManager::existing(findMultiLayerApp(this));
     for (QWidget *gw : graphsList) {
         auto *g = qobject_cast<Graph *>(gw);
         if (!g)
@@ -1764,6 +1765,7 @@ QVector<MultiLayer::LayerIdentity> MultiLayer::layerIdentities()
         LayerIdentity li;
         li.id = g->layerId();
         li.lastKey = g->lastCurveKey();
+        li.dataSequence = rm ? rm->dataSequence() : 0;
         for (int i = 0; i < g->curves(); ++i) {
             li.keys << int(g->curveKey(i));
             li.curves << g->curveIdentity(i);
@@ -3097,6 +3099,14 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
     app->modifiedProject();
     app->updateUndoRedoActionsForActiveWindow();
     guard.release();
+    // The snapshot has the fits and other results of the data at its time.
+    if (RecalcManager *rm = snapshotIds && !was.isEmpty() ? RecalcManager::existing(app) : nullptr) {
+        bool outdated = false;
+        for (Graph *g : rebuilt)
+            outdated |= g && rm->markLinksOlderThanData(g, was.first().dataSequence);
+        if (outdated)
+            rm->recalculatePending(); // waits for the end of an Undo that is under way
+    }
     notifyOleDirtyIfEmbedded();
     return true;
 }

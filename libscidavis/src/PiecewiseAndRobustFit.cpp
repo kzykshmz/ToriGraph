@@ -1139,6 +1139,98 @@ static QString quantileTauText(double tau)
     return twoDecimals ? QString::number(tau, 'f', 2) : QString::number(tau, 'g', 6);
 }
 
+//! Moves the line \a c0 + \a c1 * x to the smallest pinball loss, exactly. The best line goes through
+//! data points, and it is found once no turn about one of the points on the line lowers the loss.
+//! \a xv is in ascending order.
+static bool finishQuantileLine(const std::vector<double> &xv, const std::vector<double> &yv,
+                               double tau, double &c0, double &c1)
+{
+    const size_t n = xv.size();
+    const double xMid = 0.5 * (xv.front() + xv.back());
+    const double slopeTol = 1e-10 * double(n) * (xv.back() - xv.front());
+    double yMid = 0.0, slope = c1; // the line at xMid
+    size_t pivot = 0;
+    double sign = 0.0; // direction of the turn; 0: both, for the first point
+
+    // from the start line to the parallel one through a data point
+    std::vector<std::pair<double, size_t>> offsets(n);
+    for (size_t i = 0; i < n; ++i)
+        offsets[i] = { yv[i] - slope * (xv[i] - xMid), i };
+    const size_t rank = std::min(n - 1, size_t(tau * double(n)));
+    std::nth_element(offsets.begin(), offsets.begin() + rank, offsets.end());
+    pivot = offsets[rank].second;
+
+    std::vector<std::pair<double, double>> turns; // slope at which a point is met, its |dx|
+    std::vector<size_t> onLine;
+    for (int step = 0; step < 1000; ++step) {
+        // the best slope through the pivot: a weighted quantile of the slopes to the other points
+        const double x0 = xv[pivot], y0 = yv[pivot];
+        turns.clear();
+        double rate = 0.0; // of the loss with the slope
+        for (size_t i = 0; i < n; ++i) {
+            const double dx = xv[i] - x0;
+            const double s = dx != 0.0 ? (yv[i] - y0) / dx : 0.0;
+            if (dx == 0.0 || !std::isfinite(s))
+                continue;
+            turns.emplace_back(s, std::fabs(dx));
+            rate -= dx > 0.0 ? tau * dx : (tau - 1.0) * dx;
+        }
+        std::sort(turns.begin(), turns.end());
+        double best = slope;
+        for (const auto &turn : turns) {
+            best = turn.first;
+            rate += turn.second;
+            if (rate >= 0.0)
+                break;
+        }
+        if (sign != 0.0 && !((best - slope) * sign > 0.0))
+            return true; // no better within the rounding
+        slope = best;
+        yMid = y0 - slope * (x0 - xMid);
+
+        // rates of the loss for a turn about each point on the line, in both directions
+        double yTol = 0.0, off = 0.0, offX = 0.0, total = 0.0, totalX = 0.0;
+        for (double y : yv)
+            yTol = std::max(yTol, 1e-13 * std::fabs(y - y0));
+        yTol += 1e-13 * std::fabs(slope) * (xv.back() - xv.front())
+                + 4.0 * std::numeric_limits<double>::epsilon() * std::fabs(y0);
+        onLine.clear();
+        for (size_t i = 0; i < n; ++i) {
+            const double r = (yv[i] - y0) - slope * (xv[i] - x0);
+            if (std::fabs(r) <= yTol) {
+                onLine.push_back(i);
+                total += 1.0;
+                totalX += xv[i] - xMid;
+            } else {
+                const double g = r > 0.0 ? -tau : 1.0 - tau;
+                off += g;
+                offX += g * (xv[i] - xMid);
+            }
+        }
+        double steepest = -slopeTol, left = 0.0, leftX = 0.0;
+        sign = 0.0;
+        for (size_t i : onLine) {
+            const double x = xv[i] - xMid;
+            const double before = left * x - leftX;                         // sum of |dx| to the left
+            const double after = (totalX - leftX) - (total - left) * x;      // and to the right
+            const double up = (offX - off * x) + (1.0 - tau) * after + tau * before;
+            const double down = -(offX - off * x) + tau * after + (1.0 - tau) * before;
+            if (std::min(up, down) < steepest) {
+                steepest = std::min(up, down);
+                sign = up < down ? 1.0 : -1.0;
+                pivot = i;
+            }
+            left += 1.0;
+            leftX += x;
+        }
+        c1 = slope;
+        c0 = yMid - slope * xMid;
+        if (sign == 0.0)
+            return true;
+    }
+    return false;
+}
+
 static bool computeRobustOrQuantileCore(const std::vector<double> &xv,
                                         const std::vector<double> &yv,
                                         PiecewiseAndRobustFit::RobustMethod method,
@@ -1341,6 +1433,9 @@ static bool computeRobustOrQuantileCore(const std::vector<double> &xv,
         if (lastDelta <= relaxedTol * madY)
             converged = true;
     }
+    // Near a line that is almost as good the steps above stay small and never settle.
+    if (!converged && method == PiecewiseAndRobustFit::QuantileReg)
+        converged = finishQuantileLine(xv, yv, tau, curIntercept, curSlope);
 
     for (size_t i = 0; i < n; ++i)
         resid[i] = yv[i] - (curIntercept + curSlope * xv[i]);

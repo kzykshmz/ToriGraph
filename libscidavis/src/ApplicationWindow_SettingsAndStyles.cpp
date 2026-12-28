@@ -5515,7 +5515,8 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
         const SciDAVis::PlotDesignation origPd = origTbl->colPlotDesignation(origIdx);
         const Column *origCol = origTbl->column(origIdx);
         const QString origLn = origCol ? origCol->longName().trimmed() : QString();
-        auto isFree = [&](int c) { return isX || !usedColumns.contains(c); };
+        const bool xRole = isX && origIdx == origTbl->firstXCol(); // the X column of its table
+        auto isFree = [&](int c) { return xRole || !usedColumns.contains(c); };
         auto sameLongName = [&](int c) {
             const Column *cand = targetTable->column(c);
             return !origLn.isEmpty() && cand
@@ -5532,7 +5533,7 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                     return c;
             }
         }
-        return samePlace ? origIdx : (isX ? targetTable->firstXCol() : -1);
+        return samePlace ? origIdx : (xRole ? targetTable->firstXCol() : -1);
     };
     //! False if the target has no column for \a colRef. \a mapped (may be null) gets its name.
     auto mapColumn = [&](const QString &colRef, bool isX, QString *mapped) -> bool {
@@ -5682,6 +5683,7 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
             analysisColumns += (sc.x + sc.y).toSet();
     }
     QStringList missingColumns, analysisCurves; // for the report
+    QSet<int> withoutColours; // layers with a curve whose colour or size column is missing
     //! The curves that do not fit the target are read like the others, so that the tags after them
     //! still count the curves right, and removed from the finished layer.
     auto remapGraphSpecLines = [&](int layer, const QStringList &rawLines) -> QStringList {
@@ -5791,8 +5793,11 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                         if (fmtCode == static_cast<int>(Graph::AxisType::Txt)) {
                             QString sn;
                             QString mapped = payload;
-                            if (findOwnerTable(payload, sn) && mapColumn(payload, true, &mapped))
+                            if (findOwnerTable(payload, sn)) {
+                                if (!mapColumn(payload, true, &mapped) && targetTable->firstXCol() >= 0)
+                                    mapped = targetTable->colName(targetTable->firstXCol());
                                 parts[ai] = QString::number(fmtCode) + ";" + mapped;
+                            }
                         } else if (fmtCode == static_cast<int>(Graph::AxisType::ColHeader)) {
                             parts[ai] = QString::number(fmtCode) + ";" + targetTable->name();
                         }
@@ -5820,6 +5825,7 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                             break; // goes with its curve
                         if (key != QLatin1String("err")) { // no colours or sizes from a column
                             missingColumns << ref;
+                            withoutColours.insert(layer);
                             keep = false;
                             break;
                         }
@@ -5983,6 +5989,9 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
         Graph *lg = clonedLayers[li];
         if (!lg)
             continue;
+        if (withoutColours.contains(li) && srcLayers[li]->hasColorScaleOnAxis(QwtPlot::yRight)
+            && !lg->hasColorScaleOnAxis(QwtPlot::yRight))
+            lg->removePointColorBar(); // its axis was read with the title and the numbers of the bar
         // A title that was made from the column once and is not automatic (the right axis of
         // plot.double_y) names the new column too.
         QVector<int> fixedTitles;

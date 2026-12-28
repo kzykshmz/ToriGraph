@@ -1583,6 +1583,12 @@ public:
     void clearShadedBands();
     //! E11: show (or hide) the right-axis colour bar of the first colour-mapped scatter curve.
     void syncPointColorBar();
+    //! Takes the colour bar and its axis off a graph that was read without the colours of its curve.
+    void removePointColorBar()
+    {
+        d_point_colorbar_active = true;
+        syncPointColorBar();
+    }
     //! E11: first visible curve whose symbols are coloured from a Z column (nullptr if none).
     DataCurve *pointColorMapCurve() const;
     //! E11: number of error-bar curves drawn as translucent bands.
