@@ -2923,6 +2923,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         }
         return out.join(QLatin1Char('\n')) + QLatin1Char('\n');
     };
+    auto noteFormula = [&](const QString &what) {
+        noteUnreproduced(pyTr("formula of %1 (its values are written as numbers)").arg(what));
+    };
     if (standalone) {
         lines << QStringLiteral("app = tg.connect_or_launch()");
         lines << QString();
@@ -2970,6 +2973,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
 
     QHash<Table *, QString> tblVarMap;
     QSet<QString> usedCsvNames;
+    QStringList formulaLines; // after all worksheets, as a formula may read another one of them
     for (int ti = 0; ti < refTables.size(); ++ti) {
         Table *t = refTables[ti];
         const QString varName =
@@ -3222,10 +3226,12 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             Column *col = t->column(c);
             if (!col)
                 continue;
-            const QString fStr = col->formula(0).trimmed();
-            if (!fStr.isEmpty()) {
-                lines << QStringLiteral("%1.set_formula(%2, %3)")
-                                 .arg(varName, pyEscapeStr(t->colLabel(c)), pyEscapeStr(fStr));
+            if (t->formulaGivesValues(c, refTables)) {
+                formulaLines << QStringLiteral("%1.set_formula(%2, %3)")
+                                        .arg(varName, pyEscapeStr(t->colLabel(c)),
+                                             pyEscapeStr(col->formula(0).trimmed()));
+            } else if (!col->formulaIntervals().isEmpty()) {
+                noteFormula(t->name() + QStringLiteral(" / ") + t->colLabel(c));
             }
             QStringList maskedIdx;
             for (int r = 0; r < t->numRows(); ++r) {
@@ -3240,6 +3246,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         }
         lines << QString();
     }
+    if (!formulaLines.isEmpty())
+        lines << formulaLines << QString();
 
     QHash<Matrix *, QString> matVarMap;
     for (int mi = 0; mi < refMatrices.size(); ++mi) {
@@ -3262,10 +3270,13 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                          .arg(pyFormatNum(m->xEnd()))
                          .arg(pyFormatNum(m->yStart()))
                          .arg(pyFormatNum(m->yEnd()));
-        if (!m->formula().trimmed().isEmpty()) {
+        const bool hasFormula = !m->formula().trimmed().isEmpty();
+        if (hasFormula && m->formulaGivesValues()) {
             lines << QStringLiteral("%1.set_formula(%2)")
                              .arg(varName, pyEscapeStr(m->formula().trimmed()));
         } else {
+            if (hasFormula)
+                noteFormula(m->name());
             QStringList rowLiterals;
             for (int r = 0; r < m->numRows(); ++r) {
                 QStringList cellLiterals;

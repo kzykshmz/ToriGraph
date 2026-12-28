@@ -528,6 +528,11 @@ public slots:
     //! a formula error and keep their values; no other column or worksheet is evaluated.
     //! Returns true if any value changed.
     bool recalculateFormulaColumnsChecked(const QVector<int> &cols);
+    //! Whether setting the formula of column `col` for all rows, with no other worksheets than
+    //! `available` at hand, gives the values the column has now. False for a column without a
+    //! formula, with typed-in values, with values that are out of date (manual recalculation), and
+    //! for a formula that reads another worksheet.
+    bool formulaGivesValues(int col, const QVector<Table *> &available);
 
     //! OriginPro-style Column Properties Dialog (Short Name, Long Name, Units, Designation, Comments, F(x)=)
     void showColumnPropertiesDialog(int col = -1);

@@ -1,0 +1,173 @@
+"""Regression tests for the reproducing Python scripts (graph.to_python_script, review round 8).
+
+Every test runs the script it got in an empty project and compares what came out.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Tuple
+
+import pytest
+
+import torigraph as tg
+
+X = [float(i) for i in range(1, 11)]
+MODES = ["inline", "csv"]
+
+
+@pytest.fixture(scope="module")
+def module_app(torigraph_exe: Path) -> Iterator[tg.Session]:
+    """A session of its own: the tests replace the project."""
+    with tg.launch(exe_path=torigraph_exe, headless=True, language="en") as app:
+        yield app
+
+
+@pytest.fixture()
+def app(module_app: tg.Session) -> tg.Session:
+    module_app.new_project(force=True)
+    module_app.set_recalc_mode("auto")
+    return module_app
+
+
+def _state(app: tg.Session, graph: str) -> Dict[str, Any]:
+    """Data, column names and units of the worksheets; titles, limits and curves of the graph."""
+    tables, columns, matrices = {}, {}, {}
+    for w in app.list_windows("table"):
+        t = app.table(w["name"])
+        tables[t.name] = t.get_data_dict()
+        columns[t.name] = [
+            (c["name"], c["units"], c["long_name"], c["mode"], c["formula"], c["plot_designation"])
+            for c in t.info()["columns"]
+        ]
+    for w in app.list_windows("matrix"):
+        matrices[w["name"]] = app.call("matrix.get_data", matrix=w["name"])["data"]
+    layers = []
+    for layer in app.call("graph.inspect", graph=graph)["layers"]:
+        axes = {
+            name: (a["min"], a["max"], a["title"], a["scale"], a["inverted"], a["tick_labels"])
+            for name, a in layer["axes"].items()
+            if a["enabled"]
+        }
+        layers.append((layer["title"], axes))
+    curves = [
+        (c.get("title"), c.get("points"))
+        for c in app.call("graph.get_info", graph=graph).get("curves", [])
+    ]
+    return {
+        "tables": tables,
+        "columns": columns,
+        "matrices": matrices,
+        "layers": layers,
+        "curves": curves,
+    }
+
+
+def _replay(
+    app: tg.Session, graph: tg.GraphProxy, tmp_path: Path, mode: str = "inline"
+) -> Tuple[Dict[str, Any], Dict[str, Any], List[str]]:
+    """The state before, the state after the script ran in an empty project, and its notes."""
+    name = graph.name
+    before = _state(app, name)
+    path = tmp_path / "redraw.py"
+    graph.to_python_script(str(path), standalone=False, embed_data=mode)
+    code = path.read_text(encoding="utf-8")
+    app.new_project(force=True)
+    exec(compile(code, str(path), "exec"), {"app": app, "__file__": str(path)})
+    notes = [ln for ln in code.splitlines() if ln.startswith("# Not reproduced")]
+    return before, _state(app, name), notes
+
+
+# --- formula columns (R8-links-7, R8-links-8) -----------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("row", [0, 3])
+def test_typed_values_of_a_formula_column_survive(
+    app: tg.Session, tmp_path: Path, mode: str, row: int
+) -> None:
+    t = app.create_table({"x": X, "y": X}, name="C")
+    t.set_formula("y", 'col("x")*10')
+    t.set_cell(row, "y", 99)
+    before, after, notes = _replay(app, app.plot_xy(t, "x", ["y"]), tmp_path, mode)
+    assert before["tables"]["C"]["y"][row] == 99
+    assert after["tables"] == before["tables"]
+    assert len(notes) == 1 and "formula" in notes[0] and "C" in notes[0]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_formula_of_a_whole_column_is_kept(app: tg.Session, tmp_path: Path, mode: str) -> None:
+    t = app.create_table({"x": X, "y": X, "z": X, "s": [0.0] * 10}, name="C")
+    t.set_formula("z", 'col("y")+1')  # reads a formula column further right in the script
+    t.set_formula("y", 'col("x")/7')
+    t.set_formula("s", 'if(i==1, 1, cell("s",i-1)*2)')
+    before, after, notes = _replay(app, app.plot_xy(t, "x", ["y", "z", "s"]), tmp_path, mode)
+    assert [c[4] for c in after["columns"]["C"]] == [
+        "",
+        'col("x")/7',
+        'col("y")+1',
+        'if(i==1, 1, cell("s",i-1)*2)',
+    ]
+    assert after == before
+    assert notes == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_formula_that_reads_another_worksheet(app: tg.Session, tmp_path: Path, mode: str) -> None:
+    c = app.create_table({"x": X, "y": X, "w": X}, name="C")
+    app.create_table({"x": X, "y": [v * v for v in X]}, name="Src")
+    c.set_formula("y", 'col("Src/y")*2')
+    c.set_formula("w", 'tablecol("Src", "y")')
+    before, after, notes = _replay(app, app.plot_xy(c, "x", ["y"]), tmp_path, mode)
+    assert after["tables"]["C"] == before["tables"]["C"]
+    assert [col[4] for col in after["columns"]["C"]] == ["", "", ""]
+    assert len(notes) == 2
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_formula_that_reads_a_later_worksheet_of_the_graph(
+    app: tg.Session, tmp_path: Path, mode: str
+) -> None:
+    c = app.create_table({"x": X, "y": X}, name="C")
+    s = app.create_table({"x": X, "y": [v * v for v in X]}, name="Src")
+    c.set_formula("y", 'col("Src/y")*2')
+    g = app.plot_xy(c, "x", ["y"])
+    g.add_curve(s, "y", x_col="x")
+    before, after, notes = _replay(app, g, tmp_path, mode)
+    assert after == before
+    assert after["columns"]["C"][1][4] == 'col("Src/y")*2'
+    assert notes == []
+
+
+def test_values_of_a_manual_worksheet_are_kept(app: tg.Session, tmp_path: Path) -> None:
+    t = app.create_table({"x": X, "y": X}, name="C")
+    t.set_formula("y", 'col("x")*10')
+    app.set_recalc_mode("manual")
+    t.set_cell(2, "x", 3.5)  # y is out of date now, and drawn so
+    before, after, notes = _replay(app, app.plot_xy(t, "x", ["y"]), tmp_path)
+    assert before["tables"]["C"]["y"][2] == 30
+    assert after["tables"] == before["tables"]
+    assert len(notes) == 1
+
+
+def test_matrix_changed_after_its_formula(app: tg.Session, tmp_path: Path) -> None:
+    m = app.create_matrix(name="M", data=[[0.0] * 3 for _ in range(3)])
+    m.set_formula("i*10+j/3")
+    before, after, notes = _replay(app, m.plot_heatmap(), tmp_path)
+    assert after["matrices"] == before["matrices"] and notes == []
+    assert app.matrix("M").info()["formula"] == "i*10+j/3"
+    app.matrix("M").transpose()
+    before, after, notes = _replay(app, app.matrix("M").plot_heatmap(), tmp_path)
+    assert before["matrices"]["M"][0][1] > 20
+    assert after["matrices"] == before["matrices"]
+    assert len(notes) == 1
+
+
+def test_matrix_formula_that_reads_its_own_cells(app: tg.Session, tmp_path: Path) -> None:
+    m = app.create_matrix(name="M", data=[[1.0, 2.0], [3.0, 4.0]])
+    m.set_formula("cell(i,j)*2")
+    before, after, notes = _replay(app, m.plot_heatmap(), tmp_path)
+    assert after["matrices"] == before["matrices"] == {"M": [[2, 4], [6, 8]]}
+    assert len(notes) == 1
