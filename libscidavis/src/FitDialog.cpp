@@ -707,11 +707,12 @@ void FitDialog::initEditPage()
         QCompleter *c = modelSearchBox->completer();
         if (c && c->popup() && c->popup()->isVisible())
             c->popup()->hide();
+        // The name of a model wins over the first entry that only mentions the text.
+        if (jumpToModel(modelSearchBox->text()))
+            return;
         if (c && c->completionCount() > 0) {
             c->setCurrentRow(0);
             jumpToModel(c->currentCompletion());
-        } else {
-            jumpToModel(modelSearchBox->text());
         }
     });
     searchRow->addWidget(modelSearchBox, 1);
