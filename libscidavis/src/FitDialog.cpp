@@ -1474,7 +1474,7 @@ void FitDialog::setSourceTable(Table *t)
     int selectIdx = t ? -1 : 0;
     for (int i = 0; i < tables.size(); ++i) {
         inputTableBox->addItem(tables[i]->objectName(),
-                               QVariant::fromValue(static_cast<QObject *>(tables[i])));
+                               QVariant::fromValue(QPointer<Table>(tables[i])));
         if (tables[i] == t)
             selectIdx = offset + i;
     }
@@ -1489,7 +1489,7 @@ void FitDialog::onInputTableChanged(int idx)
 {
     Table *tbl = nullptr;
     if (inputTableBox && idx >= 0 && idx < inputTableBox->count())
-        tbl = qobject_cast<Table *>(inputTableBox->itemData(idx).value<QObject *>());
+        tbl = inputTableBox->itemData(idx).value<QPointer<Table>>().data();
     d_source_table = tbl;
 
     if (!inputXColBox || !inputYColBox || !rowFromSpin || !rowToSpin)
@@ -2434,6 +2434,9 @@ bool FitDialog::performFit(int maxIterationsOverride)
     AcceptDepthGuard acceptGuard(this, &activeFitter);
     QPointer<QWidget> msgParent(parentWidget());
     auto *undoApp = qobject_cast<ApplicationWindow *>(parent());
+    // The step of the graph comes after (is undone before) the one of the result sheet.
+    const ScopedMultiLayerUndoStep graphStep(d_graph ? d_graph->multiLayerParent() : nullptr,
+                                             tr("Fit Curve"));
     const ScopedProjectUndoStep oneStep(undoApp ? undoApp->project() : nullptr);
 
     QString curve;
@@ -2876,6 +2879,9 @@ bool FitDialog::performFit(int maxIterationsOverride)
             curveKeysBefore.append(d_graph->curveKey(i));
     }
     QVariantMap fitSettings = d_fitter->settings();
+    // The graph may have been made only now, from the worksheet.
+    const ScopedMultiLayerUndoStep newGraphStep(
+            (d_graph && !isStepIter) ? d_graph->multiLayerParent() : nullptr, tr("Fit Curve"));
     d_fitter->fit();
     if (!self || !d_fitter)
         return false;

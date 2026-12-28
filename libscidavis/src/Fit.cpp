@@ -4700,6 +4700,7 @@ void Fit::fit()
                               "solution; check the initial values.");
     }
     if (status == GSL_SUCCESS && chi_2 >= 0.0 && !d_suppress_curve_output && d_graph) {
+        const ScopedMultiLayerUndoStep graphStep(d_graph->multiLayerParent(), tr("Fit Curve"));
         generateFitCurve(par);
         if (!self) {
             QApplication::restoreOverrideCursor();
@@ -6365,7 +6366,9 @@ QStringList wrapSummaryLine(const QString &line, const QFontMetricsF &fm, double
     return out.isEmpty() ? QStringList{ line } : out;
 }
 
-void ensureFitSummaryBoxFits(Graph *g, Legend *mrk)
+//! The Y axis is not widened beyond maxYHigh to make room for the box, or lastYHigh when even the
+//! smallest font does not keep the data clear.
+void ensureFitSummaryBoxFits(Graph *g, Legend *mrk, double maxYHigh, double lastYHigh)
 {
     if (!g || !mrk || !g->plotWidget() || !g->plotWidget()->canvas())
         return;
@@ -6396,7 +6399,7 @@ void ensureFitSummaryBoxFits(Graph *g, Legend *mrk)
         const double savedX = mrk->xValue();
         const double savedY = mrk->yValue();
 
-        CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true);
+        CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true, maxYHigh);
         g->replot();
 
         QFont fnt = mrk->font();
@@ -6407,7 +6410,11 @@ void ensureFitSummaryBoxFits(Graph *g, Legend *mrk)
             fnt.setPointSizeF(curPt);
             fnt.setHintingPreference(QFont::PreferNoHinting);
             mrk->setFont(fnt);
-            CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true);
+            CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true, maxYHigh);
+            g->replot();
+        }
+        if (hasCurveOverlap()) {
+            CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true, lastYHigh);
             g->replot();
         }
 
@@ -6421,7 +6428,7 @@ void ensureFitSummaryBoxFits(Graph *g, Legend *mrk)
             if (needsFrameOrLegendFix()
                 || g->countRectCurveOverlapSamples(mrk->rect(), 2) > shrunkHits) {
                 mrk->setFont(fnt);
-                CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true);
+                CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true, lastYHigh);
                 g->replot();
             }
         }
@@ -6553,8 +6560,15 @@ Legend *Fit::insertFitSummaryBoxOnGraph()
         mrk->setFont(calloutFont);
         mrk->setFrameStyle(Legend::Line);
         mrk->setBackgroundColor(QColor(255, 255, 255, 255));
-        CurveMathTools::placeCalloutAutoAvoid(d_graph, mrk, 14, true, true);
-        ensureFitSummaryBoxFits(d_graph, mrk);
+        const QwtScaleDiv *yd =
+                d_graph->plotWidget() ? d_graph->plotWidget()->axisScaleDiv(QwtPlot::yLeft) : nullptr;
+        // Every try to place the box starts from the range that the one before has widened: without
+        // a limit the data end up in a fifth of the frame.
+        const double yLow = yd ? yd->lowerBound() : 0.0;
+        const double ySpan = yd ? yd->upperBound() - yLow : std::numeric_limits<double>::infinity();
+        const double maxYHigh = yLow + 2.6 * ySpan;
+        CurveMathTools::placeCalloutAutoAvoid(d_graph, mrk, 14, true, true, maxYHigh);
+        ensureFitSummaryBoxFits(d_graph, mrk, maxYHigh, yLow + 3.0 * ySpan);
     }
     d_graph->replot();
     return mrk;

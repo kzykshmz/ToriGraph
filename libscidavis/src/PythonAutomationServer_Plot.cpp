@@ -5959,10 +5959,13 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             throwRpcRuntime(QStringLiteral("Failed to allocate merged MultiLayer window."));
         }
 
+        const bool closeSources = optionalJsonBool(params, QStringLiteral("close_sources"), false);
         merged->blockSignals(true);
         int primaryPanelCount = 0;
+        QList<Graph *> srcLayers; // in the order of the layers of the merged graph
         for (MultiLayer *srcMl : chosenGraphs) {
             const int baseLayerIdx = merged->layers();
+            srcLayers += srcMl->layersList();
             const QString mlSerialized = srcMl->saveToString("");
             QTextStream ts(const_cast<QString *>(&mlSerialized), QIODevice::ReadOnly);
             QString s;
@@ -6015,6 +6018,14 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             }
         }
         merged->finalizePhase5Restore();
+        // the fits and other results of the panels follow the data as in the source graphs
+        const QList<Graph *> mergedLayers = merged->layersList();
+        if (RecalcManager *rm = RecalcManager::instance(d_app);
+            rm && mergedLayers.size() == srcLayers.size()) {
+            for (int i = 0; i < srcLayers.size(); ++i)
+                rm->copyLinksToGraph(d_app, mergedLayers[i], rm->saveLinksXmlForGraph(srcLayers[i]),
+                                     closeSources);
+        }
         merged->blockSignals(false);
         d_app->d_file_version = savedFileVer;
         ScopedNewMultiLayerGuard mergedGuard(d_app, merged);
@@ -6120,7 +6131,6 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             mergeGrownFrom = pxGrownFrom;
 
         applyRequestedWindowName(d_app, merged, params);
-        const bool closeSources = optionalJsonBool(params, QStringLiteral("close_sources"), false);
         mergedGuard.committed = true;
         if (closeSources) {
             for (MultiLayer *srcMl : chosenGraphs) {

@@ -1189,6 +1189,11 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
     QPointer<Graph> safeG(g);
     if (!self || !safeG)
         return;
+    // With the result box, the Y range made for it and the link. The step of the graph comes after
+    // (is undone before) the one of the result sheet.
+    const ScopedMultiLayerUndoStep graphStep(
+            whichFit.startsWith(QLatin1String("fit")) ? safeG->multiLayerParent() : nullptr,
+            tr("Fit Curve"));
     const ScopedProjectUndoStep oneStep(project());
     if (whichFit == "fitLinear" || whichFit == "fitApparentLinear" || whichFit == "fitSigmoidal"
         || whichFit == "fitGauss" || whichFit == "fitLorentz") {
@@ -1578,6 +1583,7 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
     if (fitter.ptr->setDataFromCurve(targetCurve)) {
         if (!self || !safeG || !fitter.ptr)
             return;
+        const ScopedMultiLayerUndoStep graphStep(safeG->multiLayerParent(), tr("Fit Curve"));
         QVector<long> curvesBefore;
         for (int i = 0; i < safeG->curves(); ++i)
             curvesBefore.append(safeG->curveKey(i));
@@ -3957,6 +3963,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                 if (summaryTbl && fitter.ptr)
                     fitter.ptr->createPeakSummaryTable();
             } else {
+                const ScopedMultiLayerUndoStep graphStep(st->g->multiLayerParent(), tr("Fit Curve"));
                 fitter.ptr->fit();
                 if (!st->app || !st->g || !fitter.ptr)
                     return;
@@ -4469,6 +4476,7 @@ void ApplicationWindow::showYorkLinearFitDialog()
     if (lf.ptr->setDataFromCurve(targetCurve)) {
         if (!safeSelf || !safeG || !lf.ptr)
             return;
+        const ScopedMultiLayerUndoStep graphStep(safeG->multiLayerParent(), tr("Fit Curve"));
         if (lf.ptr->fitWithXYErrors(xErrCol, yErrCol)) {
             if (!safeSelf || !safeG || !lf.ptr)
                 return;

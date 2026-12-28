@@ -726,14 +726,9 @@ void finalizeRecalcGraphLayout(Graph *g, Legend *sumMrk, bool hasUserSummaryOrig
         const double maxAllowedYHi = (ySpanPre > 0.0 && std::isfinite(ySpanPre))
                 ? (yLoPre + 2.6 * ySpanPre)
                 : std::numeric_limits<double>::infinity();
-        auto canStillExpandY = [&]() -> bool {
-            if (!allowInitialExpand)
-                return false;
-            const QwtScaleDiv *cur = pw->axisScaleDiv(QwtPlot::yLeft);
-            return cur && cur->upperBound() < maxAllowedYHi - 1e-6;
-        };
 
-        CurveMathTools::placeCalloutAutoAvoid(g, box, 14, allowInitialExpand, true);
+        CurveMathTools::placeCalloutAutoAvoid(g, box, 14, allowInitialExpand, true,
+                                              maxAllowedYHi);
         g->replot();
 
         const QRect cRect0 = pw->canvas()->rect();
@@ -743,7 +738,8 @@ void finalizeRecalcGraphLayout(Graph *g, Legend *sumMrk, bool hasUserSummaryOrig
             const double savedX = box->xValue();
             const double savedY = box->yValue();
 
-            CurveMathTools::placeCalloutAutoAvoid(g, box, 6, canStillExpandY(), true);
+            CurveMathTools::placeCalloutAutoAvoid(g, box, 6, allowInitialExpand, true,
+                                                  maxAllowedYHi);
             g->replot();
             QFont fnt = box->font();
             double curPt = (fnt.pointSizeF() > 0.0) ? fnt.pointSizeF() : double(fnt.pointSize());
@@ -753,7 +749,13 @@ void finalizeRecalcGraphLayout(Graph *g, Legend *sumMrk, bool hasUserSummaryOrig
                 fnt.setPointSizeF(curPt);
                 fnt.setHintingPreference(QFont::PreferNoHinting);
                 box->setFont(fnt);
-                CurveMathTools::placeCalloutAutoAvoid(g, box, 6, canStillExpandY(), true);
+                CurveMathTools::placeCalloutAutoAvoid(g, box, 6, allowInitialExpand, true,
+                                                      maxAllowedYHi);
+                g->replot();
+            }
+            if (allowInitialExpand && hasCurveOverlap()) {
+                CurveMathTools::placeCalloutAutoAvoid(g, box, 6, true, true,
+                                                      yLoPre + 3.0 * ySpanPre);
                 g->replot();
             }
             if (!needsFrameOrLegendFix() && hasCurveOverlap()) {
@@ -1075,6 +1077,7 @@ bool RecalcManager::executeLinkById(int id)
             dst.srcCurveTitle = copy.srcCurveTitle;
             dst.outCurveTitle = copy.outCurveTitle;
             dst.extraCurveTitles = copy.extraCurveTitles;
+            dst.drawn = copy.drawn;
         } else {
             // Keep the previous output and the old link state; the link stays pending so that
             // the next recalculation (or the lock badge) retries it.
@@ -1256,6 +1259,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
                 existing.desiredOutTitle = outCurveTitle;
             if (!effOut.isEmpty())
                 existing.outCurveTitle = effOut;
+            existing.drawn = g && g->curve(existing.outCurveTitle) != nullptr;
             const bool needExec = (g && mode == Auto
                                    && (existing.outCurveTitle.isEmpty()
                                        || g->curve(existing.outCurveTitle) == nullptr));
@@ -1282,6 +1286,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
     link.plotTable = plotTable;
     link.mode = mode;
     link.dirty = false;
+    link.drawn = g && !effOut.isEmpty() && g->curve(effOut) != nullptr;
 
     const int newId = link.id;
     const bool isSheetOnlyOp = !g
@@ -1647,10 +1652,12 @@ bool RecalcManager::executeLink(RecalcLink &link)
         QString title;
         QPen pen;
         QString legendLabel;
+        bool deleted = false; //!< the user removed this curve from the graph
     };
     QVector<OldExtra> oldExtras;
     QVector<long> oldExtraKeys;
     QStringList oldExtraBandBases;
+    bool outDeleted = false; // the user removed the curve of the previous result from the graph
     bool hasUserSummaryOrigin = false;
     QPoint userSummaryOrigin;
 
@@ -1706,8 +1713,25 @@ bool RecalcManager::executeLink(RecalcLink &link)
             return QString();
         };
 
+        // Curve of this link with the given title. After the user deleted it, a newer analysis may
+        // have drawn a curve with the same title: that one belongs to the link of the newer one.
+        auto ownCurve = [&](const QString &title) -> QwtPlotCurve * {
+            int free = 0;
+            for (int i = 0; i < g->curves(); ++i) {
+                if (g->plotItem(i) && g->plotItem(i)->title().text() == title)
+                    ++free;
+            }
+            for (const RecalcLink &other : d_links) {
+                if (other.graph == g && other.id > link.id
+                    && (other.outCurveTitle == title || other.extraCurveTitles.contains(title)))
+                    --free;
+            }
+            return !title.isEmpty() && free > 0 ? g->curve(title) : nullptr;
+        };
+
         oldOutTitle = link.outCurveTitle;
-        QwtPlotCurve *oldOutCurve = oldOutTitle.isEmpty() ? nullptr : g->curve(oldOutTitle);
+        QwtPlotCurve *oldOutCurve = ownCurve(oldOutTitle);
+        outDeleted = link.drawn && !oldOutTitle.isEmpty() && !oldOutCurve;
         if (oldOutCurve == srcCurvePtr)
             oldOutCurve = nullptr; // never delete the source
         if (oldOutCurve) {
@@ -1721,14 +1745,16 @@ bool RecalcManager::executeLink(RecalcLink &link)
             oldLegendLabel = legendLabelOf(oldIdx);
         }
         for (const QString &extraTitle : link.extraCurveTitles) {
-            QwtPlotCurve *ec = extraTitle.isEmpty() ? nullptr : g->curve(extraTitle);
+            QwtPlotCurve *ec = ownCurve(extraTitle);
+            if (!ec && link.drawn && !extraTitle.isEmpty())
+                oldExtras.append({ extraTitle, QPen(), QString(), true });
             if (ec && ec != srcCurvePtr && ec != oldOutCurve) {
                 const int eIdx = indexOfCurvePtr(g, ec);
                 if (eIdx >= 0) {
                     const long eKey = g->curveKey(eIdx);
                     if (!oldExtraKeys.contains(eKey)) {
                         oldExtraKeys.append(eKey);
-                        oldExtras.append({ extraTitle, ec->pen(), legendLabelOf(eIdx) });
+                        oldExtras.append({ extraTitle, ec->pen(), legendLabelOf(eIdx), false });
                     }
                 }
             }
@@ -1810,8 +1836,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
     // The worksheet of a filtered signal is a normal window that the user may have extended or
     // plotted elsewhere: it stays and gets the new data, as long as it has the two result columns.
     Table *signalTable = nullptr;
-    if ((link.op == OpIIRFilter || link.op == OpSavGolDeriv || link.op == OpWaveletDenoise)
-        && oldOutTable && oldOutTable != srcTbl && oldOutTable->numCols() >= 2
+    const bool isSignalOp = (link.op == OpIIRFilter || link.op == OpSavGolDeriv
+                             || link.op == OpWaveletDenoise);
+    if (isSignalOp && oldOutTable && oldOutTable != srcTbl && oldOutTable->numCols() >= 2
         && oldOutTable->column(0)->columnMode() == SciDAVis::ColumnMode::Numeric
         && oldOutTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
         auto *oldDc = static_cast<DataCurve *>(g->curve(oldOutTitle));
@@ -1819,6 +1846,27 @@ bool RecalcManager::executeLink(RecalcLink &link)
             && oldDc->title().text() == oldOutTable->colName(1))
             signalTable = oldOutTable;
     }
+
+    // The user deleted every curve of the result and there is no sheet or text box to update. The
+    // link stays, because Undo may bring the curves back. A filtered signal is only its curve.
+    if (outDeleted && oldExtraKeys.isEmpty()
+        && (isSignalOp
+            || (!link.resultTable && !link.plotTable
+                && !(link.summaryMarkerId >= 0
+                     && g->textMarkerKeys().contains(link.summaryMarkerId)))))
+        return true;
+
+    static const QStringList kBandCurveSuffixes = { QStringLiteral("_PredUpper"),
+                                                  QStringLiteral("_PredLower"),
+                                                  QStringLiteral("_ConfUpper"),
+                                                  QStringLiteral("_ConfLower") };
+    auto bandSuffix = [](const QString &title) -> QString {
+        for (const QString &sfx : kBandCurveSuffixes) {
+            if (title.endsWith(sfx) && title.size() > sfx.size())
+                return sfx;
+        }
+        return QString();
+    };
 
     std::function<void()> discardRunCurves; // removes the curves drawn since beforeKeys
     std::unique_ptr<Fit> linkFit;
@@ -2183,9 +2231,10 @@ bool RecalcManager::executeLink(RecalcLink &link)
         if (res.reportTable) {
             if (link.resultTable == srcTbl)
                 link.resultTable.clear();
-            if (!link.resultTable) {
+            if (!link.resultTable && !link.drawn) {
                 link.resultTable = res.reportTable;
             } else if (res.reportTable != link.resultTable.data()) {
+                // (without a sheet of the first run, which the user has closed, none is opened)
                 copyReportTable(link.resultTable.data(), res.reportTable);
                 res.reportTable->askOnCloseEvent(false);
                 app->closeWindow(res.reportTable);
@@ -2277,9 +2326,10 @@ bool RecalcManager::executeLink(RecalcLink &link)
         if (res.reportTable) {
             if (link.resultTable == srcTbl)
                 link.resultTable.clear();
-            if (!link.resultTable) {
+            if (!link.resultTable && !link.drawn) {
                 link.resultTable = res.reportTable;
             } else if (res.reportTable != link.resultTable.data()) {
+                // (without a sheet of the first run, which the user has closed, none is opened)
                 copyReportTable(link.resultTable.data(), res.reportTable);
                 res.reportTable->askOnCloseEvent(false);
                 app->closeWindow(res.reportTable);
@@ -2474,6 +2524,56 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
     }
 
+    // Curves of the result that the user deleted are not drawn again (Undo of the deletion brings
+    // the old one back). The result sheet and the text box still get the new values.
+    QHash<int, QString> droppedExtras; // position in addedCurves -> title kept in the link
+    if (opOk && g && !addedCurves.isEmpty()) {
+        QVector<OldExtra> left = oldExtras;
+        QVector<long> droppedKeys;
+        for (int k = 1; k < addedCurves.size(); ++k) {
+            const QString band = bandSuffix(addedCurves[k]->title().text());
+            int old = 0;
+            while (old < left.size() && bandSuffix(left[old].title) != band)
+                ++old;
+            if (old >= left.size())
+                continue;
+            const OldExtra previous = left.takeAt(old);
+            if (previous.deleted) {
+                droppedExtras.insert(k, previous.title);
+                droppedKeys.append(addedKeys[k]);
+                if (!band.isEmpty()) {
+                    const QString base = addedCurves[k]->title().text().chopped(band.size());
+                    g->removeShadedBandByTitle(base
+                                               + (band.startsWith(QLatin1String("_Pred"))
+                                                          ? QStringLiteral("_PredBand")
+                                                          : QStringLiteral("_ConfBand")));
+                }
+            }
+        }
+        if (outDeleted) {
+            const QwtPlotCurve *c = addedCurves.first();
+            std::vector<double> &outX = link.op == OpInterpolate ? interpOutX : smoothOutX;
+            std::vector<double> &outY = link.op == OpInterpolate ? interpOutY : smoothOutY;
+            for (int i = 0; i < c->dataSize(); ++i) {
+                const QPointF p = PlotCurve::dataPoint(c, i);
+                outX.push_back(p.x());
+                outY.push_back(p.y());
+            }
+            droppedKeys.append(addedKeys.first());
+        }
+        for (long key : droppedKeys) {
+            addedCurves[addedKeys.indexOf(key)] = nullptr;
+            retireCurveByKey(key, QList<Table *>(), false);
+        }
+        if (droppedKeys.size() == addedCurves.size()) {
+            addedCurves.clear();
+            addedKeys.clear();
+        }
+    }
+    oldExtras.erase(std::remove_if(oldExtras.begin(), oldExtras.end(),
+                                   [](const OldExtra &e) { return e.deleted; }),
+                    oldExtras.end());
+
     QList<Table *> newTables;
     for (QwtPlotCurve *c : addedCurves) {
         if (auto *dc = dynamic_cast<DataCurve *>(c)) {
@@ -2482,7 +2582,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
     }
 
-    if (!opOk || (addedCurves.isEmpty() && !allowNoCurve && !signalTable)) {
+    if (!opOk || (addedCurves.isEmpty() && !allowNoCurve && !signalTable && !outDeleted)) {
         // Failure: discard whatever the failed run left behind and keep the old output intact.
         if (g) {
             discardRunCurves();
@@ -2539,7 +2639,11 @@ bool RecalcManager::executeLink(RecalcLink &link)
         if (safePlotTable && link.op == OpDifferentiate && !diffOutX.empty())
             syncXYResultTable(safePlotTable, diffOutX, diffOutY);
         clearStaleMarker(safeResultTable);
-        if (safeResultTable && !fitVals.empty()) {
+        auto *peakFit = dynamic_cast<MultiPeakFit *>(linkFit.get());
+        if (safeResultTable && peakFit
+            && link.params.value(QStringLiteral("peakSummary")).toBool()) {
+            peakFit->writePeakSummary(safeResultTable);
+        } else if (safeResultTable && !fitVals.empty()) {
             updateFitSummaryTable(safeResultTable, fitParamNames, fitVals, fitErrs, fitR2,
                                   fitChi2, fitDof, fitRss);
         } else if (safeResultTable && hasIntegResult && safeResultTable->numCols() >= 2
@@ -2568,12 +2672,12 @@ bool RecalcManager::executeLink(RecalcLink &link)
     // Success: rebind any downstream chained links referencing the replaced output curve/table
     // before retiring the old curve so chains (e.g., Smooth -> Fit) stay connected.
 
-    QwtPlotCurve *newPrimary = addedCurves.first();
+    QwtPlotCurve *newPrimary = addedCurves.first(); // nullptr: deleted, only peaks or bands stay
     Table *newOutTable = nullptr;
     if (auto *newDc = dynamic_cast<DataCurve *>(newPrimary))
         newOutTable = newDc->table();
 
-    QString primaryTitle = newPrimary->title().text();
+    QString primaryTitle = newPrimary ? newPrimary->title().text() : oldOutTitle;
     // Keep the title stable across recalculations: the requested title first, otherwise the
     // title of the output being replaced.
     const QString preferredTitle =
@@ -2598,7 +2702,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         newPrimary->setTitle(preferredTitle);
         primaryTitle = preferredTitle;
     }
-    if (hasSavedPen)
+    if (hasSavedPen && newPrimary)
         newPrimary->setPen(savedPen);
 
     if (oldOutTable && newOutTable && oldOutTable != newOutTable) {
@@ -2614,14 +2718,12 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
     }
 
-    const bool isAutoSignalTable = (link.op == OpIIRFilter || link.op == OpSavGolDeriv
-                                    || link.op == OpWaveletDenoise);
     for (long eKey : oldExtraKeys) {
         if (!addedKeys.contains(eKey))
             retireCurveByKey(eKey, newTables, false);
     }
     if (oldOutKey >= 0 && !addedKeys.contains(oldOutKey))
-        retireCurveByKey(oldOutKey, newTables, isAutoSignalTable);
+        retireCurveByKey(oldOutKey, newTables, isSignalOp);
     for (const QString &oldBase : oldExtraBandBases) {
         if (!oldBase.isEmpty() && oldBase != srcCurve) {
             g->removeShadedBandByTitle(oldBase + QStringLiteral("_PredBand"));
@@ -2630,18 +2732,8 @@ bool RecalcManager::executeLink(RecalcLink &link)
     }
 
     link.outCurveTitle = primaryTitle;
+    link.drawn = true;
     link.extraCurveTitles.clear();
-    static const QStringList kBandCurveSuffixes = { QStringLiteral("_PredUpper"),
-                                                  QStringLiteral("_PredLower"),
-                                                  QStringLiteral("_ConfUpper"),
-                                                  QStringLiteral("_ConfLower") };
-    auto bandSuffix = [](const QString &title) -> QString {
-        for (const QString &sfx : kBandCurveSuffixes) {
-            if (title.endsWith(sfx) && title.size() > sfx.size())
-                return sfx;
-        }
-        return QString();
-    };
     auto rename = [g](QwtPlotCurve *curve, const QString &title) {
         if (dynamic_cast<FunctionCurve *>(curve) && !g->curve(title))
             curve->setTitle(title);
@@ -2649,6 +2741,10 @@ bool RecalcManager::executeLink(RecalcLink &link)
     QHash<int, QString> legendLabels; // curve index -> text of its legend line
     for (int k = 1; k < addedCurves.size(); ++k) {
         QwtPlotCurve *ec = addedCurves[k];
+        if (!ec) {
+            link.extraCurveTitles.append(droppedExtras.value(k));
+            continue;
+        }
         const QString band = bandSuffix(ec->title().text());
         if (!band.isEmpty())
             ec->setItemAttribute(QwtPlotItem::Legend, false);
@@ -2737,7 +2833,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
             }
             filteredLines.append(ln);
         }
-        if (finalIdx >= 0 && !foundPrimaryLine && !targetLegendLabel.isEmpty()
+        if (newPrimary && finalIdx >= 0 && !foundPrimaryLine && !targetLegendLabel.isEmpty()
             && newPrimary->testItemAttribute(QwtPlotItem::Legend)) {
             filteredLines.append(
                     QStringLiteral("\\c{%1}%2").arg(finalIdx + 1).arg(targetLegendLabel));
@@ -3058,6 +3154,8 @@ QString RecalcManager::serializeLinksXml(const QVector<const RecalcLink *> &link
             w.writeAttribute(QStringLiteral("weightTable"), lnk.weightTable->name());
         w.writeAttribute(QStringLiteral("dirty"), lnk.dirty ? QStringLiteral("1")
                                                             : QStringLiteral("0"));
+        if (!lnk.drawn && !lnk.outCurveTitle.isEmpty())
+            w.writeAttribute(QStringLiteral("drawn"), QStringLiteral("0"));
         const int smIdx =
                 (g && lnk.summaryMarkerId >= 0)
                         ? const_cast<Graph *>(g)->textMarkerKeys().indexOf(lnk.summaryMarkerId)
@@ -3104,6 +3202,35 @@ void RecalcManager::restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, con
     if (!g)
         return;
     restoreLinksXmlInternal(app, g, xml);
+}
+
+void RecalcManager::copyLinksToGraph(ApplicationWindow *app, Graph *g, const QString &xml,
+                                     bool takeResultSheets)
+{
+    if (!g || xml.isEmpty())
+        return;
+    {
+        // the names in xml are those of this project, not of an appended one
+        ApplicationWindowInternal::ScopedDisableRenamedLookup guard;
+        restoreLinksXmlInternal(app, g, xml);
+    }
+    if (takeResultSheets)
+        return;
+    for (int i = d_links.size() - 1; i >= 0; --i) {
+        RecalcLink &link = d_links[i];
+        if (link.graph != g)
+            continue;
+        link.resultTable = nullptr;
+        link.plotTable = nullptr;
+        const QStringList curves = g->curvesList();
+        bool shown = curves.contains(link.outCurveTitle)
+                || g->textMarkerKeys().contains(link.summaryMarkerId);
+        for (const QString &extra : link.extraCurveTitles)
+            shown = shown || curves.contains(extra);
+        if (!shown || !curves.contains(link.srcCurveTitle))
+            d_links.removeAt(i);
+    }
+    updateLockBadge(g);
 }
 
 void RecalcManager::restoreWorksheetLinksXml(ApplicationWindow *app, const QString &xml,
@@ -3187,6 +3314,7 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         link.outCurveTitle = a.value(QLatin1String("outCurve")).toString();
         link.desiredOutTitle = a.value(QLatin1String("desiredOut")).toString();
         link.dirty = (a.value(QLatin1String("dirty")).toString() == QLatin1String("1"));
+        link.drawn = (a.value(QLatin1String("drawn")).toString() != QLatin1String("0"));
         const QString smIdxStr = a.value(QLatin1String("summaryMarkerIndex")).toString();
         bool smOk = false;
         const int smIdx = smIdxStr.isEmpty() ? -1 : smIdxStr.toInt(&smOk);
@@ -3266,10 +3394,19 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
             outCandidates.append({ savedResTblName, res ? res->name() : savedResTblName });
         if (!savedPlotTblName.isEmpty())
             outCandidates.append({ savedPlotTblName, plotTbl ? plotTbl->name() : savedPlotTblName });
-        std::sort(outCandidates.begin(), outCandidates.end(),
-                  [](const TblRenameEntry &lhs, const TblRenameEntry &rhs) {
-                      return lhs.oldName.size() > rhs.oldName.size();
-                  });
+        // The curve may be drawn from a hidden table that is neither of the two (a smoothed or
+        // normalised curve): the tables renamed while the project was appended. For a name that
+        // was renamed more than once the last pair counts, as in findExactTable().
+        const QStringList renamed = !renamedTables.isEmpty() ? renamedTables
+                : ApplicationWindowInternal::renamedLookupSuppressionDepth() == 0
+                ? effApp->renamedTables
+                : QStringList();
+        for (int k = renamed.size() / 2 * 2 - 2; k >= 0; k -= 2)
+            outCandidates.append({ renamed.at(k), renamed.at(k + 1) });
+        std::stable_sort(outCandidates.begin(), outCandidates.end(),
+                         [](const TblRenameEntry &lhs, const TblRenameEntry &rhs) {
+                             return lhs.oldName.size() > rhs.oldName.size();
+                         });
 
         auto remapBestOutPrefix = [&](QString &title) {
             for (const TblRenameEntry &c : outCandidates) {
@@ -4711,7 +4848,7 @@ void XFunctionDialogFrame::populateTablesAndCols(Table *preferredTbl)
     int selIdx = 0;
     for (int i = 0; i < tables.size(); ++i) {
         Table *t = tables[i];
-        d_table_combo->addItem(t->name(), QVariant::fromValue(static_cast<QObject *>(t)));
+        d_table_combo->addItem(t->name(), QVariant::fromValue(QPointer<Table>(t)));
         if (t == preferredTbl)
             selIdx = i;
     }
@@ -4936,7 +5073,22 @@ Table *XFunctionDialogFrame::selectedTable() const
         return RecalcManager::sourceTableForCurve(d_graph.data(), selectedCurveName());
     if (!d_table_combo)
         return nullptr;
-    return qobject_cast<Table *>(d_table_combo->currentData().value<QObject *>());
+    // An undone or deleted worksheet may live on in the undo history without being in the project.
+    Table *t = d_table_combo->currentData().value<QPointer<Table>>().data();
+    return (t && d_app && d_app->windowsList().contains(t)) ? t : nullptr;
+}
+
+bool XFunctionDialogFrame::checkInput()
+{
+    if (d_graph || selectedTable())
+        return true;
+    QPointer<XFunctionDialogFrame> self(this);
+    SafeModal::warning(d_dlg, tr("Input error"),
+                       tr("The worksheet or graph to analyze no longer exists. Please select a "
+                          "worksheet."));
+    if (self)
+        initializeInput(nullptr, nullptr);
+    return false;
 }
 
 QString XFunctionDialogFrame::selectedCurveName() const
@@ -5169,6 +5321,8 @@ void LinearFitXDialog::accept()
         QDialog::accept();
         return;
     }
+    if (!d_frame->checkInput())
+        return;
     bool okFrom = false, okTo = false;
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);
@@ -5180,12 +5334,15 @@ void LinearFitXDialog::accept()
 
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("LinearFit"), settings);
+    Graph *g = d_frame->graph();
+    // The step of the graph comes after (is undone before) the one of the result sheet.
+    const ScopedMultiLayerUndoStep graphStep(g ? g->multiLayerParent() : nullptr, tr("Fit Curve"));
     const ScopedProjectUndoStep oneStep(d_app->project());
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
 
-    Graph *g = d_frame->graph();
     Table *srcTbl = d_frame->selectedTable();
     const bool wantPlot = d_frame->plotResultToGraph();
+    std::unique_ptr<ScopedMultiLayerUndoStep> newGraphStep;
     if (!g && wantPlot && srcTbl) {
         const QString yCol = d_frame->selectedYColumnName();
         if (!yCol.isEmpty()) {
@@ -5194,6 +5351,7 @@ void LinearFitXDialog::accept()
                     Graph::Scatter, d_frame->selectedStartRow(), d_frame->selectedEndRow());
             if (ml)
                 g = ml->activeGraph();
+            newGraphStep.reset(new ScopedMultiLayerUndoStep(ml, tr("Fit Curve")));
         }
     }
 
@@ -5353,6 +5511,8 @@ void IntegrationXDialog::accept()
         QDialog::accept();
         return;
     }
+    if (!d_frame->checkInput())
+        return;
     bool okFrom = false, okTo = false;
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);
@@ -5518,6 +5678,8 @@ void DifferentiationXDialog::accept()
         QDialog::accept();
         return;
     }
+    if (!d_frame->checkInput())
+        return;
     bool okFrom = false, okTo = false;
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);

@@ -2899,6 +2899,9 @@ void MultiLayer::copy(ApplicationWindow *parent, MultiLayer *ml)
         }
         g2->setIgnoreResizeEvents(g->ignoresResizeEvents());
         g2->setAutoscaleFonts(g->autoscaleFonts());
+        // the fits and other results of the copy follow the data as those of the original do
+        if (RecalcManager *rm = RecalcManager::instance(parent))
+            rm->copyLinksToGraph(parent, g2, rm->saveLinksXmlForGraph(g));
     }
 
     // Rebind linked overlay parent layers and inset specs across cloned layers

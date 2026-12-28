@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "PolynomialFit.h"
+#include "MultiLayer.h"
 #include "fit_gsl.h"
 #include "Plot.h"
 #include "PlotCurve.h"
@@ -1068,6 +1069,9 @@ void PolynomialFit::fit()
         app->updateLog(logFitInfo(d_results, 0, 0,
                                   d_graph ? d_graph->parentPlotName() : sourceDatasetLabel()));
 
+    const ScopedMultiLayerUndoStep graphStep(
+            (d_graph && !d_suppress_curve_output) ? d_graph->multiLayerParent() : nullptr,
+            tr("Fit Curve"));
     if ((show_legend || (app && app->pasteFitResultsToPlot)) && !d_suppress_curve_output
         && !property("_tg_skip_poly_legend").toBool() && d_graph)
         showLegend();
@@ -1454,6 +1458,7 @@ void LinearFit::fit()
                                   d_graph ? d_graph->parentPlotName() : sourceDatasetLabel()));
 
     if (!d_suppress_curve_output && d_graph) {
+        const ScopedMultiLayerUndoStep graphStep(d_graph->multiLayerParent(), tr("Fit Curve"));
         generateFitCurve(d_results);
         if (d_conf_band || d_pred_band)
             addConfidenceAndPredictionBands(d_results);
@@ -1837,6 +1842,7 @@ bool LinearFit::fitWithXYErrors(const QString &xErrColName, const QString &yErrC
         app->updateLog(logFitInfo(d_results, 0, 0, d_graph->parentPlotName()));
 
     if (!d_suppress_curve_output && d_graph) {
+        const ScopedMultiLayerUndoStep graphStep(d_graph->multiLayerParent(), tr("Fit Curve"));
         generateFitCurve(d_results);
         if (d_conf_band || d_pred_band)
             addConfidenceAndPredictionBands(d_results);

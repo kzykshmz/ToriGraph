@@ -3400,6 +3400,8 @@ void ApplicationWindow::pasteSelection()
             Graph *g = plot->addLayer();
             setPreferences(g);
             g->copy(this, lastCopiedLayer);
+            if (RecalcManager *rm = RecalcManager::instance(this))
+                rm->copyLinksToGraph(this, g, d_last_copied_layer_links);
             QWidget *cv = plot->canvasWidget();
             QPoint pos =
                     cv ? cv->mapFromGlobal(QCursor::pos()) : plot->mapFromGlobal(QCursor::pos());
@@ -3538,6 +3540,8 @@ void ApplicationWindow::copyActiveLayer()
     lastCopiedLayer->setAttribute(Qt::WA_DeleteOnClose);
     lastCopiedLayer->setGeometry(0, 0, g->width(), g->height());
     lastCopiedLayer->copy(this, g);
+    if (RecalcManager *rm = RecalcManager::instance(this))
+        d_last_copied_layer_links = rm->saveLinksXmlForGraph(g);
 #ifdef Q_OS_WIN
     // Ctrl+C on a graph: report in the status bar only (no dialog for a routine copy).
     const SciDAVisOle::OleCopyResult res = SciDAVisOle::copyGraphForPowerPoint(this, ml, nullptr);
