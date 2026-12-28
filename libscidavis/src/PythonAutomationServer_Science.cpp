@@ -3477,6 +3477,12 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         const bool createPlot = optionalJsonBool(params, QStringLiteral("plot"), true);
         const auto pb = GraphStatsAndSurfaceFit::runPassingBablokDeming(d_app, t, xCol, yCol, lam,
                                                                         createPlot);
+        if (!pb.message.isEmpty())
+            throwInvalidParams(
+                    QStringLiteral("Passing-Bablok regression uses every pair of points and supports "
+                                   "at most %1 rows (%2 found). Use a part of the rows.")
+                            .arg(int(GraphStatsAndSurfaceFit::kMaxPassingBablokRows))
+                            .arg(pb.n));
         if (pb.comparisonPlot) {
             for (Graph *lg : pb.comparisonPlot->layersList())
                 enforceArialGraphFonts(lg);

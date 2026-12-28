@@ -336,6 +336,16 @@ def test_passing_bablok_decimals_equal_integers(tg_app):
             if r2[key] != pytest.approx(r1[key], rel=1e-9):
                 bad.append((len(a), key, r2[key], r1[key]))
     assert not bad
+
+
+def test_passing_bablok_refuses_too_many_rows(tg_app):
+    """All pairs are stored: 100,000 rows took 38 GB; the limit is named in the message."""
+    n = 10001
+    t = _table(tg_app, A=[float(i) for i in range(n)], B=[1.1 * i for i in range(n)])
+    with pytest.raises(Exception, match=r"at most 10000 rows \(10001 found\)"):
+        tg_app.passing_bablok(t, "A", "B", plot=False)
+
+
 # --------------------------------------------------------------------------------------------------
 # FFT
 # --------------------------------------------------------------------------------------------------

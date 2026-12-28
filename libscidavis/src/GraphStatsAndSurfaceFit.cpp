@@ -9761,6 +9761,15 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
     const int n = static_cast<int>(pts.size());
     if (n < 3)
         return res;
+    // All pairs of points are stored and sorted: 100,000 rows took 38 GB.
+    if (n > kMaxPassingBablokRows) {
+        res.n = n;
+        res.message = QObject::tr("Passing-Bablok regression uses every pair of points and supports "
+                                  "at most %1 rows (%2 found). Use a part of the rows.")
+                              .arg(int(kMaxPassingBablokRows))
+                              .arg(n);
+        return res;
+    }
 
     std::stable_sort(pts.begin(), pts.end(),
                      [](const std::pair<double, double> &a, const std::pair<double, double> &b) {
@@ -9794,7 +9803,7 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
     const double pbTolY = relTol(pbMaxAbsY);
     std::vector<double> slopes;
     slopes.reserve(static_cast<size_t>(n) * static_cast<size_t>(n - 1) / 2);
-    int kLessMinusOne = 0;
+    long long kLessMinusOne = 0;
     for (int i = 0; i < n; ++i) {
         for (int j = i + 1; j < n; ++j) {
             const double dx = pts[static_cast<size_t>(j)].first - pts[static_cast<size_t>(i)].first;
@@ -9819,13 +9828,13 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
         }
     }
 
-    const int M = static_cast<int>(slopes.size());
+    const long long M = static_cast<long long>(slopes.size());
     if (M < 1)
         return res;
 
     std::sort(slopes.begin(), slopes.end());
     auto slopeAtOrNan = [&](long long idx0) -> double {
-        if (idx0 < 0 || idx0 >= static_cast<long long>(M))
+        if (idx0 < 0 || idx0 >= M)
             return nanVal;
         const double rawS = slopes[static_cast<size_t>(idx0)];
         return isVerticalSlope(rawS) ? nanVal : rawS;
@@ -9833,17 +9842,17 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
 
     double pbSlope = nanVal;
     if (M % 2 == 1) {
-        pbSlope = slopeAtOrNan(static_cast<long long>((M - 1) / 2) + kLessMinusOne);
+        pbSlope = slopeAtOrNan((M - 1) / 2 + kLessMinusOne);
     } else {
-        const double s1 = slopeAtOrNan(static_cast<long long>(M / 2 - 1) + kLessMinusOne);
-        const double s2 = slopeAtOrNan(static_cast<long long>(M / 2) + kLessMinusOne);
+        const double s1 = slopeAtOrNan(M / 2 - 1 + kLessMinusOne);
+        const double s2 = slopeAtOrNan(M / 2 + kLessMinusOne);
         pbSlope = (std::isfinite(s1) && std::isfinite(s2)) ? (0.5 * (s1 + s2)) : nanVal;
     }
 
     const double dn = static_cast<double>(n);
     const double cGamma = 1.959963984540054 * std::sqrt(dn * (dn - 1.0) * (2.0 * dn + 5.0) / 18.0);
     const long long m1Rank = std::llround(0.5 * (static_cast<double>(M) - cGamma));
-    const long long m2Rank = static_cast<long long>(M) - m1Rank + 1;
+    const long long m2Rank = M - m1Rank + 1;
     const long long loSlopeIdx = m1Rank + kLessMinusOne - 1;
     const long long hiSlopeIdx = m2Rank + kLessMinusOne - 1;
     const double pbSlopeLo = slopeAtOrNan(loSlopeIdx);
@@ -10535,8 +10544,12 @@ void GraphStatsAndSurfaceFit::showPassingBablokDemingDialog(ApplicationWindow *a
         const int ti = cbTable->currentIndex();
         if (ti < 0 || ti >= tables.size() || !tables[ti])
             return;
-        runPassingBablokDeming(appGuard.data(), tables[ti].data(), cbColX->currentText(),
-                               cbColY->currentText(), sbLambda->value(), chkPlot->isChecked());
+        const PassingBablokDemingResult res = runPassingBablokDeming(
+                appGuard.data(), tables[ti].data(), cbColX->currentText(), cbColY->currentText(),
+                sbLambda->value(), chkPlot->isChecked());
+        if (!res.message.isEmpty())
+            execSafeMessageBox(QMessageBox::Warning, appGuard.data(),
+                               QObject::tr("Passing-Bablok & Deming Regression"), res.message);
     }
 }
 

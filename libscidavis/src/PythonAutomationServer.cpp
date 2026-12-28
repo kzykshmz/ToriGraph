@@ -2164,7 +2164,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Create a Bland-Altman method-agreement plot with bias and +/-1.96 SD limits of agreement.",
       "table:str=''; col_a:int|str=0; col_b:int|str=1", "app.bland_altman(tbl, 'MethodA', 'MethodB')" },
     { "stats.passing_bablok", "stats", "Session.passing_bablok(table=None, x_col=0, y_col=1)",
-      "Run Passing-Bablok / Deming method-comparison regression.",
+      "Run Passing-Bablok / Deming method-comparison regression (at most 10000 rows: every pair of points is used).",
       "table:str=''; x_col:int|str=0; y_col:int|str=1; lambda:float=1.0; plot:bool=true",
       "app.passing_bablok(tbl, 'Ref', 'Test')" },
     { "stats.weibull", "stats", "Session.weibull(table=None, col=0, *, censor_col=None, three_param=False, mle=False, plot=True)",

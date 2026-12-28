@@ -8965,3 +8965,4 @@ Worksheet %1 cannot have %2 rows and %3 columns: a project file holds at most 25
 10^n (data are log10)	10^n(データは log10)
 10^n: the data are logarithms (base 10) and are drawn as they are; the axis is numbered with powers of ten.	10^n: データは常用対数の値で、そのまま描きます。軸の数字は 10 のべき乗で示します。
 Leave both limits empty: the range follows the data.	両方を空欄にすると、範囲がデータに合わせて変わります。
+Passing-Bablok regression uses every pair of points and supports at most %1 rows (%2 found). Use a part of the rows.	Passing-Bablok 回帰は点のすべての組を使うため、扱えるのは %1 行までです (%2 行ありました)。一部の行を使ってください。

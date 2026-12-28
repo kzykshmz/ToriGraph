@@ -130,7 +130,9 @@ public:
         double demingSlope = 0.0, demingSlopeSE = 0.0, demingIntercept = 0.0, demingInterceptSE = 0.0;
         Table *summaryTable = nullptr;
         MultiLayer *comparisonPlot = nullptr;
+        QString message; // why there is no result (more rows than kMaxPassingBablokRows)
     };
+    static constexpr int kMaxPassingBablokRows = 10000;
     enum NonparamMethod { TestMannWhitneyU = 0, TestWilcoxonSignedRank = 1,
                           TestKruskalWallisDunn = 2, TestAutoSmartSwitch = 3 };
     struct NonparamResult {
