@@ -166,7 +166,8 @@ Type: filesandordirs; Name: "{app}\python\build"
 Type: filesandordirs; Name: "{app}\python\torigraph.egg-info"
 Type: filesandordirs; Name: "{app}\python\torigraph\__pycache__"
 Type: filesandordirs; Name: "{app}\scripts\__pycache__"
-Type: filesandordirs; Name: "{localappdata}\ToriGraph\UpdateStaging"
+; Update packages of AutoUpdater.cpp (Qt's AppLocalDataLocation: <organization>\<application>).
+Type: filesandordirs; Name: "{localappdata}\ToriGraph\ToriGraph\UpdateStaging"
 Type: dirifempty; Name: "{app}\python"
 Type: dirifempty; Name: "{app}"
 
