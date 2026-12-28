@@ -184,6 +184,7 @@ void MultiPeakFitTool::selectPeak(QwtPlotCurve *curve, int point_index)
     d_fit->setInitialGuess(3 * d_selected_peaks + 1, xc);
 
     QwtPlotMarker *m = new QwtPlotMarker();
+    m->setTitle(QStringLiteral("__tg_transient_ui_marker__")); // not exported
     m->setLineStyle(QwtPlotMarker::VLine);
     m->setLinePen(QPen(Qt::darkGreen, 2, Qt::DashLine));
     m->setSymbol(QwtSymbol(QwtSymbol::DTriangle, QBrush(QColor(0, 180, 0, 180)),

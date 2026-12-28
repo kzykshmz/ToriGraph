@@ -1012,6 +1012,58 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         check234(part == QLatin1String("2.5 3.5 4.5 5.5 5|2 4 ? 6 5"), "234t: row range: " + part);
     }
 
+    // 234u: Enter before a destination is chosen moved the curve to 0
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        Table *t = dynamic_cast<DataCurve *>(g->curve(0))->table();
+        const QString before = cells234(t);
+        const auto key = [&](int k) {
+            QKeyEvent e(QEvent::KeyPress, k, Qt::NoModifier);
+            QCoreApplication::sendEvent(g->plotWidget()->canvas(), &e);
+        };
+        g->setActiveTool(new TranslateCurveTool(g, mw, TranslateCurveTool::Vertical));
+        key(Qt::Key_Right); // the first point
+        key(Qt::Key_Return);
+        key(Qt::Key_Return);
+        check234(cells234(t) == before, "234u: moved without a destination: " + cells234(t));
+        check234(g->activeTool() != nullptr, "234u: the tool waits for the destination");
+        if (g->activeTool()) {
+            Plot *p = g->plotWidget();
+            const QPoint to(p->transform(QwtPlot::xBottom, 2.0), p->transform(QwtPlot::yLeft, 5.0));
+            mouse234(g, QEvent::MouseButtonPress, to, Qt::LeftButton, Qt::LeftButton);
+            mouse234(g, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+            key(Qt::Key_Return);
+            check234(std::fabs(t->cell(0, 1) - 5.0) < 0.1 && !g->activeTool(),
+                     "234u: the destination: " + cells234(t));
+        }
+    }
+
+    // 234w: the cross of the Screen Reader and the picked peaks are no part of an export
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        const auto picture = [&]() {
+            QImage img(600, 400, QImage::Format_RGB32);
+            img.fill(Qt::white);
+            QPainter painter(&img);
+            g->print(&painter, img.rect());
+            return img;
+        };
+        const QImage plain = picture();
+        g->setActiveTool(new ScreenPickerTool(g));
+        const QPoint mid = g->plotWidget()->canvas()->rect().center();
+        mouse234(g, QEvent::MouseButtonPress, mid, Qt::LeftButton, Qt::LeftButton);
+        mouse234(g, QEvent::MouseButtonRelease, mid, Qt::LeftButton, Qt::NoButton);
+        check234(picture() == plain, "234w: Screen Reader");
+        g->disableTools();
+        auto *peaks = new MultiPeakFitTool(g, mw, MultiPeakFit::Gauss, 2, nullptr, "");
+        g->setActiveTool(peaks);
+        check234(QMetaObject::invokeMethod(peaks, "selectPeak", Qt::DirectConnection,
+                                           Q_ARG(QwtPlotCurve *, g->curve(0)), Q_ARG(int, 1)),
+                 "234w: peak picked");
+        check234(picture() == plain, "234w: peaks picked for a fit");
+        g->disableTools();
+    }
+
     // 234z: a tool from the menu ends Zoom In; every click for the tool could zoom the axes
     {
         Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
