@@ -1525,6 +1525,11 @@ public:
     bool repositionAnchoredOutsideRightLegend();
     void applySeriesStyleScheme(SeriesStyleScheme scheme);
     static bool isSymbolWhiteHollow(const QwtSymbol &sym);
+    //! Format pasted from a curve that is drawn in another way (bars, box, line and symbols, ...):
+    //! only the colour (if \a withColor) and the sizes are taken over, so that the curve keeps its
+    //! line, symbols or fill. Returns false, and does nothing, if both are drawn the same way.
+    bool applyFormatOfOtherCurveType(int curveIndex, int sourceType, const QPen &pen,
+                                     const QBrush &brush, const QwtSymbol &symbol, bool withColor);
     void setCurveSymbolHollow(int curveIndex, bool hollowWhite);
     bool isLegendVisible() const;
     void setLegendVisible(bool visible);

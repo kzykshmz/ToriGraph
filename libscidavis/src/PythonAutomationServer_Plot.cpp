@@ -445,6 +445,7 @@ struct HeadlessFormatClipboard
         int curveStyle = QwtPlotCurve::Lines;
         QwtSymbol symbol;
         bool symbolHollow = false;
+        int curveType = Graph::LineSymbols;
     };
 
     bool valid = false;
@@ -6692,6 +6693,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 cf.curveStyle = c->style();
                 cf.symbol = c->symbol();
                 cf.symbolHollow = Graph::isSymbolWhiteHollow(cf.symbol);
+                cf.curveType = g->curveType(ci);
                 clip.curves.append(cf);
             }
         }
@@ -6836,7 +6838,10 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         const bool directMatch = (visIdx < clip.curves.size());
                         const auto &cf =
                                 clip.curves[directMatch ? visIdx : (clip.curves.size() - 1)];
-                        if (directMatch) {
+                        if (lg->applyFormatOfOtherCurveType(ci, cf.curveType, cf.pen, cf.brush,
+                                                            cf.symbol, directMatch)) {
+                            // the curve keeps its own line, symbols or fill
+                        } else if (directMatch) {
                             lg->setCurveStyle(ci, cf.curveStyle);
                             lg->setCurvePen(ci, cf.pen);
                             lg->setCurveBrush(ci, cf.brush);

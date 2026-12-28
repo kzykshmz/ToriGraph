@@ -606,6 +606,61 @@ void emptyColumn235()
     }
 }
 
+// 235o: the format of a bar, histogram or box graph leaves a curve its line and symbols, that of
+// a scatter graph leaves bars their fill; colour and sizes are taken over
+void pasteOtherType235()
+{
+    App235 app;
+    Table *t = table235(app.w, "Paste235", { "x", "a", "b" },
+                        { { 1, 2, 3, 4 }, { 1, 2, 3, 2 }, { 2, 4, 6, 3 } });
+    const QStringList one = { t->colName(1) }, two = { t->colName(1), t->colName(2) };
+    const QColor colour(12, 130, 200);
+    auto state = [](Graph *g, int i) {
+        const QwtPlotCurve *c = g->curve(i);
+        return QStringLiteral("type %1 style %2 line %3 symbol %4 fill %5")
+                .arg(g->curveType(i))
+                .arg(int(c->style()))
+                .arg(int(c->pen().style()))
+                .arg(int(c->symbol().style()))
+                .arg(int(c->brush().style()));
+    };
+    for (int from : { int(Graph::VerticalBars), int(Graph::Histogram), int(Graph::Box) }) {
+        for (int to : { int(Graph::Scatter), int(Graph::LineSymbols), int(Graph::VerticalSteps) }) {
+            const QString what = QStringLiteral("235o: %1 to %2").arg(from).arg(to);
+            Graph *src = app->multilayerPlot(t, one, from)->activeGraph();
+            src->curve(0)->setBrush(QBrush(colour));
+            src->curve(0)->setPen(Qt::NoPen);
+            Graph *dst = app->multilayerPlot(t, two, to)->activeGraph();
+            const QStringList before = { state(dst, 0), state(dst, 1) };
+            app->copyGraphFormatFrom(src->multiLayerParent(), nullptr);
+            app->pasteGraphFormatTo(dst->multiLayerParent(), ApplicationWindow::FormatDefaultSafe);
+            same235(state(dst, 0), before[0], what);
+            same235(state(dst, 1), before[1], what + ", second curve");
+            check235(dst->curve(0)->pen().color() == colour, what + ": colour of the line");
+            check235(to == Graph::VerticalSteps
+                             || (dst->curve(0)->symbol().pen().color() == colour
+                                 && dst->curve(0)->symbol().brush().color() == colour),
+                     what + ": colour of the symbols");
+            Graph *back = app->multilayerPlot(t, two, from)->activeGraph();
+            const QStringList bars = { state(back, 0), state(back, 1) };
+            app->copyGraphFormatFrom(dst->multiLayerParent(), nullptr);
+            app->pasteGraphFormatTo(back->multiLayerParent(), ApplicationWindow::FormatDefaultSafe);
+            same235(state(back, 0), bars[0], what + ", and back");
+            check235(back->curve(0)->brush().style() == Qt::NoBrush
+                             || back->curve(0)->brush().color().rgb() == colour.rgb(),
+                     what + ", and back: colour of the bars");
+        }
+    }
+    // Between graphs of the same kind everything is copied, as before.
+    Graph *src = app->multilayerPlot(t, one, Graph::Scatter)->activeGraph();
+    Graph *dst = app->multilayerPlot(t, one, Graph::Line)->activeGraph();
+    app->copyGraphFormatFrom(src->multiLayerParent(), nullptr);
+    app->pasteGraphFormatTo(dst->multiLayerParent(), ApplicationWindow::FormatDefaultSafe);
+    check235(dst->curve(0)->style() == QwtPlotCurve::NoCurve
+                     && dst->curve(0)->symbol().style() == src->curve(0)->symbol().style(),
+             "235o: scatter to line");
+}
+
 } // namespace
 
 int runSuite235ReviewMenuPlots(ApplicationWindow *mw)
@@ -628,6 +683,7 @@ int runSuite235ReviewMenuPlots(ApplicationWindow *mw)
     regressionDialogs235();
     vaspDialog235();
     emptyColumn235();
+    pasteOtherType235();
 
     if (g235Failures == 0)
         std::cout << "[PASS] Suite 235 passed.\n";

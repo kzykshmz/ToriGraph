@@ -2595,6 +2595,75 @@ void Graph::setLegendVisible(bool visible)
     emit modifiedGraph();
 }
 
+bool Graph::applyFormatOfOtherCurveType(int curveIndex, int sourceType, const QPen &pen,
+                                        const QBrush &brush, const QwtSymbol &symbol,
+                                        bool withColor)
+{
+    enum Drawn { Lines, Bars, BoxChart, Other };
+    auto drawnAs = [](int type) {
+        switch (type) {
+        case VerticalBars:
+        case HorizontalBars:
+        case Histogram:
+            return Bars;
+        case Box:
+            return BoxChart;
+        case Pie:
+        case VectXYXY:
+        case VectXYAM:
+            return Other;
+        default:
+            return Lines;
+        }
+    };
+    QwtPlotCurve *c = curve(curveIndex);
+    const int type = c ? curveType(curveIndex) : sourceType;
+    const Drawn from = drawnAs(sourceType), to = drawnAs(type);
+    if (!c || type == sourceType || (from == to && from != Other))
+        return false;
+    if (from == Other || to == Other)
+        return true; // nothing that both have
+
+    QPen p = c->pen();
+    QBrush b = c->brush();
+    QwtSymbol s = c->symbol();
+    if (pen.style() != Qt::NoPen && pen.widthF() > 0.0)
+        p.setWidthF(pen.widthF());
+    if (symbol.style() != QwtSymbol::NoSymbol && s.style() != QwtSymbol::NoSymbol)
+        s.setSize(symbol.size());
+
+    QColor color = pen.color();
+    if (from != Lines && brush.style() != Qt::NoBrush)
+        color = brush.color();
+    else if (from == Lines && symbol.style() != QwtSymbol::NoSymbol
+             && (sourceType == Scatter || pen.style() == Qt::NoPen))
+        color = symbol.pen().color();
+    if (withColor && color.isValid()) {
+        color.setAlpha(255);
+        p.setColor(to == Lines || b.style() == Qt::NoBrush ? color : color.darker(140));
+        if (b.style() != Qt::NoBrush) {
+            QColor fill = color;
+            fill.setAlpha(b.color().alpha());
+            b.setColor(fill);
+        }
+        if (s.style() != QwtSymbol::NoSymbol) {
+            const bool hollow = isSymbolWhiteHollow(s);
+            QPen sp = s.pen();
+            sp.setColor(color);
+            s.setPen(sp);
+            if (!hollow && s.brush().style() != Qt::NoBrush) {
+                QBrush sb = s.brush();
+                sb.setColor(color);
+                s.setBrush(sb);
+            }
+        }
+    }
+    c->setPen(p);
+    c->setBrush(b);
+    c->setSymbol(s);
+    return true;
+}
+
 bool Graph::isSymbolWhiteHollow(const QwtSymbol &sym)
 {
     return sym.style() != QwtSymbol::NoSymbol

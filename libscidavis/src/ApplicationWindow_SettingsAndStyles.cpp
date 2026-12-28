@@ -4301,6 +4301,7 @@ struct CopiedCurveFormatSpec
     QwtPlotCurve::CurveStyle curveStyle = QwtPlotCurve::Lines;
     QwtSymbol symbol;
     bool symbolHollow = false;
+    int curveType = Graph::LineSymbols;
 };
 
 struct CopiedLayerFormatSpec
@@ -4564,6 +4565,7 @@ static CopiedLayerFormatSpec captureLayerFormat(Graph *g)
         cf.curveStyle = c->style();
         cf.symbol = c->symbol();
         cf.symbolHollow = Graph::isSymbolWhiteHollow(cf.symbol);
+        cf.curveType = g->curveType(i);
         spec.curves.append(cf);
     }
 
@@ -4671,9 +4673,13 @@ static void applyLayerFormatNonDestructive(
                 if (spec.isNumericAxis[a]
                     && dstG->axesType().value(a, Graph::AxisType::Numeric)
                             == Graph::AxisType::Numeric) {
+                    const bool labelsOn = dstG->hasTickLabelsOnAxis(a);
                     dstG->setLabelsNumericFormat(a, spec.labelNumFormat[a],
                                                  spec.labelNumPrecision[a],
                                                  spec.axisFormulas.value(a));
+                    if (!labelsOn) // hidden numbers stay hidden
+                        dstG->plotWidget()->axisScaleDraw(a)->enableComponent(
+                                QwtAbstractScaleDraw::Labels, false);
                 }
                 if (spec.hasAxisScale[a] && !dstG->hasColorScaleOnAxis(a)) {
                     dstG->setScale(a, spec.scaleStart[a], spec.scaleEnd[a], spec.scaleStep[a],
@@ -4742,7 +4748,10 @@ static void applyLayerFormatNonDestructive(
             const bool directMatch = (visibleIdx < spec.curves.size());
             const CopiedCurveFormatSpec &cf =
                     spec.curves[directMatch ? visibleIdx : (spec.curves.size() - 1)];
-            if (directMatch) {
+            if (dstG->applyFormatOfOtherCurveType(i, cf.curveType, cf.pen, cf.brush, cf.symbol,
+                                                  directMatch)) {
+                // the curve keeps its own line, symbols or fill
+            } else if (directMatch) {
                 dstG->setCurveStyle(i, cf.curveStyle);
                 dstG->setCurvePen(i, cf.pen);
                 dstG->setCurveBrush(i, cf.brush);
