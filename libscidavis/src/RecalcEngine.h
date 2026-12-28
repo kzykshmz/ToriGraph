@@ -342,7 +342,10 @@ public:
     void setActiveCurveName(const QString &curveName);
 
     Graph *graph() const { return d_graph; }
+    //! The chosen worksheet; nullptr when it has been deleted since the dialog was opened.
     Table *selectedTable() const;
+    //! False (with a message) when the graph or worksheet of the dialog no longer exists.
+    bool checkInput();
     QString selectedCurveName() const;
     QString selectedXColumnName() const;
     QString selectedYColumnName() const;

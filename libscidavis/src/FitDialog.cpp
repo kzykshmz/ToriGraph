@@ -1474,7 +1474,7 @@ void FitDialog::setSourceTable(Table *t)
     int selectIdx = t ? -1 : 0;
     for (int i = 0; i < tables.size(); ++i) {
         inputTableBox->addItem(tables[i]->objectName(),
-                               QVariant::fromValue(static_cast<QObject *>(tables[i])));
+                               QVariant::fromValue(QPointer<Table>(tables[i])));
         if (tables[i] == t)
             selectIdx = offset + i;
     }
@@ -1489,7 +1489,7 @@ void FitDialog::onInputTableChanged(int idx)
 {
     Table *tbl = nullptr;
     if (inputTableBox && idx >= 0 && idx < inputTableBox->count())
-        tbl = qobject_cast<Table *>(inputTableBox->itemData(idx).value<QObject *>());
+        tbl = inputTableBox->itemData(idx).value<QPointer<Table>>().data();
     d_source_table = tbl;
 
     if (!inputXColBox || !inputYColBox || !rowFromSpin || !rowToSpin)

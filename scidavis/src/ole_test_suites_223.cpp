@@ -1162,6 +1162,57 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
         }
     }
 
+    // 223s: the analysis dialogs notice that their worksheet has been deleted for good.
+    {
+        for (int kind = 0; kind < 6; ++kind) {
+            QPointer<Table> t = mw->newTable(QStringLiteral("T223s"), 10, 2);
+            check223(t != nullptr, "223s: table");
+            if (!t)
+                continue;
+            for (int i = 0; i < 10; ++i) {
+                t->setCell(i, 0, double(i));
+                t->setCell(i, 1, 2.0 * i);
+            }
+            QPointer<QDialog> dlg;
+            if (kind == 0)
+                dlg = new LinearFitXDialog(mw, nullptr, t);
+            else if (kind == 1)
+                dlg = new IntegrationXDialog(mw, nullptr, t);
+            else if (kind == 2)
+                dlg = new DifferentiationXDialog(mw, nullptr, t);
+            else if (kind == 3)
+                dlg = new PolynomFitDialog(mw);
+            else if (kind == 4)
+                dlg = new InterpolationDialog(mw);
+            else
+                dlg = new SmoothCurveDialog(SmoothFilter::Average, mw);
+            if (kind > 2)
+                QMetaObject::invokeMethod(dlg.data(), "setSourceTable", Q_ARG(Table *, t.data()));
+            t->askOnCloseEvent(false);
+            t->close();
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            mw->project()->undoStack()->clear();
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            check223(t.isNull(), "223s: table freed");
+            int messages = 0;
+            QTimer timer;
+            QObject::connect(&timer, &QTimer::timeout, &timer, [&]() {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                    ++messages;
+                    box->reject();
+                }
+            });
+            timer.start(20);
+            const int windows = mw->windowsList().size();
+            dlg->show();
+            QMetaObject::invokeMethod(dlg.data(), "accept", Qt::DirectConnection);
+            timer.stop();
+            check223(messages == 1 && dlg && dlg->isVisible(), "223s: message, the dialog stays open");
+            check223(mw->windowsList().size() == windows, "223s: no result made");
+            delete dlg.data();
+        }
+    }
+
     if (g223Failures == 0)
         std::cout << "[PASS] Suite 223 passed.\n";
     return g223Failures == 0 ? 0 : 1;

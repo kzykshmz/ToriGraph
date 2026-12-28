@@ -4848,7 +4848,7 @@ void XFunctionDialogFrame::populateTablesAndCols(Table *preferredTbl)
     int selIdx = 0;
     for (int i = 0; i < tables.size(); ++i) {
         Table *t = tables[i];
-        d_table_combo->addItem(t->name(), QVariant::fromValue(static_cast<QObject *>(t)));
+        d_table_combo->addItem(t->name(), QVariant::fromValue(QPointer<Table>(t)));
         if (t == preferredTbl)
             selIdx = i;
     }
@@ -5073,7 +5073,22 @@ Table *XFunctionDialogFrame::selectedTable() const
         return RecalcManager::sourceTableForCurve(d_graph.data(), selectedCurveName());
     if (!d_table_combo)
         return nullptr;
-    return qobject_cast<Table *>(d_table_combo->currentData().value<QObject *>());
+    // An undone or deleted worksheet may live on in the undo history without being in the project.
+    Table *t = d_table_combo->currentData().value<QPointer<Table>>().data();
+    return (t && d_app && d_app->windowsList().contains(t)) ? t : nullptr;
+}
+
+bool XFunctionDialogFrame::checkInput()
+{
+    if (d_graph || selectedTable())
+        return true;
+    QPointer<XFunctionDialogFrame> self(this);
+    SafeModal::warning(d_dlg, tr("Input error"),
+                       tr("The worksheet or graph to analyze no longer exists. Please select a "
+                          "worksheet."));
+    if (self)
+        initializeInput(nullptr, nullptr);
+    return false;
 }
 
 QString XFunctionDialogFrame::selectedCurveName() const
@@ -5306,6 +5321,8 @@ void LinearFitXDialog::accept()
         QDialog::accept();
         return;
     }
+    if (!d_frame->checkInput())
+        return;
     bool okFrom = false, okTo = false;
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);
@@ -5494,6 +5511,8 @@ void IntegrationXDialog::accept()
         QDialog::accept();
         return;
     }
+    if (!d_frame->checkInput())
+        return;
     bool okFrom = false, okTo = false;
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);
@@ -5659,6 +5678,8 @@ void DifferentiationXDialog::accept()
         QDialog::accept();
         return;
     }
+    if (!d_frame->checkInput())
+        return;
     bool okFrom = false, okTo = false;
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);

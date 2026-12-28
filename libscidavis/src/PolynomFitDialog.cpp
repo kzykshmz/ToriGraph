@@ -149,6 +149,8 @@ void PolynomFitDialog::fit()
         return;
     }
 
+    if (!d_frame->checkInput())
+        return;
     bool okFrom = false, okTo = false;
     const double start = d_frame->effectiveFrom(&okFrom);
     const double end = d_frame->effectiveTo(&okTo);

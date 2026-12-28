@@ -137,7 +137,7 @@ enum TreeItemRoles {
     RoleIsGroupHeader = Qt::UserRole + 5,
     RoleNodeDomain = Qt::UserRole + 6,    // 0 = Graph (default), 1 = Workbook/Table
     RoleTableNodeType = Qt::UserRole + 7, // 0 = Book, 1 = Sheet, 2 = Column
-    RoleTablePtr = Qt::UserRole + 8       // QVariant::fromValue<QObject *>(Table *)
+    RoleTablePtr = Qt::UserRole + 8       // QPointer<Table>
 };
 
 // Object Manager clipboard state for B1-9 (Copy/Paste Axis Scale Range & Curve Color/Symbol).
@@ -600,8 +600,7 @@ void GraphInspectorDock::refreshObjectTree()
         bookItem->setIcon(0, IconLoader::duotoneIcon(QStringLiteral("new-table"), 14));
         bookItem->setData(0, RoleNodeDomain, 1);
         bookItem->setData(0, RoleTableNodeType, 0);
-        bookItem->setData(0, RoleTablePtr,
-                          QVariant::fromValue<QObject *>(d_target_table.data()));
+        bookItem->setData(0, RoleTablePtr, QVariant::fromValue(d_target_table));
         bookItem->setExpanded(true);
 
         QTreeWidgetItem *activeSheetItem = nullptr;
@@ -617,7 +616,7 @@ void GraphInspectorDock::refreshObjectTree()
             sheetItem->setIcon(0, IconLoader::duotoneIcon(QStringLiteral("worksheet"), 14));
             sheetItem->setData(0, RoleNodeDomain, 1);
             sheetItem->setData(0, RoleTableNodeType, 1);
-            sheetItem->setData(0, RoleTablePtr, QVariant::fromValue<QObject *>(sheet));
+            sheetItem->setData(0, RoleTablePtr, QVariant::fromValue(QPointer<Table>(sheet)));
             sheetItem->setExpanded(isActiveSheet);
             if (isActiveSheet) {
                 QFont bf = sheetItem->font(0);
@@ -634,7 +633,7 @@ void GraphInspectorDock::refreshObjectTree()
                 colItem->setData(0, RoleNodeDomain, 1);
                 colItem->setData(0, RoleTableNodeType, 2);
                 colItem->setData(0, RolePrimaryId, c);
-                colItem->setData(0, RoleTablePtr, QVariant::fromValue<QObject *>(sheet));
+                colItem->setData(0, RoleTablePtr, QVariant::fromValue(QPointer<Table>(sheet)));
                 const QString ln = stripHtmlToCleanUnicode(sheet->colLongName(c)).trimmed();
                 const QString un = stripHtmlToCleanUnicode(sheet->colUnits(c)).trimmed();
                 QStringList tipParts;
@@ -992,7 +991,7 @@ void GraphInspectorDock::onTreeItemClicked(QTreeWidgetItem *item, int)
         return;
 
     if (item->data(0, RoleNodeDomain).toInt() == 1) {
-        Table *sheet = qobject_cast<Table *>(item->data(0, RoleTablePtr).value<QObject *>());
+        Table *sheet = item->data(0, RoleTablePtr).value<QPointer<Table>>().data();
         const int nodeType = item->data(0, RoleTableNodeType).toInt();
         const int colIdx = item->data(0, RolePrimaryId).toInt();
         if (sheet) {
@@ -1125,8 +1124,7 @@ void GraphInspectorDock::onTreeItemDoubleClicked(QTreeWidgetItem *item, int colu
     }
 
     if (item->data(0, RoleNodeDomain).toInt() == 1) {
-        QPointer<Table> safeSheet(
-                qobject_cast<Table *>(item->data(0, RoleTablePtr).value<QObject *>()));
+        const auto safeSheet = item->data(0, RoleTablePtr).value<QPointer<Table>>();
         const int nodeType = item->data(0, RoleTableNodeType).toInt();
         const int colIdx = item->data(0, RolePrimaryId).toInt();
         onTreeItemClicked(item, column);
@@ -1345,8 +1343,7 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
     if (item->data(0, RoleNodeDomain).toInt() == 1) {
         QPointer<GraphInspectorDock> self(this);
         QPointer<ApplicationWindow> appGuard(d_app);
-        QPointer<Table> safeSheet(
-                qobject_cast<Table *>(item->data(0, RoleTablePtr).value<QObject *>()));
+        const auto safeSheet = item->data(0, RoleTablePtr).value<QPointer<Table>>();
         const int nodeType = item->data(0, RoleTableNodeType).toInt();
         const int colIdx = item->data(0, RolePrimaryId).toInt();
         if ((nodeType == 0 || nodeType == 1) && safeSheet) {

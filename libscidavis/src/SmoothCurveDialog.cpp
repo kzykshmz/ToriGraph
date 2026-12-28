@@ -255,6 +255,8 @@ void SmoothCurveDialog::smooth()
         return;
     }
 
+    if (!d_frame->checkInput())
+        return;
     bool okFrom = false, okTo = false;
     const double xFrom = d_frame->effectiveFrom(&okFrom);
     const double xTo = d_frame->effectiveTo(&okTo);
