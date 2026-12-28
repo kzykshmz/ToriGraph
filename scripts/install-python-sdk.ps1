@@ -26,23 +26,32 @@ function Resolve-PythonCommand {
         @{ Name = "python"; PrefixArgs = @() },
         @{ Name = "python3"; PrefixArgs = @() }
     )
-    foreach ($cand in $candidates) {
-        $cmd = Get-Command $cand.Name -ErrorAction SilentlyContinue
-        if (-not $cmd) { continue }
-        # Skip Microsoft Store stub
-        if ($cmd.Source -like "*WindowsApps*") { continue }
-        try {
+    # The commands in WindowsApps are the Python of the Python Install Manager and of the Microsoft
+    # Store, or a stub that only opens the Store. The version tells them apart: the stub prints none.
+    # The Install Manager must not download a Python for this question.
+    # A note of Python on stderr is no failure (Windows PowerShell makes an error of it under "Stop").
+    $ErrorActionPreference = "Continue"
+    $prevAutoInstall = $env:PYTHON_MANAGER_AUTOMATIC_INSTALL
+    $env:PYTHON_MANAGER_AUTOMATIC_INSTALL = "false"
+    try {
+        foreach ($cand in $candidates) {
             $verArgs = @($cand.PrefixArgs + @("-c", "import sys; print(sys.version_info[0], sys.version_info[1])"))
-            $out = & $cmd.Source @verArgs 2>$null
-            if ($LASTEXITCODE -eq 0 -and $out) {
-                $parts = ($out.ToString().Trim() -split "\s+")
-                if ($parts.Count -ge 2 -and [int]$parts[0] -eq 3 -and [int]$parts[1] -ge 8) {
-                    return @{ Exe = $cmd.Source; PrefixArgs = $cand.PrefixArgs }
+            foreach ($cmd in @(Get-Command $cand.Name -All -CommandType Application -ErrorAction SilentlyContinue)) {
+                try {
+                    $out = & $cmd.Source @verArgs 2>$null
+                    if ($LASTEXITCODE -eq 0 -and $out) {
+                        $parts = ($out.ToString().Trim() -split "\s+")
+                        if ($parts.Count -ge 2 -and [int]$parts[0] -eq 3 -and [int]$parts[1] -ge 8) {
+                            return @{ Exe = $cmd.Source; PrefixArgs = $cand.PrefixArgs }
+                        }
+                    }
+                } catch {
+                    continue
                 }
             }
-        } catch {
-            continue
         }
+    } finally {
+        $env:PYTHON_MANAGER_AUTOMATIC_INSTALL = $prevAutoInstall
     }
     return $null
 }
