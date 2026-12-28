@@ -95,3 +95,18 @@ def test_ct_sample_has_the_crack_along_x(tg_app: tg.Session) -> None:
     assert at(75, 100) > 1  # in front of the tip
     # the void at (136, 104): high strain above it, low strain beside it
     assert at(136, 114) > at(146, 104) + 0.5
+
+
+# --- R8-matrix-3: the inverse 2D FFT is on the axis of the original ---------------------------
+
+
+@pytest.mark.parametrize("shift", [True, False])
+def test_ifft2d_has_real_space_coordinates(tg_app: tg.Session, shift: bool) -> None:
+    tg_app.new_project(force=True)
+    z = np.arange(24.0).reshape(4, 6) % 7
+    m = tg_app.create_matrix(4, 6, name="M", x_min=0, x_max=10, y_min=0, y_max=6)
+    m.set_data(z.tolist())
+    f = tg_app.matrix(m.fft2d(shift=shift)["name"])
+    r = tg_app.matrix(f.fft2d(inverse=True, shift=shift)["name"]).info()
+    got = [r[k] for k in ("x_min", "x_max", "y_min", "y_max")]
+    assert got == pytest.approx([0, 10, 0, 6])

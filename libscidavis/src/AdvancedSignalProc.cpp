@@ -2304,36 +2304,26 @@ Matrix *AdvancedSignalProc::fft2D(ApplicationWindow *app, Matrix *srcMatrix,
                                  : 1.0;
     const double effDx = (dx > 0.0) ? dx : 1.0;
     const double effDy = (dy > 0.0) ? dy : 1.0;
-    double outXStart = srcMatrix->xStart();
-    double outXEnd = srcMatrix->xEnd();
-    double outYStart = srcMatrix->yStart();
-    double outYEnd = srcMatrix->yEnd();
-    if (!inverse) {
-        if (shiftCenter) {
-            const size_t sc = C / 2;
-            const size_t sr = R / 2;
-            outXStart = (cols > 1)
-                    ? (-static_cast<double>(sc) / (static_cast<double>(C) * effDx))
-                    : (-0.5 / effDx);
-            outXEnd = (cols > 1)
-                    ? (static_cast<double>(C - 1 - sc) / (static_cast<double>(C) * effDx))
-                    : (0.5 / effDx);
-            outYStart = (rows > 1)
-                    ? (-static_cast<double>(sr) / (static_cast<double>(R) * effDy))
-                    : (-0.5 / effDy);
-            outYEnd = (rows > 1)
-                    ? (static_cast<double>(R - 1 - sr) / (static_cast<double>(R) * effDy))
-                    : (0.5 / effDy);
-        } else {
-            outXStart = 0.0;
-            outXEnd = (cols > 1)
-                    ? (static_cast<double>(C - 1) / (static_cast<double>(C) * effDx))
-                    : (1.0 / effDx);
-            outYStart = 0.0;
-            outYEnd = (rows > 1)
-                    ? (static_cast<double>(R - 1) / (static_cast<double>(R) * effDy))
-                    : (1.0 / effDy);
-        }
+    // Unshifted spectrum, or the positions of the inverse transform (their origin is not known)
+    double outXStart = 0.0;
+    double outXEnd = (cols > 1) ? (static_cast<double>(C - 1) / (static_cast<double>(C) * effDx))
+                                : (1.0 / effDx);
+    double outYStart = 0.0;
+    double outYEnd = (rows > 1) ? (static_cast<double>(R - 1) / (static_cast<double>(R) * effDy))
+                                : (1.0 / effDy);
+    if (!inverse && shiftCenter) {
+        const size_t sc = C / 2;
+        const size_t sr = R / 2;
+        outXStart = (cols > 1) ? (-static_cast<double>(sc) / (static_cast<double>(C) * effDx))
+                               : (-0.5 / effDx);
+        outXEnd = (cols > 1)
+                ? (static_cast<double>(C - 1 - sc) / (static_cast<double>(C) * effDx))
+                : (0.5 / effDx);
+        outYStart = (rows > 1) ? (-static_cast<double>(sr) / (static_cast<double>(R) * effDy))
+                               : (-0.5 / effDy);
+        outYEnd = (rows > 1)
+                ? (static_cast<double>(R - 1 - sr) / (static_cast<double>(R) * effDy))
+                : (0.5 / effDy);
     }
     outMat->setCoordinates(outXStart, outXEnd, outYStart, outYEnd);
 
