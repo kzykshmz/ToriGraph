@@ -5688,6 +5688,9 @@ void ApplicationWindow::addFolderListViewItem(Folder *f)
 void ApplicationWindow::find(const QString &s, bool windowNames, bool labels, bool folderNames,
                              bool caseSensitive, bool partialMatch, bool subfolders)
 {
+    // the iterators below must not start at a missing item
+    subfolders = subfolders && folders.currentItem() && folders.currentItem()->childCount() > 0;
+
     if (windowNames || labels) {
         MyWidget *w =
                 current_folder->findWindow(s, windowNames, labels, caseSensitive, partialMatch);
