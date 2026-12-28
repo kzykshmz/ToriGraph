@@ -41,10 +41,10 @@ class Graph;
  * allows tools to clean up after themselves. Additionally, a pointer to the parent Graph (#d_graph)
  * is managed. In the future, this class may provide other generic tool functionality.
  *
- * %Note that zooming and range selection are somewhat special in that they can be active in
- * addition to other tools. These are handled as special cases, while all other tools are rendered
- * mutually exclusive by having Graph manage a pointer to the currently active tool
- * (Graph::d_active_tool).
+ * %Note that range selection is somewhat special in that it can be active in addition to other
+ * tools, and that zooming ends when a tool is set. These are handled as special cases, while all
+ * other tools are rendered mutually exclusive by having Graph manage a pointer to the currently
+ * active tool (Graph::d_active_tool).
  *
  * It would be nice for some of the plot tools (like TranslateCurveTool or MultiPeakFitTool) to send
  * a signal when they are finished and to generalize the statusText signal provided by most tools,

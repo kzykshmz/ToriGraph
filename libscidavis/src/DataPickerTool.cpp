@@ -145,6 +145,14 @@ DataPickerTool::~DataPickerTool()
         d_graph->plotWidget()->canvas()->unsetCursor();
 }
 
+void DataPickerTool::widgetMousePressEvent(QMouseEvent *e)
+{
+    // The release of the last drag never arrived: that drag must not go on with the old point.
+    if (e->button() == Qt::LeftButton && isActive())
+        reset();
+    QwtPlotPicker::widgetMousePressEvent(e);
+}
+
 void DataPickerTool::append(const QPoint &pos)
 {
     int dist = 99999, point_index = -1;

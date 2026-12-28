@@ -1056,6 +1056,8 @@ void Graph::zoomed(const QwtDoubleRect &)
 
 void Graph::zoom(bool on)
 {
+    if (on)
+        deselectMarker(); // its frame would swallow the first drag
     d_zoomer[0]->setEnabled(on);
     d_zoomer[1]->setEnabled(on);
     for (int i = 0; i < n_curves; i++) {
@@ -1587,6 +1589,20 @@ void Graph::showGrid(int axis)
 
 void Graph::setActiveTool(PlotToolInterface *tool)
 {
+    if (tool) {
+        // One tool handles the mouse. The frame of a selected legend, text or arrow covers the
+        // canvas and would swallow the first drag; zooming and drawing end here as well (not with
+        // zoom(false) / drawText(false): they would replace the cursor that the tool has set).
+        deselectMarker();
+        d_zoomer[0]->setEnabled(false);
+        d_zoomer[1]->setEnabled(false);
+        if (drawLineActive())
+            drawLine(false);
+        if (drawTextActive()) {
+            drawTextOn = false;
+            emit drawTextOff();
+        }
+    }
     if (d_active_tool)
         delete d_active_tool;
     d_active_tool = tool;
@@ -1619,6 +1635,7 @@ bool Graph::enableRangeSelectors(const QObject *status_target, const char *statu
 {
     // disable other tools, otherwise it's undefined what tool should handle mouse clicks
     disableTools();
+    deselectMarker(); // its frame would swallow the first drag
     d_range_selector = new RangeSelectorTool(this, status_target, status_slot);
     if (!d_range_selector->selectedCurve()) {
         delete d_range_selector;

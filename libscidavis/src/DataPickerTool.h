@@ -78,6 +78,7 @@ signals:
 
 protected:
     void removePoint();
+    virtual void widgetMousePressEvent(QMouseEvent *e);
     virtual void append(const QPoint &point);
     virtual void move(const QPoint &point);
     virtual bool end(bool ok);

@@ -11,6 +11,7 @@
 #include "ApplicationWindow.h"
 #include "ArrowMarker.h"
 #include "ColorMapEditor.h"
+#include "DataPickerTool.h"
 #include "DataValueSpinBox.h"
 #include "Filter.h"
 #include "GraphInspectorDock.h"
@@ -29,13 +30,17 @@
 #include "PxMmSpinBox.h"
 #include "RecalcEngine.h"
 #include "ScaleDraw.h"
+#include "ScreenPickerTool.h"
+#include "SelectionMoveResizer.h"
 #include "TeXTableSettings.h"
+#include "TranslateCurveTool.h"
 #include "future/core/column/Column.h"
 #include "future/matrix/future_Matrix.h"
 #include "future/table/AsciiTableImportFilter.h"
 #include "future/table/future_Table.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
@@ -46,6 +51,7 @@
 #include <QLocale>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPrinter>
 #include <QPushButton>
 #include <QTableView>
@@ -934,6 +940,64 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         RecalcManager::readTableXYData(t, t->colName(0), t->colName(1), 0, -1, -1e300, 1e300, false, xs, read, rows);
         check234(read == y, QStringLiteral("234r: recalculated fits read %1 values, the first is %2")
                                     .arg(read.size()).arg(read.empty() ? 0.0 : read[0]));
+    }
+
+    // 234s: a selected legend covers the canvas with its frame, which took the first drag of a tool
+    // away. The next drag then went on with the old point and overwrote the wrong table row.
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        const auto select = [&]() {
+            g->newLegend(QStringLiteral("frame"));
+            g->setSelectedMarker(g->textMarkerKeys().last(), false);
+            check234(g->markerSelected(), "234s: legend selected");
+        };
+        const auto free = [&](const char *what) {
+            check234(!g->markerSelected()
+                             && !g->plotWidget()->canvas()->findChild<SelectionMoveResizer *>(),
+                     QStringLiteral("234s: the frame stays in front of %1").arg(QLatin1String(what)));
+            g->disableTools();
+            g->deselectMarker();
+        };
+        select();
+        g->zoom(true);
+        free("Zoom In");
+        select();
+        g->enableRangeSelectors(nullptr, "");
+        free("Select Data Range");
+        select();
+        g->setActiveTool(new DataPickerTool(g, mw, DataPickerTool::Move));
+        free("Move Data Points");
+        select();
+        g->drawLine(true);
+        free("Draw Line");
+        select();
+        g->drawText(true);
+        free("Add Text");
+
+        g->setActiveTool(new DataPickerTool(g, mw, DataPickerTool::Move));
+        DataCurve *c = dynamic_cast<DataCurve *>(g->curve(0));
+        Table *t = c->table();
+        Plot *p = g->plotWidget();
+        const auto at = [&](int i) {
+            return QPoint(p->transform(QwtPlot::xBottom, c->x(i)), p->transform(QwtPlot::yLeft, c->y(i)));
+        };
+        const QPoint first = at(3), second = at(1);
+        mouse234(g, QEvent::MouseButtonPress, first, Qt::LeftButton, Qt::LeftButton); // no release
+        mouse234(g, QEvent::MouseButtonPress, second, Qt::LeftButton, Qt::LeftButton);
+        mouse234(g, QEvent::MouseMove, second + QPoint(9, 20), Qt::NoButton, Qt::LeftButton);
+        mouse234(g, QEvent::MouseButtonRelease, second + QPoint(9, 20), Qt::LeftButton, Qt::NoButton);
+        check234(t->cell(3, 0) == 4 && t->cell(3, 1) == 6, "234s: the point of the lost drag moved: " + cells234(t));
+        check234(t->cell(1, 0) > 2 && t->cell(1, 1) < 4, "234s: the dragged point stays: " + cells234(t));
+        g->disableTools();
+    }
+
+    // 234z: a tool from the menu ends Zoom In; every click for the tool could zoom the axes
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        g->zoom(true);
+        g->setActiveTool(new TranslateCurveTool(g, mw, TranslateCurveTool::Horizontal));
+        check234(!g->zoomOn() && g->activeTool(), "234z: Zoom In stays on during Translate");
+        g->disableTools();
     }
 
     if (g234Failures == 0)
