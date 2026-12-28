@@ -1632,6 +1632,7 @@ private:
     QString helpFilePath;
 
     Graph *lastCopiedLayer;
+    QString d_last_copied_layer_links; //!< its recalculation links, for the pasted layer
     QSplitter *explorerSplitter;
 
     QMenu *windowsMenu, *view, *graph, *file, *format, *calcul, *edit, *dataMenu, *recent,

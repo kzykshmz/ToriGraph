@@ -13,6 +13,7 @@
 #include "FFT.h"
 #include "FunctionCurve.h"
 #include "Graph.h"
+#include "InterpolationDialog.h"
 #include "Legend.h"
 #include "Matrix.h"
 #include "MultiLayer.h"
@@ -20,7 +21,13 @@
 #include "NonLinearFit.h"
 #include "OriginGadgets.h"
 #include "PiecewiseAndRobustFit.h"
+#include "PolynomFitDialog.h"
+#include "PolynomialFit.h"
+#include "RecalcEngine.h"
+#include "SmoothCurveDialog.h"
+#include "SmoothFilter.h"
 #include "Table.h"
+#include "core/Project.h"
 #include "core/column/Column.h"
 
 #include <QApplication>
@@ -30,7 +37,12 @@
 #include <QFile>
 #include <QLibrary>
 #include <QLocale>
+#include <QMessageBox>
+#include <QPointer>
 #include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QUndoStack>
 
 #include <cmath>
 #include <limits>
@@ -45,6 +57,50 @@ void check223(bool ok, const char *what)
         return;
     ++g223Failures;
     std::cerr << "Suite 223 FAIL: " << what << std::endl;
+}
+
+void pump223()
+{
+    for (int i = 0; i < 5; ++i)
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+}
+
+//! Table with x = 1..10 and y = slope * x, drawn as a scatter plot.
+MultiLayer *linePlot223(ApplicationWindow *app, const QString &name, Table **table)
+{
+    Table *t = app->newTable(name, 10, 2);
+    *table = t;
+    if (!t)
+        return nullptr;
+    for (int i = 0; i < 10; ++i) {
+        t->setCell(i, 0, i + 1.0);
+        t->setCell(i, 1, 2.0 * (i + 1) + ((i % 2) ? 0.1 : -0.1));
+    }
+    return app->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+}
+
+void scaleY223(Table *t, double slope)
+{
+    for (int i = 0; i < 10; ++i)
+        t->setCell(i, 1, slope * (i + 1));
+    pump223();
+}
+
+//! Largest y value of a curve; NaN when there is none.
+double topOf223(Graph *g, int i)
+{
+    QwtPlotCurve *c = g ? g->curve(i) : nullptr;
+    double top = std::numeric_limits<double>::quiet_NaN();
+    for (int k = 0; c && k < c->dataSize(); ++k) {
+        if (!(c->y(k) <= top))
+            top = c->y(k);
+    }
+    return top;
+}
+
+double upperY223(Graph *g)
+{
+    return g->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->upperBound();
 }
 } // namespace
 
@@ -840,6 +896,174 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
             check223(g->curves() == 2 && g->curve(1)->dataSize() == 100,
                      "223m: a wide peak keeps the 100 points");
         }
+    }
+
+    // 223n: a deleted result curve is not drawn again by the next change of the data. The result
+    //       sheet of the link goes on, and undoing the deletion brings the curve back to life.
+    {
+        Table *t = nullptr;
+        MultiLayer *ml = linePlot223(mw, QStringLiteral("T223n"), &t);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g != nullptr, "223n: graph");
+        if (g) {
+            RecalcManager *mgr = RecalcManager::instance(mw);
+            const QString src = g->curve(0)->title().text();
+            mw->analyzeCurve(g, QStringLiteral("fitLinear"), src);
+            pump223();
+            check223(g->curves() == 2 && mgr->linkIds(g).size() == 1, "223n: fit with a link");
+            Table *sheet = mgr->linkIds(g).isEmpty() ? nullptr
+                                                     : mgr->linkResultTable(mgr->linkIds(g).first());
+            g->removeCurve(1);
+            ml->undoStack()->clear();
+            scaleY223(t, 5.0);
+            check223(g->curves() == 1, "223n: deleted fit curve stays deleted");
+            check223(!sheet || std::abs(sheet->cell(1, 1) - 5.0) < 1e-6,
+                     "223n: result sheet still follows the data");
+            RecalcManager::repeatForAllCurves(mw, g, RecalcManager::OpNormalize);
+            pump223();
+            check223(g->curves() == 2, "223n: normalised curve");
+            const QString norm = g->curves() == 2 ? g->curve(1)->title().text() : QString();
+            const QString before = ml->captureUndoSnapshot();
+            g->removeCurve(1);
+            ml->pushUndoSnapshot(QStringLiteral("Delete"), before);
+            scaleY223(t, 3.0);
+            check223(g->curves() == 1, "223n: deleted normalised curve stays deleted");
+            ml->undoStack()->undo();
+            pump223();
+            g = ml->activeGraph();
+            check223(g && g->curves() == 2, "223n: undo brings the curve back");
+            t->setCell(9, 1, 60.0);
+            pump223();
+            check223(g && g->curves() == 2 && std::abs(g->curve(1)->y(4) - (15.0 - 3.0) / (60.0 - 3.0)) < 1e-6,
+                     "223n: the curve that came back follows the data");
+        }
+    }
+
+    // 223n (2): the same for a fit with a confidence band, of which only a part is deleted.
+    {
+        Table *t = nullptr;
+        MultiLayer *ml = linePlot223(mw, QStringLiteral("T223nb"), &t);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g != nullptr, "223n: graph of the fit with a band");
+        if (g) {
+            RecalcManager *mgr = RecalcManager::instance(mw);
+            const QString src = g->curve(0)->title().text();
+            LinearFit fit(mw, g);
+            check223(fit.setDataFromCurve(src, g), "223n: data of the fit with a band");
+            fit.enableConfidenceBand(true, 0.95);
+            const QVariantMap params{ { QStringLiteral("fit"), fit.settings(false) },
+                                      { QStringLiteral("confBand"), true } };
+            fit.fit();
+            check223(g->curves() == 4, "223n: fit line and two band limits");
+            const QStringList titles = g->curvesList();
+            const int id = mgr->registerLink(mw, g, t, src, titles.value(1),
+                                             RecalcManager::OpLinearFit, params);
+            mgr->setLinkExtraCurveTitles(id, titles.mid(2));
+            scaleY223(t, 5.0);
+            check223(g->curves() == 4 && std::abs(topOf223(g, 1) - 50.0) < 1e-6,
+                     "223n: fit with a band calculated again");
+            const QStringList now = g->curvesList();
+            for (int k = 1; k < now.size(); ++k) {
+                if (!now.at(k).endsWith(QLatin1String("Upper"))
+                    && !now.at(k).endsWith(QLatin1String("Lower")))
+                    g->removeCurve(g->curveIndex(now.at(k)));
+            }
+            check223(g->curves() == 3, "223n: fit line deleted, band kept");
+            scaleY223(t, 7.0);
+            check223(g->curves() == 3 && std::abs(topOf223(g, 1) - 70.0) < 1e-6
+                             && std::abs(topOf223(g, 2) - 70.0) < 1e-6,
+                     "223n: only the band follows the data");
+            g->removeCurve(2);
+            scaleY223(t, 9.0);
+            check223(g->curves() == 2 && std::abs(topOf223(g, 1) - 90.0) < 1e-6,
+                     "223n: only one limit of the band is left");
+            g->removeCurve(1);
+            scaleY223(t, 3.0);
+            check223(g->curves() == 1, "223n: nothing is drawn again");
+        }
+    }
+
+    // 223o: a duplicated graph keeps the links of its fits and curves, without writing to the
+    //       result sheets of the original.
+    {
+        Table *t = nullptr;
+        MultiLayer *ml = linePlot223(mw, QStringLiteral("T223o"), &t);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g != nullptr, "223o: graph");
+        if (g) {
+            RecalcManager *mgr = RecalcManager::instance(mw);
+            mw->analyzeCurve(g, QStringLiteral("fitLinear"), g->curve(0)->title().text());
+            RecalcManager::repeatForAllCurves(mw, g, RecalcManager::OpNormalize);
+            pump223();
+            const int links = mgr->linkIds(g).size();
+            const int curves = g->curves();
+            auto *copy = qobject_cast<MultiLayer *>(mw->clone(ml));
+            Graph *g2 = copy ? copy->activeGraph() : nullptr;
+            check223(links >= 2 && g2 && mgr->linkIds(g2).size() == links,
+                     "223o: the copy has the links");
+            if (g2) {
+                for (int id : mgr->linkIds(g2))
+                    check223(!mgr->linkResultTable(id), "223o: the copy shares no result sheet");
+                scaleY223(t, 5.0);
+                check223(g->curves() == curves && g2->curves() == curves, "223o: number of curves");
+                for (int i = 0; i < curves && i < g2->curves(); ++i)
+                    check223(std::abs(topOf223(g2, i) - topOf223(g, i)) < 1e-6,
+                             "223o: curves of the copy follow the data");
+                check223(std::abs(topOf223(g2, 1) - 50.0) < 1e-6, "223o: fit line of the copy");
+                check223(g2->textMarkerKeys().size() == g->textMarkerKeys().size(),
+                         "223o: text boxes of the copy");
+                bool newValue = false;
+                for (int key : g2->textMarkerKeys()) {
+                    if (Legend *l = g2->textMarker(key))
+                        newValue = newValue || l->text().contains(QStringLiteral("A = 5"));
+                }
+                check223(newValue, "223o: result box of the copy");
+            }
+        }
+    }
+
+    // 223p: a normalised curve of an appended project with equal names is still replaced by its
+    //       own new result (its hidden helper table gets a new name on the way).
+    {
+        QTemporaryDir tmp;
+        const QString path = tmp.path() + QStringLiteral("/p223.sciprj");
+        auto fill = [](ApplicationWindow *app) {
+            Table *t = nullptr;
+            MultiLayer *ml = linePlot223(app, QStringLiteral("T223p"), &t);
+            if (ml)
+                RecalcManager::repeatForAllCurves(app, ml->activeGraph(), RecalcManager::OpNormalize);
+            pump223();
+            return ml;
+        };
+        auto *b = new ApplicationWindow();
+        fill(b);
+        QFile f(path);
+        check223(f.open(QIODevice::WriteOnly) && f.write(b->saveProjectToByteArray()) > 0,
+                 "223p: project saved");
+        f.close();
+        delete b;
+        auto *a = new ApplicationWindow();
+        MultiLayer *own = fill(a);
+        a->appendProject(path);
+        pump223();
+        MultiLayer *added = nullptr;
+        for (MyWidget *w : a->windowsList()) {
+            auto *ml = qobject_cast<MultiLayer *>(w);
+            if (ml && ml != own)
+                added = ml;
+        }
+        Graph *g = added ? added->activeGraph() : nullptr;
+        Table *src = g ? RecalcManager::sourceTableForCurve(g, g->curve(0)->title().text()) : nullptr;
+        check223(own && g && g->curves() == 2 && src, "223p: graph appended");
+        if (g && src) {
+            src->setCell(9, 1, 100.0);
+            pump223();
+            check223(g->curves() == 2, "223p: no second normalised curve");
+            check223(std::abs(g->curve(1)->y(4) - (9.9 - 1.9) / (100.0 - 1.9)) < 1e-6,
+                     "223p: normalised curve follows the data");
+            check223(own->activeGraph()->curves() == 2, "223p: own graph untouched");
+        }
+        delete a;
     }
 
     if (g223Failures == 0)

@@ -132,6 +132,11 @@ public:
     QString saveLinksXmlForGraph(const Graph *g) const;
     //! Recreate links from saveLinksXmlForGraph() output. Does not recalculate.
     void restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, const QString &xml);
+    //! Give graph g, a copy, the links of the graph that saveLinksXmlForGraph() was called for.
+    //! The result sheets stay with the links of the original graph unless takeResultSheets is
+    //! set (the original is closed); links that then have nothing to update are left out.
+    void copyLinksToGraph(ApplicationWindow *app, Graph *g, const QString &xml,
+                          bool takeResultSheets = false);
     //! Serialize graphless worksheet analysis links as a single-line XML record (empty if none).
     QString saveWorksheetLinksXml() const;
     //! Recreate graphless worksheet links from saveWorksheetLinksXml() output. Does not recalculate.
@@ -224,6 +229,8 @@ private:
         long summaryMarkerId = -1;
         RecalcMode mode = Auto;
         bool dirty = false;
+        //! The output curve has been on the graph: if it is missing now, the user deleted it.
+        bool drawn = false;
         quint64 lastExecSeq = 0;
         QString lastError;
     };

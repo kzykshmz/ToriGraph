@@ -5528,6 +5528,8 @@ void ApplicationWindow::extractToGraph()
             }
         }
     }
+    if (RecalcManager *rm = RecalcManager::instance(this))
+        rm->copyLinksToGraph(this, dstG, rm->saveLinksXmlForGraph(srcG));
     dstMl->resize(ml->size());
     dstG->replot();
     dstMl->refreshLayerButtonBadges();
