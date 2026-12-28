@@ -380,6 +380,8 @@ bool TableModel::setData(const QModelIndex &index, const QVariant &value, int ro
             } else if (col_ptr->columnMode() == SciDAVis::ColumnMode::Text) {
                 if (!col_ptr->isInvalid(row) && col_ptr->textAt(row) == rawStr)
                     return false;
+            } else if (rawStr == data(index, Qt::EditRole).toString()) {
+                return false; // the text need not show the whole date and time of the cell
             }
         } else if (hasRowFormula && col_ptr->columnMode() != SciDAVis::ColumnMode::Numeric
                    && rawStr == data(index, Qt::EditRole).toString()) {

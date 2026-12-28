@@ -2399,6 +2399,64 @@ void prependCommentNames(QVector<QVector<ParsedCsvCell>> &records, const QString
         records.prepend(names.first());
 }
 
+//! Is the first record a row of values, not the names of the columns? For table data that come
+//! without a `header` parameter (app.import_csv and table.paste_tsv).
+bool firstRecordIsData(const QVector<QVector<ParsedCsvCell>> &records, bool decimalComma)
+{
+    // Auto-detect headerless numeric files (.xy, .xye, .dat, etc.): if every non-empty cell in row 0 is numeric, row 0 is data!
+    // Rows of "nan" only leave the decision to the row below them ("Na", "NA" or "null"
+    // on the first line can be a name).
+    static const QRegularExpression nanWord(
+            QStringLiteral("^[+-]?(nan|inf|infinity)$"),
+            QRegularExpression::CaseInsensitiveOption);
+    int numTokens = 0;
+    bool allRow0Numeric = true;
+    bool nanOnly = true;
+    for (int r = 0; r < records.size() && nanOnly && numTokens == 0 && allRow0Numeric;
+         ++r) {
+        int nanTokens = 0;
+        for (const ParsedCsvCell &cell : records[r]) {
+            const QString tok = cell.value.trimmed();
+            if (!cell.quoted && nanWord.match(tok).hasMatch())
+                ++nanTokens;
+            else if (!tok.isEmpty())
+                nanOnly = false;
+            // missing values ("NaN 1") are data cells like the empty ones
+            if (tok.isEmpty() || (!cell.quoted && isImportMissingNumericCell(tok, false)))
+                continue;
+            double dv = 0.0;
+            if (!cell.quoted && parseImportNumber(tok, decimalComma, dv)) {
+                ++numTokens;
+            } else {
+                allRow0Numeric = false;
+                break;
+            }
+        }
+        nanOnly = nanOnly && nanTokens > 0;
+    }
+    if (allRow0Numeric && numTokens >= 1)
+        return true;
+    // "2024-01-01 00:00:00,1.5" above another time stamp is a record too (as in the GUI)
+    if (records.size() >= 2 && records[0].size() >= 2
+        && records[0].size() == records[1].size()
+        && AsciiTableImportFilter::areTimeStamps(records[0][0].value,
+                                                 records[1][0].value)) {
+        bool onlyNumbers = true, anyNumber = false;
+        for (int c = 1; c < records[0].size() && onlyNumbers; ++c) {
+            const ParsedCsvCell &cell = records[0][c];
+            const QString tok = cell.value.trimmed();
+            double dv = 0.0;
+            const bool number = !cell.quoted && parseImportNumber(tok, decimalComma, dv);
+            onlyNumbers = number
+                    || (!cell.quoted
+                        && (tok.isEmpty() || isImportMissingNumericCell(tok, false)));
+            anyNumber = anyNumber || number;
+        }
+        return onlyNumbers && anyNumber;
+    }
+    return false;
+}
+
 void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsvCell>> &records,
                                        int maxCols, bool hasHeader, bool withComments,
                                        int unitsRowHint, bool convertNumeric, int startRowOffset,
@@ -4737,58 +4795,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         bool hasHeader = true;
         if (headerGiven) {
             hasHeader = optionalJsonBool(params, QStringLiteral("header"), true);
-        } else if (!records.isEmpty()) {
-            // Auto-detect headerless numeric files (.xy, .xye, .dat, etc.): if every non-empty cell in row 0 is numeric, row 0 is data!
-            // Rows of "nan" only leave the decision to the row below them ("Na", "NA" or "null"
-            // on the first line can be a name).
-            static const QRegularExpression nanWord(
-                    QStringLiteral("^[+-]?(nan|inf|infinity)$"),
-                    QRegularExpression::CaseInsensitiveOption);
-            int numTokens = 0;
-            bool allRow0Numeric = true;
-            bool nanOnly = true;
-            for (int r = 0; r < records.size() && nanOnly && numTokens == 0 && allRow0Numeric;
-                 ++r) {
-                int nanTokens = 0;
-                for (const ParsedCsvCell &cell : records[r]) {
-                    const QString tok = cell.value.trimmed();
-                    if (!cell.quoted && nanWord.match(tok).hasMatch())
-                        ++nanTokens;
-                    else if (!tok.isEmpty())
-                        nanOnly = false;
-                    // missing values ("NaN 1") are data cells like the empty ones
-                    if (tok.isEmpty() || (!cell.quoted && isImportMissingNumericCell(tok, false)))
-                        continue;
-                    double dv = 0.0;
-                    if (!cell.quoted && parseImportNumber(tok, decimalComma, dv)) {
-                        ++numTokens;
-                    } else {
-                        allRow0Numeric = false;
-                        break;
-                    }
-                }
-                nanOnly = nanOnly && nanTokens > 0;
-            }
-            if (allRow0Numeric && numTokens >= 1)
-                hasHeader = false;
-            // "2024-01-01 00:00:00,1.5" above another time stamp is a record too (as in the GUI)
-            if (hasHeader && records.size() >= 2 && records[0].size() >= 2
-                && records[0].size() == records[1].size()
-                && AsciiTableImportFilter::areTimeStamps(records[0][0].value,
-                                                         records[1][0].value)) {
-                bool onlyNumbers = true, anyNumber = false;
-                for (int c = 1; c < records[0].size() && onlyNumbers; ++c) {
-                    const ParsedCsvCell &cell = records[0][c];
-                    const QString tok = cell.value.trimmed();
-                    double dv = 0.0;
-                    const bool number = !cell.quoted && parseImportNumber(tok, decimalComma, dv);
-                    onlyNumbers = number
-                            || (!cell.quoted
-                                && (tok.isEmpty() || isImportMissingNumericCell(tok, false)));
-                    anyNumber = anyNumber || number;
-                }
-                hasHeader = !(onlyNumbers && anyNumber);
-            }
+        } else {
+            hasHeader = !firstRecordIsData(records, decimalComma);
         }
 
         if (maxCols > 4096 || records.size() > 5000000
@@ -7054,9 +7062,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
 
         const int startRow = parseBoundedInt(params, QStringLiteral("start_row"), 0, 0, 4999999);
         const int startCol = parseBoundedInt(params, QStringLiteral("start_col"), 0, 0, 4095);
-        const bool hasHeader = params.contains(QStringLiteral("header"))
-                ? optionalJsonBool(params, QStringLiteral("header"), true)
-                : (startRow == 0);
+        const bool headerGiven = params.contains(QStringLiteral("header"))
+                && !params.value(QStringLiteral("header")).isNull();
+        bool hasHeader = headerGiven ? optionalJsonBool(params, QStringLiteral("header"), true)
+                                     : (startRow == 0);
         const bool convertNumeric = params.contains(QStringLiteral("numeric"))
                 ? optionalJsonBool(params, QStringLiteral("numeric"), true)
                 : true;
@@ -7280,6 +7289,9 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 rawText, 0, sep, true, false, maxCols, false, false, &lastComment);
         if (hasHeader)
             prependCommentNames(records, lastComment, sep, false);
+        const bool decimalComma = detectImportDecimalComma(rawText, 0, sep, convertNumeric);
+        if (!headerGiven && hasHeader && firstRecordIsData(records, decimalComma))
+            hasHeader = false; // numbers in the first row are values, not names
         const qint64 dataRowSpan = std::max<qint64>(1, records.size());
         const qint64 reqEndRows = qint64(startRow) + dataRowSpan;
         const qint64 reqEndCols = qint64(startCol) + std::max<qint64>(1, maxCols);
@@ -7327,8 +7339,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             populateDelimitedRecordsIntoTable(
                     t, records, maxCols, hasHeader, false, unitsRowHint, convertNumeric, startRow,
                     startCol, assignDesigs,
-                    detectImportDecimalComma(rawText, 0, sep, convertNumeric),
-                    /*keepExistingColumnTypes=*/true, &pasteWarnings);
+                    decimalComma, /*keepExistingColumnTypes=*/true, &pasteWarnings);
         }
         for (int c = startCol; c < std::min(t->numCols(), startCol + maxCols); ++c)
             d_app->updateCurves(t, fullColumnName(t, c));

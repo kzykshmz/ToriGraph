@@ -289,16 +289,25 @@ void AbstractAspect::exec(QUndoCommand *cmd)
             stack->push(cmd);
             return;
         }
-        QVector<std::function<void()>> after;
-        s_afterCommand = &after;
-        stack->push(cmd);
-        s_afterCommand = nullptr;
-        for (const auto &work : qAsConst(after))
-            work();
+        runAsCommand([&]() { stack->push(cmd); });
     } else {
         cmd->redo();
         delete cmd;
     }
+}
+
+void AbstractAspect::runAsCommand(const std::function<void()> &command)
+{
+    if (s_afterCommand) {
+        command();
+        return;
+    }
+    QVector<std::function<void()>> after;
+    s_afterCommand = &after;
+    command();
+    s_afterCommand = nullptr;
+    for (const auto &work : qAsConst(after))
+        work();
 }
 
 void AbstractAspect::runAfterCommand(const std::function<void()> &work)

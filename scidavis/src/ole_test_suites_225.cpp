@@ -16,6 +16,8 @@
 #include "IntDialog.h"
 #include "GraphInspectorDock.h"
 #include "TableStatistics.h"
+#include "TeXTableExportDialog.h"
+#include "TeXTableSettings.h"
 #include "matrix/MatrixView.h"
 #include "Spectrogram.h"
 #include "Matrix.h"
@@ -26,6 +28,8 @@
 #include "DataPickerTool.h"
 #include "TranslateCurveTool.h"
 #include "future/table/TableModel.h"
+#include "future/core/datatypes/DateTime2StringFilter.h"
+#include "future/core/datatypes/String2DateTimeFilter.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -2800,6 +2804,335 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.pasteSelection();
         check225(g->textMarkerKeys().size() == texts + 1 && images() == imagesBefore + 1,
                  "225ah: the image copied after the text");
+        app.saved = true;
+    }
+
+    // 225ai: rows are removed or inserted while a live statistics sheet follows the columns: all
+    // columns keep the length of the worksheet, the project opens again, Undo gives the rows back
+    {
+        QTemporaryDir dir;
+        const char *formulas[] = { "A/B", "col(\"A\")/col(\"B\")", "col(j-1)/2",
+                                   "A/tablecol(\"Rows225-ColStats\",\"Mean\")" };
+        enum { Remove, Shorten, Selected, Insert, Edit };
+        int file = 0;
+        for (const char *formula : formulas) {
+            for (int op : { Remove, Shorten, Selected, Insert, Edit }) {
+                ApplicationWindow app;
+                app.setHeadlessMode(true);
+                app.applyUserSettings();
+                Table *t = table225(app, "Rows225", { "A", "B", "C", "D" }, { 1, 2, 3, 4, 5 });
+                for (int r = 0; r < 5; ++r) {
+                    t->setCell(r, 1, 2 * (r + 1));
+                    t->setCell(r, 3, 10 * (r + 1));
+                }
+                // (statistics of C, too, unless its formula reads them)
+                QList<int> targets{ 0, 1, 3 };
+                if (!QByteArray(formula).contains("tablecol"))
+                    targets << 2;
+                TableStatistics *st =
+                        app.newTableStatistics(t, TableStatistics::StatColumn, targets);
+                st->setName(QStringLiteral("Rows225-ColStats"));
+                st->setColName(2, QStringLiteral("Mean"));
+                setFormula225(t, 2, QString::fromLatin1(formula));
+                t->d_future_table->undoStack()->clear();
+                const auto state = [&]() {
+                    QStringList out;
+                    for (int c = 0; c < t->numCols(); ++c) {
+                        for (int r = 0; r < t->column(c)->rowCount(); ++r)
+                            out << t->text(r, c) + t->column(c)->formula(r);
+                        out << QStringLiteral("|");
+                    }
+                    return out.join(QLatin1Char(' ')) + QString::number(t->numRows());
+                };
+                const QString before = state();
+                if (op == Remove) {
+                    t->d_future_table->removeRows(1, 3);
+                } else if (op == Shorten) {
+                    t->d_future_table->setRowCount(2);
+                } else if (op == Insert) {
+                    t->d_future_table->insertRows(1, 2);
+                } else if (op == Edit) {
+                    t->setCell(0, 0, 100);
+                } else {
+                    t->deselectAll();
+                    t->setCellsSelected(1, 0, 3, 3);
+                    t->d_future_table->removeSelectedRows();
+                }
+                const QString what =
+                        QStringLiteral("225ai: %1, step %2: ").arg(QLatin1String(formula)).arg(op);
+                bool same = t->numRows() == (op == Insert ? 7 : op == Edit ? 5 : 2);
+                for (int c = 0; c < t->numCols(); ++c)
+                    same = same && t->column(c)->rowCount() == t->numRows();
+                check225(same, qPrintable(what + QStringLiteral("rows of the columns")));
+                const QString name = dir.filePath(QStringLiteral("rows%1.sciprj").arg(++file));
+                check225(app.saveFolder(app.projectFolder(), name), "225ai: save");
+                ApplicationWindow *again = app.open(name);
+                check225(again && again != &app && again->table(QStringLiteral("Rows225")),
+                         qPrintable(what + QStringLiteral("the saved project opens")));
+                if (again && again != &app) {
+                    again->saved = true;
+                    delete again;
+                }
+                app.activateSubWindow(t);
+                const QString after = state();
+                app.undo();
+                if (state() != before)
+                    std::cerr << "  [225ai] before " << before.toStdString() << "\n  Undo gives "
+                              << state().toStdString() << std::endl;
+                check225(state() == before, qPrintable(what + QStringLiteral("Undo")));
+                app.redo();
+                check225(state() == after, qPrintable(what + QStringLiteral("Redo")));
+                app.saved = true;
+            }
+        }
+    }
+
+    // 225aj: Fill Down, Replace and closing the editor keep the parts of a date that the display
+    // format does not show
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const QDateTime first(QDate(2024, 3, 5), QTime(10, 20, 30, 456));
+        const QDateTime second(QDate(2022, 1, 31), QTime(22, 2, 3));
+        const auto shown = [](Table *t) {
+            QStringList out;
+            for (int r = 0; r < t->numRows(); ++r)
+                out << (t->column(0)->isInvalid(r)
+                                ? QStringLiteral("-")
+                                : t->column(0)->dateTimeAt(r).toString(
+                                        QStringLiteral("yyyy-MM-dd hh:mm:ss.zzz")));
+            return out.join(QLatin1String(" | "));
+        };
+        const auto make = [&](SciDAVis::ColumnMode mode, const char *format, bool alsoInput) {
+            Table *t = app.newTable(QStringLiteral("Dates225"), 3, 1);
+            t->setColumnType(0, SciDAVis::ColumnMode::DateTime);
+            t->column(0)->setDateTimeAt(0, first);
+            t->column(0)->setDateTimeAt(1, second);
+            if (mode != SciDAVis::ColumnMode::DateTime)
+                t->setColumnType(0, mode);
+            if (format) {
+                static_cast<DateTime2StringFilter *>(t->column(0)->outputFilter())
+                        ->setFormat(QString::fromLatin1(format));
+                if (alsoInput)
+                    static_cast<String2DateTimeFilter *>(t->column(0)->inputFilter())
+                            ->setFormat(QString::fromLatin1(format));
+            }
+            return t;
+        };
+        const auto expect = [&](Table *t, const QString &want, const QString &what) {
+            const QString got = shown(t);
+            if (got != want)
+                std::cerr << "  [225aj] " << what.toStdString() << ": " << got.toStdString()
+                          << " want " << want.toStdString() << std::endl;
+            check225(got == want, qPrintable(QStringLiteral("225aj: ") + what));
+        };
+        const QString one = QStringLiteral("2024-03-05 10:20:30.456");
+        const QString two = QStringLiteral("2022-01-31 22:02:03.000");
+        struct
+        {
+            SciDAVis::ColumnMode mode;
+            const char *format;
+        } const columns[] = {
+            { SciDAVis::ColumnMode::DateTime, nullptr },
+            { SciDAVis::ColumnMode::DateTime, "yyyy-MM-dd" },
+            { SciDAVis::ColumnMode::DateTime, "hh:mm" },
+            { SciDAVis::ColumnMode::DateTime, "dd.MM." },
+            { SciDAVis::ColumnMode::DateTime, "dd MMM yyyy" },
+            { SciDAVis::ColumnMode::DateTime, "MM/dd/yyyy" },
+            { SciDAVis::ColumnMode::Month, nullptr },
+            { SciDAVis::ColumnMode::Day, nullptr },
+        };
+        for (const auto &k : columns) {
+            for (bool alsoInput : { false, true }) {
+                if (alsoInput && (!k.format || k.mode != SciDAVis::ColumnMode::DateTime))
+                    continue;
+                const QString what = QStringLiteral("%1 %2 %3")
+                                             .arg(int(k.mode))
+                                             .arg(QLatin1String(k.format ? k.format : "-"))
+                                             .arg(alsoInput);
+                Table *t = make(k.mode, k.format, alsoInput);
+                t->deselectAll();
+                t->setCellsSelected(0, 0, 2, 0);
+                t->fillSelectionDown();
+                expect(t, QStringList({ one, one, one }).join(QLatin1String(" | ")),
+                       QStringLiteral("fill ") + what);
+                app.activateSubWindow(t);
+                app.undo();
+                expect(t, one + QLatin1String(" | ") + two + QLatin1String(" | -"),
+                       QStringLiteral("fill, Undo ") + what);
+                // the editor closed without a change
+                auto model = std::make_unique<TableModel>(t->d_future_table);
+                const int steps = t->d_future_table->undoStack()->count();
+                for (int r = 0; r < 3; ++r)
+                    model->setData(model->index(r, 0), model->data(model->index(r, 0), Qt::EditRole),
+                                   Qt::EditRole);
+                expect(t, one + QLatin1String(" | ") + two + QLatin1String(" | -"),
+                       QStringLiteral("editor ") + what);
+                check225(t->d_future_table->undoStack()->count() == steps,
+                         "225aj: closing the editor is no Undo step");
+            }
+        }
+        // an empty date fills empty cells
+        Table *t = make(SciDAVis::ColumnMode::DateTime, "hh:mm", true);
+        t->column(0)->setInvalid(0, true);
+        t->deselectAll();
+        t->setCellsSelected(0, 0, 1, 0);
+        t->fillSelectionDown();
+        expect(t, QStringLiteral("- | - | -"), QStringLiteral("fill an empty date"));
+
+        struct
+        {
+            SciDAVis::ColumnMode mode;
+            const char *format, *what, *with;
+            bool whole;
+            int count;
+            const char *want0, *want1;
+        } const replacements[] = {
+            { SciDAVis::ColumnMode::DateTime, "hh:mm", "20", "21", false, 1,
+              "2024-03-05 10:21:30.456", nullptr },
+            { SciDAVis::ColumnMode::DateTime, "h:mm", "10:2", "11:2", false, 1,
+              "2024-03-05 11:20:30.456", nullptr },
+            { SciDAVis::ColumnMode::DateTime, "yyyy-MM-dd", "2022", "2025", false, 1, nullptr,
+              "2025-01-31 22:02:03.000" },
+            { SciDAVis::ColumnMode::DateTime, "yy/MM/dd", "24/", "26/", false, 1,
+              "2026-03-05 10:20:30.456", nullptr },
+            { SciDAVis::ColumnMode::DateTime, "MM/dd/yyyy", "03/", "04/", false, 1,
+              "2024-04-05 10:20:30.456", nullptr },
+            // 31 January -> February: its last day
+            { SciDAVis::ColumnMode::DateTime, "yyyy-MM", "-01", "-02", false, 1, nullptr,
+              "2022-02-28 22:02:03.000" },
+            // a complete date typed as the replacement is taken as it is
+            { SciDAVis::ColumnMode::DateTime, "hh:mm", "10:20", "2025-06-07 08:09:10", true, 1,
+              "2025-06-07 08:09:10.000", nullptr },
+            // no date at all: the cell is left alone
+            { SciDAVis::ColumnMode::DateTime, "yyyy-MM-dd", "2024", "abcd", false, 0, nullptr,
+              nullptr },
+            { SciDAVis::ColumnMode::Month, "M", "3", "4", true, 1, "2024-04-05 10:20:30.456",
+              nullptr },
+            { SciDAVis::ColumnMode::Month, "MMMM", nullptr, "4", true, 1,
+              "2024-04-05 10:20:30.456", nullptr },
+            // Tuesday, 5 March 2024 -> Friday of that week
+            { SciDAVis::ColumnMode::Day, "dddd", nullptr, "5", true, 1, "2024-03-08 10:20:30.456",
+              nullptr },
+        };
+        for (const auto &k : replacements) {
+            for (bool single : { false, true }) {
+                t = make(k.mode, k.format, k.mode == SciDAVis::ColumnMode::DateTime);
+                const QString what = k.what ? QString::fromLatin1(k.what) : t->text(0, 0);
+                const QString with = QString::fromLatin1(k.with);
+                const QString label = QStringLiteral("replace %1 in %2 %3")
+                                              .arg(what, QLatin1String(k.format))
+                                              .arg(single);
+                if (!single) {
+                    const int n = t->replaceAllCells(what, with, true, k.whole, false);
+                    check225(n == k.count, qPrintable(label + QStringLiteral(": count")));
+                } else {
+                    t->showFindReplaceDialog(true);
+                    QDialog *dlg = nullptr;
+                    for (QDialog *d : t->findChildren<QDialog *>()) {
+                        if (d->findChildren<QLineEdit *>().size() == 2)
+                            dlg = d;
+                    }
+                    check225(dlg != nullptr, "225aj: the Replace dialog");
+                    if (!dlg)
+                        continue;
+                    const auto edits = dlg->findChildren<QLineEdit *>();
+                    edits.at(0)->setText(what);
+                    edits.at(1)->setText(with);
+                    dlg->findChildren<QCheckBox *>().value(0)->setChecked(true);
+                    dlg->findChildren<QCheckBox *>().value(1)->setChecked(k.whole);
+                    t->deselectAll();
+                    t->goToCell(k.want1 ? 1 : 0, 0);
+                    for (QPushButton *b : dlg->findChildren<QPushButton *>()) {
+                        if (b->text().remove(QLatin1Char('&')) == Table::tr("Replace"))
+                            b->click();
+                    }
+                    delete dlg;
+                }
+                expect(t,
+                       (k.want0 ? QString::fromLatin1(k.want0) : one) + QLatin1String(" | ")
+                               + (k.want1 ? QString::fromLatin1(k.want1) : two)
+                               + QLatin1String(" | -"),
+                       label);
+            }
+        }
+        app.saved = true;
+    }
+
+    // 225ak: Export to TeX: asks before it replaces a file, writes texts left in numeric columns,
+    // and the whole table unless a range is selected
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        QTemporaryDir dir;
+        Table *t = table225(app, "Tex225", { "X", "A" }, { 1, 2, 3 });
+        for (int r = 0; r < 3; ++r)
+            t->setCell(r, 1, r + 0.5);
+        t->column(1)->setInvalid(0, true);
+        future::Table::setMixedCellText(t->column(1), 0, QStringLiteral("n.d._1"));
+        const auto read = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        };
+        const auto rowsOf = [&]() {
+            TeXTableSettings settings;
+            const QString path = dir.filePath(QStringLiteral("rows.tex"));
+            check225(t->d_future_table->export_to_TeX(path, settings), "225ak: export");
+            QStringList rows;
+            for (const QString &line : read(path).split(QLatin1Char('\n'))) {
+                const int end = line.indexOf(QLatin1String("\\\\"));
+                if (end > 0)
+                    rows << line.left(end).simplified();
+            }
+            return rows;
+        };
+        const QStringList all{ QStringLiteral("1 & n.d.\\_1"), QStringLiteral("2 & 1.5"),
+                               QStringLiteral("3 & 2.5") };
+        const auto withoutLabels = [&]() {
+            QStringList rows = rowsOf();
+            while (rows.size() > 0 && rows.first() == QLatin1String("X & A"))
+                rows.removeFirst();
+            return rows;
+        };
+        t->deselectAll();
+        check225(withoutLabels() == all, "225ak: the text of a numeric column");
+        t->setCellSelected(1, 1, true);
+        t->goToCell(1, 1);
+        check225(withoutLabels() == all, "225ak: one current cell is no selection");
+        t->deselectAll();
+        t->setCellsSelected(1, 0, 2, 1);
+        check225(withoutLabels() == all.mid(1), "225ak: the selected rows");
+        t->deselectAll();
+
+        // the dialog: name without a suffix, the file exists
+        const QString path = dir.filePath(QStringLiteral("Tex225.tex"));
+        for (bool overwrite : { false, true }) {
+            QFile f(path);
+            check225(f.open(QIODevice::WriteOnly) && f.write("PRECIOUS") > 0, "225ak: old file");
+            f.close();
+            int asked = 0;
+            QTimer poll;
+            QObject::connect(&poll, &QTimer::timeout, [&]() {
+                QWidget *w = QApplication::activeModalWidget();
+                if (auto *box = qobject_cast<QMessageBox *>(w)) {
+                    ++asked;
+                    box->button(overwrite ? QMessageBox::Yes : QMessageBox::No)->click();
+                } else if (auto *dlg = qobject_cast<TeXTableExportDialog *>(w)) {
+                    dlg->setDirectory(dir.path());
+                    if (auto *name = dlg->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+                        name->setText(QStringLiteral("Tex225"));
+                    QMetaObject::invokeMethod(dlg, "accept");
+                }
+            });
+            poll.start(50);
+            t->d_future_table->showTeXTableExportDialog();
+            poll.stop();
+            check225(asked == 1, "225ak: asks before an existing file is replaced");
+            check225((read(path) == QLatin1String("PRECIOUS")) == !overwrite,
+                     "225ak: the answer decides");
+        }
         app.saved = true;
     }
 

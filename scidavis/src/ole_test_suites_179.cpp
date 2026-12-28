@@ -41,7 +41,7 @@
 // R9P-02: the full-width space (U+3000) and the no-break space split as the ASCII blank.
 //
 // 179a also the tokens of Table::splitPastedLineAtBlanks (date + time one cell, quotes, U+3000).
-// 179h 309 texts give, through the GUI and table.paste_tsv (header at row 0 and header=false),
+// 179h 309 texts give, through the GUI and table.paste_tsv (header=true and header=false),
 //      into an empty worksheet and over a worksheet of numbers, the columns, types, values,
 //      names and units that 9db7c1e0 gave (the strings were taken from a 9db7c1e0 build),
 //      except where the paste changed on purpose (each noted with the 9db7c1e0 string).
@@ -985,7 +985,8 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
 
         // ---- 179h: the pastes of 9db7c1e0 ---------------------------------------------------
         // Each text is pasted at A1 of an empty one-column worksheet through the GUI, through
-        // table.paste_tsv (the first line read as the header, the default at row 0) and through
+        // table.paste_tsv with header=true (at row 0 the default, too, unless the first line holds
+        // numbers only: test_review_table.py) and through
         // table.paste_tsv with header=false, and at A1 of a 3x3 worksheet of numbers (11..33)
         // through the GUI and table.paste_tsv header=false: the columns to the right that the
         // text does not reach keep their numbers. The strings were taken from a 9db7c1e0 build
@@ -995,7 +996,7 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             {
                 const char *text;
                 const char *gui; // describe179() after the GUI paste
-                const char *rpc; // after table.paste_tsv (header read at row 0)
+                const char *rpc; // after table.paste_tsv header=true
                 const char *rpcf; // after table.paste_tsv header=false
                 const char *guiv; // after the GUI paste into the 3x3 numbers
                 const char *rpcfv; // after table.paste_tsv header=false into the 3x3 numbers
@@ -3288,7 +3289,8 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
                 guiPaste179(gv, text);
                 const QJsonObject res = rpc.call(QStringLiteral("table.paste_tsv"),
                                                  QJsonObject { { "table", r->name() },
-                                                               { "text", text } });
+                                                               { "text", text },
+                                                               { "header", true } });
                 QCoreApplication::processEvents();
                 CHECK179(res.contains(QStringLiteral("result")),
                          "h: table.paste_tsv of '" << k.text << "' failed");
@@ -3303,7 +3305,7 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
                     const char *want;
                 } got[] = {
                     { "GUI paste", g, k.gui },
-                    { "table.paste_tsv", r, k.rpc },
+                    { "table.paste_tsv header=true", r, k.rpc },
                     { "table.paste_tsv header=false", f, k.rpcf },
                     { "GUI paste over numbers", gv, k.guiv },
                     { "table.paste_tsv header=false over numbers", fv, k.rpcfv },
