@@ -109,7 +109,7 @@ Use **Analysis → Peaks and Baseline**. In Python use `analyze_peaks`, or `batc
 | Item | Choices |
 |---|---|
 | Peak shape | `Gauss` (default in Python), `GaussAmp`, `Lorentz`, `PseudoVoigt`, `Voigt`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `DoniachSunjic` |
-| Baseline | `none`, `constant`, `linear` (default in Python), `als` (a smooth curve is found for you), `anchors` (points set by hand) |
+| Baseline | `none`, `constant`, `linear` (default in Python), `als` (a smooth curve is found for you), `anchors` (points set by hand). The `y0` of a peak in the results is the height of this baseline under the peak |
 | Shape of `PseudoVoigt`, `Voigt`, `PearsonVII` | fitted in Python and in **Batch Peak Analysis** (one value for all peaks). In the Peak Analyzer you enter it (μ = 0.5, m = 2 at first), or tick the box that fits μ |
 | Tail of `EMG` (and of `Asym2Sig` in the dialog) | not fitted; in X units (`tail_tau` in Python). "Auto" is half the typical peak width |
 | Also | automatic peak finding, spin-orbit doublets for XPS, 2D peaks in a matrix (`m.analyze_2d_peaks()`) |
@@ -174,12 +174,16 @@ Use the **Statistics** menu.
 
 In a two-way ANOVA, a combination of factors without data changes how the main effects are calculated (Type II sums of squares). The heading of the result table then says "empty cells: Type II SS".
 
+An empty statistic with a note means that it is infinite: the values within each group do not vary.
+
+Above 5000 values, the p value of the Shapiro-Wilk test is approximate, and normality is decided by the Anderson-Darling test. Passing-Bablok regression takes at most 10,000 rows, because it uses every pair of points; use a part of the rows if you have more.
+
 ## 8. Gadgets and digitizer
 
 Choose one from the **Gadgets** menu and a box appears on the graph. Move the box and the result changes at once.
 
 - Available: region statistics, quick fit, quick peaks, integration, derivative, interpolation, FFT, intersections, rise time, 2D integration and others
-- Cursors: a vertical cursor that reads the same X in all layers, and a delta cursor for the difference between two points
+- Cursors: a vertical cursor that reads the same X in all layers, and a delta cursor for the difference between two points. On a date axis they show the date, and the difference in days (`d`)
 - To finish: **Clear Active Gadget / ROI**
 
 **Tools → Digitizer (Extract Data from Image)...** reads numbers from an image of a graph. Mark four points on the axes (or three, or two), and it follows the colour of the curve.
