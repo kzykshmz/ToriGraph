@@ -1412,6 +1412,7 @@ ExtraPlotTypes::plotProbability(ApplicationWindow *app, Table *t, const QString 
     tbl->column(3)->setLongName(seriesDisplayName);
     tbl->column(5)->setLongName(fitDisplayName);
 
+    ScopedColumnFill fill(tbl->columns());
     for (int i = 0; i < n; ++i) {
         tbl->column(0)->setValueAt(i, vals[i]);
         tbl->column(1)->setValueAt(i, i + 1);
@@ -1425,6 +1426,7 @@ ExtraPlotTypes::plotProbability(ApplicationWindow *app, Table *t, const QString 
         tbl->column(4)->setValueAt(k, fitVal);
         tbl->column(5)->setValueAt(k, fitV[k]);
     }
+    fill.finish();
     if (!createPlot)
         return res;
 

@@ -423,6 +423,31 @@ private:
 ///////////////////////////////////////////////////////////////////////////
 
 ///////////////////////////////////////////////////////////////////////////
+// class MatrixReplaceCellsCmd
+///////////////////////////////////////////////////////////////////////////
+//! Replace all cells of the matrix (the undo data are as large as the matrix)
+class MatrixReplaceCellsCmd : public QUndoCommand
+{
+public:
+    //! \c columns: one vector of rowCount() values per column
+    MatrixReplaceCellsCmd(future::Matrix::Private *private_obj,
+                          const QVector<QVector<qreal>> &columns, QUndoCommand *parent = 0);
+
+    void redo() override;
+    void undo() override;
+
+private:
+    //! The private object to modify
+    future::Matrix::Private *const d_private_obj;
+    //! The cells that are not in the matrix now: the new ones before redo(), then the old ones
+    QVector<QVector<qreal>> d_columns;
+};
+
+///////////////////////////////////////////////////////////////////////////
+// end of class MatrixReplaceCellsCmd
+///////////////////////////////////////////////////////////////////////////
+
+///////////////////////////////////////////////////////////////////////////
 // class MatrixTransposeCmd
 ///////////////////////////////////////////////////////////////////////////
 //! Transpose the matrix

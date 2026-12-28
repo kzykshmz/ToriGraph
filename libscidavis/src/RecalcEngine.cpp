@@ -2500,6 +2500,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         if (!dst || nPts <= 0 || dst->numCols() < 2)
             return;
         dst->setNumRows(nPts);
+        const ScopedColumnFill fill(dst->columns());
         if (dst->column(0)) {
             if (dst->column(0)->columnMode() == SciDAVis::ColumnMode::DateTime) {
                 for (int i = 0; i < nPts; ++i)
@@ -4306,12 +4307,14 @@ void RecalcManager::copySourceXColumn(const Column *srcX, Column *dstX,
             if (auto *dstFmt = qobject_cast<DateTime2StringFilter *>(dstX->outputFilter()))
                 dstFmt->setFormat(srcFmt->format());
         }
+        ScopedColumnFill fill({ dstX });
         for (int i = 0; i < n; ++i) {
             const qint64 ms = llround((xVals[size_t(i)] - 2440587.5) * 86400000.0);
             dstX->setDateTimeAt(i, QDateTime::fromMSecsSinceEpoch(ms));
         }
     } else {
         dstX->setColumnMode(SciDAVis::ColumnMode::Numeric);
+        ScopedColumnFill fill({ dstX });
         for (int i = 0; i < n; ++i)
             dstX->setValueAt(i, xVals[size_t(i)]);
     }
@@ -4420,12 +4423,14 @@ Table *RecalcManager::writeCurveResultSheet(ApplicationWindow *app, Table *srcTa
     sheet->column(1)->setLongName(yLongName.isEmpty() ? title : yLongName);
     if (!yUnits.trimmed().isEmpty())
         sheet->column(1)->setUnits(yUnits);
+    ScopedColumnFill fill({ sheet->column(1) });
     for (int i = 0; i < n; ++i) {
         if (std::isfinite(yVals[size_t(i)]))
             sheet->column(1)->setValueAt(i, yVals[size_t(i)]);
         else
             sheet->column(1)->setInvalid(i, true);
     }
+    fill.finish();
     if (auto *d2s = qobject_cast<Double2StringFilter *>(sheet->column(1)->outputFilter())) {
         d2s->setNumericFormat('g');
         d2s->setNumDigits(6);

@@ -216,8 +216,10 @@ bool TranslateCurveTool::translateCurve(QwtPlotCurve *curve, double delta)
         undoStack->beginMacro(d_dir == Horizontal ? tr("Translate Curve Horizontally")
                                                   : tr("Translate Curve Vertically"));
     }
+    ScopedColumnFill fill({ column });
     for (const QPair<int, double> &w : writes)
         column->setValueAt(w.first, w.second);
+    fill.finish();
     if (undoStack)
         undoStack->endMacro();
     d_app->updateCurves(tab, col_name);

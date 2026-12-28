@@ -628,8 +628,10 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
             future::Table *ft = tbl->d_future_table;
             if (ft)
                 ft->beginMacro(trMath("Subtract Straight Line"));
+            ScopedColumnFill fill({ yCol });
             for (const QPair<int, double> &w : writes)
                 yCol->setValueAt(w.first, w.second);
+            fill.finish();
             if (ft)
                 ft->endMacro();
             dc->loadData();
@@ -813,9 +815,11 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
     if (!t)
         return nullptr;
 
+    ScopedColumnFill fill(t->columns());
     for (int r : noSdRows)
         for (int c : { 2, 3, 4 })
             t->column(c)->setInvalid(r, true);
+    fill.finish();
 
     if (outTable)
         *outTable = t;
@@ -3927,6 +3931,7 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
     tbl->setColPlotDesignation(2, SciDAVis::X);
     tbl->setColPlotDesignation(3, SciDAVis::Y);
 
+    ScopedColumnFill fill(tbl->columns());
     for (int r = 0; r < N; ++r) {
         tbl->column(0)->setValueAt(r, colHv[static_cast<size_t>(r)]);
         tbl->column(1)->setValueAt(r, colTauc[static_cast<size_t>(r)]);
@@ -3939,6 +3944,7 @@ CurveMathTools::TaucResult CurveMathTools::createTaucPlot(
         tbl->column(2)->setInvalid(r, true);
         tbl->column(3)->setInvalid(r, true);
     }
+    fill.finish();
 
     MultiLayer *ml = app->newGraph(makeUniqueTableName(app, QStringLiteral("TaucPlot")));
     res.plot = ml;

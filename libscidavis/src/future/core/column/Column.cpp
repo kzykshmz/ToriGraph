@@ -198,6 +198,8 @@ bool Column::copy(const AbstractColumn *source, int source_start, int dest_start
         return false;
     if (num_rows == 0)
         return true;
+    if (Private *fill = fillTarget())
+        return fill->copy(source, source_start, dest_start, num_rows);
     const Column *srcCol = qobject_cast<const Column *>(source);
     if (!srcCol || (srcCol == this && source_start == dest_start)) {
         exec(new ColumnPartialCopyCmd(d_column_private, source, source_start, dest_start, num_rows));
@@ -349,6 +351,44 @@ QString Column::formattedAxisTitle(UnitFormat fmt) const
     return QString("%1 (%2)").arg(base, u);
 }
 
+Column::Private *Column::fillTarget()
+{
+    if (!d_filling)
+        return nullptr;
+    if (!d_fill) {
+        const IntervalAttribute<bool> validity = d_column_private->validityAttribute();
+        void *data = d_column_private->dataPointer();
+        switch (dataType()) {
+        case SciDAVis::TypeDouble:
+            d_fill.reset(new Column(name(), *static_cast<QVector<qreal> *>(data), validity));
+            break;
+        case SciDAVis::TypeQString:
+            d_fill.reset(new Column(name(), *static_cast<QStringList *>(data), validity));
+            break;
+        case SciDAVis::TypeQDateTime:
+            d_fill.reset(new Column(name(), *static_cast<QList<QDateTime> *>(data), validity));
+            break;
+        }
+    }
+    return d_fill->d_column_private;
+}
+
+bool Column::beginFill()
+{
+    if (d_filling)
+        return false;
+    d_filling = true;
+    return true;
+}
+
+void Column::endFill()
+{
+    d_filling = false;
+    const std::unique_ptr<Column> filled = std::move(d_fill);
+    if (filled)
+        exec(new ColumnFullCopyCmd(d_column_private, filled.get()));
+}
+
 void Column::clear()
 {
     exec(new ColumnClearCmd(d_column_private));
@@ -371,6 +411,10 @@ void Column::clearMasks()
 
 void Column::setInvalid(Interval<int> i, bool invalid)
 {
+    if (Private *fill = fillTarget()) {
+        fill->setInvalid(i, invalid);
+        return;
+    }
     exec(new ColumnSetInvalidCmd(d_column_private, i, invalid));
 }
 
@@ -383,6 +427,11 @@ void Column::setInvalid(const QList<Interval<int>> &intervals)
 {
     if (intervals.isEmpty())
         return;
+    if (Private *fill = fillTarget()) {
+        for (const Interval<int> &iv : intervals)
+            fill->setInvalid(iv, true);
+        return;
+    }
     IntervalAttribute<bool> validity = d_column_private->validityAttribute();
     validity.setValues(intervals);
     exec(new ColumnReplaceValidityCmd(d_column_private, validity));
@@ -449,13 +498,21 @@ void Column::clearFormulas()
 
 void Column::setTextAt(int row, const QString &new_value)
 {
-    if (row >= 0 && dataType() == SciDAVis::TypeQString)
+    if (!(row >= 0 && dataType() == SciDAVis::TypeQString))
+        return;
+    if (Private *fill = fillTarget())
+        fill->setTextAt(row, new_value);
+    else
         exec(new ColumnSetTextCmd(d_column_private, row, new_value));
 }
 
 void Column::replaceTexts(int first, const QStringList &new_values)
 {
-    if (first >= 0 && !new_values.isEmpty() && dataType() == SciDAVis::TypeQString)
+    if (!(first >= 0 && !new_values.isEmpty() && dataType() == SciDAVis::TypeQString))
+        return;
+    if (Private *fill = fillTarget())
+        fill->replaceTexts(first, new_values);
+    else
         exec(new ColumnReplaceTextsCmd(d_column_private, first, new_values));
 }
 
@@ -471,25 +528,41 @@ void Column::setTimeAt(int row, const QTime &new_value)
 
 void Column::setDateTimeAt(int row, const QDateTime &new_value)
 {
-    if (row >= 0 && dataType() == SciDAVis::TypeQDateTime)
+    if (!(row >= 0 && dataType() == SciDAVis::TypeQDateTime))
+        return;
+    if (Private *fill = fillTarget())
+        fill->setDateTimeAt(row, new_value);
+    else
         exec(new ColumnSetDateTimeCmd(d_column_private, row, new_value));
 }
 
 void Column::replaceDateTimes(int first, const QList<QDateTime> &new_values)
 {
-    if (first >= 0 && !new_values.isEmpty() && dataType() == SciDAVis::TypeQDateTime)
+    if (!(first >= 0 && !new_values.isEmpty() && dataType() == SciDAVis::TypeQDateTime))
+        return;
+    if (Private *fill = fillTarget())
+        fill->replaceDateTimes(first, new_values);
+    else
         exec(new ColumnReplaceDateTimesCmd(d_column_private, first, new_values));
 }
 
 void Column::setValueAt(int row, double new_value)
 {
-    if (row >= 0 && dataType() == SciDAVis::TypeDouble)
+    if (!(row >= 0 && dataType() == SciDAVis::TypeDouble))
+        return;
+    if (Private *fill = fillTarget())
+        fill->setValueAt(row, new_value);
+    else
         exec(new ColumnSetValueCmd(d_column_private, row, new_value));
 }
 
 void Column::replaceValues(int first, const QVector<qreal> &new_values)
 {
-    if (first >= 0 && !new_values.isEmpty() && dataType() == SciDAVis::TypeDouble)
+    if (!(first >= 0 && !new_values.isEmpty() && dataType() == SciDAVis::TypeDouble))
+        return;
+    if (Private *fill = fillTarget())
+        fill->replaceValues(first, new_values);
+    else
         exec(new ColumnReplaceValuesCmd(d_column_private, first, new_values));
 }
 

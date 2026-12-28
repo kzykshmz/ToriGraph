@@ -5337,14 +5337,16 @@ void Table::setCell(int row, int col, double val)
     Column *colPtr = column(col);
     if (!colPtr)
         return;
-    if (d_future_table) {
+    const bool ownMacro = d_future_table && !colPtr->isFilling(); // else an empty command per cell
+    if (ownMacro)
         d_future_table->beginMacro(tr("%1: change cell value(s)").arg(name()));
+    if (d_future_table) {
         d_future_table->setMixedCellTextWithUndo(colPtr, row, QString());
     } else {
         future::Table::setMixedCellText(colPtr, row, QString());
     }
     colPtr->setValueAt(row, val);
-    if (d_future_table)
+    if (ownMacro)
         d_future_table->endMacro();
 }
 
@@ -5363,10 +5365,11 @@ void Table::setText(int row, int col, const QString &text)
     Column *colPtr = column(col);
     if (!colPtr)
         return;
-    if (d_future_table)
+    const bool ownMacro = d_future_table && !colPtr->isFilling(); // else an empty command per cell
+    if (ownMacro)
         d_future_table->beginMacro(tr("%1: change cell value(s)").arg(name()));
     colPtr->asStringColumn()->setTextAt(row, text);
-    if (d_future_table)
+    if (ownMacro)
         d_future_table->endMacro();
 }
 

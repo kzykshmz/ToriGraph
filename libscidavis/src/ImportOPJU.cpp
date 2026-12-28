@@ -3092,10 +3092,12 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                 }
                 if (anyValidDate) {
                     col->setColumnMode(SciDAVis::ColumnMode::DateTime);
+                    ScopedColumnFill fill({ col });
                     for (int r = 0; r < nRows; ++r) {
                         if (parsedDates[r].isValid())
                             col->setDateTimeAt(r, parsedDates[r]);
                     }
+                    fill.finish();
                     setDateFormat(col);
                     populatedDate = true;
                 }

@@ -3917,7 +3917,9 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
         const int fileVersion = d_file_version;
         QElapsedTimer t;
         t.start();
-        // read and set table values
+        // read the values; the matrix gets them in one step
+        const int matRows = w->numRows(), matCols = w->numCols();
+        std::vector<double> cells(size_t(matRows) * size_t(matCols), 0.0);
         for (; line != flist.end() && *line != "</data>"; line++) {
             if (!safeW || !safeApp || !safeSelf)
                 return nullptr;
@@ -3926,17 +3928,17 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
                 continue;
             bool okRow = false;
             int row = fields[0].toInt(&okRow);
-            if (!okRow || row < 0)
+            if (!okRow || row < 0 || row >= matRows)
                 continue;
-            for (int col = 0; col < cols && col + 1 < fields.size(); col++) {
+            for (int col = 0; col < matCols && col + 1 < fields.size(); col++) {
                 QString cell = fields[col + 1];
                 if (cell.isEmpty())
                     continue;
 
                 bool okCell = false;
                 const double value = legacyNumber(safeApp.data(), fileVersion, cell, &okCell);
-                safeW->setCell(row, col,
-                               okCell ? value : std::numeric_limits<double>::quiet_NaN());
+                cells[size_t(row) * size_t(matCols) + size_t(col)] =
+                        okCell ? value : std::numeric_limits<double>::quiet_NaN();
             }
             if (t.elapsed() > 1000) {
                 QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
@@ -3945,6 +3947,7 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
                 t.start();
             }
         }
+        safeW->replaceCells(cells);
 
         return safeW.data();
     } else {
@@ -4160,6 +4163,7 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
         QElapsedTimer t;
         t.start();
         QApplication::setOverrideCursor(Qt::WaitCursor);
+        ScopedColumnFill fill(w->columns());
         if (line != flist.end()) {
             for (line++; line != flist.end() && *line != "</data>";
                  line++) { // read and set table values
@@ -4210,6 +4214,7 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
                 }
             }
         }
+        fill.finish();
         QApplication::restoreOverrideCursor();
         renameBlocker.reset();
 

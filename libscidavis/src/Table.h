@@ -237,6 +237,14 @@ public slots:
     {
         return d_future_table ? d_future_table->column(index) : nullptr;
     }
+    //! All columns, e.g. for a ScopedColumnFill
+    QList<Column *> columns() const
+    {
+        QList<Column *> list;
+        for (int c = 0; d_future_table && c < d_future_table->columnCount(); ++c)
+            list.append(d_future_table->column(c));
+        return list;
+    }
     //! Return the column determined by the given name
     /**
      * This method should not be used unless absolutely necessary.

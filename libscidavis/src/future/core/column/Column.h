@@ -35,6 +35,7 @@
 #include "lib/IntervalAttribute.h"
 #include "lib/XmlStreamReader.h"
 #include "core/datatypes/NumericDateTimeBaseFilter.h"
+#include <QPointer>
 #include <memory>
 
 class QString;
@@ -342,6 +343,15 @@ public:
     virtual void replaceValues(int first, const QVector<qreal> &new_values) override;
     //@}
 
+    //! \name Writing many cells one by one (see ScopedColumnFill)
+    //@{
+    //! Collect the cells written from now on; false if they are being collected already
+    bool beginFill();
+    //! Write the collected cells in one Undo command with one dataChanged()
+    void endFill();
+    bool isFilling() const { return d_filling; }
+    //@}
+
     //! \name XML related functions
     //@{
     //! Save the column as XML
@@ -382,6 +392,12 @@ private:
     Private *d_column_private;
     ColumnStringIO *d_string_io;
 
+    bool d_filling = false;
+    //! The content of the column with the cells written since beginFill(); null before the first one
+    std::unique_ptr<Column> d_fill;
+    //! The private data that takes the cells while the column is filled, otherwise null
+    Private *fillTarget();
+
     void init();
     template<class D>
     void initPrivate(std::unique_ptr<D>, IntervalAttribute<bool>);
@@ -420,6 +436,42 @@ private:
     Column *d_owner;
     bool d_setting;
     QString d_to_set;
+};
+
+//! Writes the cells set one by one in a scope in one step per column
+/**
+ * Each setValueAt(), setTextAt(), setDateTimeAt() or setInvalid() is an Undo command and a
+ * dataChanged(), which visits every open graph: 100,000 rows took up to a minute. While the
+ * columns are filled these calls (also through asStringColumn() and Table::setCell()/setText())
+ * only collect the cells. The columns still show their old content; finish() writes the new one.
+ * Do not change the mode or the number of rows of the columns in between.
+ */
+class ScopedColumnFill
+{
+public:
+    explicit ScopedColumnFill(const QList<Column *> &columns)
+    {
+        for (Column *col : columns) {
+            if (col && col->beginFill())
+                d_columns.append(col);
+        }
+    }
+    ~ScopedColumnFill() { finish(); }
+    //! Write the cells now, before the columns are read or plotted
+    void finish()
+    {
+        const QList<QPointer<Column>> columns = d_columns;
+        d_columns.clear();
+        for (const QPointer<Column> &col : columns) {
+            if (col)
+                col->endFill();
+        }
+    }
+    ScopedColumnFill(const ScopedColumnFill &) = delete;
+    ScopedColumnFill &operator=(const ScopedColumnFill &) = delete;
+
+private:
+    QList<QPointer<Column>> d_columns;
 };
 
 #endif

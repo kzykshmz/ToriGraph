@@ -173,6 +173,7 @@ void Correlation::addResultCurve()
     int n = rows / 2;
 
     std::vector<double> x_temp(rows), y_temp(rows);
+    ScopedColumnFill fill({ d_table->column(cols), d_table->column(cols2) });
     for (int i = 0; i < rows; i++) {
         x_temp[i] = i - n;
 
@@ -184,6 +185,7 @@ void Correlation::addResultCurve()
         d_table->column(cols)->setValueAt(i, x_temp[i]);
         d_table->column(cols2)->setValueAt(i, y_temp[i]);
     }
+    fill.finish();
 
     QStringList l = d_table->colNames().filter(tr("Lag"));
     QString id = QString::number((int)l.size() + 1);

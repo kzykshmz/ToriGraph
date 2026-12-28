@@ -506,6 +506,7 @@ Table *materializeStatsSheetInOriginMode(ApplicationWindow *app, Table *src, Tab
         dstCol->setLongName(ln);
         if (!srcCol->units().trimmed().isEmpty())
             dstCol->setUnits(srcCol->units());
+        const ScopedColumnFill fill({ dstCol });
         for (int r = 0; r < ts->numRows() && r < sheet->numRows(); ++r) {
             if (srcCol->isInvalid(r)) {
                 dstCol->setInvalid(r, true);
@@ -3287,10 +3288,12 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             if (!resolvedYCol)
                 return false;
             safeT->d_future_table->beginMacro(ApplicationWindow::tr("Subtract Baseline"));
+            ScopedColumnFill fill({ resolvedYCol });
             for (const QPair<int, double> &w : writes) {
                 if (w.first >= 0 && w.first < resolvedYCol->rowCount())
                     resolvedYCol->setValueAt(w.first, w.second);
             }
+            fill.finish();
             safeT->d_future_table->endMacro();
             if (st->g)
                 st->g->replot();
