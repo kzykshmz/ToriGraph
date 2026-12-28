@@ -107,7 +107,7 @@ void LinearScale::calculate()
     for (i = 1; i <= majorintervals_p; ++i) {
         double t = double(i) / majorintervals_p;
         runningval = mstart_p + t * interval;
-        if (runningval > stop_p)
+        if (runningval > stop_p + 1e-9 * (stop_p - start_p)) // 6 * 0.05 is a little above 0.3
             break;
         if (isPracticallyZero(mstart_p, -t * interval)) // prevent rounding errors near 0
             runningval = 0.0;

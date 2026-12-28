@@ -6,6 +6,9 @@ using namespace Qwt3D;
 
 namespace {
 
+//! Part of an interval by which an end may miss a tic: 0.3 / 0.05 is 5.999999999999999.
+const double kRounding = 1e-9;
+
 double floorExt(int &exponent, double x, std::vector<double> &sortedmantissi)
 {
     if (!std::isfinite(x) || x == 0.0) {
@@ -119,7 +122,7 @@ double LinearAutoScaler::anchorvalue(double start, double m, int n)
     double q = start / stepval;
     if (!std::isfinite(q))
         return start;
-    double anchor = stepval * ceil(q);
+    double anchor = stepval * ceil(q - kRounding);
     if (!std::isfinite(anchor))
         return start;
     return anchor;
@@ -156,7 +159,7 @@ int LinearAutoScaler::segments(int &l_intervals, int &r_intervals, double start,
         return 0;
     }
 
-    r_intervals = (int)floor(delta); // right side intervals
+    r_intervals = (int)floor(delta + kRounding); // right side intervals
 
     delta = (anchor - start) / val;
     if (!std::isfinite(delta) || fabs(delta) > 1e8) {
@@ -165,7 +168,7 @@ int LinearAutoScaler::segments(int &l_intervals, int &r_intervals, double start,
         return 0;
     }
 
-    l_intervals = (int)floor(delta); // left side intervals
+    l_intervals = (int)floor(delta + kRounding); // left side intervals
 
     return r_intervals + l_intervals;
 }
