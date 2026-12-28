@@ -1772,6 +1772,60 @@ void pasteAtOtherZoom236(ApplicationWindow *w)
     }
 }
 
+// 236z: OK in the geometry dialog, with nothing changed, gives back the geometry it was opened
+// with, also outside the page and larger than 2000 px.
+void imageGeometry236(ApplicationWindow *w)
+{
+    for (const QRect &r : { QRect(20, 30, 200, 100), QRect(-120, -45, 300, 90), QRect(-5000, 6000, 5200, 2600) }) {
+        ImageDialog d(w);
+        QRect got;
+        QObject::connect(&d, &ImageDialog::setGeometry,
+                         [&](int x, int y, int width, int height) { got = QRect(x, y, width, height); });
+        d.setOrigin(r.topLeft());
+        d.setSize(r.size());
+        QMetaObject::invokeMethod(&d, "accept");
+        check236(got == r, QStringLiteral("236z: %1 %2, %3 x %4 became %5 %6, %7 x %8")
+                                   .arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())
+                                   .arg(got.x()).arg(got.y()).arg(got.width()).arg(got.height()));
+    }
+    ImageDialog d(w);
+    d.setOrigin(QPoint(10, 10));
+    d.setSize(QSize(100, 100));
+    int negative = 0;
+    for (QSpinBox *b : d.findChildren<QSpinBox *>())
+        negative += b->minimum() < 0;
+    check236(negative == 2, QStringLiteral("236z: a negative position cannot be typed"));
+
+    // The fields of the inspector do not change an image that is larger than their usual range.
+    Table *t = table236(w, { { 1, 2, 3, 4 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    QImage img(60, 40, QImage::Format_ARGB32);
+    img.fill(Qt::blue);
+    ImageMarker *im = g->addImage(img);
+    im->setRect(-2500, -2600, 6000, 5000);
+    Graph::GraphSelection sel;
+    sel.kind = Graph::GraphSelection::ImageAnnotation;
+    sel.primaryId = g->imageMarkerKeys().first();
+    g->setCurrentSelection(sel, false);
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabLegend);
+    QVector<QSpinBox *> boxes;
+    for (QSpinBox *b : dock->findChildren<QSpinBox *>())
+        if (b->suffix() == QLatin1String(" px") && b->isVisible())
+            boxes << b;
+    const QRect before = im->rect();
+    check236(boxes.size() == 4, QStringLiteral("236z: %1 fields for the image").arg(boxes.size()));
+    if (boxes.size() == 4) {
+        boxes.at(0)->setValue(boxes.at(0)->value() + 7);
+        pump236();
+        const QRect after = im->rect();
+        check236(after == before.translated(7, 0),
+                 QStringLiteral("236z: inspector, X + 7: %1 %2, %3 x %4 became %5 %6, %7 x %8")
+                         .arg(before.x()).arg(before.y()).arg(before.width()).arg(before.height())
+                         .arg(after.x()).arg(after.y()).arg(after.width()).arg(after.height()));
+    }
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1814,6 +1868,7 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
             pageZoom236(w);
             pasteAtOtherZoom236(w);
         }
+        imageGeometry236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;
