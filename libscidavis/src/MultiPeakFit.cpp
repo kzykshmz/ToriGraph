@@ -3933,10 +3933,25 @@ Table *MultiPeakFit::batchAnalyzeCurves(ApplicationWindow *app, Graph *g,
     const QString profStr = profileDisplayName(profile);
     QString batchXU, batchYU;
     bool haveUnits = false;
+    auto addRowWithoutPeak = [&](const QString &curveTitle) {
+        BatchPeakRow row;
+        row.curveName = curveTitle;
+        row.peakIdx = 0;
+        row.profileStr = profStr;
+        allRows.push_back(row);
+    };
 
     for (const QString &curveTitle : curveTitles) {
         if (curveTitle.isEmpty() || g->curveIndex(curveTitle) < 0)
             continue;
+        if (const auto *dc = dynamic_cast<DataCurve *>(g->curve(g->curveIndex(curveTitle)))) {
+            Column *xCol = nullptr, *yCol = nullptr;
+            dc->resolveColumns(xCol, yCol);
+            if (yCol && yCol->columnMode() == SciDAVis::ColumnMode::Text) {
+                addRowWithoutPeak(curveTitle); // the numbers of the categories are no signal
+                continue;
+            }
+        }
 
         MultiPeakFit mpf(app, g, profile, 1);
         mpf.d_silent = true;
@@ -3949,6 +3964,9 @@ Table *MultiPeakFit::batchAnalyzeCurves(ApplicationWindow *app, Graph *g,
             haveUnits = (!batchXU.isEmpty() || !batchYU.isEmpty());
         }
 
+        double scale = 0.0;
+        for (double y : mpf.d_y)
+            scale = std::max(scale, std::abs(y));
         mpf.setBaselineMode(baseMode);
         if (baseMode != BaselineZero)
             mpf.subtractBaselineFromData();
@@ -3968,6 +3986,16 @@ Table *MultiPeakFit::batchAnalyzeCurves(ApplicationWindow *app, Graph *g,
 
         auto summary = mpf.computePeakSummary(res);
         double r2Val = mpf.rSquare();
+        // A curve without a peak still got one: of no height, with all of the area and R² = 1.
+        const auto range = std::minmax_element(mpf.d_y.cbegin(), mpf.d_y.cend());
+        const double least = 1e-9 * (*range.second - *range.first) + 1e-13 * scale;
+        summary.erase(std::remove_if(summary.begin(), summary.end(),
+                                     [least](const PeakSummaryRow &s) {
+                                         return !(least > 0.0 && std::abs(s.height) > least);
+                                     }),
+                      summary.end());
+        if (summary.empty())
+            addRowWithoutPeak(curveTitle);
         for (const auto &s : summary) {
             BatchPeakRow row;
             row.curveName = curveTitle;
@@ -4026,8 +4054,15 @@ Table *MultiPeakFit::batchAnalyzeCurves(ApplicationWindow *app, Graph *g,
     for (int i = 0; i < nRows; ++i) {
         const auto &r = allRows[size_t(i)];
         tbl->column(0)->setTextAt(i, r.curveName);
-        tbl->column(1)->setValueAt(i, r.peakIdx);
         tbl->column(2)->setTextAt(i, r.profileStr);
+        if (r.peakIdx == 0) { // no peak
+            for (int col = 1; col < 13; ++col) {
+                if (col != 2)
+                    tbl->column(col)->setInvalid(i, true);
+            }
+            continue;
+        }
+        tbl->column(1)->setValueAt(i, r.peakIdx);
         tbl->column(3)->setValueAt(i, r.center);
         tbl->column(4)->setValueAt(i, r.fwhm);
         tbl->column(5)->setValueAt(i, r.height);

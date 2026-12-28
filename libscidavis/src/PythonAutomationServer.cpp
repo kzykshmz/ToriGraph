@@ -1968,7 +1968,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "res = app.analyze_peaks(graph=g, profile='PseudoVoigt', baseline='als')" },
     { "analysis.batch_peaks", "analysis",
       "Session.batch_peaks(table=None, x_col=None, y_cols=None, *, profile='Gauss', baseline='linear')",
-      "Run automated peak deconvolution across a batch of Y columns.",
+      "Run automated peak deconvolution across a batch of Y columns. A column without a peak has one row with empty values.",
       "graph:str=''; table:str=''; x_col:int|str=null; y_cols:list=null; profile:str='Gauss'; baseline:str='linear'; allow_negative:bool=false; layer:int=null",
       "app.batch_peaks(tbl, 'TwoTheta', ['S1', 'S2', 'S3'])" },
 

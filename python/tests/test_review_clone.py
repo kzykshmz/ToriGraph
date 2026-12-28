@@ -249,3 +249,26 @@ def test_batch_clone_with_a_column_named_like_its_table(tg_app: tg.Session) -> N
         assert _curves(tg_app, g.name)[0]["y_max"] == top
         (name,), _ = _clone(g, t)
         assert _curves(tg_app, name)[0]["y_max"] == top
+
+
+def test_batch_peaks_reports_no_peak_where_there_is_none(tg_app: tg.Session) -> None:
+    """A constant column had a peak with 100 % of the area and R2 = 1."""
+    tg_app.call("app.new_project", force=True)
+    x = np.linspace(0, 100, 301)
+    peak = 10 * np.exp(-4 * np.log(2) * ((x - 30) / 6) ** 2)
+    data = {"x": x, "p": peak + 1, "tiny": peak * 1e-9, "flat": np.full(301, 3.0), "neg": -peak}
+    t = tg_app.create_table(data, name="T")
+    rows = tg_app.batch_peaks(t, "x", ["p", "tiny", "flat", "neg"])["summary"]["data"]
+    found = {r["Curve"]: r for r in rows}
+    assert len(rows) == 4
+    for curve, height in (("T_p", 10.0), ("T_tiny", 1e-8)):
+        assert found[curve]["Center"] == pytest.approx(30.0, abs=1e-3)
+        assert found[curve]["Height"] == pytest.approx(height, rel=1e-3)
+        assert found[curve]["Peak"] == 1
+    text = tg_app.create_table({"x": x, "t": ["q"] * 301, "p": peak}, name="U")
+    rows = tg_app.batch_peaks(text, "x", ["t", "p"])["summary"]["data"]
+    assert [r["Curve"] for r in rows] == ["U_t", "U_p"] and rows[1]["Center"] == pytest.approx(30.0)
+    found["U_t"] = rows[0]
+    for curve in ("T_flat", "T_neg", "U_t"):
+        values = {k: v for k, v in found[curve].items() if k not in ("Curve", "Profile")}
+        assert all(v is None for v in values.values()), json.dumps(found[curve])
