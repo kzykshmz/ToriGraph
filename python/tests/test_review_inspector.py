@@ -455,3 +455,27 @@ def test_arrow_width_is_not_rounded(app: tg.Session, tmp_path: Path, width: floa
     assert widths(g, "first.sciprj") == (width, width)
     code = g.to_python_script()
     assert f"width={width}," in next(s for s in code.splitlines() if ".add_arrow(" in s)
+
+
+# -- R10 leads ----------------------------------------------------------------------------------
+
+
+def test_tick_format_replaces_category_names_for_good(app: tg.Session, tmp_path: Path) -> None:
+    """R10 lead: names replaced by numbers came back when the project was opened again."""
+    app.create_table(name="C", data={"asRolled": [1, 2, 3, 4], "T6": [2, 4, 5, 7]})
+    g = app.plot_box("C", ["asRolled", "T6"])
+
+    def draw(gr: tg.GraphProxy, name: str) -> bytes:
+        gr.export(str(tmp_path / name), dpi=100)
+        return (tmp_path / name).read_bytes()
+
+    names = draw(g, "names.png")
+    g.set_axis("x", tick_format="f", precision=1)
+    numbers = draw(g, "numbers.png")
+    assert numbers != names
+    g.undo()
+    assert draw(g, "undone.png") == names
+    g.redo()
+    assert draw(g, "redone.png") == numbers
+    g = _reopen(app, g, tmp_path / "numbers.sciprj")
+    assert draw(g, "opened.png") == numbers

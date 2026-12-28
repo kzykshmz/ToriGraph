@@ -1919,6 +1919,70 @@ void curvePageTexts236(ApplicationWindow *w)
     dock->setOriginProObjectManagerMode(managerMode);
 }
 
+// 236ac: names given to an axis do not come back after another source of the labels was chosen.
+void oldNamesGone236(ApplicationWindow *w)
+{
+    Table *words = w->newTable(w->generateUniqueName(QStringLiteral("Words236")), 3, 2);
+    words->setColumnType(0, SciDAVis::ColumnMode::Text);
+    words->setText(0, 0, QStringLiteral("one"));
+    words->setText(1, 0, QStringLiteral("two"));
+    words->setText(2, 0, QStringLiteral("three"));
+    const int x = QwtPlot::xBottom;
+    enum { Column, Numeric, Header, Inspector, Cases };
+    for (int bars : { 0, 1 }) {
+        for (int c = 0; c < Cases; ++c) {
+            Table *t = table236(w, { { 5, 6, 7 } });
+            MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, bars ? Graph::VerticalBars : Graph::Line);
+            Graph *g = ml->activeGraph();
+            g->setCategoryLabels(x, { QStringLiteral("asRolled"), QStringLiteral("T6"), QStringLiteral("T7") });
+            Plot *p = g->plotWidget();
+            const auto show = [&](Graph::AxisType type, const QString &info, Table *source) {
+                g->showAxis(x, type, info, source, true, p->getMajorTicksType()[x], p->getMinorTicksType()[x],
+                            true, g->axisColor(x), p->axisLabelFormat(x), p->axisLabelPrecision(x),
+                            g->labelsRotation(x), 0, QString(), g->axisNumbersColor(x));
+            };
+            const auto shown = [&](Graph *of) {
+                QStringList l;
+                for (int i = 1; i <= 3; ++i)
+                    l << label236(of, x, i);
+                return l.join(QLatin1Char('|'));
+            };
+            const QString before = ml->captureUndoSnapshot();
+            if (c == Column)
+                show(Graph::AxisType::Txt, words->colName(0), words);
+            else if (c == Numeric)
+                show(Graph::AxisType::Numeric, QString(), nullptr);
+            else if (c == Header)
+                show(Graph::AxisType::ColHeader, words->name(), words);
+            else {
+                GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+                selectAxis236(dock, x);
+                for (QComboBox *cb : dock->findChildren<QComboBox *>()) {
+                    const int at = cb->findData(words->colName(0));
+                    if (at >= 0 && cb->findData(QStringLiteral("__custom__")) >= 0) {
+                        cb->setCurrentIndex(at);
+                        emit cb->activated(at);
+                    }
+                }
+            }
+            pump236();
+            const QString chosen = shown(ml->activeGraph());
+            const QString what = QStringLiteral("236ac: bars %1, case %2: ").arg(bars).arg(c);
+            check236(!chosen.contains(QLatin1String("T6")), what + QStringLiteral("the names stay: ") + chosen);
+            if (c != Inspector)
+                ml->pushUndoSnapshot(QStringLiteral("labels"), before);
+            ml->undoStack()->undo();
+            pump236();
+            g = ml->activeGraph();
+            check236(shown(g).contains(QLatin1String("T6")), what + QStringLiteral("Undo: ") + shown(g));
+            ml->undoStack()->redo();
+            pump236();
+            g = ml->activeGraph();
+            check236(shown(g) == chosen, what + QStringLiteral("%1 is %2 after Undo and Redo").arg(chosen, shown(g)));
+        }
+    }
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1964,6 +2028,7 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         imageGeometry236(w);
         opacityKeepsFill236(w);
         curvePageTexts236(w);
+        oldNamesGone236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

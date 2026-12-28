@@ -5569,6 +5569,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             }
             const QStringList axFormulas = g->getAxesFormulas();
             const QString curFormula = (ax >= 0 && ax < axFormulas.size()) ? axFormulas[ax] : QString();
+            if (g->axesType().value(ax) == Graph::AxisType::Txt)
+                g->setCategoryLabels(ax, QStringList()); // numbers replace the names
             g->setLabelsNumericFormat(ax, fmtCode, prec, curFormula);
         }
 
