@@ -253,7 +253,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 
 | メソッド | 働き |
 |---|---|
-| `app.smooth(method="savgol", *, graph, curve, table, x_col, y_col, window, poly_order, span, lambda_, sigma, lambda=100)`<br><sub>signal.smooth</sub> | 平滑化（`savgol`、`fft`、`average`、`median`、`lowess`、`whittaker`、`gaussian`） |
+| `app.smooth(method="savgol", *, graph, curve, table, x_col, y_col, window, poly_order, span, lambda_, sigma, lambda=100)`<br><sub>signal.smooth</sub> | 平滑化（`savgol`、`fft`、`average`、`median`、`lowess`、`whittaker`、`gaussian`）。`gaussian` の `sigma` は点の数で、`window` を省くと両側 4 `sigma` まで使う |
 | `app.savgol_derivative(*, order=1, window=9, poly_order=3, graph, curve)`<br><sub>signal.savgol_derivative</sub> | Savitzky-Golay 微分（1〜3 次） |
 | `app.fft(*, graph, curve, table, real_col, imag_col, sampling, inverse, normalize, shift)`<br><sub>signal.fft</sub> | 1 次元 FFT・逆 FFT |
 | `app.fft_filter(*, filter_type="lowpass", cutoff=1, high_cutoff, graph)`<br><sub>signal.fft_filter</sub> | FFT フィルタ（`lowpass`、`highpass`、`bandpass`、`bandblock`） |

@@ -253,7 +253,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 
 | Method | What it does |
 |---|---|
-| `app.smooth(method="savgol", *, graph, curve, table, x_col, y_col, window, poly_order, span, lambda_, sigma, lambda=100)`<br><sub>signal.smooth</sub> | Smoothing (`savgol`, `fft`, `average`, `median`, `lowess`, `whittaker`, `gaussian`). |
+| `app.smooth(method="savgol", *, graph, curve, table, x_col, y_col, window, poly_order, span, lambda_, sigma, lambda=100)`<br><sub>signal.smooth</sub> | Smoothing (`savgol`, `fft`, `average`, `median`, `lowess`, `whittaker`, `gaussian`). `sigma` of `gaussian` is in points; without `window` it reaches 4 `sigma` to each side. |
 | `app.savgol_derivative(*, order=1, window=9, poly_order=3, graph, curve)`<br><sub>signal.savgol_derivative</sub> | Savitzky-Golay derivative (1st to 3rd). |
 | `app.fft(*, graph, curve, table, real_col, imag_col, sampling, inverse, normalize, shift)`<br><sub>signal.fft</sub> | 1D FFT or inverse FFT. |
 | `app.fft_filter(*, filter_type="lowpass", cutoff=1, high_cutoff, graph)`<br><sub>signal.fft_filter</sub> | FFT filter (`lowpass`, `highpass`, `bandpass`, `bandblock`). |

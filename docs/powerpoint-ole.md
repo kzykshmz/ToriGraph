@@ -70,7 +70,7 @@ with tg.launch() as app:
     g1.to_pptx("single.pptx", box=(2.5, 3.0, 14.0), overwrite=True)
 ```
 
-- `replace=True` finds the place where the graph of the same name was put before and replaces it. The position, size and stacking order you set in PowerPoint are kept.
+- `replace=True` finds the place where the graph of the same name was put before and replaces it. The position, size and stacking order you set in PowerPoint are kept. If the graph is in the file several times, each mention of it in `graphs` updates one copy, in slide order; a warning names the copies left over.
 - To replace a picture in a template, give the slide number and the shape name, for example `replace=[(2, "Picture 3")]`.
 - The other arguments are in the [cheat sheet](cheatsheet.md#7-powerpoint).
 

@@ -19,7 +19,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Tensile curves with unloading**; Young's modulus in Python for ksi, psi, kN/mm² or kgf/mm² → [Tensile tests](#tensile-tests)
 - **Imported files**: first row, decimal commas, two-digit years. **`3,125` typed into a field** became 3125 → [Import and decimal commas](#import-and-decimal-commas)
 - **Numbers at the ends of an axis** (101350 shown as 1.014e+05) → [Figures](#figures)
-- **Fine heat maps, labels at lines or peaks, error bars from text** → [Figures](#figures)
+- **Heat maps and contours from XYZ columns**, fine heat maps, labels at lines or peaks, error bars from text → [Figures](#figures)
+- **Gaussian smoothing with a `sigma` above about 1; values typed into formula columns or sorted with them** → [Signals](#signals-curves-and-column-formulas)
 - **3D graphs with a "logarithmic" axis** → [3D graphs](#3d-graphs)
 - **Formula columns that use another worksheet**: perhaps empty → [Lost data](#lost-data-and-files-that-did-not-open)
 
@@ -39,18 +40,21 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Standard errors** were wrong or missing for collinear predictors, breakpoints of piecewise fits, 3D surface fits with very small or large X and Y, and peaks beyond X = 5e6 (also the centre). Odds ratios beyond the range of numbers read 1.4e+217.
 - **`compare_datasets` and global fits from Python** without `curves` counted fit curves as data.
 - **Two curves with the same Y but different X columns**: an analysis of the second used the first.
+- **Fit curves of narrow peaks** were drawn with too few points and did not reach the top (54 of 2300 in one test). The fitted values were right. In older projects repeat the fit.
 - **Unreadable entries** in the Kissinger, Peak Analyzer and implicit fit dialogs counted as 0 or were skipped.
 - **Very small numbers** (below about 1e-9, such as lengths in m) could give wrong values, no peaks or an empty plot in many analyses.
 
 #### Statistics
 
-- **Weibull analysis** counted rows with an empty, masked or unknown status as failures. **Kaplan-Meier** did not know words such as `Failure` and `Censored` and drew S = 1. In Weibull graphs with rank regression, ± is only the error of the line, not the larger sampling error.
+- **Weibull analysis** counted rows with an empty, masked or unknown status as failures. **Kaplan-Meier** did not know words such as `Failure` and `Censored` and drew S = 1; it counted any other word as censored. In Weibull graphs with rank regression, ± is only the error of the line, not the larger sampling error.
 - **Two-way ANOVA** gave wrong F and p when a combination of factors had no data (now Type II sums of squares).
 - **No scatter within the groups**: ANOVA and t tests showed invented statistics (t = ±1000000, F = 1e12). The cell is now empty.
 - **Shapiro-Wilk above 5000 values** left out values and could call other distributions normal. The normality table had the standard deviation in the `p_value` column.
 - **Two-sample t-test against a difference other than 0**: "Diff − H0" and its confidence interval did not subtract H0. t and p were right.
 - **Quantile regression** below 0.01 or above 0.99 used 0.01 or 0.99. **Passing-Bablok** results could differ slightly for data with decimals.
 - **Statistics on Rows** (menu) included the X and error columns.
+- **Numbers stored in a text column**: `anova_oneway` and box plots left the column out without a word; most other statistics refused it. Text such as `n/a` counted as 0 in multiple and logistic regression, ROC, correlation, Q-Q, Pareto and ternary plots.
+- **Kaplan-Meier with one group** gave a log-rank p of 1 (now none).
 
 #### Tensile tests
 
@@ -59,14 +63,16 @@ Corrections of 1.1.0. Each line names what was affected.
 
 #### Signals, curves and column formulas
 
-- **Values written into a formula column** (Replace, Delete, Python and others) were lost at the next recalculation.
+- **Values written into a formula column** (typed dates and texts, Replace, Delete, graph tools, Python and others) were lost at the next recalculation. Sorting did not move them with their row, and one failing formula emptied the whole column.
+- **Gaussian smoothing** with a given `sigma` always used 7 points, so a larger `sigma` changed almost nothing. LOWESS used at least 2 % of the points.
 - **Formulas**: `erfz` and other special functions gave empty cells for results near 0. `asinh` and `atanh` were wrong for large negative or very small numbers, `round` beyond 15 decimals. Columns renamed to `e`, `pi`, `i` or `j` were read as the constant or row number. Running sums missed new values.
 - **FFT**: wrong phase for descending X; shifted frequencies for a given interval with empty Y cells. FFT, correlation and convolution of columns took empty cells as 0 and used masked ones.
 - **Filters**: 2D Gaussian (sigma above 21) and median (radius above 32) smoothed too little, decimation above 32 let false signals through, and IIR cutoffs below 1/2000 or just below half of the sampling rate were changed.
 - **Integration between limits that are not data points** stopped at the last points inside (16 instead of 18 in one test).
 - **Gadgets**: Quick Sigmoidal gave a wrong EC50 on a logarithmic X axis. Others left out points above or below the box, took empty cells as 0, or read values beyond the end of a curve.
 - **Find Y at X** gave a value between the branches of a loop. **Mean of curves** gave SD = 0 where only one curve had data.
-- **Convolution** of columns added a false spike at the end. **Translate** moved only the last term of a function.
+- **Convolution** of columns added a false spike at the end. **Translate** moved only the last term of a function, and left X where Y was empty.
+- **Move and Remove Bad Data Points** could change the wrong row when a legend or text was selected, or act on another panel after Pointer or Esc. Enter without a chosen point moved data to 0.
 - **Convert to Matrix and ternary plots** used the digits shown (usually 6) and 0 for empty cells. Text pasted into a matrix became 0.
 - **Matrix coordinates**: Apply rounded them to 10 decimals and cut them at 1e12.
 
@@ -81,8 +87,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Error bars from a text column** (`±0.5`) showed the row number.
 - **From Python**: box, violin and histogram plots of data given in the call left out the first group without `cols`. 100 % stacked bars had an axis up to 136 %.
 - **Labels at lines, arrows or peaks** (Bland-Altman, PCA, XRD, 2D peaks, significance) were moved away by presets and Automatic Layout.
+- **Axis ranges that you set** were widened by `plot_waterfall` and Automatic Layout.
+- **Axis titles** became "X / %" or "Y / MPa" when a mean or smoothed curve was added.
 - **Heat maps** were up to 1/8 of a cell out of place, correlation matrices 1/4. Exports of fine matrices lost single cells and small peaks: export them again.
-- **Maps from XYZ columns** turned into stripes when X and Y had very different ranges.
+- **Heat maps, contours and 3D surfaces from XYZ columns**: values on a grid were averaged with all others. They are now used as they are. Maps also turned into stripes when X and Y had very different ranges.
 - **Masked cells** were used in XYZ maps, Q-Q, Pareto, polar, ternary, grouped box and colour scatter plots. Q-Q and Pareto used only the digits shown.
 - **The wrong worksheet** could be drawn (stacked, bubble, scatter matrix, grouped box, polar) with another window active. Multi-panel and bubble plots ignored selected rows.
 - **Wrong place**: confidence ellipses of right-axis curves, stacked bars without X, stacked areas not starting at 0, example k-points in VASP bands.
@@ -95,6 +103,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Decimal commas in data**: with Japanese or English number settings, `0,125` became 125 when pasted or converted from text. With German settings, `1,234` became 1234, and analyses read the text `0.125` as 125.
 - **Decimal commas in fields**: with German settings, `3,125` typed in the Object Manager or a mini toolbar became 3125, and OK in the arrow dialog could move the arrow.
 - **Two-digit years** were put in the 1900s (now 1950 to 2049), and `26/12/24` was always read day first.
+- **Headers such as `DSC/(mW/mg)` or `;2θ`** kept the `/` or `;` in the name.
 - **Columns named `sigma`, `sigma_y` and the like** were taken as errors and not plotted.
 - **CSV, text, Excel**: names or a first record such as `A1, N/A, N/A` could be lost, and `Al 7075` was split. Reading the file again (`Ctrl+4`) turned `007` into 7.
 - **Origin files**: missing matrix cells became 0. From `.opju`, sheets were merged, rows of 0 added, names shifted, text columns, matrices and milliseconds lost. Some `.opj` files with foreign letters in their path did not open.
@@ -110,6 +119,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Exports**: of `Data` and `data` only one was kept, `fig:2.png` was empty, printed worksheets lost wide columns and long texts, TeX tables everything after `%`.
 - **Worksheets**: OK in the properties cut tables at 1,000,000 rows, Fill Down wrote to other columns too, and changing a curve to bars deleted its error bars.
 - **From Python**: `True` / `False` became empty cells; one of two DataFrame columns with the same name was lost.
+- **Closing a window** with the same name as a folder removed the folder from the list.
+- **Preferences**: changed together with the language, other settings were lost. The look of a graph that you only viewed became the default for new graphs.
 - **Notes**: Delete Selection, or Undo in a note just opened, deleted all text.
 - **After an Origin import**, commands for your `Book1` could act on the imported one.
 - **Dialogs and templates**: 3D settings, axis titles, formats, limits and category names could be lost or copied to other axes. Templates changed `_` in names to `-` and lost settings.
@@ -119,6 +130,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **The axis type "logarithmic"** only wrote powers of ten and never took the logarithm. The numbers are wrong unless your data are log10 values. It is now called "10^n (data are log10)".
 - **Axis ranges that you set** were lost after an edit, as were ticks, smooth lines and projection. Set the range once more in older projects; empty both limits (`"auto"` in Python) to follow the data.
 - **From Python**: single peaks could vanish in tables of more than about 1500 rows, and axis ranges were ignored.
+- **Saved pictures** above 3200 pixels had the wrong size in mm, slides and copies only the resolution of the screen, and transparent JPEG and BMP a black background.
 - **Missing cells** were drawn. **Ribbons** were not at their X values.
 - **Wrong pictures**: a needle-thin box (repair: **Graph → Fit frame to window**), nothing for X near 1e-15, too wide bars for Z near 1e6, cut SVG, turned `.eps`.
 
@@ -130,7 +142,7 @@ Corrections of 1.1.0. Each line names what was affected.
 #### Graphs and windows
 
 - **Tick numbers, names and dates** no longer overlap (some are left out or turned). **Legends** no longer cover data; an axis or page can grow for this.
-- **A frame with a fixed shape** keeps it when axes, titles or the legend change. Creating another graph no longer fixes the shape of the one before.
+- **A frame with a fixed shape** keeps it when axes, titles or the legend change, and layers placed by hand or linked return to their place. Creating another graph no longer fixes the shape of the one before.
 - **Undo** takes back a whole action, not one cell of a result. Result sheets that an edit does not recalculate are marked `[Stale]`.
 - **Kept as you set them**: a label angle of 0°, logarithmic axes with a break, right axis colours, the order of objects, contour and column widths.
 - **Presets**: OK in the unchanged options gave 85 mm graphs 22 pt text. The ISIJ preset sets 11/10/9 pt, not the 10/9/8 of its button.
@@ -152,6 +164,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Shifted curves**: `x_min`, `x_max` and the `x` of `lookup_xy` are values of the data. On a logarithmic axis `quick_sigmoidal` names the slope `dx_SlopeWidth_log10X`.
 - **`import_csv`** keeps a first row with a date, and `Run,1,2` below names, as data; use `header=True` for names.
 - **Writing into a table** (`set_cell`, `set_column`, `set_data_dict`, `paste_tsv`) removes the formula from those rows.
+- **Titles set from Python** draw `s^{-1}` and `H_{2}O` as superscript and subscript, like axis titles.
+- **3D graphs**: `.eps` gives a PDF with a warning, as for 2D graphs. A result with less than the requested dpi has a `warning`.
+- **`to_pptx(replace=True)`** updates one copy of a graph for each time you name it, in slide order, and warns about copies left over.
 - **`fit_polynomial`** writes the equation only with `show_legend=True`; `legend=False` works in `plot_stacked_bars`; `set_curve_style(y_axis=...)` also moves the error bars.
 
 #### Documentation
@@ -170,7 +185,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **除荷を含む引張試験**と、応力が ksi、psi、kN/mm²、kgf/mm² のときの Python のヤング率 → [引張試験](#引張試験)
 - **読み込んだファイル**の 1 行目、小数点のカンマ、2 桁の年。**入力欄に打った `3,125`** が 3125 になっていた場合 → [読み込みと小数点のカンマ](#読み込みと小数点のカンマ)
 - **軸の端の数字**（101350 が 1.014e+05 と表示）→ [図](#図)
-- **細かいヒートマップ、線やピークを指すラベル、文字の列から付けたエラーバー** → [図](#図)
+- **XYZ の列から描いたヒートマップと等高線**、細かいヒートマップ、線やピークを指すラベル、文字の列から付けたエラーバー → [図](#図)
+- **`sigma` を 1 より大きくしたガウシアン平滑化**と、**式の列に手で入れた値や、並べ替えた式の列** → [信号処理](#信号処理曲線の計算列の式)
 - **軸の種類を「対数」にした 3D グラフ** → [3D グラフ](#3d-グラフ)
 - **別のワークシートを参照する式の列**：空になっていることがあります → [失われたデータ](#失われたデータと開けなかったファイル)
 
@@ -190,18 +206,21 @@ Corrections of 1.1.0. Each line names what was affected.
 - **標準誤差**：互いに比例するような説明変数、折れ線フィットの折れ点、X と Y がとても小さいか大きい 3D 曲面フィット、X が 5e6 を超えるピーク（中心も）で、誤っているか出ませんでした。数値で表せないオッズ比は 1.4e+217 と出ていました。
 - **Python の `compare_datasets` とグローバルフィット**：`curves` を省くと、フィット曲線もデータに数えていました。
 - **Y の列が同じで X の列が違う 2 本の曲線**：2 本目の解析に 1 本目を使っていました。
+- **細いピークのフィット曲線**：描く点が足りず、頂上まで届いていませんでした（ある試験で 2300 のところ 54）。フィットの値は正しい値でした。以前のプロジェクトでは、フィットをやり直してください。
 - **読めない入力**：Kissinger 解析、ピークアナライザ、陰関数フィットの画面で、0 とみなすか飛ばしていました。
 - **とても小さい数値**（およそ 1e-9 以下。m で書いた長さなど）：多くの解析で、値が誤る、ピークが見つからない、図が空になることがありました。
 
 #### 統計
 
-- **ワイブル解析**：破壊か打ち切りかの欄が空、マスク、または読めない語の行を、破壊と数えていました。**Kaplan-Meier** は `Failure` や `Censored` などを読めず、生存率がずっと 1 でした。順位回帰のワイブルの図の ± は回帰直線だけの誤差で、標本のばらつきによる誤差はもっと大きくなります。
+- **ワイブル解析**：破壊か打ち切りかの欄が空、マスク、または読めない語の行を、破壊と数えていました。**Kaplan-Meier** は `Failure` や `Censored` などを読めず、生存率がずっと 1 でした。知らない語は打ち切りに数えていました。順位回帰のワイブルの図の ± は回帰直線だけの誤差で、標本のばらつきによる誤差はもっと大きくなります。
 - **二元配置分散分析**：因子の組み合わせにデータのないものがあると、F 値と p 値が誤っていました（今は Type II の平方和）。
 - **群内にばらつきのないデータ**：分散分析と t 検定が、t = ±1000000 や F = 1e12 という架空の値を出していました。今は空欄です。
 - **5000 個を超えるデータの Shapiro-Wilk 検定**：一部の値を除いて計算し、正規分布でないデータを正規と判定することがありました。正規性の表では、`p_value` の列に標準偏差が入っていました。
 - **0 以外の差と比べる 2 標本 t 検定**：「Diff − H0」とその信頼区間から H0 が引かれていませんでした。t 値と p 値は正しい値でした。
 - **分位点回帰**：0.01 より小さい、または 0.99 より大きい分位点を、0.01 か 0.99 で計算していました。**Passing-Bablok 回帰**：小数のデータで、結果がわずかに違うことがありました。
 - **行の統計**（メニュー）：X と誤差の列まで計算に入っていました。
+- **文字の列に入っている数値**：`anova_oneway` と箱ひげ図は、その列を黙って除いていました。ほかの統計の多くはエラーになっていました。重回帰とロジスティック回帰、ROC、相関、Q-Q、パレート図、三角図は、`n/a` のような文字を 0 としていました。
+- **1 群だけの Kaplan-Meier**：ログランク検定の p を 1 と出していました（今は値なし）。
 
 #### 引張試験
 
@@ -210,14 +229,16 @@ Corrections of 1.1.0. Each line names what was affected.
 
 #### 信号処理、曲線の計算、列の式
 
-- **式のある列に書き込んだ値**（置換、削除、Python など）：次の再計算で失われていました。
+- **式のある列に書き込んだ値**（手で入れた日付や文字、置換、削除、グラフのツール、Python など）：次の再計算で失われていました。並べ替えでは行と一緒に動かず、式の 1 つが計算できないと列全体が空になっていました。
+- **ガウシアン平滑化**：`sigma` を指定しても窓がいつも 7 点で、大きくしてもほとんど変わりませんでした。LOWESS は、小さい `span` でも点の 2 % を使っていました。
 - **式**：`erfz` などの特殊関数は、結果が 0 に近いと空のセルを返していました。`asinh` と `atanh` は大きい負の数やとても小さい数で、`round` は 15 桁を超える指定で誤っていました。名前を `e`、`pi`、`i`、`j` に変えた列は、定数や行番号として読まれていました。累積和は、新しい値を読めていませんでした。
 - **FFT**：X が大きい順のデータでは、位相が誤っていました。間隔を指定し、Y に空のセルがあると、周波数がずれていました。列の FFT、相関、畳み込みでは、空のセルを 0 とし、マスクしたセルも使っていました。
 - **フィルタ**：行列のガウシアン（sigma が 21 超）とメディアン（半径が 32 超）は平滑化が弱すぎ、32 分の 1 より粗い間引きでは実際にない信号が混じりました。IIR の遮断周波数は、サンプリング周波数の 1/2000 未満と、半分にごく近い値が変えられていました。
 - **測定点と測定点の間を限界にした積分**：内側の点までしか積分していませんでした（ある試験で 18 が 16）。
 - **ガジェット**：X が対数軸のとき、クイックシグモイドの EC50 が誤っていました。ほかのガジェットでは、枠の上下の点を除く、空のセルを 0 とする、曲線の外でも値を示す、という誤りがありました。
 - **指定 X に対する Y**：ループになった曲線で、行きと帰りの間の値を返していました。**曲線の平均**：曲線が 1 本しかない範囲の標準偏差が 0 でした。
-- **列の畳み込み**：最後に、実際にはないピークが付いていました。**曲線移動**：数式の曲線では、最後の項しか動いていませんでした。
+- **列の畳み込み**：最後に、実際にはないピークが付いていました。**曲線移動**：数式の曲線では、最後の項しか動いていませんでした。Y が空の行の X は、動かずに残っていました。
+- **データ点の移動と、異常データ点の除去**：凡例や文字を選んだままだと、違う行を書き換えることがありました。ポインタや Esc の後も、別のパネルで働き続けることがありました。点を選ばずに Enter を押すと、データが 0 に動いていました。
 - **行列へ変換、三角図**：表示された桁（ふつう 6 桁）の値を使い、空のセルを 0 にしていました。行列に貼り付けた文字も 0 でした。
 - **行列の座標**：「適用」で、小数 10 桁に丸め、1e12 で切っていました。
 
@@ -232,8 +253,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **文字の列から付けたエラーバー**（`±0.5`）：行番号を誤差として描いていました。
 - **Python から**：データを直接渡した箱ひげ図、バイオリン図、ヒストグラムで `cols` を省くと、最初の群が抜けていました。100 % 積み上げ棒の軸は 136 % まで伸びていました。
 - **線、矢印、ピークを指すラベル**（Bland-Altman、主成分分析、XRD、2 次元ピーク、有意差）：プリセットや自動レイアウトで、離れた場所に動いていました。
+- **自分で決めた軸の範囲**：`plot_waterfall` と自動レイアウトが広げていました。
+- **軸の題**：平均や平滑化の曲線を加えると、「X / %」や「Y / MPa」に変わっていました。
 - **ヒートマップ**：最大で 1/8 セル、相関行列では 1/4 セルずれていました。細かい行列の書き出しでは、1 セルだけの点や小さな極大が消えていました。書き出し直してください。
-- **XYZ の列から描く図**：X と Y の範囲が大きく違うと、縞模様になっていました。
+- **XYZ の列から描くヒートマップ、等高線、3D 曲面**：格子状に並んだデータでも、すべての点の平均で値を作り直していたので、値がゆがんでいました。今は測定値をそのまま使います。X と Y の範囲が大きく違うと、縞模様になっていました。
 - **マスクしたセル**：XYZ の図、Q-Q、パレート図、極座標、三角図、グループ別の箱ひげ図、色付き散布図で使われていました。Q-Q とパレート図は、表示された桁の値で計算していました。
 - **別のワークシート**：ほかの窓が手前にあると、積み上げ、バブル、散布図行列、グループ別の箱ひげ図、極座標で描かれることがありました。複数パネルとバブルチャートは、行の選択を無視していました。
 - **位置の誤り**：右軸の曲線の信頼楕円、X のない積み上げ棒、0 から始まらない積み上げ面、VASP のバンド図に残る例の k 点。
@@ -246,6 +269,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **データの小数点のカンマ**：日本語や英語の数値設定では、貼り付けたり文字から変換したりした `0,125` が 125 になっていました。ドイツ語の設定では、`1,234` が 1234 になり、解析が文字の `0.125` を 125 と読んでいました。
 - **入力欄の小数点のカンマ**：ドイツ語などの設定では、オブジェクトマネージャやミニツールバーに打った `3,125` が 3125 になり、矢印の設定画面で OK を押すと矢印が動くことがありました。
 - **2 桁の年**：1900 年代と読んでいました（今は 1950〜2049 年）。`26/12/24` は、いつも日が先とみなしていました。
+- **`DSC/(mW/mg)` や `;2θ` のような見出し**：列名に `/` や `;` が残っていました。
 - **`sigma`、`sigma_y` などの名前の列**：誤差とみなされ、描かれませんでした。
 - **CSV、テキスト、Excel**：列名や、`A1, N/A, N/A` のような 1 件目のデータが失われることがあり、`Al 7075` は 2 つに分かれていました。元ファイルの読み直し（`Ctrl+4`）では、`007` が 7 になっていました。
 - **Origin のファイル**：行列の欠損セルが 0 になっていました。`.opju` では、シートが 1 つにまとまり、0 の行が付き、列名がずれ、文字の列、行列、ミリ秒が失われていました。`.opj` は、パスに Windows の言語にない文字があると開けないことがありました。
@@ -261,6 +285,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **書き出し**：`Data` と `data` は片方しか残らず、`fig:2.png` は空でした。ワークシートの印刷では幅に入らない列と長い文字が、TeX の表では `%` から後ろが失われていました。
 - **ワークシート**：プロパティの OK で 100 万行を超えた行が消え、下方向へのコピーは選んでいない列にも書き込み、曲線を棒に変えるとエラーバーが消えていました。
 - **Python から**：`True` / `False` が空のセルになり、DataFrame の同じ名前の 2 列は片方しか残りませんでした。
+- **フォルダと同じ名前の窓**：閉じると、一覧からフォルダが消えていました。
+- **環境設定**：言語と一緒に変えた設定が失われていました。見ただけのグラフの体裁が、新しいグラフの既定になっていました。
 - **ノート**：**選択範囲を削除** と、開いた直後の「元に戻す」で、本文がすべて消えていました。
 - **Origin のファイルを取り込んだ後**：自分の `Book1` への操作が、取り込んだ `Book1` に向くことがありました。
 - **設定画面とテンプレート**：3D の設定、軸の題、書式、範囲、項目名が、失われたり、ほかの軸に写ったりしていました。テンプレートでは、名前の `_` が `-` に変わり、設定の一部が失われていました。
@@ -270,6 +296,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **軸の種類の「対数 (Log10)」**：10 のべき乗で書くだけで、対数を計算していませんでした。データが log10 の値でなければ、軸の数字は誤りです。名前を「10^n(データは log10)」に変えました。
 - **自分で決めた軸の範囲**：データを直すと失われていました。目盛り、線の滑らかさ、投影も同じです。以前のプロジェクトでは、範囲をもう一度指定してください。両端を空欄にすると（Python では `"auto"`）、データに合わせます。
 - **Python から**：約 1500 行を超える表で 1 点だけのピークが消えることがあり、軸の範囲の指定が効いていませんでした。
+- **保存した画像**：3200 画素を超えると mm の寸法が誤っていました。スライドとコピーは画面の細かさしかなく、背景を透明にした JPEG と BMP は黒くなっていました。
 - **欠損セル** まで描いていました。**リボン** は X の値の位置にありませんでした。
 - **図の誤り**：針のように細い箱（**グラフ → 枠をウィンドウに合わせる** で直ります）、X が 1e-15 程度のときの空の図、Z が 1e6 程度のときの太すぎる棒、端の切れた SVG、回った `.eps`。
 
@@ -281,7 +308,7 @@ Corrections of 1.1.0. Each line names what was affected.
 #### グラフと画面
 
 - **目盛りの数字、項目名、日付** が重ならなくなりました（一部を省くか傾けます）。**凡例** がデータに重ならなくなり、そのために軸やページが広がることがあります。
-- **縦横比を固定した枠** は、軸、題、凡例を変えても形を保ちます。別のグラフを作っても、前のグラフの縦横比が固定されなくなりました。
+- **縦横比を固定した枠** は、軸、題、凡例を変えても形を保ちます。手で置いたレイヤーと、軸を連動させたレイヤーは、元の場所に戻ります。別のグラフを作っても、前のグラフの縦横比が固定されなくなりました。
 - **「元に戻す」** の 1 回で、結果のセル 1 つではなく、操作全体が戻ります。データを直しても計算し直さない結果のワークシートには `[Stale]` が付きます。
 - **設定したとおりに残るもの**：0° にしたラベルの角度、途中を省略した対数軸、右軸の色、図形の重なり順、等高線の太さ、列の幅。
 - **プリセット**：オプションの画面で何も変えずに OK を押すと、85 mm のグラフの文字が 22 pt になっていました。ISIJ のプリセットの文字は 11/10/9 pt です（ボタンの説明は 10/9/8 pt となっていました）。
@@ -303,6 +330,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **ずらして並べた曲線**：`x_min`、`x_max` と `lookup_xy` の `x` は、元のデータの値です。X が対数軸の `quick_sigmoidal` では、傾きの名前が `dx_SlopeWidth_log10X` です。
 - **`import_csv`** は、日付のある 1 行目と、列名の下の `Run,1,2` のような行を、データとして読みます。列名なら `header=True` を指定してください。
 - **表への書き込み**（`set_cell`、`set_column`、`set_data_dict`、`paste_tsv`）は、書き込んだ行の式を外します。
+- **Python で付けたグラフの題** の `s^{-1}` や `H_{2}O` は、軸の題と同じく上付き、下付きになります。
+- **3D グラフ**：`.eps` を指定すると、2D と同じく PDF と警告になります。指定より低い dpi になったときは、結果に `warning` が入ります。
+- **`to_pptx(replace=True)`** は、同じグラフを 1 回渡すごとに、スライドの順に 1 か所ずつ差し替えます。残った分は警告で知らせます。
 - **`fit_polynomial`** が式を書くのは `show_legend=True` のときだけです。`plot_stacked_bars` で `legend=False` が効きます。`set_curve_style(y_axis=...)` は、エラーバーも一緒に移します。
 
 #### ドキュメント

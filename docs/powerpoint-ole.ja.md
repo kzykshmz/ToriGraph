@@ -70,7 +70,7 @@ with tg.launch() as app:
     g1.to_pptx("single.pptx", box=(2.5, 3.0, 14.0), overwrite=True)
 ```
 
-- `replace=True` は、前に同じ名前のグラフを置いた場所を探して差し替えます。PowerPoint で動かした位置や大きさ、重なり順はそのままです。
+- `replace=True` は、前に同じ名前のグラフを置いた場所を探して差し替えます。PowerPoint で動かした位置や大きさ、重なり順はそのままです。同じグラフが何か所にもあるときは、`graphs` に書いた回数だけ、スライドの順に差し替えます。残った分は警告で知らせます。
 - 雛形の図を置き換えるときは、スライド番号と図形の名前で指定します。例：`replace=[(2, "Picture 3")]`
 - ほかの引数は [設定早見表](cheatsheet.ja.md#7-powerpoint) にあります。
 

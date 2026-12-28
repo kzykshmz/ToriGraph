@@ -140,7 +140,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 | Set the page size | **Format → Page Setup...** | `g.set_page_size(85, 60, unit="mm", dpi=600)` | `unit` is `mm` (default), `cm`, `inch` or `px`; `dpi=300` |
 | Set the size of the frame around the plot | Inspector **Overall**, "Plot Frame Size (at 100%)" | `g.set_page_size(85, 60, frame_width=50, frame_height=35)` | in mm, 5 to 1000; drawn smaller if the page has no room for the labels |
 | Fix the aspect ratio | **Format → Graph Aspect Ratio** | `g.set_aspect_ratio(1.0)` | 1.0 = square; kept when axes or the legend change, with a smaller frame if needed |
-| Fix margins and overlaps | **Graph → Automatic Layout** | `g.auto_layout()` | `dry_run=True` only reports |
+| Fix margins and overlaps | **Graph → Automatic Layout** | `g.auto_layout()` | `dry_run=True` only reports. An axis range that you set stays if it shows any data |
 | Add a panel | **Graph → New Layer (Axes)** | `g.add_layer()` | |
 | Arrange panels | **Graph → Arrange Layers...** | `g.arrange_layers(1, 2)` (1 row, 2 columns) | `share_x=True`: one X range per column; `share_y=True`: one Y range per row; the range then stays as it is when the data changes |
 | Merge separate graphs | **Graph → Merge Graph Windows...** | `app.merge_graphs(["Graph1", "Graph2"], cols=2)` | `rows` or `cols` alone is enough |
@@ -167,6 +167,8 @@ EPS and PS cannot be written. If you ask Python for `.eps` you get a PDF named `
 | Transparent background | drop the white background | `transparent` | off |
 
 **Image size in pixels** is width in mm ÷ 25.4 × dpi. 85 mm at 600 dpi gives about 2008 px, 175 mm at 600 dpi about 4134 px. An image can have at most 200 million pixels: a page of 185 × 185 mm can be saved with up to 1941 dpi. If the limit is passed, the message names the highest possible dpi.
+
+**3D graphs** use 72 to 600 dpi and at most 3200 px on the longer side. If that is less than you asked for, the result has a `warning`.
 
 **Fine heat maps** are saved in full detail, so PDF, SVG and EMF files can have several MB.
 
