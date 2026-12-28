@@ -1923,3 +1923,24 @@ def test_auto_layout_keeps_a_range_that_zooms_in(rt: RoundTrip) -> None:
     g.auto_layout()
     (x_range, (low, high)) = ranges(g)
     assert x_range == (0, 4) and low <= 1 and high >= 8
+
+
+@pytest.mark.parametrize("page", [None, (180, 90)])
+def test_page_with_a_linked_top_axis_reopens_the_same(rt: RoundTrip, page: Any) -> None:
+    """R8-regrlayout-2: 176 x 176 px panels were 169 x 176 px after opening the project."""
+    app = rt.app
+    x = list(range(31))
+    app.create_table("Top", data={"x": x, "a": x, "b": [v * v for v in x]})
+    g = app.plot_xy("Top", "x", "a", graph_name="top")
+    g.add_layer()
+    g.add_curve("Top", "b", x_col="x", layer=1)
+    g.arrange_layers(1, 2)
+    app.call("graph.add_linked_layer", graph="top", link_x=True, right_y=False, parent_layer=1)
+    g.add_curve("Top", "a", x_col="x", layer=2)
+    if page:
+        g.set_page_size(*page)
+    g.set_axis("top", layer=0, enabled=True, show_labels=True)
+    frames = [frame for _, frame in _places(app, "top")]
+    app.save_project(str(rt.path))
+    app.open_project(str(rt.path), force=True)
+    assert [frame for _, frame in _places(app, "top")] == frames

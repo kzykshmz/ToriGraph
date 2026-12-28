@@ -2502,8 +2502,13 @@ void Plot::updateLayout()
                 const int maxDist = (axis == QwtPlot::xBottom || axis == QwtPlot::xTop) ? 8 : 6;
                 sw->setBorderDist(qMin(sDist, maxDist), qMin(eDist, maxDist));
             } else {
+                // The others have no minimum: Graph::updateSecondaryAxis() may have left the one
+                // of the bottom axis on the top axis, which moved the frame of a linked layer
+                // that has only a top axis.
                 if (axis == QwtPlot::xBottom)
                     sw->setMinBorderDist(10, 28);
+                else
+                    sw->setMinBorderDist(0, 0);
                 int sDist = 0, eDist = 0;
                 sw->getBorderDistHint(sDist, eDist);
                 sw->setBorderDist(sDist, eDist);
