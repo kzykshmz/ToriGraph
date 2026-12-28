@@ -1357,9 +1357,9 @@ def run_persona_4_ai_agent_autonomy(
     g28 = app.plot_xy(t_sab, "Cycles_Log", "StressAmp", style="line_symbol", graph_name="Atlas_Fig28_AutoHealed")
     g28.isij_style()
     # Deliberately sabotage axis range & disabled right axis title & overlapping callout
-    g28.set_axis("y", lim=[420.0, 480.0])  # clips data severely
+    g28.set_axis("y", lim=[560.0, 620.0])  # shows none of the data
     g28.set_axis("right", title="Orphan Disabled Right Axis", enabled=False)
-    g28.add_text("Endurance limit, <i>σ</i><sub>w</sub> = 300 MPa", x=4.5, y=450.0)
+    g28.add_text("Endurance limit, <i>σ</i><sub>w</sub> = 300 MPa", x=4.5, y=590.0)
     pre_warns = g28.diagnose_layout()
     pre_codes = {w["code"] for w in pre_warns}
     assert "CURVE_CLIPPED_BY_AXIS" in pre_codes and "DISABLED_AXIS_HAS_TITLE_OR_CURVE" in pre_codes, pre_codes

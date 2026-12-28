@@ -1796,6 +1796,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 double dMin = std::numeric_limits<double>::infinity();
                 double dMax = -std::numeric_limits<double>::infinity();
                 int countPts = 0;
+                int shownPts = 0;
 
                 for (int ci = 0; ci < g->curves(); ++ci) {
                     QwtPlotCurve *c = g->curve(ci);
@@ -1848,6 +1849,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         dMin = std::min(dMin, loV);
                         dMax = std::max(dMax, hiV);
                         ++countPts;
+                        if (plt->axisScaleDiv(ax)->contains(v))
+                            ++shownPts;
                     }
                 }
                 if (countPts <= 0 || !std::isfinite(dMax - dMin))
@@ -1871,6 +1874,9 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 const double curLo = std::min(rawLo, rawHi);
                 const double curHi = std::max(rawLo, rawHi);
                 if (dMin >= curLo && dMax <= curHi)
+                    continue;
+                // A range the user chose to show a part of the data is not a mistake.
+                if (shownPts > 0 && g->isAxisRangeUserFixed(ax))
                     continue;
 
                 double newLo = curLo;

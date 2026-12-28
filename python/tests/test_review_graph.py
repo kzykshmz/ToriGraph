@@ -1903,3 +1903,23 @@ def test_page_size_leaves_the_final_layout(rt: RoundTrip, tmp_path: Path) -> Non
                 # refused if the export had modified the project
                 app.open_project(str(tmp_path / "table.sciprj"))
     assert seen >= {-35, -90}
+
+
+def test_auto_layout_keeps_a_range_that_zooms_in(rt: RoundTrip) -> None:
+    """R7-docsreader-2: auto_layout before the export showed all of the data again."""
+
+    def ranges(g: tg.GraphProxy) -> List[Tuple[float, float]]:
+        return [(rt.axis(g.name, a)["min"], rt.axis(g.name, a)["max"]) for a in ("x", "y")]
+
+    g = rt.app.plot_xy(rt.table, "x", "y", graph_name="zi")
+    g.apply_style_preset("isij_85mm")
+    g.set_axis("x", lim=(0, 4), step=1)
+    g.set_axis("y", lim=(0, 4), step=1)
+    g.auto_layout()
+    assert ranges(g) == [(0, 4), (0, 4)]
+    assert "CURVE_CLIPPED_BY_AXIS" in {w["code"] for w in g.diagnose_layout()}
+    # a range without any data is still a mistake
+    g.set_axis("y", lim=(600, 800))
+    g.auto_layout()
+    (x_range, (low, high)) = ranges(g)
+    assert x_range == (0, 4) and low <= 1 and high >= 8
