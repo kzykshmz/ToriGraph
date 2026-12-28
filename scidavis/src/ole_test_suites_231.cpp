@@ -10,6 +10,7 @@
 
 #include "ApplicationWindow.h"
 #include "FirstRunGuide.h"
+#include "future/matrix/future_Matrix.h"
 #include "Graph3D.h"
 #include "GraphInspectorDock.h"
 #include "ImageMarker.h"
@@ -749,6 +750,35 @@ void logColorRange231(ApplicationWindow *w)
     ml->askOnCloseEvent(false);
     ml->close();
 }
+
+// 231m: numbers without tabs are pasted into a matrix cell by cell, as into a worksheet.
+void matrixPasteText231()
+{
+    const auto cells = [](const char *text) {
+        QStringList rows;
+        for (const QStringList &row : future::Matrix::splitPastedText(QString::fromUtf8(text)))
+            rows << row.join(QLatin1Char('|'));
+        return rows.join(QLatin1Char('/'));
+    };
+    const QList<QPair<const char *, const char *>> cases = {
+        { "1\t2\n3\t4", "1|2/3|4" },
+        { "1 2\n3 4", "1|2/3|4" },
+        { "  1.5   -2e3\r\n\r\n10    4", "1.5|-2e3//10|4" },
+        { "1.5,2.5\n3.5,4.5", "1.5|2.5/3.5|4.5" },
+        { "1;2;3\n4;5;6", "1|2|3/4|5|6" },
+        // one number, and texts, stay one cell
+        { "0,5\n1,25", "0,5/1,25" },
+        { "1,234\n5,678", "1,234/5,678" },
+        { "not a number\n5", "not a number/5" },
+        { "1 2\tx y", "1 2|x y" },
+    };
+    for (const auto &c : cases) {
+        const QString got = cells(c.first);
+        if (got != QLatin1String(c.second))
+            std::cerr << "  " << c.first << " -> " << got.toStdString() << std::endl;
+        check231(got == QLatin1String(c.second), "231m: pasted text is split wrongly");
+    }
+}
 } // namespace
 
 int runSuite231ReviewColorMaps(ApplicationWindow *mw)
@@ -773,6 +803,7 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         contourLinesToTheEdge231(w);
         imageTools231(w);
         logColorRange231(w);
+        matrixPasteText231();
         lowWorkspace231(w);
         if (lang == QLatin1String("en"))
             legendOfManyCurves231(w);

@@ -30,6 +30,7 @@
  ***************************************************************************/
 #include "matrix/future_Matrix.h"
 #include "Matrix.h"
+#include "Table.h"
 #include "core/future_Folder.h"
 #include "matrixcommands.h"
 #include "table/AsciiTableImportFilter.h"
@@ -359,12 +360,10 @@ void Matrix::pasteIntoSelection()
         while (input_str.endsWith(QLatin1Char('\n')) || input_str.endsWith(QLatin1Char('\r')))
             input_str.chop(1);
         if (!input_str.isEmpty()) {
-            QList<QStringList> cell_texts;
-            QStringList input_rows(input_str.split(QRegExp("\\r\\n|\\n|\\r")));
-            input_row_count = input_rows.count();
+            const QList<QStringList> cell_texts = splitPastedText(input_str);
+            input_row_count = cell_texts.count();
             input_col_count = 0;
             for (int i = 0; i < input_row_count; i++) {
-                cell_texts.append(input_rows.at(i).split("\t"));
                 if (cell_texts.at(i).count() > input_col_count)
                     input_col_count = cell_texts.at(i).count();
             }
@@ -1062,6 +1061,33 @@ void Matrix::selectAll()
     if (!d_view)
         return;
     d_view->selectAll();
+}
+
+QList<QStringList> Matrix::splitPastedText(const QString &text)
+{
+    const QStringList lines = text.split(QRegExp("\\r\\n|\\n|\\r"));
+    QList<QStringList> rows;
+    for (const QString &line : lines)
+        rows.append(line.split(QLatin1Char('\t')));
+    const auto allNumbers = [](const QList<QStringList> &cells) {
+        double v = 0.0;
+        for (const QStringList &row : cells)
+            for (const QString &cell : row)
+                if (!cell.trimmed().isEmpty() && !parseCellText(cell, v))
+                    return false;
+        return true;
+    };
+    // "0,5" and "1,234" are one number, and a text stays one missing cell
+    if (text.contains(QLatin1Char('\t')) || allNumbers(rows))
+        return rows;
+    for (const QChar sep : { ::Table::pastedSeparator(text), QChar(QLatin1Char(' ')) }) {
+        QList<QStringList> split;
+        for (const QString &line : lines)
+            split.append(sep == QLatin1Char(' ') ? line.simplified().split(sep) : line.split(sep));
+        if (allNumbers(split))
+            return split;
+    }
+    return rows;
 }
 
 bool Matrix::parseCellText(const QString &text, double &value, bool decimalComma)

@@ -169,6 +169,9 @@ public:
     QString text(int row, int col);
     //! Number of a typed or pasted cell (the same for both); false for a text or an empty cell.
     static bool parseCellText(const QString &text, double &value, bool decimalComma = false);
+    //! The cells of pasted text, row by row: split at tabs; numbers without a tab between them
+    //! are split at ',' or ';' or at blanks, as in the worksheet.
+    static QList<QStringList> splitPastedText(const QString &text);
     using AbstractPart::copy;
     void copy(Matrix *other);
     double xStart() const;

@@ -359,6 +359,13 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         const QString decimals = paste(QStringLiteral("0,125\t1\t1,234\n1,250\t2\t2,5"));
         check234(decimals == QLatin1String("0.125 1 1.234 1.25 2 2.5"),
                  QStringLiteral("234c: decimal commas pasted as ") + decimals);
+        // without tabs, as from a text editor or a CSV file
+        const QString blanks = paste(QStringLiteral("1 2 3\n4 5 6\n"));
+        check234(blanks == QLatin1String("1 2 3 4 5 6"),
+                 QStringLiteral("234c: numbers between blanks pasted as ") + blanks);
+        const QString commas = paste(QStringLiteral("1.5,2.5\r\n3.5,4.5\r\n"));
+        check234(commas == QLatin1String("1.5 2.5 9 3.5 4.5 9"),
+                 QStringLiteral("234c: numbers between commas pasted as ") + commas);
         Matrix *m = mw->newMatrix(QStringLiteral("Empty234M"), 1, 1);
         m->setCell(0, 0, 9);
         m->setText(0, 0, QString());
