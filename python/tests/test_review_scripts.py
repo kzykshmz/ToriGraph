@@ -171,3 +171,86 @@ def test_matrix_formula_that_reads_its_own_cells(app: tg.Session, tmp_path: Path
     before, after, notes = _replay(app, m.plot_heatmap(), tmp_path)
     assert after["matrices"] == before["matrices"] == {"M": [[2, 4], [6, 8]]}
     assert len(notes) == 1
+
+
+# --- names and cells in the CSV file (R8-links-9) -------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("Strain (%)", "Stress (MPa)"),
+        ("Strain / %", "Stress / MPa"),
+        ("温度 / ℃", "応力 (MPa)"),
+        ("Strain (%)", "Strain"),
+        ("0", "100"),
+        ("x", "2024"),
+        ("#", "N"),
+        ("B", "A"),
+        ("# (1)", "# (2)"),
+        ('x, mm', 'y "q"'),
+        ("; a", "! b"),
+        ("1", "A"),
+    ],
+)
+def test_column_names_are_kept(
+    app: tg.Session, tmp_path: Path, mode: str, names: Tuple[str, str]
+) -> None:
+    t = app.create_table({names[0]: X, names[1]: [v * v for v in X]}, name="C")
+    assert [c["name"] for c in t.info()["columns"]] == list(names)
+    before, after, notes = _replay(app, app.plot_xy(t, names[0], [names[1]]), tmp_path, mode)
+    assert after == before
+    assert notes == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_units_and_long_names_are_kept(app: tg.Session, tmp_path: Path, mode: str) -> None:
+    t = app.create_table({"Strain (%)": X, "y": [v * v for v in X]}, name="C")
+    t.set_meta("Strain (%)", units="mm", long_name="Displacement")
+    t.set_meta("y", units="MPa")
+    before, after, _ = _replay(app, app.plot_xy(t, "Strain (%)", ["y"]), tmp_path, mode)
+    assert after == before
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_unusual_cells_are_kept(app: tg.Session, tmp_path: Path, mode: str) -> None:
+    n = 6
+    app.create_table(
+        {
+            "id": ["#A1", "#2", "# three", "001", "", " b "],
+            "x": [1.0, None, 3.0, 4.0, 5.0, 6.0],
+            "y": [2.0, 4.0, 6.0, 8.0, 10.0, 12.0],
+            "unit": ["mm", "MPa", "%", "-", "N/A", 'q"u'],
+            "empty": [None] * n,
+        },
+        name="DOSCAR",
+    )
+    t = app.table("DOSCAR")
+    t.set_meta("empty", mode="numeric")
+    before, after, _ = _replay(app, app.plot_xy(t, "x", ["y"]), tmp_path, mode)
+    assert before["tables"]["DOSCAR"]["id"][:3] == ["#A1", "#2", "# three"]
+    assert after == before
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_units_like_first_row_is_data(app: tg.Session, tmp_path: Path, mode: str) -> None:
+    t = app.create_table({"a": ["mm", "u", "v"], "b": ["(MPa)", "w", "z"], "y": [1.0, 2, 3]}, name="C")
+    before, after, _ = _replay(app, app.plot_xy(t, "a", ["y"], style="vertical_bars"), tmp_path, mode)
+    assert after == before
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_date_columns_are_kept(app: tg.Session, tmp_path: Path, mode: str) -> None:
+    app.call("table.create", name="T", columns=["y"], rows=5)
+    app.table("T").set_column("y", X[:5])
+    app.call(
+        "table.add_column",
+        table="T",
+        name="when",
+        plot_designation="X",
+        mode="datetime",
+        data=["2026-01-01 10:00:%02d.%03d" % (i, i * 7) for i in range(1, 6)],
+    )
+    before, after, _ = _replay(app, app.plot_xy("T", "when", ["y"]), tmp_path, mode)
+    assert after == before

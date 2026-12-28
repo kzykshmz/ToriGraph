@@ -68,6 +68,9 @@ public:
     {
         bool utf8Bom = false; //!< write a UTF-8 BOM (Excel then reads Japanese text correctly)
         bool longNameAndUnits = false; //!< header = Long Name row (+ Units row if any unit)
+        //! For app.import_csv: dates and times in full, and texts that start with a comment sign
+        //! quoted (their line would be skipped).
+        bool forImport = false;
     };
 
   /*  enum ColType {

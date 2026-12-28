@@ -5624,6 +5624,16 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
         return quoteCsvField(raw, separator);
     };
 
+    auto quoteText = [&](const QString &raw) -> QString {
+        const QString field = quoteField(raw);
+        const QString text = raw.trimmed();
+        const bool comment = text.startsWith(QLatin1Char('#')) || text.startsWith(QLatin1Char(';'))
+                || text.startsWith(QLatin1Char('!'));
+        return options.forImport && comment && field == raw
+                ? QLatin1Char('"') + raw + QLatin1Char('"')
+                : field;
+    };
+
     const QString noNumber = emptyNumericCsvField(separator);
 
     QLocale cLoc = QLocale::c();
@@ -5659,7 +5669,7 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
             QString label = anyNonDigitName ? header[c] : QStringLiteral("C") + header[c];
             if (options.longNameAndUnits && col && !col->longName().trimmed().isEmpty())
                 label = col->longName().trimmed();
-            nameRow << quoteField(label);
+            nameRow << quoteText(label);
             const QString unit = col ? col->units().trimmed() : QString();
             if (!unit.isEmpty())
                 anyUnit = true;
@@ -5697,8 +5707,10 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
                                 ? quoteField(cLoc.toString(val, 'g',
                                                            QLocale::FloatingPointShortest))
                                 : noNumber);
+            } else if (options.forImport && col->columnMode() == SciDAVis::ColumnMode::DateTime) {
+                out << col->dateTimeAt(i).toString(QStringLiteral("yyyy-MM-dd hh:mm:ss.zzz"));
             } else {
-                out << quoteField(col->asStringColumn()->textAt(i));
+                out << quoteText(col->asStringColumn()->textAt(i));
             }
         }
         out << "\n";

@@ -2938,6 +2938,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         lines << QString();
     }
 
+    Table::AsciiExportOptions scriptCsv;
+    scriptCsv.forImport = true;
     auto plotDesigPyStr = [](Table *t, int c) -> QString {
         const SciDAVis::PlotDesignation pd = t->colPlotDesignation(c);
         if (pd == SciDAVis::X)
@@ -3050,7 +3052,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     noteUnreproduced(pyTr(
                             "CSV file (%1) resolved outside output directory and was not written")
                                              .arg(csvName));
-                } else if (!t->exportASCII(fullCsv, QStringLiteral(","), true, false)) {
+                } else if (!t->exportASCII(fullCsv, QStringLiteral(","), true, false,
+                                           scriptCsv)) {
                     const QString expErr = t->lastExportError().trimmed();
                     noteUnreproduced(expErr.isEmpty()
                                              ? pyTr("Failed to write CSV file (%1)").arg(csvName)
@@ -3062,8 +3065,28 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                         "embed_data='csv' requires an output directory; CSV file (%1) was not written")
                                          .arg(csvName));
             }
-            lines << QStringLiteral("%1 = app.import_csv(os.path.join(_script_dir, %2), name=%3)")
+            // the first line holds the names and the second one is data, whatever they look like
+            lines << QStringLiteral("%1 = app.import_csv(os.path.join(_script_dir, %2), "
+                                    "separator=',', header=True, units_row=False, name=%3)")
                              .arg(varName, pyEscapeStr(csvName), pyEscapeStr(t->name()));
+            // The import takes "Strain (%)" or "Stress / MPa" apart into a name and a unit.
+            const QStringList colNames = t->colNames();
+            bool renamed = colNames.filter(QRegularExpression(QStringLiteral("\\D"))).isEmpty();
+            QStringList qColNames;
+            for (const QString &cn : colNames) {
+                QString shortName, longName, units;
+                AsciiTableImportFilter::splitHeaderNameAndUnits(cn, shortName, longName, units);
+                renamed = renamed || !units.isEmpty() || cn.trimmed().isEmpty();
+                qColNames << pyEscapeStr(cn);
+            }
+            if (renamed) {
+                lines << QStringLiteral("_names = [%1]").arg(qColNames.join(QStringLiteral(", ")));
+                lines << QStringLiteral("for _i in range(len(_names)):  # no name is taken then");
+                lines << QStringLiteral("    %1.set_meta(_i, name='_column_%d' % _i)").arg(varName);
+                lines << QStringLiteral("for _i, _name in enumerate(_names):");
+                lines << QStringLiteral("    %1.set_meta(_i, name=_name, long_name='', units='')")
+                                 .arg(varName);
+            }
             for (int c = 0; c < t->numCols(); ++c) {
                 Column *col = t->column(c);
                 if (!col)
@@ -3071,15 +3094,17 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 const QString cLbl = t->colLabel(c);
                 QStringList metaArgs;
                 const SciDAVis::ColumnMode cMode = col->columnMode();
-                bool restoreNumericTextCol = false;
+                bool restoreTextCol = false;
                 if (cMode == SciDAVis::ColumnMode::Text) {
                     int nonEmptyCount = 0;
                     int validNum = 0;
                     int strayNonNum = 0;
+                    bool outerBlanks = false; // the import cuts them off
                     for (int r = 0; r < t->numRows(); ++r) {
                         if (col->isInvalid(r))
                             continue;
                         const QString s = col->textAt(r).trimmed();
+                        outerBlanks = outerBlanks || s.size() != col->textAt(r).size();
                         if (s.isEmpty())
                             continue;
                         ++nonEmptyCount;
@@ -3088,12 +3113,14 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                             || s.compare(QStringLiteral("n/a"), Qt::CaseInsensitive) == 0
                             || s.compare(QStringLiteral("null"), Qt::CaseInsensitive) == 0
                             || s.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0
-                            || s == QStringLiteral("-")) {
+                            || s == QStringLiteral("-")
+                            || AsciiTableImportFilter::isMissingDataToken(s)
+                            || AsciiTableImportFilter::isOverflowNumberToken(s)) {
                             continue;
                         }
                         bool okNum = false;
-                        s.toDouble(&okNum);
-                        if (okNum)
+                        double num = s.toDouble(&okNum);
+                        if (okNum || AsciiTableImportFilter::parseNumberToken(s, num))
                             ++validNum;
                         else
                             ++strayNonNum;
@@ -3101,13 +3128,14 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     // app.import_csv (numeric=True) parses a column as Numeric when all non-missing
                     // cells parse as numbers (or >=5 and >=90% do), stripping leading zeros,
                     // trailing decimals, or high-precision digits from numeric-looking Text columns.
-                    restoreNumericTextCol = (nonEmptyCount > 0)
-                            && (strayNonNum == 0
-                                || (validNum >= 5
-                                    && qint64(validNum) * 10
-                                            >= qint64(validNum + strayNonNum) * 9));
+                    restoreTextCol = outerBlanks
+                            || ((nonEmptyCount > 0)
+                                && (strayNonNum == 0
+                                    || (validNum >= 5
+                                        && qint64(validNum) * 10
+                                                >= qint64(validNum + strayNonNum) * 9)));
                 }
-                if (restoreNumericTextCol) {
+                if (restoreTextCol) {
                     QStringList rawVals;
                     rawVals.reserve(t->numRows());
                     for (int r = 0; r < t->numRows(); ++r) {
@@ -3119,7 +3147,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     lines << QStringLiteral("%1.set_column(%2, [%3], mode='text')")
                                      .arg(varName, pyEscapeStr(cLbl),
                                           rawVals.join(QStringLiteral(", ")));
-                } else if (cMode != SciDAVis::ColumnMode::Numeric) {
+                } else if (cMode != SciDAVis::ColumnMode::Numeric
+                           || !future::Table::mixedCellTextsMap(col).isEmpty()) {
                     metaArgs << QStringLiteral("mode=%1")
                                         .arg(pyEscapeStr(colModePyStr(cMode)));
                 }
@@ -3150,11 +3179,23 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
         } else {
             // Inline data emission
-            lines << QStringLiteral("%1 = app.create_table(rows=%2, cols=%3, name=%4)")
+            // set_data_dict() takes a column "B" for the "B" (or "2") every new worksheet has,
+            // wherever that is: such names are given first.
+            static const QRegularExpression rxDefaultName(QStringLiteral("^([A-Z]+|\\d+)$"));
+            const QStringList colNames = t->colNames();
+            QString columnsKw;
+            if (!colNames.filter(rxDefaultName).isEmpty()) {
+                QStringList qColNames;
+                for (const QString &cn : colNames)
+                    qColNames << pyEscapeStr(cn);
+                columnsKw = QStringLiteral(", columns=[%1]")
+                                    .arg(qColNames.join(QStringLiteral(", ")));
+            }
+            lines << QStringLiteral("%1 = app.create_table(rows=%2, cols=%3, name=%4%5)")
                              .arg(varName)
                              .arg(t->numRows())
                              .arg(t->numCols())
-                             .arg(pyEscapeStr(t->name()));
+                             .arg(pyEscapeStr(t->name()), columnsKw);
             QStringList dataEntries, metaEntries, unitEntries, longEntries, desigEntries;
             for (int c = 0; c < t->numCols(); ++c) {
                 Column *col = t->column(c);
