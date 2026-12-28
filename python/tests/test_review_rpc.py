@@ -893,3 +893,32 @@ def test_failed_export_tells_the_reason(tg_app: tg.Session, tmp_path: Path) -> N
     with pytest.raises(tg.RpcError, match="dpi (or less|以下)"):
         tg_app.call("graph.export", graph=g, path=str(tmp_path / "big.png"), dpi=2400)
     tg_app.call("app.new_project", force=True)
+
+
+# --------------------------------------------------------------------------- arguments that were dropped
+
+
+def test_curve_eval_takes_the_operator_first(tg_app: tg.Session) -> None:
+    """The documented call is curve_eval(graph_or_op, curve_a, curve_b, *, graph, op)."""
+    tg_app.call("app.new_project", force=True)
+    t = tg_app.create_table({"x": [1.0, 2.0, 3.0], "p": [6.0, 8.0, 10.0], "q": [2.0, 4.0, 5.0]})
+    g = tg_app.plot_xy(t, "x", ["p", "q"])
+
+    def values(*args: Any, **kwargs: Any) -> List[float]:
+        table, _, column = tg_app.curve_eval(*args, **kwargs)["output_curve"].rpartition("_")
+        out = tg_app.table(table).get_column(column)
+        return [round(out[0], 6), round(out[-1], 6)]
+
+    for op, want in {
+        "add": [8.0, 15.0], "+": [8.0, 15.0], "sub": [4.0, 5.0], "MUL": [12.0, 50.0], "/": [3.0, 2.0],
+    }.items():
+        assert values(op, 0, 1, graph=g) == want, op
+        assert values(op, 0, 1) == want, op  # active graph
+        assert values(g, 0, 1, op=op) == want, op
+        assert values(g.name, 0, 1, op=op) == want, op
+        assert values(op=op, graph=g, curve_a=0, curve_b=1) == want, op
+    assert values(g, 0, 1) == [4.0, 5.0]
+    with pytest.raises(tg.RpcError, match="Unsupported curve math op 'zz'"):
+        tg_app.curve_eval("zz", 0, 1, graph=g)
+    with pytest.raises(TypeError, match="op"):
+        tg_app.curve_eval("add", 0, 1, graph=g, op="mul")

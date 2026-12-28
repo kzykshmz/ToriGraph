@@ -6385,23 +6385,26 @@ class Session:
         op: Optional[str] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        # Support both curve_eval(op="-", graph=..., curve_a=..., curve_b=...)
-        # and curve_math(g, 'Sample', 'Blank', op='sub')
-        if curve_a is not None or curve_b is not None or isinstance(graph_or_op, GraphProxy):
-            eff_graph = graph if graph is not None else graph_or_op
-            eff_op = op if op is not None else "-"
-        elif isinstance(graph_or_op, str) and graph_or_op in ("+", "-", "*", "/", "add", "sub", "mul", "div", "subtract", "multiply", "divide"):
-            eff_graph = graph
-            eff_op = op if op is not None else graph_or_op
-        else:
-            eff_graph = graph if graph is not None else graph_or_op
-            eff_op = op if op is not None else "-"
+        # curve_eval(g, 'Sample', 'Blank', op='sub'), curve_eval('sub', 'Sample', 'Blank', graph=g)
+        # and curve_eval('sub') for the active graph
+        eff_graph, eff_op = graph, op
+        if graph is not None and isinstance(graph_or_op, str):
+            if op is not None:
+                raise TypeError("curve_eval(): the operation is given twice (first argument and op=)")
+            eff_op = graph_or_op
+        elif graph is None and op is None and isinstance(graph_or_op, str) and (
+            graph_or_op.strip().lower()
+            in ("+", "-", "*", "/", "add", "plus", "sub", "subtract", "minus", "mul", "multiply", "div", "divide")
+        ):
+            eff_op = graph_or_op
+        elif graph is None:
+            eff_graph = graph_or_op
         return self.call(
             "curvemath.eval",
             graph=_name_of(eff_graph),
             curve_a=curve_a,
             curve_b=curve_b,
-            op=eff_op,
+            op=(eff_op if eff_op is not None else "-"),
             **kwargs,
         )
 
