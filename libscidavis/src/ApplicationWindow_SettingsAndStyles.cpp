@@ -5475,6 +5475,97 @@ void ApplicationWindow::mergeOpenGraphsDialog()
         statusBar()->showMessage(merged->layoutPageGrowthMessage(mergeGrownFrom), 10000);
 }
 
+namespace {
+//! A sheet the program made to draw the result of a calculation (stacked bars, Q-Q plot, FFT, ...):
+//! the columns of a data table cannot stand for its columns.
+bool isMarkedAsCalculated(Table *t)
+{
+    if (t->d_future_table && t->d_future_table->property("_tg_result_sheet").toBool()
+        && t->status() == MyWidget::Hidden)
+        return true;
+    return t->windowLabel() == QLatin1String("StackedBars")
+            || t->windowLabel() == QLatin1String("StackedArea")
+            || QString(t->name()).startsWith(QLatin1String("ArrheniusData"));
+}
+
+//! Such sheets have no mark when they are shown; each kind has a column with a name of its own.
+bool isCalculatedColumn(const QString &name)
+{
+    static const QSet<QString> names {
+        QStringLiteral("Theoretical_Quantile"), QStringLiteral("Cumulative_Pct"),
+        QStringLiteral("Ternary_X"), QStringLiteral("Probit_z"),
+        QStringLiteral("ReducedVariate_y"), QStringLiteral("Weibit"),
+        QStringLiteral("Diff_A_minus_B"), QStringLiteral("X_Before"),
+        QStringLiteral("FactorA_Index"), QStringLiteral("TPR_Sens"),
+        QStringLiteral("Loading_PC1"), QStringLiteral("Predicted_Y"),
+        QStringLiteral("Predicted_Prob"), QStringLiteral("Standardized_Residual"),
+        QStringLiteral("Inv1000Tp"), QStringLiteral("TaucDirect"), QStringLiteral("TaucIndirect"),
+        QStringLiteral("NegZImag"), QStringLiteral("BetaCosTheta"),
+        QStringLiteral("ConsidereLine"), QStringLiteral("PSDdB")
+    };
+    return names.contains(name) || name.startsWith(QLatin1String("Surv_"));
+}
+
+//! Gives the copies of histograms with fixed bins (\a sources, in the same order) bins for their own
+//! data. Bins that did not hold all values of the source were chosen that way and stay.
+void fitHistogramBins(const QVector<QwtHistogram *> &sources, const QVector<QwtHistogram *> &copies)
+{
+    struct Group // histograms with the same bins, as plot.histogram makes them for several columns
+    {
+        double binSize, begin, end; // of the source
+        double lo, hi; // values of the source
+        double newLo, newHi;
+        QVector<QwtHistogram *> copies;
+    };
+    QVector<Group> groups;
+    for (int i = 0; i < sources.size(); ++i) {
+        QwtHistogram *h = sources[i], *copy = copies[i];
+        if (h->autoBinning() || !(h->binSize() > 0.0) || !(h->end() > h->begin())
+            || !copy->loadData())
+            continue; // automatic bins, or no values
+        auto it = std::find_if(groups.begin(), groups.end(), [h](const Group &g) {
+            return g.begin == h->begin() && g.end == h->end()
+                    && qFuzzyCompare(g.binSize, h->binSize());
+        });
+        if (it == groups.end()) {
+            groups << Group { h->binSize(),   h->begin(),      h->end(),        h->minimum(),
+                              h->maximum(),   copy->minimum(), copy->maximum(), { copy } };
+            continue;
+        }
+        it->lo = qMin(it->lo, h->minimum());
+        it->hi = qMax(it->hi, h->maximum());
+        it->newLo = qMin(it->newLo, copy->minimum());
+        it->newHi = qMax(it->newHi, copy->maximum());
+        it->copies << copy;
+    }
+    for (const Group &g : qAsConst(groups)) {
+        const double bins = std::ceil((g.end - g.begin) / g.binSize - 1e-9);
+        const double tolerance = 1e-9 * g.binSize;
+        const double top = g.begin + bins * g.binSize; // the last bin may go beyond the end
+        if (g.lo < g.begin - tolerance || g.hi > top + tolerance)
+            continue;
+        double size = g.binSize, begin = g.newLo, end = g.newHi;
+        if (g.begin == g.lo && g.end == g.hi) { // the range of the data: bins=N, or a bin size
+            if (qAbs(top - g.end) <= tolerance)
+                size = 0.0;
+        } else {
+            if (g.newLo >= g.begin - tolerance && g.newHi <= top + tolerance)
+                continue;
+            begin = g.begin + std::floor((g.newLo - g.begin) / size + 1e-9) * size;
+            end = begin + (std::floor((g.newHi - begin) / size + 1e-9) + 1.0) * size;
+        }
+        if (!(end > begin))
+            end = begin + 1.0; // as plot.histogram does
+        if (!(size > 0.0) || (end - begin) / size > 4000.0)
+            size = (end - begin) / bins;
+        for (QwtHistogram *copy : g.copies) {
+            copy->setBinning(false, size, begin, end);
+            copy->loadData();
+        }
+    }
+}
+} // namespace
+
 MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *targetTable,
                                                       BatchCloneColumns *columns)
 {
@@ -5506,14 +5597,25 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
     // error bars and all others). -1: the target has none, and what needs the column is left out.
     QHash<QString, int> columnMap[2];
     QSet<int> usedColumns; // a column that already stands for another one is not taken by position
+    auto columnNamed = [](Table *t, const QString &shortName) {
+        for (int c = 0; c < t->numCols(); ++c) {
+            if (t->colLabel(c) == shortName)
+                return c;
+        }
+        return -1;
+    };
     auto columnWithSameName = [&](const QString &shortName) -> int {
+        const int exact = columnNamed(targetTable, shortName);
+        if (exact >= 0)
+            return exact;
         const int c = targetTable->colIndex(QString(targetTable->name()) + "_" + shortName);
         return c >= 0 ? c : targetTable->colIndex(shortName);
     };
     auto findColumn = [&](Table *origTbl, const QString &colRef, const QString &shortName,
                           bool isX) -> int {
         const int byName = columnWithSameName(shortName);
-        const int origIdx = origTbl->colIndex(colRef);
+        const int named = columnNamed(origTbl, shortName);
+        const int origIdx = named >= 0 ? named : origTbl->colIndex(colRef);
         if (byName >= 0 || origIdx < 0)
             return byName;
         const SciDAVis::PlotDesignation origPd = origTbl->colPlotDesignation(origIdx);
@@ -5571,9 +5673,27 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
         QString name, masterY; // masterY: of error bars
         bool analysis = false;
         bool missing = false;
+        QwtHistogram *histogram = nullptr; // the curve, if it is one
     };
     QVector<SourceCurve> srcCurves;
+    QStringList otherData; // matrices and polar series: not drawn from the columns of a table
+    bool calculatedTarget = isMarkedAsCalculated(targetTable);
+    for (int c = 0; c < targetTable->numCols() && !calculatedTarget; ++c)
+        calculatedTarget = isCalculatedColumn(targetTable->colLabel(c));
     const QList<Graph *> srcLayers = srcMl->layersList();
+    QSet<Table *> calculatedSheets; // of the source; drawn on another one, they are as good
+    for (Graph *g : srcLayers) {
+        for (int i = 0; i < g->curves() && !calculatedTarget; ++i) {
+            const DataCurve *dc = dynamic_cast<DataCurve *>(g->curve(i));
+            Table *t = dc ? dc->table() : nullptr;
+            if (!t)
+                continue;
+            const int x = t->colIndex(dc->xColumnName()), y = t->colIndex(dc->yColumnName());
+            if (isMarkedAsCalculated(t) || (x >= 0 && isCalculatedColumn(t->colLabel(x)))
+                || (y >= 0 && isCalculatedColumn(t->colLabel(y))))
+                calculatedSheets.insert(t);
+        }
+    }
     bool hasPlainCurve = false;
     for (Graph *g : srcLayers) {
         for (int i = 0; i < g->curves() && !hasPlainCurve; ++i) {
@@ -5588,17 +5708,24 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
             QwtPlotItem *item = g->plotItem(i);
             if (item && item->rtti() == QwtPlotItem::Rtti_PlotSpectrogram) {
                 ++saved;
+                Matrix *m = static_cast<Spectrogram *>(item)->matrix();
+                otherData << (m ? m->name() : item->title().text());
                 continue;
             }
             QwtPlotCurve *c = g->curve(i);
             DataCurve *dc = dynamic_cast<DataCurve *>(c);
-            if (!dc && !dynamic_cast<FunctionCurve *>(c))
+            if (!dc && !dynamic_cast<FunctionCurve *>(c)) {
+                if (c)
+                    otherData << c->title().text();
                 continue; // not among the curves of saveCurves() (polar series)
+            }
             SourceCurve sc;
             sc.layer = li;
             sc.index = saved++;
             sc.name = g->curveName(i);
-            sc.analysis = g->isAnalysisCurve(i, hasPlainCurve);
+            sc.analysis = g->isAnalysisCurve(i, hasPlainCurve)
+                    || (dc && calculatedSheets.contains(dc->table()));
+            sc.histogram = dynamic_cast<QwtHistogram *>(c);
             if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(c)) {
                 if (!er->masterCurve()) {
                     --saved;
@@ -5678,6 +5805,19 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
             keptDataCurves += sc.missing ? 0 : 1;
         }
     }
+    otherData.removeAll(QString());
+    otherData.removeDuplicates();
+    if (dataCurves == 0) {
+        QStringList results;
+        for (const SourceCurve &sc : qAsConst(srcCurves))
+            results << sc.name; // all are results
+        results += otherData;
+        if (!results.isEmpty()) {
+            if (columns)
+                columns->analysis = results;
+            return nullptr;
+        }
+    }
     if (dataCurves > 0 && keptDataCurves == 0)
         return nullptr;
 
@@ -5739,7 +5879,7 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                                 mapColumn(parts[vi], false, &parts[vi]);
                         }
                     }
-                    if (plotType != Graph::Box && parts.size() >= 8) {
+                    if (parts.size() >= 8) {
                         const int endRowIdx = parts.size() - 2;
                         const int origEndRow = parts[endRowIdx].toInt();
                         if (origEndRow < 0
@@ -5950,6 +6090,18 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
     }
     cloned->finalizePhase5Restore();
     QList<Graph *> clonedLayers = cloned->layersList();
+    const bool preserveScales = srcMl->property("_tg_batch_preserve_scales").toBool();
+    QVector<QwtHistogram *> srcHistograms, histograms;
+    for (const SourceCurve &sc : qAsConst(srcCurves)) {
+        Graph *lg = clonedLayers.value(sc.layer);
+        if (!lg || !sc.histogram || sc.analysis || sc.missing || sameData || preserveScales)
+            continue;
+        if (auto *copy = dynamic_cast<QwtHistogram *>(lg->curve(sc.index))) {
+            srcHistograms << sc.histogram;
+            histograms << copy;
+        }
+    }
+    fitHistogramBins(srcHistograms, histograms);
     for (int k = srcCurves.size() - 1; k >= 0; --k) { // the last curve first: the numbers stay valid
         const SourceCurve &sc = srcCurves[k];
         Graph *lg = clonedLayers.value(sc.layer);
@@ -5984,11 +6136,12 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
         missingColumns.removeDuplicates();
         columns->missing = missingColumns;
         columns->analysis = analysisCurves;
+        if (!sameData)
+            columns->unchanged = otherData;
     }
     cloned->blockSignals(false);
     d_file_version = savedFileVer;
 
-    const bool preserveScales = srcMl->property("_tg_batch_preserve_scales").toBool();
     for (int li = 0; li < clonedLayers.size(); ++li) {
         Graph *lg = clonedLayers[li];
         if (!lg)
@@ -6005,12 +6158,22 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                 fixedTitles << a;
                 lg->setAxisTitleAuto(a, true);
             }
+            if (srcLayers.value(li) && srcLayers[li]->axisTitleNamesColumn(a))
+                lg->dropForeignAxisTitle(a);
         }
         applyWorksheetMetadataToGraph(lg, targetTable);
         for (int a : fixedTitles) {
             if (lg->columnAxisTitle(a).isEmpty())
                 lg->setAxisTitle(a, QString()); // its curves are left out
             lg->setAxisTitleAuto(a, false);
+        }
+        auto *srcPie = srcLayers.value(li) && srcLayers[li]->isPiePlot()
+                ? dynamic_cast<QwtPieCurve *>(srcLayers[li]->curve(0))
+                : nullptr;
+        auto *pie = lg->isPiePlot() ? dynamic_cast<QwtPieCurve *>(lg->curve(0)) : nullptr;
+        if (srcPie && pie) { // the text of the legend is still the one of the source
+            pie->setShownLegendEntries(srcPie->shownLegendEntries());
+            lg->updatePieLegend(pie);
         }
         if (!preserveScales)
             lg->setAutoScale();
@@ -6298,7 +6461,11 @@ void ApplicationWindow::showBatchPlotDialog()
             const QString name = allTables[i]->name() + QStringLiteral(": ");
             BatchCloneColumns columns;
             if (!batchCloneGraphToTable(srcMl, allTables[i], &columns)) {
-                problems << name + tr("No graph was made: the worksheet has no columns for the curves.");
+                problems << name
+                                + (columns.analysis.isEmpty()
+                                           ? tr("No graph was made: the worksheet has no columns for the curves.")
+                                           : tr("No graph was made: the original graph shows values that were calculated from its data (%1). Make this kind of graph from the worksheet itself.")
+                                                     .arg(columns.analysis.join(QStringLiteral(", "))));
                 continue;
             }
             if (!columns.missing.isEmpty())
@@ -6307,6 +6474,9 @@ void ApplicationWindow::showBatchPlotDialog()
             if (!columns.analysis.isEmpty())
                 problems << name + tr("Left out, because it was calculated from the data of the original graph: %1")
                                            .arg(columns.analysis.join(QStringLiteral(", ")));
+            if (!columns.unchanged.isEmpty())
+                problems << name + tr("Still shown as in the original graph, because it does not come from a worksheet column: %1")
+                                           .arg(columns.unchanged.join(QStringLiteral(", ")));
         }
         if (safeSelf && !problems.isEmpty())
             SafeModal::warning(this, tr("Duplicate (Batch Plotting)"),

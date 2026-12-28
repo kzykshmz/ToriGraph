@@ -2917,7 +2917,9 @@ class GraphProxy:
         A curve is drawn from the column with the same name, long name or place in the new table,
         or from ``x_col`` and ``y_cols`` (one column for each Y column of this graph, in order).
         Curves and error bars without such a column, and fits and other results calculated from
-        the data of this graph, are left out and named in a ``UserWarning``.
+        the data of this graph, are left out and named in a ``UserWarning``. A graph that shows
+        only such results (stacked bars, Q-Q plot, FFT, ...) or a matrix is not cloned: make that
+        plot from the other table itself.
         """
         t_names = [_name_of(t) for t in tables if t is not None]
         res = self.session.call(

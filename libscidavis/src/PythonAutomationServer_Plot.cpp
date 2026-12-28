@@ -6919,10 +6919,15 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             const QString name = targets[i]->name();
             cloned = d_app->batchCloneGraphToTable(srcMl, targets[i], &columns[i]);
             if (!cloned) {
-                const QString message =
-                        QStringLiteral("Table '%1' has no column for any curve of graph '%2': no "
-                                       "graph was made.")
-                                .arg(name, srcMl->name());
+                const QString message = columns[i].analysis.isEmpty()
+                        ? QStringLiteral("Table '%1' has no column for any curve of graph '%2': no "
+                                         "graph was made.")
+                                  .arg(name, srcMl->name())
+                        : QStringLiteral("Graph '%1' shows values that were calculated from its data "
+                                         "(%2), not columns of a table: no graph was made for "
+                                         "'%3'. Make this kind of plot from table '%3' itself.")
+                                  .arg(srcMl->name(),
+                                       columns[i].analysis.join(QStringLiteral(", ")), name);
                 if (!isList)
                     throwRpcRuntime(message);
                 appendWarning(notes, message);
@@ -6948,6 +6953,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                              .arg(cloned->name(),
                                                   columns[i].analysis.join(QStringLiteral(", ")),
                                                   srcMl->name(), name));
+            if (!columns[i].unchanged.isEmpty())
+                appendWarning(notes, QStringLiteral("Graph '%1' still shows %2 of graph '%3', which "
+                                                    "does not come from a column of a table.")
+                                             .arg(cloned->name(),
+                                                  columns[i].unchanged.join(QStringLiteral(", ")),
+                                                  srcMl->name()));
         }
         if (isList)
             outResult[QStringLiteral("cloned_graphs")] = clonedArr;

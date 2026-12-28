@@ -6277,6 +6277,8 @@ Nearest Pt	最近傍データ点
 No graph was made: the worksheet has no columns for the curves.	曲線に使う列がワークシートにないため、グラフを作りませんでした。
 Left out, because the worksheet has no such column: %1	ワークシートに対応する列がないため、次を除きました: %1
 Left out, because it was calculated from the data of the original graph: %1	元のグラフのデータから計算した結果のため、次を除きました: %1
+No graph was made: the original graph shows values that were calculated from its data (%1). Make this kind of graph from the worksheet itself.	元のグラフは、データから計算した値(%1)を描いているため、グラフを作りませんでした。ワークシートから同じ種類のグラフを作ってください。
+Still shown as in the original graph, because it does not come from a worksheet column: %1	ワークシートの列から描いたものではないため、次は元のグラフのまま残っています: %1
 No Y columns were found in '%1'.	「%1」に Y 列が見つかりません。
 No cells or columns are selected to export. Select columns or cells in "%1" or uncheck "Export selection".	エクスポートするセルや列が選択されていません。「%1」で列またはセルを選択するか、「選択範囲のみエクスポート」のチェックを外してください。
 No graph in this folder yet. Create a plot from your worksheet or try a built-in sample.	このフォルダにはまだグラフがありません。ワークシートからグラフを作成するか、内蔵サンプルをお試しください。

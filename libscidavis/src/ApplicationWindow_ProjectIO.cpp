@@ -7323,6 +7323,8 @@ bool ApplicationWindow::plotTableOnTemplate(MultiLayer *ml, Table *t, const QStr
         ag->newLegend();
     else
         ag->reconstructLegend();
+    for (int a = 0; a < QwtPlot::axisCnt; ++a)
+        ag->dropForeignAxisTitle(a); // "Y / N" of the graph the template was made from
     applyWorksheetMetadataToGraph(ag, t, yCols, curveStyle);
     if (autoScale)
         ag->setAutoScale();
