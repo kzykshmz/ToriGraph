@@ -1541,7 +1541,8 @@ bool safeScaleMapTransform(const QwtScaleMap &map, double val, int &outPx)
 
 namespace rpc_internal {
 
-QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJsonObject &params)
+QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJsonObject &params,
+                                bool keepUserRanges)
 {
     const double padFraction = std::clamp(
             optionalJsonFiniteDouble(params, QStringLiteral("pad_fraction"), 0.05, 1.0), 0.0, 0.25);
@@ -1776,7 +1777,6 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
         // Stage 2: CURVE_CLIPPED_BY_AXIS (expand axis envelope on non-inset layers). A range that
         // the user gave (xlim / ylim, set_axis) is kept if it shows any data (always in a plot
         // method that was given the range), and the later stages take no room from it.
-        const bool keepUserRanges = params.value(QStringLiteral("_keep_user_ranges")).toBool();
         for (int li = 0; li < layers.size(); ++li) {
             Graph *g = layers[li];
             Plot *plt = g ? g->plotWidget() : nullptr;

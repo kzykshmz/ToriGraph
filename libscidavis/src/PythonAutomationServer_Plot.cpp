@@ -3667,9 +3667,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 ml->arrangeLayers(false, false);
             g->replot();
             rpc_internal::runAutoLayoutSolver(
-                    d_app, ml,
-                    QJsonObject{ { QStringLiteral("allow_tick_rotation"), true },
-                                 { QStringLiteral("_keep_user_ranges"), true } });
+                    d_app, ml, QJsonObject{ { QStringLiteral("allow_tick_rotation"), true } }, true);
         }
         applyRequestedWindowName(d_app, ml, params);
         mlGuard.committed = true;
@@ -6114,9 +6112,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         LayoutLint::pruneCrowdedLinkedHorizontalTicks(merged);
         if (!rawPreset.isEmpty()) {
             rpc_internal::runAutoLayoutSolver(
-                    d_app, merged,
-                    QJsonObject{ { QStringLiteral("allow_tick_rotation"), true },
-                                 { QStringLiteral("_keep_user_ranges"), true } });
+                    d_app, merged, QJsonObject{ { QStringLiteral("allow_tick_rotation"), true } }, true);
             LayoutLint::pruneCrowdedLinkedHorizontalTicks(merged);
         }
         QSizeF mergeGrownFrom = merged->takeLayoutPageGrowth();

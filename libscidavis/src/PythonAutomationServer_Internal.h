@@ -633,7 +633,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                      QStringList *outTables, QStringList *outMatrices);
 
 //! Auto-heal layout issues on a MultiLayer graph.
-QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJsonObject &params);
+QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJsonObject &params,
+                                bool keepUserRanges = false);
 
 // Sub-unit RPC dispatchers
 bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWindow *d_app,
