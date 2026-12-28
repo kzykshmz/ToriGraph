@@ -4535,7 +4535,7 @@ void ApplicationWindow::addText()
         disableAddText();
         return;
     }
-    g->disableTools();
+    plot->disableTools(g);
     if (actionAddText && !actionAddText->isChecked() && dataTools) {
         QSignalBlocker blockTools(dataTools);
         actionAddText->setChecked(true);
@@ -5525,8 +5525,7 @@ void ApplicationWindow::pickPointerCursor()
 {
     btnPointer->setChecked(true);
     if (MultiLayer *m = qobject_cast<MultiLayer *>(activeWindow())) {
-        if (Graph *g = m->activeGraph())
-            g->disableTools();
+        m->disableTools(m->activeGraph());
     }
     refreshToolModeIndicator();
 }
@@ -5546,7 +5545,7 @@ void ApplicationWindow::pickDataTool(QAction *action)
     if (!g)
         return;
 
-    g->disableTools();
+    m->disableTools(g);
 
     if (action == btnCursor)
         showCursor();

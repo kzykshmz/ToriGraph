@@ -1616,8 +1616,11 @@ void Graph::setActiveTool(PlotToolInterface *tool)
     }
 }
 
-void Graph::disableTools()
+bool Graph::disableTools(bool keepGadget)
 {
+    const bool endTool = d_active_tool && !(keepGadget && d_active_tool->isGadget());
+    const bool wasOn = endTool || zoomOn() || drawLineActive() || drawTextActive()
+            || rangeSelectorsEnabled();
     if (zoomOn())
         zoom(false);
     if (drawLineActive())
@@ -1626,9 +1629,11 @@ void Graph::disableTools()
         drawText(false);
         emit drawTextOff();
     }
-    setActiveTool(NULL);
+    if (endTool)
+        setActiveTool(NULL);
     if (d_range_selector)
         delete d_range_selector;
+    return wasOn;
 }
 
 bool Graph::enableRangeSelectors(const QObject *status_target, const char *status_slot)
@@ -3554,10 +3559,9 @@ bool Graph::handleEscapeKey()
     if (cp && cp->cancelActiveInteraction())
         return true;
 
-    if (zoomOn() || activeTool() || rangeSelectorsEnabled() || drawLineActive()
-        || drawTextActive()) {
-        disableTools();
-        if (MultiLayer *ml = multiLayerParent())
+    MultiLayer *ml = multiLayerParent();
+    if (ml ? ml->disableTools(this) : disableTools()) {
+        if (ml)
             emit ml->setPointerCursor();
         if (d_plot && d_plot->canvas())
             d_plot->canvas()->setCursor(Qt::ArrowCursor);

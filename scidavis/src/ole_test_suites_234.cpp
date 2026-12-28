@@ -1038,6 +1038,36 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         }
     }
 
+    // 234v: Pointer and Esc end the tools of every panel; a gadget stays on the other panels
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        MultiLayer *ml = g->multiLayerParent();
+        Graph *other = ml->addLayer();
+        const auto prepare = [&]() {
+            g->setActiveTool(new DataPickerTool(g, mw, DataPickerTool::Mask));
+            other->zoom(true);
+            ml->setActiveGraph(other);
+        };
+        prepare();
+        mw->pickPointerCursor();
+        check234(!g->activeTool() && !other->zoomOn(), "234v: Pointer leaves Mask on in the other panel");
+        prepare();
+        other->handleEscapeKey();
+        check234(!g->activeTool() && !other->zoomOn(), "234v: Esc leaves Mask on in the other panel");
+        prepare();
+        other->zoom(false);
+        other->handleEscapeKey();
+        check234(!g->activeTool(), "234v: Esc in a panel without a tool");
+        g->disableTools();
+        RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::RegionStats);
+        g->zoom(true);
+        mw->pickPointerCursor();
+        check234(g->activeTool() && !g->zoomOn(), "234v: the ROI of the other panel is gone");
+        ml->setActiveGraph(g);
+        mw->pickPointerCursor();
+        check234(!g->activeTool(), "234v: Pointer ends the ROI of the active panel");
+    }
+
     // 234w: the cross of the Screen Reader and the picked peaks are no part of an export
     {
         Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });

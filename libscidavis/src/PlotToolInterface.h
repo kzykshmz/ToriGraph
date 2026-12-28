@@ -72,6 +72,12 @@ public:
     };
     using RttiValues = RTTI;
     virtual RTTI rtti() const = 0;
+    //! Gadgets stay on their layer and are no mouse mode of the toolbar.
+    bool isGadget() const
+    {
+        const RTTI r = rtti();
+        return r == RoiGadget || r == VerticalCursor || r == DeltaCursor || r == ImageProfileGadget;
+    }
 
     PlotToolInterface(Graph *graph) { d_graph = graph; }
     virtual ~PlotToolInterface() {};

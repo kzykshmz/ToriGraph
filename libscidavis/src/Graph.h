@@ -923,7 +923,10 @@ public slots:
     QString selectedCurveTitle();
     //@}
 
-    void disableTools();
+    /*! Ends the tool, zoom, range selection or drawing mode of this layer; false when none was on.
+     *  keepGadget leaves a gadget (ROI, cursors, image profile) on the layer.
+     */
+    bool disableTools(bool keepGadget = false);
 
     /*! Enables the data range selector tool.
      *
