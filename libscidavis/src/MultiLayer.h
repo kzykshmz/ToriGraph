@@ -577,7 +577,7 @@ signals:
     void createTable(const QString &, const QString &, QList<Column *>);
     void showGeometryDialog();
     void pasteMarker();
-    void createIntensityTable(const QString &);
+    void createIntensityTable(const QImage &, const QString &);
     void setPointerCursor();
     void activeLayerChanged(Graph *layer);
     void selectionChanged(MultiLayer *page, Graph *layer, const Graph::GraphSelection &sel);

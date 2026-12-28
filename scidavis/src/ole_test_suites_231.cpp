@@ -12,12 +12,15 @@
 #include "FirstRunGuide.h"
 #include "Graph3D.h"
 #include "GraphInspectorDock.h"
+#include "ImageMarker.h"
 #include "LayoutLint.h"
+#include "LineProfileTool.h"
 #include "Plot3DDialog.h"
 #include "Spectrogram.h"
 #include "SurfaceDialog.h"
 
 #include <QGroupBox>
+#include <QTemporaryDir>
 
 namespace {
 int g231Failures = 0;
@@ -643,6 +646,78 @@ void contourLinesToTheEdge231(ApplicationWindow *w)
         }
     }
 }
+
+// 231j: the pixel line profile begins with the first pixel and averages without rounding;
+// 231k: the intensity matrix has the pixels of the image in the graph, with or without its file.
+void imageTools231(ApplicationWindow *w)
+{
+    QImage img(40, 20, QImage::Format_RGB32);
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x) {
+            const int v = 100 + 3 * x + y % 2;
+            img.setPixel(x, y, qRgb(v, v, v));
+        }
+    QTemporaryDir dir;
+    MultiLayer *ml = w->newGraph(w->generateUniqueName(QStringLiteral("Image231")));
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    ImageMarker *mrk = g ? g->addImage(img, dir.filePath(QStringLiteral("moved.png"))) : nullptr;
+    check231(mrk != nullptr, "231j: setup");
+    if (!mrk)
+        return;
+    const long key = g->imageMarkerKeys().last();
+
+    const auto profile = [&](const QPoint &from, const QPoint &to, int average) {
+        QVector<QVector<double>> rows;
+        g->setSelectedMarker(key);
+        LineProfileTool tool(g, average);
+        QObject::connect(&tool, &LineProfileTool::createTablePlot,
+                         [&rows](const QString &, const QString &, QList<Column *> cols) {
+                             for (int r = 0; r < cols.first()->rowCount(); ++r) {
+                                 QVector<double> row;
+                                 for (Column *c : cols)
+                                     row << c->valueAt(r);
+                                 rows << row;
+                             }
+                             qDeleteAll(cols);
+                         });
+        const QPoint o = mrk->rect().topLeft();
+        check231(tool.calculateLineProfile(o + from, o + to), "231j: no profile");
+        return rows;
+    };
+    check231(mrk->size() == img.size(), "231j: the image is not shown at its size");
+    const auto across = profile({ 0, 10 }, { 39, 10 }, 1);
+    check231(across.size() == 40 && across.first() == QVector<double>({ 0, 0, 10, 100 })
+                     && across.last() == QVector<double>({ 39, 39, 10, 217 }),
+             "231j: horizontal profile");
+    const auto up = profile({ 7, 19 }, { 5, 2 }, 1);
+    check231(up.size() == 18 && up.first() == QVector<double>({ 0, 7, 19, 122 })
+                     && up.last() == QVector<double>({ 17, 5, 2, 115 }),
+             "231j: vertical profile");
+    check231(profile({ 3, 4 }, { 3, 4 }, 1).size() == 1, "231j: profile of one pixel");
+    const auto mean = profile({ 0, 10 }, { 39, 10 }, 3); // rows 9, 10, 11: +1, +0, +1
+    check231(!mean.isEmpty() && std::fabs(mean.first().last() - (100 + 2.0 / 3)) < 1e-9,
+             "231j: the average is cut off to a whole number");
+
+    const auto matrices = [w]() {
+        QList<Matrix *> out;
+        for (MyWidget *win : w->windowsList())
+            if (Matrix *m = qobject_cast<Matrix *>(win))
+                out << m;
+        return out;
+    };
+    const QList<Matrix *> before = matrices();
+    g->setSelectedMarker(key);
+    g->showIntensityTable();
+    Matrix *made = nullptr;
+    for (Matrix *m : matrices())
+        if (!before.contains(m))
+            made = m;
+    check231(made && made->numRows() == 20 && made->numCols() == 40 && made->cell(0, 0) == 101
+                     && made->cell(19, 39) == 217,
+             "231k: no matrix of an image whose file was moved");
+    ml->askOnCloseEvent(false);
+    ml->close();
+}
 } // namespace
 
 int runSuite231ReviewColorMaps(ApplicationWindow *mw)
@@ -665,6 +740,7 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         autoscaleWithMask231(w);
         descendingMatrix231(w);
         contourLinesToTheEdge231(w);
+        imageTools231(w);
         lowWorkspace231(w);
         if (lang == QLatin1String("en"))
             legendOfManyCurves231(w);

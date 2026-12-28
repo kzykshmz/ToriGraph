@@ -169,33 +169,33 @@ bool LineProfileTool::calculateLineProfile(const QPoint &start, const QPoint &en
 
     if (dxabs >= dyabs) // the line is more horizontal than vertical
     {
-        for (i = 0; i < dxabs; i++) {
+        for (i = 0; i <= dxabs; i++) {
+            pixelCol->setValueAt(i, i);
+            xCol->setValueAt(i, px);
+            yCol->setValueAt(i, py);
+            intCol->setValueAt(i, averageImagePixel(image, px, py, true));
+
             y += dyabs;
             if (y >= dxabs) {
                 y -= dxabs;
                 py += sdy;
             }
             px += sdx;
-
-            pixelCol->setValueAt(i, i);
-            xCol->setValueAt(i, px);
-            yCol->setValueAt(i, py);
-            intCol->setValueAt(i, averageImagePixel(image, px, py, true));
         }
     } else // the line is more vertical than horizontal
     {
-        for (i = 0; i < dyabs; i++) {
+        for (i = 0; i <= dyabs; i++) {
+            pixelCol->setValueAt(i, i);
+            xCol->setValueAt(i, px);
+            yCol->setValueAt(i, py);
+            intCol->setValueAt(i, averageImagePixel(image, px, py, false));
+
             x += dxabs;
             if (x >= dyabs) {
                 x -= dyabs;
                 px += sdx;
             }
             py += sdy;
-
-            pixelCol->setValueAt(i, i);
-            xCol->setValueAt(i, px);
-            yCol->setValueAt(i, py);
-            intCol->setValueAt(i, averageImagePixel(image, px, py, false));
         }
     }
     QString caption = tr("Line profile %1").arg(1);
@@ -204,7 +204,7 @@ bool LineProfileTool::calculateLineProfile(const QPoint &start, const QPoint &en
     return true;
 }
 
-int LineProfileTool::averageImagePixel(const QImage &image, int px, int py, bool moreHorizontal)
+double LineProfileTool::averageImagePixel(const QImage &image, int px, int py, bool moreHorizontal)
 {
     const int w = image.width();
     const int h = image.height();
@@ -233,7 +233,7 @@ int LineProfileTool::averageImagePixel(const QImage &image, int px, int py, bool
             ++count;
         }
     }
-    return (count > 0) ? (sum / count) : 0;
+    return (count > 0) ? double(sum) / count : 0;
 }
 
 void LineProfileTool::addLineMarker(const QPoint &start, const QPoint &end)

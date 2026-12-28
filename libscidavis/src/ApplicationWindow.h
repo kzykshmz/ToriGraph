@@ -601,6 +601,8 @@ public slots:
     void loadImage(const QString &fn);
     Matrix *importImage();
     Matrix *importImage(const QString &fn);
+    //! New matrix with the pixels of \a image; \a fn is its name in the error message
+    Matrix *importImage(const QImage &image, const QString &fn);
     //@}
 
     //! \name Export and Print
