@@ -920,10 +920,10 @@ void MultiLayer::applyOriginProPageBackdrop()
             widget()->findChild<QScrollArea *>(QStringLiteral("MultiLayerCanvasScroll"));
     QWidget *pageHost = widget()->findChild<QWidget *>(QStringLiteral("MultiLayerPageHost"));
     const QColor backdropColor(0xB8, 0xB8, 0xB8);
-    if (canvasScroll) {
-        canvasScroll->setStyleSheet(QStringLiteral(
-                "QScrollArea#MultiLayerCanvasScroll { background-color: #B8B8B8; border: none; }"));
-    }
+    const QString scrollStyle = QStringLiteral(
+            "QScrollArea#MultiLayerCanvasScroll { background-color: #B8B8B8; border: none; }");
+    if (canvasScroll && canvasScroll->styleSheet() != scrollStyle)
+        canvasScroll->setStyleSheet(scrollStyle);
     if (pageHost) {
         QPalette hpal = pageHost->palette();
         hpal.setColor(QPalette::Window, backdropColor);

@@ -1867,6 +1867,61 @@ void testLockOfOtherGraph227(ApplicationWindow *mw)
     close227(b);
     close227(t);
 }
+// 227ad: the fills of the layers survive the backdrop of the default window style, which is set
+// again for another zoom or page size, an undo and the export of a page in mm
+void testFillsAfterBackdrop227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Fill"), { 1, 2, 3, 4 }, { 3, 5, 4, 6 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227ad: graph created");
+    if (!g)
+        return;
+    ml->setOriginProStyle(true);
+    const QColor back(0xc0, 0xe0, 0xff), canvas(0xff, 0xe0, 0xa0);
+    g->setBackgroundColor(back);
+    g->setCanvasBackground(canvas);
+    ml->addInsetLayer(g);
+    const auto verify = [&](const QString &when) {
+        qApp->processEvents();
+        QStringList now;
+        for (Graph *layer : ml->layersList())
+            for (QWidget *w : { static_cast<QWidget *>(layer->plotWidget()),
+                                static_cast<QWidget *>(layer->plotWidget()->canvas()) })
+                now << w->palette().color(QPalette::Window).name(QColor::HexArgb);
+        const QString want = QStringLiteral("%1 %2 #ffffffff #ffffffff")
+                                     .arg(back.name(QColor::HexArgb), canvas.name(QColor::HexArgb));
+        check227(now.join(QLatin1Char(' ')) == want,
+                 QStringLiteral("227ad: the fills are %1 %2").arg(now.join(QLatin1Char(' ')), when));
+    };
+    verify(QStringLiteral("at first"));
+    const QString before = ml->captureUndoSnapshot();
+    g->setTitle(QStringLiteral("Title"));
+    ml->pushUndoSnapshot(QStringLiteral("Title"), before);
+    ml->undoStack()->undo();
+    verify(QStringLiteral("after an undo"));
+    ml->setPageSizePhysical(85.0, 85.0, MultiLayer::UnitMm, 300);
+    verify(QStringLiteral("on a page in mm"));
+    ml->setPageZoom(1.6);
+    verify(QStringLiteral("after zooming the page"));
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("fill.png"));
+    check227(ml->exportImageChecked(path), "227ad: export");
+    verify(QStringLiteral("after an export"));
+    const QImage img(path);
+    int coloured = 0;
+    for (int y = 0; y < img.height(); y += 4)
+        for (int x = 0; x < img.width(); x += 4)
+            coloured += img.pixelColor(x, y) == canvas;
+    check227(coloured > img.width() * img.height() / 16 / 10,
+             QStringLiteral("227ad: %1 pixels of the picture have the canvas colour").arg(coloured));
+    const QString sheet = ml->styleSheet();
+    ml->setStyleSheet(QStringLiteral("QWidget { background: #f0f0f0; }"));
+    verify(QStringLiteral("after a style sheet change"));
+    ml->setStyleSheet(sheet);
+    close227(ml);
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -1909,6 +1964,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testLockedFrameAfterEdits227(mw);
     testPlaceAfterLongLabel227(mw);
     testLockOfOtherGraph227(mw);
+    testFillsAfterBackdrop227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

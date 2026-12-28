@@ -4106,16 +4106,9 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
     inset->setTitle("");
     inset->setBackgroundColor(QColor(Qt::white));
     inset->setCanvasBackground(QColor("#FFFFFF"));
-    {
-        QPalette insetPal = inset->palette();
-        insetPal.setColor(QPalette::Window, QColor(Qt::white));
-        inset->setPalette(insetPal);
-        inset->setAutoFillBackground(true);
-    }
+    Plot::setFillColor(inset, QColor(Qt::white));
+    inset->setAutoFillBackground(true);
     if (inset->plotWidget()) {
-        QPalette plotPal = inset->plotWidget()->palette();
-        plotPal.setColor(QPalette::Window, QColor(Qt::white));
-        inset->plotWidget()->setPalette(plotPal);
         inset->plotWidget()->setAutoFillBackground(true);
         inset->plotWidget()->setMargin(4);
     }
