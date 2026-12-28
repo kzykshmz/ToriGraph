@@ -436,6 +436,30 @@ def test_anova_twoway_of_constant_cells(tg_app):
 
 
 # --------------------------------------------------------------------------------------------------
+# Paired comparison plot
+# --------------------------------------------------------------------------------------------------
+
+
+def test_paired_plot_draws_the_pairs_as_one_curve(tg_app, tmp_path):
+    """An arrow object per pair: 12,500 pairs took over a minute."""
+    n = 3000
+    rng = random.Random(2)
+    a = [rng.gauss(50, 5) for _ in range(n)]
+    t = _table(tg_app, "Pairs", A=a, B=[v + rng.gauss(2, 3) for v in a])
+    g = tg_app.graph(tg_app.paired_plot(t, "A", "B")["graph"])
+    layer = g.info()["layers"][0]
+    legend = layer["legend_text"]
+    assert len(layer["curves"]) == 5
+    assert "Lines" not in str(legend) and "PairY" not in str(legend)
+    path = tmp_path / "paired.sciprj"
+    tg_app.save_project(str(path))
+    assert path.read_text(encoding="utf-8").count("<line>") == 3  # the bracket
+    tg_app.open_project(str(path), force=True)
+    again = tg_app.graph(g.name).info()["layers"][0]
+    assert (len(again["curves"]), again["legend_text"]) == (5, legend)
+
+
+# --------------------------------------------------------------------------------------------------
 # FFT
 # --------------------------------------------------------------------------------------------------
 

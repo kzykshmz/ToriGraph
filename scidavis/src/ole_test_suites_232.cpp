@@ -1270,6 +1270,40 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         }
     }
 
+    // --- 232ab: the pairs of a paired plot are separate lines of one curve (R6-bigdata-10) ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Pairs232"), 3, 2);
+        for (int r = 0; r < 3; ++r) {
+            t->setCell(r, 0, 100.0 * r);
+            t->setCell(r, 1, 100.0 * r + 10.0);
+        }
+        MultiLayer *ml = GraphStatsAndSurfaceFit::plotPairedComparison(mw, t, t->colName(0),
+                                                                       t->colName(1));
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check232(g && g->lineMarkerKeys().size() == 3, "ab: a line object per pair");
+        const auto isDrawn = [](Graph *graph, double x, double y) {
+            graph->replot();
+            Plot *p = graph->plotWidget();
+            const QImage img = p->canvas()->grab().toImage();
+            const double dpr = img.devicePixelRatio();
+            const int px = qRound(dpr * p->canvasMap(QwtPlot::xBottom).xTransform(x));
+            const int py = qRound(dpr * p->canvasMap(QwtPlot::yLeft).xTransform(y));
+            for (int d = -2; d <= 2; ++d) {
+                if (img.valid(px, py + d) && qAlpha(img.pixel(px, py + d)) > 0
+                    && qGray(img.pixel(px, py + d)) < 235)
+                    return true;
+            }
+            return false;
+        };
+        if (g) {
+            for (int r = 0; r < 3; ++r)
+                check232(isDrawn(g, 1.5, 100.0 * r + 5.0), "ab: the line of a pair is missing");
+            // a line from the end of one pair to the start of the next one crosses here
+            check232(!isDrawn(g, 1.5, 55.0) && !isDrawn(g, 1.5, 155.0),
+                     "ab: the pairs are joined to one line");
+        }
+    }
+
     if (g232Failures == 0)
         std::cout << "[PASS] Suite 232 passed.\n";
     return g232Failures == 0 ? 0 : 1;

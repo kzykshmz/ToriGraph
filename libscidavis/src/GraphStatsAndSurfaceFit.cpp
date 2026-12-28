@@ -8687,10 +8687,6 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
         return nullptr;
 
     if (Graph *g = ml->activeGraph()) {
-        for (int i = 0; i < m; ++i) {
-            addLineSegmentOnGraph(g, 1.0, bef[static_cast<size_t>(i)], 2.0,
-                                  aft[static_cast<size_t>(i)], QColor(125, 140, 165, 165), 1);
-        }
         if (g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Scatter, 0, m - 1)) {
             const int idx = g->curves() - 1;
             g->setCurveSymbol(idx,
@@ -8711,6 +8707,33 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
                                         QPen(QColor(20, 25, 35), 1), QSize(10, 10)));
             g->addErrorBars(tbl->colName(4), tbl->colName(5), tbl, tbl->colName(6), 1, 2, 7,
                             QColor(20, 25, 35), true, true, true);
+        }
+        // The lines of all pairs are one curve with a gap between the pairs: an arrow marker per
+        // pair took minutes at some 10,000 pairs. A gap is NaN and not an empty cell, because the
+        // list of empty cells is searched for every row.
+        QVector<double> pairX, pairY;
+        pairX.reserve(3 * m);
+        pairY.reserve(3 * m);
+        for (int i = 0; i < m; ++i) {
+            pairX << 1.0 << 2.0 << std::numeric_limits<double>::quiet_NaN();
+            pairY << bef[static_cast<size_t>(i)] << aft[static_cast<size_t>(i)]
+                  << std::numeric_limits<double>::quiet_NaN();
+        }
+        Column *colPairX = new Column(QStringLiteral("PairX"), pairX);
+        Column *colPairY = new Column(QStringLiteral("PairY"), pairY);
+        colPairX->setPlotDesignation(SciDAVis::X);
+        colPairY->setPlotDesignation(SciDAVis::Y);
+        Table *lineTbl = app->newHiddenTable(
+                app->generateUniqueName(tblName + QStringLiteral("_Lines"), false),
+                QObject::tr("Paired Comparison Plot (Before-After)"),
+                QList<Column *>() << colPairX << colPairY);
+        if (lineTbl
+            && g->insertCurve(lineTbl, lineTbl->colName(0), lineTbl->colName(1), Graph::Line, 0,
+                              3 * m - 1)) {
+            const int idx = g->curves() - 1;
+            g->setCurveSymbol(idx, QwtSymbol());
+            g->setCurvePen(idx, QPen(QColor(125, 140, 165, 165), 1));
+            g->curve(idx)->setItemAttribute(QwtPlotItem::Legend, false);
         }
 
         const double ySpan = axisSpan(yMin, yMax, std::max(std::fabs(yMin), std::fabs(yMax)));
