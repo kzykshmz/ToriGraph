@@ -27,6 +27,7 @@
 #include "SelectionMoveResizer.h"
 
 #include <QRegularExpression>
+#include <QTimer>
 #include <gsl/gsl_statistics.h>
 
 namespace {
@@ -1922,6 +1923,106 @@ void testFillsAfterBackdrop227(ApplicationWindow *mw)
     close227(ml);
     close227(t);
 }
+
+//! Runs \a make as if the user had clicked: new graphs get the preset, dialogs are accepted (or
+//! cancelled).
+void byHand227(const std::function<void()> &make, bool cancel = false)
+{
+    const QString prevPreset = MultiLayer::newGraphStylePresetId();
+    const QVariant prev = qApp->property("torigraph_noninteractive");
+    MultiLayer::setNewGraphStylePresetId(QStringLiteral("isij_85mm"));
+    qApp->setProperty("torigraph_noninteractive", QVariant());
+    QTimer accept;
+    QObject::connect(&accept, &QTimer::timeout, &accept, [cancel] {
+        if (auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+            cancel ? dlg->reject() : dlg->accept();
+    });
+    accept.start(20);
+    make();
+    qApp->processEvents(); // the preset of a matrix graph is applied after the command
+    accept.stop();
+    qApp->setProperty("torigraph_noninteractive", prev);
+    MultiLayer::setNewGraphStylePresetId(prevPreset);
+}
+
+//! A worksheet of \a cols: the first one is X.
+Table *columns227(ApplicationWindow *mw, const QString &name, const QVector<QVector<double>> &cols,
+                  const QStringList &names)
+{
+    Table *t = mw->newTable(name, cols.first().size(), cols.size());
+    for (int c = 0; c < cols.size(); ++c) {
+        t->setColName(c, names.at(c));
+        for (int r = 0; r < cols.at(c).size(); ++r)
+            t->setCell(r, c, cols.at(c).at(r));
+    }
+    for (int c = 0; c < cols.size(); ++c)
+        t->setColPlotDesignation(c, c == 0 ? SciDAVis::X : SciDAVis::Y);
+    return t;
+}
+
+//! For each panel, the row of 6 and the column of 4 of the page in which its centre lies.
+QString grid227(MultiLayer *ml)
+{
+    QStringList l;
+    for (Graph *g : ml->layersList()) {
+        const QRect f = MultiLayer::layerFrameRect(g);
+        const QSize page = g->parentWidget()->size();
+        l << QStringLiteral("%1/%2").arg(f.center().y() * 6 / page.height()).arg(f.center().x() * 4 / page.width());
+    }
+    return l.join(QLatin1Char(' '));
+}
+
+// 227ae: panels made with one of the layer commands get the page of the preset, and the automatic
+// layout keeps their rows and columns
+void testPanelsOfPreset227(ApplicationWindow *mw)
+{
+    Table *t = columns227(mw, QStringLiteral("S227Panels"),
+                          { { 0, 1, 2, 3 }, { 1, 5, 3, 4 }, { 2, 3, 5, 4 }, { 6, 3, 1, 2 } },
+                          { "x", "a", "b", "c" });
+    struct Command {
+        const char *what;
+        void (ApplicationWindow::*plot)();
+        QSizeF mm;
+    };
+    const QVector<Command> commands = {
+        { "stacked", &ApplicationWindow::plotStackedLayers, { 85, 255 } },
+        { "four", &ApplicationWindow::plot4Layers, { 170, 170 } },
+    };
+    for (const Command &c : commands) {
+        const QString what = QStringLiteral("227ae: %1: ").arg(QLatin1String(c.what));
+        mw->activateSubWindow(t);
+        const QList<MyWidget *> had = mw->windowsList();
+        byHand227([&] { (mw->*c.plot)(); });
+        MultiLayer *ml = nullptr;
+        for (MyWidget *w : mw->windowsList())
+            if (!had.contains(w))
+                ml = qobject_cast<MultiLayer *>(w);
+        check227(ml && ml->layersList().size() == 3, what + QStringLiteral("graph with 3 panels"));
+        if (!ml)
+            continue;
+        const QSizeF page(ml->pageWidthPhysical(), ml->pageHeightPhysical());
+        check227(ml->pageUnit() == MultiLayer::UnitMm && page == c.mm,
+                 what + QStringLiteral("page %1 x %2").arg(page.width()).arg(page.height()));
+        const QString before = grid227(ml);
+        mw->activateSubWindow(ml);
+        mw->autoArrangeLayers();
+        qApp->processEvents();
+        check227(before == grid227(ml),
+                 what + QStringLiteral("%1 became %2").arg(before, grid227(ml)));
+        close227(ml);
+    }
+    // a free place in the grid is still closed up
+    MultiLayer *ml = mw->newGraph(QStringLiteral("S227Free"));
+    ml->addLayer();
+    ml->setCols(3);
+    ml->setRows(3);
+    mw->activateSubWindow(ml);
+    mw->autoArrangeLayers();
+    check227(ml->getRows() * ml->getCols() == 2,
+             QStringLiteral("227ae: two layers in a grid of %1 x %2").arg(ml->getRows()).arg(ml->getCols()));
+    close227(ml);
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -1965,6 +2066,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testPlaceAfterLongLabel227(mw);
     testLockOfOtherGraph227(mw);
     testFillsAfterBackdrop227(mw);
+    testPanelsOfPreset227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

@@ -2418,8 +2418,9 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
             finalizePieGraphLegendAndLayout(ag, w, pieCol, startRow, endRow);
         }
     }
-    g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
-    if (g->layers() >= 2) {
+    // E1: apply the new-graph preset now. It gives the page its size and lays out the panels; a
+    // page without a preset must be large enough to read on the screen.
+    if (!g->applyPendingNewGraphStylePreset() && g->layers() >= 2) {
         const int effCols = qMax(1, c);
         const int effRows = qMax(1, qMax(r, (g->layers() + effCols - 1) / effCols));
         const int targetW = (effCols >= 2) ? qBound(960, effCols * 500 + 80, 1440) : 700;
@@ -5333,7 +5334,15 @@ void ApplicationWindow::autoArrangeLayers()
     const QString before = plot->captureUndoSnapshot();
     plot->setMargins(5, 5, 5, 5);
     plot->setSpacing(5, 5);
-    plot->arrangeLayers(true, false);
+    // Panels that fill their grid keep its rows and columns (stacked panels, shared axes).
+    int panels = 0;
+    for (Graph *g : plot->layersList()) {
+        if (g && !g->linkedParentLayer() && !plot->isInsetLayer(g))
+            ++panels;
+    }
+    const int rows = plot->getRows(), cols = plot->getCols();
+    const bool inGrid = panels >= cols && panels > (rows - 1) * cols && panels <= rows * cols;
+    plot->arrangeLayers(!inGrid, false);
     plot->pushUndoSnapshot(tr("Automatic Layout"), before);
     emit modified();
 }
