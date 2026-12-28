@@ -4463,6 +4463,9 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
             s += "--rpc-port-file <path>: " + tr("write bound JSON-RPC endpoint URL atomically to <path>") + "\n";
             s += "--rpc-pipe <name>: " + tr("start local named pipe JSON-RPC 2.0 server") + "\n";
             s += "--run-python <script.py>: " + tr("execute Python automation script against this ToriGraph instance")
+                    + "\n";
+            s += "--ui-style=<gui_1_0_0|origin|torigraph>: "
+                    + tr("launch with GUI 1.0.0 (4-edge toolbar UI) or ToriGraph Ribbon UI")
                     + "\n\n";
 #ifdef ORIGIN_IMPORT
             s += "'" + tr("file") + "_" + tr("name") + "' "

@@ -5329,6 +5329,7 @@ since	基準日時:
 sinh(x):\n Hyperbolic sin function.	sinh(x):\n 双曲線正弦関数を計算します。
 sqrt(2):1 (A-Series)	√2:1 (A判白銀比)
 sqrt(x):\n Square root function.	sqrt(x):\n 平方根 √x を計算します。
+launch with GUI 1.0.0 (4-edge toolbar UI) or ToriGraph Ribbon UI	GUI 1.0.0 (四辺ツールバー UI) または ToriGraph リボン UI で起動
 start ToriGraph in language	指定した言語で ToriGraph を起動
 start local named pipe JSON-RPC 2.0 server	ローカル名前付きパイプJSON-RPC 2.0サーバーを起動
 statistics on columns	列の統計量

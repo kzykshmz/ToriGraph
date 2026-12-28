@@ -516,6 +516,9 @@ int main(int argc, char **argv)
             s += QStringLiteral("--run-python <script.py> [args...]: ")
                     + QObject::tr("execute Python automation script against this ToriGraph instance "
                                   "(all following arguments are passed to the script)")
+                    + QStringLiteral("\n");
+            s += QStringLiteral("--ui-style=<gui_1_0_0|origin|torigraph>: ")
+                    + QObject::tr("launch with GUI 1.0.0 (4-edge toolbar UI) or ToriGraph Ribbon UI")
                     + QStringLiteral("\n\n");
             s += QStringLiteral("'") + QObject::tr("file") + QStringLiteral("_")
                     + QObject::tr("name") + QStringLiteral("' ")
