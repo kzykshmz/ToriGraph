@@ -292,8 +292,9 @@ public slots:
     void copyStatusBarText();
     //! Show the context menu for the status bar
     void showStatusBarContextMenu(const QPoint &pos);
-    //! Set status bar text
+    //! Set the status bar text and process events, so that it shows during a long import
     void setStatusBarText(const QString &);
+    //! Set the status bar text without processing events (for tools that events may delete)
     void onPlotToolStatusText(const QString &text);
     //! \name Projects and Project Files
     //@{
@@ -2055,6 +2056,8 @@ public:
     void beginBatchWindowUpdates();
     void endBatchWindowUpdates();
     bool isBatchWindowUpdatesActive() const { return d_batch_window_updates_depth > 0; }
+    //! Whether setStatusBarText() is processing events for a running operation
+    bool isProcessingStatusEvents() const { return d_status_events_depth > 0; }
     void syncBatchWindowName(MyWidget *w);
     void removeBatchWindow(MyWidget *w);
     bool isBatchNameUsedByOther(const QString &candName, MyWidget *exclude = nullptr) const;
@@ -2090,6 +2093,7 @@ private:
     QTimer *d_tool_mode_poll = nullptr;
     QString d_last_tool_mode_text;
     int d_batch_window_updates_depth = 0;
+    int d_status_events_depth = 0;
     bool d_batch_pending_explorer_filter = false;
     bool d_batch_pending_lv_resize = false;
     bool d_batch_pending_auto_axis_refresh = false;

@@ -41,6 +41,8 @@ public:
 
     static void cancelActiveForMultiLayer(MultiLayer *ml);
     static void cancelActiveForGraph(Graph *g);
+    //! Closes the editor of a graph that is being deleted without touching the graph.
+    static void discardActiveForGraph(Graph *g);
     //! The editor that is open now, or nullptr.
     static CanvasInlineTextEditor *activeEditor();
 

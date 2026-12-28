@@ -5688,6 +5688,9 @@ void ApplicationWindow::addFolderListViewItem(Folder *f)
 void ApplicationWindow::find(const QString &s, bool windowNames, bool labels, bool folderNames,
                              bool caseSensitive, bool partialMatch, bool subfolders)
 {
+    // the iterators below must not start at a missing item
+    subfolders = subfolders && folders.currentItem() && folders.currentItem()->childCount() > 0;
+
     if (windowNames || labels) {
         MyWidget *w =
                 current_folder->findWindow(s, windowNames, labels, caseSensitive, partialMatch);
@@ -6967,7 +6970,11 @@ void ApplicationWindow::onPlotToolStatusText(const QString &text)
 void ApplicationWindow::setStatusBarText(const QString &text)
 {
     onPlotToolStatusText(text);
+    ++d_status_events_depth; // a script must not close windows in the middle of the caller's work
+    QPointer<ApplicationWindow> self(this);
     QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    if (self)
+        --d_status_events_depth;
 }
 
 void ApplicationWindow::copyStatusBarText()

@@ -33,6 +33,7 @@
 #include "GraphMiniToolbar.h"
 #include "GraphStatsAndSurfaceFit.h"
 #include "I18nJapanese.h"
+#include "ImportASCIIDialog.h"
 #include "IntDialog.h"
 #include "InterpolationDialog.h"
 #include "LayerDialog.h"
@@ -44,6 +45,7 @@
 #include "ModernUiTheme.h"
 #include "MultiPeakFit.h"
 #include "NonLinearFit.h"
+#include "OriginGadgets.h"
 #include "OriginStyleUiManager.h"
 #include "Plot3DDialog.h"
 #include "Graph3D.h"
@@ -62,6 +64,7 @@
 #include <QJsonObject>
 #include <QMdiArea>
 #include <QMenu>
+#include <QMimeData>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -2559,6 +2562,313 @@ void export3D241(ApplicationWindow *w)
     w->closeWindow(g);
 }
 
+//! Dialogs open as for a user while this exists.
+struct Interactive228
+{
+    const QVariant before = qApp->property("torigraph_noninteractive");
+    Interactive228() { qApp->setProperty("torigraph_noninteractive", false); }
+    ~Interactive228() { qApp->setProperty("torigraph_noninteractive", before); }
+};
+
+//! Presses a button of the open message box or dialog.
+void press228(QWidget *dialog, QDialogButtonBox::StandardButton which)
+{
+    if (auto *box = qobject_cast<QMessageBox *>(dialog))
+        box->button(QMessageBox::StandardButton(int(which)))->click();
+    else if (auto *buttons = dialog->findChild<QDialogButtonBox *>())
+        buttons->button(which)->click();
+}
+
+// 228al: File > Import of a file without data says so once and goes on. The message was opened in
+// the constructor of the sheet, whose event filter then ran on the half built window.
+void importOfUnreadableFile228(ApplicationWindow *w)
+{
+    QTemporaryDir dir;
+    const QStringList files = { dir.filePath(QStringLiteral("zero.csv")),
+                                dir.filePath(QStringLiteral("missing.csv")),
+                                dir.filePath(QStringLiteral("zero.unknown")) };
+    for (int i : { 0, 2 })
+        QFile(files.at(i)).open(QIODevice::WriteOnly);
+    Interactive228 interactive;
+    const int windows = w->windowsList().size();
+    for (const QString &file : files) {
+        QStringList messages;
+        QTimer answer;
+        QObject::connect(&answer, &QTimer::timeout, [&]() {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                messages << box->windowTitle() + QStringLiteral(": ") + box->text();
+                box->reject();
+            }
+        });
+        answer.start(100);
+        if (file.endsWith(QLatin1String(".csv")))
+            w->importASCII({ file }, ImportASCIIDialog::NewTables, QStringLiteral(","), 0, true,
+                           false, false, true, QLocale::c());
+        else
+            check228(!w->open(file), "228al: File > Open found data in an empty file");
+        check228(messages.size() == 1
+                         && messages.at(0).startsWith(ApplicationWindow::tr("ASCII Import Failed"))
+                         && messages.at(0).contains(QFileInfo(file).fileName()),
+                 qPrintable(QStringLiteral("228al: messages: ") + joined228(messages)));
+    }
+    pump228();
+    check228(w->windowsList().size() == windows, "228al: a failed import left a window");
+}
+
+// 228am: Find without a match in a folder that has no subfolder.
+void findWithoutSubfolder228(ApplicationWindow *w)
+{
+    w->changeFolder(w->projectFolder(), true);
+    w->folders.setCurrentItem(w->projectFolder()->folderListItem());
+    w->find(QStringLiteral("zzz"), true, true, true, false, true, true);
+    w->addFolder();
+    Folder *folder = w->projectFolder()->folders().last();
+    w->changeFolder(folder, true);
+    Table *t = w->newTable(QStringLiteral("Deep228"), 2, 2);
+    w->find(QStringLiteral("zzz"), true, true, true, false, true, true);
+    w->folders.setCurrentItem(w->projectFolder()->folderListItem());
+    w->changeFolder(w->projectFolder(), true);
+    w->find(QStringLiteral("Deep228"), true, false, false, false, true, true);
+    pump228();
+    check228(w->current_folder == folder, "228am: the window in the subfolder was not found");
+    w->closeWindow(t);
+    w->changeFolder(w->projectFolder(), true);
+    w->folders.setCurrentItem(w->projectFolder()->folderListItem());
+}
+
+// 228an: a vertical cursor watches every layer of its graph. A layer that is deleted before the
+// layer of the cursor must not reach it with the last events of its canvas.
+void verticalCursorOutlived228(ApplicationWindow *w)
+{
+    for (const bool wholeGraph : { false, true }) {
+        MultiLayer *ml = samplePlot228(w, QStringLiteral("VCur228"));
+        ml->addLayer();
+        Graph *second = ml->layer(2);
+        VerticalCursorTool *tool = VerticalCursorTool::attachCursor(w, second);
+        pump228();
+        if (!wholeGraph) {
+            ml->setActiveGraph(ml->layer(1));
+            ml->removeLayer();
+            pump228();
+            check228(ml->layers() == 1 && second->activeTool() == tool,
+                     "228an: the cursor of the other layer is gone");
+            tool->setCursorX(0.4);
+        }
+        ml->askOnCloseEvent(false);
+        ml->close();
+        pump228();
+    }
+}
+
+// 228ao: Cancel at "Strain Unit Check" takes the graph made for the analysis away without asking.
+void strainUnitCancel228(ApplicationWindow *w)
+{
+    const auto dialogs = { &CurveMathTools::showTensileYieldDialog,
+                           &CurveMathTools::showWorkHardeningDialog };
+    const bool confirm = w->confirmClosePlot2D;
+    w->confirmClosePlot2D = true;
+    for (auto showDialog : dialogs) {
+        Table *t = w->newTable(QStringLiteral("PE228"), 40, 2);
+        t->setColName(0, QStringLiteral("Strain"));
+        t->setColName(1, QStringLiteral("Stress"));
+        for (int r = 0; r < 40; ++r) { // a polymer: E fits neither unit
+            t->setCell(r, 0, 0.25 * r);
+            t->setCell(r, 1, r <= 8 ? 5.0 * r : 52.0 - 12.0 * std::exp(-0.125 * (r - 8)));
+        }
+        w->activateSubWindow(t);
+        pump228();
+        const int windows = w->windowsList().size();
+        QStringList seen;
+        {
+            Interactive228 interactive;
+            QTimer answer;
+            QObject::connect(&answer, &QTimer::timeout, [&]() {
+                QWidget *d = QApplication::activeModalWidget();
+                if (!d)
+                    return;
+                seen << (seen.size() < 2 ? QString() : QStringLiteral("extra question: "))
+                                + d->windowTitle();
+                if (seen.size() == 1) {
+                    press228(d, QDialogButtonBox::Ok);
+                } else if (seen.size() == 2) {
+                    press228(d, QDialogButtonBox::Cancel);
+                } else if (auto *box = qobject_cast<QMessageBox *>(d)) {
+                    box->buttons().value(1)->click(); // Hide
+                }
+            });
+            answer.start(100);
+            showDialog(w);
+        }
+        pump228();
+        check228(seen.size() == 2 && seen.at(1) == QObject::tr("Strain Unit Check"),
+                 qPrintable(QStringLiteral("228ao: dialogs: ") + joined228(seen)));
+        check228(w->windowsList().size() == windows, "228ao: the graph for the analysis is left");
+        t->askOnCloseEvent(false);
+        t->close();
+        pump228();
+    }
+    w->confirmClosePlot2D = confirm;
+}
+
+// 228ap: a graph can be deleted while the editor of a text placed just now is open.
+void newTextEditorOutlived228(ApplicationWindow *w)
+{
+    PythonAutomationServer srv(w);
+    auto openEditor = [](MultiLayer *ml) {
+        Graph *g = ml->activeGraph();
+        const QString before = ml->captureUndoSnapshot();
+        Legend *text = g->newLegend(QStringLiteral(" "));
+        for (int id : g->textMarkerKeys()) {
+            if (g->textMarker(id) != text)
+                continue;
+            if (auto *ed = CanvasInlineTextEditor::openForLegendOrText(
+                        g, id, -1, QRect(g->mapToGlobal(QPoint(90, 90)), QSize(60, 24)))) {
+                ed->setNewTextAnnotation(before);
+            }
+        }
+        pump228();
+        return CanvasInlineTextEditor::activeEditor() != nullptr;
+    };
+    for (const char *method : { "app.close_window", "app.new_project" }) {
+        MultiLayer *ml = samplePlot228(w, QStringLiteral("NewText228"));
+        check228(openEditor(ml), "228ap: setup (no editor)");
+        int changes = 0; // of the dying graph (its window has lost its members by then)
+        QObject::connect(ml->activeGraph(), &Graph::modifiedGraph, [&changes]() { ++changes; });
+        const QJsonObject res = srv.handleRpcRequest(
+                { { "jsonrpc", "2.0" },
+                  { "id", 1 },
+                  { "method", method },
+                  { "params", QJsonObject{ { method[4] == 'c' ? "name" : "force",
+                                             method[4] == 'c' ? QJsonValue(ml->name())
+                                                              : QJsonValue(true) } } } });
+        check228(res.contains(QStringLiteral("result")), "228ap: the graph was not closed");
+        check228(!CanvasInlineTextEditor::activeEditor(), "228ap: the editor outlived its graph");
+        pump228();
+        check228(changes == 0, "228ap: the graph was changed while it was deleted");
+    }
+    // Quitting right after saving: the main window goes with the editor open.
+    ApplicationWindow *second = window228(QStringLiteral("en"));
+    check228(openEditor(samplePlot228(second, QStringLiteral("NewText228"))), "228ap: setup 2");
+    close228(second);
+    check228(!CanvasInlineTextEditor::activeEditor(), "228ap: the editor outlived the window");
+}
+
+// 228aq: a script cannot delete windows while a dialog or a menu is open, or during an import that
+// shows its progress: the code that waits there goes on with the window. Everything else works.
+void scriptDuringDialog228(ApplicationWindow *w)
+{
+    PythonAutomationServer srv(w);
+    auto call = [&srv](const char *method, const QJsonObject &params = QJsonObject()) {
+        const QJsonObject res = srv.handleRpcRequest({ { "jsonrpc", "2.0" },
+                                                       { "id", 1 },
+                                                       { "method", method },
+                                                       { "params", params } });
+        return res.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt();
+    };
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Busy228"));
+    const QPointer<MultiLayer> graph(ml);
+    const QJsonObject closeIt{ { "name", ml->name() } };
+    int checks = 0;
+    auto whileBusy = [&](const char *when) {
+        auto expect = [when](bool ok, const char *what) {
+            check228(ok, qPrintable(QStringLiteral("228aq (%1): %2").arg(when, what)));
+        };
+        ++checks;
+        expect(call("app.close_window", closeIt) == -32003, "app.close_window was not refused");
+        if (!graph)
+            return;
+        expect(call("app.undo") == -32003, "app.undo was not refused");
+        expect(call("app.open_project", { { "path", "none.sciprj" } }) == -32003,
+               "app.open_project was not refused");
+        expect(call("app.new_project", { { "force", true } }) == -32003,
+               "app.new_project was not refused");
+        expect(call("app.list_windows") == 0 && call("gui.tree") == 0, "reading was refused");
+        expect(call("table.create", { { "rows", 2 }, { "cols", 2 } }) == 0,
+               "a new sheet was refused");
+    };
+    {
+        QMessageBox box(w);
+        QTimer::singleShot(100, &box, [&]() {
+            whileBusy("dialog");
+            box.reject();
+        });
+        box.exec();
+    }
+    if (graph) {
+        QMenu menu(w);
+        menu.addAction(QStringLiteral("x"));
+        QTimer::singleShot(100, &menu, [&]() {
+            whileBusy("menu");
+            menu.close();
+        });
+        menu.exec(w->mapToGlobal(QPoint(200, 200)));
+    }
+    if (graph) {
+        QTimer::singleShot(0, w, [&]() { whileBusy("import"); });
+        w->setStatusBarText(QStringLiteral("Spreadsheet 1 / 2"));
+    }
+    check228(checks == 3, "228aq: setup");
+    // The gadgets write to the status bar while they work: nothing else may run in between.
+    if (graph) {
+        bool ran = false;
+        QTimer::singleShot(0, w, [&ran]() { ran = true; });
+        VerticalCursorTool *tool = VerticalCursorTool::attachCursor(w, graph->activeGraph());
+        tool->setCursorX(2.0);
+        RoiGadgetTool::attachGadget(w, graph->activeGraph(), RoiGadgetTool::RegionStats);
+        check228(!ran, "228aq: events ran while a gadget was at work");
+        pump228();
+        check228(ran, "228aq: setup 2");
+        check228(call("app.close_window", closeIt) == 0 && !graph,
+                 "228aq: the window cannot be closed afterwards");
+    }
+}
+
+// 228ar: a data file dropped on a graph or on the welcome card is imported. The drop goes through
+// QApplication, as a real one: Qt gives it to the widget that accepted the drag.
+void fileDropped228(ApplicationWindow *w)
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("drop.csv"));
+    {
+        QFile f(path);
+        f.open(QIODevice::WriteOnly);
+        f.write("X,Y1,Y2\n1,2,3\n2,4,5\n3,6,9\n");
+    }
+    QMimeData mime;
+    mime.setUrls({ QUrl::fromLocalFile(path) });
+    auto drop = [&mime](QWidget *on) {
+        const QPoint p = on->rect().center();
+        QDragEnterEvent enter(p, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(on, &enter);
+        QDropEvent ev(p, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(on, &ev);
+        return enter.isAccepted() && ev.isAccepted();
+    };
+    w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false); // the style with the card
+    PythonAutomationServer srv(w);
+    srv.handleRpcRequest({ { "jsonrpc", "2.0" },
+                           { "id", 1 },
+                           { "method", "app.new_project" },
+                           { "params", QJsonObject{ { "force", true } } } });
+    pump228();
+    auto *card = w->findChild<QWidget *>(QStringLiteral("CenterWelcomeHubCard"));
+    check228(card && card->isVisible(), "228ar: setup (no welcome card)");
+    if (card)
+        check228(drop(card), "228ar: the welcome card refused the file");
+    pump228();
+    const int windows = w->windowsList().size();
+    check228(windows == 1, "228ar: the file dropped on the welcome card was not imported");
+    w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Drop228"));
+    const int undoSteps = w->project()->undoStack()->count();
+    check228(drop(ml), "228ar: the graph refused the file");
+    pump228();
+    check228(w->windowsList().size() == windows + 3 && ml->layer(1)->curves() == 3,
+             "228ar: the file dropped on the graph gave no curves");
+    check228(w->project()->undoStack()->count() == undoSteps + 1, "228ar: more than one Undo step");
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -2622,8 +2932,14 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         dataValueBoxes228(w);
         errorBars228(w);
         commaLists228(w);
-        if (lang == QLatin1String("en")) // no texts in it
+        if (lang == QLatin1String("en")) { // no texts in them
             colorAlpha228(w);
+            findWithoutSubfolder228(w);
+            verticalCursorOutlived228(w);
+            newTextEditorOutlived228(w);
+            scriptDuringDialog228(w);
+            fileDropped228(w);
+        }
     });
 }
 
@@ -2656,5 +2972,7 @@ int runSuite241ReviewGuiPlotButtons(ApplicationWindow *mw)
             dialogLosesWindow228(w);
         pictures3D241(w);
         export3D241(w);
+        importOfUnreadableFile228(w);
+        strainUnitCancel228(w);
     });
 }

@@ -1665,7 +1665,7 @@ QString Graph::parentPlotName()
 
 Graph::~Graph()
 {
-    CanvasInlineTextEditor::cancelActiveForGraph(this);
+    CanvasInlineTextEditor::discardActiveForGraph(this);
     cancelInlineScaleEditor();
     detachAndDeleteMarkerSelector(d_markers_selector);
     setActiveTool(NULL);

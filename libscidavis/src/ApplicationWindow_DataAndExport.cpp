@@ -1143,9 +1143,12 @@ ApplicationWindow *ApplicationWindow::plotFile(const QString &fn)
                              app->simplify_spaces, app->d_convert_to_numeric,
                              app->d_ASCII_import_locale);
     if (!t) {
+        const QString err = app->property("torigraph_last_import_error").toString();
         QApplication::restoreOverrideCursor();
         app->savedProject();
         delete app;
+        if (!isNonInteractiveContext(this))
+            SafeModal::warning(this, tr("ASCII Import Failed"), err);
         return nullptr;
     }
     t->setCaptionPolicy(MyWidget::Both);

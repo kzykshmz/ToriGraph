@@ -723,6 +723,8 @@ Table::Table(ScriptingEnv *env, const QString &fname, const QString &sep, int ig
     filter.set_convert_to_numeric(convertToNumeric);
     filter.set_numeric_locale(numericLocale);
 
+    // The caller shows lastImportError(): a dialog here would run the event loop (and with it this
+    // window's event filter) before init().
     QFile file(fname);
     if (file.open(QIODevice::ReadOnly)) {
         d_future_table = static_cast<future::Table *>(filter.importAspect(file));
@@ -736,12 +738,6 @@ Table::Table(ScriptingEnv *env, const QString &fname, const QString &sep, int ig
             if (!refusal.isEmpty())
                 d_last_import_error += QStringLiteral("\n") + refusal;
             qWarning("%s", qPrintable(d_last_import_error));
-            if (!ApplicationWindow::isNonInteractiveContext(parent)) {
-                QPointer<Table> self(this);
-                SafeModal::warning(parent, tr("Import failed"), d_last_import_error);
-                if (!self)
-                    return;
-            }
         } else {
             d_future_table->setName(label);
             d_import_failed = false;
@@ -749,16 +745,9 @@ Table::Table(ScriptingEnv *env, const QString &fname, const QString &sep, int ig
     } else {
         d_future_table = nullptr;
         d_import_failed = true;
-        const QString msg = tr("Could not open the file: %1\n%2")
-                                    .arg(QDir::toNativeSeparators(fname), file.errorString());
-        d_last_import_error = msg;
-        qWarning("%s", qPrintable(msg));
-        if (!ApplicationWindow::isNonInteractiveContext(parent)) {
-            QPointer<Table> self(this);
-            SafeModal::warning(parent, tr("Import failed"), msg);
-            if (!self)
-                return;
-        }
+        d_last_import_error = tr("Could not open the file: %1\n%2")
+                                      .arg(QDir::toNativeSeparators(fname), file.errorString());
+        qWarning("%s", qPrintable(d_last_import_error));
     }
     setWindowLabel(fname);
     if (d_future_table && !fname.isEmpty()) {

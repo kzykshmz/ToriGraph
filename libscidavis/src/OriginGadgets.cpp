@@ -2099,7 +2099,7 @@ void RoiGadgetTool::recalculate()
         }
 
         if (d_app)
-            d_app->setStatusBarText(d_summary_text.simplified());
+            d_app->onPlotToolStatusText(d_summary_text.simplified());
         d_recalculating = false;
         return;
     }
@@ -2297,7 +2297,7 @@ void RoiGadgetTool::recalculate()
                             .arg(centX, 0, 'g', 5)
                             .arg(centY, 0, 'g', 5);
             if (d_app)
-                d_app->setStatusBarText(d_summary_text.simplified());
+                d_app->onPlotToolStatusText(d_summary_text.simplified());
             d_recalculating = false;
             return;
         }
@@ -2427,7 +2427,7 @@ void RoiGadgetTool::recalculate()
                                  .arg(readoutAt(d_graph_guard, curve->yAxis(), meanY))
                                  .arg(readoutAt(d_graph_guard, curve->xAxis(), meanX));
         if (d_app)
-            d_app->setStatusBarText(d_summary_text.simplified());
+            d_app->onPlotToolStatusText(d_summary_text.simplified());
         d_recalculating = false;
         return;
     }
@@ -3651,7 +3651,7 @@ void RoiGadgetTool::recalculate()
     }
 
     if (d_app)
-        d_app->setStatusBarText(d_summary_text.simplified());
+        d_app->onPlotToolStatusText(d_summary_text.simplified());
     d_recalculating = false;
 }
 
@@ -5012,7 +5012,7 @@ void VerticalCursorTool::updateReadoutAndReplot()
     d_readout = parts.join(" | ");
 
     if (d_app)
-        d_app->setStatusBarText(d_readout);
+        d_app->onPlotToolStatusText(d_readout);
 
     for (Graph *g : graphs) {
         if (g)
@@ -5088,6 +5088,21 @@ VerticalCursorTool *VerticalCursorTool::attachCursor(ApplicationWindow *app, Gra
 
 bool VerticalCursorTool::eventFilter(QObject *obj, QEvent *event)
 {
+    // The layers this tool watches can be deleted before the layer that owns the tool. The events
+    // of a canvas under destruction must not reach its plot, which is half gone by then.
+    switch (event->type()) {
+    case QEvent::Resize:
+    case QEvent::Show:
+    case QEvent::ContextMenu:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonRelease:
+    case QEvent::KeyPress:
+        break;
+    default:
+        return QObject::eventFilter(obj, event);
+    }
+
     Graph *eventGraph = nullptr;
     for (const QPointer<Graph> &gPtr : d_filtered_graphs) {
         if (gPtr && gPtr->plotWidget() && gPtr->plotWidget()->canvas() == obj) {
@@ -5676,7 +5691,7 @@ void DeltaCursorTool::recalculate()
                                  .arg(readoutSpan(d_graph_guard, yAx, d_readout.dy))
                                  .arg(readoutNumber(d_readout.slope, 6));
         if (d_app)
-            d_app->setStatusBarText(d_readout_text.simplified());
+            d_app->onPlotToolStatusText(d_readout_text.simplified());
         return;
     }
 
@@ -5920,7 +5935,7 @@ void DeltaCursorTool::recalculate()
                              .arg(readoutNumber(d_readout.rms, 6));
 
     if (d_app)
-        d_app->setStatusBarText(d_readout_text.simplified());
+        d_app->onPlotToolStatusText(d_readout_text.simplified());
 }
 
 void DeltaCursorTool::stampCalloutOnGraph()
@@ -6851,7 +6866,7 @@ void ImageProfileGadgetTool::recalculate()
     if (!qwtSpec) {
         d_readout_text = tr("2D Image Profile\nNo Spectrogram / Matrix on Graph");
         if (d_app)
-            d_app->setStatusBarText(d_readout_text.simplified());
+            d_app->onPlotToolStatusText(d_readout_text.simplified());
         return;
     }
 
@@ -6927,7 +6942,7 @@ void ImageProfileGadgetTool::recalculate()
                              .arg(d_vert_fwhm, 0, 'g', 5);
 
     if (d_app)
-        d_app->setStatusBarText(d_readout_text.simplified());
+        d_app->onPlotToolStatusText(d_readout_text.simplified());
 }
 
 void ImageProfileGadgetTool::stampCalloutOnGraph()
