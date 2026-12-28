@@ -3501,11 +3501,12 @@ void ApplicationWindow::pasteSelection()
 
 Matrix *ApplicationWindow::importImage(const QString &fileName)
 {
-    QImage image(fileName);
-    if (image.isNull())
-        return NULL;
+    return importImage(QImage(fileName), fileName);
+}
 
-    Matrix *m = Matrix::fromImage(image, scriptEnv);
+Matrix *ApplicationWindow::importImage(const QImage &image, const QString &fileName)
+{
+    Matrix *m = image.isNull() ? nullptr : Matrix::fromImage(image, scriptEnv);
     if (!m) {
         if (!isNonInteractiveContext(this))
             SafeModal::information(nullptr, tr("Error importing image"),

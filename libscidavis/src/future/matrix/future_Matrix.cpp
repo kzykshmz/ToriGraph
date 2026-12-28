@@ -30,6 +30,7 @@
  ***************************************************************************/
 #include "matrix/future_Matrix.h"
 #include "Matrix.h"
+#include "Table.h"
 #include "core/future_Folder.h"
 #include "matrixcommands.h"
 #include "CopiedCells.h"
@@ -364,15 +365,25 @@ void Matrix::pasteIntoSelection()
         // cells of a single column.
         if (!fromWorksheet && input_rows.last().isEmpty())
             input_rows.removeLast();
-        while (input_rows.size() > 1 && input_rows.last().isEmpty()
-               && input_str.contains(QLatin1Char('\t')))
-            input_rows.removeLast();
         if (!input_rows.isEmpty()) {
             QList<QStringList> cell_texts;
-            input_row_count = input_rows.count();
+            if (::Table::clipboardSeparator(mimeData) == QLatin1Char('\t')) {
+                // cells of ToriGraph, Excel or Calc: blanks and commas belong to the cell
+                for (const QString &row : qAsConst(input_rows))
+                    cell_texts.append(row.split(QLatin1Char('\t')));
+            } else {
+                cell_texts = splitPastedText(input_rows.join(QLatin1Char('\n')));
+            }
+            const bool severalColumns =
+                    std::any_of(cell_texts.cbegin(), cell_texts.cend(),
+                                [](const QStringList &row) { return row.size() > 1; });
+            while (severalColumns && input_rows.last().isEmpty()) {
+                input_rows.removeLast();
+                cell_texts.removeLast();
+            }
+            input_row_count = cell_texts.count();
             input_col_count = 0;
             for (int i = 0; i < input_row_count; i++) {
-                cell_texts.append(input_rows.at(i).split("\t"));
                 if (cell_texts.at(i).count() > input_col_count)
                     input_col_count = cell_texts.at(i).count();
             }
@@ -1070,6 +1081,33 @@ void Matrix::selectAll()
     if (!d_view)
         return;
     d_view->selectAll();
+}
+
+QList<QStringList> Matrix::splitPastedText(const QString &text)
+{
+    const QStringList lines = text.split(QRegExp("\\r\\n|\\n|\\r"));
+    QList<QStringList> rows;
+    for (const QString &line : lines)
+        rows.append(line.split(QLatin1Char('\t')));
+    const auto allNumbers = [](const QList<QStringList> &cells) {
+        double v = 0.0;
+        for (const QStringList &row : cells)
+            for (const QString &cell : row)
+                if (!cell.trimmed().isEmpty() && !parseCellText(cell, v))
+                    return false;
+        return true;
+    };
+    // "0,5" and "1,234" are one number, and a text stays one missing cell
+    if (text.contains(QLatin1Char('\t')) || allNumbers(rows))
+        return rows;
+    for (const QChar sep : { ::Table::pastedSeparator(text), QChar(QLatin1Char(' ')) }) {
+        QList<QStringList> split;
+        for (const QString &line : lines)
+            split.append(sep == QLatin1Char(' ') ? line.simplified().split(sep) : line.split(sep));
+        if (allNumbers(split))
+            return split;
+    }
+    return rows;
 }
 
 bool Matrix::parseCellText(const QString &text, double &value, bool decimalComma)

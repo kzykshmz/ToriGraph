@@ -5759,8 +5759,8 @@ void ApplicationWindow::connectMultilayerPlot(MultiLayer *g)
     connect(g, SIGNAL(pasteMarker()), this, SLOT(pasteSelection()));
     connect(g, SIGNAL(showGraphContextMenu()), this, SLOT(showGraphContextMenu()));
     connect(g, SIGNAL(showLayerButtonContextMenu()), this, SLOT(showLayerButtonContextMenu()));
-    connect(g, SIGNAL(createIntensityTable(const QString &)), this,
-            SLOT(importImage(const QString &)));
+    connect(g, SIGNAL(createIntensityTable(const QImage &, const QString &)), this,
+            SLOT(importImage(const QImage &, const QString &)));
     connect(g, SIGNAL(setPointerCursor()), this, SLOT(pickPointerCursor()));
 
     if (QUndoStack *us = g->undoStack()) {

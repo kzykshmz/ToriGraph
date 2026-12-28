@@ -1750,8 +1750,8 @@ void MultiLayer::connectLayer(Graph *g)
         activateSourceLayer();
         emit showTextDialog();
     });
-    connect(g, SIGNAL(createIntensityTable(const QString &)), this,
-            SIGNAL(createIntensityTable(const QString &)));
+    connect(g, SIGNAL(createIntensityTable(const QImage &, const QString &)), this,
+            SIGNAL(createIntensityTable(const QImage &, const QString &)));
     connect(g, &Graph::selectionChanged, this,
             [this](Graph *layer, const Graph::GraphSelection &sel) {
                 emit selectionChanged(this, layer, sel);

@@ -80,7 +80,7 @@ signals:
     void createTablePlot(const QString &, const QString &, QList<Column *>);
 
 protected:
-    int averageImagePixel(const QImage &image, int px, int py, bool moreHorizontal);
+    double averageImagePixel(const QImage &image, int px, int py, bool moreHorizontal);
     void addLineMarker(const QPoint &start, const QPoint &end);
     /*!\brief Draw line during operation (replaced by a LineMarker at the end).
      */

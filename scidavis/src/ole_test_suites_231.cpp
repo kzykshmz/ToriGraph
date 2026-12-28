@@ -10,14 +10,18 @@
 
 #include "ApplicationWindow.h"
 #include "FirstRunGuide.h"
+#include "future/matrix/future_Matrix.h"
 #include "Graph3D.h"
 #include "GraphInspectorDock.h"
+#include "ImageMarker.h"
 #include "LayoutLint.h"
+#include "LineProfileTool.h"
 #include "Plot3DDialog.h"
 #include "Spectrogram.h"
 #include "SurfaceDialog.h"
 
 #include <QGroupBox>
+#include <QTemporaryDir>
 
 namespace {
 int g231Failures = 0;
@@ -567,6 +571,214 @@ void lowWorkspace231(ApplicationWindow *w)
     w->resize(1280, 900);
     pump231();
 }
+//! Gives the test access to the contour lines that Spectrogram draws.
+class SpectrogramProbe231 : public Spectrogram
+{
+public:
+    explicit SpectrogramProbe231(Matrix *m) : Spectrogram(m) { }
+    using Spectrogram::renderContourLines;
+};
+
+bool descending231(Graph *g, int axis)
+{
+    const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(axis);
+    return sd->lowerBound() > sd->upperBound();
+}
+
+bool inverted231(Graph *g, int axis)
+{
+    return g->plotWidget()->axisScaleEngine(axis)->testAttribute(QwtScaleEngine::Inverted);
+}
+
+// 231h: a heatmap of a matrix whose rows run downwards has an inverted axis, also when the colour
+// bar takes the left axis; the colour bar itself always runs upwards.
+void descendingMatrix231(ApplicationWindow *w)
+{
+    Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("Mat231")), 4, 6);
+    m->setCoordinates(0, 10, 6, 0);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 6; ++c)
+            m->setCell(r, c, 6 * r + c);
+    MultiLayer *ml = w->plotSpectrogram(m, Graph::ColorMap);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    auto *sp = g ? dynamic_cast<Spectrogram *>(g->plotItem(0)) : nullptr;
+    check231(sp != nullptr, "231h: setup");
+    if (!sp)
+        return;
+    check231(descending231(g, QwtPlot::yLeft) && inverted231(g, QwtPlot::yLeft)
+                     && !inverted231(g, QwtPlot::xBottom),
+             "231h: the y axis is not marked as inverted");
+    sp->showColorScale(QwtPlot::yLeft, true);
+    g->replot();
+    check231(sp->yAxis() == QwtPlot::yRight && descending231(g, QwtPlot::yRight)
+                     && inverted231(g, QwtPlot::yRight),
+             "231h: the y axis lost its direction on the right side");
+    check231(!descending231(g, QwtPlot::yLeft) && !inverted231(g, QwtPlot::yLeft),
+             "231h: the colour bar on the left runs downwards");
+    sp->showColorScale(QwtPlot::yRight, true);
+    g->replot();
+    check231(sp->yAxis() == QwtPlot::yLeft && descending231(g, QwtPlot::yLeft)
+                     && inverted231(g, QwtPlot::yLeft) && !descending231(g, QwtPlot::yRight)
+                     && !inverted231(g, QwtPlot::yRight),
+             "231h: the axes after moving the colour bar back");
+    ml->askOnCloseEvent(false);
+    ml->close();
+}
+
+// 231i: contour lines reach the last row and column of the matrix.
+void contourLinesToTheEdge231(ApplicationWindow *w)
+{
+    for (int n : { 5, 10 }) {
+        Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("Mat231")), n, n);
+        m->setCoordinates(0, 1, 0, 1);
+        for (int r = 0; r < n; ++r)
+            for (int c = 0; c < n; ++c)
+                m->setCell(r, c, double(r + c) / (n - 1)); // z = x + y
+        SpectrogramProbe231 sp(m);
+        sp.setLevelsNumber(4); // 0.5, 1, 1.5
+        for (const QSize &raster : { QSize(4 * n, 4 * n), QSize(1, 1) }) {
+            const QPolygonF line =
+                    sp.renderContourLines(QwtDoubleRect(0, 0, 1, 1), raster).value(1.5);
+            const QRectF box = line.boundingRect();
+            check231(std::fabs(box.left() - 0.5) < 1e-9 && std::fabs(box.top() - 0.5) < 1e-9
+                             && std::fabs(box.right() - 1) < 1e-9
+                             && std::fabs(box.bottom() - 1) < 1e-9,
+                     "231i: a contour line stops before the edge of the data");
+        }
+    }
+}
+
+// 231j: the pixel line profile begins with the first pixel and averages without rounding;
+// 231k: the intensity matrix has the pixels of the image in the graph, with or without its file.
+void imageTools231(ApplicationWindow *w)
+{
+    QImage img(40, 20, QImage::Format_RGB32);
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x) {
+            const int v = 100 + 3 * x + y % 2;
+            img.setPixel(x, y, qRgb(v, v, v));
+        }
+    QTemporaryDir dir;
+    MultiLayer *ml = w->newGraph(w->generateUniqueName(QStringLiteral("Image231")));
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    ImageMarker *mrk = g ? g->addImage(img, dir.filePath(QStringLiteral("moved.png"))) : nullptr;
+    check231(mrk != nullptr, "231j: setup");
+    if (!mrk)
+        return;
+    const long key = g->imageMarkerKeys().last();
+
+    const auto profile = [&](const QPoint &from, const QPoint &to, int average) {
+        QVector<QVector<double>> rows;
+        g->setSelectedMarker(key);
+        LineProfileTool tool(g, average);
+        QObject::connect(&tool, &LineProfileTool::createTablePlot,
+                         [&rows](const QString &, const QString &, QList<Column *> cols) {
+                             for (int r = 0; r < cols.first()->rowCount(); ++r) {
+                                 QVector<double> row;
+                                 for (Column *c : cols)
+                                     row << c->valueAt(r);
+                                 rows << row;
+                             }
+                             qDeleteAll(cols);
+                         });
+        const QPoint o = mrk->rect().topLeft();
+        check231(tool.calculateLineProfile(o + from, o + to), "231j: no profile");
+        return rows;
+    };
+    check231(mrk->size() == img.size(), "231j: the image is not shown at its size");
+    const auto across = profile({ 0, 10 }, { 39, 10 }, 1);
+    check231(across.size() == 40 && across.first() == QVector<double>({ 0, 0, 10, 100 })
+                     && across.last() == QVector<double>({ 39, 39, 10, 217 }),
+             "231j: horizontal profile");
+    const auto up = profile({ 7, 19 }, { 5, 2 }, 1);
+    check231(up.size() == 18 && up.first() == QVector<double>({ 0, 7, 19, 122 })
+                     && up.last() == QVector<double>({ 17, 5, 2, 115 }),
+             "231j: vertical profile");
+    check231(profile({ 3, 4 }, { 3, 4 }, 1).size() == 1, "231j: profile of one pixel");
+    const auto mean = profile({ 0, 10 }, { 39, 10 }, 3); // rows 9, 10, 11: +1, +0, +1
+    check231(!mean.isEmpty() && std::fabs(mean.first().last() - (100 + 2.0 / 3)) < 1e-9,
+             "231j: the average is cut off to a whole number");
+
+    const auto matrices = [w]() {
+        QList<Matrix *> out;
+        for (MyWidget *win : w->windowsList())
+            if (Matrix *m = qobject_cast<Matrix *>(win))
+                out << m;
+        return out;
+    };
+    const QList<Matrix *> before = matrices();
+    g->setSelectedMarker(key);
+    g->showIntensityTable();
+    Matrix *made = nullptr;
+    for (Matrix *m : matrices())
+        if (!before.contains(m))
+            made = m;
+    check231(made && made->numRows() == 20 && made->numCols() == 40 && made->cell(0, 0) == 101
+                     && made->cell(19, 39) == 217,
+             "231k: no matrix of an image whose file was moved");
+    ml->askOnCloseEvent(false);
+    ml->close();
+}
+
+// 231l: with a logarithmic colour scale the inspector shows and sets the Z range in data units.
+void logColorRange231(ApplicationWindow *w)
+{
+    Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("Mat231")), 4, 4);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            m->setCell(r, c, std::pow(10.0, (4 * r + c) / 5.0)); // 1..1000
+    MultiLayer *ml = w->plotSpectrogram(m, Graph::ColorMap);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    auto *sp = g ? dynamic_cast<Spectrogram *>(g->plotItem(0)) : nullptr;
+    check231(sp != nullptr, "231l: setup");
+    if (!sp)
+        return;
+    w->activateSubWindow(ml);
+    sp->setLogColorScale(true);
+    g->replot();
+    QCheckBox *custom = inspectorCheck231(w, ml, "Custom Z Range", m->name());
+    check231(custom && !custom->isChecked(), "231l: inspector check box");
+    if (custom) {
+        custom->click();
+        pump231();
+        const QwtScaleDiv *bar = g->plotWidget()->axisScaleDiv(QwtPlot::yRight);
+        check231(sp->hasCustomValueRange() && std::fabs(bar->lowerBound() - 1) < 1e-9
+                         && std::fabs(bar->upperBound() - 1000) < 1e-6,
+                 "231l: ticking the box changed the colour range");
+        check231(sp->customZMin() == 1 && sp->customZMax() == 1000, "231l: limits of the box");
+    }
+    ml->askOnCloseEvent(false);
+    ml->close();
+}
+
+// 231m: numbers without tabs are pasted into a matrix cell by cell, as into a worksheet.
+void matrixPasteText231()
+{
+    const auto cells = [](const char *text) {
+        QStringList rows;
+        for (const QStringList &row : future::Matrix::splitPastedText(QString::fromUtf8(text)))
+            rows << row.join(QLatin1Char('|'));
+        return rows.join(QLatin1Char('/'));
+    };
+    const QList<QPair<const char *, const char *>> cases = {
+        { "1\t2\n3\t4", "1|2/3|4" },
+        { "1 2\n3 4", "1|2/3|4" },
+        { "  1.5   -2e3\r\n\r\n10    4", "1.5|-2e3//10|4" },
+        { "1.5,2.5\n3.5,4.5", "1.5|2.5/3.5|4.5" },
+        { "1;2;3\n4;5;6", "1|2|3/4|5|6" },
+        // one number, and texts, stay one cell
+        { "0,5\n1,25", "0,5/1,25" },
+        { "1,234\n5,678", "1,234/5,678" },
+        { "not a number\n5", "not a number/5" },
+        { "1 2\tx y", "1 2|x y" },
+    };
+    for (const auto &c : cases) {
+        const QString got = cells(c.first);
+        if (got != QLatin1String(c.second))
+            std::cerr << "  " << c.first << " -> " << got.toStdString() << std::endl;
+        check231(got == QLatin1String(c.second), "231m: pasted text is split wrongly");
+    }
+}
 } // namespace
 
 int runSuite231ReviewColorMaps(ApplicationWindow *mw)
@@ -587,6 +799,11 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         graph3D231(w);
         autoscaleAfterChange231(w);
         autoscaleWithMask231(w);
+        descendingMatrix231(w);
+        contourLinesToTheEdge231(w);
+        imageTools231(w);
+        logColorRange231(w);
+        matrixPasteText231();
         lowWorkspace231(w);
         if (lang == QLatin1String("en"))
             legendOfManyCurves231(w);

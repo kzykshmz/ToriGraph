@@ -1129,7 +1129,7 @@ void Graph::showIntensityTable()
     if (!mrk)
         return;
 
-    emit createIntensityTable(mrk->fileName());
+    emit createIntensityTable(mrk->pixmap().toImage(), mrk->fileName());
 }
 
 void Graph::hideEvent(QHideEvent *e)

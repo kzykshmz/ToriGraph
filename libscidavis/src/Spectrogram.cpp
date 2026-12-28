@@ -592,6 +592,14 @@ void Spectrogram::showColorScale(int axis, bool on)
         else if ((axis == QwtPlot::yLeft || color_axis == QwtPlot::yRight) && yAxis != oldMainAxis)
             plot->setAxisScale(yAxis, scDiv->lBound(), scDiv->hBound());
 #endif
+        // the direction moves with the scale; the colour bar runs upwards
+        const int mainAxis = (axis == QwtPlot::xBottom || axis == QwtPlot::xTop) ? xAxis : yAxis;
+        if (mainAxis != oldMainAxis) {
+            QwtScaleEngine *oldEngine = plot->axisScaleEngine(oldMainAxis);
+            plot->axisScaleEngine(mainAxis)->setAttribute(
+                    QwtScaleEngine::Inverted, oldEngine->testAttribute(QwtScaleEngine::Inverted));
+            oldEngine->setAttribute(QwtScaleEngine::Inverted, false);
+        }
     }
 
     const QwtDoubleInterval zRange = effectiveValueRange();
@@ -1107,7 +1115,11 @@ QwtDoubleInterval Spectrogram::colorAxisRange() const
     const QwtDoubleInterval r = effectiveValueRange();
     if (!d_log_color)
         return r;
-    return QwtDoubleInterval(std::pow(10.0, r.minValue()), std::pow(10.0, r.maxValue()));
+    // 15 digits: 10^log10(64) is 63.99999999999998
+    const auto dataUnits = [](double log10z) {
+        return QString::number(std::pow(10.0, log10z), 'g', 15).toDouble();
+    };
+    return QwtDoubleInterval(dataUnits(r.minValue()), dataUnits(r.maxValue()));
 }
 
 void Spectrogram::syncColorAxisEngine()
@@ -1259,14 +1271,20 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
 QwtRasterData::ContourLines Spectrogram::renderContourLines(const QwtDoubleRect &rect,
                                                             const QSize &canvasRaster) const
 {
-    const auto linesOn = [&](const QSize &raster) {
+    const auto linesOn = [&](const QSize &size) {
+        // Qwt leaves out the last row and column of the raster: one more of each, with the same
+        // steps, takes the lines to the edge of the data.
+        const QSize raster = size + QSize(1, 1);
+        const QwtDoubleRect area(rect.x(), rect.y(),
+                                 rect.width() * raster.width() / qMax(1, size.width()),
+                                 rect.height() * raster.height() / qMax(1, size.height()));
         if (!drawsMissingCellsTransparent())
-            return QwtPlotSpectrogram::renderContourLines(rect, raster);
+            return QwtPlotSpectrogram::renderContourLines(area, raster);
         int flags = QwtRasterData::IgnoreOutOfRange;
         if (testConrecAttribute(QwtRasterData::IgnoreAllVerticesOnLevel))
             flags |= QwtRasterData::IgnoreAllVerticesOnLevel;
         MaskedContourData masked(data());
-        return masked.contourLines(rect, raster, contourLevels(), flags);
+        return masked.contourLines(area, raster, contourLevels(), flags);
     };
 
     QSize raster = canvasRaster;

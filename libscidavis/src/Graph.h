@@ -1629,7 +1629,7 @@ signals:
     void rightAxisTitleDblClicked();
     void topAxisTitleDblClicked();
 
-    void createIntensityTable(const QString &);
+    void createIntensityTable(const QImage &, const QString &);
     void dataRangeChanged();
     void showFitResults(const QString &);
 

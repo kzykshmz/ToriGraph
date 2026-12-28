@@ -731,9 +731,9 @@ void GraphInspectorDock::syncCurveControls()
         d_chk_spec_custom_z->setChecked(customZ);
         d_edit_spec_zmin->setEnabled(customZ);
         d_edit_spec_zmax->setEnabled(customZ);
-        const QwtDoubleInterval effRange = sp->effectiveValueRange();
-        const double zLo = customZ ? sp->customZMin() : effRange.minValue();
-        const double zHi = customZ ? sp->customZMax() : effRange.maxValue();
+        const QwtDoubleInterval shownRange = sp->colorAxisRange();
+        const double zLo = customZ ? sp->customZMin() : shownRange.minValue();
+        const double zHi = customZ ? sp->customZMax() : shownRange.maxValue();
         syncRangeEdits(d_edit_spec_zmin, d_edit_spec_zmax, zLo, zHi);
 
         d_syncing_props = false;

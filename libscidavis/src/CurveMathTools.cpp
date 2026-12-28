@@ -7767,7 +7767,7 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
                 const double vy = y - 104.0;
                 const double vRad2 = vx * vx + vy * vy + 28.0;
                 epsPct += 18.0 * (vy * vy - 0.35 * vx * vx + 14.0) / (vRad2 * std::sqrt(vRad2));
-                cells[r * G + c] = std::clamp(epsPct, -0.25, 1.45);
+                cells[c * G + r] = std::clamp(epsPct, -0.25, 1.45); // setCells(): by columns
             }
         }
         mat->setCells(cells);
