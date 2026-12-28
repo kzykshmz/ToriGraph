@@ -4653,7 +4653,7 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                 SafeModal::critical(this, tr("Error"),
                                     tr("<b> %1 </b> unknown command line option!").arg(str) + "\n"
                                             + tr("Type %1 to see the list of the valid options.")
-                                                      .arg("'scidavis -h'"));
+                                                      .arg("'ToriGraph -h'"));
                 if (!self)
                     return;
             }
