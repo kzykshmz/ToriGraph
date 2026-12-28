@@ -2333,6 +2333,28 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225ab: cells cut at the end of a formula column stay empty
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Cut", { "A", "C", "W" }, { 1, 2, 3, 4, 5 });
+        t->setColumnType(2, SciDAVis::ColumnMode::Text);
+        t->setCommand(1, QStringLiteral("A*2"));
+        t->setCommand(2, QStringLiteral("A*3"));
+        t->deselectAll();
+        for (int c : { 0, 1, 2 }) {
+            t->setCellSelected(3, c, true);
+            t->setCellSelected(4, c, true);
+        }
+        t->d_future_table->clearSelectedCells();
+        t->setCell(0, 0, 7);
+        t->setCell(4, 0, 9);
+        is225(t, 1, "14 4 6 - -; f 1 2 3", "225ab: cut numbers");
+        is225(t, 2, "21 6 9 - -; f 1 2 3", "225ab: cut texts");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;

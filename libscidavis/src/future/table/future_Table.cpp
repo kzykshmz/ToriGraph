@@ -2331,9 +2331,15 @@ void Table::clearSelectedCells()
         // bottom-up so that removing a trailing run cannot shift the remaining ones
         for (int k = runs.size() - 1; k >= 0; --k) {
             const Interval<int> i = runs.at(k);
-            if (formulaMode)
+            if (formulaMode) {
                 col_ptr->setFormula(i, QString());
-            else if (i.end() == rows - 1) {
+                continue;
+            }
+            // A column with formulas keeps its length: a formula that reached the end of a
+            // shortened column would fill the cleared cells again.
+            const bool shorten = i.end() == rows - 1 && col_ptr->formulaIntervals().isEmpty();
+            clearFormulasInRows(col_ptr, i.start(), i.end());
+            if (shorten) {
                 for (int r = i.start(); r <= i.end(); ++r)
                     setMixedCellTextWithUndo(col_ptr, r, QString());
                 col_ptr->removeRows(i.start(), i.size());
@@ -2342,12 +2348,10 @@ void Table::clearSelectedCells()
                 for (int j = 0; j < i.size(); j++)
                     empties << QString();
                 col_ptr->replaceTexts(i.start(), empties);
-                clearFormulasInRows(col_ptr, i.start(), i.end());
             } else {
                 for (int r = i.start(); r <= i.end(); ++r)
                     setMixedCellTextWithUndo(col_ptr, r, QString());
                 col_ptr->setInvalid(i, true);
-                clearFormulasInRows(col_ptr, i.start(), i.end());
             }
         }
         if (!formulaMode) {
