@@ -36,6 +36,7 @@
 #include "QwtHistogram.h"
 #include "CurveMathTools.h"
 #include "future/core/column/Column.h"
+#include "future/table/AsciiTableImportFilter.h"
 
 #include <QApplication>
 #include "SafeModalDialog.h"
@@ -100,9 +101,8 @@ double Filter::tableSample(Table *t, int row, int col)
     if (!c || row < 0 || row >= c->rowCount() || c->isInvalid(row) || c->isMasked(row))
         return missing;
     if (c->columnMode() == SciDAVis::ColumnMode::Text) {
-        bool ok = false;
-        const double v = QLocale().toDouble(c->textAt(row), &ok);
-        return ok ? v : missing;
+        double v = 0.0;
+        return AsciiTableImportFilter::parseCellNumber(c->textAt(row).trimmed(), v) ? v : missing;
     }
     return c->valueAt(row);
 }

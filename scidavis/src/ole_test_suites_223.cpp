@@ -566,6 +566,90 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
         }
     }
 
+    // 223j: numbers in text columns. With a decimal comma locale "0.125" was read as 125 (the point
+    //       as a separator of thousands).
+    {
+        struct TableReader : Filter
+        {
+            using Filter::tableSample;
+        };
+        const QLocale before;
+        for (const char *name : { "de_DE", "ja_JP" }) {
+            QLocale loc { QString::fromLatin1(name) };
+            loc.setNumberOptions(loc.numberOptions() | QLocale::OmitGroupSeparator);
+            QLocale::setDefault(loc);
+            const bool comma = loc.decimalPoint() == QLatin1Char(',');
+            Table *t = mw->newTable(QStringLiteral("T223j%1").arg(QLatin1String(name)), 40, 2);
+            t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+            for (int i = 0; i < 40; ++i) {
+                QString text = QString::number(1.0 + 0.125 * i, 'f', 3);
+                if (comma && i % 2)
+                    text.replace(QLatin1Char('.'), QLatin1Char(','));
+                t->column(0)->setTextAt(i, text);
+                t->setCell(i, 1, (i + (i % 7)) > 22 ? 1.0 : 0.0);
+            }
+            bool same = true;
+            for (int i = 0; i < 40; ++i)
+                same = same && std::abs(TableReader::tableSample(t, i, 0) - (1.0 + 0.125 * i)) < 1e-12;
+            check223(same, "223j: text cells read by an analysis");
+            const auto fit = PiecewiseAndRobustFit::runLogisticRegression(
+                    mw, t, t->colName(1), QStringList() << t->colName(0), true);
+            Table *numbers = mw->newTable(QStringLiteral("N223j%1").arg(QLatin1String(name)), 40, 2);
+            for (int i = 0; i < 40; ++i) {
+                numbers->setCell(i, 0, 1.0 + 0.125 * i);
+                numbers->setCell(i, 1, t->cell(i, 1));
+            }
+            const auto want = PiecewiseAndRobustFit::runLogisticRegression(
+                    mw, numbers, numbers->colName(1), QStringList() << numbers->colName(0), true);
+            check223(want.betas.size() == 2 && fit.betas.size() == 2
+                             && std::abs(fit.betas[1] - want.betas[1]) < 1e-9,
+                     "223j: logistic regression on a text column");
+            Table *pie = mw->newTable(QStringLiteral("P223j%1").arg(QLatin1String(name)), 2, 2);
+            pie->column(1)->setColumnMode(SciDAVis::ColumnMode::Text);
+            pie->column(1)->setTextAt(0, QStringLiteral("0.125"));
+            pie->column(1)->setTextAt(1, QStringLiteral("0.375"));
+            MultiLayer *ml = mw->newGraph(QStringLiteral("GP223j%1").arg(QLatin1String(name)));
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            if (g)
+                g->plotPie(pie, pie->colName(1), 0, 1);
+            const QwtPlotCurve *slices = (g && g->curves() == 1) ? g->curve(0) : nullptr;
+            check223(slices && slices->dataSize() == 2 && std::abs(slices->x(0) - 0.125) < 1e-12
+                             && std::abs(slices->x(1) - 0.375) < 1e-12,
+                     "223j: pie slices from a text column");
+        }
+        QLocale::setDefault(before);
+    }
+
+    // 223k: the report of a robust fit leaves cells without a value empty (they were 0, and the
+    //       quantile 0.5 for a fit that has none).
+    {
+        Table *t = mw->newTable(QStringLiteral("T223k"), 12, 2);
+        for (int i = 0; i < 12; ++i) {
+            t->setCell(i, 0, i);
+            t->setCell(i, 1, 2.0 * i + std::sin(37.0 * i));
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        for (bool quantile : { false, true }) {
+            const auto fit = PiecewiseAndRobustFit::fitRobustOrQuantileLinear(
+                    mw, g, t->colName(1),
+                    quantile ? PiecewiseAndRobustFit::QuantileReg
+                             : PiecewiseAndRobustFit::TukeyBisquare,
+                    0.25);
+            Table *r = fit.reportTable;
+            check223(r && r->numRows() == 6, "223k: report table");
+            if (!r)
+                continue;
+            bool empty = true;
+            for (int row = 2; row < 6; ++row)
+                empty = empty && r->column(2)->isInvalid(row);
+            check223(empty && !r->column(2)->isInvalid(0) && !r->column(2)->isInvalid(1),
+                     "223k: standard errors only where there are any");
+            check223(quantile ? r->cell(4, 1) == 0.25 : r->column(1)->isInvalid(4),
+                     "223k: the quantile only for a quantile regression");
+        }
+    }
+
     // 223l: undo and reopening calculate a fit curve again from its formula: it must give back the
     //       curve that was drawn, also at positions that are large against the width of the peak
     //       (the parameters were written with 4 digits), and each logistic curve its own formula.

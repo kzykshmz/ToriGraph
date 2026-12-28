@@ -19,6 +19,7 @@
 #include "Plot.h"
 #include "PlotCurve.h"
 #include "Table.h"
+#include "table/AsciiTableImportFilter.h"
 #include "core/column/Column.h"
 
 #include <qwt_plot.h>
@@ -1723,20 +1724,17 @@ PiecewiseAndRobustFit::fitRobustOrQuantileLinear(ApplicationWindow *app, Graph *
 
         tbl->column(0)->setTextAt(2, QStringLiteral("MAD_Scale"));
         setNumOrInvalid(2, 1, res.scaleMAD);
-        tbl->column(2)->setValueAt(2, 0.0);
 
         tbl->column(0)->setTextAt(3, QStringLiteral("N_Points"));
         tbl->column(1)->setValueAt(3, double(n));
-        tbl->column(2)->setValueAt(3, 0.0);
 
         tbl->column(0)->setTextAt(4, QStringLiteral("Quantile_Tau"));
-        tbl->column(1)->setValueAt(4, (method == QuantileReg) ? clampedQuantileTau(quantileTau)
-                                                              : 0.5);
-        tbl->column(2)->setValueAt(4, 0.0);
+        setNumOrInvalid(4, 1, (method == QuantileReg) ? clampedQuantileTau(quantileTau) : qQNaN());
 
         tbl->column(0)->setTextAt(5, QStringLiteral("Converged"));
         tbl->column(1)->setValueAt(5, res.converged ? 1.0 : 0.0);
-        tbl->column(2)->setValueAt(5, 0.0);
+        for (int row = 2; row < 6; ++row) // no standard error
+            tbl->column(2)->setInvalid(row, true);
 
         res.reportTable = tbl;
     }
@@ -2473,11 +2471,8 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
             valOut = v;
             return true;
         }
-        bool okNum = false;
-        double v = QLocale().toDouble(rawTxt, &okNum);
-        if (!okNum)
-            v = rawTxt.toDouble(&okNum);
-        if (!okNum || !std::isfinite(v))
+        double v = 0.0;
+        if (!AsciiTableImportFilter::parseCellNumber(rawTxt, v) || !std::isfinite(v))
             return false;
         valOut = v;
         return true;

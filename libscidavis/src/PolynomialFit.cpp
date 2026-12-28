@@ -32,6 +32,7 @@
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
 #include "Table.h"
+#include "table/AsciiTableImportFilter.h"
 #include "future/core/column/Column.h"
 
 #include <qwt_plot.h>
@@ -1493,11 +1494,8 @@ bool LinearFit::fitWithXYErrors(const QString &xErrColName, const QString &yErrC
             const QString text = col->textAt(row).trimmed();
             if (text.isEmpty())
                 return nan;
-            bool ok = false;
-            double v = QLocale().toDouble(text, &ok);
-            if (!ok)
-                v = QLocale::c().toDouble(text, &ok);
-            return ok ? v : nan;
+            double v = 0.0;
+            return AsciiTableImportFilter::parseCellNumber(text, v) ? v : nan;
         }
         if (col->dataType() == SciDAVis::TypeDouble)
             return col->valueAt(row);
