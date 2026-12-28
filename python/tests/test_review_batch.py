@@ -1,4 +1,4 @@
-"""Regression tests for the SDK installer."""
+"""Regression tests for titles of a style preset, and the SDK installer."""
 
 from __future__ import annotations
 
@@ -6,12 +6,65 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Dict
+from typing import Any, Dict, List
 
 import pytest
 
+import torigraph as tg
+
 REPO = Path(__file__).resolve().parents[2]
 POWERSHELL = shutil.which("powershell")
+X = [float(i) for i in range(1, 11)]
+
+
+def _layer(app: tg.Session, graph: str, index: int = 0) -> Dict[str, Any]:
+    return app.call("graph.get_info", graph=graph)["layers"][index]
+
+
+def test_preset_titles_stay_after_reopen_redo_and_new_curve(tg_app: tg.Session, tmp_path: Path) -> None:
+    """'Strain / %' went back to the column name 'Strain (%)' whenever the titles were refreshed."""
+
+    def titles(graph: str) -> List[str]:
+        axes = _layer(tg_app, graph)["axes"]
+        return [axes["x"]["title"], axes["y"]["title"]]
+
+    tg_app.call("app.new_project", force=True)
+    data = {"Strain (%)": X, "Stress (MPa)": X, "Size (grain)": X, "Q (MPa)": X}
+    t = tg_app.create_table(data, name="T")
+    g = tg_app.plot_xy(t, 0, [1], graph_name="G")
+    assert titles("G") == ["Strain (%)", "Stress (MPa)"]
+    plain = str(tmp_path / "plain.sciprj")
+    tg_app.save_project(plain)
+
+    g.apply_style_preset("isij_85mm")
+    styled = ["Strain / %", "Stress / MPa"]
+    assert titles("G") == styled
+    tg_app.undo()
+    assert titles("G") == ["Strain (%)", "Stress (MPa)"]
+    tg_app.redo()
+    assert titles("G") == styled
+
+    path = tmp_path / "styled.sciprj"
+    tg_app.save_project(str(path))
+    tg_app.open_project(str(path))
+    assert titles("G") == styled
+    tg_app.graph("G").add_curve("T", 3, 0)
+    assert titles("G")[0] == "Strain / %"
+
+    # A file of 1.1.0 has the same titles but no attribute.
+    text = path.read_bytes()
+    assert text.count(b' slashNames="1"') == 1
+    old = tmp_path / "old.sciprj"
+    old.write_bytes(text.replace(b' slashNames="1"', b""))
+    tg_app.open_project(str(old))
+    assert titles("G") == styled
+
+    # Without a preset the column name is shown as it is, also after reopening.
+    tg_app.open_project(plain)
+    assert titles("G") == ["Strain (%)", "Stress (MPa)"]
+    g = tg_app.plot_xy("T", 0, [2], graph_name="H")
+    g.apply_style_preset("isij_85mm")
+    assert titles("H") == ["Strain / %", "Size (grain)"]
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="needs Windows PowerShell")

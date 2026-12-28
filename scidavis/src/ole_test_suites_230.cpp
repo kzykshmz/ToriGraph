@@ -105,6 +105,63 @@ void runOpjOutsideCodePage230b(ApplicationWindow *mw)
     check230(prevCType == setlocale(LC_CTYPE, nullptr), "b: the import changed the locale");
 #endif
 }
+
+Table *table230(ApplicationWindow *mw, const QString &name, const QStringList &columns, double slope)
+{
+    Table *t = mw->newTable(name, 10, columns.size());
+    for (int c = 0; c < columns.size(); ++c) {
+        t->setColName(c, columns[c]);
+        for (int r = 0; r < 10; ++r)
+            t->column(c)->setValueAt(r, c == 0 ? r + 1.0 : slope * r + (r % 2) * 0.1);
+    }
+    return t;
+}
+
+Graph *plot230(ApplicationWindow *mw, Table *t)
+{
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::LineSymbols);
+    ml->askOnCloseEvent(false);
+    return ml->activeGraph();
+}
+
+//! 230d: a style preset writes the column name "Strain (%)" as "Strain / %". Any later refresh of
+//! the automatic titles put the column name back, on a copy and a new layer as well.
+void runPresetTitles230d(ApplicationWindow *mw)
+{
+    Table *t = table230(mw, QStringLiteral("Preset230"),
+                        { QStringLiteral("Strain (%)"), QStringLiteral("Stress (MPa)") }, 1);
+    Graph *g = plot230(mw, t);
+    g->setAxisTitleAuto(QwtPlot::xBottom, true);
+    g->multiLayerParent()->applyStylePresetById(QStringLiteral("isij_85mm"));
+    auto titles = [](Graph *graph) {
+        return graph ? graph->axisTitle(QwtPlot::xBottom) + QLatin1Char('|')
+                        + graph->axisTitle(QwtPlot::yLeft)
+                     : QString();
+    };
+    const QString slashed = QStringLiteral("Strain / %|Stress / MPa");
+    check230(titles(g) == slashed, "d: titles of the preset");
+    g->refreshAutoAxisTitlesFromColumns();
+    check230(titles(g) == slashed, "d: a refresh put the column names back");
+
+    MultiLayer *copy = qobject_cast<MultiLayer *>(mw->clone(g->multiLayerParent()));
+    if (copy)
+        copy->askOnCloseEvent(false);
+    Graph *copied = copy ? copy->activeGraph() : nullptr;
+    if (copied)
+        copied->refreshAutoAxisTitlesFromColumns();
+    check230(titles(copied) == slashed, "d: titles of a copy of the graph");
+
+    Graph *layer = g->multiLayerParent()->addLayer();
+    layer->insertCurve(t, t->colName(1), Graph::Line);
+    layer->refreshAutoAxisTitlesFromColumns();
+    check230(titles(layer) == slashed, "d: titles of a new layer");
+
+    // The other formats show the column name, the ISIJ format the slash again.
+    g->setAxisUnitFormat(Column::UnitFormat::Paren);
+    check230(titles(g) == QStringLiteral("Strain (%)|Stress (MPa)"), "d: format Name (Unit)");
+    g->setAxisUnitFormat(Column::UnitFormat::ISIJSlash);
+    check230(titles(g) == slashed, "d: format Name / Unit");
+}
 } // namespace
 
 int runSuite230ReviewAppStartup(ApplicationWindow *mw)
@@ -115,6 +172,7 @@ int runSuite230ReviewAppStartup(ApplicationWindow *mw)
 
     runManualOption230a();
     runOpjOutsideCodePage230b(mw);
+    runPresetTitles230d(mw);
 
     if (g230Failures == 0)
         std::cout << "[PASS] Suite 230 passed.\n";

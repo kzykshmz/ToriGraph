@@ -2473,7 +2473,8 @@ QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt, bool *kep
         return formatAxisBaseAndUnits(base, col->units(), fmt);
     };
 
-    auto resolveMultiCol = [&](const QList<Column *> &cols) -> QString {
+    bool kept = false;
+    auto titleOfCols = [&](const QList<Column *> &cols) -> QString {
         if (cols.isEmpty())
             return QString();
         if (cols.size() == 1)
@@ -2576,14 +2577,22 @@ QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt, bool *kep
             && curPlain != genericParen && curPlain != genericSlash
             && curPlain != genericBracket
             && (curPlain != d_last_auto_axis_title[axis] || skipped != SkipHiddenSheets)) {
-            if (keptCurrent)
-                *keptCurrent = true;
+            kept = true;
             return curPlain;
         }
 
         if (!unitsConflict && !sharedUnits.isEmpty())
             return formatAxisBaseAndUnits(axisSym, sharedUnits, fmt);
         return QString();
+    };
+
+    auto resolveMultiCol = [&](const QList<Column *> &cols) -> QString {
+        const QString title = titleOfCols(cols);
+        if (keptCurrent)
+            *keptCurrent = kept;
+        return (d_slash_units_in_names && fmt == Column::UnitFormat::ISIJSlash && !kept)
+                ? slashUnitInTitle(formatScientificMarkupTokens(title))
+                : title;
     };
 
     auto isSelfLabeledCategoryCols = [&](int catAxis, const QList<Column *> &cols) -> bool {
