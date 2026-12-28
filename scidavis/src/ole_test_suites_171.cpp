@@ -565,6 +565,8 @@ int runSuite171JapaneseUiFontMenusAndOleFonts(ApplicationWindow * /*mw*/)
                 pump171();
                 const GraphFonts171 beforeA = fontsOf171(gA);
                 const GraphFonts171 beforeB = fontsOf171(gB);
+                const QRect frameA = MultiLayer::layerFrameRect(gA), placeA = gA->geometry();
+                const QRect frameB = MultiLayer::layerFrameRect(gB), placeB = gB->geometry();
                 CHECK171(w->saved && !w->windowTitle().endsWith(QLatin1String("*")),
                          "171f: project not saved before the export");
 
@@ -585,6 +587,10 @@ int runSuite171JapaneseUiFontMenusAndOleFonts(ApplicationWindow * /*mw*/)
                     const QString dB = diffFonts171(beforeB, fontsOf171(gB));
                     CHECK171(dA.isEmpty(), "171f: exported graph fonts changed: " << dA.toStdString());
                     CHECK171(dB.isEmpty(), "171f: other graph fonts changed: " << dB.toStdString());
+                    CHECK171(MultiLayer::layerFrameRect(gA) == frameA && gA->geometry() == placeA,
+                             "171f: the export moved the frame of the graph");
+                    CHECK171(MultiLayer::layerFrameRect(gB) == frameB && gB->geometry() == placeB,
+                             "171f: the export moved the frame of the other graph");
                 }
                 CHECK171(w->saved && !w->windowTitle().endsWith(QLatin1String("*")),
                          "171f: export_ole marked the saved project modified (title '"

@@ -225,6 +225,13 @@ public:
                 break;
             }
         }
+        MultiLayer *ml = g->multiLayerParent();
+        const bool knownPage = std::any_of(d_pages.cbegin(), d_pages.cend(),
+                                           [ml](const Page &p) { return p.first == ml; });
+        if (ml && !knownPage) {
+            ml->settleFrames(false);
+            d_pages.push_back(Page(ml, ml->layerPlaces()));
+        }
         if (!known)
             d_states.push_back(capture(g));
         // In an RPC batch enforceArialGraphFonts() would only mark the graph and change the fonts
@@ -297,6 +304,12 @@ private:
             g->replot();
         }
         d_states.clear();
+        // Arial needs another margin at the axes, so the frames may have moved.
+        for (const Page &p : d_pages) {
+            if (p.first)
+                p.first->restoreLayerPlaces(p.second);
+        }
+        d_pages.clear();
         if (d_app && d_wasSaved && !d_keepModified && !d_app->saved)
             d_app->markProjectSaved();
     }
@@ -305,6 +318,8 @@ private:
     bool d_wasSaved = false;
     bool d_keepModified = false;
     QVector<State> d_states;
+    using Page = QPair<QPointer<MultiLayer>, QVector<MultiLayer::LayerPlace>>;
+    QVector<Page> d_pages;
 };
 
 // Accepts an integer or a fractional point size (12 or 12.9) within [minVal, maxVal].

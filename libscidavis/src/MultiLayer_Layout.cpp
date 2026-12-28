@@ -1466,6 +1466,40 @@ void MultiLayer::settleFrames(bool updateLayouts)
     d_settling_frames = false;
 }
 
+QVector<MultiLayer::LayerPlace> MultiLayer::layerPlaces()
+{
+    QVector<LayerPlace> places;
+    for (Graph *g : layersList()) {
+        if (g && g->plotWidget())
+            places.append({ g, g->geometry(), layerFrameRect(g),
+                            g->property(kArrangedGeomProp).toRect() });
+    }
+    return places;
+}
+
+void MultiLayer::restoreLayerPlaces(const QVector<LayerPlace> &places)
+{
+    const bool wasSettling = d_settling_frames;
+    d_settling_frames = true;
+    for (const LayerPlace &p : places) {
+        Graph *g = p.graph.data();
+        if (!g || !g->plotWidget() || (g->geometry() == p.geometry && layerFrameRect(g) == p.frame))
+            continue;
+        g->setGeometry(p.geometry);
+        g->plotWidget()->resize(p.geometry.size());
+        g->plotWidget()->updateLayout();
+        g->replot(); // autoscaled axes get their labels for this size
+        if (layerFrameRect(g) != p.frame)
+            setLayerFrameRect(g, p.frame);
+    }
+    for (const LayerPlace &p : places) {
+        if (p.graph)
+            p.graph->setProperty(kArrangedGeomProp, p.arranged);
+    }
+    d_changed_frames.clear();
+    d_settling_frames = wasSettling;
+}
+
 QString MultiLayer::layerFramesTag()
 {
     QStringList frames;

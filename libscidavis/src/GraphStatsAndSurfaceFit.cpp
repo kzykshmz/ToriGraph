@@ -1837,15 +1837,15 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
             pt->setWindowLabel(out.convergenceNote);
         pt->column(0)->setTextAt(baseRow, QStringLiteral("R^2"));
         setValOrInvalid(baseRow, 1, out.rSquare);
-        pt->column(2)->setValueAt(baseRow, 0.0);
+        pt->column(2)->setInvalid(baseRow, true); // no error is known
 
         pt->column(0)->setTextAt(baseRow + 1, QStringLiteral("Adj_R^2"));
         setValOrInvalid(baseRow + 1, 1, out.adjRSquare);
-        pt->column(2)->setValueAt(baseRow + 1, 0.0);
+        pt->column(2)->setInvalid(baseRow + 1, true); // no error is known
 
         pt->column(0)->setTextAt(baseRow + 2, QStringLiteral("Reduced_Chi^2"));
         setValOrInvalid(baseRow + 2, 1, out.reducedChi2);
-        pt->column(2)->setValueAt(baseRow + 2, 0.0);
+        pt->column(2)->setInvalid(baseRow + 2, true); // no error is known
         out.paramTable = pt;
     }
 

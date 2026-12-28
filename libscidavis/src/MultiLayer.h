@@ -366,6 +366,15 @@ public:
     void dragLeaveEvent(QDragLeaveEvent *e) override;
     void dropEvent(QDropEvent *e) override;
 
+    //! Where a layer and its frame are, to undo a change made only for an export.
+    struct LayerPlace
+    {
+        QPointer<Graph> graph;
+        QRect geometry, frame, arranged;
+    };
+    QVector<LayerPlace> layerPlaces();
+    void restoreLayerPlaces(const QVector<LayerPlace> &places);
+
 protected:
     void changeEvent(QEvent *event) override;
     void showEvent(QShowEvent *event) override;
