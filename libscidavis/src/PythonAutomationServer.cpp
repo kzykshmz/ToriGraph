@@ -146,6 +146,7 @@
 #include <QLocalSocket>
 #include <QLocale>
 #include <QMdiSubWindow>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMetaMethod>
@@ -6523,6 +6524,27 @@ QStringList PythonAutomationServer::supportedMethods()
     return out;
 }
 
+//! Whether a request can delete windows, layers or gadgets that exist already.
+static bool rpcDeletesExistingObjects(const QString &method, const QJsonObject &params)
+{
+    static const QSet<QString> always = {
+        QStringLiteral("app.new_project"),    QStringLiteral("app.close_window"),
+        QStringLiteral("app.undo"),           QStringLiteral("app.redo"),
+        QStringLiteral("app.batch"), // a failed batch puts the whole project back
+        QStringLiteral("workbook.delete_sheet"), QStringLiteral("graph.remove_layer"),
+        QStringLiteral("gadget.attach"),      QStringLiteral("gadget.clear"),
+    };
+    if (always.contains(method))
+        return true;
+    if (method == QStringLiteral("app.open_project"))
+        return !params.value(QStringLiteral("append")).toBool(false);
+    if (method == QStringLiteral("graph.merge_graphs"))
+        return params.value(QStringLiteral("close_sources")).toBool(false);
+    if (method == QStringLiteral("graph.auto_layout") || method == QStringLiteral("graph.fix_layout"))
+        return params.value(QStringLiteral("dry_run")).toBool(false); // rebuilds the layers
+    return false;
+}
+
 QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
                                                    const QJsonObject &params)
 {
@@ -6534,6 +6556,28 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
                 -32003,
                 QStringLiteral("Server busy (re-entrant RPC): another RPC request is still being "
                                "processed. Retry after the previous call completes."));
+    }
+    // A dialog or context menu the user has open waits in the middle of a command that goes on
+    // with its window afterwards; so does an import that shows its progress.
+    if (rpcDeletesExistingObjects(method, params)) {
+        const QWidget *modal = QApplication::activeModalWidget();
+        if (modal || qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+            const QString what = modal
+                    ? QStringLiteral("the dialog '%1'").arg(modal->windowTitle())
+                    : QStringLiteral("a menu");
+            throw RpcDispatchException(
+                    -32003,
+                    QStringLiteral("Server busy: %1 is open in ToriGraph, and '%2' could delete the "
+                                   "window it works on. Close it and retry.")
+                            .arg(what, method));
+        }
+        if (d_app && d_app->isProcessingStatusEvents()) {
+            throw RpcDispatchException(
+                    -32003,
+                    QStringLiteral("Server busy: ToriGraph is importing a file. Retry '%1' when the "
+                                   "import has finished.")
+                            .arg(method));
+        }
     }
     QPointer<PythonAutomationServer> selfGuard(this);
     struct ScopedDispatchFlag

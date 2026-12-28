@@ -6970,7 +6970,11 @@ void ApplicationWindow::onPlotToolStatusText(const QString &text)
 void ApplicationWindow::setStatusBarText(const QString &text)
 {
     onPlotToolStatusText(text);
+    ++d_status_events_depth; // a script must not close windows in the middle of the caller's work
+    QPointer<ApplicationWindow> self(this);
     QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    if (self)
+        --d_status_events_depth;
 }
 
 void ApplicationWindow::copyStatusBarText()

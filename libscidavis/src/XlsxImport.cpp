@@ -20,6 +20,7 @@
 #include "future/core/datatypes/Double2StringFilter.h"
 #include "future/table/AsciiTableImportFilter.h"
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -766,6 +767,8 @@ QString sanitizeWindowName(const QString &raw)
 Table *findBlankInitialTable(ApplicationWindow *app)
 {
     if (!app || app->projectname != QLatin1String("untitled"))
+        return nullptr;
+    if (QApplication::activeModalWidget()) // a script imports while a dialog may use the sheet
         return nullptr;
     const QList<MyWidget *> allWins = app->windowsList();
     if (allWins.size() != 1)
