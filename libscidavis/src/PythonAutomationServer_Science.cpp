@@ -2271,6 +2271,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             if (dstC->columnMode() != SciDAVis::ColumnMode::Numeric)
                 dstC->setColumnMode(SciDAVis::ColumnMode::Numeric);
             applyDefaultNumericFormat6g(t, dstIdx);
+            dstC->clearFormulas();
             const ScopedColumnFill fill({ dstC });
             dstC->replaceValues(0, outVec);
             for (int r = 0; r < t->numRows(); ++r) {

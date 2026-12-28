@@ -341,6 +341,11 @@ public:
      * Use this only when dataType() is double
      */
     virtual void replaceValues(int first, const QVector<qreal> &new_values) override;
+    //! Write values (row, value) given by the user; they replace the formulas of their cells
+    /**
+     * Use this only when dataType() is double
+     */
+    void enterValues(const QVector<QPair<int, double>> &cells);
     //@}
 
     //! \name Writing many cells one by one (see ScopedColumnFill)

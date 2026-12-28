@@ -496,6 +496,21 @@ void Column::clearFormulas()
     exec(new ColumnClearFormulasCmd(d_column_private));
 }
 
+void Column::enterValues(const QVector<QPair<int, double>> &cells)
+{
+    if (!formulaIntervals().isEmpty()) {
+        for (int k = 0, end = 0; k < cells.size(); k = end + 1) {
+            end = k;
+            while (end + 1 < cells.size() && cells.at(end + 1).first == cells.at(end).first + 1)
+                ++end;
+            setFormula(Interval<int>(cells.at(k).first, cells.at(end).first), QString());
+        }
+    }
+    const ScopedColumnFill fill({ this });
+    for (const QPair<int, double> &cell : cells)
+        setValueAt(cell.first, cell.second);
+}
+
 void Column::setTextAt(int row, const QString &new_value)
 {
     if (!(row >= 0 && dataType() == SciDAVis::TypeQString))

@@ -7021,6 +7021,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 Column *dstCol = t->column(c);
                 if (!srcCol || !dstCol)
                     continue;
+                dstCol->clearFormulas(); // the pasted values replace them
                 dstCol->setColumnMode(srcCol->columnMode());
                 dstCol->copy(srcCol);
                 t->setColName(c, srcCol->name().trimmed().isEmpty() ? QString::number(c + 1)

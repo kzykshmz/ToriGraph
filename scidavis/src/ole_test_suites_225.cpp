@@ -2355,6 +2355,66 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225ac: a value written from a graph or a tool replaces the formula of its cell, too
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const auto make = [&](const char *name, Graph **g) {
+            Table *t = table225(app, name, { "A", "Y" }, { 1, 2, 3, 4 });
+            t->setColPlotDesignation(0, SciDAVis::X);
+            t->setColPlotDesignation(1, SciDAVis::Y);
+            t->setCommand(1, QStringLiteral("A*10"));
+            MultiLayer *ml = app.multilayerPlot(t, QStringList() << t->colName(1), Graph::LineSymbols);
+            *g = ml ? ml->activeGraph() : nullptr;
+            check225(*g && (*g)->curve(0), "225ac: graph");
+            return t;
+        };
+        const auto recalc = [](Table *t) {
+            t->setCell(3, 0, 5);
+            t->recalculate(1, false);
+        };
+        Graph *g = nullptr;
+        Table *t = make("PickMove", &g);
+        {
+            DataPickerTool tool(g, &app, DataPickerTool::Move);
+            tool.selectPoint(g->curve(0), 1);
+            check225(tool.movePointTo(2.0, 33.0), "225ac: point moved");
+        }
+        recalc(t);
+        is225(t, 1, "10 33 30 50; f 1 3 4", "225ac: the moved point stays");
+
+        t = make("PickRemove", &g);
+        {
+            struct RemoveTool : DataPickerTool
+            {
+                using DataPickerTool::DataPickerTool;
+                using DataPickerTool::removePoint;
+            } tool(g, &app, DataPickerTool::Remove);
+            tool.selectPoint(g->curve(0), 1);
+            tool.removePoint();
+        }
+        recalc(t);
+        is225(t, 1, "10 - 30 50; f 1 3 4", "225ac: the removed point stays away");
+
+        t = make("Shift", &g);
+        {
+            TranslateCurveTool tool(g, &app, TranslateCurveTool::Vertical);
+            check225(tool.translateCurve(g->curve(0), 1.0), "225ac: curve moved");
+        }
+        recalc(t);
+        is225(t, 1, "11 21 31 41; f ", "225ac: the moved curve stays");
+
+        t = make("Line", &g);
+        check225(CurveMathTools::subtractStraightLine(&app, g, g->curve(0)->title().text(), QPointF(0, 5),
+                                                      QPointF(1, 5), true)
+                         != nullptr,
+                 "225ac: line subtracted");
+        recalc(t);
+        is225(t, 1, "5 15 25 35; f ", "225ac: the subtracted line stays");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;

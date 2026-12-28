@@ -553,3 +553,25 @@ def test_failing_formula_leaves_the_entered_values(tg_app):
     assert t.get_column("C") == [None, -1, None]
 
 
+def test_converted_column_loses_its_formula(tg_app):
+    t = tg_app.create_table({"tt": [20, 30, 40], "d": [0, 0, 0]})
+    t.set_formula("d", 'col("tt")*2')
+    tg_app.call("curvemath.bragg_convert", table=t.name, col="tt", out_col="d", mode="2theta_to_d")
+    spacing = t.get_column("d")
+    t.set_cell(2, "tt", 50)
+    assert t.get_column("d") == spacing
+
+
+def test_pasted_ras_data_replace_a_formula(tg_app):
+    ras = (
+        "*RAS_DATA_START\n*RAS_INT_START\n10.0 100.0 1.0\n10.1 110.0 1.0\n10.2 120.0 1.0\n"
+        "*RAS_INT_END\n*RAS_DATA_END\n"
+    )
+    t = tg_app.create_table({"A": [1, 2, 3], "B": [0, 0, 0], "C": [7, 8, 9]})
+    t.set_formula("B", 'col("C")*2')
+    tg_app.call("table.paste_tsv", table=t.name, text=ras)
+    names = _names(t)
+    pasted = t.get_column(names[1])
+    assert pasted[0] == 100
+    tg_app.call("table.recalculate", table=t.name)
+    assert t.get_column(names[1]) == pasted
