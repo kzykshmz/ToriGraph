@@ -131,6 +131,8 @@ public:
 
     static QString decodeLabTextAuto(const QByteArray &rawBytes,
                                      const QString &encodingHint = QString());
+    //! The name in the first cell of a header row written as a comment line (";2θ", "! 2θ").
+    static QString withoutCommentSign(const QString &firstHeaderCell);
     static void splitHeaderNameAndUnits(const QString &rawHeader, QString &outShortName,
                                         QString &outLongName, QString &outUnits);
     //! Unit-row test used by the 2-row [Name, Units] detection: true when `cell` (without

@@ -18,6 +18,7 @@
 #include "future/core/datatypes/DateTime2StringFilter.h"
 #include "future/core/datatypes/Double2StringFilter.h"
 #include "future/lib/IntervalAttribute.h"
+#include "future/table/AsciiTableImportFilter.h"
 
 #include <QFileDialog>
 #include <QJsonObject>
@@ -1317,6 +1318,54 @@ void xyzGrid226(ApplicationWindow *mw)
         close226(w);
 }
 
+//! "DSC/(mW/mg)": the slash in front of the bracket belongs to the unit, not to the name.
+void slashUnits226()
+{
+    const struct
+    {
+        const char *header, *name, *longName, *unit;
+    } cases[] = {
+        { "DSC/(mW/mg)", "DSC", "DSC", "mW/mg" },
+        { "Sensit./(uV/mW)", "Sensit.", "Sensit.", "uV/mW" }, // as "Sensit. (uV/mW)"
+        { "K/(MPa·m^0.5)", "K", "K", "MPa·m^0.5" },
+        { "Stress / (MPa)", "Stress", "Stress", "MPa" },
+        { "応力／[MPa]", "応力", "応力", "MPa" },
+        { "dM/dT (%/K)", "dM_dT", "dM/dT", "%/K" },
+        { "Rate (1/s)", "Rate", "Rate", "1/s" },
+        { "1/(K)", "1", "1/", "K" }, // no name without the slash
+    };
+    for (const auto &c : cases) {
+        QString name, longName, unit;
+        AsciiTableImportFilter::splitHeaderNameAndUnits(QString::fromUtf8(c.header), name, longName,
+                                                        unit);
+        if (name != QString::fromUtf8(c.name) || longName != QString::fromUtf8(c.longName)
+            || unit != QString::fromUtf8(c.unit)) {
+            std::cerr << "226z: " << c.header << " -> " << name.toStdString() << " | "
+                      << longName.toStdString() << " | " << unit.toStdString() << "\n";
+            check226(false, "226z: name and unit of a header");
+        }
+    }
+}
+
+//! A header row written as a comment line (";2θ") names the column without the sign.
+void commentedHeader226()
+{
+    const QByteArray rows = "30.00\t100\n30.02\t101\n30.04\t102\n30.06\t103\n";
+    const char *files[] = { ";2θ\t強度\n", ";試料 Al\n;2θ\t強度\n", "! 2θ\t強度\n" };
+    for (const char *head : files) {
+        std::unique_ptr<future::Table> t(AsciiTableImportFilter::importLabTextData(
+                head + rows, QStringLiteral("T226head"), QStringLiteral("scan.txt"), QString(),
+                QString(), -1, 0 /*header names, not A, B...*/));
+        const Column *c = t && t->columnCount() == 2 ? t->column(0) : nullptr;
+        if (!c || c->name() != QString::fromUtf8("2θ")
+            || (!c->longName().isEmpty() && c->longName() != QString::fromUtf8("2θ"))) {
+            std::cerr << "226za: " << head << " -> "
+                      << (c ? c->name() + " | " + c->longName() : QString()).toStdString() << "\n";
+            check226(false, "226za: comment sign in a column name");
+        }
+    }
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -1350,6 +1399,8 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     sheetPdf226(mw);
     printPageColor226(mw);
     xyzGrid226(mw);
+    slashUnits226();
+    commentedHeader226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;

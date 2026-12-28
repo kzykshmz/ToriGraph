@@ -2641,6 +2641,8 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
 
         if (hasHeader && !headerRow.isEmpty() && startRowOffset == 0) {
             QString hdrName = (c < headerRow.size()) ? headerRow[c].value.trimmed() : QString();
+            if (c == 0 && !headerRow[0].quoted)
+                hdrName = AsciiTableImportFilter::withoutCommentSign(hdrName);
             if (hdrName.isEmpty())
                 hdrName = QString::number(dstCol + 1);
 

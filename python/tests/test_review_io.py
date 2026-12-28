@@ -778,3 +778,22 @@ def test_export_names_the_reason_of_a_failure(fresh_app: tg.Session, tmp_path: P
     with pytest.raises(tg.ToriGraphError, match="more than the limit of 200 million"):
         g.export(tmp_path / "big.png", dpi=2400)
     assert not list(tmp_path.glob("*.png"))
+
+
+@pytest.mark.parametrize("sep", [",", "\t"])
+@pytest.mark.parametrize("above", ["", ";試料 Al\n"])
+def test_names_and_units_of_instrument_headers(
+    fresh_app: tg.Session, tmp_path: Path, sep: str, above: str
+) -> None:
+    """"DSC/(mW/mg)" had the axis title "DSC/ / mW/mg", ";2θ" kept its comment sign."""
+    path = tmp_path / "scan.txt"
+    header = [";2θ", "DSC/(mW/mg)", "K/(MPa·m^0.5)"]
+    rows = [[f"{30 + 0.02 * i:.2f}", f"{0.5 * i}", f"{i + 7}"] for i in range(5)]
+    text = above + "".join(sep.join(r) + "\n" for r in [header, *rows])
+    path.write_text(text, encoding="utf-8")
+    columns = fresh_app.import_csv(path).info()["columns"]
+    assert [(c["name"], c["units"], c["formatted_axis_title"]) for c in columns] == [
+        ("2θ", "", "2θ"),
+        ("DSC", "mW/mg", "DSC / mW/mg"),
+        ("K", "MPa·m^0.5", "K / MPa·m^0.5"),
+    ]
