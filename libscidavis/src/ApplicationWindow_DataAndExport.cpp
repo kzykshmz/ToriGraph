@@ -2940,7 +2940,8 @@ void ApplicationWindow::exportPDF()
                         return g3->exportVectorChecked(writePath, QStringLiteral("pdf"), &errMsg);
                     if (mw) {
                         mw->exportPDF(writePath);
-                        return QFileInfo(writePath).exists() && QFileInfo(writePath).size() > 0;
+                        QFile pdf(writePath);
+                        return pdf.open(QIODevice::ReadOnly) && Plot::isCompletePdf(pdf.readAll());
                     }
                     return false;
                 });
@@ -3860,10 +3861,11 @@ void ApplicationWindow::exportActiveGraphToPython()
                 tr("Python Scripts (*.py);;All Files (*)"));
         if (!safeSelf || !dlgPtr || savePath.isEmpty())
             return;
-        QFile outFile(savePath);
-        if (outFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-            outFile.write(scriptCode.toUtf8());
-            outFile.close();
+        // QSaveFile: an old file stays if not everything was written.
+        QSaveFile outFile(savePath);
+        const QByteArray bytes = scriptCode.toUtf8();
+        if (outFile.open(QIODevice::WriteOnly | QIODevice::Text)
+            && outFile.write(bytes) == bytes.size() && outFile.flush() && outFile.commit()) {
             if (safeSelf->statusBar())
                 safeSelf->statusBar()->showMessage(tr("Saved Python script to %1").arg(savePath),
                                                    4000);

@@ -61,7 +61,9 @@
 #include <QBuffer>
 #include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
+#include <QImageWriter>
 #include <QLineEdit>
 #include <QPaintEngine>
 #include <QPainter>
@@ -5104,6 +5106,42 @@ double embeddedFontScale(const QString &baseFont, double ascent, double descent)
 
 } // namespace
 
+bool Plot::isCompletePdf(const QByteArray &pdf)
+{
+    // The last lines give the place of the "xref" table: it is another one if bytes before it
+    // are missing.
+    static const QByteArray kStartXref("startxref");
+    const int at = pdf.lastIndexOf(kStartXref);
+    if (!pdf.startsWith("%PDF-") || at < 0)
+        return false;
+    const QList<QByteArray> tail = pdf.mid(at + kStartXref.size()).simplified().split(' ');
+    bool ok = false;
+    const int xref = tail.first().toInt(&ok);
+    return ok && tail.size() == 2 && tail.last() == "%%EOF" && xref > 0
+            && pdf.mid(xref, 4) == "xref";
+}
+
+bool Plot::writeImage(QImageWriter &writer, const QImage &image, const QString &fileName,
+                      QString *errOut)
+{
+    QBuffer data;
+    writer.setDevice(&data);
+    writer.setFormat(QFileInfo(fileName).suffix().toLower().toLatin1());
+    const bool encoded = writer.write(image);
+    if (!encoded)
+        *errOut = writer.errorString();
+    writer.setDevice(nullptr);
+    if (!encoded)
+        return false;
+    QFile file(fileName);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data.data()) != data.size()
+        || !file.flush()) {
+        *errOut = file.errorString();
+        return false;
+    }
+    return true;
+}
+
 bool Plot::postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut)
 {
     QFile f(pdfPath);
@@ -5115,8 +5153,11 @@ bool Plot::postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut)
     const QByteArray pdf = f.readAll();
     f.close();
 
-    if (!pdf.startsWith("%PDF-"))
-        return true;
+    if (!isCompletePdf(pdf)) {
+        if (errOut)
+            *errOut = tr("The PDF file could not be written completely. The disk may be full.");
+        return false;
+    }
 
     const int xrefPos = pdf.lastIndexOf("\nxref");
     const int trailerPos = pdf.lastIndexOf("trailer");
@@ -5473,7 +5514,8 @@ bool Plot::postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut)
     out += "startxref\n" + QByteArray::number(static_cast<qint64>(newXrefPos)) + "\n%%EOF\n";
 
     QSaveFile sf(pdfPath);
-    if (!sf.open(QIODevice::WriteOnly) || sf.write(out) != out.size() || !sf.commit()) {
+    if (!sf.open(QIODevice::WriteOnly) || sf.write(out) != out.size()
+        || !sf.flush() || !sf.commit()) {
         if (errOut)
             *errOut = tr("Failed to write post-processed PDF: %1").arg(pdfPath);
         return false;

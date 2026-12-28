@@ -2380,7 +2380,7 @@ bool writeStylePresetsToJsonFile(const QString &path,
             *errOut = QObject::tr("Could not write file: %1").arg(path);
         return false;
     }
-    if (!f.commit()) {
+    if (!f.flush() || !f.commit()) {
         if (errOut)
             *errOut = QObject::tr("Could not write file: %1").arg(path);
         return false;

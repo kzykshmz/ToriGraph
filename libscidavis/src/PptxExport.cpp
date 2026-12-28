@@ -1395,7 +1395,8 @@ DeckResult writeDeck(const QString &path, const QVector<SlideItem> &items, const
     if (!fi.dir().exists())
         QDir().mkpath(fi.dir().absolutePath());
     QSaveFile f(res.path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(zipBytes) != zipBytes.size() || !f.commit()) {
+    if (!f.open(QIODevice::WriteOnly) || f.write(zipBytes) != zipBytes.size()
+        || !f.flush() || !f.commit()) {
         res.error = T("Could not write %1. If the file is open in PowerPoint, close it and try "
                       "again.\n\nDetails: %2")
                             .arg(QDir::toNativeSeparators(res.path), f.errorString());

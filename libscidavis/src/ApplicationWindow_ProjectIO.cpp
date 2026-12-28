@@ -3217,7 +3217,8 @@ void ApplicationWindow::writeRecoveryFile()
 
     const QString base = dirPath + QLatin1Char('/') + d_recovery_id;
     QSaveFile data(base + QStringLiteral(".sciprj"));
-    if (!data.open(QIODevice::WriteOnly) || data.write(bytes) != bytes.size() || !data.commit())
+    if (!data.open(QIODevice::WriteOnly) || data.write(bytes) != bytes.size()
+        || !data.flush() || !data.commit())
         return;
 
     const QDateTime now = QDateTime::currentDateTime();
@@ -3228,7 +3229,8 @@ void ApplicationWindow::writeRecoveryFile()
     QSaveFile metaFile(base + QStringLiteral(".json"));
     if (metaFile.open(QIODevice::WriteOnly)) {
         metaFile.write(QJsonDocument(meta).toJson(QJsonDocument::Compact));
-        metaFile.commit();
+        if (metaFile.flush())
+            metaFile.commit();
     }
 
     statusBar()->showMessage(
@@ -3430,7 +3432,8 @@ void ApplicationWindow::checkCrashRecovery()
             QSaveFile metaOut(metaPath);
             if (metaOut.open(QIODevice::WriteOnly)) {
                 metaOut.write(QJsonDocument(newMeta).toJson(QJsonDocument::Compact));
-                metaOut.commit();
+                if (metaOut.flush())
+                    metaOut.commit();
             }
         }
 

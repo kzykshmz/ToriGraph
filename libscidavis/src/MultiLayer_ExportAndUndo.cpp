@@ -753,7 +753,7 @@ bool MultiLayer::exportImageChecked(const QString &fileName, int quality, bool t
     if (image.isNull())
         return false;
 
-    QImageWriter writer(fileName);
+    QImageWriter writer;
     const QString ext = QFileInfo(fileName).suffix().toLower();
     const bool opaqueOnlyExt = (ext == QLatin1String("jpg") || ext == QLatin1String("jpeg")
                                 || ext == QLatin1String("bmp") || ext == QLatin1String("ppm")
@@ -777,11 +777,10 @@ bool MultiLayer::exportImageChecked(const QString &fileName, int quality, bool t
     } else if (quality >= 0 && !(isPng && quality >= 95)) {
         writer.setQuality(quality);
     }
-    if (!writer.write(image)) {
+    QString why;
+    if (!Plot::writeImage(writer, image, fileName, &why)) {
         if (errOut) {
-            *errOut = writer.errorString().isEmpty()
-                    ? tr("Failed to write image file: %1").arg(fileName)
-                    : writer.errorString();
+            *errOut = why.isEmpty() ? tr("Failed to write image file: %1").arg(fileName) : why;
         }
         return false;
     }
@@ -915,14 +914,16 @@ bool MultiLayer::exportVectorChecked(const QString &fileName, int res, bool colo
     return exportVectorImpl(fileName, res, color, keepAspect, pageSize, orientation, false, errOut);
 }
 
-void MultiLayer::exportVector(const QString &fileName, int res, bool color, bool keepAspect,
+bool MultiLayer::exportVector(const QString &fileName, int res, bool color, bool keepAspect,
                               QPageSize pageSize, QPageLayout::Orientation orientation)
 {
     QString err;
     if (!exportVectorImpl(fileName, res, color, keepAspect, pageSize, orientation, true, &err)) {
         if (!ApplicationWindow::isNonInteractiveContext(this) && fileName.isEmpty() && !err.isEmpty())
             SafeModal::critical(this, tr("Error"), err);
+        return false;
     }
+    return true;
 }
 
 bool MultiLayer::exportSVGChecked(const QString &fname, QString *errOut)
@@ -1006,7 +1007,7 @@ bool MultiLayer::exportSVGChecked(const QString &fname, QString *errOut)
             *errOut = ferrStr.isEmpty() ? tr("Failed to write SVG file: %1").arg(fname) : ferrStr;
         return false;
     }
-    if (!outFile.commit()) {
+    if (!outFile.flush() || !outFile.commit()) {
         const QString ferrStr = outFile.errorString();
         if (errOut)
             *errOut = ferrStr.isEmpty() ? tr("Failed to write SVG file: %1").arg(fname) : ferrStr;

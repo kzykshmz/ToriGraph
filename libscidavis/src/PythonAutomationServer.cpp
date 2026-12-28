@@ -5505,7 +5505,7 @@ void PythonAutomationServer::writeTcpTokenFile(quint16 port)
         tf.cancelWriting(); // the temporary file is discarded, the old token file kept
         return;
     }
-    if (tf.commit())
+    if (tf.flush() && tf.commit())
         d_tcp_token_file_path = filePath;
 #endif
 }
@@ -5730,7 +5730,7 @@ bool PythonAutomationServer::writeEndpointPortFile(const QString &filePath) cons
     const QByteArray payload = (ep + QStringLiteral("\n")).toUtf8();
     if (sf.write(payload) != payload.size())
         return false;
-    return sf.commit();
+    return sf.flush() && sf.commit();
 }
 
 void PythonAutomationServer::setCustomCommandHook(CustomCommandHook hook)
@@ -7292,7 +7292,7 @@ bool PythonConsoleDialog::saveScriptFile(const QString &pyFilePath)
     }
     const QByteArray bytes = d_editor ? d_editor->toPlainText().toUtf8() : QByteArray();
     f.write(bytes);
-    if (!f.commit()) {
+    if (!f.flush() || !f.commit()) {
         appendOutput(tr("[Error] Failed to save script file: %1\n").arg(pyFilePath), true);
         return false;
     }

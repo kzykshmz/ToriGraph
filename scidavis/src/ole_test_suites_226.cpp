@@ -9,6 +9,7 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Graph3D.h"
 #include "Legend.h"
 #include "Matrix.h"
 #include "ModernRibbonAndHud.h"
@@ -1367,6 +1368,213 @@ void commentedHeader226()
     }
 }
 
+#ifdef Q_OS_WIN
+//! Until it is deleted, the disk of the files whose path contains \a marker has \a quota bytes
+//! left: what Qt writes beyond that fails as on a full disk.
+struct FullDisk226
+{
+    static QString s_marker;
+    static qint64 s_left;
+    static decltype(&WriteFile) s_real;
+    QVector<ULONG_PTR *> patched;
+
+    static BOOL WINAPI write(HANDLE h, LPCVOID data, DWORD n, LPDWORD written, LPOVERLAPPED o)
+    {
+        wchar_t path[1024];
+        const DWORD len = GetFileType(h) == FILE_TYPE_DISK
+                ? GetFinalPathNameByHandleW(h, path, 1024, 0)
+                : 0;
+        if (len > 0 && len < 1024 && QString::fromWCharArray(path, int(len)).contains(s_marker)) {
+            if (n > s_left) {
+                if (written)
+                    *written = 0;
+                SetLastError(ERROR_DISK_FULL);
+                return FALSE;
+            }
+            s_left -= n;
+        }
+        return s_real(h, data, n, written, o);
+    }
+    void patch(ULONG_PTR *slot, ULONG_PTR value)
+    {
+        DWORD old = 0;
+        if (VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old)) {
+            *slot = value;
+            VirtualProtect(slot, sizeof(*slot), old, &old);
+        }
+    }
+    FullDisk226(const QString &marker, qint64 quota)
+    {
+        s_marker = marker;
+        s_left = quota;
+        HMODULE qt = nullptr; // Qt5Core.dll or a variant of the name
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                                   | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&qVersion), &qt);
+        auto *base = reinterpret_cast<char *>(qt);
+        auto *nt = reinterpret_cast<IMAGE_NT_HEADERS *>(
+                base + reinterpret_cast<IMAGE_DOS_HEADER *>(base)->e_lfanew);
+        const auto dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        auto *lib = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR *>(base + dir.VirtualAddress);
+        for (; dir.VirtualAddress && lib->Name; ++lib) {
+            if (!lib->OriginalFirstThunk)
+                continue;
+            auto *name = reinterpret_cast<IMAGE_THUNK_DATA *>(base + lib->OriginalFirstThunk);
+            auto *func = reinterpret_cast<IMAGE_THUNK_DATA *>(base + lib->FirstThunk);
+            for (; name->u1.AddressOfData; ++name, ++func) {
+                if (IMAGE_SNAP_BY_ORDINAL(name->u1.Ordinal)
+                    || qstrcmp(reinterpret_cast<IMAGE_IMPORT_BY_NAME *>(
+                                       base + name->u1.AddressOfData)
+                                       ->Name,
+                               "WriteFile")
+                            != 0)
+                    continue;
+                auto *slot = reinterpret_cast<ULONG_PTR *>(&func->u1.Function);
+                s_real = reinterpret_cast<decltype(&WriteFile)>(*slot);
+                patch(slot, reinterpret_cast<ULONG_PTR>(&FullDisk226::write));
+                patched << slot;
+            }
+        }
+        check226(!patched.isEmpty(), "226zb: no full disk simulated");
+    }
+    ~FullDisk226()
+    {
+        for (ULONG_PTR *slot : patched)
+            patch(slot, reinterpret_cast<ULONG_PTR>(s_real));
+    }
+};
+QString FullDisk226::s_marker;
+qint64 FullDisk226::s_left = 0;
+decltype(&WriteFile) FullDisk226::s_real = &WriteFile;
+
+//! An export that does not fit on the disk is an error and leaves the earlier file alone.
+void fullDisk226(ApplicationWindow *mw)
+{
+    QTemporaryDir dir;
+    QDir(dir.path()).mkdir("full226");
+    const QString out = dir.filePath("full226") + QLatin1Char('/');
+    Table *t = nullptr;
+    MultiLayer *ml = page226(twoCurves226(mw, QStringLiteral("T226zb"), &t));
+    Graph3D *g3 = mw->newPlot3D("sin(x)*cos(y)", -3.0, 3.0, -3.0, 3.0, -1.0, 1.0);
+    check226(ml && g3, "226zb: no graphs");
+    if (!ml || !g3)
+        return;
+    t->d_future_table->setRowCount(800);
+    for (int r = 0; r < 800; ++r) {
+        for (int c = 0; c < 3; ++c)
+            t->setCell(r, c, r + std::sin(double(r * (c + 1))));
+    }
+    PythonAutomationServer srv(mw);
+    const auto run = [&](const QString &method, const QString &path, const QString &window) {
+        QJsonObject params{ { "path", path } };
+        params[method.startsWith("graph") ? "graph" : "table"] = window;
+        if (method.startsWith("graph"))
+            params["dpi"] = 100;
+        return srv.handleRpcRequest(QJsonObject{ { "jsonrpc", "2.0" },
+                                                 { "id", 1 },
+                                                 { "method", method },
+                                                 { "params", params } })
+                .contains("result");
+    };
+    struct Case
+    {
+        const char *file;
+        const char *written;
+        QString method, window;
+    };
+    QVector<Case> cases;
+    for (const char *file : { "g.png", "g.pdf", "g.tif", "g.jpg", "g.bmp", "g.svg" })
+        cases << Case{ file, file, "graph.export", ml->name() };
+    cases << Case{ "g.eps", "g.eps.pdf", "graph.export", ml->name() };
+    for (const char *file : { "h.png", "h.pdf", "h.tif" })
+        cases << Case{ file, file, "graph.export", g3->name() };
+    cases << Case{ "t.csv", "t.csv", "table.export_csv", t->name() };
+    for (const Case &c : cases) {
+        check226(run(c.method, out + c.file, c.window), "226zb: export with enough space");
+        const QString written = out + c.written;
+        const qint64 size = QFileInfo(written).size();
+        check226(size > 1000, "226zb: size of the export");
+        const QByteArray old = "the earlier file";
+        const QStringList files = QDir(out).entryList(QDir::Files | QDir::Hidden);
+        for (qint64 quota : { size / 2, size - 100 }) {
+            check226(writeAll226(written, old), "226zb: write the earlier file");
+            bool ok = false;
+            {
+                FullDisk226 full(QStringLiteral("full226"), quota);
+                ok = run(c.method, out + c.file, c.window);
+            }
+            const bool kept = readAll226(written) == old;
+            if (ok || !kept || QDir(out).entryList(QDir::Files | QDir::Hidden) != files) {
+                std::cerr << "226zb: " << c.file << " with " << quota << " of " << size
+                          << " bytes: ok " << ok << ", earlier file kept " << kept << std::endl;
+                check226(false, "226zb: export on a full disk");
+            }
+        }
+    }
+    close226(ml);
+    close226(g3);
+    close226(t);
+}
+
+//! The same for what the menus write: the PDF of a sheet or note, a note as text.
+void fullDiskMenus226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226zc: window is non-interactive, check skipped\n";
+        return;
+    }
+    QDir(host.dir.path()).mkdir("full226");
+    const QString out = host.dir.filePath("full226") + QLatin1Char('/');
+    Table *t = nullptr;
+    twoCurves226(host.w, QStringLiteral("T226zc"), &t);
+    t->d_future_table->setRowCount(300);
+    Note *n = host.w->newNote(QStringLiteral("N226zc"));
+    n->setText(QString(20000, QLatin1Char('n')));
+    const QByteArray old = "the earlier file";
+    for (MyWidget *w : { static_cast<MyWidget *>(t), static_cast<MyWidget *>(n) }) {
+        const QString pdf = out + w->name() + ".pdf";
+        host.w->activateSubWindow(w);
+        qint64 size = 0;
+        for (int quota = 0; quota < 2; ++quota) {
+            QScopedPointer<FullDisk226> full;
+            if (quota) {
+                writeAll226(pdf, old);
+                full.reset(new FullDisk226(QStringLiteral("full226"), size / 2));
+            }
+            QStringList messages;
+            drive226("226zc: export PDF", [&]() { host.w->exportPDF(); },
+                     [&](QDialog *dlg) {
+                         if (auto *fd = qobject_cast<QFileDialog *>(dlg))
+                             fd->setOption(QFileDialog::DontConfirmOverwrite, true);
+                         chooseFile226(dlg, pdf);
+                     },
+                     &messages);
+            full.reset();
+            if (!quota) {
+                size = QFileInfo(pdf).size();
+                check226(messages.isEmpty() && size > 1000, "226zc: PDF with enough space");
+            } else {
+                check226(messages.size() == 1, "226zc: no message about the PDF");
+                check226(readAll226(pdf) == old, "226zc: the earlier PDF is gone");
+            }
+        }
+    }
+
+    const QString txt = out + "note.txt";
+    check226(n->exportASCII(txt) == txt && readAll226(txt).size() == 20000, "226zc: note as text");
+    writeAll226(txt, old);
+    QStringList messages;
+    {
+        FullDisk226 full(QStringLiteral("full226"), 10000);
+        drive226("226zc: note as text",
+                 [&]() { check226(n->exportASCII(txt).isEmpty(), "226zc: note reported as saved"); },
+                 [](QDialog *dlg) { dlg->reject(); }, &messages);
+    }
+    check226(messages.size() == 1 && readAll226(txt) == old, "226zc: note on a full disk");
+}
+#endif
+
 //! Version 1.1.0 saved a formula column with the rows it had before rows were removed. Such a
 //! project opens; the surplus rows go, unless something was typed there.
 void surplusRows226(ApplicationWindow *mw)
@@ -1483,6 +1691,15 @@ void presetWithoutId226(ApplicationWindow *mw)
     // neither id nor name: the id is the name
     const QJsonObject bare = call("app.save_style_preset", { { "legend_pt", 12 } });
     check226(!bare["id"].toString().isEmpty() && bare["name"] == bare["id"], "226ze: bare preset");
+#ifdef Q_OS_WIN
+    { // the presets are kept when the disk is full
+        const int count = MultiLayer::listStylePresets().size();
+        FullDisk226 full(QFileInfo(dir.path()).fileName(), 0);
+        check226(call("app.save_style_preset", { { "name", "PF" } }).isEmpty(),
+                 "226ze: preset reported as saved on a full disk");
+        check226(MultiLayer::listStylePresets().size() == count, "226ze: presets lost");
+    }
+#endif
     qputenv("TORIGRAPH_SETTINGS_INI", prevIni.toLocal8Bit());
 }
 
@@ -1521,6 +1738,10 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     xyzGrid226(mw);
     slashUnits226();
     commentedHeader226();
+#ifdef Q_OS_WIN
+    fullDisk226(mw);
+    fullDiskMenus226();
+#endif
     surplusRows226(mw);
     presetWithoutId226(mw);
     if (g226Failures == 0)

@@ -7854,8 +7854,9 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         };
         const QString noNumber = Table::emptyNumericCsvField(sep);
 
-        QFile outFile(absPath);
-        if (!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        // QSaveFile: the old file is only replaced once everything was written successfully.
+        QSaveFile outFile(absPath);
+        if (!outFile.open(QIODevice::WriteOnly)) {
             throwRpcRuntime(QStringLiteral("Failed to open '%1' for CSV export: %2")
                                     .arg(absPath, outFile.errorString()));
         }
@@ -7917,11 +7918,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             writeUtf8Line(rowFields.join(sep));
         }
 
-        if (!outFile.flush()) {
-            throwRpcRuntime(QStringLiteral("Failed to flush exported CSV file '%1': %2")
+        if (!outFile.flush() || !outFile.commit()) {
+            throwRpcRuntime(QStringLiteral("Failed to write exported CSV file '%1': %2")
                                     .arg(absPath, outFile.errorString()));
         }
-        outFile.close();
 
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("path")] = absPath;

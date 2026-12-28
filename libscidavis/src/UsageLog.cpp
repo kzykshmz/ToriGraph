@@ -219,7 +219,8 @@ void UsageLog::trimIfNeeded()
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return;
     out.write(all.mid(start));
-    out.commit();
+    if (out.flush())
+        out.commit();
 }
 
 void UsageLog::clear()

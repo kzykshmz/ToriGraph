@@ -43,6 +43,7 @@
 #include <QPrinter>
 #include <QMessageBox>
 #include <QFileDialog>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QTextCodec>
 #include <QTextBlock>
@@ -483,19 +484,23 @@ QString ScriptEdit::exportASCII(const QString &filename)
                 fn.append(".py");
         }
 
-        QFile f(fn);
-        if (!f.open(QIODevice::WriteOnly)) {
+        // QSaveFile: the old file is only replaced once everything was written successfully.
+        QSaveFile f(fn);
+        bool ok = f.open(QIODevice::WriteOnly);
+        if (ok) {
+            QTextStream t(&f);
+            t.setCodec(QTextCodec::codecForName("UTF-8"));
+            t << toPlainText();
+            t.flush();
+            ok = t.status() == QTextStream::Ok && f.commit();
+        }
+        if (!ok) {
             SafeModal::critical(0, tr("File Save Error"),
                                 tr("Could not write to file: <br><h4> %1 </h4><p>Please verify "
                                    "that you have the right to write to this location!")
                                         .arg(fn));
             return QString();
         }
-
-        QTextStream t(&f);
-        t.setCodec(QTextCodec::codecForName("UTF-8"));
-        t << toPlainText();
-        f.close();
     }
     return fn;
 }
