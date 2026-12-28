@@ -13,8 +13,11 @@
 #include "Legend.h"
 #include "PolynomialFit.h"
 #include "RecalcEngine.h"
+#include "SettingsTransfer.h"
+#include "ShortcutManager.h"
 
 #include <QDesktopServices>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPointer>
@@ -25,6 +28,7 @@
 #include <QTimer>
 
 #include <clocale>
+#include <functional>
 
 #ifdef ORIGIN_IMPORT
 #include "importOPJ.h"
@@ -273,6 +277,116 @@ void runBatchPlotReport230e()
     else
         qputenv("TORIGRAPH_SETTINGS_INI", prevIni);
 }
+
+//! Runs \a action in an interactive main window with settings of its own.
+void withOwnSettings230(const std::function<void(ApplicationWindow *)> &action)
+{
+    QTemporaryDir dir;
+    const QByteArray prevIni = qgetenv("TORIGRAPH_SETTINGS_INI");
+    const QVariant prevNonInteractive = qApp->property("torigraph_noninteractive");
+    const bool prevNoNative = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    qputenv("TORIGRAPH_SETTINGS_INI", dir.filePath("user.ini").toLocal8Bit());
+    qApp->setProperty("torigraph_noninteractive", QVariant());
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
+    auto *w = new ApplicationWindow();
+    w->applyUserSettings();
+    action(w);
+    w->savedProject();
+    w->setOleEmbeddedMode(true);
+    delete w;
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, prevNoNative);
+    qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
+    if (prevIni.isNull())
+        qunsetenv("TORIGRAPH_SETTINGS_INI");
+    else
+        qputenv("TORIGRAPH_SETTINGS_INI", prevIni);
+}
+
+//! 230f: after Import Settings the program stored no settings for the rest of the session, so later
+//! changes in Preferences were lost. The imported shortcuts did not work before a restart, and the
+//! free windows of GUI 1.0.0 became tabs.
+void runImportSettings230f(ApplicationWindow *mw)
+{
+    const QString shortcutAction = QStringLiteral("actionShowFitPolynomDialog");
+    for (const char *style : { "origin", "torigraph" }) {
+        withOwnSettings230([&](ApplicationWindow *w) {
+            w->setUiStyleByName(QString::fromLatin1(style));
+            const bool origin = w->isOriginProUiStyle();
+            Table *t = table230(w, QStringLiteral("Imp230"),
+                                { QStringLiteral("x"), QStringLiteral("y") }, 2);
+            Graph *g = plot230(w, t);
+            g->setAxisTitleFont(QwtPlot::xBottom, QFont(QStringLiteral("Arial"), 31));
+            w->activateSubWindow(g->multiLayerParent());
+            w->saveSettings();
+
+            QTemporaryDir dir;
+            const QString path = dir.filePath(QStringLiteral("lab.ini"));
+            const QStringList font { QStringLiteral("Arial"), QStringLiteral("26"),
+                                     QStringLiteral("50"), QStringLiteral("0") };
+            {
+                QSettings in(path, QSettings::IniFormat);
+                in.setValue(QStringLiteral("General/DecimalDigits"), 4);
+                in.setValue(QStringLiteral("General/TabbedWorkspaceView"), true);
+                in.setValue(QStringLiteral("General/WorkspaceLayoutMode"),
+                            QStringLiteral("split"));
+                in.setValue(QStringLiteral("Shortcuts/") + shortcutAction,
+                            QStringLiteral("Ctrl+Alt+9"));
+                in.setValue(QStringLiteral("2DPlots/General/Fonts"), font + font + font + font);
+                in.setValue(QStringLiteral("2DPlots/Curves/LineWidth"), 6);
+            }
+
+            QList<QPointer<QWidget>> seen;
+            QTimer timer;
+            timer.setInterval(20);
+            QObject::connect(&timer, &QTimer::timeout, [&]() {
+                auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dlg || seen.contains(dlg))
+                    return;
+                seen << dlg;
+                if (auto *box = qobject_cast<QMessageBox *>(dlg)) {
+                    if (QAbstractButton *yes = box->button(QMessageBox::Yes))
+                        yes->click();
+                    else
+                        box->accept();
+                    return;
+                }
+                if (auto *name = dlg->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+                    name->setText(QDir::toNativeSeparators(path));
+                dlg->accept();
+            });
+            timer.start();
+            SettingsTransfer::importInteractive(w);
+            timer.stop();
+
+            check230(seen.size() == 3 && w->defaultCurveLineWidth == 6, "f: import");
+            QAction *a = w->findChild<QAction *>(shortcutAction);
+            check230(a && a->shortcut() == QKeySequence(QStringLiteral("Ctrl+Alt+9")),
+                     "f: the imported shortcut does not work before a restart");
+            if (origin)
+                check230(!w->isTabbedWorkspaceView(), "f: free windows became tabs");
+
+            w->defaultSymbolSize = 21; // as Preferences does
+            w->saveSettings();
+            check230(!SettingsTransfer::saveSuppressed(), "f: settings are not stored any more");
+            QSettings &st = ApplicationWindow::getSettings();
+            check230(st.value(QStringLiteral("2DPlots/Curves/SymbolSize")).toInt() == 21,
+                     "f: a change after the import was lost");
+            check230(st.value(QStringLiteral("2DPlots/Curves/LineWidth")).toInt() == 6
+                             && st.value(QStringLiteral("General/DecimalDigits")).toInt() == 4
+                             && st.value(QStringLiteral("2DPlots/General/Fonts")).toStringList()
+                                     == font + font + font + font,
+                     "f: an imported value was replaced");
+            check230(st.value(QStringLiteral("General/WorkspaceLayoutMode")).toString()
+                             == QStringLiteral("split"),
+                     "f: the imported window layout was replaced");
+            SettingsTransfer::setSaveSuppressed(false);
+        });
+        // the import reached the main window of the test as well
+        mw->readSettings(false);
+        mw->setProperty("_tg_imported_graph_defaults", QVariant());
+        ToriShortcuts::applySavedOverrides(mw);
+    }
+}
 } // namespace
 
 int runSuite230ReviewAppStartup(ApplicationWindow *mw)
@@ -286,6 +400,7 @@ int runSuite230ReviewAppStartup(ApplicationWindow *mw)
     runBatchCloneFitBox230c(mw);
     runPresetTitles230d(mw);
     runBatchPlotReport230e();
+    runImportSettings230f(mw);
 
     if (g230Failures == 0)
         std::cout << "[PASS] Suite 230 passed.\n";

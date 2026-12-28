@@ -2332,16 +2332,30 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     show_windows_policy =
             (ShowWindowsPolicy)settings.value("/ShowWindowsPolicy", ApplicationWindow::ActiveFolder)
                     .toInt();
-    setTabbedWorkspaceView(settings.value("/TabbedWorkspaceView", true).toBool());
+    const bool tabbedView = settings.value("/TabbedWorkspaceView", true).toBool();
+    if (restoreWindowLayout)
+        setTabbedWorkspaceView(tabbedView);
     d_saved_workspace_layout_mode =
             settings.value("/WorkspaceLayoutMode",
-                           isTabbedWorkspaceView() ? QStringLiteral("tabbed")
-                                                   : QStringLiteral("mdi"))
+                           tabbedView ? QStringLiteral("tabbed") : QStringLiteral("mdi"))
                     .toString()
                     .trimmed()
                     .toLower();
     d_saved_split_left_ratio =
             qBound(0.15, settings.value("/SplitWorkspaceLeftRatio", 0.40).toDouble(), 0.85);
+    if (!restoreWindowLayout) {
+        // Settings imported into a running window. GUI 1.0.0 always has free windows and keeps the
+        // layout for the other style.
+        if (isOriginProUiStyle()) {
+            d_saved_torigraph_layout_mode = d_saved_workspace_layout_mode == QLatin1String("split")
+                    ? 1
+                    : (d_saved_workspace_layout_mode == QLatin1String("mdi") ? 2 : 0);
+        } else if (d_modern_ribbon) {
+            d_modern_ribbon->setSplitLeftRatio(d_saved_split_left_ratio);
+            if (d_modern_ribbon->workspaceLayoutModeName() != d_saved_workspace_layout_mode)
+                d_modern_ribbon->setWorkspaceLayoutModeByName(d_saved_workspace_layout_mode);
+        }
+    }
     const QString envUiStyle = qEnvironmentVariable("TORIGRAPH_UI_STYLE").trimmed().toLower();
     const QString cfgUiStyle =
             settings.value("/UiStyle", QStringLiteral("origin")).toString().trimmed().toLower();
@@ -2975,7 +2989,7 @@ static bool isOnlyOpened(MultiLayer *ml)
 
 void ApplicationWindow::saveSettings()
 {
-    // After Settings > Import/Reset the stored settings are newer than this window's state.
+    // After Settings > Reset the stored settings are newer than this window's state.
     if (SettingsTransfer::saveSuppressed())
         return;
     // Headless/batch sessions (SDK scripts) must not change what the next GUI start uses.
@@ -3532,15 +3546,18 @@ void ApplicationWindow::switchToLanguage(const QString &locale)
 
     if (d_builtin_ja_translator)
         qApp->removeTranslator(d_builtin_ja_translator);
+    // Removing a translator translates all windows anew, which can delete top-level widgets.
+    QList<QPointer<ApplicationWindow>> others;
     for (QWidget *tlw : QApplication::topLevelWidgets()) {
-        if (ApplicationWindow *other = qobject_cast<ApplicationWindow *>(tlw)) {
-            if (other == this)
-                continue;
-            if (other->appTranslator)
-                qApp->removeTranslator(other->appTranslator);
-            if (other->qtTranslator)
-                qApp->removeTranslator(other->qtTranslator);
-        }
+        ApplicationWindow *other = qobject_cast<ApplicationWindow *>(tlw);
+        if (other && other != this)
+            others << other;
+    }
+    for (const QPointer<ApplicationWindow> &other : others) {
+        if (other && other->appTranslator)
+            qApp->removeTranslator(other->appTranslator);
+        if (other && other->qtTranslator)
+            qApp->removeTranslator(other->qtTranslator);
     }
     qApp->removeTranslator(appTranslator);
     qApp->removeTranslator(qtTranslator);
@@ -3668,7 +3685,8 @@ void ApplicationWindow::captureLastGraphGeometry(MultiLayer *ml, bool allowHidde
 
 void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
 {
-    if (!ml || d_ole_embedded || d_restoring_window_geometry || isOnlyOpened(ml))
+    if (!ml || d_ole_embedded || d_restoring_window_geometry || isOnlyOpened(ml)
+        || property("_tg_imported_graph_defaults").toBool())
         return;
 
     Graph *g = ml->activeGraph() ? ml->activeGraph() : ml->layer(1);

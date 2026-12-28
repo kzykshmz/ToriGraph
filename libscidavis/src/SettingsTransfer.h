@@ -46,8 +46,8 @@ public:
     //! does not exist).
     static int applyLabDefaults(QSettings &user, const QString &labIniPath);
 
-    //! After an import or a reset the settings held in memory must not be written back
-    //! (ApplicationWindow::saveSettings() returns early until the next start).
+    //! After a reset, and while an import is applied to the windows, the settings held in memory
+    //! must not be written back (ApplicationWindow::saveSettings() returns early).
     static bool saveSuppressed();
     static void setSaveSuppressed(bool on);
 
