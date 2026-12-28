@@ -3485,26 +3485,12 @@ void ApplicationWindow::createLanguagesList()
     if (slng.size() > 2)
         slng = slng.left(2);
 
-    QDir dir(qmPath);
-    QStringList fileNames = dir.entryList(QStringList("scidavis_*.qm"));
-    if (fileNames.size() == 0) {
+    if (QDir(qmPath).entryList(QStringList("scidavis_*.qm")).isEmpty()) {
         // fall back to looking in the executable's directory
         qmPath = QFileInfo(QCoreApplication::applicationFilePath()).path() + "/translations";
-        dir.setPath(qmPath);
-        fileNames = dir.entryList(QStringList("scidavis_*.qm"));
     }
-    for (int i = 0; i < (int)fileNames.size(); i++) {
-        QString locale = fileNames[i];
-        locale = locale.mid(locale.indexOf('_') + 1);
-        locale.truncate(locale.indexOf('.'));
-        if (!locales.contains(locale))
-            locales.push_back(locale);
-    }
-    if (!locales.contains("en"))
-        locales.push_back("en");
-    if (!locales.contains("ja"))
-        locales.push_back("ja");
-    locales.sort();
+    // Not the other *.qm files: they are left from 1.0.0 or an old build and no longer complete.
+    locales = QStringList { "en", "ja" };
 
     if (appLanguage != "en") {
         if (!appTranslator->load("scidavis_" + appLanguage, qmPath))

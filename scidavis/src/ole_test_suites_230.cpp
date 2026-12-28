@@ -409,6 +409,21 @@ void runPresetNotes230g(ApplicationWindow *mw)
                      "g: the notes must be there only with a preset");
     }
 }
+
+//! 230h: an update from 1.0.0 leaves the translations that ToriGraph no longer has. Preferences
+//! offered these half translated languages.
+void runOldTranslations230h(ApplicationWindow *mw)
+{
+    const QString old = QDir(mw->qmPath).filePath(QStringLiteral("scidavis_de.qm"));
+    QFile f(old);
+    check230(!f.exists() && f.open(QIODevice::WriteOnly) && f.write("x") == 1, "h: test file");
+    f.close();
+    withOwnSettings230([](ApplicationWindow *w) {
+        check230(w->locales == QStringList({ QStringLiteral("en"), QStringLiteral("ja") }),
+                 "h: only English and Japanese are offered");
+    });
+    QFile::remove(old);
+}
 } // namespace
 
 int runSuite230ReviewAppStartup(ApplicationWindow *mw)
@@ -424,6 +439,7 @@ int runSuite230ReviewAppStartup(ApplicationWindow *mw)
     runBatchPlotReport230e();
     runImportSettings230f(mw);
     runPresetNotes230g(mw);
+    runOldTranslations230h(mw);
 
     if (g230Failures == 0)
         std::cout << "[PASS] Suite 230 passed.\n";
