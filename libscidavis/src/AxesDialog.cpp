@@ -3691,6 +3691,16 @@ void AxesDialog::setLabelsNumericFormat(int)
 {
     auto type = currentSelectedAxisType();
     int format = boxFormat->currentIndex();
+    const int axis = mapToQwtAxisId();
+    Plot *p = d_graph ? d_graph->plotWidget() : nullptr;
+    // The 0 digits of the powers of ten of a log axis are too few for any other format.
+    if (type == Graph::AxisType::Numeric && sender() == boxFormat && p
+        && p->axisLabelFormat(axis) == Plot::Superscripts && p->axisLabelPrecision(axis) == 0) {
+        QSignalBlocker blockPrecision(boxPrecision);
+        boxPrecision->setValue(format == Plot::Superscripts
+                                       ? 0
+                                       : d_graph->precisionForTicks(axis, format));
+    }
     if (type == Graph::AxisType::Numeric)
         boxPrecision->setEnabled(format != 0 && boxShowLabels->isChecked()
                                  && boxShowAxis->isChecked());

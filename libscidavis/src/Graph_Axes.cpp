@@ -1108,6 +1108,36 @@ QList<Graph::AxisType> Graph::axesType()
     return axisType;
 }
 
+int Graph::precisionForTicks(int axis, int format) const
+{
+    if (format == Plot::Automatic)
+        return 6;
+    const auto *sd = dynamic_cast<const ScaleDraw *>(d_plot->axisScaleDraw(axis));
+    const QwtScaleDiv *div = d_plot->axisScaleDiv(axis);
+    if (!sd || !div)
+        return 6;
+    QVector<double> ticks;
+    for (double v : div->ticks(QwtScaleDiv::MajorTick)) {
+        const double shown = sd->transformValue(v);
+        if (div->contains(v) && std::isfinite(shown))
+            ticks.append(shown);
+    }
+    std::sort(ticks.begin(), ticks.end());
+    double gap = std::numeric_limits<double>::infinity();
+    for (int i = 0; i + 1 < ticks.size(); ++i) {
+        if (ticks[i + 1] > ticks[i])
+            gap = qMin(gap, ticks[i + 1] - ticks[i]);
+    }
+    int prec = 0;
+    const auto exact = [&](double v) {
+        const QString text = QLocale::c().toString(v, format == Plot::Decimal ? 'f' : 'e', prec);
+        return std::fabs(text.toDouble() - v) <= qMin(1e-3 * std::fabs(v), 1e-2 * gap);
+    };
+    while (prec < 10 && !std::all_of(ticks.begin(), ticks.end(), exact))
+        ++prec;
+    return prec;
+}
+
 void Graph::setLabelsNumericFormat(int axis, int format, int prec, const QString &formula)
 {
     axisType[axis] = AxisType::Numeric;

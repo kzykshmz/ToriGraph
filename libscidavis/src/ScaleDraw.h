@@ -144,6 +144,9 @@ public:
     double tickPenScale() const { return d_tick_pen_scale; }
 
 protected:
+    //! The decimals of the numbers written as m x 10^n: those of the label format, more if
+    //! neighbouring major ticks would share a number.
+    int superscriptDigits() const;
     void drawTick(QPainter *p, double value, int len) const;
     void drawBackbone(QPainter *p) const override;
     void drawLabel(QPainter *p, double value) const override;
@@ -179,6 +182,7 @@ private:
         QVector<double> values; //!< transformed and sorted; empty for fewer than two ticks
         double minGap = 0.0;    //!< smallest distance between two of them (0 = unknown)
         int decimals = -1;      //!< with which all of them are exact; -1 = none
+        int mantissaDigits = -1; //!< see superscriptDigits(); -1 = not counted yet
     };
 
     QGradientStops shownColorBarStops(double pLo, double pHi) const;

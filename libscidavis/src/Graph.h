@@ -876,6 +876,9 @@ public slots:
 
     void setLabelsNumericFormat(const QStringList &l);
     void setLabelsNumericFormat(int axis, const QStringList &l);
+    //! The digits (Plot::axisLabelPrecision()) with which \a format shows the present major ticks
+    //! of \a axis exactly enough: for a new format without a precision of its own.
+    int precisionForTicks(int axis, int format) const;
     void setLabelsNumericFormat(int axis, int format, int prec = 6,
                                 const QString &formula = QString());
     void setLabelsDateTimeFormat(int axis, AxisType type, const QString &formatInfo);

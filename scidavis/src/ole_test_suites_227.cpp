@@ -2412,6 +2412,20 @@ void testOwnScaleOfRightAxis227(ApplicationWindow *mw)
     close227(t);
 }
 
+//! Texts of the major ticks of an axis, in the order of their values.
+QStringList tickTexts227(Graph *g, int axis)
+{
+    const auto *sd = dynamic_cast<const ScaleDraw *>(g->plotWidget()->axisScaleDraw(axis));
+    QwtValueList ticks = sd->scaleDiv().ticks(QwtScaleDiv::MajorTick);
+    std::sort(ticks.begin(), ticks.end());
+    QStringList texts;
+    for (double v : ticks) {
+        if (sd->scaleDiv().contains(v))
+            texts << sd->label(v).text();
+    }
+    return texts;
+}
+
 // 227ao: a tick number stands at its tick after the break has moved, and on a linked axis after
 //        its parent has become logarithmic
 void testNumbersAtTheirTicks227(ApplicationWindow *mw)
@@ -2461,6 +2475,81 @@ void testNumbersAtTheirTicks227(ApplicationWindow *mw)
         g->setScale(QwtPlot::xBottom, 109, 901, 0, 5, 5, type);
         check(top, QwtPlot::xTop, QStringLiteral("linked axis, scale type %1").arg(type));
     }
+    close227(ml);
+    close227(t);
+}
+
+// 227ap: "Automatic", 'f' and 'e' on a log axis tell the ticks apart, also when chosen in the
+//        dialog; a linear axis in powers of ten does so too
+void testNumbersTellTicksApart227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Digits"), { 1, 2, 3, 4 }, { 1.2, 2, 2.6, 4.4 });
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    Graph *g = ml->activeGraph();
+    const QStringList plain = { "1.5", "2", "2.5", "3", "3.5", "4", "4.5" };
+    g->setScale(QwtPlot::yLeft, 1.045, 4.83, 0, 8, 2, 1);
+    for (int prec : { 0, 1, 4, 6 }) {
+        g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Automatic, prec);
+        check227(tickTexts227(g, QwtPlot::yLeft) == plain,
+                 QStringLiteral("227ap: automatic, %1 digits: %2")
+                         .arg(prec).arg(tickTexts227(g, QwtPlot::yLeft).join(' ')));
+    }
+    g->setScale(QwtPlot::yLeft, 0.0001, 100, 0, 8, 2, 1);
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Automatic, 4);
+    check227(tickTexts227(g, QwtPlot::yLeft).join(' ')
+                     == QLatin1String("0.0001 0.001 0.01 0.1 1 10 100"),
+             QStringLiteral("227ap: decades: %1").arg(tickTexts227(g, QwtPlot::yLeft).join(' ')));
+
+    // the dialog: from the format of a log axis (powers of ten, 0 digits) to another one
+    for (int format : { int(Plot::Automatic), int(Plot::Decimal), int(Plot::Scientific),
+                        int(Plot::Superscripts) }) {
+        g->setScale(QwtPlot::yLeft, 1, 5, 0, 8, 2, 0);
+        g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Automatic, 4);
+        g->setScale(QwtPlot::yLeft, 1.045, 4.83, 0, 8, 2, 1);
+        const QStringList powers = tickTexts227(g, QwtPlot::yLeft);
+        AxesDialog dlg;
+        dlg.setGraph(g);
+        dlg.setCurrentQwtAxis(QwtPlot::yLeft);
+        QComboBox *box = nullptr;
+        for (QComboBox *b : dlg.findChildren<QComboBox *>()) {
+            if (b->count() == 4 && b->itemText(1) == AxesDialog::tr("Decimal: 100.0"))
+                box = b;
+        }
+        check227(box && box->currentIndex() == Plot::Superscripts, "227ap: format field");
+        if (!box)
+            continue;
+        for (int choice : { int(Plot::Decimal), format }) { // look at another one first
+            box->setCurrentIndex(choice);
+            emit box->activated(choice);
+        }
+        QMetaObject::invokeMethod(&dlg, "updatePlot", Qt::DirectConnection);
+        const QStringList texts = tickTexts227(g, QwtPlot::yLeft);
+        const QStringList expected = format == Plot::Automatic ? plain
+                : format == Plot::Decimal
+                ? QStringList({ "1.5", "2.0", "2.5", "3.0", "3.5", "4.0", "4.5" })
+                : format == Plot::Scientific
+                ? QStringList({ "1.5e+00", "2.0e+00", "2.5e+00", "3.0e+00", "3.5e+00", "4.0e+00",
+                                "4.5e+00" })
+                : powers;
+        check227(texts == expected, QStringLiteral("227ap: dialog, format %1: %2")
+                                            .arg(format).arg(texts.join(' ')));
+    }
+
+    // powers of ten on a narrow linear axis; the digits stay as they are where they are enough
+    const QString ten = QString::fromUtf8("\xC3\x97") + QStringLiteral("10<sup>4</sup>");
+    g->setScale(QwtPlot::yLeft, 13004.5, 13006.5, 0.5);
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Superscripts, 4);
+    check227(tickTexts227(g, QwtPlot::yLeft)
+                     == QStringList({ "1.30045" + ten, "1.30050" + ten, "1.30055" + ten,
+                                      "1.30060" + ten, "1.30065" + ten }),
+             QStringLiteral("227ap: %1").arg(tickTexts227(g, QwtPlot::yLeft).join(' ')));
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Superscripts, 0);
+    check227(tickTexts227(g, QwtPlot::yLeft).value(1) == "1.3005" + ten,
+             QStringLiteral("227ap: %1").arg(tickTexts227(g, QwtPlot::yLeft).join(' ')));
+    g->setScale(QwtPlot::yLeft, 10000, 40000, 10000);
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Superscripts, 1);
+    check227(tickTexts227(g, QwtPlot::yLeft).value(1) == "2.0" + ten,
+             QStringLiteral("227ap: %1").arg(tickTexts227(g, QwtPlot::yLeft).join(' ')));
     close227(ml);
     close227(t);
 }
@@ -2588,6 +2677,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testSizeOfExportedLayer227(mw);
     testOwnScaleOfRightAxis227(mw);
     testNumbersAtTheirTicks227(mw);
+    testNumbersTellTicksApart227(mw);
     testOwnScaleFollowsCanvas227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 

@@ -2030,6 +2030,32 @@ def test_smaller_gap_of_grouped_bars_gives_wider_bars(rt: RoundTrip, style: str)
     assert new[0] < new[25] < new[60]
 
 
+def _tick_texts(graph: Any, path: Path, wanted: List[str]) -> List[str]:
+    """The numbers in the exported figure that are in ``wanted`` or repeat each other."""
+    graph.export(str(path))
+    texts = re.findall(r"<text[^>]*>([^<]*)</text>", path.read_text(encoding="utf-8"))
+    return [t.strip() for t in texts if t.strip() in wanted]
+
+
+@pytest.mark.parametrize(
+    "tick_format, expected",
+    [
+        ("auto", ["1.5", "2", "2.5", "3", "3.5", "4", "4.5"]),
+        ("f", ["1.5", "2.0", "2.5", "3.0", "3.5", "4.0", "4.5"]),
+        ("e", [f"{m}e+00" for m in ("1.5", "2.0", "2.5", "3.0", "3.5", "4.0", "4.5")]),
+    ],
+)
+def test_tick_format_of_a_log_axis_tells_the_ticks_apart(
+    rt: RoundTrip, tmp_path: Path, tick_format: str, expected: List[str]
+) -> None:
+    """R10-scales-2: without a precision the numbers were 2 2 3 3 4 4 5."""
+    g = rt.app.plot_xy(x=[0, 50, 100], y=[1.2, 2, 4.4], graph_name="gl")
+    g.set_axis("y", scale="log10", min=1.045, max=4.83)
+    g.set_axis("y", tick_format=tick_format)
+    g.set_axis("x", tick_format="f", precision=3)  # its numbers are none of the expected ones
+    assert sorted(_tick_texts(g, tmp_path / "log.svg", expected)) == expected
+
+
 def test_pie_keeps_what_is_shown(rt: RoundTrip) -> None:
     """R9-inspector-9: the outline that was switched off and the axes that were switched on."""
     app = rt.app
