@@ -1448,14 +1448,30 @@ void ApplicationWindow::toggleTabbedWorkspaceView()
     setTabbedWorkspaceView(!isTabbedWorkspaceView());
 }
 
+QTreeWidgetItem *ApplicationWindow::windowRow(const QString &name) const
+{
+    for (int i = lv.topLevelItemCount() - 1; i >= 0; --i) { // the newest window is the last one
+        QTreeWidgetItem *it = lv.topLevelItem(i);
+        if (it->type() == WindowListItem::WindowType && it->text(0) == name)
+            return it;
+    }
+    return nullptr;
+}
+
+QTreeWidgetItem *ApplicationWindow::windowRow(const MyWidget *w) const
+{
+    for (int i = lv.topLevelItemCount() - 1; i >= 0; --i) {
+        QTreeWidgetItem *it = lv.topLevelItem(i);
+        if (it->type() == WindowListItem::WindowType
+            && static_cast<WindowListItem *>(it)->window() == w)
+            return it;
+    }
+    return nullptr;
+}
+
 void ApplicationWindow::renameListViewItem(const QString &oldName, const QString &newName)
 {
-    QTreeWidgetItem *it = nullptr;
-    const int topCnt = lv.topLevelItemCount();
-    if (topCnt > 0 && lv.topLevelItem(topCnt - 1)->text(0) == oldName)
-        it = lv.topLevelItem(topCnt - 1);
-    else
-        it = lv.findItems(oldName, Qt::MatchExactly | Qt::MatchCaseSensitive).value(0);
+    QTreeWidgetItem *it = windowRow(oldName);
     if (it)
         it->setText(0, newName);
     if (d_batch_window_updates_depth > 0)
@@ -1466,12 +1482,7 @@ void ApplicationWindow::renameListViewItem(const QString &oldName, const QString
 
 void ApplicationWindow::setListViewLabel(const QString &caption, const QString &label)
 {
-    QTreeWidgetItem *it = nullptr;
-    const int topCnt = lv.topLevelItemCount();
-    if (topCnt > 0 && lv.topLevelItem(topCnt - 1)->text(0) == caption)
-        it = lv.topLevelItem(topCnt - 1);
-    else
-        it = lv.findItems(caption, Qt::MatchExactly | Qt::MatchCaseSensitive).value(0);
+    QTreeWidgetItem *it = windowRow(caption);
     if (it)
         it->setText(4, label);
     if (d_batch_window_updates_depth > 0)
@@ -1482,24 +1493,14 @@ void ApplicationWindow::setListViewLabel(const QString &caption, const QString &
 
 void ApplicationWindow::setListViewDate(const QString &caption, const QString &date)
 {
-    QTreeWidgetItem *it = nullptr;
-    const int topCnt = lv.topLevelItemCount();
-    if (topCnt > 0 && lv.topLevelItem(topCnt - 1)->text(0) == caption)
-        it = lv.topLevelItem(topCnt - 1);
-    else
-        it = lv.findItems(caption, Qt::MatchExactly | Qt::MatchCaseSensitive).value(0);
+    QTreeWidgetItem *it = windowRow(caption);
     if (it)
         it->setText(3, date);
 }
 
 void ApplicationWindow::setListView(const QString &caption, const QString &view)
 {
-    QTreeWidgetItem *it = nullptr;
-    const int topCnt = lv.topLevelItemCount();
-    if (topCnt > 0 && lv.topLevelItem(topCnt - 1)->text(0) == caption)
-        it = lv.topLevelItem(topCnt - 1);
-    else
-        it = lv.findItems(caption, Qt::MatchExactly | Qt::MatchCaseSensitive).value(0);
+    QTreeWidgetItem *it = windowRow(caption);
     if (it)
         it->setText(2, view);
 }
@@ -3019,10 +3020,7 @@ MyWidget *ApplicationWindow::restoreDeletedWindow(const DeletedWindowRecord &rec
         w->hide();
         dest->addWindow(w);
         w->setFolder(dest);
-        const QList<QTreeWidgetItem *> items =
-                lv.findItems(w->name(), Qt::MatchExactly | Qt::MatchCaseSensitive);
-        if (!items.isEmpty())
-            delete items.at(0);
+        delete windowRow(w);
     } else if (!rec.hidden) {
         activateSubWindow(w);
     }
@@ -3302,10 +3300,7 @@ void ApplicationWindow::closeWindow(MyWidget *window)
     }
 
     // update list view in project explorer
-    const QList<QTreeWidgetItem *> items =
-            lv.findItems(window->name(), Qt::MatchExactly | Qt::MatchCaseSensitive);
-    if (!items.isEmpty())
-        delete items.at(0);
+    delete windowRow(window);
 
     window->hide();
     // Drop maximized/minimized/active states before QMdiArea::removeSubWindow() so Qt5 does not
@@ -4294,10 +4289,8 @@ void ApplicationWindow::showTable(const QString &curve)
         w->raise();
         w->setFocus();
     }
-    const QList<QTreeWidgetItem *> items =
-            lv.findItems(w->name(), Qt::MatchExactly | Qt::MatchCaseSensitive);
-    if (!items.isEmpty() && items.at(0))
-        items.at(0)->setText(2, w->isMaximized() ? tr("Maximized") : tr("Normal"));
+    if (QTreeWidgetItem *item = windowRow(w))
+        item->setText(2, w->isMaximized() ? tr("Maximized") : tr("Normal"));
     emit modified();
 }
 
@@ -7012,10 +7005,11 @@ void ApplicationWindow::handleAspectAdded(const AbstractAspect *parent, int inde
         if (curName.isEmpty())
             curName = fallbackPrefix;
         const QString archivedBook = view->property("_tg_archived_book").toString();
-        auto isCollision = [this, &archivedBook](const QString &cand) {
+        const QString besideBook = view->property("_tg_beside_book").toString();
+        auto isCollision = [this, &archivedBook, &besideBook](const QString &cand) {
             if (alreadyUsedName(cand))
                 return true;
-            if (workbookHasName(cand, nullptr) && archivedBook != cand)
+            if (workbookHasName(cand, nullptr) && archivedBook != cand && besideBook != cand)
                 return true;
             return false;
         };

@@ -1924,6 +1924,13 @@ bool ApplicationWindow::loadProject(const QString &fn)
     return loadProjectImpl(fn, nullptr);
 }
 
+static void markGraphsAsOpened(ApplicationWindow *app)
+{
+    for (MyWidget *w : app->windowsList())
+        if (qobject_cast<MultiLayer *>(w))
+            w->setProperty(ApplicationWindow::kOpenedFromFileProperty, true);
+}
+
 bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **outReplacement)
 {
     if (outReplacement)
@@ -2525,6 +2532,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
 
     if (!d_headless_mode && !d_ole_embedded && !m_batch && !isNonInteractiveContext(this))
         show();
+    markGraphsAsOpened(this);
     executeNotes();
     savedProject();
 
@@ -5752,6 +5760,7 @@ ApplicationWindow *ApplicationWindow::importOPJ(const QString &filename [[maybe_
             }
             return nullptr;
         }
+        markGraphsAsOpened(app);
         return app;
     }
 #ifdef ORIGIN_IMPORT
@@ -5779,6 +5788,7 @@ ApplicationWindow *ApplicationWindow::importOPJ(const QString &filename [[maybe_
             delete app;
             return nullptr;
         }
+        markGraphsAsOpened(app);
         return app;
     } else if (filename.endsWith(".ogm", Qt::CaseInsensitive)
                || filename.endsWith(".ogw", Qt::CaseInsensitive)) {
@@ -6576,6 +6586,7 @@ void ApplicationWindow::appendProject(const QString &fn)
                     }
                     QString caption = graph[0];
                     plot = multilayerPlot(caption);
+                    plot->setProperty(kOpenedFromFileProperty, true);
                     plot->setCols(graph[1].toInt());
                     plot->setRows(graph[2].toInt());
                     setListViewDate(plot->name(), graph[3]);

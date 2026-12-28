@@ -2073,6 +2073,400 @@ void quickStartFits228(ApplicationWindow *w)
     pump228();
 }
 
+// 228ae: a folder and a window may have the same name. The list of the Project Explorer changes
+// and removes the row of the window, not the row of the folder.
+void folderNamedLikeWindow228(ApplicationWindow *w)
+{
+    // "F Same | W Table1 | ..."; a row of a window that no longer exists is "stale".
+    auto rows = [w]() {
+        QStringList s;
+        const QList<MyWidget *> windows = w->windowsList();
+        for (int i = 0; i < w->lv.topLevelItemCount(); ++i) {
+            QTreeWidgetItem *it = w->lv.topLevelItem(i);
+            if (it->type() != WindowListItem::WindowType)
+                s << QStringLiteral("F ") + it->text(0);
+            else if (!windows.contains(static_cast<WindowListItem *>(it)->window()))
+                s << QStringLiteral("stale ") + it->text(0);
+            else
+                s << QStringLiteral("W ") + it->text(0);
+        }
+        s.sort();
+        return s;
+    };
+    auto cell = [w](int type, int column) {
+        for (int i = 0; i < w->lv.topLevelItemCount(); ++i)
+            if (w->lv.topLevelItem(i)->type() == type
+                && w->lv.topLevelItem(i)->text(0).startsWith(QLatin1String("Same")))
+                return w->lv.topLevelItem(i)->text(column);
+        return QStringLiteral("no row");
+    };
+    Folder *root = w->projectFolder();
+    w->changeFolder(root, true);
+    w->addFolder();
+    Folder *folder = root->folders().last();
+    w->renameFolder(folder->folderListItem(), 0, QStringLiteral("Same228"));
+    check228(folder->name() == QLatin1String("Same228"), "228ae: setup, folder");
+    const QStringList start = rows();
+
+    Note *note = w->newNote(QStringLiteral("Same228"));
+    note->askOnCloseEvent(false);
+    Note *last = w->newNote(QStringLiteral("Last228"));
+    last->askOnCloseEvent(false);
+    w->changeFolder(root, true); // the folders come first in the list
+    const QStringList both = rows();
+    check228(note->name() == QLatin1String("Same228") && both.size() == start.size() + 2,
+             qPrintable(QStringLiteral("228ae: setup: %1").arg(joined228(both))));
+
+    const QString folderLabel = cell(FolderListItem::FolderType, 4);
+    w->setListViewLabel(note->name(), QStringLiteral("My label"));
+    w->setListViewDate(note->name(), QStringLiteral("My date"));
+    w->setListView(note->name(), QStringLiteral("My view"));
+    check228(cell(WindowListItem::WindowType, 4) == QLatin1String("My label")
+                     && cell(WindowListItem::WindowType, 3) == QLatin1String("My date")
+                     && cell(WindowListItem::WindowType, 2) == QLatin1String("My view")
+                     && cell(FolderListItem::FolderType, 4) == folderLabel,
+             "228ae: the texts of the window went to the folder");
+    w->renameListViewItem(note->name(), QStringLiteral("Same228b"));
+    check228(cell(FolderListItem::FolderType, 0) == QLatin1String("Same228")
+                     && cell(WindowListItem::WindowType, 0) == QLatin1String("Same228b"),
+             "228ae: the folder was renamed with the window");
+    w->renameListViewItem(QStringLiteral("Same228b"), note->name());
+
+    // Closing a note, a worksheet
+    for (MyWidget *doomed : { static_cast<MyWidget *>(note), static_cast<MyWidget *>(nullptr) }) {
+        if (!doomed) {
+            doomed = table228(w, QStringLiteral("Same228"), { { 1, 2 }, { 3, 4 } });
+            doomed->askOnCloseEvent(false);
+            w->changeFolder(root, true);
+            check228(rows() == both, "228ae: setup, worksheet");
+        }
+        w->closeWindow(doomed);
+        QStringList left = both;
+        left.removeOne(QStringLiteral("W Same228"));
+        check228(rows() == left,
+                 qPrintable(QStringLiteral("228ae: after closing the window: %1; not: %2")
+                                    .arg(joined228(rows()), joined228(left))));
+        w->changeFolder(root, true);
+        pump228();
+    }
+    w->deleteFolder(folder);
+    w->changeFolder(root, true);
+}
+
+// 228ak: a new graph has the axis title font of Preferences, a copy the one of its source.
+void axisTitleFamily228(ApplicationWindow *w)
+{
+    const QString times = QStringLiteral("Times New Roman"), courier = QStringLiteral("Courier New");
+    auto families = [](Graph *g) {
+        QStringList s;
+        for (int a = 0; a < QwtPlot::axisCnt; ++a)
+            s << g->axisTitleFont(a).family();
+        s.removeDuplicates();
+        return s.join(QLatin1Char('|'));
+    };
+    const QString preset = MultiLayer::newGraphStylePresetId();
+    const QFont axes = w->plotAxesFont, numbers = w->plotNumbersFont;
+    MultiLayer::setNewGraphStylePresetId(QString());
+    Table *t = table228(w, QStringLiteral("Family228"), { { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 } });
+    Table *other = table228(w, QStringLiteral("Family228b"), { { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 } });
+    check228(families(plot228(w, t)) == axes.family(), "228ak: factory setting");
+
+    w->plotAxesFont.setFamily(times);
+    w->plotNumbersFont.setFamily(courier);
+    Graph *g = plot228(w, t);
+    check228(families(g) == times,
+             qPrintable(QStringLiteral("228ak: new graph: %1").arg(families(g))));
+    // Double Y: the fonts of the axes stay
+    w->activateSubWindow(t);
+    t->selectAll();
+    w->plotDoubleY();
+    MultiLayer *ml = qobject_cast<MultiLayer *>(w->activeWindow());
+    if (ml)
+        ml->askOnCloseEvent(false);
+    Graph *y2 = ml ? ml->activeGraph() : nullptr;
+    check228(y2 && y2 != g && y2->plotWidget()->axisEnabled(QwtPlot::yRight) && families(y2) == times
+                     && y2->axisFont(QwtPlot::yRight).family() == courier,
+             qPrintable(QStringLiteral("228ak: double Y: %1, numbers %2")
+                                .arg(y2 ? families(y2) : QString(),
+                                     y2 ? y2->axisFont(QwtPlot::yRight).family() : QString())));
+    w->plotAxesFont = axes;
+    w->plotNumbersFont = numbers;
+
+    // Duplicate (batch plotting)
+    MultiLayer *copy = w->batchCloneGraphToTable(g->multiLayerParent(), other);
+    if (copy)
+        copy->askOnCloseEvent(false);
+    check228(copy && copy->activeGraph() && families(copy->activeGraph()) == times,
+             qPrintable(QStringLiteral("228ak: copy: %1")
+                                .arg(copy ? families(copy->activeGraph()) : QString())));
+    MultiLayer::setNewGraphStylePresetId(preset);
+}
+
+//! Settings as they are at the start of a block; put back at its end.
+struct SavedSettings228
+{
+    QMap<QString, QVariant> saved;
+    SavedSettings228()
+    {
+        QSettings &st = ApplicationWindow::getSettings();
+        for (const QString &k : st.allKeys())
+            saved.insert(k, st.value(k));
+    }
+    ~SavedSettings228()
+    {
+        QSettings &st = ApplicationWindow::getSettings();
+        st.clear();
+        for (auto it = saved.constBegin(); it != saved.constEnd(); ++it)
+            st.setValue(it.key(), it.value());
+        st.sync();
+    }
+};
+
+ApplicationWindow *session228()
+{
+    auto *a = new ApplicationWindow();
+    a->applyUserSettings();
+    a->confirmClosePlot2D = false;
+    a->confirmCloseTable = false;
+    return a;
+}
+
+QComboBox *comboWith228(QWidget *parent, const QString &item)
+{
+    for (QComboBox *box : parent->findChildren<QComboBox *>())
+        if (box->findText(item) >= 0)
+            return box;
+    return nullptr;
+}
+
+// 228ag: a project that was only opened does not change the defaults for new graphs, and defaults
+// chosen in Preferences stay until the user changes them there.
+void viewedProject228()
+{
+    SavedSettings228 restore;
+    QSettings &st = ApplicationWindow::getSettings();
+    MultiLayer::setNewGraphStylePresetId(QString());
+    st.setValue(QStringLiteral("/2DPlots/LastGraphSettings/HasSettings"), false);
+    st.sync();
+    auto look = [&st]() {
+        QStringList s;
+        for (const char *k : { "General/AxesLineWidth", "General/Fonts", "Ticks/MajTicksStyle",
+                               "Ticks/MinTicksStyle", "Ticks/MajTicksLength" })
+            s << st.value(QStringLiteral("/2DPlots/") + QLatin1String(k)).toStringList().join(' ')
+                            + st.value(QStringLiteral("/2DPlots/") + QLatin1String(k)).toString();
+        return s.join(QStringLiteral("; "));
+    };
+    auto lastPage = [&st]() {
+        return st.value(QStringLiteral("/2DPlots/LastGraphSettings/HasSettings")).toBool()
+                ? st.value(QStringLiteral("/2DPlots/LastGraphSettings/PageWidth")).toDouble()
+                : 0.0;
+    };
+    auto slideGraph = [](ApplicationWindow *a) {
+        Table *t = table228(a, QStringLiteral("Slide228"), { { 1, 2, 3 }, { 4, 5, 6 } });
+        MultiLayer *ml = a->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        pump228();
+        ml->applyStylePreset(MultiLayer::StylePresentationSlide28pt);
+        pump228();
+        return ml;
+    };
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("viewed228.sciprj"));
+    {
+        ApplicationWindow *a = session228();
+        a->saveSettings();
+        slideGraph(a);
+        a->projectname = path;
+        check228(a->saveProject(), "228ag: setup, save");
+        close228(a);
+    }
+    for (bool preferences : { false, true }) {
+        if (preferences) {
+            ApplicationWindow *a = session228();
+            {
+                ConfigDialog dlg(a);
+                dlg.findChild<QSpinBox *>(QStringLiteral("ConfigDefaultFrameLineWidth"))->setValue(3);
+                dlg.apply();
+            }
+            close228(a);
+        }
+        const QString before = look();
+        for (bool close : { false, true }) {
+            if (close && preferences)
+                continue;
+            ApplicationWindow *a = session228();
+            check228(a->loadProject(path), "228ag: open");
+            pump228();
+            const QList<MyWidget *> windows = a->windowsList();
+            for (MyWidget *win : windows) {
+                if (auto *ml = qobject_cast<MultiLayer *>(win)) {
+                    ml->askOnCloseEvent(false);
+                    a->activateSubWindow(ml);
+                    pump228();
+                    if (close)
+                        ml->close();
+                }
+            }
+            a->saveSettings();
+            close228(a);
+            check228(look() == before && lastPage() < 1.0,
+                     qPrintable(QStringLiteral("228ag: Preferences used %1, graph closed %2: the "
+                                               "defaults became %3, page %4; they were %5")
+                                        .arg(preferences).arg(close).arg(look()).arg(lastPage())
+                                        .arg(before)));
+        }
+        // The look of a graph made here is remembered, unless Preferences say otherwise.
+        ApplicationWindow *a = session228();
+        a->activateSubWindow(slideGraph(a));
+        pump228();
+        a->saveSettings();
+        close228(a);
+        check228((look() == before) == preferences,
+                 qPrintable(QStringLiteral("228ag: Preferences used %1, new slide graph: %2; before: %3")
+                                    .arg(preferences).arg(look(), before)));
+        if (!preferences) { // edited after opening: remembered as well
+            st.setValue(QStringLiteral("/2DPlots/LastGraphSettings/HasSettings"), false);
+            st.sync();
+            ApplicationWindow *b = session228();
+            check228(b->loadProject(path), "228ag: open");
+            for (MyWidget *win : b->windowsList())
+                if (auto *ml = qobject_cast<MultiLayer *>(win)) {
+                    b->activateSubWindow(ml);
+                    ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+                }
+            pump228();
+            b->saveSettings();
+            close228(b);
+            check228(qAbs(lastPage() - 85.0) < 0.5, "228ag: an edited graph is not remembered");
+            st.setValue(QStringLiteral("/2DPlots/LastGraphSettings/HasSettings"), false);
+            st.sync();
+        }
+    }
+}
+
+// 228ah: another language in Preferences keeps the other choices of the same visit.
+void languageKeepsChoices228()
+{
+    SavedSettings228 restore;
+    const QLocale locale;
+    for (const QString &to : { QStringLiteral("ja"), QStringLiteral("en") }) {
+        ApplicationWindow *a = session228();
+        a->switchToLanguage(to == QLatin1String("ja") ? QStringLiteral("en") : QStringLiteral("ja"));
+        a->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        {
+            ConfigDialog dlg(a);
+            auto pick = [&dlg](const QString &item, int index) {
+                QComboBox *box = comboWith228(&dlg, item);
+                check228(box, qPrintable(QStringLiteral("228ah: no list with %1").arg(item)));
+                if (box)
+                    box->setCurrentIndex(index);
+                return box;
+            };
+            if (QComboBox *lang = comboWith228(&dlg, QString::fromUtf8("日本語 (Japanese)"))) {
+                lang->setCurrentIndex(a->locales.indexOf(to));
+                emit lang->activated(a->locales.indexOf(to));
+            }
+            dlg.findChild<QComboBox *>(QStringLiteral("ConfigUiStyleCombo"))->setCurrentIndex(1);
+            pick(QLocale(QLocale::German).toString(1000.0, 'f', 1), 2);
+            pick(ConfigDialog::tr("Scientific (e)"), 1);
+            pick(ConfigDialog::tr("Vertical drop lines"), 0);
+            QList<QComboBox *> ticks;
+            for (QComboBox *box : dlg.findChildren<QComboBox *>())
+                if (box->count() == 4 && box->itemText(2) == ConfigDialog::tr("In & Out"))
+                    ticks << box;
+            check228(ticks.size() == 2, "228ah: setup, ticks");
+            for (QComboBox *box : ticks)
+                box->setCurrentIndex(1);
+            dlg.apply();
+            // After Apply the dialog shows the same choices in the new language.
+            check228(dlg.findChild<QComboBox *>(QStringLiteral("ConfigUiStyleCombo"))->currentIndex() == 1
+                             && comboWith228(&dlg, ConfigDialog::tr("Scientific (e)"))->currentIndex() == 1
+                             && ticks[0]->currentIndex() == 1 && ticks[1]->currentIndex() == 1,
+                     "228ah: the dialog shows other choices after Apply");
+        }
+        pump228();
+        check228(a->appLanguage == to, "228ah: the language was not changed");
+        check228(a->uiStyleName() == QLatin1String("torigraph"), "228ah: the UI style is lost");
+        check228(QLocale().decimalPoint() == QLatin1Char(','), "228ah: the decimal separator is lost");
+        check228(a->d_default_numeric_format == 'e', "228ah: the numeric format is lost");
+        check228(a->defaultCurveStyle == Graph::Line, "228ah: the curve style is lost");
+        check228(a->majTicksStyle == 1 && a->minTicksStyle == 1, "228ah: the tick styles are lost");
+        close228(a);
+        QLocale::setDefault(locale);
+    }
+}
+
+// 228ai: Preferences change the open 3D graphs only where a 3D option was changed.
+void plot3DOptions228(ApplicationWindow *w)
+{
+    const bool ortho = w->orthogonal3DPlots;
+    Graph3D *g = w->newPlot3D(QStringLiteral("x+y"), 0, 1, 0, 1, 0, 2);
+    g->askOnCloseEvent(false);
+    g->setOrtho(!ortho);
+    g->setSmoothMesh(!w->smooth3DMesh);
+    g->setAutoscale(!w->autoscale3DPlots);
+    auto smooth = [](Graph3D *plot) {
+        return !plot->saveToString(QString()).contains(QLatin1String("SmoothMesh\t0"));
+    };
+    auto state = [g, smooth]() {
+        return QStringLiteral("%1 %2 %3").arg(g->isOrthogonal()).arg(smooth(g)).arg(g->autoscale());
+    };
+    const QString before = state();
+    pump228();
+    w->savedProject();
+    {
+        ConfigDialog dlg(w);
+        dlg.apply();
+    }
+    pump228();
+    check228(state() == before && w->saved,
+             qPrintable(QStringLiteral("228ai: OK without a change: %1 -> %2").arg(before, state())));
+    {
+        ConfigDialog dlg(w);
+        for (QCheckBox *box : dlg.findChildren<QCheckBox *>())
+            if (box->text() == ConfigDialog::tr("O&rthogonal"))
+                box->toggle();
+        dlg.apply();
+        check228(w->orthogonal3DPlots == !ortho && g->isOrthogonal() == !ortho && state() == before,
+                 "228ai: the option is not applied, or others are");
+        w->savedProject();
+        for (QCheckBox *box : dlg.findChildren<QCheckBox *>())
+            if (box->text() == ConfigDialog::tr("O&rthogonal"))
+                box->toggle();
+        dlg.apply();
+    }
+    check228(g->isOrthogonal() == ortho && smooth(g) == !w->smooth3DMesh && !w->saved,
+             "228ai: a changed option: not applied, or the project is not marked as modified");
+    w->savedProject();
+}
+
+// 228aj: damaged numeric formats in the settings; files that belong to a private settings file.
+void damagedSettings228()
+{
+    SavedSettings228 restore;
+    QSettings &st = ApplicationWindow::getSettings();
+    for (const char *bad : { "99999999999999", "-5" }) {
+        st.setValue(QStringLiteral("/General/DecimalDigits"), QLatin1String(bad));
+        st.setValue(QStringLiteral("/General/DefaultNumericFormat"), QLatin1String(bad));
+        ApplicationWindow *a = session228();
+        check228(a->d_decimal_digits >= 0 && a->d_decimal_digits <= 16
+                         && strchr("feEgG", a->d_default_numeric_format)
+                         && a->d_default_numeric_format,
+                 qPrintable(QStringLiteral("228aj: '%1' gives %2 digits, format %3")
+                                    .arg(QLatin1String(bad)).arg(a->d_decimal_digits)
+                                    .arg(int(a->d_default_numeric_format))));
+        close228(a);
+    }
+    for (const char *key : { "General/DockWindows", "General/OriginStyleDockWindows" })
+        check228(SettingsTransfer::isPersonalKey(QLatin1String(key)),
+                 qPrintable(QStringLiteral("228aj: %1 is exported").arg(QLatin1String(key))));
+    if (UsageLog *log = UsageLog::instance())
+        check228(QFileInfo(log->filePath()).absolutePath()
+                         == QFileInfo(QString::fromLocal8Bit(qgetenv("TORIGRAPH_SETTINGS_INI")))
+                                    .absolutePath(),
+                 qPrintable(QStringLiteral("228aj: usage log of a private profile: %1")
+                                    .arg(log->filePath())));
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -2143,12 +2537,18 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
 
 int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
 {
-    return run228(240, mw, [](ApplicationWindow *w, const QString &) {
+    return run228(240, mw, [](ApplicationWindow *w, const QString &lang) {
         expDecay228(w);
         globalFitFields228(w);
         resultSheetBehind228(w);
         tallDialogs228(w);
         unreadableNumbers228(w);
+        plot3DOptions228(w);
+        if (lang == QLatin1String("en")) { // sessions of their own
+            viewedProject228();
+            languageKeepsChoices228();
+            damagedSettings228();
+        }
     });
 }
 
@@ -2158,6 +2558,8 @@ int runSuite241ReviewGuiPlotButtons(ApplicationWindow *mw)
         plotNeedsWorksheet228(w);
         toolbarButtons228(w);
         quickStartFits228(w);
+        folderNamedLikeWindow228(w);
+        axisTitleFamily228(w);
         if (lang == QLatin1String("en")) // no texts in it
             dialogLosesWindow228(w);
     });

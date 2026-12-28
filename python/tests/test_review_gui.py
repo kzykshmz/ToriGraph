@@ -28,3 +28,24 @@ def test_set_page_size_with_zoom_gives_that_size_at_once(tg_app: tg.Session, bef
     finally:
         tg_app.close_window(g)
         tg_app.close_window(table)
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_undo_of_closing_a_sheet_keeps_its_name(tg_app: tg.Session, detached: bool) -> None:
+    """R7-undotable-6: a sheet taken out of the workbook of the same name came back as Book11."""
+    tg_app.new_project(force=True)
+    for name in ("Bk", "N", "U"):
+        tg_app.create_table(name=name, data={"A": [1, 2, 3], "B": [4, 5, 6]})
+    tg_app.call("table.set_formula", table="U", col="B", formula='tablecol("Bk","B")*2')
+    tg_app.call("workbook.create", name="", tables=["Bk", "N"])
+    assert [b["name"] for b in tg_app.call("workbook.list")["workbooks"]] == ["Bk"]
+    if detached:
+        tg_app.call("workbook.detach_sheet", table="Bk")
+    for close in (lambda: tg_app.close_window("Bk"), tg_app.redo):
+        close()
+        assert "Bk" not in [w["name"] for w in tg_app.list_windows()]
+        tg_app.undo()
+        assert sorted(w["name"] for w in tg_app.list_windows()) == ["Bk", "N", "U"]
+    tg_app.call("table.set_cell", table="Bk", row=0, col="B", value=100)
+    assert tg_app.table("U").get_column("B") == [200, 10, 12]
+    tg_app.new_project(force=True)

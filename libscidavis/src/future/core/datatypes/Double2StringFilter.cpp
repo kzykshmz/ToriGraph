@@ -83,7 +83,8 @@ void Double2StringFilter::setNumericFormat(char format)
 
 void Double2StringFilter::setNumDigits(int digits)
 {
-    exec(new Double2StringFilterSetDigitsCmd(this, digits));
+    // a damaged file or setting: millions of digits exhaust the memory
+    exec(new Double2StringFilterSetDigitsCmd(this, qMin(digits, 99)));
 }
 
 void Double2StringFilter::setDisplayOptions(bool useDefault, bool engineering,

@@ -650,8 +650,7 @@ void ApplicationWindow::plotDoubleY()
     if (rightTitle.isEmpty())
         rightTitle = rightCurve->title().text();
     {
-        QFont rf = g->axisTitleFont(QwtPlot::yRight);
-        rf.setFamily("Arial");
+        const QFont rf = g->axisTitleFont(QwtPlot::yRight);
         g->setRightAxisTitle(rightTitle);
         g->setAxisTitleFont(QwtPlot::yRight, rf);
     }
@@ -671,8 +670,7 @@ void ApplicationWindow::plotDoubleY()
             if (lt.isEmpty())
                 lt = leftCols.first()->name();
             if (!lt.isEmpty()) {
-                QFont lf = g->axisTitleFont(QwtPlot::yLeft);
-                lf.setFamily("Arial");
+                const QFont lf = g->axisTitleFont(QwtPlot::yLeft);
                 g->setYAxisTitle(lt);
                 g->setAxisTitleFont(QwtPlot::yLeft, lf);
             }
@@ -2008,15 +2006,6 @@ void applyWorksheetMetadataToGraph(Graph *ag, Table *fallbackTable,
     Q_UNUSED(style);
     if (!ag || ag->isPiePlot() || ag->isTernaryPlot())
         return;
-
-    // Ensure all 4 axis title fonts strictly keep "Arial"
-    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
-        QFont af = ag->axisTitleFont(a);
-        if (af.family() != QLatin1String("Arial")) {
-            af.setFamily(QStringLiteral("Arial"));
-            ag->setAxisTitleFont(a, af);
-        }
-    }
 
     ag->refreshAutoAxisTitlesFromColumns();
     if (ag->legend())
@@ -6015,12 +6004,6 @@ static void configureRightYAxisSetup(Graph *g)
     }
     g->setAxisTicksLength(QwtPlot::yRight, ScaleDraw::In, ScaleDraw::In, g->minorTickLength(),
                           g->majorTickLength());
-    QFont rf = g->axisTitleFont(QwtPlot::yRight);
-    rf.setFamily(QStringLiteral("Arial"));
-    g->setAxisTitleFont(QwtPlot::yRight, rf);
-    QFont rtf = g->axisFont(QwtPlot::yRight);
-    rtf.setFamily(QStringLiteral("Arial"));
-    g->setAxisFont(QwtPlot::yRight, rtf);
 }
 
 static void syncSingleRightAxisColor(Graph *g)

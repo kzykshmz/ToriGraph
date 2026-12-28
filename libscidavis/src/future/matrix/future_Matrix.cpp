@@ -1294,6 +1294,7 @@ void Matrix::setNumericFormat(char format)
 
 void Matrix::setDisplayedDigits(int digits)
 {
+    digits = qMin(digits, 99); // a damaged file or setting: millions of digits exhaust the memory
     if (digits == displayedDigits())
         return;
     WAIT_CURSOR;

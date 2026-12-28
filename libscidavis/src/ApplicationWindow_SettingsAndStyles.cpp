@@ -2410,8 +2410,10 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
         temp_locale.setNumberOptions(temp_locale.numberOptions() | QLocale::OmitGroupSeparator);
     QLocale::setDefault(temp_locale);
 
-    d_decimal_digits = settings.value("/DecimalDigits", 6).toInt();
+    d_decimal_digits = qBound(0, settings.value("/DecimalDigits", 6).toInt(), 16);
     d_default_numeric_format = settings.value("/DefaultNumericFormat", 'g').toChar().toLatin1();
+    if (!QByteArray("feEgG").contains(d_default_numeric_format))
+        d_default_numeric_format = 'g';
     if (d_default_numeric_format == 'f' && d_decimal_digits == 14) {
         d_default_numeric_format = 'g';
         d_decimal_digits = 6;
@@ -2870,8 +2872,10 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
         s.gridMinorY = settings.value("/GridMinorY", false).toBool();
     }
     d_exit_graph_settings = d_restored_graph_settings;
-    d_config_plot_defaults_updated = false;
     settings.endGroup(); // LastGraphSettings
+    d_config_plot_defaults_updated = settings.value("/DefaultsSetInPreferences", false).toBool();
+    d_font_pt_before_config[0] = plotAxesFont.pointSizeF();
+    d_font_pt_before_config[1] = plotNumbersFont.pointSizeF();
     settings.endGroup();
     /* ----------------- end group 2D Plots --------------------------- */
 
@@ -2961,6 +2965,13 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     settings.endGroup(); // ExportImage
 }
 
+//! A graph of an opened file that nobody has edited says nothing about new graphs.
+static bool isOnlyOpened(MultiLayer *ml)
+{
+    return ml->property(ApplicationWindow::kOpenedFromFileProperty).toBool()
+            && (!ml->undoStack() || ml->undoStack()->count() == 0);
+}
+
 void ApplicationWindow::saveSettings()
 {
     // After Settings > Import/Reset the stored settings are newer than this window's state.
@@ -2987,6 +2998,10 @@ void ApplicationWindow::saveSettings()
         }
         if (bestMl) {
             captureLastGraphGeometry(bestMl, true);
+            for (int i = hist.size() - 1; i >= 0 && isOnlyOpened(bestMl); --i) {
+                if (MultiLayer *cand = qobject_cast<MultiLayer *>(hist.at(i)))
+                    bestMl = cand;
+            }
             captureLastGraphSettingsForExit(bestMl);
         }
         if (bestTbl)
@@ -3168,6 +3183,9 @@ void ApplicationWindow::saveSettings()
             useExitVisual ? d_exit_graph_settings.legendBackground : legendBackground;
 
     settings.beginGroup("/2DPlots");
+    // From then on the look of the last graph no longer replaces the defaults, in any session.
+    if (d_config_plot_defaults_updated)
+        settings.setValue("/DefaultsSetInPreferences", true);
     settings.beginGroup("/General");
     settings.setValue("/Title", titleOn);
     settings.setValue("/AllAxes", allAxesOn);
@@ -3402,16 +3420,21 @@ void ApplicationWindow::setAppColors(const QColor &wc, const QColor &pc, const Q
     results->setPalette(panelPal);
 }
 
-void ApplicationWindow::setPlot3DOptions()
+void ApplicationWindow::setPlot3DOptions(bool smoothMesh, bool orthogonal, bool autoscale)
 {
-    QList<MyWidget *> windows = windowsList();
-    for (int i = 0; i < int(windows.count()); i++) {
-        if (windows.at(i)->inherits("Graph3D")) {
-            Graph3D *g = (Graph3D *)windows.at(i);
+    if (!smoothMesh && !orthogonal && !autoscale)
+        return;
+    for (MyWidget *w : windowsList()) {
+        Graph3D *g = qobject_cast<Graph3D *>(w);
+        if (!g)
+            continue;
+        if (smoothMesh)
             g->setSmoothMesh(smooth3DMesh);
+        if (orthogonal)
             g->setOrtho(orthogonal3DPlots);
+        if (autoscale)
             g->setAutoscale(autoscale3DPlots);
-        }
+        modifiedProject(g);
     }
 }
 
@@ -3644,7 +3667,7 @@ void ApplicationWindow::captureLastGraphGeometry(MultiLayer *ml, bool allowHidde
 
 void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
 {
-    if (!ml || d_ole_embedded || d_restoring_window_geometry)
+    if (!ml || d_ole_embedded || d_restoring_window_geometry || isOnlyOpened(ml))
         return;
 
     Graph *g = ml->activeGraph() ? ml->activeGraph() : ml->layer(1);

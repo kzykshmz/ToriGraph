@@ -1335,12 +1335,6 @@ bool ConfigDialog::applySettings()
         return false;
     }
 
-    if (d_pendingLanguageIdx >= 0 && d_pendingLanguageIdx < app->locales.size()
-        && app->locales.at(d_pendingLanguageIdx) != app->appLanguage) {
-        app->switchToLanguage(d_pendingLanguageIdx);
-        languageChange();
-    }
-
     app->columnSeparator = sep;
     app->customizeTables(buttonBackground->color(), buttonText->color(), buttonHeader->color(),
                          textFont, headerFont, boxTableComments->isChecked());
@@ -1489,10 +1483,14 @@ bool ConfigDialog::applySettings()
     app->plot3DTitleFont = plot3DTitleFont;
     app->plot3DNumbersFont = plot3DNumbersFont;
     app->plot3DAxesFont = plot3DAxesFont;
+    // Open 3D graphs follow only the options changed here.
+    const bool orthogonalChanged = app->orthogonal3DPlots != boxOrthogonal->isChecked();
+    const bool smoothChanged = app->smooth3DMesh != boxSmoothMesh->isChecked();
+    const bool autoscaleChanged = app->autoscale3DPlots != boxAutoscale3DPlots->isChecked();
     app->orthogonal3DPlots = boxOrthogonal->isChecked();
     app->smooth3DMesh = boxSmoothMesh->isChecked();
     app->autoscale3DPlots = boxAutoscale3DPlots->isChecked();
-    app->setPlot3DOptions();
+    app->setPlot3DOptions(smoothChanged, orthogonalChanged, autoscaleChanged);
 
     // fitting page
     app->fit_output_precision = boxPrecision->value();
@@ -1506,6 +1504,13 @@ bool ConfigDialog::applySettings()
     app->d_2_linear_fit_points = linearFit2PointsBox->isChecked();
     if (plotStyleChanged)
         app->syncPlotDefaultsFromConfigDialog(axesFontBefore, numbersFontBefore);
+
+    // Last, because languageChange() fills the lists anew and selects the values of the application.
+    if (d_pendingLanguageIdx >= 0 && d_pendingLanguageIdx < app->locales.size()
+        && app->locales.at(d_pendingLanguageIdx) != app->appLanguage) {
+        app->switchToLanguage(d_pendingLanguageIdx);
+        languageChange();
+    }
     app->saveSettings();
 
     // calculate a sensible width for the items list

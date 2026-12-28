@@ -185,6 +185,8 @@ public:
     QToolBar *file_tools, *graph_tools, *table_tools, *plot_tools, *graph_3D_tools, *edit_tools,
             *matrix_plot_tools;
     FolderListView lv;
+    //! Marks the graphs that came with an opened project (see captureLastGraphSettingsForExit()).
+    static constexpr const char *kOpenedFromFileProperty = "_tg_opened_from_file";
     FolderListView folders;
     QToolButton *btnResults;
     QList<MyWidget *> hiddenWindows;
@@ -448,7 +450,8 @@ public slots:
     void insert3DMatrixPlot(const QString &matrix_name);
     void initPlot3D(Graph3D *plot);
     void customPlot3D(Graph3D *plot);
-    void setPlot3DOptions();
+    //! Gives the open 3D graphs those of the three default options that are passed as true.
+    void setPlot3DOptions(bool smoothMesh = true, bool orthogonal = true, bool autoscale = true);
 
     void plot3DWireframe();
     void plot3DHiddenLine();
@@ -704,6 +707,10 @@ public slots:
 
     //! \name List View in Project Explorer
     //@{
+    //! Row of a window in the project explorer list #lv, or nullptr. A folder in the same list may
+    //! have the name of the window.
+    QTreeWidgetItem *windowRow(const QString &name) const;
+    QTreeWidgetItem *windowRow(const MyWidget *w) const;
     void setListView(const QString &caption, const QString &view);
     void renameListViewItem(const QString &oldName, const QString &newName);
     void setListViewDate(const QString &caption, const QString &date);

@@ -1467,6 +1467,9 @@ void WorkbookManager::onTableClosed(Table *t, bool preserveForRedo)
 {
     if (!t || d_shutdown)
         return;
+    // A sheet taken out of its workbook may have the name of that workbook; Undo keeps it.
+    t->setProperty("_tg_beside_book",
+                   preserveForRedo && find(t->name()) ? QVariant(t->name()) : QVariant());
     Book *b = bookFor(t);
     if (!b) {
         if (!preserveForRedo)

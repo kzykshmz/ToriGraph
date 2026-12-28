@@ -903,7 +903,6 @@ void setBalancedTickFont(Graph *g, int ax, double targetPt, bool harmonizePerp)
         return;
     auto applyPt = [&](int targetAx, double pt) {
         QFont nf = g->axisFont(targetAx);
-        nf.setFamily(QStringLiteral("Arial"));
         nf.setBold(false);
         nf.setHintingPreference(QFont::PreferNoHinting);
         nf.setPointSizeF(pt);
@@ -1999,7 +1998,6 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                                         : QRect(0, 0, pg->width(), pg->height());
                     const int spanPx = std::max(40, (horizAx ? cr.width() : cr.height()) - 12);
                     QFont tf = pg->axisTitleFont(ax);
-                    tf.setFamily(QStringLiteral("Arial"));
                     const int startPt = std::max(8, tf.pointSize());
                     int pt = startPt;
                     while (pt > 8 && QFontMetrics(tf).horizontalAdvance(plainTitle) > spanPx) {
@@ -2017,7 +2015,6 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         if (!pg)
                             continue;
                         QFont tf = pg->axisTitleFont(ax);
-                        tf.setFamily(QStringLiteral("Arial"));
                         tf.setBold(false);
                         tf.setPointSize(minTargetPt);
                         pg->setAxisTitleFont(ax, tf);
@@ -3940,7 +3937,6 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     const double curPt = (tf1x.pointSizeF() > 0.0)
                             ? tf1x.pointSizeF()
                             : double(std::max(8, tf1x.pointSize()));
-                    tf1x.setFamily(QStringLiteral("Arial"));
                     tf1x.setHintingPreference(QFont::PreferNoHinting);
 
                     bool wrappedChanged = false;
@@ -4010,7 +4006,6 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     const int maxSpanZoom = std::max(36, maxClipSpanZoom - 2 * reqTitleClear - 2);
                     const int maxSpan1x = std::max(36, qRound(double(maxSpanZoom) / z));
                     QFont f1x = tg->axisTitleFont(axId);
-                    f1x.setFamily(QStringLiteral("Arial"));
                     f1x.setHintingPreference(QFont::PreferNoHinting);
                     bool changed = false;
                     QString wrapped = wrapTitleTextBalanced(raw, f1x, maxSpan1x, &changed);
@@ -4113,7 +4108,6 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                 const double nextPt =
                                         std::max(minTitlePt, curPt - (curPt > 14.0 ? 1.0 : 0.5));
                                 tf.setPointSizeF(nextPt);
-                                tf.setFamily(QStringLiteral("Arial"));
                                 tf.setHintingPreference(QFont::PreferNoHinting);
                                 {
                                     const QSignalBlocker sb(g);
@@ -4140,7 +4134,6 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                 const double nextPt =
                                         std::max(fallbackMinTitlePt, curPt - 0.5);
                                 tf.setPointSizeF(nextPt);
-                                tf.setFamily(QStringLiteral("Arial"));
                                 tf.setHintingPreference(QFont::PreferNoHinting);
                                 {
                                     const QSignalBlocker sb(g);
@@ -4267,7 +4260,6 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             const double nextPt =
                                     std::max(minTitlePt, curPt - (curPt > 14.0 ? 1.0 : 0.5));
                             tf.setPointSizeF(nextPt);
-                            tf.setFamily(QStringLiteral("Arial"));
                             tf.setHintingPreference(QFont::PreferNoHinting);
                             {
                                 const QSignalBlocker sb(tg);
@@ -4303,7 +4295,6 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                 const double nextPt =
                                         std::max(fallbackMinTitlePt, curPt - 0.5);
                                 tf.setPointSizeF(nextPt);
-                                tf.setFamily(QStringLiteral("Arial"));
                                 tf.setHintingPreference(QFont::PreferNoHinting);
                                 {
                                     const QSignalBlocker sb(tg);
