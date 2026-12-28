@@ -1094,6 +1094,28 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         g->disableTools();
     }
 
+    // 234x: the badge and the checked action name Move / Remove, also after the pointer was checked
+    // while the question before them was open
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        const struct { DataPickerTool::Mode mode; const char *name, *action; } modes[] = {
+            { DataPickerTool::Move, "Move Data Points", "&Move Data Points..." },
+            { DataPickerTool::Remove, "Remove Data Points", "Remo&ve Bad Data Points..." },
+        };
+        for (const auto &m : modes) {
+            QAction *pointer = mw->findChild<QAction *>(QStringLiteral("btnPointer"));
+            pointer->setChecked(true);
+            g->setActiveTool(new DataPickerTool(g, mw, m.mode));
+            mw->refreshToolModeIndicator();
+            QAction *checked = pointer->actionGroup()->checkedAction();
+            check234(mw->currentToolModeName() == QCoreApplication::translate("ApplicationWindow", m.name),
+                     "234x: badge " + mw->currentToolModeName());
+            check234(checked && checked->text() == QCoreApplication::translate("ApplicationWindow", m.action),
+                     "234x: checked action " + (checked ? checked->text() : QString()));
+        }
+        g->disableTools();
+    }
+
     // 234z: a tool from the menu ends Zoom In; every click for the tool could zoom the axes
     {
         Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });

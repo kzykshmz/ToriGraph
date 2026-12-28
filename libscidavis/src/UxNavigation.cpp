@@ -16,6 +16,7 @@
 #include "AxesDialog.h"
 #include "CanvasInlineTextEditor.h"
 #include "CurveMathTools.h"
+#include "DataPickerTool.h"
 #include "Graph.h"
 #include "GraphInspectorDock.h"
 #include "I18nJapanese.h"
@@ -1740,14 +1741,18 @@ QString ApplicationWindow::currentToolModeName() const
     if (PlotToolInterface *tool = g->activeTool()) {
         switch (tool->rtti()) {
         case PlotToolInterface::DataPicker:
-            if (btnMovePoints && btnMovePoints->isChecked())
+            switch (static_cast<DataPickerTool *>(tool)->mode()) {
+            case DataPickerTool::Move:
                 return tr("Move Data Points");
-            if (btnRemovePoints && btnRemovePoints->isChecked())
+            case DataPickerTool::Remove:
                 return tr("Remove Data Points");
-            if (btnMaskPoints && btnMaskPoints->isChecked())
+            case DataPickerTool::Mask:
                 return tr("Mask Data Points");
-            if (btnUnmaskPoints && btnUnmaskPoints->isChecked())
+            case DataPickerTool::Unmask:
                 return tr("Unmask Data Points");
+            case DataPickerTool::Display:
+                break;
+            }
             return tr("Data Reader");
         case PlotToolInterface::ScreenPicker:
             return tr("Screen Reader");
@@ -1791,12 +1796,25 @@ void ApplicationWindow::refreshToolModeIndicator()
         want = (btnArrow && btnArrow->isChecked()) ? btnArrow : btnLine;
     } else if (PlotToolInterface *tool = g->activeTool()) {
         if (tool->rtti() == PlotToolInterface::DataPicker) {
-            QAction *checked = dataTools ? dataTools->checkedAction() : nullptr;
-            const bool pickerAction = checked
-                    && (checked == btnCursor || checked == btnMovePoints
-                        || checked == btnRemovePoints || checked == btnMaskPoints
-                        || checked == btnUnmaskPoints);
-            want = pickerAction ? checked : btnCursor;
+            // Not the checked action: while the question before Move / Remove was open, this
+            // function has checked the pointer.
+            switch (static_cast<DataPickerTool *>(tool)->mode()) {
+            case DataPickerTool::Display:
+                want = btnCursor;
+                break;
+            case DataPickerTool::Move:
+                want = btnMovePoints;
+                break;
+            case DataPickerTool::Remove:
+                want = btnRemovePoints;
+                break;
+            case DataPickerTool::Mask:
+                want = btnMaskPoints;
+                break;
+            case DataPickerTool::Unmask:
+                want = btnUnmaskPoints;
+                break;
+            }
         } else if (tool->rtti() == PlotToolInterface::ScreenPicker) {
             want = btnPicker;
         } else if (tool->rtti() == PlotToolInterface::RangeSelector) {
