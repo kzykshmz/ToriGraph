@@ -676,6 +676,8 @@ public:
         MarkerType type = None;
         QPoint start;
         QPoint end;
+        //! Page zoom of the source: start and end are pixels of the zoomed page.
+        double zoom = 1.0;
         QString text;
         QFont font;
         QColor color;
@@ -683,8 +685,7 @@ public:
         int bkgFrame = 0;
         int angle = 0;
         int numColumns = 1;
-        double width = 1.0;
-        Qt::PenStyle style = Qt::SolidLine;
+        QPen pen; //!< line of an arrow
         bool startArrow = false;
         bool endArrow = true;
         int headLength = 4;

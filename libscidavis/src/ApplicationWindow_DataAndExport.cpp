@@ -3448,8 +3448,9 @@ void ApplicationWindow::pasteSelection()
             QWidget *cv = plot->canvasWidget();
             QPoint pos =
                     cv ? cv->mapFromGlobal(QCursor::pos()) : plot->mapFromGlobal(QCursor::pos());
-            const int lw = lastCopiedLayer->width();
-            const int lh = lastCopiedLayer->height();
+            const double k = plot->pageZoom() / d_last_copied_layer_zoom;
+            const int lw = qRound(lastCopiedLayer->width() * k);
+            const int lh = qRound(lastCopiedLayer->height() * k);
             int gx = pos.x();
             int gy = pos.y() - 20;
             if (cv && cv->width() > 0 && cv->height() > 0) {
@@ -3578,6 +3579,7 @@ void ApplicationWindow::copyActiveLayer()
 
     copiedLayer = true;
     d_last_copied_layer_source_ml = ml;
+    d_last_copied_layer_zoom = ml->pageZoom();
 
     delete lastCopiedLayer;
     lastCopiedLayer = new Graph(0, 0, Qt::Widget);

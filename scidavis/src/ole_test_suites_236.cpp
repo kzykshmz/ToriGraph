@@ -1692,6 +1692,86 @@ void pageZoom236(ApplicationWindow *w)
     }
 }
 
+// 236y: a copied arrow, image or text has the same size on the page in the graph it is pasted
+// into, also when that one is shown at another zoom, and an arrow keeps its whole line style.
+void pasteAtOtherZoom236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 0, 20, 40, 60, 80, 100 } });
+    const auto graph = [&](double zoom) {
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+        w->activateSubWindow(ml);
+        ml->setPageZoom(zoom);
+        pump236();
+        return ml->activeGraph();
+    };
+    Graph *from = graph(1.6);
+    ArrowMarker arrow;
+    arrow.setStartPoint(2, 30);
+    arrow.setEndPoint(4, 50);
+    QPen pen(QColor(200, 0, 0), 1.5, Qt::CustomDashLine, Qt::SquareCap, Qt::RoundJoin);
+    pen.setDashPattern({ 5, 2, 1, 2 });
+    pen.setCosmetic(false);
+    arrow.setLinePen(pen);
+    from->addArrow(&arrow);
+    QImage img(60, 40, QImage::Format_ARGB32);
+    img.fill(Qt::blue);
+    ImageMarker *im = from->addImage(img);
+    im->setRect(100, 80, 96, 64);
+    Legend text(from->plotWidget());
+    text.setText(QStringLiteral("note"));
+    text.setOrigin(QPoint(160, 200));
+    const long textId = from->insertTextMarker(&text);
+
+    for (double zoom : { 1.0, 1.6, 2.5 }) {
+        Graph *to = graph(zoom);
+        const double k = zoom / 1.6;
+        const QString what = QStringLiteral("236y: at %1: ").arg(zoom);
+        const auto paste = [&](long key) {
+            from->setSelectedMarker(key);
+            const QList<long> keys = to->pasteCopiedMarkers(from->captureSelectedMarkers());
+            check236(keys.size() == 1, what + QStringLiteral("nothing pasted"));
+            return keys.value(0, -1);
+        };
+        const auto closeTo = [](const QPoint &a, const QPointF &b) {
+            return qAbs(a.x() - b.x()) <= 1.01 && qAbs(a.y() - b.y()) <= 1.01;
+        };
+        ArrowMarker *a = from->arrow(from->lineMarkerKeys().first());
+        ArrowMarker *b = to->arrow(paste(from->lineMarkerKeys().first()));
+        const QPoint d0 = a->endPoint() - a->startPoint(), d1 = b->endPoint() - b->startPoint();
+        check236(closeTo(d1, QPointF(d0) * k), what + QStringLiteral("arrow of %1 x %2 px became %3 x %4 px")
+                                                           .arg(d0.x()).arg(d0.y()).arg(d1.x()).arg(d1.y()));
+        check236(closeTo(b->startPoint(), QPointF(a->startPoint()) * k + QPointF(15, 15)),
+                 what + QStringLiteral("the arrow is at another place"));
+        check236(b->linePen() == a->linePen(), what + QStringLiteral("the line of the arrow changed"));
+
+        ImageMarker *c = from->imageMarker(from->imageMarkerKeys().first());
+        ImageMarker *d = to->imageMarker(paste(from->imageMarkerKeys().first()));
+        const QSize s0 = c->rect().size(), s1 = d->rect().size();
+        check236(closeTo(QPoint(s1.width(), s1.height()), QPointF(s0.width(), s0.height()) * k),
+                 what + QStringLiteral("image of %1 x %2 px became %3 x %4 px")
+                                .arg(s0.width()).arg(s0.height()).arg(s1.width()).arg(s1.height()));
+
+        Legend *e = from->textMarker(textId);
+        Legend *f = to->textMarker(paste(textId));
+        check236(closeTo(f->rect().topLeft(), QPointF(e->rect().topLeft()) * k + QPointF(15, 15)),
+                 what + QStringLiteral("the text is at another place"));
+
+        // "Copy format" of an arrow
+        to->addArrow(&arrow);
+        ArrowMarker *plain = to->arrow(to->lineMarkerKeys().last());
+        plain->setLinePen(QPen(Qt::black, 1.0));
+        Graph::GraphSelection sel;
+        sel.kind = Graph::GraphSelection::ArrowAnnotation;
+        sel.primaryId = from->lineMarkerKeys().first();
+        FormatPainter *painter = FormatPainter::instance();
+        check236(painter->pickUp(from, sel), what + QStringLiteral("no arrow format"));
+        sel.primaryId = to->lineMarkerKeys().last();
+        check236(painter->applyTo(to, sel), what + QStringLiteral("the arrow format does not fit"));
+        check236(plain->linePen() == a->linePen(), what + QStringLiteral("the pasted arrow format differs"));
+    }
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1732,6 +1812,7 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         titlesOfHiddenSheets236(w);
         if (lang == QLatin1String("en")) { // no texts of the language in these two
             pageZoom236(w);
+            pasteAtOtherZoom236(w);
         }
         w->savedProject();
         w->setOleEmbeddedMode(true);

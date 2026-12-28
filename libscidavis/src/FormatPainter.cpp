@@ -591,6 +591,7 @@ bool FormatPainter::takeArrow(Graph *g, const Graph::GraphSelection &sel, ArrowF
     out.color = arrow->color();
     out.widthF = arrow->widthF();
     out.style = arrow->style();
+    out.dashPattern = arrow->linePen().dashPattern();
     out.capStyle = arrow->capStyle();
     out.joinStyle = arrow->joinStyle();
     out.startArrow = arrow->hasStartArrow();
@@ -609,6 +610,11 @@ bool FormatPainter::putArrow(Graph *g, const Graph::GraphSelection &sel, const A
     arrow->setColor(fmt.color);
     arrow->setWidthF(fmt.widthF);
     arrow->setStyle(fmt.style);
+    if (fmt.style == Qt::CustomDashLine) {
+        QPen pen = arrow->linePen();
+        pen.setDashPattern(fmt.dashPattern);
+        arrow->setLinePen(pen);
+    }
     arrow->setCapStyle(fmt.capStyle);
     arrow->setJoinStyle(fmt.joinStyle);
     arrow->drawStartArrow(fmt.startArrow);
