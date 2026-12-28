@@ -592,6 +592,14 @@ void Spectrogram::showColorScale(int axis, bool on)
         else if ((axis == QwtPlot::yLeft || color_axis == QwtPlot::yRight) && yAxis != oldMainAxis)
             plot->setAxisScale(yAxis, scDiv->lBound(), scDiv->hBound());
 #endif
+        // the direction moves with the scale; the colour bar runs upwards
+        const int mainAxis = (axis == QwtPlot::xBottom || axis == QwtPlot::xTop) ? xAxis : yAxis;
+        if (mainAxis != oldMainAxis) {
+            QwtScaleEngine *oldEngine = plot->axisScaleEngine(oldMainAxis);
+            plot->axisScaleEngine(mainAxis)->setAttribute(
+                    QwtScaleEngine::Inverted, oldEngine->testAttribute(QwtScaleEngine::Inverted));
+            oldEngine->setAttribute(QwtScaleEngine::Inverted, false);
+        }
     }
 
     const QwtDoubleInterval zRange = effectiveValueRange();

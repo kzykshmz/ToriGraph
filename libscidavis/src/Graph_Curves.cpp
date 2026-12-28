@@ -3482,6 +3482,11 @@ void Graph::plotSpectrogram(Matrix *m, CurveType type)
 
     d_plot->setAxisScale(QwtPlot::xBottom, m->xStart(), m->xEnd());
     d_plot->setAxisScale(QwtPlot::yLeft, m->yStart(), m->yEnd());
+    // descending coordinates: the direction belongs to the axis, as saved and kept by setScale()
+    if (m->xStart() > m->xEnd())
+        d_plot->axisScaleEngine(QwtPlot::xBottom)->setAttribute(QwtScaleEngine::Inverted);
+    if (m->yStart() > m->yEnd())
+        d_plot->axisScaleEngine(QwtPlot::yLeft)->setAttribute(QwtScaleEngine::Inverted);
 
     d_plot->setAxisScale(QwtPlot::yRight, d_spectrogram->effectiveValueRange().minValue(),
                          d_spectrogram->effectiveValueRange().maxValue());

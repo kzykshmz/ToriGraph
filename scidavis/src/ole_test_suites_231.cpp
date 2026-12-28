@@ -567,6 +567,51 @@ void lowWorkspace231(ApplicationWindow *w)
     w->resize(1280, 900);
     pump231();
 }
+bool descending231(Graph *g, int axis)
+{
+    const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(axis);
+    return sd->lowerBound() > sd->upperBound();
+}
+
+bool inverted231(Graph *g, int axis)
+{
+    return g->plotWidget()->axisScaleEngine(axis)->testAttribute(QwtScaleEngine::Inverted);
+}
+
+// 231h: a heatmap of a matrix whose rows run downwards has an inverted axis, also when the colour
+// bar takes the left axis; the colour bar itself always runs upwards.
+void descendingMatrix231(ApplicationWindow *w)
+{
+    Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("Mat231")), 4, 6);
+    m->setCoordinates(0, 10, 6, 0);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 6; ++c)
+            m->setCell(r, c, 6 * r + c);
+    MultiLayer *ml = w->plotSpectrogram(m, Graph::ColorMap);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    auto *sp = g ? dynamic_cast<Spectrogram *>(g->plotItem(0)) : nullptr;
+    check231(sp != nullptr, "231h: setup");
+    if (!sp)
+        return;
+    check231(descending231(g, QwtPlot::yLeft) && inverted231(g, QwtPlot::yLeft)
+                     && !inverted231(g, QwtPlot::xBottom),
+             "231h: the y axis is not marked as inverted");
+    sp->showColorScale(QwtPlot::yLeft, true);
+    g->replot();
+    check231(sp->yAxis() == QwtPlot::yRight && descending231(g, QwtPlot::yRight)
+                     && inverted231(g, QwtPlot::yRight),
+             "231h: the y axis lost its direction on the right side");
+    check231(!descending231(g, QwtPlot::yLeft) && !inverted231(g, QwtPlot::yLeft),
+             "231h: the colour bar on the left runs downwards");
+    sp->showColorScale(QwtPlot::yRight, true);
+    g->replot();
+    check231(sp->yAxis() == QwtPlot::yLeft && descending231(g, QwtPlot::yLeft)
+                     && inverted231(g, QwtPlot::yLeft) && !descending231(g, QwtPlot::yRight)
+                     && !inverted231(g, QwtPlot::yRight),
+             "231h: the axes after moving the colour bar back");
+    ml->askOnCloseEvent(false);
+    ml->close();
+}
 } // namespace
 
 int runSuite231ReviewColorMaps(ApplicationWindow *mw)
@@ -587,6 +632,7 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         graph3D231(w);
         autoscaleAfterChange231(w);
         autoscaleWithMask231(w);
+        descendingMatrix231(w);
         lowWorkspace231(w);
         if (lang == QLatin1String("en"))
             legendOfManyCurves231(w);
