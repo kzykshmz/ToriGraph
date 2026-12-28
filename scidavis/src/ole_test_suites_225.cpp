@@ -26,6 +26,8 @@
 #include "DataPickerTool.h"
 #include "TranslateCurveTool.h"
 #include "future/table/TableModel.h"
+#include "future/core/datatypes/DateTime2StringFilter.h"
+#include "future/core/datatypes/String2DateTimeFilter.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -2881,6 +2883,179 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
                 app.saved = true;
             }
         }
+    }
+
+    // 225aj: Fill Down, Replace and closing the editor keep the parts of a date that the display
+    // format does not show
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const QDateTime first(QDate(2024, 3, 5), QTime(10, 20, 30, 456));
+        const QDateTime second(QDate(2022, 1, 31), QTime(22, 2, 3));
+        const auto shown = [](Table *t) {
+            QStringList out;
+            for (int r = 0; r < t->numRows(); ++r)
+                out << (t->column(0)->isInvalid(r)
+                                ? QStringLiteral("-")
+                                : t->column(0)->dateTimeAt(r).toString(
+                                        QStringLiteral("yyyy-MM-dd hh:mm:ss.zzz")));
+            return out.join(QLatin1String(" | "));
+        };
+        const auto make = [&](SciDAVis::ColumnMode mode, const char *format, bool alsoInput) {
+            Table *t = app.newTable(QStringLiteral("Dates225"), 3, 1);
+            t->setColumnType(0, SciDAVis::ColumnMode::DateTime);
+            t->column(0)->setDateTimeAt(0, first);
+            t->column(0)->setDateTimeAt(1, second);
+            if (mode != SciDAVis::ColumnMode::DateTime)
+                t->setColumnType(0, mode);
+            if (format) {
+                static_cast<DateTime2StringFilter *>(t->column(0)->outputFilter())
+                        ->setFormat(QString::fromLatin1(format));
+                if (alsoInput)
+                    static_cast<String2DateTimeFilter *>(t->column(0)->inputFilter())
+                            ->setFormat(QString::fromLatin1(format));
+            }
+            return t;
+        };
+        const auto expect = [&](Table *t, const QString &want, const QString &what) {
+            const QString got = shown(t);
+            if (got != want)
+                std::cerr << "  [225aj] " << what.toStdString() << ": " << got.toStdString()
+                          << " want " << want.toStdString() << std::endl;
+            check225(got == want, qPrintable(QStringLiteral("225aj: ") + what));
+        };
+        const QString one = QStringLiteral("2024-03-05 10:20:30.456");
+        const QString two = QStringLiteral("2022-01-31 22:02:03.000");
+        struct
+        {
+            SciDAVis::ColumnMode mode;
+            const char *format;
+        } const columns[] = {
+            { SciDAVis::ColumnMode::DateTime, nullptr },
+            { SciDAVis::ColumnMode::DateTime, "yyyy-MM-dd" },
+            { SciDAVis::ColumnMode::DateTime, "hh:mm" },
+            { SciDAVis::ColumnMode::DateTime, "dd.MM." },
+            { SciDAVis::ColumnMode::DateTime, "dd MMM yyyy" },
+            { SciDAVis::ColumnMode::DateTime, "MM/dd/yyyy" },
+            { SciDAVis::ColumnMode::Month, nullptr },
+            { SciDAVis::ColumnMode::Day, nullptr },
+        };
+        for (const auto &k : columns) {
+            for (bool alsoInput : { false, true }) {
+                if (alsoInput && (!k.format || k.mode != SciDAVis::ColumnMode::DateTime))
+                    continue;
+                const QString what = QStringLiteral("%1 %2 %3")
+                                             .arg(int(k.mode))
+                                             .arg(QLatin1String(k.format ? k.format : "-"))
+                                             .arg(alsoInput);
+                Table *t = make(k.mode, k.format, alsoInput);
+                t->deselectAll();
+                t->setCellsSelected(0, 0, 2, 0);
+                t->fillSelectionDown();
+                expect(t, QStringList({ one, one, one }).join(QLatin1String(" | ")),
+                       QStringLiteral("fill ") + what);
+                app.activateSubWindow(t);
+                app.undo();
+                expect(t, one + QLatin1String(" | ") + two + QLatin1String(" | -"),
+                       QStringLiteral("fill, Undo ") + what);
+                // the editor closed without a change
+                auto model = std::make_unique<TableModel>(t->d_future_table);
+                const int steps = t->d_future_table->undoStack()->count();
+                for (int r = 0; r < 3; ++r)
+                    model->setData(model->index(r, 0), model->data(model->index(r, 0), Qt::EditRole),
+                                   Qt::EditRole);
+                expect(t, one + QLatin1String(" | ") + two + QLatin1String(" | -"),
+                       QStringLiteral("editor ") + what);
+                check225(t->d_future_table->undoStack()->count() == steps,
+                         "225aj: closing the editor is no Undo step");
+            }
+        }
+        // an empty date fills empty cells
+        Table *t = make(SciDAVis::ColumnMode::DateTime, "hh:mm", true);
+        t->column(0)->setInvalid(0, true);
+        t->deselectAll();
+        t->setCellsSelected(0, 0, 1, 0);
+        t->fillSelectionDown();
+        expect(t, QStringLiteral("- | - | -"), QStringLiteral("fill an empty date"));
+
+        struct
+        {
+            SciDAVis::ColumnMode mode;
+            const char *format, *what, *with;
+            bool whole;
+            int count;
+            const char *want0, *want1;
+        } const replacements[] = {
+            { SciDAVis::ColumnMode::DateTime, "hh:mm", "20", "21", false, 1,
+              "2024-03-05 10:21:30.456", nullptr },
+            { SciDAVis::ColumnMode::DateTime, "h:mm", "10:2", "11:2", false, 1,
+              "2024-03-05 11:20:30.456", nullptr },
+            { SciDAVis::ColumnMode::DateTime, "yyyy-MM-dd", "2022", "2025", false, 1, nullptr,
+              "2025-01-31 22:02:03.000" },
+            { SciDAVis::ColumnMode::DateTime, "yy/MM/dd", "24/", "26/", false, 1,
+              "2026-03-05 10:20:30.456", nullptr },
+            { SciDAVis::ColumnMode::DateTime, "MM/dd/yyyy", "03/", "04/", false, 1,
+              "2024-04-05 10:20:30.456", nullptr },
+            // 31 January -> February: its last day
+            { SciDAVis::ColumnMode::DateTime, "yyyy-MM", "-01", "-02", false, 1, nullptr,
+              "2022-02-28 22:02:03.000" },
+            // a complete date typed as the replacement is taken as it is
+            { SciDAVis::ColumnMode::DateTime, "hh:mm", "10:20", "2025-06-07 08:09:10", true, 1,
+              "2025-06-07 08:09:10.000", nullptr },
+            // no date at all: the cell is left alone
+            { SciDAVis::ColumnMode::DateTime, "yyyy-MM-dd", "2024", "abcd", false, 0, nullptr,
+              nullptr },
+            { SciDAVis::ColumnMode::Month, "M", "3", "4", true, 1, "2024-04-05 10:20:30.456",
+              nullptr },
+            { SciDAVis::ColumnMode::Month, "MMMM", nullptr, "4", true, 1,
+              "2024-04-05 10:20:30.456", nullptr },
+            // Tuesday, 5 March 2024 -> Friday of that week
+            { SciDAVis::ColumnMode::Day, "dddd", nullptr, "5", true, 1, "2024-03-08 10:20:30.456",
+              nullptr },
+        };
+        for (const auto &k : replacements) {
+            for (bool single : { false, true }) {
+                t = make(k.mode, k.format, k.mode == SciDAVis::ColumnMode::DateTime);
+                const QString what = k.what ? QString::fromLatin1(k.what) : t->text(0, 0);
+                const QString with = QString::fromLatin1(k.with);
+                const QString label = QStringLiteral("replace %1 in %2 %3")
+                                              .arg(what, QLatin1String(k.format))
+                                              .arg(single);
+                if (!single) {
+                    const int n = t->replaceAllCells(what, with, true, k.whole, false);
+                    check225(n == k.count, qPrintable(label + QStringLiteral(": count")));
+                } else {
+                    t->showFindReplaceDialog(true);
+                    QDialog *dlg = nullptr;
+                    for (QDialog *d : t->findChildren<QDialog *>()) {
+                        if (d->findChildren<QLineEdit *>().size() == 2)
+                            dlg = d;
+                    }
+                    check225(dlg != nullptr, "225aj: the Replace dialog");
+                    if (!dlg)
+                        continue;
+                    const auto edits = dlg->findChildren<QLineEdit *>();
+                    edits.at(0)->setText(what);
+                    edits.at(1)->setText(with);
+                    dlg->findChildren<QCheckBox *>().value(0)->setChecked(true);
+                    dlg->findChildren<QCheckBox *>().value(1)->setChecked(k.whole);
+                    t->deselectAll();
+                    t->goToCell(k.want1 ? 1 : 0, 0);
+                    for (QPushButton *b : dlg->findChildren<QPushButton *>()) {
+                        if (b->text().remove(QLatin1Char('&')) == Table::tr("Replace"))
+                            b->click();
+                    }
+                    delete dlg;
+                }
+                expect(t,
+                       (k.want0 ? QString::fromLatin1(k.want0) : one) + QLatin1String(" | ")
+                               + (k.want1 ? QString::fromLatin1(k.want1) : two)
+                               + QLatin1String(" | -"),
+                       label);
+            }
+        }
+        app.saved = true;
     }
 
     if (g225Failures == 0)

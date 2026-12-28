@@ -5051,19 +5051,24 @@ void Table::fillSelectionDown()
         const bool srcInvalid = col->isInvalid(srcRow);
         const bool numeric = col->columnMode() == SciDAVis::ColumnMode::Numeric;
         const double value = (numeric && !srcInvalid) ? col->valueAt(srcRow) : 0.0;
-        const QString text =
-                (numeric || srcInvalid) ? QString() : col->asStringColumn()->textAt(srcRow);
+        const bool textColumn = col->columnMode() == SciDAVis::ColumnMode::Text;
+        const QString text = (textColumn && !srcInvalid) ? col->textAt(srcRow) : QString();
+        // (the date itself: its text need not show the year or the time)
+        const QDateTime date =
+                (numeric || textColumn || srcInvalid) ? QDateTime() : col->dateTimeAt(srcRow);
         for (const Interval<int> &iv : fill.runs) {
             if (numeric) {
                 col->replaceValues(iv.start(), QVector<qreal>(iv.size(), value));
-            } else {
+            } else if (textColumn) {
                 QStringList texts;
                 for (int k = 0; k < iv.size(); ++k)
                     texts << text;
-                if (col->columnMode() == SciDAVis::ColumnMode::Text)
-                    col->replaceTexts(iv.start(), texts);
-                else
-                    col->asStringColumn()->replaceTexts(iv.start(), texts);
+                col->replaceTexts(iv.start(), texts);
+            } else {
+                QList<QDateTime> dates;
+                for (int k = 0; k < iv.size(); ++k)
+                    dates << date;
+                col->replaceDateTimes(iv.start(), dates);
             }
             if (srcInvalid)
                 col->setInvalid(iv, true);
@@ -5111,6 +5116,59 @@ QString cellRawEditString(Table *tbl, Column *col, int r, int c, bool formulaMod
     if (col->dataType() == SciDAVis::TypeDouble)
         return QLocale::c().toString(col->valueAt(r), 'g', QLocale::FloatingPointShortest);
     return tbl->text(r, c);
+}
+
+bool isDateColumn(const Column *col)
+{
+    return col->columnMode() == SciDAVis::ColumnMode::DateTime
+            || col->columnMode() == SciDAVis::ColumnMode::Month
+            || col->columnMode() == SciDAVis::ColumnMode::Day;
+}
+
+//! The date of row \a r after its displayed text was changed to \a now by Replace. What the
+//! display format does not show (the date of "hh:mm", the time of "yyyy-MM-dd") stays as it is.
+//! Invalid if \a now is no date.
+QDateTime dateAfterReplace(Column *col, int r, const QString &now)
+{
+    // as if the text were typed into the cell
+    AbstractSimpleFilter *in = col->inputFilter();
+    const auto typed = [&](const QString &text) {
+        const Column source(QStringLiteral("text"), QStringList(text));
+        in->input(0, &source);
+        const QDateTime dt = in->output(0)->dateTimeAt(0);
+        in->input(0, col->asStringColumn());
+        return dt;
+    };
+    const auto *out = qobject_cast<const DateTime2StringFilter *>(col->outputFilter());
+    const QString format = out ? out->format() : QString();
+    const QDateTime old = col->dateTimeAt(r);
+    const QString shown = col->asStringColumn()->textAt(r);
+    QDateTime was = QDateTime::fromString(shown, format);
+    QDateTime is = QDateTime::fromString(now, format);
+    if (was.toString(format) != shown || !is.isValid()) {
+        is = typed(now);
+        // a month or a day of the week is typed as its name or number, whatever the format
+        if (col->columnMode() == SciDAVis::ColumnMode::DateTime)
+            return is;
+        was = typed(shown);
+    }
+    if (!old.isValid() || !was.isValid() || !is.isValid())
+        return is;
+
+    if (col->columnMode() == SciDAVis::ColumnMode::Day)
+        return old.addDays(is.date().dayOfWeek() - was.date().dayOfWeek());
+    // each part moves by as much as it changed in the text; a part that is not shown reads the
+    // same in both texts
+    const QDate d = old.date(), d0 = was.date(), d1 = is.date();
+    const QTime t = old.time(), t0 = was.time(), t1 = is.time();
+    const QDate month(d.year() + d1.year() - d0.year(), d.month() + d1.month() - d0.month(), 1);
+    const QDate date(month.year(), month.month(),
+                     qMin(d.day() + d1.day() - d0.day(), month.daysInMonth()));
+    const QTime time(t.hour() + t1.hour() - t0.hour(), t.minute() + t1.minute() - t0.minute(),
+                     t.second() + t1.second() - t0.second(), t.msec() + t1.msec() - t0.msec());
+    if (!date.isValid() || !time.isValid())
+        return QDateTime();
+    return NumericDateTimeBaseFilter::localWallClock(QDateTime(date, time, Qt::UTC));
 }
 } // namespace
 
@@ -5162,6 +5220,7 @@ int Table::replaceAllCells(const QString &what, const QString &with, bool matchC
         int row = 0;
         QString nextVal;
         double numericVal = 0.0;
+        QDateTime dateVal;
         bool isEmptyClear = false;
         bool isNumericValid = false;
     };
@@ -5201,6 +5260,11 @@ int Table::replaceAllCells(const QString &what, const QString &with, bool matchC
                 } else {
                     nonNumericConflictCols.insert(c);
                 }
+            }
+            if (!formulaMode && !pe.isEmptyClear && isDateColumn(col)) {
+                pe.dateVal = dateAfterReplace(col, r, now);
+                if (!pe.dateVal.isValid())
+                    continue; // no date any more: the cell stays as it is
             }
             edits.append(pe);
         }
@@ -5288,7 +5352,7 @@ int Table::replaceAllCells(const QString &what, const QString &with, bool matchC
             col->setTextAt(pe.row, pe.nextVal);
             col->setInvalid(pe.row, false);
         } else {
-            col->asStringColumn()->setTextAt(pe.row, pe.nextVal);
+            col->setDateTimeAt(pe.row, pe.dateVal);
         }
         ++replaced;
     }
@@ -5377,8 +5441,13 @@ void Table::showFindReplaceDialog(bool replace)
                                 || (!formulaMode && col->columnMode() != SciDAVis::ColumnMode::Text
                                     && AsciiTableImportFilter::isMissingDataToken(nextStr));
                         double dv = 0.0;
+                        QDateTime date;
                         bool convertColToText = false;
                         bool canApply = true;
+                        if (!formulaMode && !isEmptyClear && isDateColumn(col)) {
+                            date = dateAfterReplace(col, curRow, nextStr);
+                            canApply = date.isValid();
+                        }
                         if (!formulaMode && col->columnMode() == SciDAVis::ColumnMode::Numeric
                             && !isEmptyClear) {
                             if (!parseTableDoubleToken(nextStr, dv) || std::isnan(dv)) {
@@ -5432,7 +5501,7 @@ void Table::showFindReplaceDialog(bool replace)
                                 col->setTextAt(curRow, nextStr);
                                 col->setInvalid(curRow, false);
                             } else {
-                                col->asStringColumn()->setTextAt(curRow, nextStr);
+                                col->setDateTimeAt(curRow, date);
                             }
                             d_future_table->endMacro();
                             replacedCurrent = true;
