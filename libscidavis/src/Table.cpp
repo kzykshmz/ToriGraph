@@ -1382,13 +1382,37 @@ QDateTime formulaNumberToDateTime(const Column *column, double value)
 } // namespace
 
 bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool silentErrors,
-                                      QString *errorOut)
+                                      QString *errorOut, QList<Interval<int>> *failedRows)
 {
     Column *col_ptr = column(col);
     if (!col_ptr || !scriptEnv)
         return false;
-    QList<Interval<int>> evalIntervals;
     bool keepOldValues = false;
+    // the rows of a formula that cannot be evaluated become empty; rows with another formula or
+    // with an entered value are not touched
+    auto emptyRows = [&](const Interval<int> &iv) {
+        const int startRow = qMax(0, iv.start());
+        const int endRow = qMin(iv.end(), numRows() - 1);
+        if (startRow > endRow || s_validateFormulaErrorsOnly
+            || col_ptr->formula(startRow).isEmpty())
+            return;
+        if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric) {
+            const Interval<int> rows(startRow, endRow);
+            if (!col_ptr->isInvalid(rows))
+                col_ptr->setInvalid(rows, true);
+        } else if (auto *strCol = col_ptr->asStringColumn()) {
+            bool anyNonEmpty = false;
+            for (int r = startRow; r <= endRow && !anyNonEmpty; ++r)
+                anyNonEmpty = !strCol->textAt(r).isEmpty();
+            if (anyNonEmpty) {
+                QStringList blanks;
+                blanks.reserve(endRow - startRow + 1);
+                for (int r = startRow; r <= endRow; ++r)
+                    blanks << QString();
+                strCol->replaceTexts(startRow, blanks);
+            }
+        }
+    };
     const bool ok = [&]() -> bool {
 
     if (only_selected_rows && selectedRowCount(false) < 2)
@@ -1413,7 +1437,6 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
     // from top to bottom, as a formula may refer to the rows above it
     std::sort(formula_intervals.begin(), formula_intervals.end(),
               [](const Interval<int> &a, const Interval<int> &b) { return a.start() < b.start(); });
-    evalIntervals = formula_intervals;
 
     // The rows calculated so far are not in the column yet: a formula that refers to its own column
     // (D[i-1] + A) reads them from the results. A row that is still to be calculated is read as
@@ -1461,12 +1484,12 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
         return false;
     };
 
-    foreach (Interval<int> interval, formula_intervals) {
+    auto evaluate = [&](const Interval<int> &interval) {
         if (interval.start() > interval.end() || interval.end() < 0)
-            continue;
+            return true;
         QString formula = col_ptr->formula(qMax(0, interval.start()));
         if (formula.isEmpty())
-            continue;
+            return true;
 
         Script *colscript = scriptEnv->newScript(formula, this, QString("<%1>").arg(colName(col)));
         if (!colscript)
@@ -1504,7 +1527,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             end_row = tableRows - 1;
         if (end_row < start_row) {
             delete colscript;
-            continue;
+            return true;
         }
         const qint64 span64 = static_cast<qint64>(end_row) - static_cast<qint64>(start_row) + 1LL;
         if (span64 <= 0 || span64 > static_cast<qint64>(tableRows)) {
@@ -1711,48 +1734,35 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
         }
         }
         delete colscript;
+        return true;
+    };
+    bool allEvaluated = true;
+    for (const Interval<int> &interval : formula_intervals) {
+        if (evaluate(interval))
+            continue;
+        if (keepOldValues)
+            return false;
+        allEvaluated = false;
+        emptyRows(interval);
+        if (failedRows)
+            failedRows->append(interval);
     }
     // rows of an interval further down that were read before they were calculated
     for (auto it = earlyReads.cbegin(); !s_validateFormulaErrorsOnly && it != earlyReads.cend();
          ++it) {
         double value = 0.0;
         const bool filled = MuParserScript::cellNumber(col_ptr, it.key(), value);
-        if (!sameAsRead(it.key(), filled, value))
+        if (sameAsRead(it.key(), filled, value))
+            continue;
+        if (allEvaluated)
             return circular();
+        // read before its own formula failed: nothing of the column can be relied on
+        for (const Interval<int> &interval : formula_intervals)
+            emptyRows(interval);
+        break;
     }
-    return true;
+    return allEvaluated;
     }();
-    if (!ok && !keepOldValues && !s_validateFormulaErrorsOnly) {
-        const int tableRows = numRows();
-        for (const Interval<int> &iv : evalIntervals) {
-            int startRow = qMax(0, iv.start());
-            int endRow = iv.end();
-            if (tableRows > 0 && endRow >= tableRows)
-                endRow = tableRows - 1;
-            if (startRow > endRow)
-                continue;
-            if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric) {
-                const Interval<int> rows(startRow, endRow);
-                if (!col_ptr->isInvalid(rows))
-                    col_ptr->setInvalid(rows, true);
-            } else if (auto *strCol = col_ptr->asStringColumn()) {
-                bool anyNonEmpty = false;
-                for (int r = startRow; r <= endRow; ++r) {
-                    if (!strCol->textAt(r).isEmpty()) {
-                        anyNonEmpty = true;
-                        break;
-                    }
-                }
-                if (anyNonEmpty) {
-                    QStringList blanks;
-                    blanks.reserve(endRow - startRow + 1);
-                    for (int r = startRow; r <= endRow; ++r)
-                        blanks << QString();
-                    strCol->replaceTexts(startRow, blanks);
-                }
-            }
-        }
-    }
     if (!ok && errorOut && errorOut->isEmpty())
         *errorOut = tr("The formula could not be evaluated.");
     // a successful manual or automatic recalculation clears the error mark of the column
@@ -4802,7 +4812,14 @@ void Table::fillSelectionDown()
         }
         if (!srcFormula.isEmpty()) {
             setFormulas(srcFormula);
-            if (recalculateColumnInternal(c, false, true))
+            QList<Interval<int>> failed;
+            if (recalculateColumnInternal(c, false, true, nullptr, &failed))
+                continue;
+            // the formula of another cell failed: the filled cells are calculated
+            if (!failed.isEmpty()
+                && std::none_of(failed.cbegin(), failed.cend(), [srcRow](const Interval<int> &iv) {
+                       return iv.contains(srcRow);
+                   }))
                 continue;
         } else if (!col->formulaIntervals().isEmpty()) {
             setFormulas(QString());

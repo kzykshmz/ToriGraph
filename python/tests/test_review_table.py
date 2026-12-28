@@ -521,3 +521,13 @@ def test_rejected_plot_leaves_the_designations(tg_app, method, params):
     assert [t.get_meta(c)["plot_designation"] for c in "ABE"] == before
     tg_app.call("plot.xy", table=t.name, x_col="B", y_cols=["A"])  # an accepted one sets them
     assert [t.get_meta(c)["plot_designation"] for c in "AB"] == ["Y", "X"]
+def test_failing_formula_leaves_the_entered_values(tg_app):
+    t = tg_app.create_table({"A": [1, 2, 3], "B": [4, 5, 6], "C": [0, 0, 0]})
+    t.set_formula("C", 'col("A")+col("B")')
+    t.set_cell(1, "C", -1)
+    tg_app.call("table.remove_column", table=t.name, col="A")
+    assert t.get_column("C") == [None, -1, None]
+    t.set_cell(0, "B", 9)
+    assert t.get_column("C") == [None, -1, None]
+
+

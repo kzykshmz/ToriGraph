@@ -2186,6 +2186,60 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225z: a formula that fails empties its own rows only
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Fail", { "A", "B", "C", "W", "D" }, { 1, 2, 3, 4, 5, 6 });
+        for (int r = 0; r < 6; ++r)
+            t->setCell(r, 1, 6 - r);
+        t->setColumnType(3, SciDAVis::ColumnMode::Text);
+        t->setColumnType(4, SciDAVis::ColumnMode::DateTime);
+        t->setCommand(2, QStringLiteral("A+B"));
+        t->setCommand(3, QStringLiteral("A*2"));
+        t->setCommand(4, QStringLiteral("A+20000"));
+        type225(t, 2, 2, QStringLiteral("-1"));
+        type225(t, 2, 3, QStringLiteral("x"));
+        type225(t, 2, 4, QStringLiteral("2024-05-06 00:00:00"));
+        t->column(2)->setFormula(4, QStringLiteral("B*10"));
+        t->recalculate(2, false);
+        is225(t, 2, "7 7 -1 7 20 7; f 1 2 4 5 6", "225z: before");
+        const QString date = t->column(4)->asStringColumn()->textAt(2);
+        t->d_future_table->removeColumn(t->column(0)); // B C W D
+        is225(t, 1, "- - -1 - 20 -; f 1 2 4 5 6", "225z: the entered number stays");
+        check225(!t->column(1)->formulaError().isEmpty(), "225z: the failure is reported");
+        is225(t, 2, "- - x - - -; f 1 2 4 5 6", "225z: the entered text stays");
+        check225(t->column(3)->asStringColumn()->textAt(2) == date && t->column(3)->isInvalid(1),
+                 "225z: the entered date stays");
+        t->setCell(4, 0, 7);
+        is225(t, 1, "- - -1 - 70 -; f 1 2 4 5 6",
+              "225z: the other formula of the column is calculated");
+        t->d_future_table->undoStack()->undo();
+        t->d_future_table->undoStack()->undo();
+        is225(t, 2, "7 7 -1 7 20 7; f 1 2 4 5 6", "225z: Undo");
+
+        // the worksheet the formula reads is closed
+        Table *src = table225(app, "FailSrc", { "X" }, { 1, 2, 3, 4 });
+        Table *u = table225(app, "FailDst", { "P", "Q" }, { 1, 2, 3, 4 });
+        u->setCommand(1, QStringLiteral("tablecol(\"%1\",\"X\")*P").arg(src->name()));
+        type225(u, 3, 1, QStringLiteral("77"));
+        app.closeWindow(src);
+        u->setCell(0, 0, 5);
+        is225(u, 1, "- - - 77; f 1 2 3", "225z: closed worksheet");
+
+        // Fill Down of a formula that works, in a column with one that does not
+        Table *f = table225(app, "FailFill", { "A", "C" }, { 1, 2, 3, 4 });
+        f->column(1)->setFormula(0, QStringLiteral("col(\"Gone\")"));
+        f->column(1)->setFormula(1, QStringLiteral("A*2"));
+        f->deselectAll();
+        for (int r = 1; r < 4; ++r)
+            f->setCellSelected(r, 1, true);
+        f->fillSelectionDown();
+        is225(f, 1, "- 4 6 8; f 1 2 3 4", "225z: Fill Down of a working formula");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;
