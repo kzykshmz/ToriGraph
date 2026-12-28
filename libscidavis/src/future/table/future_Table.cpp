@@ -66,6 +66,7 @@
 #include "MultiLayer.h"
 #include "Graph.h"
 #include "Table.h"
+#include "CopiedCells.h"
 #include "I18nJapanese.h"
 #include "MuParserScript.h"
 #include "IconLoader.h"
@@ -884,7 +885,7 @@ void pushMixedTextsMapChange(Table *tbl, Column *col, const QVariantMap &oldMap,
     if (!col || oldMap == newMap)
         return;
     if (tbl && tbl->undoStack()) {
-        tbl->undoStack()->push(new ColumnMixedTextsMapCmd(tbl, col, oldMap, newMap));
+        tbl->exec(new ColumnMixedTextsMapCmd(tbl, col, oldMap, newMap));
     } else {
         col->setProperty("_tg_mixed_texts", newMap.isEmpty() ? QVariant() : QVariant(newMap));
         if (tbl) {
@@ -1347,14 +1348,28 @@ void Table::addColumns()
     RESET_CURSOR;
 }
 
-static void setClipboardTextWithRetry(const QString &text)
+//! Puts copied cells on the clipboard: tab-separated text and, for ToriGraph, the cells.
+static void setClipboardCellsWithRetry(const CopiedCells &cells)
 {
     QClipboard *cb = QApplication::clipboard();
     if (!cb)
         return;
+    QStringList lines;
+    for (const QVector<CopiedCells::Cell> &row : cells.rows) {
+        QStringList line;
+        for (const CopiedCells::Cell &cell : row)
+            line << quoteTsvCell(cell.text);
+        lines << line.join(QLatin1Char('\t'));
+    }
+    const QString text = lines.join(QLatin1Char('\n'));
+    const QByteArray bytes = cells.toBytes();
     for (int attempt = 0; attempt < 20; ++attempt) {
-        cb->setText(text);
-        if (cb->text() == text)
+        auto *mime = new QMimeData;
+        mime->setText(text);
+        mime->setData(CopiedCells::mimeType(), bytes);
+        cb->setMimeData(mime);
+        if (cb->text() == text && cb->mimeData()
+            && cb->mimeData()->hasFormat(CopiedCells::mimeType()))
             return;
         // On Windows, another process (e.g. Clipboard History) may hold OpenClipboard
         // while waiting for our STA thread to answer a previous OLE clipboard GetData call;
@@ -1362,6 +1377,40 @@ static void setClipboardTextWithRetry(const QString &text)
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 50);
         QThread::msleep(20);
     }
+}
+
+static CopiedCells::Cell copiedCell(Table *table, int row, int col, bool formulaMode)
+{
+    CopiedCells::Cell cell;
+    Column *col_ptr = table->column(col);
+    if (!col_ptr)
+        return cell;
+    if (formulaMode) {
+        cell.text = col_ptr->formula(row);
+    } else if (col_ptr->dataType() == SciDAVis::TypeDouble) {
+        if (col_ptr->isInvalid(row) || col_ptr->rowCount() <= row) {
+            // Copy invalid / missing cells as empty string (""), not "-"
+            cell.text = Table::mixedCellText(col_ptr, row);
+        } else {
+            Double2StringFilter *out_fltr =
+                    static_cast<Double2StringFilter *>(col_ptr->outputFilter());
+            // create a copy of current locale
+            QLocale noSeparators;
+            // we do not need separators on output!
+            noSeparators.setNumberOptions(noSeparators.numberOptions()
+                                          | QLocale::OmitGroupSeparator);
+            cell.kind = CopiedCells::Number;
+            cell.value = col_ptr->valueAt(row);
+            cell.text = CopiedCells::numberText(noSeparators, cell.value,
+                                                copyNumberFormat(out_fltr->numericFormat()));
+        }
+    } else {
+        if (col_ptr->columnMode() == SciDAVis::ColumnMode::Text)
+            cell.kind = CopiedCells::Text;
+        if (!col_ptr->isInvalid(row) && col_ptr->rowCount() > row)
+            cell.text = table->text(row, col);
+    }
+    return cell;
 }
 
 void Table::cutSelection()
@@ -1404,51 +1453,17 @@ void Table::copySelection()
     int rows = last_row - first_row + 1;
 
     WAIT_CURSOR;
-    QString output_str;
-
+    const bool formulaMode = d_view->formulaModeActive();
+    CopiedCells copied;
     for (int r = 0; r < rows; r++) {
+        QVector<CopiedCells::Cell> cells(cols);
         for (int c = 0; c < cols; c++) {
-            Column *col_ptr = column(first_col + c);
-            if (col_ptr && d_view->isCellSelected(first_row + r, first_col + c)) {
-                QString cellOut;
-                if (d_view->formulaModeActive()) {
-                    cellOut = col_ptr->formula(first_row + r);
-                } else if (col_ptr->dataType() == SciDAVis::TypeDouble) {
-                    if ((col_ptr->isInvalid(first_row + r))
-                        || (col_ptr->rowCount() <= first_row + r)) {
-                        const QString mixed = mixedCellText(col_ptr, first_row + r);
-                        if (!mixed.isEmpty())
-                            cellOut = mixed;
-                        // Otherwise copy invalid / missing cells as empty string (""), not "-"
-                    } else {
-                        Double2StringFilter *out_fltr =
-                                static_cast<Double2StringFilter *>(col_ptr->outputFilter());
-                        // create a copy of current locale
-                        QLocale noSeparators;
-                        // we do not need separators on output!
-                        noSeparators.setNumberOptions(noSeparators.numberOptions()
-                                                      | QLocale::OmitGroupSeparator);
-                        // convert using modified locale
-                        cellOut = noSeparators.toString(
-                                col_ptr->valueAt(first_row + r),
-                                copyNumberFormat(out_fltr->numericFormat()),
-                                16); // copy with max. precision
-                    }
-                } else {
-                    if (!col_ptr->isInvalid(first_row + r)
-                        && col_ptr->rowCount() > first_row + r) {
-                        cellOut = text(first_row + r, first_col + c);
-                    }
-                }
-                output_str += quoteTsvCell(cellOut);
-            }
-            if (c < cols - 1)
-                output_str += "\t";
+            if (d_view->isCellSelected(first_row + r, first_col + c))
+                cells[c] = copiedCell(this, first_row + r, first_col + c, formulaMode);
         }
-        if (r < rows - 1)
-            output_str += "\n";
+        copied.rows.append(cells);
     }
-    setClipboardTextWithRetry(output_str);
+    setClipboardCellsWithRetry(copied);
     RESET_CURSOR;
 }
 
@@ -1471,55 +1486,35 @@ void Table::copySelectionWithHeaders()
     }
 
     WAIT_CURSOR;
-    QStringList lines;
-    QStringList nameRow;
-    QStringList unitRow;
+    CopiedCells copied;
+    QVector<CopiedCells::Cell> nameRow;
+    QVector<CopiedCells::Cell> unitRow;
     bool anyUnit = false;
     for (int c = first_col; c <= last_col; ++c) {
         Column *col_ptr = column(c);
         const QString ln = col_ptr ? col_ptr->longName().trimmed() : QString();
         const QString hdr = !ln.isEmpty() ? ln : (col_ptr ? col_ptr->name() : QString());
-        nameRow << quoteTsvCell(hdr);
+        nameRow.append({ CopiedCells::Text, 0.0, hdr });
         const QString u = col_ptr ? col_ptr->units().trimmed() : QString();
         if (!u.isEmpty())
             anyUnit = true;
-        unitRow << quoteTsvCell(u);
+        unitRow.append({ CopiedCells::Text, 0.0, u });
     }
-    lines << nameRow.join(QLatin1Char('\t'));
+    copied.rows.append(nameRow);
     if (anyUnit)
-        lines << unitRow.join(QLatin1Char('\t'));
+        copied.rows.append(unitRow);
+    copied.headerRows = copied.rows.size();
 
-    QLocale noSeparators;
-    noSeparators.setNumberOptions(noSeparators.numberOptions() | QLocale::OmitGroupSeparator);
     const bool formulaMode = d_view->formulaModeActive();
     for (int r = first_row; r <= last_row; ++r) {
-        QStringList rowCells;
+        QVector<CopiedCells::Cell> rowCells(last_col - first_col + 1);
         for (int c = first_col; c <= last_col; ++c) {
-            Column *col_ptr = column(c);
-            QString cellOut;
-            if (col_ptr && (copyAll || d_view->isCellSelected(r, c))) {
-                if (formulaMode) {
-                    cellOut = col_ptr->formula(r);
-                } else if (col_ptr->dataType() == SciDAVis::TypeDouble) {
-                    if (!col_ptr->isInvalid(r) && col_ptr->rowCount() > r) {
-                        Double2StringFilter *out_fltr =
-                                static_cast<Double2StringFilter *>(col_ptr->outputFilter());
-                        cellOut = noSeparators.toString(
-                                col_ptr->valueAt(r), copyNumberFormat(out_fltr->numericFormat()), 16);
-                    } else if (col_ptr->isInvalid(r)) {
-                        const QString mixed = mixedCellText(col_ptr, r);
-                        if (!mixed.isEmpty())
-                            cellOut = mixed;
-                    }
-                } else if (!col_ptr->isInvalid(r) && col_ptr->rowCount() > r) {
-                    cellOut = text(r, c);
-                }
-            }
-            rowCells << quoteTsvCell(cellOut);
+            if (copyAll || d_view->isCellSelected(r, c))
+                rowCells[c - first_col] = copiedCell(this, r, c, formulaMode);
         }
-        lines << rowCells.join(QLatin1Char('\t'));
+        copied.rows.append(rowCells);
     }
-    setClipboardTextWithRetry(lines.join(QLatin1Char('\n')));
+    setClipboardCellsWithRetry(copied);
     RESET_CURSOR;
 }
 
@@ -4779,8 +4774,8 @@ void Table::setMixedCellTextWithUndo(Column *col, int row, const QString &text)
     const QString oldText = mixedCellText(col, row);
     if (oldText == text)
         return;
-    if (QUndoStack *us = undoStack()) {
-        us->push(new TableMixedCellTextCmd(this, col, row, oldText, text));
+    if (undoStack()) {
+        exec(new TableMixedCellTextCmd(this, col, row, oldText, text));
     } else {
         setMixedCellText(col, row, text);
         const int ci = columnIndex(col);
@@ -4796,8 +4791,8 @@ void Table::clearMixedCellTextsWithUndo(Column *col)
     const QVariantMap saved = mixedCellTextsMap(col);
     if (saved.isEmpty())
         return;
-    if (QUndoStack *us = undoStack()) {
-        us->push(new TableClearMixedTextsCmd(this, col, saved));
+    if (undoStack()) {
+        exec(new TableClearMixedTextsCmd(this, col, saved));
     } else {
         clearMixedCellTexts(col);
         const int ci = columnIndex(col);

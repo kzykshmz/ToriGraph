@@ -32,6 +32,7 @@
 #include <QObject>
 #include <QDateTime>
 #include <QLocale>
+#include <functional>
 
 class AspectPrivate;
 class Project;
@@ -192,6 +193,14 @@ public:
     }
     //! Execute the given command, pushing it on the undoStack() if available.
     void exec(QUndoCommand *command);
+    //! Run \a work once the command that exec() is pushing into the open macro has been pushed;
+    //! at once when none is.
+    /**
+     * For work that changes data because of a signal sent from the command's redo(): its own
+     * commands must come after that command in the macro, or Undo takes them back in the wrong
+     * order.
+     */
+    static void runAfterCommand(const std::function<void()> &work);
     //! Begin an undo stack macro (series of commands)
     void beginMacro(const QString &text);
     //! End the undo stack macro

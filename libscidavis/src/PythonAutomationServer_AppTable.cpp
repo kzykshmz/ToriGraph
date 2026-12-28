@@ -24,6 +24,7 @@
 #include "ArrowMarker.h"
 #include "AutoUpdater.h"
 #include "BoxCurve.h"
+#include "CopiedCells.h"
 #include "CurveMathTools.h"
 #include "ExtraPlotTypes.h"
 #include "Differentiation.h"
@@ -1806,6 +1807,8 @@ QString autoDetectCsvSeparator(const QString &text, int startPos, const QString 
         }
         if (delimiterSeen)
             return detected;
+    } else if (text.indexOf(QLatin1Char('\t'), startPos) >= 0) {
+        return QStringLiteral("\t"); // only '#' lines ("#1\t10", "#2\t20")
     }
     if (isSpaceExt) {
         if (outWhitespace)
@@ -1953,7 +1956,8 @@ QVector<int> writeTextsToDateTimeColumn(Column *col, int firstRow, const QString
 QVector<QVector<ParsedCsvCell>> parseDelimitedRecordsRfc4180(const QString &text, int startPos,
                                                              const QString &sep, bool stripSpaces,
                                                              bool simplifySpaces, int &outMaxCols,
-                                                             bool fileImport, bool decimalComma)
+                                                             bool fileImport, bool decimalComma,
+                                                             QString *lastComment = nullptr)
 {
     QVector<QVector<ParsedCsvCell>> records;
     outMaxCols = 0;
@@ -1966,6 +1970,30 @@ QVector<QVector<ParsedCsvCell>> parseDelimitedRecordsRfc4180(const QString &text
     // Pasted text keeps them: a copied range whose first row is empty ("\t\r\n1\t2") is a row of
     // empty cells, and dropping it would shift the data up a row (or, with header=true, make
     // the first data row the column names).
+    // Which of the '#' lines are comments and which are rows ("#N/A,10", "#1,520") is decided as
+    // in the GUI paste, from the '#' lines and the first line below them.
+    int commentLines = 0;
+    {
+        QStringList head;
+        bool isHash = true;
+        for (int p = pos; p < len && isHash;) {
+            const int lineStart = p;
+            while (p < len && text[p] != QLatin1Char('\r') && text[p] != QLatin1Char('\n'))
+                ++p;
+            const QString line = text.mid(lineStart, p - lineStart);
+            if (p < len && text[p] == QLatin1Char('\r'))
+                ++p;
+            if (p < len && text[p] == QLatin1Char('\n'))
+                ++p;
+            if (fileImport && line.trimmed().isEmpty())
+                continue;
+            isHash = line.trimmed().startsWith(QLatin1Char('#'));
+            head << line;
+        }
+        commentLines = Table::pastedCommentLines(head, sep);
+        if (lastComment && commentLines > 0)
+            *lastComment = head.at(commentLines - 1).trimmed().mid(1);
+    }
     while (pos < len) {
         int probe = pos;
         while (probe < len && (text[probe] == QLatin1Char(' ') || text[probe] == QLatin1Char('\t')))
@@ -1979,7 +2007,8 @@ QVector<QVector<ParsedCsvCell>> parseDelimitedRecordsRfc4180(const QString &text
                 ++pos;
             continue;
         }
-        if (probe < len && text[probe] == QLatin1Char('#')) {
+        if (commentLines > 0 && probe < len && text[probe] == QLatin1Char('#')) {
+            --commentLines;
             while (pos < len && text[pos] != QLatin1Char('\r') && text[pos] != QLatin1Char('\n'))
                 ++pos;
             if (pos < len && text[pos] == QLatin1Char('\r'))
@@ -2118,13 +2147,15 @@ QVector<QVector<ParsedCsvCell>> parseDelimitedRecordsRfc4180(const QString &text
             }
             return n > 0;
         };
+        // a '#' row at the top was found to be a row above; the like of it below are rows, too
+        const bool hashRowAtTop = startsWithHash(records.first());
         QVector<QVector<ParsedCsvCell>> kept;
         kept.reserve(records.size());
         for (QVector<ParsedCsvCell> &rec : records) {
-            if (startsWithHash(rec)) {
+            if (startsWithHash(rec) && !(hashRowAtTop && kept.isEmpty())) {
                 // data rows seen: past the header row, or a headerless file starting with numbers
-                const bool dataSeen =
-                        kept.size() >= 2 || (kept.size() == 1 && allNumeric(kept.first()));
+                const bool dataSeen = hashRowAtTop || kept.size() >= 2
+                        || (kept.size() == 1 && allNumeric(kept.first()));
                 QStringList cells;
                 QVector<bool> quoted;
                 cells.reserve(rec.size());
@@ -2312,6 +2343,60 @@ int parseUnitsRowHintParam(const QJsonObject &params)
     }
     throwInvalidParams(
             QStringLiteral("Parameter 'units_row' must be a boolean, integer, or string."));
+}
+
+//! Cells copied in ToriGraph as text for table.paste_tsv: the numbers with all their digits.
+QString copiedCellsAsTsv(const CopiedCells &copied)
+{
+    static const QRegularExpression special(QStringLiteral("^\\s*#|[\"\\t\\r\\n]"));
+    QString out;
+    for (const QVector<CopiedCells::Cell> &row : copied.rows) {
+        QStringList cells;
+        for (const CopiedCells::Cell &cell : row) {
+            QString text = cell.kind == CopiedCells::Number
+                    ? CopiedCells::numberText(QLocale::c(), cell.value, 'g')
+                    : cell.text;
+            if (text.contains(special))
+                text = QLatin1Char('"') + text.replace(QLatin1String("\""), QLatin1String("\"\""))
+                        + QLatin1Char('"');
+            cells << text;
+        }
+        out += cells.join(QLatin1Char('\t')) + QLatin1Char('\n');
+    }
+    return out;
+}
+
+//! The names of a comment line right above rows of numbers ("# x,y", as numpy.savetxt writes it) as
+//! the first record, as in the GUI import: the same number of cells (two or more), not all numbers.
+void prependCommentNames(QVector<QVector<ParsedCsvCell>> &records, const QString &comment,
+                         const QString &sep, bool decimalComma)
+{
+    if (records.isEmpty() || records.first().size() < 2 || comment.trimmed().isEmpty())
+        return;
+    double v = 0.0;
+    for (const ParsedCsvCell &cell : records.first()) {
+        if (cell.quoted || !parseImportNumber(cell.value.trimmed(), decimalComma, v))
+            return;
+    }
+    int cols = 0;
+    const QString line = comment.trimmed();
+    const QVector<QVector<ParsedCsvCell>> names = parseDelimitedRecordsRfc4180(
+            sep == QLatin1String(" ") ? line.simplified() : line, 0, sep, true, false, cols, false,
+            decimalComma);
+    if (names.size() != 1 || names.first().size() != records.first().size())
+        return;
+    bool anyName = false, anyNumber = false;
+    for (const ParsedCsvCell &cell : names.first()) {
+        const QString tok = cell.value.trimmed();
+        const bool number = parseImportNumber(tok, decimalComma, v);
+        anyNumber = anyNumber || number;
+        anyName = anyName || (!number && !tok.isEmpty());
+    }
+    // "#S 1" in a file split at blanks is a SPEC directive
+    const bool directive =
+            anyNumber && sep == QLatin1String(" ") && !comment.at(0).isSpace();
+    if (anyName && !directive)
+        records.prepend(names.first());
 }
 
 void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsvCell>> &records,
@@ -4637,11 +4722,20 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 : optionalJsonBool(params, QStringLiteral("comments"), false);
 
         int maxCols = 1;
-        const QVector<QVector<ParsedCsvCell>> records = parseDelimitedRecordsRfc4180(
-                text, pos, sep, stripSpaces, simplifySpaces, maxCols, true, decimalComma);
+        QString lastComment;
+        QVector<QVector<ParsedCsvCell>> records =
+                parseDelimitedRecordsRfc4180(text, pos, sep, stripSpaces, simplifySpaces, maxCols,
+                                             true, decimalComma, &lastComment);
+        const bool headerGiven = params.contains(QStringLiteral("header"))
+                && !params.value(QStringLiteral("header")).isNull();
+        // (the columns of .xy and .xye files have names of their own, see below)
+        const bool isXy = absPath.endsWith(QStringLiteral(".xy"), Qt::CaseInsensitive)
+                || absPath.endsWith(QStringLiteral(".xye"), Qt::CaseInsensitive);
+        if (headerGiven ? optionalJsonBool(params, QStringLiteral("header"), true) : !isXy)
+            prependCommentNames(records, lastComment, sep, decimalComma);
 
         bool hasHeader = true;
-        if (params.contains(QStringLiteral("header")) && !params.value(QStringLiteral("header")).isNull()) {
+        if (headerGiven) {
             hasHeader = optionalJsonBool(params, QStringLiteral("header"), true);
         } else if (!records.isEmpty()) {
             // Auto-detect headerless numeric files (.xy, .xye, .dat, etc.): if every non-empty cell in row 0 is numeric, row 0 is data!
@@ -4712,9 +4806,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         populateDelimitedRecordsIntoTable(t, records, maxCols, hasHeader, withComments,
                                           unitsRowHint, convertNumeric, 0, 0, true, decimalComma);
 
-        if (!hasHeader
-            && (absPath.endsWith(QStringLiteral(".xy"), Qt::CaseInsensitive)
-                || absPath.endsWith(QStringLiteral(".xye"), Qt::CaseInsensitive))) {
+        if (!hasHeader && isXy) {
             if (t->numCols() >= 1) {
                 t->setColName(0, QStringLiteral("TwoTheta"));
                 t->setColLongName(0, QStringLiteral("2Theta"));
@@ -6927,13 +7019,22 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
 
     if (method == QStringLiteral("table.paste_tsv")) {
         QString rawText;
+        QString clipboardSep;
         if (params.contains(QStringLiteral("text")) && !params.value(QStringLiteral("text")).isNull()) {
             rawText = optionalJsonString(params, QStringLiteral("text"));
         } else if (params.contains(QStringLiteral("tsv"))
                    && !params.value(QStringLiteral("tsv")).isNull()) {
             rawText = optionalJsonString(params, QStringLiteral("tsv"));
         } else if (QClipboard *cb = QApplication::clipboard()) {
-            rawText = cb->text(QClipboard::Clipboard);
+            CopiedCells copied;
+            if (copied.read(cb->mimeData())) {
+                rawText = copiedCellsAsTsv(copied);
+                clipboardSep = QStringLiteral("\t");
+            } else {
+                rawText = cb->text(QClipboard::Clipboard);
+                if (!Table::clipboardSeparator(cb->mimeData()).isNull())
+                    clipboardSep = QStringLiteral("\t");
+            }
         }
         if (rawText.startsWith(QChar(0xFEFF)))
             rawText.remove(0, 1);
@@ -7043,7 +7144,11 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         }
 
         QString sep = optionalJsonString(params, QStringLiteral("separator"));
-        if (sep.isEmpty() || sep.compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0) {
+        const bool autoSep =
+                sep.isEmpty() || sep.compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0;
+        if (autoSep && !clipboardSep.isEmpty()) {
+            sep = clipboardSep;
+        } else if (autoSep) {
             sep = rawText.contains(QLatin1Char('\t'))
                     ? QStringLiteral("\t")
                     : autoDetectCsvSeparator(rawText, 0, QString());
@@ -7065,14 +7170,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 const QStringList lines = Table::splitPastedRecords(rawText, QLatin1Char(' '));
                 if (!singleLine && Table::pastedLinesSplitAtBlanks(lines)) {
                     // the cells, written back as tab-separated text for the parser below
+                    // (without the comments above the table)
                     QStringList tsvLines;
-                    bool preamble = true; // leading '#' lines, skipped by the parser
-                    for (const QString &line : lines) {
-                        if (preamble && line.trimmed().startsWith(QLatin1Char('#'))) {
-                            tsvLines << line;
-                            continue;
-                        }
-                        preamble = false;
+                    for (const QString &line :
+                         lines.mid(Table::pastedCommentLines(lines, QStringLiteral(" ")))) {
                         QStringList cells = Table::splitPastedLineAtBlanks(line);
                         for (QString &cell : cells) {
                             const bool quoted = cell.size() >= 2
@@ -7092,13 +7193,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     // holding a '"' is the value as it stands ("5\" pipe", a ditto mark '"'), each
                     // written as a quoted cell for the parser below (R13Y-03).
                     QStringList tsvLines;
-                    bool preamble = true; // leading '#' lines, skipped by the parser
-                    for (const QString &line : lines) {
-                        if (preamble && line.trimmed().startsWith(QLatin1Char('#'))) {
-                            tsvLines << line;
-                            continue;
-                        }
-                        preamble = false;
+                    for (const QString &line :
+                         lines.mid(Table::pastedCommentLines(lines, QStringLiteral(" ")))) {
                         if (!line.contains(QLatin1Char('"'))) {
                             tsvLines << line;
                             continue;
@@ -7169,8 +7265,11 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         }
 
         int maxCols = 1;
-        const QVector<QVector<ParsedCsvCell>> records =
-                parseDelimitedRecordsRfc4180(rawText, 0, sep, true, false, maxCols, false, false);
+        QString lastComment;
+        QVector<QVector<ParsedCsvCell>> records = parseDelimitedRecordsRfc4180(
+                rawText, 0, sep, true, false, maxCols, false, false, &lastComment);
+        if (hasHeader)
+            prependCommentNames(records, lastComment, sep, false);
         const qint64 dataRowSpan = std::max<qint64>(1, records.size());
         const qint64 reqEndRows = qint64(startRow) + dataRowSpan;
         const qint64 reqEndCols = qint64(startCol) + std::max<qint64>(1, maxCols);

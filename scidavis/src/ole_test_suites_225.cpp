@@ -34,6 +34,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QTextEdit>
+#include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -2436,6 +2437,369 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         t->d_future_table->undoStack()->undo();
         t->d_future_table->undoStack()->undo();
         is225(t, 1, "100 7 8 4; f 2 3 4", "225ad: Undo");
+        app.saved = true;
+    }
+
+    // 225ae: Undo of an edit in a column that reads its own rows gives the replaced value back
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        PythonAutomationServer *srv = app.pythonAutomationServer();
+        const QString sum = QStringLiteral("if(i==1, col(\"A\"), cell(\"Sum\", i-1) + col(\"A\"))");
+        // Sum: row 2 entered (100), row 4 empty
+        const auto make = [&]() {
+            Table *t = table225(app, "Undo", { "A", "Sum", "E" }, { 1, 2, 3, 4, 5 });
+            t->setCommand(1, sum);
+            t->setCommand(2, QStringLiteral("Sum*10"));
+            type225(t, 1, 1, QStringLiteral("100"));
+            t->deselectAll();
+            return t;
+        };
+        const auto select = [](Table *t, std::initializer_list<int> rows) {
+            for (int r : rows)
+                t->setCellSelected(r, 1, true);
+        };
+        struct Step
+        {
+            const char *what;
+            std::function<void(Table *)> edit;
+        };
+        const Step steps[] = {
+            { "Delete", [&](Table *t) { select(t, { 1 }); t->clearSelection(); } },
+            { "Delete of two cells", [&](Table *t) { select(t, { 1, 2 }); t->clearSelection(); } },
+            { "clear cells", [&](Table *t) { select(t, { 1, 3 }); t->d_future_table->clearSelectedCells(); } },
+            { "clear a cell", [&](Table *t) { t->clearCell(1, 1); } },
+            { "Cut", [&](Table *t) { select(t, { 1 }); t->cutSelection(); } },
+            { "typed", [&](Table *t) { type225(t, 1, 1, QStringLiteral("7")); } },
+            { "typed text", [&](Table *t) { type225(t, 1, 1, QStringLiteral("bad")); } },
+            { "typed below", [&](Table *t) { type225(t, 2, 1, QStringLiteral("7")); } },
+            { "pasted", [&](Table *t) { t->goToCell(1, 1); t->pasteText(QStringLiteral("7\n8")); } },
+            { "row removed", [&](Table *t) { t->d_future_table->removeRows(1, 1); } },
+            { "set_cell(None)", [&](Table *t) {
+                  srv->handleRpcRequest(QJsonObject{
+                          { "jsonrpc", "2.0" }, { "id", 22801 }, { "method", "table.set_cell" },
+                          { "params", QJsonObject{ { "table", t->name() }, { "row", 1 }, { "col", "Sum" },
+                                                   { "value", QJsonValue() } } } });
+              } },
+        };
+        for (const Step &s : steps) {
+            Table *t = make();
+            QUndoStack *us = t->d_future_table->undoStack();
+            us->clear(); // (its length is limited)
+            const auto all = [&]() {
+                return QStringList{ cells225(t, 0), cells225(t, 1), cells225(t, 2) };
+            };
+            const QStringList before = all();
+            const int index = us->index();
+            s.edit(t);
+            const QStringList edited = all();
+            const int steps225 = us->index() - index;
+            check225(edited != before && steps225 > 0, "225ae: the edit");
+            for (int round = 0; round < 2; ++round) {
+                for (int k = 0; k < steps225; ++k)
+                    us->undo();
+                if (all() != before)
+                    std::cerr << "  [225ae] " << s.what << ": " << all().join(" | ").toStdString()
+                              << "\n   want " << before.join(" | ").toStdString() << std::endl;
+                check225(all() == before, "225ae: Undo gives the replaced values back");
+                for (int k = 0; k < steps225; ++k)
+                    us->redo();
+                if (all() != edited)
+                    std::cerr << "  [225ae] Redo " << s.what << ": " << all().join(" | ").toStdString()
+                              << "\n   want " << edited.join(" | ").toStdString() << std::endl;
+                check225(all() == edited, "225ae: Redo");
+            }
+        }
+        app.saved = true;
+    }
+
+    // 225af: '#' rows of pasted text are rows ("#N/A", "#1"), comments are not
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const auto paste = [&](const char *text, int row, int col, const char *want,
+                               const char *what) {
+            Table *t = table225(app, "Hash", { "X", "B", "C" }, { 1, 2, 3, 4, 5, 6 });
+            t->goToCell(row, col);
+            t->pasteText(QString::fromUtf8(text));
+            QStringList got;
+            for (int c = 0; c < t->numCols(); ++c)
+                got << cells225(t, c).section(QLatin1String("; f"), 0, 0);
+            for (int c = 0; c < t->numCols(); ++c) {
+                if (!t->column(c)->longName().isEmpty())
+                    got << QLatin1Char('[') + t->column(c)->longName() + QLatin1Char(']');
+            }
+            const QString have = got.join(QStringLiteral(" | "));
+            if (have != QString::fromUtf8(want))
+                std::cerr << "  [225af] " << what << ": " << have.toStdString() << std::endl;
+            check225(have == QString::fromUtf8(want), what);
+        };
+        paste("#N/A\r\n#N/A\r\n1.5\r\n2.5\r\n", 1, 1, "1 2 3 4 5 6 | - - - 1.5 2.5 | ",
+              "225af: a column from Excel that starts with #N/A");
+        paste("#N/A\t10\n#N/A\t20\n1.5\t30\n2.5\t40\n", 0, 1,
+              "1 2 3 4 5 6 | - - 1.5 2.5 | 10 20 30 40", "225af: two columns");
+        paste("#1\t10\n#2\t20\nref\t30\n", 0, 1, "1 2 3 4 5 6 | #1 #2 ref | 10 20 30",
+              "225af: labels");
+        paste("#A1\t10\n#A2\t20\nref\t30\n", 0, 1, "1 2 3 4 5 6 | #A1 #A2 ref | 10 20 30",
+              "225af: labels with a letter");
+        paste("#1 10\n#2 20\nref 30\n", 0, 1, "1 2 3 4 5 6 | #1 #2 ref | 10 20 30",
+              "225af: labels, split at blanks");
+        paste("#1\n#2\ncontrol\n", 0, 1, "1 2 3 4 5 6 | #1 #2 control | ",
+              "225af: one column of labels");
+        // comments, as before
+        paste("# note\n10\t20\n30\t40\n", 0, 1, "1 2 3 4 5 6 | 10 30 | 20 40 | [note]",
+              "225af: a comment line");
+        paste("# made by X\n# x\ty\n1\t2\n3\t4\n", 0, 1,
+              "1 2 3 4 5 6 | 1 3 | 2 4 | [x] | [y]", "225af: names in a comment");
+        paste("#Temp\t300\nx\ty\n1\t2\n3\t4\n", 0, 1,
+              "1 2 3 4 5 6 | 1 3 | 2 4 | [x] | [y]", "225af: a setting above the names");
+        paste("#2theta\tI\n1\t2\n3\t4\n", 0, 1, "1 2 3 4 5 6 | 1 3 | 2 4 | [2theta] | [I]",
+              "225af: names that start with a digit");
+        // empty cells at the end of a column are pasted, the last line break is none
+        const auto over = [&](const char *text, const char *want, const char *what) {
+            Table *t = table225(app, "Tail", { "B" }, { 91, 92, 93, 94, 95 });
+            t->goToCell(0, 0);
+            t->pasteText(QString::fromUtf8(text));
+            is225(t, 0, want, what);
+        };
+        over("1\r\n2\r\n\r\n\r\n", "1 2 - - 95; f ", "225af: empty cells at the end");
+        over("\r\n\r\n", "- - 93 94 95; f ", "225af: only empty cells");
+        over("1\n2\n", "1 2 93 94 95; f ", "225af: the last line break");
+        app.saved = true;
+    }
+
+    // 225ag: cells copied in ToriGraph come back as they were
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const auto copy = [](Table *t, bool headers) {
+            for (int k = 0; k < 20; ++k) {
+                setClipboardTextVerified(QStringLiteral("__225__"));
+                if (headers)
+                    t->d_future_table->copySelectionWithHeaders();
+                else
+                    t->copySelection();
+                QCoreApplication::processEvents();
+                if (QApplication::clipboard()->text() != QLatin1String("__225__"))
+                    return;
+                QThread::msleep(100);
+            }
+        };
+        const auto text = [&](const QStringList &values) {
+            Table *t = table225(app, "Src", { "T" }, QVector<double>(values.size(), 0.0));
+            t->setColumnType(0, SciDAVis::ColumnMode::Text);
+            for (int r = 0; r < values.size(); ++r)
+                t->setText(r, 0, values.at(r));
+            return t;
+        };
+        const auto cells = [](Table *t, int c) {
+            QStringList out;
+            for (int r = 0; r < t->numRows(); ++r)
+                out << t->text(r, c);
+            return out;
+        };
+        const QList<QStringList> columns{
+            { "Sample 1", "Sample 2", "Sample 3" }, { "Al, annealed", "Cu, rolled", "Fe, cast" },
+            { "a;b", "c;d", "" },                   { "heat 1 h", "heat 2 h", "" },
+            { "Al 7075-T6", "Al 6061-T6", "Cu 99.9" }, { "001", "002", "010" },
+            { "#1", "# x", "control" },             { "  lead", "trail ", "a\"b" },
+            { "", "x", "" },                        { "Al", "5", "6" },
+        };
+        for (const QStringList &values : columns) {
+            Table *src = text(values);
+            src->setCellsSelected(0, 0, 2, 0, true);
+            copy(src, false);
+            for (int kind = 0; kind < 3; ++kind) { // empty, number and text column
+                Table *t = table225(app, "Dst", { "A", "B", "C" }, { 1, 2, 3 });
+                for (int r = 0; r < 3; ++r)
+                    t->setCell(r, 2, 91 + r);
+                if (kind == 2)
+                    t->setColumnType(1, SciDAVis::ColumnMode::Text);
+                const int col = kind == 1 ? 0 : 1;
+                t->goToCell(0, col);
+                t->pasteSelection();
+                const bool ok = cells(t, col) == values && t->numRows() == 3 && t->numCols() == 3
+                        && t->column(col)->columnMode() == SciDAVis::ColumnMode::Text
+                        && t->column(col)->longName().isEmpty();
+                if (!ok)
+                    std::cerr << "  [225ag] " << values.join('|').toStdString() << " -> "
+                              << cells(t, col).join('|').toStdString() << " kind " << kind << std::endl;
+                check225(ok, "225ag: a text column");
+                is225(t, 2, "91 92 93; f ", "225ag: the column beside it");
+                t->d_future_table->undoStack()->undo();
+                check225(t->column(col)->columnMode()
+                                 == (kind == 2 ? SciDAVis::ColumnMode::Text : SciDAVis::ColumnMode::Numeric),
+                         "225ag: Undo");
+            }
+        }
+        // numbers with all their digits, empty cells at the end, transposed
+        const double third = 0.1 + 0.2, big = 1.0 / 3.0 * 1e10;
+        Table *n = table225(app, "Num", { "A" }, { third, 100000, big, 0, 0 });
+        n->clearCell(3, 0);
+        n->clearCell(4, 0);
+        n->setCellsSelected(0, 0, 4, 0, true);
+        copy(n, false);
+        check225(QApplication::clipboard()->text().startsWith(
+                         QLocale().toString(third, 'g', 17) + QLatin1String("\n100000\n")),
+                 "225ag: the digits of the text");
+        Table *t = table225(app, "NumDst", { "A" }, { 91, 92, 93, 94, 95 });
+        t->goToCell(0, 0);
+        t->pasteSelection();
+        check225(t->cell(0, 0) == third && t->cell(1, 0) == 100000 && t->cell(2, 0) == big
+                         && t->column(0)->isInvalid(3) && t->column(0)->isInvalid(4),
+                 "225ag: numbers and empty cells");
+        t = table225(app, "NumRow", { "A", "B", "C", "D", "E", "F" }, { 91 });
+        t->setCell(0, 4, 95);
+        t->goToCell(0, 0);
+        t->pasteSelection(true);
+        check225(t->cell(0, 0) == third && t->cell(0, 2) == big && t->column(4)->isInvalid(0)
+                         && t->numRows() == 1,
+                 "225ag: transposed");
+        t = table225(app, "NumRpc", { "A" }, { 91, 92, 93, 94, 95 });
+        app.pythonAutomationServer()->handleRpcRequest(
+                QJsonObject{ { "jsonrpc", "2.0" }, { "id", 22901 }, { "method", "table.paste_tsv" },
+                             { "params", QJsonObject{ { "table", t->name() }, { "header", false } } } });
+        check225(t->cell(0, 0) == third && t->cell(2, 0) == big && t->column(0)->isInvalid(3)
+                         && t->column(0)->isInvalid(4),
+                 "225ag: paste_tsv from the clipboard");
+        Matrix *md = app.newMatrix(QStringLiteral("M225Dst"), 5, 1);
+        for (int r = 0; r < 5; ++r)
+            md->setCell(r, 0, 9);
+        md->d_future_matrix->pasteIntoSelection();
+        check225(md->cell(0, 0) == third && md->cell(2, 0) == big && std::isnan(md->cell(3, 0))
+                         && std::isnan(md->cell(4, 0)),
+                 "225ag: pasted into a matrix");
+        // one column of a spreadsheet program: its commas and blanks are part of the cells
+        for (int k = 0; k < 20; ++k) {
+            auto *mime = new QMimeData;
+            mime->setText(QStringLiteral("Al, 1 h\r\nCu, 2 h\r\n"));
+            mime->setData(QStringLiteral("application/x-qt-windows-mime;value=\"XML Spreadsheet\""), "<x/>");
+            QApplication::clipboard()->setMimeData(mime);
+            QCoreApplication::processEvents();
+            if (QApplication::clipboard()->text().startsWith(QLatin1String("Al, 1 h")))
+                break;
+            QThread::msleep(100);
+        }
+        t = table225(app, "Excel", { "A", "B" }, { 1, 2 });
+        t->setCell(0, 1, 91);
+        t->setCell(1, 1, 92);
+        t->goToCell(0, 0);
+        t->pasteSelection();
+        check225(t->text(0, 0) == QLatin1String("Al, 1 h") && t->text(1, 0) == QLatin1String("Cu, 2 h")
+                         && t->cell(0, 1) == 91 && t->numCols() == 2,
+                 "225ag: a text column of a spreadsheet program");
+        // Copy with Headers
+        Table *h = table225(app, "Head", { "A", "W" }, { 5, 6 });
+        h->setColLongName(0, QStringLiteral("Time, total"));
+        h->setColUnits(0, QStringLiteral("s"));
+        h->setColumnType(1, SciDAVis::ColumnMode::Text);
+        h->setText(0, 1, QStringLiteral("a 1"));
+        h->setText(1, 1, QStringLiteral("b 2"));
+        h->setCellsSelected(0, 0, 1, 1, true);
+        copy(h, true);
+        t = table225(app, "HeadDst", { "A", "B" }, { 1, 2 });
+        t->goToCell(0, 0);
+        t->pasteSelection();
+        check225(t->column(0)->longName() == QLatin1String("Time, total")
+                         && t->column(0)->units() == QLatin1String("s") && t->numRows() == 2
+                         && t->cell(0, 0) == 5 && t->text(1, 1) == QLatin1String("b 2"),
+                 "225ag: Copy with Headers");
+        // one number into several selected cells
+        n->deselectAll();
+        n->setCellsSelected(0, 0, 0, 0, true);
+        copy(n, false);
+        t = table225(app, "Fill", { "A" }, { 1, 2, 3 });
+        t->setCellsSelected(0, 0, 2, 0, true);
+        t->pasteSelection();
+        check225(t->cell(2, 0) == third, "225ag: one number into three cells");
+        // matrix
+        Matrix *m = app.newMatrix(QStringLiteral("M225"), 3, 1);
+        m->setCell(0, 0, third);
+        m->setCell(1, 0, 2);
+        m->setCell(2, 0, 3);
+        setClipboardTextVerified(QStringLiteral("__225__"));
+        m->d_future_matrix->selectAll();
+        m->d_future_matrix->copySelection();
+        QCoreApplication::processEvents();
+        check225(QApplication::clipboard()->text().startsWith(QLocale().toString(third, 'g', 17)),
+                 "225ag: the digits of a matrix cell");
+        app.saved = true;
+    }
+
+    // 225ah: an image copied after a layer or a text of a graph is what is pasted; a copied layer
+    // follows the names of its columns
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "LayerSrc", { "X", "Y" }, { 1, 2, 3 });
+        for (int r = 0; r < 3; ++r)
+            t->setCell(r, 1, r + 1);
+        t->setColPlotDesignation(0, SciDAVis::X);
+        t->setColPlotDesignation(1, SciDAVis::Y);
+        MultiLayer *src = app.multilayerPlot(t, QStringList() << t->colName(1), Graph::LineSymbols);
+        MultiLayer *dst = app.multilayerPlot(t, QStringList() << t->colName(1), Graph::LineSymbols);
+        const auto images = [&]() { return dst->activeGraph()->imageMarkerKeys().size(); };
+        const auto copyImage = []() {
+            QImage img(12, 9, QImage::Format_RGB32);
+            img.fill(Qt::magenta);
+            for (int k = 0; k < 20; ++k) {
+                QApplication::clipboard()->setImage(img);
+                QCoreApplication::processEvents();
+                if (QApplication::clipboard()->image().size() == img.size())
+                    return true;
+                QThread::msleep(100);
+            }
+            return false;
+        };
+        const auto activate = [&](MyWidget *w) {
+            app.d_workspace.setActiveSubWindow(w);
+            QCoreApplication::processEvents();
+        };
+        app.show();
+        activate(src);
+        app.copyActiveLayer();
+        activate(dst);
+        app.pasteSelection();
+        check225(dst->layers() == 2, "225ah: the copied layer");
+        t->setColName(1, QStringLiteral("Renamed"));
+        app.pasteSelection();
+        check225(dst->layers() == 3
+                         && dst->activeGraph()->curve(0)->title().text().endsWith(QLatin1String("Renamed")),
+                 "225ah: the copied layer follows a renamed column");
+        t->setName(QStringLiteral("LayerNew"));
+        app.updateTableNames(QStringLiteral("LayerSrc"), t->name());
+        app.pasteSelection();
+        check225(dst->layers() == 4
+                         && dst->activeGraph()->curve(0)->title().text() == t->colName(1),
+                 "225ah: the copied layer follows a renamed table");
+        const int before = images();
+        check225(copyImage(), "225ah: image on the clipboard");
+        app.pasteSelection();
+        check225(dst->layers() == 4 && images() == before + 1, "225ah: the newer image is pasted");
+        setClipboardTextVerified(QStringLiteral("text"));
+        app.pasteSelection();
+        check225(dst->layers() == 5, "225ah: a copied text does not replace the copied layer");
+        activate(src);
+        app.copyActiveLayer();
+        activate(dst);
+        app.pasteSelection();
+        check225(dst->layers() == 6, "225ah: a layer copied after the image");
+        // a text of the graph
+        Graph *g = dst->activeGraph();
+        g->setSelectedMarker(g->textMarkerKeys().value(0), false);
+        app.copyMarker();
+        const int texts = g->textMarkerKeys().size();
+        app.pasteSelection();
+        check225(g->textMarkerKeys().size() == texts + 1, "225ah: the copied text");
+        const int imagesBefore = images();
+        check225(copyImage(), "225ah: image on the clipboard");
+        app.pasteSelection();
+        check225(g->textMarkerKeys().size() == texts + 1 && images() == imagesBefore + 1,
+                 "225ah: the image copied after the text");
         app.saved = true;
     }
 

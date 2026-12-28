@@ -299,7 +299,7 @@ switch ($Action) {
                 }
             }
             # Same list as kClipboardSuites[] in scidavis/src/ole_test.cpp (change both).
-            $serialClipboardSet = @(47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 78, 117, 120, 137, 150, 165, 179, 234)
+            $serialClipboardSet = @(47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 78, 117, 120, 137, 150, 165, 179, 225, 234)
             # Work queue: every other suite runs in a process of its own and a free slot takes the next
             # suite, so a few long suites no longer hold up the short ones that shared their fixed
             # bucket. The longest suites of the last run go first (times kept in the build

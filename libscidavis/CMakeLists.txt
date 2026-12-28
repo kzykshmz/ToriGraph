@@ -123,6 +123,7 @@ set( HEADERS
   "src/GraphInspectorDock_Internal.h"
   "src/CanvasInlineTextEditor.h"
   "src/GuiEventRecorder.h"
+  "src/CopiedCells.h"
   "src/MenuDisposal.h"
   "src/ModernUiTheme.h"
   "src/ModernRibbonAndHud.h"

@@ -84,6 +84,7 @@
 #include <QTextCursor>
 #include <QUndoStack>
 #include <QRegularExpression>
+#include "CopiedCells.h"
 #include "MuParserScript.h"
 #include "Script.h"
 #include "I18nJapanese.h"
@@ -428,16 +429,14 @@ bool Table::pastedLinesSplitAtBlanks(const QStringList &lines)
 {
     QVector<QStringList> rows;
     int maxTokens = 0;
-    bool leading = true;
+    QStringList filled;
     for (const QString &line : lines) {
-        const QString tl = line.trimmed();
-        if (tl.isEmpty())
-            continue;
-        // '#' lines above the table are comments (the paste drops them); a '#' further down is
-        // a cell ("Sample Stress\n#1 100\n#2 200": two columns, as in 9db7c1e0) (R10Q-03)
-        if (leading && tl.startsWith(QLatin1Char('#')))
-            continue;
-        leading = false;
+        if (!line.trimmed().isEmpty())
+            filled << line.trimmed();
+    }
+    // comments above the table are dropped by the paste; a '#' further down is a cell
+    // ("Sample Stress\n#1 100\n#2 200": two columns, as in 9db7c1e0) (R10Q-03)
+    for (const QString &tl : filled.mid(pastedCommentLines(filled, QStringLiteral(" ")))) {
         rows << splitPastedLineAtBlanks(tl);
         maxTokens = std::max(maxTokens, int(rows.last().size()));
     }
@@ -551,6 +550,72 @@ QChar Table::pastedSeparator(const QString &text)
         }
     }
     return QLatin1Char(' ');
+}
+
+QChar Table::clipboardSeparator(const QMimeData *mime)
+{
+    if (!mime)
+        return QChar();
+    if (mime->hasFormat(CopiedCells::mimeType()))
+        return QLatin1Char('\t');
+    // Excel, LibreOffice Calc
+    for (const QString &format : mime->formats()) {
+        if (format.contains(QLatin1String("\"XML Spreadsheet\""))
+            || format.contains(QLatin1String("\"Biff")))
+            return QLatin1Char('\t');
+    }
+    return QChar();
+}
+
+int Table::pastedCommentLines(const QStringList &lines, const QString &sep)
+{
+    const auto isHash = [](const QString &line) {
+        return line.trimmed().startsWith(QLatin1Char('#'));
+    };
+    if (lines.isEmpty() || !isHash(lines.first()))
+        return 0;
+    const auto below = std::find_if_not(lines.cbegin(), lines.cend(), isHash);
+    const bool blanks = sep == QLatin1String(" ");
+    const bool oneColumn = blanks && below != lines.cend()
+            && !pastedLinesSplitAtBlanks(lines.mid(int(below - lines.cbegin())));
+    const auto cellsOf = [&](const QString &line) {
+        return oneColumn ? QStringList(line)
+                         : blanks ? splitPastedLineAtBlanks(line) : line.split(sep);
+    };
+    const auto isNumber = [](const QString &cell) {
+        double v = 0.0;
+        return parseTableDoubleToken(cell, v) && !std::isnan(v);
+    };
+    const auto holdsValue = [&](const QStringList &cells) {
+        return std::any_of(cells.cbegin() + 1, cells.cend(), [&](const QString &c) {
+            return isNumber(c) || AsciiTableImportFilter::isMissingDataToken(c.trimmed());
+        });
+    };
+    // The first line below the '#' lines tells names ("#2theta" above numbers) and settings
+    // ("#Temp\t300" above a header or numbers) from the labels of rows.
+    const QStringList next = below != lines.cend() ? cellsOf(*below) : QStringList();
+    const bool numbersBelow = !next.isEmpty() && std::all_of(next.cbegin(), next.cend(), isNumber);
+    int n = 0;
+    for (; n < lines.size() && isHash(lines.at(n)); ++n) {
+        const QStringList cells = cellsOf(lines.at(n));
+        const QString first = cells.first().trimmed();
+        if (!first.startsWith(QLatin1Char('#')) || AsciiTableImportFilter::isMissingDataToken(first))
+            break; // "\t#N/A", "#N/A"
+        if (AsciiTableImportFilter::isHashCommentRow(cells, {}, blanks && !oneColumn,
+                                                     next.size() > 1, /*allowAlphaHashIds=*/true,
+                                                     QLocale()))
+            continue;
+        bool isRow = false;
+        if (!first.at(1).isDigit()) // "#A1\t520"
+            isRow = next.isEmpty() || (!numbersBelow && holdsValue(next));
+        else if (cells.size() == 1) // "#1"
+            isRow = !numbersBelow || first.mid(1).toInt() > 0;
+        else // "#1\t10"
+            isRow = !numbersBelow || holdsValue(cells);
+        if (isRow)
+            break;
+    }
+    return n;
 }
 
 QStringList Table::splitPastedRecords(const QString &text, QChar sep)
@@ -2836,7 +2901,13 @@ void Table::scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount)
     QUndoStack *us = d_future_table->undoStack();
     const Project *proj = d_future_table->project();
     if (!us || (proj && proj->isUndoSuppressed()) || isUndoStackInMacro(us)) {
-        autoRecalculateDependentColumns(changedFirstCol, changedCount);
+        // Not from inside the redo() that sent the signal: a column that reads its own rows is
+        // written again, and Undo must take that back before the edit itself.
+        QPointer<Table> self(this);
+        AbstractAspect::runAfterCommand([self, changedFirstCol, changedCount]() {
+            if (self)
+                self->autoRecalculateDependentColumns(changedFirstCol, changedCount);
+        });
         return;
     }
 
@@ -3787,15 +3858,39 @@ void Table::pasteSelection(bool transposed)
     const QClipboard *clipboard = QApplication::clipboard();
     if (!clipboard)
         return;
+    CopiedCells copied;
+    if (copied.read(clipboard->mimeData())) {
+        QList<QStringList> grid;
+        for (const QVector<CopiedCells::Cell> &row : qAsConst(copied.rows)) {
+            QStringList cells;
+            for (const CopiedCells::Cell &cell : row)
+                cells << cell.text;
+            grid << cells;
+        }
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        pasteGrid(grid, transposed, &copied);
+        QApplication::restoreOverrideCursor();
+        return;
+    }
     const QString rawText = clipboard->text();
     if (rawText.isEmpty())
         return;
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    pasteText(rawText, transposed);
+    pasteText(rawText, transposed, clipboardSeparator(clipboard->mimeData()));
     QApplication::restoreOverrideCursor();
 }
 
-bool Table::pasteText(const QString &rawText, bool transposed)
+namespace {
+// A number that overflows a double ("1e400") is a missing value, as in the text import;
+// read as text it would make a header of the first row or a text column of the column.
+bool isMissingPastedToken(const QString &s)
+{
+    return AsciiTableImportFilter::isMissingDataToken(s)
+            || AsciiTableImportFilter::isOverflowNumberToken(s.trimmed());
+}
+} // namespace
+
+bool Table::pasteText(const QString &rawText, bool transposed, QChar separator)
 {
     if (!d_future_table || rawText.isEmpty())
         return false;
@@ -3811,7 +3906,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
     // The separator first: a tab, else ',', else ';' outside quotes, else blanks. The quotes
     // are read by its rule (pastedQuoteOpensCell): RFC 4180 in separated text, the ditto mark
     // rule of R11V-02 in text split at its blanks (R13Y-01).
-    const QChar pasteSep = pastedSeparator(normalized);
+    const QChar pasteSep = separator.isNull() ? pastedSeparator(normalized) : separator;
     bool hasTab = pasteSep == QLatin1Char('\t');
     bool hasComma = pasteSep == QLatin1Char(',');
     bool hasSemicolon = pasteSep == QLatin1Char(';');
@@ -3883,17 +3978,12 @@ bool Table::pasteText(const QString &rawText, bool transposed)
     // records: a line break inside a quoted cell belongs to the cell (shared with
     // table.paste_tsv, R10Q-03)
     QStringList lines = splitPastedRecords(normalized, pasteSep);
-    while (!lines.isEmpty() && lines.last().isEmpty())
+    // The last line break opens no row. An empty line above it is an empty cell of a single column
+    // ("1\n2\n\n\n" copied in Excel); below several columns (which have separators in an empty row)
+    // it is none and is dropped from the grid.
+    if (lines.size() > 1 && lines.last().isEmpty())
         lines.removeLast();
-    if (lines.isEmpty())
-        return false;
-
-    // A number that overflows a double ("1e400") is a missing value, as in the text import;
-    // read as text it would make a header of the first row or a text column of the column.
-    auto isMissingToken = [](const QString &s) -> bool {
-        return AsciiTableImportFilter::isMissingDataToken(s)
-                || AsciiTableImportFilter::isOverflowNumberToken(s.trimmed());
-    };
+    const auto isMissingToken = isMissingPastedToken;
 
     auto isGroupedNumberToken = [](const QString &tok) -> bool {
         return isGroupedNumberTokenGlobal(tok);
@@ -4009,10 +4099,13 @@ bool Table::pasteText(const QString &rawText, bool transposed)
 
     // Strip leading '#' preamble lines above header/data (keep last '#' line if followed immediately by numeric row)
     if (!formulaModeActive() && lines.size() >= 2 && lines.first().trimmed().startsWith(QLatin1Char('#'))) {
-        int hashCount = 0;
-        while (hashCount < lines.size() && lines.at(hashCount).trimmed().startsWith(QLatin1Char('#')))
-            ++hashCount;
-        if (hashCount < lines.size()) {
+        const int hashCount = pastedCommentLines(
+                lines, keepSingleColumn ? QStringLiteral("\n")
+                                        : hasTab ? QStringLiteral("\t")
+                                                 : hasComma ? QStringLiteral(",")
+                                                            : hasSemicolon ? QStringLiteral(";")
+                                                                           : QStringLiteral(" "));
+        if (hashCount > 0 && hashCount < lines.size()) {
             const QString firstNonHash = lines.at(hashCount).trimmed();
             QString firstCell = firstNonHash;
             if (hasTab)
@@ -4022,7 +4115,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             else if (hasSemicolon)
                 firstCell = firstNonHash.section(QLatin1Char(';'), 0, 0).trimmed();
             double dv = 0.0;
-            if (tryParseDouble(firstCell, dv) && !std::isnan(dv)) {
+            if ((tryParseDouble(firstCell, dv) && !std::isnan(dv))
+                || (firstCell.startsWith(QLatin1Char('#')) && isMissingToken(firstCell))) {
                 lines = lines.mid(hashCount - 1);
                 lines[0] = lines[0].trimmed().mid(1).trimmed();
             } else {
@@ -4070,6 +4164,20 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         maxCols = qMax(maxCols, rowCells.size());
         grid.append(rowCells);
     }
+    while (maxCols > 1 && grid.size() > 1 && lines.at(grid.size() - 1).isEmpty())
+        grid.removeLast();
+    return pasteGrid(grid, transposed);
+}
+
+bool Table::pasteGrid(QList<QStringList> grid, bool transposed, const CopiedCells *copied)
+{
+    const auto isMissingToken = isMissingPastedToken;
+    auto tryParseDouble = [](const QString &s, double &outVal) -> bool {
+        return parseTableDoubleToken(s, outVal);
+    };
+    int maxCols = 0;
+    for (const QStringList &row : qAsConst(grid))
+        maxCols = qMax(maxCols, row.size());
 
     if (transposed) {
         QList<QStringList> t;
@@ -4089,6 +4197,10 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             AsciiTableImportFilter::decimalCommaColumns(grid, pastedCols);
     if (pastedRows <= 0 || pastedCols <= 0)
         return false;
+    // the cell copied in ToriGraph that stands at a place of the grid
+    auto copiedCell = [&](int r, int c) -> const CopiedCells::Cell & {
+        return transposed ? copied->rows.at(c).at(r) : copied->rows.at(r).at(c);
+    };
 
     const QModelIndexList selIdxs = (d_view_widget && d_view_widget->selectionModel())
             ? d_view_widget->selectionModel()->selectedIndexes()
@@ -4103,11 +4215,19 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         }
         if (!colRows.isEmpty()) {
             const QString scalarVal = grid[0].isEmpty() ? QString() : grid[0][0];
+            const CopiedCells::Cell copiedScalar = copied ? copiedCell(0, 0) : CopiedCells::Cell();
             const bool isMissing = isMissingToken(scalarVal);
             double parsedNum = 0.0;
-            const bool isNumericVal = !isMissing && tryParseDouble(scalarVal, parsedNum)
+            bool isNumericVal = !isMissing && tryParseDouble(scalarVal, parsedNum)
                     && !std::isnan(parsedNum);
+            if (copiedScalar.kind == CopiedCells::Number && std::isfinite(copiedScalar.value)) {
+                parsedNum = copiedScalar.value;
+                isNumericVal = true;
+            }
             const bool isNonNumText = !isMissing && !isNumericVal;
+            // copied from a text column: stays text ("001"), unless the column holds numbers
+            const bool isTextCell =
+                    copiedScalar.kind == CopiedCells::Text && !scalarVal.isEmpty();
             int droppedTextCells = 0;
 
             d_future_table->beginMacro(tr("%1: paste from clipboard").arg(name()));
@@ -4144,7 +4264,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 }
 
                 bool dropAsInvalid = false;
-                if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric && isNonNumText) {
+                if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric
+                    && (isNonNumText || isTextCell)) {
                     QSet<int> targetSet;
                     for (int r : rowsList)
                         targetSet.insert(r);
@@ -4156,7 +4277,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                     if (!otherNumbers && colPtr->formulaIntervals().isEmpty()) {
                         // the texts left in the other empty cells stay, with Undo (R2A-01)
                         future::Table::convertColumnToTextKeepingMixed(colPtr);
-                    } else {
+                    } else if (isNonNumText) {
                         droppedTextCells += rowsList.size();
                         dropAsInvalid = true;
                     }
@@ -4247,7 +4368,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
     };
 
     int dataStartRow = 0;
-    if (startRow == 0 && !formulaModeActive() && !transposed && pastedRows >= 2) {
+    const int copiedHeaderRows = copied ? copied->headerRows : 0;
+    if (startRow == 0 && !formulaModeActive() && !transposed && pastedRows >= 2
+        && (!copied || copiedHeaderRows > 0)) {
         bool anyNumericTargetCol = false;
         for (int c = 0; c < pastedCols; ++c) {
             Column *colPtr = column(startCol + c);
@@ -4311,7 +4434,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 && (allRowsPureNumericFrom(1)
                     || (pastedRows >= 3 && allRowsPureNumericFrom(2))
                     || (pastedRows >= 4 && allRowsPureNumericFrom(3)));
-        if (row0HasNonNumericHeaderOnNumCol && (!row0HasNumericOnNumCol || allowMixedHeaderRow0)) {
+        if (copiedHeaderRows > 0
+            || (row0HasNonNumericHeaderOnNumCol
+                && (!row0HasNumericOnNumCol || allowMixedHeaderRow0))) {
             bool row1AnyNum = false;
             bool row1AnyNonNum = false;
             rowNumericStatsOnNumCols(1, row1AnyNum, row1AnyNonNum);
@@ -4409,8 +4534,10 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                                                                      contentBelow, labels)
                         .record;
             };
-            int headerRows = 0;
-            if (row1AnyNum || isRecordWithoutValue(1)) {
+            int headerRows = copiedHeaderRows;
+            if (headerRows > 0) {
+                // Copy with Headers: known
+            } else if (row1AnyNum || isRecordWithoutValue(1)) {
                 headerRows = 1;
             } else if (pastedRows >= 3 && !row1AnyNum) {
                 bool row1HasUnitToken = row1AnyNonNum;
@@ -4661,6 +4788,24 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             continue;
         }
 
+        // Cells copied in ToriGraph keep their type: the texts of a text column stay texts ("001"),
+        // the numbers of a numeric column stay in a numeric one, whatever texts are among them.
+        bool textSource = false;
+        bool numberSource = false;
+        if (copied) {
+            bool onlyText = true, anyText = false;
+            for (int r = 0; r < dataRowCount; ++r) {
+                const CopiedCells::Cell &cell = copiedCell(dataStartRow + r, c);
+                if (cell.kind == CopiedCells::Text)
+                    anyText = anyText || !cell.text.isEmpty();
+                else
+                    onlyText = onlyText && cell.text.isEmpty();
+                numberSource = numberSource || cell.kind == CopiedCells::Number;
+            }
+            textSource = onlyText && anyText;
+            numberSource = numberSource && !anyText;
+        }
+
         QVector<bool> invalid(dataRowCount, false);
         auto parsePasteColumnStats = [&](QVector<qreal> &values, int &numCells, int &textCells) {
             values.fill(0.0, dataRowCount);
@@ -4670,7 +4815,11 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             for (int r = 0; r < dataRowCount; ++r) {
                 const QString &cellStr = cells.at(r);
                 double val = 0.0;
-                if (isMissingToken(cellStr)) {
+                if (copied && copiedCell(dataStartRow + r, c).kind == CopiedCells::Number
+                    && std::isfinite(copiedCell(dataStartRow + r, c).value)) {
+                    values[r] = copiedCell(dataStartRow + r, c).value; // all its digits
+                    ++numCells;
+                } else if (isMissingToken(cellStr)) {
                     invalid[r] = true;
                 } else if (parseTableDoubleToken(cellStr, val, decimalComma.value(c))
                            && !std::isnan(val) && std::isfinite(val)) {
@@ -4705,11 +4854,11 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             int numCells = 0;
             int textCells = 0;
             parsePasteColumnStats(values, numCells, textCells);
-            if (textCells > 0) {
+            if (textSource || (textCells > 0 && !numberSource)) {
                 // Keep Numeric if >= 90% of non-missing pasted cells are finite numbers (stray
                 // text becomes invalid/NaN). Otherwise convert to Text if no other numbers exist.
-                const bool keepNumericByMajority =
-                        (numCells > 0) && (qint64(numCells) >= 9 * qint64(textCells));
+                const bool keepNumericByMajority = !textSource && (numCells > 0)
+                        && (qint64(numCells) >= 9 * qint64(textCells));
                 if (keepNumericByMajority) {
                     droppedTextCells += textCells;
                 } else {
@@ -4733,7 +4882,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             }
             invalid.fill(false);
         } else if (colPtr->columnMode() == SciDAVis::ColumnMode::Text
-                   && !colPtr->property("_tg_label_role").toBool()
+                   && !textSource && !colPtr->property("_tg_label_role").toBool()
                    && colPtr->formulaIntervals().isEmpty()) {
             // Auto-recover from Text -> Numeric when overwriting all existing cells (or when no
             // non-numeric text exists outside the pasted range) and pasted data is >= 90% numeric.

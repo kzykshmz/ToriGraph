@@ -1230,7 +1230,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "path:str*; compress:bool=false; snapshot:bool=false", "app.save_project('study.sciprj')" },
     { "app.import_csv", "app",
       "Session.import_csv(path, *, separator=None, encoding='auto', header=True, units_row=None, skip_lines=0, numeric=True, name=None)",
-      "Import CSV/TSV/ASCII, headerless .xy/.xye, or Rigaku .ras data with UTF-8/UTF-16/Shift-JIS auto-decoding, RFC 4180 quotes, 2-row [Name, Units] auto-promotion, and 'Name (Unit)' header parsing.",
+      "Import CSV/TSV/ASCII, headerless .xy/.xye, or Rigaku .ras data with UTF-8/UTF-16/Shift-JIS auto-decoding, RFC 4180 quotes, 2-row [Name, Units] auto-promotion, and 'Name (Unit)' header parsing. A comment line right above the numbers ('# x,y', as numpy.savetxt writes it) names the columns.",
       "path:str*; separator:str=''; encoding:str='auto'[auto|utf-8|shift_jis|utf-16]; header:bool=true; units_row:int|bool|null=null; skip_lines:int=0; strip_spaces:bool=true; simplify_spaces:bool=false; numeric:bool=true; with_comments:bool=false; name:str=''",
       "t = app.import_csv('tensile_sjis.csv', encoding='auto')" },
     { "app.import_opj", "app", "Session.import_opj(path, *, codec='')",
