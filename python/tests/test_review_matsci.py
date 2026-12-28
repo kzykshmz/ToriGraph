@@ -144,3 +144,65 @@ def test_doscar_orbitals_of_every_layout(tg_app, tmp_path, layout, orbitals):
             assert t["PDOS_" + o + end] == pytest.approx(want, abs=2e-3), o + end
     r = tg_app.plot_vasp_dos(doscar_path=path)
     assert r["d_band_center_ev"] == pytest.approx(-2.5, abs=1e-3)
+
+
+# --- XRD -------------------------------------------------------------------------------------------
+
+
+def _pattern(app, lines, lo=20.0, hi=95.0, step=0.02, background=200.0):
+    """Gaussian lines (2 theta, height, FWHM) without noise."""
+    x = [lo + step * i for i in range(int(round((hi - lo) / step)) + 1)]
+    y = [background + sum(h * math.exp(-4 * math.log(2) * ((v - c) / w) ** 2) for c, h, w in lines) for v in x]
+    return app.plot_xy(app.create_table({"2theta": x, "I": y}), 0, [1])
+
+
+def _zinc():
+    """Zn, Cu K-alpha1, crystallites of 40 nm and a microstrain of 0.001: (103) and (110) are 0.55 deg apart."""
+    a, c, lam = 2.665, 4.947, 1.540598
+    lines = []
+    for h, k, l, height in (
+        (0, 0, 2, 3000), (1, 0, 0, 2500), (1, 0, 1, 10000), (1, 0, 2, 1300), (1, 0, 3, 1100),
+        (1, 1, 0, 1100), (1, 1, 2, 900), (2, 0, 1, 600),
+    ):  # fmt: skip
+        d = 1 / math.sqrt(4 / 3 * (h * h + h * k + k * k) / a**2 + l * l / c**2)
+        th = math.asin(lam / 2 / d)
+        width = math.degrees(0.9 * lam / 10 / 40 / math.cos(th) + 4 * 0.001 * math.tan(th))
+        lines.append((math.degrees(2 * th), height, width))
+    return lines
+
+
+def test_xrd_width_of_neighbours_that_overlap_above_half_height(tg_app):
+    # the half maximum was looked for beyond the neighbour: 1.23 deg instead of 0.40
+    g = _pattern(tg_app, _zinc())
+    r = g.analyze_xrd(crystal_system="hcp", c_over_a=1.856, instr_fwhm=0)
+    for centre, _, width in _zinc():
+        peak = min(r["peaks"], key=lambda p: abs(p["two_theta_deg"] - centre))
+        assert peak["two_theta_deg"] == pytest.approx(centre, abs=0.03)
+        assert peak["fwhm_deg"] == pytest.approx(width, rel=0.05), centre
+    assert r["wh_size_nm"] == pytest.approx(40, rel=0.1)
+    assert r["wh_microstrain"] == pytest.approx(0.001, rel=0.15)
+
+
+@pytest.mark.parametrize("ratio", [1.0, 0.5])
+@pytest.mark.parametrize("separation", [1.3, 1.45, 1.6, 2.0])
+def test_xrd_width_of_two_lines(tg_app, ratio, separation):
+    lines = [(40.0, 10000, 0.4), (40.0 + 0.4 * separation, 10000 * ratio, 0.4)]
+    peaks = _pattern(tg_app, lines, 35, 46).analyze_xrd(crystal_system="none", instr_fwhm=0)["peaks"]
+    assert len(peaks) == 2
+    for p in peaks:
+        assert p["fwhm_deg"] == pytest.approx(0.4, rel=0.12)
+
+
+def test_xrd_width_of_a_line_between_two_neighbours(tg_app):
+    lines = [(40.0, 10000, 0.4), (40.56, 10000, 0.4), (41.12, 10000, 0.4)]
+    peaks = _pattern(tg_app, lines, 35, 46).analyze_xrd(crystal_system="none", instr_fwhm=0)["peaks"]
+    assert [p["fwhm_deg"] for p in peaks] == pytest.approx([0.4] * 3, rel=0.15)
+
+
+def test_xrd_says_why_a_value_is_missing(tg_app):
+    # one line narrower than the instrument: no size, no Williamson-Hall fit, and no reason was given
+    g = _pattern(tg_app, [(40.0, 10000, 0.1)], 35, 46)
+    r = g.analyze_xrd(crystal_system="none", instr_fwhm=0.2)
+    assert r["wh_size_nm"] is None and r["scherrer_size_nm"] is None
+    assert any("Williamson-Hall" in n for n in r["notes"])
+    assert any("0.2" in n for n in r["notes"])

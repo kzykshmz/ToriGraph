@@ -2101,6 +2101,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         }
         outResult[QStringLiteral("peak_count")] = pksArr.size();
         outResult[QStringLiteral("peaks")] = pksArr;
+        if (!xr.notes.isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(xr.notes);
         if (xr.peakTable)
             outResult[QStringLiteral("table")] = xr.peakTable->name();
         if (xr.whPlot)

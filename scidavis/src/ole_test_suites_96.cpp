@@ -636,14 +636,16 @@ int runSuite96XrdPeaksAndUnsortedDiff(ApplicationWindow *mw)
             double tt, fwhm;
             const char *hkl;
         };
-        // Al + Ag + Cu (Ag's reflections sit 0.3-0.9 deg below Al's). Values of bf5db55d^.
+        // Al + Ag + Cu (Ag's reflections sit 0.3-0.9 deg below Al's). Values of bf5db55d^, but
+        // for the widths of the last three Ag/Al pairs: there the half maximum was looked for
+        // beyond the neighbour (0.62, 0.61, 0.71, 0.65, 0.74, 0.65 deg; true 0.45-0.57).
         const Expect crowded[] = {
             { 38.4637, 0.6956, "(111)" }, { 43.3166, 0.3551, "" },
             { 44.7104, 0.4854, "(200)" }, { 50.4492, 0.3812, "" },
-            { 64.4541, 0.6165, "(220)" }, { 65.0945, 0.6053, "" },
-            { 74.1253, 0.5050, "" },      { 77.4071, 0.7078, "(311)" },
-            { 78.2276, 0.6542, "" },      { 81.5481, 0.7360, "(222)" },
-            { 82.4351, 0.6513, "" },
+            { 64.4541, 0.4811, "(220)" }, { 65.0945, 0.5230, "" },
+            { 74.1253, 0.5050, "" },      { 77.4071, 0.5570, "(311)" },
+            { 78.2276, 0.5621, "" },      { 81.5481, 0.5718, "(222)" },
+            { 82.4351, 0.6061, "" },
         };
         const Expect alOnly[] = {
             { 38.4749, 0.3309, "(111)" }, { 44.7208, 0.3554, "(200)" },
@@ -660,7 +662,7 @@ int runSuite96XrdPeaksAndUnsortedDiff(ApplicationWindow *mw)
         };
         const CoarseCase ccases[] = {
             { "96h crowded", { { kA96, 10.0 }, { 4.0862, 6.0 }, { 3.615, 4.0 } }, crowded, 11,
-              13.6692, std::nan("") },
+              10.9198, std::nan("") },
             { "96h Al", { { kA96, 10.0 } }, alOnly, 5, 39.4277, 0.00146605 },
         };
         for (const CoarseCase &cc : ccases) {

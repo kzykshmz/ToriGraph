@@ -12214,12 +12214,30 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
         const double xApex3 = xApex;
         const double hApex3 = hApex;
 
+        // The lowest points towards the neighbouring peaks: what lies beyond belongs to them.
+        int valleyL = 0, valleyR = N - 1;
+        const auto itSel = std::lower_bound(selIdx.begin(), selIdx.end(), ip);
+        if (itSel != selIdx.end() && itSel != selIdx.begin()) {
+            valleyL = pkIdx;
+            for (int k = pkIdx - 1; k > *(itSel - 1); --k) {
+                if (ySmooth[size_t(k)] < ySmooth[size_t(valleyL)])
+                    valleyL = k;
+            }
+        }
+        if (itSel != selIdx.end() && itSel + 1 != selIdx.end()) {
+            valleyR = pkIdx;
+            for (int k = pkIdx + 1; k < *(itSel + 1); ++k) {
+                if (ySmooth[size_t(k)] < ySmooth[size_t(valleyR)])
+                    valleyR = k;
+            }
+        }
+
         const double halfH = 0.5 * hApex;
         bool hasLeft = false, hasRight = false;
         double xLeft = xApex - avgStep;
         double xRight = xApex + avgStep;
 
-        for (int k = pkIdx; k > 0; --k) {
+        for (int k = pkIdx; k > valleyL; --k) {
             if (yNet[size_t(k - 1)] <= halfH && yNet[size_t(k)] >= halfH) {
                 const double dy = yNet[size_t(k)] - yNet[size_t(k - 1)];
                 const double frac = (dy > 0.0) ? ((halfH - yNet[size_t(k - 1)]) / dy) : 0.5;
@@ -12232,7 +12250,7 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                 break;
             }
         }
-        for (int k = pkIdx; k + 1 < N; ++k) {
+        for (int k = pkIdx; k < valleyR; ++k) {
             if (yNet[size_t(k + 1)] <= halfH && yNet[size_t(k)] >= halfH) {
                 const double dy = yNet[size_t(k)] - yNet[size_t(k + 1)];
                 const double frac = (dy > 0.0) ? ((yNet[size_t(k)] - halfH) / dy) : 0.5;
@@ -12253,10 +12271,22 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
             fwhm0 = std::max(0.5 * avgStep, 2.0 * (xApex - xLeft));
         else if (hasRight)
             fwhm0 = std::max(0.5 * avgStep, 2.0 * (xRight - xApex));
+        else {
+            // Neighbours on both sides hide the half maximum: the width of the Gaussian through
+            // the apex and the points half-way to the nearer valley.
+            const int q = std::min(pkIdx - valleyL, valleyR - pkIdx) / 2;
+            const double side = 0.5 * (yNet[size_t(pkIdx - q)] + yNet[size_t(pkIdx + q)]);
+            if (valleyL > 0 && valleyR < N - 1 && side > 0.0 && side < hApex)
+                fwhm0 = std::max(fwhm0, 2.0 * q * avgStep * std::sqrt(M_LN2 / std::log(hApex / side)));
+        }
 
         // Local Pseudo-Voigt core refinement (I >= 0.30 * hApex within +-1.1 * fwhm0)
+        // towards a neighbour that hides the half maximum, only the half-way to the valley: the
+        // neighbour's tail is still small there
         std::vector<int> corePts;
-        for (int k = std::max(0, pkIdx - promSpan); k <= std::min(N - 1, pkIdx + promSpan); ++k) {
+        const int coreLo = (hasLeft || valleyL == 0) ? valleyL : (pkIdx + valleyL + 1) / 2;
+        const int coreHi = (hasRight || valleyR == N - 1) ? valleyR : (pkIdx + valleyR) / 2;
+        for (int k = std::max(coreLo, pkIdx - promSpan); k <= std::min(coreHi, pkIdx + promSpan); ++k) {
             if (std::fabs(ttGrid[size_t(k)] - xApex) <= 1.15 * fwhm0
                 && yNet[size_t(k)] >= 0.28 * hApex) {
                 corePts.push_back(k);
@@ -12371,27 +12401,8 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
         // Gauss + constant fit to 1.6 % rms (at most 7 %). Noise-free data keep the path above.
         if (noisyPeak) {
             // Window limits: +-promSpan, and the lowest point towards each neighbouring peak.
-            int kMin = std::max(0, pkIdx - promSpan);
-            int kMax = std::min(N - 1, pkIdx + promSpan);
-            const auto itSel = std::lower_bound(selIdx.begin(), selIdx.end(), ip);
-            if (itSel != selIdx.end() && itSel != selIdx.begin()) {
-                const int prev = *(itSel - 1);
-                int arg = pkIdx;
-                for (int k = pkIdx - 1; k > prev; --k) {
-                    if (ySmooth[size_t(k)] < ySmooth[size_t(arg)])
-                        arg = k;
-                }
-                kMin = std::max(kMin, arg);
-            }
-            if (itSel != selIdx.end() && itSel + 1 != selIdx.end()) {
-                const int next = *(itSel + 1);
-                int arg = pkIdx;
-                for (int k = pkIdx + 1; k < next; ++k) {
-                    if (ySmooth[size_t(k)] < ySmooth[size_t(arg)])
-                        arg = k;
-                }
-                kMax = std::min(kMax, arg);
-            }
+            const int kMin = std::max(valleyL, pkIdx - promSpan);
+            const int kMax = std::min(valleyR, pkIdx + promSpan);
 
             // (1) Start width: half-maximum crossings of a moving average over +-0.02 deg.
             const int mAvg = std::clamp(static_cast<int>(std::llround(0.02 / avgStep)), 0, 3);
