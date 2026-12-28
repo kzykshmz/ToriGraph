@@ -493,3 +493,24 @@ def test_fft_axis_title_keeps_its_unit(tg_app, tmp_path, language, inverse):
         tg_app.set_language("ja")
 
 
+# --------------------------------------------------------------------------------------------------
+# Weibull
+# --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mle", [False, True])
+def test_weibull_box_says_which_error_it_shows(tg_app, tmp_path, mle):
+    """The error of the regression line is several times smaller than the sampling error of m."""
+    tg_app.new_project(force=True)
+    rng = random.Random(8)
+    t = _table(tg_app, S=[300 * rng.weibullvariate(1, 10) for _ in range(20)])
+    res = tg_app.weibull(t, "S", mle=mle)
+    assert res["beta_se"] < res["mle_beta_se"] or mle
+    path = tmp_path / "weibull.sciprj"
+    tg_app.save_project(str(path))
+    text = path.read_text(encoding="utf-8")
+    said = any(
+        w in text
+        for w in ("error of the regression line only", "\u56de\u5e30\u76f4\u7dda\u306e\u8aa4\u5dee\u306e\u307f")
+    )
+    assert said is not mle

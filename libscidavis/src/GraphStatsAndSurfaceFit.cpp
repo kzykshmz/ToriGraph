@@ -7746,6 +7746,11 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
                                      ? QStringLiteral(", cens = %1").arg(res.censoredCount)
                                      : QString());
             }
+            if (!res.usedMle && std::isfinite(res.modulusMSE)) {
+                // It is several times smaller than the sampling error of m (the MLE error).
+                summary += QStringLiteral("\n")
+                        + QObject::tr("\u00B1: error of the regression line only");
+            }
             if (Legend *callout = addFramedBoxOnGraph(
                         g, xLo + 0.05 * (xHi - xLo), wHi - 0.12 * (wHi - wLo), summary)) {
                 attachStatsCalloutAutoAvoid(g, callout, 14);

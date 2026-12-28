@@ -2168,7 +2168,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "table:str=''; x_col:int|str=0; y_col:int|str=1; lambda:float=1.0; plot:bool=true",
       "app.passing_bablok(tbl, 'Ref', 'Test')" },
     { "stats.weibull", "stats", "Session.weibull(table=None, col=0, *, censor_col=None, three_param=False, mle=False, plot=True)",
-      "Fit 2-parameter or 3-parameter Weibull modulus/strength distribution via rank regression or right-censored MLE (censor_coding: 0 => 1=event/0=censored, 1 => 0=event/1=censored).",
+      "Fit 2-parameter or 3-parameter Weibull modulus/strength distribution via rank regression or right-censored MLE (censor_coding: 0 => 1=event/0=censored, 1 => 0=event/1=censored). beta_se / eta_se of the rank regression are the errors of the regression line only; the sampling error is that of the MLE fit (mle_beta_se).",
       "table:str=''; col:int|str=0; censor_col:int|str=null; censor_coding:int=0[0|1]; three_param:bool=false; mle:bool=false; plot:bool=true",
       "app.weibull(tbl, 'FractureMPa', three_param=True)" },
     { "stats.probability_plot", "stats",
