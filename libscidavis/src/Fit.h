@@ -573,6 +573,10 @@ protected:
     QString d_source_x_col;
     QString d_source_y_col;
 
+    //! Set by compareModels(): a model that stops improving on a long record is given up as not
+    //! converged instead of using up the iterations (100 s for 10000 points).
+    bool d_stop_when_stalled = false;
+
     //! Script used to evaluate user-defined functions.
     std::unique_ptr<Script> d_script;
 };

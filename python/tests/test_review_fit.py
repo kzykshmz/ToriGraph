@@ -1487,6 +1487,29 @@ def test_piecewise_fit_of_a_long_exact_record(tg_app):
     assert res["breakpoint"] == pytest.approx(0.41234 * x[-1], rel=1e-7), res
 
 
+def test_model_comparison_gives_up_on_a_model_that_does_not_converge(tg_app):
+    x, y = _kinked(10000, (0.4,), (2, 0.5))
+    start = time.perf_counter()
+    res = tg_app.compare_models(table=_table(tg_app, X=x, Y=y), x_col="X", y_col="Y")
+    took = time.perf_counter() - start
+    rows = {r["Model"]: r for r in res["comparison"]["data"]}
+    assert rows.keys() == {"ExpDec1", "ExpDec2"} and res["best_model"] == "ExpDec1"
+    assert took < 25, took
+    # a decay: two models that fit it, one that creeps along a valley without end
+    rng = random.Random(2)
+    y = [2 + 5 * math.exp(-v / 0.5) + 3 * math.exp(-v / 3) + 0.05 * rng.gauss(0, 1) for v in x]
+    start = time.perf_counter()
+    res = tg_app.compare_models(
+        table=_table(tg_app, X=x, Y=y), x_col="X", y_col="Y", models=["Gauss", "ExpDec1", "ExpDec2"]
+    )
+    took = time.perf_counter() - start
+    rows = {r["Model"]: r for r in res["comparison"]["data"]}
+    assert res["best_model"] == "ExpDec2"
+    assert rows["ExpDec2"]["RSS"] == pytest.approx(25, rel=0.05)
+    assert rows["ExpDec2"]["Convergence"] == rows["ExpDec1"]["Convergence"] != rows["Gauss"]["Convergence"]
+    assert took < 30, took
+
+
 def parameters_read_by_the_server():
     """The parameter names that the handler of each RPC method reads, from the C++ sources."""
     sources = [

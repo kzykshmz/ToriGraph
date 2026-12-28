@@ -160,6 +160,8 @@ protected:
 private:
     mu::Parser m_parser;
     QMap<QString, double> m_variables;
+    double *m_lastSet = nullptr; // the variable setDouble() was last called for
+    QByteArray m_lastSetName;
     QHash<const Column *, CachedColumnStats> m_columnStatsCache;
 
     static MuParserScript *s_currentInstance;
