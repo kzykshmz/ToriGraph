@@ -460,6 +460,25 @@ def test_arrow_width_is_not_rounded(app: tg.Session, tmp_path: Path, width: floa
 # -- R10 leads ----------------------------------------------------------------------------------
 
 
+def test_numeric_entity_in_a_text_survives(app: tg.Session, tmp_path: Path) -> None:
+    """R10 lead: "a&#60;b" was stored as "a<b"; "<b" was then read as a tag and disappeared."""
+    _table(app)
+    g = app.plot_xy("T", "x", ["y"])
+    g.add_text("a&#60;b &lt;c&gt; &amp; x<sup>2</sup>", x=1.5, y=4)
+
+    def draw(gr: tg.GraphProxy, name: str) -> bytes:
+        gr.export(str(tmp_path / name), dpi=100)
+        return (tmp_path / name).read_bytes()
+
+    first = draw(g, "first.png")
+    g.undo()
+    assert draw(g, "undone.png") != first
+    g.redo()
+    assert draw(g, "redone.png") == first
+    g = _reopen(app, g, tmp_path / "entity.sciprj")
+    assert draw(g, "opened.png") == first
+
+
 def test_tick_format_replaces_category_names_for_good(app: tg.Session, tmp_path: Path) -> None:
     """R10 lead: names replaced by numbers came back when the project was opened again."""
     app.create_table(name="C", data={"asRolled": [1, 2, 3, 4], "T6": [2, 4, 5, 7]})

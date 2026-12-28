@@ -386,6 +386,9 @@ QString sanitizeProjectLineField(const QString &raw, bool escapeNewlines)
     if (escapeNewlines) {
         out.replace(QLatin1String("<br>"), QLatin1String("&#60;br>"));
         out.replace(QLatin1Char('\n'), QLatin1String("&#10;"));
+    } else {
+        // The reader takes "&#60;" for an escaped "<"; typed into a text it means "&lt;".
+        out.replace(QLatin1String("&#60;"), QLatin1String("&lt;"));
     }
     out.replace(QLatin1Char('\t'), QLatin1String("&#9;"));
     static const char *const kProtectedTags[] = {
