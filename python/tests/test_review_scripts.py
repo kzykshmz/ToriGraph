@@ -270,3 +270,22 @@ def test_added_function_is_no_graph_title(app: tg.Session, tmp_path: Path, title
     assert before["layers"][0][0] == title
     assert after["layers"] == before["layers"]
     assert after["curves"] == before["curves"]
+
+
+# --- row range of a curve (R8-links-11) -----------------------------------------------------------
+
+
+def test_row_range_of_a_curve_is_noted(app: tg.Session, tmp_path: Path) -> None:
+    t = app.create_table({"x": X, "y": X}, name="C")
+    app.plot_xy(t, "x", ["y"], graph_name="G")
+    prj = tmp_path / "range.sciprj"
+    app.save_project(prj)
+    text = prj.read_text(encoding="utf-8")
+    line = re.search(r"(?m)^curve\t.*$", text)
+    assert line
+    fields = line[0].split("\t")
+    fields[-3:-1] = ["2", "6"]  # first and last row
+    prj.write_text(text.replace(line[0], "\t".join(fields)), encoding="utf-8", newline="\n")
+    app.open_project(prj, force=True)
+    before, after, notes = _replay(app, app.graph("G"), tmp_path)
+    assert len(notes) == 1 and "row" in notes[0]

@@ -4325,10 +4325,16 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
         }
         bool hasStackOffset = false;
+        // (these layers are written with the points as they are drawn)
+        const bool pointsWritten = invokeGraphIsPolarPlot(lg) || lg->isTernaryPlot();
         for (int ci = 0; ci < lg->curves(); ++ci) {
             QwtPlotCurve *c = lg->curve(ci);
             if (!c)
                 continue;
+            if (auto *dc = dynamic_cast<DataCurve *>(c)) {
+                if (!pointsWritten && dc->table() && !dc->isFullRange())
+                    noteUnreproduced(pyTr("row range of a curve (all rows are drawn)"));
+            }
             const int ct = lg->curveType(ci);
             if (ct == Graph::VectXYXY || ct == Graph::VectXYAM)
                 noteUnreproduced(pyTr("vector plot arrows (drawn as connected line segments instead)"));
