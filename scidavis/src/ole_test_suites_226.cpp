@@ -1366,6 +1366,75 @@ void commentedHeader226()
     }
 }
 
+//! Version 1.1.0 saved a formula column with the rows it had before rows were removed. Such a
+//! project opens; the surplus rows go, unless something was typed there.
+void surplusRows226(ApplicationWindow *mw)
+{
+    QTemporaryDir dir;
+    const QString prj = dir.filePath("p.sciprj");
+    Table *t = mw->newTable(QStringLiteral("T226zd"), 3, 3);
+    for (int r = 0; r < 3; ++r) {
+        t->setCell(r, 1, r + 1.0);
+        t->setCell(r, 2, 2.0 * r + 2.0);
+    }
+    t->column(0)->setFormula(Interval<int>(0, 2), QStringLiteral("B/C"));
+    check226(t->recalculate(0, false), "226zd: formula");
+    check226(mw->writeProjectFile(mw->projectFolder(), prj), "226zd: save");
+    close226(t);
+    const QByteArray good = readAll226(prj);
+    const auto open = [&](bool typed, bool huge) {
+        QByteArray text = good;
+        const int begin = text.indexOf("name=\"T226zd\"");
+        const int xml = text.lastIndexOf("<table ", begin);
+        const int sizeAt = text.lastIndexOf('\n', xml - 2) + 1;
+        const int xmlSize = text.mid(sizeAt, xml - 1 - sizeAt).toInt();
+        QByteArray body = text.mid(xml, xmlSize);
+        body.replace("end_row=\"2\"", "end_row=\"4\"");
+        int at = body.indexOf("</column>");
+        if (typed)
+            at = body.indexOf("</column>", at + 1);
+        QByteArray extra;
+        for (int r = 3; r < 5; ++r)
+            extra += "<row type=\"TypeDouble\" index=\"" + QByteArray::number(r) + "\" invalid=\""
+                    + (typed ? "no" : "yes") + "\">7.0</row>";
+        if (huge)
+            extra = "<row type=\"TypeDouble\" index=\"20000000\" invalid=\"no\">7.0</row>";
+        body.insert(at, extra);
+        text.replace(sizeAt, xml - sizeAt + xmlSize, QByteArray::number(body.size()) + "\n" + body);
+        check226(xmlSize > 1000 && writeAll226(prj, text), "226zd: write");
+        ApplicationWindow *opened = nullptr;
+        QStringList messages; // the refusal, when the window is interactive
+        drive226("226zd: open", [&]() { opened = mw->openProject(prj); },
+                 [](QDialog *dlg) { dlg->reject(); }, &messages);
+        return opened;
+    };
+    for (bool typed : { false, true }) {
+        ApplicationWindow *r = open(typed, false);
+        Table *n = r ? r->table(QStringLiteral("T226zd")) : nullptr;
+        check226(n != nullptr, "226zd: a project of version 1.1.0 does not open");
+        if (n) {
+            check226(n->numRows() == (typed ? 5 : 3), "226zd: number of rows");
+            for (int c = 0; c < 3; ++c)
+                check226(n->column(c)->rowCount() <= n->numRows(), "226zd: a longer column");
+            check226(n->cell(2, 0) == 0.5 && n->cell(2, 1) == 3.0, "226zd: values");
+            check226(!typed || n->cell(4, 1) == 7.0, "226zd: typed value lost");
+            check226(n->column(0)->formula(2) == "B/C", "226zd: formula");
+        }
+        if (r && r != mw) {
+            r->savedProject();
+            delete r;
+        }
+    }
+    ApplicationWindow *r = open(true, true); // more cells than a project may have
+    check226(!r || !r->table(QStringLiteral("T226zd"))
+                     || r->table(QStringLiteral("T226zd"))->numRows() <= 3,
+             "226zd: too many cells accepted");
+    if (r && r != mw) {
+        r->savedProject();
+        delete r;
+    }
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -1401,6 +1470,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     xyzGrid226(mw);
     slashUnits226();
     commentedHeader226();
+    surplusRows226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;
