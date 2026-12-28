@@ -36,18 +36,18 @@ CI uses the same setup. [`scripts/dev.ps1`](scripts/dev.ps1) finds Visual Studio
    micromamba create -n torigraph-dev -c conda-forge `
      qt-main=5.15 gsl "libblas=*=*netlib" "libcblas=*=*netlib" `
      muparser zlib ninja cmake sccache `
-     python=3.11 numpy pandas python-pptx pytest pytest-xdist hypothesis pillow
+     python=3.11 numpy pandas python-pptx pytest pytest-xdist hypothesis pillow pymupdf ruff
    ```
 2. Link the environment root as a `.deps` junction in the repository root:
    ```powershell
    $envDir = (micromamba run -n torigraph-dev python -c "import os; print(os.environ['CONDA_PREFIX'])").Trim()
    New-Item -ItemType Junction -Path .deps -Target $envDir
    ```
-3. Build and run verification using `scripts/dev.ps1`:
+3. Build and run verification using `scripts/dev.ps1`. `py-test` and `lint` call the `python` on your `PATH`; `micromamba run` puts the one of the environment there:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build
    powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 78
-   powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 py-test
+   micromamba run -n torigraph-dev powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 py-test
    ```
    Or configure/build directly with [`CMakePresets.json`](CMakePresets.json) (`release`, `asan`, or `debug` presets) from an MSVC x64 Developer Command Prompt:
    ```powershell

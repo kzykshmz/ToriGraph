@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+import torigraph as tg
+
 REPO = Path(__file__).resolve().parents[2]
 DEV_PS1 = REPO / "scripts" / "dev.ps1"
 POWERSHELL = shutil.which("powershell")
@@ -132,3 +134,72 @@ def test_dev_ps1_parallel_uses_a_work_queue(tmp_path):
 
     recorded = dict(ln.split() for ln in times.read_text("ascii").splitlines())
     assert int(recorded["36"]) >= 4000
+
+
+def _python_stub(folder: Path) -> dict:
+    """An environment whose ``python`` only writes its arguments and TORIGRAPH_EXE to calls.txt."""
+    folder.mkdir()
+    (folder / "python.cmd").write_text(
+        f'@echo %*>>"{folder}\\calls.txt"\n@echo [%TORIGRAPH_EXE%]>>"{folder}\\calls.txt"\n@exit /b 0\n', "ascii"
+    )
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("TORIGRAPH_EXE", "PATH")}
+    return dict(env, PATH=f"{folder};{os.environ['PATH']}")
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="needs Windows PowerShell")
+def test_dev_ps1_py_test_needs_the_chosen_build(tmp_path):
+    """Without ToriGraph.exe in -BuildDir the tests ran against any other installed ToriGraph."""
+    env = _python_stub(tmp_path / "stub")
+    calls = tmp_path / "stub" / "calls.txt"
+    build = tmp_path / "build"
+    res = _run_dev("py-test", "-BuildDir", str(build), env=env)
+    assert res.returncode != 0 and not calls.exists(), res.stdout + res.stderr
+    assert "not found" in res.stdout + res.stderr
+
+    (build / "scidavis").mkdir(parents=True)
+    exe = build / "scidavis" / "ToriGraph.exe"
+    exe.write_bytes(b"")
+    for flags, slow in (((), False), (("-Slow",), True)):
+        res = _run_dev("py-test", "-BuildDir", str(build), *flags, env=env)
+        assert res.returncode == 0, res.stdout + res.stderr
+        args, used = calls.read_text("mbcs").splitlines()[-2:]
+        assert used.strip().lower() == f"[{exe}]".lower()
+        assert ("not slow" in args) is not slow
+
+
+def test_dev_ps1_gate_runs_the_slow_tests():
+    """The tests marked slow ran neither in CI nor in any command."""
+    gate = re.search(r'^    "gate" \{(.*?)^    \}', DEV_PS1.read_text("utf-8"), re.M | re.S)
+    assert gate and re.search(r"py-test .*-Slow", gate.group(1))
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="needs Windows PowerShell")
+@pytest.mark.parametrize(
+    "wheels, newest", [(("1.9.0", "1.10.0", "1.1.0"), "1.10.0"), (("1.10.0", "1.10.2", "1.2.0.dev1"), "1.10.2")]
+)
+def test_sdk_installer_takes_the_newest_wheel(tmp_path, wheels, newest):
+    """The wheels were compared as text: 1.9.0 was taken instead of 1.10.0."""
+    env = _python_stub(tmp_path / "stub")
+    (tmp_path / "sdk" / "wheels").mkdir(parents=True)
+    for version in wheels:
+        (tmp_path / "sdk" / "wheels" / f"torigraph-{version}-py3-none-any.whl").write_bytes(b"")
+    cmd = [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
+    cmd += [str(REPO / "scripts" / "install-python-sdk.ps1"), "-SdkDir", str(tmp_path / "sdk")]
+    cmd += ["-PythonExe", str(tmp_path / "stub" / "python.cmd")]
+    subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=60)
+    calls = (tmp_path / "stub" / "calls.txt").read_text("mbcs")
+    assert re.findall(r"torigraph-(.*?)-py3", calls) == [newest]
+
+
+def test_graph_query_gadget_sends_known_parameters_only():
+    """GraphProxy.query_gadget('delta_cursor') warned that its own parameter 'type' was ignored."""
+
+    class _Session:
+        def call(self, method, **params):
+            return method, params
+
+    graph = tg.GraphProxy(_Session(), "Graph1")
+    assert graph.query_gadget("delta_cursor", create_table=True) == (
+        "gadget.query",
+        {"graph": "Graph1", "create_table": True},
+    )

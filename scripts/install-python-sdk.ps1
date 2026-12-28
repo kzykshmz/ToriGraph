@@ -93,7 +93,10 @@ if (-not (Test-Path $SdkDir)) {
 $wheelDir = Join-Path $SdkDir "wheels"
 $wheelFile = $null
 if (Test-Path $wheelDir) {
-    $wheelFile = Get-ChildItem -Path $wheelDir -Filter "torigraph-*.whl" | Sort-Object Name -Descending | Select-Object -First 1
+    # Compare the versions as numbers: as text, 1.9.0 comes after 1.10.0.
+    $wheelFile = Get-ChildItem -Path $wheelDir -Filter "torigraph-*.whl" |
+        Sort-Object @{ Expression = { ($_.Name -split "-")[1] -as [version] } } -Descending |
+        Select-Object -First 1
 }
 
 if ($wheelFile) {

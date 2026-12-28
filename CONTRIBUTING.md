@@ -34,7 +34,7 @@ Run them as `powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 <command>`
 | `test -Parallel` | run all C++ suites in several processes |
 | `asan -Suite 78` | the same with AddressSanitizer, in `build-asan/` |
 | `smoke` | start the real program and close it |
-| `py-test` | Python tests without the slow ones |
+| `py-test` | Python tests without the slow ones (`-Slow` adds them, as `gate` does) |
 | `lint` | version, glossary, C++/Qt rules, documentation, Ruff |
 | `format` | format the C++ files you changed |
 | `cppcheck -Files <file>`, `tidy -Files <file>` | static analysis |
@@ -89,7 +89,7 @@ Tests are in `python/tests/`. Mark them where it applies:
 | Marker | Meaning |
 |---|---|
 | `app` | needs `ToriGraph.exe`; skipped if it is not found |
-| `slow` | long; `py-test` leaves it out |
+| `slow` | long; only `gate` and `py-test -Slow` run it |
 | `gui` | opens a visible window |
 | `visual` | compares pictures (needs Pillow and PyMuPDF) |
 | `fuzz` | random input with Hypothesis |
