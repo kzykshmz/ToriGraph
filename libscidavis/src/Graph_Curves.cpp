@@ -47,6 +47,7 @@
 #include "BoxCurve.h"
 #include "QwtHistogram.h"
 #include "VectorCurve.h"
+#include "SafeLinearScaleEngine.h"
 #include "ScaleDraw.h"
 #include "ColorButton.h"
 #include "PatternBox.h"
@@ -1833,29 +1834,13 @@ void Graph::layOutCategoryAxes()
                             }
                         }
                     }
-                    const bool isInvCat = d_plot->axisScaleEngine(a)
-                            && d_plot->axisScaleEngine(a)->testAttribute(
-                                    QwtScaleEngine::Inverted);
                     QwtValueList catMaj;
                     for (auto it = catMap.constBegin(); it != catMap.constEnd(); ++it)
                         catMaj += double(it.key());
-                    QwtValueList emptyTicks;
-                    QwtValueList catTicks[QwtScaleDiv::NTickTypes];
-                    catTicks[QwtScaleDiv::MinorTick] = emptyTicks;
-                    catTicks[QwtScaleDiv::MediumTick] = emptyTicks;
-                    catTicks[QwtScaleDiv::MajorTick] = catMaj;
-                    QwtScaleEngine *catEng = new QwtLinearScaleEngine();
-                    QwtScaleDiv catDiv(cLo, cHi, catTicks);
-                    if (isInvCat) {
-                        catEng->setAttribute(QwtScaleEngine::Inverted);
-                        catDiv.invert();
-                    }
                     d_plot->setAxisMaxMinor(a, 0);
                     d_plot->setMinorTicksType(a, ScaleDraw::None);
                     d_plot->setAxisMaxMajor(a, qMax(8, catMap.size() + 2));
-                    d_plot->setAxisScale(a, isInvCat ? cHi : cLo, isInvCat ? cLo : cHi, 1.0);
-                    d_plot->setAxisScaleEngine(a, catEng);
-                    d_plot->setAxisScaleDiv(a, catDiv);
+                    setCategoryScale(a, catMaj, cLo, cHi);
 
                     const int opp = (a == QwtPlot::xBottom) ? QwtPlot::xTop
                             : (a == QwtPlot::yLeft)         ? QwtPlot::yRight
@@ -5244,8 +5229,12 @@ void Graph::syncPointColorBar()
     // Only a new bar switches the axis on; a bar hidden through the axis stays hidden.
     if (!d_point_colorbar_active && !d_plot->axisEnabled(axis))
         d_plot->enableAxis(axis, true);
+    // Until now the axis followed the left one, also its logarithm and its break.
+    if (!sw->isColorBarEnabled())
+        d_plot->setAxisScaleEngine(axis, createSafeLinearScaleEngine());
     d_point_colorbar_active = true;
     sw->setColorBarEnabled(true);
+    refreshAxisBreakIndicator(axis);
     sw->setColorMap(QwtDoubleInterval(lo, hi), map);
     d_plot->setAxisScale(axis, lo, hi);
     if (!spec.colorBarTitle.isEmpty())

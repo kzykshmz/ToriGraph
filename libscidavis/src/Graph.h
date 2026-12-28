@@ -1248,6 +1248,11 @@ public:
     };
 
     void setAxisBreak(int axis, const AxisBreakSpec &spec);
+    //! The places of the names of a category axis; empty when the user has set another step.
+    QwtValueList categoryTicks(int axis) const;
+    //! Gives a category axis the range from \a lo to \a hi with one tick at each of \a ticks. A
+    //! break of the axis stays: the ticks between its limits are left out.
+    void setCategoryScale(int axis, const QwtValueList &ticks, double lo, double hi);
     //! Most major ticks of an axis with a break: few beside large numbers.
     int breakAxisMaxMajor(int axis);
     AxisBreakSpec axisBreak(int axis) const;

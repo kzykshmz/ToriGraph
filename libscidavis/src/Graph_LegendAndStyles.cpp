@@ -4252,20 +4252,11 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
         QwtValueList catMaj;
         for (auto it = catMap.constBegin(); it != catMap.constEnd(); ++it)
             catMaj += double(it.key());
-        QwtValueList emptyTicks;
-        QwtValueList catTicks[QwtScaleDiv::NTickTypes];
-        catTicks[QwtScaleDiv::MinorTick] = emptyTicks;
-        catTicks[QwtScaleDiv::MediumTick] = emptyTicks;
-        catTicks[QwtScaleDiv::MajorTick] = catMaj;
-        QwtScaleEngine *newCatEng = new QwtLinearScaleEngine();
-        QwtScaleDiv newCatDiv(curLo, neededCatHi, catTicks);
         setToriAxisUserLocked(d_plot, QwtPlot::yLeft, true);
         d_plot->setAxisMaxMinor(QwtPlot::yLeft, 0);
         d_plot->setMinorTicksType(QwtPlot::yLeft, ScaleDraw::None);
         d_plot->setAxisMaxMajor(QwtPlot::yLeft, qMax(8, catMap.size() + 2));
-        d_plot->setAxisScale(QwtPlot::yLeft, curLo, neededCatHi, 1.0);
-        d_plot->setAxisScaleEngine(QwtPlot::yLeft, newCatEng);
-        d_plot->setAxisScaleDiv(QwtPlot::yLeft, newCatDiv);
+        setCategoryScale(QwtPlot::yLeft, catMaj, curLo, neededCatHi);
         updateSecondaryAxis(QwtPlot::yRight);
         d_zoomer[0]->setZoomBase();
         d_plot->replot();

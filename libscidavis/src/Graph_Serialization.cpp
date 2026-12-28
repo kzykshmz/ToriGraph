@@ -1955,7 +1955,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                 : ((i == QwtPlot::yRight) ? QwtPlot::yLeft : -1);
         const bool useMirrorBreak = (!d_axis_breaks[i].enabled && primaryMirror >= 0
                                      && g->axisBreak(primaryMirror).enabled
-                                     && !g->hasColorScaleOnAxis(i));
+                                     && !g->hasCurveOnAxis(i) && !g->hasColorScaleOnAxis(i));
         const AxisBreakSpec &activeBreak =
                 d_axis_breaks[i].enabled ? d_axis_breaks[i] : g->axisBreak(qMax(0, primaryMirror));
 
