@@ -8967,4 +8967,5 @@ Worksheet %1 cannot have %2 rows and %3 columns: a project file holds at most 25
 Leave both limits empty: the range follows the data.	両方を空欄にすると、範囲がデータに合わせて変わります。
 Shapiro-Wilk W (N > 5000: p approximate)	Shapiro-Wilk W (N > 5000: p は近似値)
 A normality test needs at least 3 values that are not all equal.	正規性検定には、すべて同じではない 3 個以上の値が必要です。
+Note: an empty statistic is infinite (no variation within the groups).	注: 空欄の統計量は無限大です (群内にばらつきがありません)。
 Passing-Bablok regression uses every pair of points and supports at most %1 rows (%2 found). Use a part of the rows.	Passing-Bablok 回帰は点のすべての組を使うため、扱えるのは %1 行までです (%2 行ありました)。一部の行を使ってください。

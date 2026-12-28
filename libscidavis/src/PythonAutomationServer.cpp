@@ -2143,7 +2143,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "table:str=''; col:int|str=0; method:str='grubbs'[grubbs|gesd|dixon]; alpha:float=0.05; max_outliers:int=5; mask_outliers:bool=false",
       "app.outlier(tbl, 'Strength', mask_outliers=True)" },
     { "stats.anova_oneway", "stats", "Session.anova_oneway(table=None, cols=None, *, posthoc='holm', graph=None, add_brackets=None)",
-      "Run one-way ANOVA with Tukey HSD / Holm / Games-Howell / Dunnett pairwise comparisons and optional significance brackets.",
+      "Run one-way ANOVA with Tukey HSD / Holm / Games-Howell / Dunnett pairwise comparisons and optional significance brackets. A statistic that is infinite (no variation within the groups) is null, with a 'notice'.",
       "table:str=''; cols:list=null; posthoc:str='holm'[holm|tukey|games_howell|dunnett]; control:int|str=null; graph:str=''; add_brackets:bool=null; layer:int=null",
       "app.anova_oneway(tbl, ['A', 'B', 'C'])" },
     { "stats.anova_twoway", "stats",

@@ -168,9 +168,30 @@ public:
                                               const QString &curveTitle,
                                               double confLevel = 0.95,
                                               bool predictionEllipse = false);
+    //! The numbers of the one-way ANOVA sheet. A statistic is infinite when its groups have no
+    //! variation; the sheet leaves that cell empty.
+    struct GroupComparisonResult
+    {
+        double fStatistic = 0.0;
+        double pValue = 1.0;
+        int dfBetween = 0;
+        int dfWithin = 0;
+        struct Pair
+        {
+            QString groupA, groupB;
+            double meanDiff = 0.0;
+            double se = 0.0;
+            double statistic = 0.0;
+            double df = 0.0;
+            double pRaw = 1.0;
+            double pAdj = 1.0;
+        };
+        QVector<Pair> pairs;
+    };
     static Table *runGroupComparisonAndAnnotate(ApplicationWindow *app, Table *srcTable,
                                                 const QStringList &colNames,
-                                                Graph *annotateGraph = nullptr);
+                                                Graph *annotateGraph = nullptr,
+                                                GroupComparisonResult *resultOut = nullptr);
     static MultiLayer *plotROCCurve(ApplicationWindow *app, Table *srcTable,
                                     const QString &stateCol, const QString &scoreCol,
                                     double *aucOut = nullptr);

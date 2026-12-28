@@ -386,6 +386,56 @@ def test_normality_of_equal_values_has_no_statistics(tg_app):
 
 
 # --------------------------------------------------------------------------------------------------
+# Groups without variation: no invented t = 1e6 or F = 1e12
+# --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("posthoc", ["holm", "tukey", "games_howell", "dunnett"])
+def test_anova_of_constant_groups_has_no_invented_numbers(tg_app, posthoc):
+    t = _table(tg_app, c1=[5.0] * 6, c2=[5.1] * 6, c3=[5.2] * 6)
+    res = tg_app.anova_oneway(t, ["c1", "c2", "c3"], posthoc=posthoc)
+    assert (res["f_statistic"], res["p_value"]) == (None, 0.0)
+    assert "no variation" in res["notice"]
+    rows = res["report"]["data"]
+    assert len(res["comparisons"]) == (2 if posthoc == "dunnett" else 3)
+    for c, row in zip(res["comparisons"], rows[1:]):
+        assert (c["statistic"], c["p_raw"], c["p_adj"]) == (None, 0.0, 0.0)
+        assert row["Statistic"] is None and row["p_adj"] == 0.0
+    assert rows[0]["Statistic"] is None and rows[0]["p_value"] == 0.0
+    assert rows[-1]["Statistic"] is None and rows[-1]["p_value"] is None  # the note
+
+
+@pytest.mark.parametrize("posthoc", ["holm", "tukey", "games_howell", "dunnett"])
+def test_anova_reply_is_the_report_sheet(tg_app, posthoc):
+    """One constant group among three: the reply computed its own numbers without rounding limits."""
+    t = _table(tg_app, A=[5.1] * 6, B=[5.0, 5.2, 5.3, 4.9, 5.1, 5.4], C=[6.1, 6.0, 6.3, 6.2, 5.9, 6.1])
+    res = tg_app.anova_oneway(t, ["A", "B", "C"], posthoc=posthoc)
+    rows = res["report"]["data"]
+    assert rows[0]["Statistic"] == pytest.approx(res["f_statistic"], rel=1e-12)
+    for c, row in zip(res["comparisons"], rows[1:]):
+        assert abs(row["Statistic"]) == pytest.approx(c["statistic"], rel=1e-12)
+        assert row["df1" if posthoc == "holm" else "df2"] == pytest.approx(c["df"], rel=1e-12)
+        assert (row["p_value"], row["p_adj"]) == pytest.approx((c["p_raw"], c["p_adj"]), rel=1e-12)
+        if posthoc == "holm":  # a t test has one number of degrees of freedom
+            assert row["df2"] is None
+
+
+def test_anova_of_equal_groups_is_not_significant(tg_app):
+    t = _table(tg_app, c1=[5.1] * 4, c2=[5.1] * 4)
+    res = tg_app.anova_oneway(t, ["c1", "c2"])
+    assert (res["f_statistic"], res["p_value"]) == (0.0, 1.0)
+    assert (res["comparisons"][0]["statistic"], res["comparisons"][0]["p_value"]) == (0.0, 1.0)
+    assert "notice" not in res
+
+
+def test_anova_twoway_of_constant_cells(tg_app):
+    rows = [(a, b, 5.0 + 0.1 * a + 0.2 * b) for a in (1, 2) for b in (1, 2) for _ in range(3)]
+    rep, res = _anova(tg_app, rows)
+    assert (res["f_factor_a"], res["p_factor_a"]) == (None, 0.0) and "no variation" in res["notice"]
+    assert (rep["A"]["f"], rep["A"]["p"]) == (None, 0.0) and rep["AB"]["p"] == 1.0
+
+
+# --------------------------------------------------------------------------------------------------
 # FFT
 # --------------------------------------------------------------------------------------------------
 
