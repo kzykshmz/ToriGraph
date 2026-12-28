@@ -41,4 +41,4 @@ Press `F1` in the app to open the [Quick Guide](../manual/index.en.html), which 
 
 ## License and policies
 
-[License and trademarks](licensing.md) · [Credits](credits.md) · [Third-party libraries](../THIRD_PARTY_LICENSES.md) · [ChangeLog](../ChangeLog.md) · [Security](../SECURITY.md) · [Code of conduct](../CODE_OF_CONDUCT.md)
+[License and trademarks](licensing.md) · [Citing ToriGraph](licensing.md#citing-torigraph) · [Credits](credits.md) · [Third-party libraries](../THIRD_PARTY_LICENSES.md) · [ChangeLog](../ChangeLog.md) · [Security](../SECURITY.md) · [Code of conduct](../CODE_OF_CONDUCT.md)

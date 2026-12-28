@@ -25,6 +25,14 @@ ToriGraph は SciDAVis を元にした派生ソフトウェアです。SciDAVis 
 
 元の開発者の一覧は [クレジット](credits.md) にあります。
 
+## 論文などで引用するとき
+
+引用用の論文や DOI は、今のところ案内していません。名前、使った版、アドレスを書いてください。例：
+
+> ToriGraph, version 1.1.0, Kazuyuki Shimizu / ToriGraph Project (2026). https://github.com/kzykshmz/ToriGraph
+
+版は **ヘルプ → ToriGraph について** か、`ToriGraph.exe --version` で確かめられます。
+
 ## 無保証
 
 ToriGraph はフリーソフトウェアです。Free Software Foundation が発行した GNU General Public License の第 2 版、またはそれ以降の版の条件のもとで、再配布や改変ができます。

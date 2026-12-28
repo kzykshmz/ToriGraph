@@ -306,9 +306,9 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.paired_plot(table, col_a, col_b, *, before_col, after_col, wilcoxon)`<br><sub>stats.paired_plot</sub> | 対応のある 2 群の前後比較図。対になった点を線で結び、平均と標準誤差、対応のある検定の p 値を付ける |
 | `app.bland_altman(table, col_a, col_b)`<br><sub>stats.bland_altman</sub> | Bland-Altman 図 |
 | `app.passing_bablok(table, x_col, y_col, *, lambda=1, plot=True)`<br><sub>stats.passing_bablok</sub> | Passing-Bablok・Deming 回帰。10,000 行まで |
-| `app.weibull(table, col, *, censor_col, three_param, mle, plot, censor_coding)`<br><sub>stats.weibull</sub> | ワイブル解析（打ち切り、3 母数も可）。破壊か打ち切りかの欄が空の行と、読めない語の行は除く。`censor_coding`：`0`、`1` |
+| `app.weibull(table, col, *, censor_col, three_param, mle, plot, censor_coding)`<br><sub>stats.weibull</sub> | ワイブル解析（打ち切り、3 母数も可）。破壊か打ち切りかの欄が空の行と、読めない語の行は除く。`censor_coding`：`0`（1 = 破壊、0 = 打ち切り。省略時）、`1`（0 = 破壊、1 = 打ち切り）。[例](../docs/features-and-analysis.ja.md#破壊と打ち切り) |
 | `app.probability_plot(table, col, *, distribution="lognormal", position, return_period, plot)`<br><sub>stats.probability_plot</sub> | 対数正規・グンベルの確率プロット（最大欠陥寸法など）`distribution`：`lognormal`、`gumbel`。`position`：`median`、`mean`、`hazen`、`blom` |
-| `app.kaplan_meier(table, time_col, event_col, *, group_col)`<br><sub>stats.kaplan_meier</sub> | Kaplan-Meier 生存曲線とログランク検定。`event_col` は 1（発生）と 0（打ち切り）か、`failed`、`censored` などの語 |
+| `app.kaplan_meier(table, time_col, event_col, *, group_col)`<br><sub>stats.kaplan_meier</sub> | Kaplan-Meier 生存曲線とログランク検定。`event_col` は 1（発生）と 0（打ち切り）か、`failed`、`censored` などの[語](../docs/features-and-analysis.ja.md#破壊と打ち切り) |
 | `app.roc(table, state_col, score_cols, *, score_col, plot=True)`<br><sub>stats.roc</sub> | ROC 曲線と AUC |
 | `app.pca(table, cols, *, standardize=True, biplot=True)`<br><sub>stats.pca</sub> | 主成分分析 |
 | `app.correlation(table, cols, *, method="pearson", plot_heatmap=True)`<br><sub>stats.correlation</sub> | 相関行列（Pearson、Spearman）`method`：`pearson`、`spearman` |

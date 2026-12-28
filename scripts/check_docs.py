@@ -8,6 +8,7 @@ Checks:
   3. RPC methods, ToriGraph.exe options and TORIGRAPH_* variables named in the docs exist in the source.
   4. The defaults given in python/API*.md are those of app.describe_api (which
      python/tests/test_describe_api_defaults.py compares with what the server does).
+  5. Menu paths in bold (**File → Import**) use names that the program shows in that language.
 
 Not checked: 3rdparty/, ChangeLog.md and the dated development records in docs/.
 """
@@ -263,10 +264,64 @@ def check_defaults() -> List[str]:
     return errors
 
 
+def menu_name(text: str) -> str:
+    """A menu name without its access key, dots and spaces, which the docs may write differently."""
+    text = re.sub(r"\(&\w\)", "", text).replace("&", "")
+    return re.sub(r"[\s.…]+", "", text)
+
+
+def check_menus(docs: List[str], files: Set[str]) -> List[str]:
+    """Each part of a bold menu path must be a text of the program, in Japanese a translation in use."""
+    literal = r'(?:u8)?"(?:[^"\\\n]|\\.)*"'
+    joined = rf"{literal}(?:\s*{literal})*"
+    pair = rf"({joined})\s*\)?\s*,\s*(?:\w+(?:::\w+)*\(\s*)?({joined})"  # also QStringLiteral("...")
+
+    def decode(source: str) -> str:
+        body = "".join(re.findall(r'"((?:[^"\\\n]|\\.)*)"', source))
+        if "\\" not in body:
+            return body
+        body = re.sub(r"\\u([0-9A-Fa-f]{4})", lambda m: chr(int(m[1], 16)), body)
+        raw = re.sub(rb"\\x([0-9A-Fa-f]{2})", lambda m: bytes([int(m[1], 16)]), body.encode("utf-8"))
+        return re.sub(r"\\(.)", r"\1", raw.decode("utf-8", "replace"))
+
+    english: Set[str] = set()
+    in_code: Dict[str, Set[str]] = {}
+    for rel in files:
+        if rel.startswith("libscidavis/src/") and rel.endswith((".cpp", ".h")):
+            text = read(rel)
+            english |= {menu_name(decode(m)) for m in re.findall(joined, text)}
+            if text.isascii() and "\\x" not in text:
+                continue  # no Japanese in this file
+            for m in re.finditer(pair, text):
+                ja = decode(m[2])
+                if not ja.isascii():
+                    in_code.setdefault(decode(m[1]), set()).add(menu_name(ja))
+    # A translation registered in the code replaces the one in the dictionary.
+    japanese = {name for names in in_code.values() for name in names}
+    for line in read("libscidavis/src/i18n/ja_dictionary.tsv").splitlines():
+        cells = line.split("\t")
+        if len(cells) > 1 and not line.startswith("#") and cells[0] not in in_code:
+            japanese.add(menu_name(cells[1]))
+    if len(english) < 1000 or len(japanese) < 1000:
+        return ["scripts/check_docs.py: cannot read the texts of the program"]
+    windows = {menu_name(n) for n in ("More info", "Run anyway", "詳細情報", "実行")}  # not ToriGraph's
+    errors: List[str] = []
+    for rel in docs:
+        is_md = rel.endswith(".md")
+        for no, line in enumerate(without_fences(read(rel)) if is_md else read(rel).splitlines(), 1):
+            for path in re.findall(r"\*\*([^*]+→[^*]+)\*\*" if is_md else r"<b>([^<]+→[^<]+)</b>", line):
+                known = english if path.isascii() or re.sub(r"[→…–]", "", path).isascii() else japanese
+                for part in html.unescape(path).split("→"):
+                    if menu_name(part) not in known | windows:
+                        errors.append(f"{rel}:{no}: no such menu name: {part.strip()}")
+    return errors
+
+
 def main() -> int:
     files = set(repo_files())
     docs = [f for f in sorted(files) if f.endswith((".md", ".html")) and not EXCLUDED.match(f)]
     errors = check_links(docs, files) + check_pairs(docs, files) + check_names(docs, files) + check_defaults()
+    errors += check_menus(docs, files)
     for err in errors:
         print(err)
     if errors:

@@ -61,7 +61,7 @@ Double-click the `F(x)=` row of a column header, or press `Ctrl+Q`, and type a f
 - You can put text such as `ND` in a numeric column. The column stays numeric and calculations skip that cell.
 - **Convert to Matrix** turns empty cells and text into missing values, not into 0. A 3D surface has a hole there. Contour and heat maps fill a small gap with the mean of the neighbouring cells, and leave only the inside of a larger gap (3 × 3 cells or more) blank.
 - A value you type or paste into a cell, or write from Python, replaces the formula of that cell. The other rows keep it.
-- Fits, smoothing, interpolation and integration started from the menus are calculated again when the data changes, with the settings of the first time. Choose automatic, manual or off under **Analysis → Recalculation**. Fits made from Python are not; run them again.
+- Fits, smoothing, interpolation and integration started from the menus are calculated again when the data changes, with the settings of the first time. Choose automatic, manual or off under **Analysis → Recalculation**. Fits and average curves made from Python are not; run them again.
 - The worksheets a fit makes for residuals, peak integration and parameters are not recalculated. When the data have changed, their label shows `[Stale]`. Run the fit again.
 - A fit in a project saved by 1.1.0 or earlier is recalculated without its weights and limits. Make it again once.
 
@@ -109,10 +109,12 @@ Use **Analysis → Peaks and Baseline**. In Python use `analyze_peaks`, or `batc
 | Item | Choices |
 |---|---|
 | Peak shape | `Gauss` (default in Python), `GaussAmp`, `Lorentz`, `PseudoVoigt`, `Voigt`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `DoniachSunjic` |
-| Baseline | `none`, `constant`, `linear` (default in Python), `als` (a smooth curve is found for you), `anchors` (points set by hand). The `y0` of a peak in the results is the height of this baseline under the peak |
+| Baseline | `none`, `constant`, `linear` (default in Python), `als` (a smooth curve below the peaks, found for you), `anchors` (points set by hand). The `y0` of a peak in the results is the height of this baseline under the peak |
 | Shape of `PseudoVoigt`, `Voigt`, `PearsonVII` | fitted in Python and in **Batch Peak Analysis** (one value for all peaks). In the Peak Analyzer you enter it (μ = 0.5, m = 2 at first), or tick the box that fits μ |
 | Tail of `EMG` (and of `Asym2Sig` in the dialog) | not fitted; in X units (`tail_tau` in Python). "Auto" is half the typical peak width |
 | Also | automatic peak finding, spin-orbit doublets for XPS, 2D peaks in a matrix (`m.analyze_2d_peaks()`) |
+
+In spite of its name, `als` is not asymmetric least squares. It lowers each point step by step to the straight line between its neighbours and smooths the result (the SNIP method). Under a wide peak it cannot follow a curved background: a test with a peak of area 30 gave 41 on a background that bulges upwards and 28 on a hollow one. Compare with `anchors` when the area matters.
 
 ## 5. Materials analysis
 
@@ -131,9 +133,29 @@ Use **Analysis → Materials Analysis**.
 | VASP results | density of states, band structure, band gap | `plot_vasp_dos`, `plot_vasp_bands`, `plot_vasp_band_dos` |
 | Weibull analysis, probability plot | Weibull modulus, estimate of the maximum defect size and so on | `weibull`, `probability_plot` |
 
-- The Weibull analysis supports the correction of JIS R 1625 / ISO 20501. Its status column can hold 0 and 1, or words that begin with `fail`, `cens` or `susp` (suspended). A row with an empty or unknown status is left out, with a note.
+- The Weibull analysis supports the correction of JIS R 1625 / ISO 20501. With three parameters the threshold always comes from the regression line, also when you choose maximum likelihood (`mle=True`).
 - If a tensile curve contains unloading and reloading, those loops are left out of the tensile and work-hardening analysis. A warning tells you how many points were left out.
-- Give the stress column a unit. It is needed to report Young's modulus in GPa; an unknown unit is treated as MPa, with a warning.
+- Give the stress column a unit, or write it in the column name or the axis title, as in `Stress (ksi)`. It is needed to report Young's modulus in GPa. Without any unit MPa is assumed, usually without a warning; an unknown unit is treated as MPa, with a warning.
+
+### Failed or censored
+
+A specimen that did not break (a run-out, or a test you stopped) is *censored*. Say in a status column which specimens these are.
+
+| Status column | Failed | Censored |
+|---|---|---|
+| Weibull, as it comes (`censor_coding=0`) | 1 | 0 |
+| Weibull, with `censor_coding=1` | 0 | 1 |
+| Survival curve (Kaplan-Meier) | 1 | 0 |
+| Words, in both | `failed`, `event`, `dead` | `censored`, `suspended`, `right`, `alive` |
+
+```python
+S = [210, 250, 270, 300, 310, 330, 325, 345, 400, 410]
+t = app.create_table({"S": S, "status": ["failed"] * 6 + ["censored"] * 4})
+r = app.weibull(t, "S", censor_col="status", mle=True)
+print(r["beta"], r["censored_count"])  # 4.11, 4
+```
+
+Check `censored_count`. If you write the same data as 0 = failed and 1 = censored and leave out `censor_coding=1`, the count is 6 and the modulus becomes 13.7 instead of 4.1. Words are safer, but only the English ones above are read. The Weibull analysis leaves out a row with an empty or unknown status and says so.
 
 ## 6. Signal processing and curve maths
 
@@ -170,13 +192,14 @@ Use the **Statistics** menu.
 | Correlation, principal components, clustering | `correlation`, `pca`, `clustering` |
 | Confidence ellipse, ROC curve, survival curve | `confidence_ellipse`, `roc`, `kaplan_meier` |
 
-**Statistics on Rows** in the menu uses the selected columns, or all numeric columns except X and errors. `tbl.row_stats()` always uses all numeric columns, X included.
-
-In a two-way ANOVA, a combination of factors without data changes how the main effects are calculated (Type II sums of squares). The heading of the result table then says "empty cells: Type II SS".
-
-An empty statistic with a note means that it is infinite: the values within each group do not vary.
-
-Above 5000 values, the p value of the Shapiro-Wilk test is approximate, and normality is decided by the Anderson-Darling test. Passing-Bablok regression takes at most 10,000 rows, because it uses every pair of points; use a part of the rows if you have more.
+- **Statistics on Rows** in the menu uses the selected columns, or all numeric columns except X and errors. `tbl.row_stats()` always uses all numeric columns, X included.
+- In a two-way ANOVA, a combination of factors without data changes how the main effects are calculated (Type II sums of squares). The heading of the result table then says "empty cells: Type II SS".
+- An empty statistic with a note means that it is infinite: the values within each group do not vary.
+- Mann-Whitney and Wilcoxon: the p value is always the normal approximation, corrected for ties and continuity. With fewer than about 10 values it can differ from the exact one, for example 0.044 instead of 0.039 for 9 pairs. Say "normal approximation" when you report it.
+- Normality: `anderson_darling_a2` is A*², which is A² × (1 + 0.75/n + 2.25/n²). It has no p value below 8 values. `ks_p` is the Lilliefors p value, for a mean and standard deviation taken from the data. It needs 5 values.
+- Above 5000 values, the p value of the Shapiro-Wilk test is approximate, and normality is decided by the Anderson-Darling test.
+- With only one group, the survival curve has nothing to compare and `log_rank_p` is 1.
+- Passing-Bablok regression takes at most 10,000 rows, because it uses every pair of points; use a part of the rows if you have more.
 
 ## 8. Gadgets and digitizer
 

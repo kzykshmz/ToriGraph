@@ -13,7 +13,7 @@ Find your problem in the table and follow the link.
 | A file does not open, text is garbled, decimal commas or dates are read wrongly | [Loading data](#loading-data) |
 | The wheel does not zoom, you are stuck in a mode, a plot button shows only a message | [Using the window](#using-the-window) |
 | Axis labels are missing, text sizes or 3D graphs look wrong | [Display](#display) |
-| Saving or exporting fails, EPS is not written, you want to reset the settings | [Saving and settings](#saving-and-settings) |
+| ToriGraph closed before you saved, saving or exporting fails, EPS is not written, you want to reset the settings | [Saving and settings](#saving-and-settings) |
 | Python cannot start ToriGraph, or shows a warning | [Python](#python) |
 | Results or pictures differ from an older version, a formula column is empty | [Changes from older versions](#changes-from-older-versions) |
 
@@ -118,6 +118,12 @@ Japanese text is drawn in BIZ UDPGothic. Japanese Windows 10 / 11 has it. On oth
 - For papers, export on a PC that has BIZ UDPGothic.
 
 ## Saving and settings
+
+**ToriGraph closed unexpectedly before you saved**
+Start it again. If there is a recovery copy, ToriGraph asks **Restore unsaved work?** Choose **Restore**, check the project and save it. Your project file does not change until you save. **Decide Later** asks again at the next start.
+
+- A copy is made every 15 minutes if something has changed, so the last minutes can be lost. Set the interval in **Preferences**, "Create a recovery copy every".
+- No copy is made for a ToriGraph started from Python. Call `app.save_project("work.sciprj")` in the script.
 
 **An export at a high resolution is refused**
 An image can have at most 200 million pixels. The message names the highest dpi that is possible for the page. PDF and SVG do not have this limit.

@@ -120,6 +120,19 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 | Error band | **Insert → Add Error Band...** | `g.add_error_band(0, "SD")` | `alpha=64` (0 to 255) |
 | (a), (b) labels | Inspector **Overall**, "Panel Labels" | `g.set_panel_labels()` | `placement` is `outside_top_left` (default) or `inside_top_left` |
 
+### Superscripts, subscripts, italics and Greek letters
+
+| You want | In an axis title | In any text (title, legend, note, label) |
+|---|---|---|
+| s⁻¹, m<sup>1/2</sup> | `s^{-1}`, `m^{1/2}` | `s<sup>-1</sup>` |
+| H₂O | `H_{2}O` | `H<sub>2</sub>O` |
+| *T* in italics | `<i>T</i>` | `<i>T</i>` |
+| σ, ε, ° | type the character | type the character |
+
+- Put the braces in. `H_2O` without them lowers "2O".
+- The tags also work in a column name, and from there in the legend: `t.set_meta("y", long_name="H<sub>2</sub>O")`.
+- In the window, double-click the text. The bar above it has buttons for italics, X², X₂ and Greek letters.
+
 ## 5. Page and layout
 
 | To do this | GUI | Python | Default / choices |
@@ -207,11 +220,24 @@ In the GUI use **Analysis → Nonlinear Curve Fit...** (`Ctrl+Y`) and **Analysis
 | `"instrumental"` | Instrumental (Associated Y Error) | 1/σ²; σ comes from the error bars or `weight_col` |
 | `"dataset"` | Instrumental (Arbitrary Column) | 1/σ²; needs `weight_col` |
 | `"statistical"` | Statistical | 1/\|Y\|; a point with Y = 0 gets the weight of the smallest other \|Y\| |
-| `"proportional"` | Proportional | 1/Y² |
+| `"proportional"` | Proportional | 1/Y²; a point with Y = 0 is left out, and `r["notes"]` says so |
 | `"variance"` | Variance | 1/s²; pass s² as `weight_col` |
 | `"direct"` | Direct Weighting | the column itself; needs `weight_col` |
 
 The result is a dictionary: `r["r2"]`, `r["slope"]`, `r["slope_se"]` for a line, `r["params"]` and `r["errors"]` for polynomial and nonlinear fits. `r["weighting"]` tells you which weighting was used. Points with an empty or masked weight or error are left out.
+
+### Leaving out an outlier
+
+Mask the point. The value stays in the table and the graph marks it with a red cross, but fits and statistics leave it out.
+
+| To do this | GUI | Python |
+|---|---|---|
+| Mask one point | right-click it, **Mask This Data Point**; or **Data → Data Masking → Mask Data Points (Click)** (`Ctrl+Shift+M`) | `t.mask_rows(2, "y")` (rows count from 0) |
+| Mask an area | **Data → Data Masking → Mask Region (ROI)** | `g.mask_region(2.5, 3.5, 20, 40)` |
+| Find outliers by a test and mask them | **Statistics → Descriptive Statistics → Outlier Test (Grubbs / ESD / Dixon)...** | `app.outlier(t, "y", mask_outliers=True)` |
+| Remove the masks | **Data → Data Masking → Clear All Masks on Graph** | `g.clear_masks()`, `t.clear_masks()` |
+
+A fit made from Python before the masking does not change. Run it again.
 
 ## 9. Launch options
 

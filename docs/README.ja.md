@@ -43,4 +43,4 @@ ToriGraph の説明書を、やりたいことから探すためのページで�
 
 ## ライセンスなど
 
-[ライセンスと商標](licensing.ja.md) · [クレジット](credits.md) · [第三者ライブラリ](../THIRD_PARTY_LICENSES.md) · [変更履歴](../ChangeLog.md) · [セキュリティ](../SECURITY.md) · [行動規範](../CODE_OF_CONDUCT.md)
+[ライセンスと商標](licensing.ja.md) · [引用のしかた](licensing.ja.md#論文などで引用するとき) · [クレジット](credits.md) · [第三者ライブラリ](../THIRD_PARTY_LICENSES.md) · [変更履歴](../ChangeLog.md) · [セキュリティ](../SECURITY.md) · [行動規範](../CODE_OF_CONDUCT.md)
