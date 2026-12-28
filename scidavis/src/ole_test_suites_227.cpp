@@ -2411,6 +2411,59 @@ void testOwnScaleOfRightAxis227(ApplicationWindow *mw)
     close227(ml);
     close227(t);
 }
+
+// 227ao: a tick number stands at its tick after the break has moved, and on a linked axis after
+//        its parent has become logarithmic
+void testNumbersAtTheirTicks227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Break"), { 1, 2, 3, 4, 5, 6 }, { 1, 2, 3, 4, 5, 6 });
+    auto check = [](Graph *g, int axis, const QString &what) {
+        const Plot *p = g->plotWidget();
+        const QwtScaleMap labels = p->axisScaleDraw(axis)->map();
+        const QwtScaleMap canvas = p->canvasMap(axis);
+        const QwtScaleDiv *div = p->axisScaleDiv(axis);
+        auto place = [&](const QwtScaleMap &map, double v) {
+            const double from = map.xTransform(div->lowerBound());
+            return (map.xTransform(v) - from) / (map.xTransform(div->upperBound()) - from);
+        };
+        for (double v : div->ticks(QwtScaleDiv::MajorTick)) {
+            check227(std::fabs(place(labels, v) - place(canvas, v)) < 1e-6,
+                     QStringLiteral("227ao: %1: number %2 at %3, its tick at %4")
+                             .arg(what).arg(v).arg(place(labels, v)).arg(place(canvas, v)));
+        }
+    };
+    for (bool names : { false, true }) {
+        MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+        Graph *g = ml->activeGraph();
+        g->setScale(QwtPlot::xBottom, 0, 7, names ? 0.0 : 1.0);
+        if (names)
+            g->setCategoryLabels(QwtPlot::xBottom, { "a", "b", "c", "d", "e", "f" });
+        Graph::AxisBreakSpec brk;
+        brk.enabled = true;
+        brk.breakFrom = 2.3;
+        brk.breakTo = 4.7;
+        for (double pos : { 0.3, 0.7, 0.72 }) {
+            brk.positionPct = pos;
+            g->setAxisBreak(QwtPlot::xBottom, brk);
+            for (int axis : { int(QwtPlot::xBottom), int(QwtPlot::xTop) })
+                check(g, axis, QStringLiteral("names %1, break at %2, axis %3")
+                                       .arg(names).arg(pos).arg(axis));
+        }
+        close227(ml);
+    }
+
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    Graph *g = ml->activeGraph();
+    g->setScale(QwtPlot::xBottom, 109, 901);
+    Graph *top = ml->addLinkedLayer(g);
+    top->setLinkedParentLayer(g, 2, QStringLiteral("log10(x)"), 0, QString());
+    for (int type : { 0, 1, 0 }) {
+        g->setScale(QwtPlot::xBottom, 109, 901, 0, 5, 5, type);
+        check(top, QwtPlot::xTop, QStringLiteral("linked axis, scale type %1").arg(type));
+    }
+    close227(ml);
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -2464,6 +2517,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testGapOfGroupedBars227(mw);
     testSizeOfExportedLayer227(mw);
     testOwnScaleOfRightAxis227(mw);
+    testNumbersAtTheirTicks227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

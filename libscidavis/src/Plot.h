@@ -141,6 +141,9 @@ public:
 
     void print(QPainter *, const QRect &rect,
                const QwtPlotPrintFilter & = QwtPlotPrintFilter()) const override;
+    //! QwtPlot::setAxisScaleEngine(), which leaves the tick numbers at their old places when a scale
+    //! with an axis break or a formula is replaced by another one with the same ticks.
+    void setAxisScaleEngine(int axis, QwtScaleEngine *engine);
     //! QwtPlot::updateAxes(), repeated until automatic scales fit the symbols of the curves too.
     void updateAxes();
     void updateLayout() override;

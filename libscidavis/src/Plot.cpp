@@ -2419,6 +2419,35 @@ void Plot::setTickLength(int minLength, int majLength)
     minTickLength = minLength;
 }
 
+void Plot::setAxisScaleEngine(int axis, QwtScaleEngine *engine)
+{
+    // QwtScaleWidget::setScaleDiv() ignores a new transformation if the ticks and the type are the
+    // same, and all breaks and linked scales have the type Other. A linear one in its place makes
+    // the next updateAxes() hand over the new transformation.
+    QwtScaleDraw *sd = (engine && axisValid(axis)) ? axisScaleDraw(axis) : nullptr;
+    const QwtScaleTransformation *before = sd ? sd->map().transformation() : nullptr;
+    if (before && before->type() == QwtScaleTransformation::Other) {
+        const std::unique_ptr<QwtScaleTransformation> after(engine->transformation());
+        bool moved = false;
+        if (after && after->type() == QwtScaleTransformation::Other) {
+            const QwtScaleDiv &div = sd->scaleDiv();
+            const double lo = div.lowerBound();
+            const double hi = div.upperBound();
+            for (int type = 0; type < QwtScaleDiv::NTickTypes; ++type) {
+                for (double v : div.ticks(type)) {
+                    moved = moved
+                            || std::fabs(before->xForm(v, lo, hi, 0.0, 1.0)
+                                         - after->xForm(v, lo, hi, 0.0, 1.0))
+                                    > 1e-9;
+                }
+            }
+        }
+        if (moved)
+            sd->setTransformation(new QwtScaleTransformation(QwtScaleTransformation::Linear));
+    }
+    QwtPlot::setAxisScaleEngine(axis, engine);
+}
+
 void Plot::updateAxes()
 {
     // The bounding rectangle of a curve with symbols includes their size in pixels, converted
