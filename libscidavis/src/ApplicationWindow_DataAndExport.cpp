@@ -2133,7 +2133,7 @@ void ApplicationWindow::exportGraph()
     }
 
 #if QT_VERSION >= 0x050000
-    if (safePlot2D && (ext == QLatin1String("eps") || ext == QLatin1String("ps"))) {
+    if (ext == QLatin1String("eps") || ext == QLatin1String("ps")) {
         SafeModal::warning(
                 this, tr("Warning"),
                 tr("Output in postscript format is not available for Qt5, using PDF"));
@@ -2409,6 +2409,7 @@ void ApplicationWindow::exportAllGraphs()
 
     bool confirm_overwrite = true;
     int exportedCount = 0;
+    QString dpiNotice;
     QStringList failedMessages;
     QSet<QString> usedStems;
 
@@ -2425,7 +2426,7 @@ void ApplicationWindow::exportAllGraphs()
         QString effSuffix = file_suffix;
         QString eff_ext = ext;
 #if QT_VERSION >= 0x050000
-        if (plot2D && (eff_ext == QLatin1String("eps") || eff_ext == QLatin1String("ps"))) {
+        if (eff_ext == QLatin1String("eps") || eff_ext == QLatin1String("ps")) {
             effSuffix = QStringLiteral(".pdf");
             eff_ext = QStringLiteral("pdf");
         }
@@ -2509,6 +2510,8 @@ void ApplicationWindow::exportAllGraphs()
                 });
         if (writeOk) {
             ++exportedCount;
+            if (plot3D && (eff_ext == QLatin1String("png") || eff_ext == QLatin1String("tif")))
+                dpiNotice = plot3D->exportDpiNotice(expRes);
         } else {
             failedMessages << (errMsg.isEmpty() ? file_name
                                                 : QString("%1 (%2)").arg(file_name, errMsg));
@@ -2528,9 +2531,10 @@ void ApplicationWindow::exportAllGraphs()
     } else if (statusBar()) {
         statusBar()->showMessage(
                 tr("Exported %1 graph(s) to %2")
-                        .arg(exportedCount)
-                        .arg(QDir::toNativeSeparators(output_dir)),
-                4000);
+                                .arg(exportedCount)
+                                .arg(QDir::toNativeSeparators(output_dir))
+                        + (dpiNotice.isEmpty() ? QString() : QLatin1Char(' ') + dpiNotice),
+                dpiNotice.isEmpty() ? 4000 : 12000);
     }
 }
 
@@ -3118,8 +3122,7 @@ static void copyGraph3DForPowerPoint(ApplicationWindow *app, Graph3D *g3d, bool 
 #ifdef Q_OS_WIN
     QImage fb;
     if (g3d->sp) {
-        g3d->sp->makeCurrent();
-        fb = g3d->sp->grabFramebuffer();
+        fb = g3d->renderExportImage(300); // not the pixels of its window
     }
     SciDAVisOle::OleCopyResult res = SciDAVisOle::copyImageForPowerPoint(app, fb, g3d->name());
     if (!res.ok && !res.staticFallbackOnClipboard) {

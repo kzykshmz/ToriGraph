@@ -2696,7 +2696,7 @@ void Graph3D::print()
     if (dlgGuard.ptr->exec()) {
         if (!self || !dlgGuard.ptr)
             return;
-        const QImage img = renderExportImage(nullptr, 96);
+        const QImage img = renderExportImage(96);
         if (!self)
             return;
         if (!img.isNull()) {
@@ -2713,7 +2713,7 @@ void Graph3D::copyImage()
 {
     if (!sp)
         return;
-    QImage fb = renderExportImage(nullptr, 96);
+    QImage fb = renderExportImage(300);
     if (fb.isNull())
         return;
 #ifdef Q_OS_WIN
@@ -2755,8 +2755,7 @@ bool Graph3D::exportImageChecked(const QString &fileName, int quality, bool tran
         return false;
     }
     try {
-        int effDpi = 300;
-        QImage im = renderExportImage(&effDpi, dpi);
+        QImage im = renderExportImage(dpi);
         if (im.isNull()) {
             setGraph3DExportError(errOut, tr("Could not render the 3D plot."));
             return false;
@@ -2772,7 +2771,12 @@ bool Graph3D::exportImageChecked(const QString &fileName, int quality, bool tran
                 }
             }
             im = rgba;
-        } else if (im.hasAlphaChannel()) {
+        }
+        // JPEG and BMP have no transparency: they are written on white, as 2D graphs are.
+        const QString suffix = QFileInfo(fileName).suffix().toLower();
+        const bool opaqueFormat = suffix == QLatin1String("jpg") || suffix == QLatin1String("jpeg")
+                || suffix == QLatin1String("bmp");
+        if ((!transparent || opaqueFormat) && im.hasAlphaChannel()) {
             QImage flat(im.size(), QImage::Format_RGB32);
             flat.fill(Qt::white);
             QPainter fp(&flat);
@@ -3865,7 +3869,30 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
 }
 } // namespace
 
-QImage Graph3D::renderExportImage(int *effDpiOut, int dpiOverride)
+double Graph3D::exportDpi(int dpi) const
+{
+    const int propDpi = property("export_dpi").toInt();
+    const int rawDpi = (dpi > 0) ? dpi : (propDpi >= 72 ? propDpi : 300);
+    const double wanted = qBound(72, rawDpi, 600);
+    const int maxDim = (sp && sp->width() > 0 && sp->height() > 0) ? qMax(sp->width(), sp->height())
+                                                                   : 600;
+    if (maxDim * wanted / 96.0 > 3200.0)
+        return 96.0 * qMax(1.0, 3200.0 / double(maxDim));
+    return wanted;
+}
+
+QString Graph3D::exportDpiNotice(int dpi) const
+{
+    const int real = qRound(exportDpi(dpi));
+    if (dpi <= 0 || real == dpi)
+        return QString();
+    return tr("The 3D picture gets %1 dpi instead of %2 (3D graphs: 72 to 600 dpi, at most 3200 "
+              "pixels on the longer side).")
+            .arg(real)
+            .arg(dpi);
+}
+
+QImage Graph3D::renderExportImage(int dpi)
 {
     if (!sp)
         return QImage();
@@ -3873,17 +3900,13 @@ QImage Graph3D::renderExportImage(int *effDpiOut, int dpiOverride)
         sp->resize(600, 480);
 
     const QSize origSize = sp->size();
-    const int propDpi = property("export_dpi").toInt();
-    const int rawDpi = (dpiOverride > 0) ? dpiOverride : propDpi;
-    const int effDpi = (rawDpi >= 72)
-            ? qMin(rawDpi, 600)
-            : ((dpiOverride > 0) ? qBound(72, dpiOverride, 600) : 300);
-    double renderScale = double(effDpi) / 96.0;
-    const int maxDim = qMax(origSize.width(), origSize.height());
-    if (maxDim * renderScale > 3200.0)
-        renderScale = qMax(1.0, 3200.0 / double(maxDim));
-    const QSize targetSize(qMax(100, qRound(origSize.width() * renderScale)),
-                           qMax(100, qRound(origSize.height() * renderScale)));
+    const double effDpi = exportDpi(dpi);
+    const double renderScale = effDpi / 96.0;
+    const QSize imageSize(qMax(100, qRound(origSize.width() * renderScale)),
+                          qMax(100, qRound(origSize.height() * renderScale)));
+    // On a scaled display the widget holds dpr pixels per unit of its size.
+    const double dpr = sp->devicePixelRatioF();
+    const QSize targetSize(qRound(imageSize.width() / dpr), qRound(imageSize.height() / dpr));
 
     const bool prevIgnoreFonts = ignoreFonts;
     const double origMeshLw = sp->meshLineWidth();
@@ -3913,7 +3936,7 @@ QImage Graph3D::renderExportImage(int *effDpiOut, int dpiOverride)
         QResizeEvent rev(sp->size(), origSize);
         QCoreApplication::sendEvent(sp, &rev);
         (void)sp->grabFramebuffer();
-        scaleFonts(renderScale);
+        scaleFonts(renderScale); // drawn in pixels, whatever the display scale
         if (origMeshLw > 0.0)
             sp->setMeshLineWidth(origMeshLw * renderScale);
         if (scaleScatterDots)
@@ -3944,7 +3967,7 @@ QImage Graph3D::renderExportImage(int *effDpiOut, int dpiOverride)
     ignoreFonts = prevIgnoreFonts;
 
     if (!hasRendered3DForeground(im, bgCol)) {
-        const QSize fbSize(qMax(320, targetSize.width()), qMax(240, targetSize.height()));
+        const QSize fbSize(qMax(320, imageSize.width()), qMax(240, imageSize.height()));
         im = renderFallback3DImage(
                 fbSize, renderScale, sp, col_, d_matrix.data(), func, worksheet.data(),
                 plotAssociation, style_, pointStyle, pointSize, d_base_zoom, alpha, bgCol, axesCol,
@@ -3952,11 +3975,10 @@ QImage Graph3D::renderExportImage(int *effDpiOut, int dpiOverride)
                 normalizePlot3DFont(xAxisLabelFont(), 11), title, labels, scaleType, legendOn);
     }
 
-    const int dpm = qRound(double(effDpi) / 0.0254);
+    const int dpm = qRound(effDpi / 0.0254);
+    im.setDevicePixelRatio(1.0);
     im.setDotsPerMeterX(dpm);
     im.setDotsPerMeterY(dpm);
-    if (effDpiOut)
-        *effDpiOut = effDpi;
     return im;
 }
 
@@ -3984,7 +4006,7 @@ bool Graph3D::exportToFileChecked(const QString &fileName, QString *errOut)
             return false;
         }
         try {
-            const QImage im = renderExportImage(nullptr);
+            const QImage im = renderExportImage();
             if (im.isNull()) {
                 setGraph3DExportError(errOut, tr("Could not render the 3D plot."));
                 return false;
@@ -4089,7 +4111,7 @@ bool Graph3D::exportVectorImpl(const QString &fileName, const QString &fileType,
             title.clear();
             sp->setTitle(QString());
         }
-        const QImage hiImg = renderExportImage(nullptr, kPdfRenderDpi);
+        const QImage hiImg = renderExportImage(kPdfRenderDpi);
         if (!savedTitle.isEmpty()) {
             title = savedTitle;
             sp->setTitle(savedTitle);
@@ -4171,7 +4193,7 @@ bool Graph3D::exportVectorImpl(const QString &fileName, const QString &fileType,
         if (needSvgFallback) {
             // Fallback for software OpenGL environments (e.g. QT_OPENGL=software / RDP / CI)
             // where legacy GL2PS feedback buffers cannot read from opengl32sw.dll contexts.
-            const QImage fbImg = renderExportImage(nullptr, 150);
+            const QImage fbImg = renderExportImage(150);
             const int w = qMax(200, sp->width() > 0 ? sp->width() : fbImg.width());
             const int h = qMax(160, sp->height() > 0 ? sp->height() : fbImg.height());
             QByteArray pngBytes;

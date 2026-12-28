@@ -46,6 +46,8 @@
 #include "NonLinearFit.h"
 #include "OriginStyleUiManager.h"
 #include "Plot3DDialog.h"
+#include "Graph3D.h"
+#include "PptxExport.h"
 #include "PlotDialog.h"
 #include "PythonAutomationServer.h"
 #include "RecalcEngine.h"
@@ -68,9 +70,11 @@
 #include <QTableWidget>
 #include <QUndoStack>
 #include <QStyleOptionButton>
+#include <QTemporaryDir>
 #include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
+#include <QtEndian>
 
 #include <functional>
 
@@ -2465,6 +2469,94 @@ void damagedSettings228()
                                     .absolutePath(),
                  qPrintable(QStringLiteral("228aj: usage log of a private profile: %1")
                                     .arg(log->filePath())));
+
+
+Graph3D *surface241(ApplicationWindow *w)
+{
+    Graph3D *g = w->newPlot3D(QStringLiteral("sin(x)*cos(y)"), -5, 5, -5, 5, -1, 1);
+    g->resize(900, 640);
+    w->activateSubWindow(g);
+    pump228();
+    return g;
+}
+
+// 241a: a picture of a 3D graph has the size of the graph at every resolution (600 dpi was cut to
+// 3200 pixels, but still marked 600 dpi), and JPEG and BMP are never transparent, i.e. black.
+void pictures3D241(ApplicationWindow *w)
+{
+    QTemporaryDir tmp;
+    const QDir dir(tmp.path());
+    Graph3D *g = surface241(w);
+    const double widthMm = g->sp->width() * 25.4 / 96.0;
+    check228(g->sp->width() > 512, "241a: the 3D window is too small for the test");
+    for (int dpi : { 72, 300, 600, 1200 }) {
+        const QString file = dir.filePath(QStringLiteral("d%1.png").arg(dpi));
+        check228(g->exportImageChecked(file, 100, false, nullptr, dpi), "241a: export");
+        const QImage im(file);
+        const double mm = im.width() * 1000.0 / im.dotsPerMeterX();
+        check228(std::fabs(mm - widthMm) < 0.6,
+                 qPrintable(QStringLiteral("241a: %1 dpi: %2 mm instead of %3").arg(dpi).arg(mm).arg(widthMm)));
+    }
+    g->setColors(Qt::black, Qt::black, Qt::black, Qt::black, QColor(255, 255, 200), Qt::black);
+    for (const char *suffix : { "jpg", "bmp", "png", "tif" }) {
+        const QString file = dir.filePath(QStringLiteral("t.") + QLatin1String(suffix));
+        check228(g->exportImageChecked(file, 100, true), "241a: transparent export");
+        const QColor corner = QImage(file).pixelColor(2, 2);
+        const bool opaque = QByteArray(suffix) == "jpg" || QByteArray(suffix) == "bmp";
+        check228(opaque ? corner == QColor(Qt::white) : corner.alpha() == 0,
+                 qPrintable(QStringLiteral("241a: background of %1: %2").arg(QLatin1String(suffix),
+                                                                           corner.name(QColor::HexArgb))));
+    }
+
+    // On a slide: the size of the window, at 300 dpi.
+    ToriGraphPptx::SlideItem item;
+    QString err;
+    check228(ToriGraphPptx::buildSlideItem(w, g, &item, &err), "241a: slide item");
+    check228(std::fabs(item.widthHm / 100.0 - widthMm) < 0.6, "241a: size on the slide");
+    const int png = item.previewBytes.indexOf("\x89PNG");
+    const int width = png < 0 ? 0 : qFromBigEndian<int>(item.previewBytes.constData() + png + 16);
+    check228(width == qRound(g->sp->width() * 300.0 / 96.0),
+             qPrintable(QStringLiteral("241a: %1 pixels on the slide").arg(width)));
+    g->askOnCloseEvent(false);
+    w->closeWindow(g);
+}
+
+// 241b: the export dialog says that a 3D picture cannot have the chosen resolution, and "*.eps"
+// gives a PDF and a message, as for 2D graphs (software OpenGL wrote an empty page).
+void export3D241(ApplicationWindow *w)
+{
+    QTemporaryDir tmp;
+    const QDir dir(tmp.path());
+    Graph3D *g = surface241(w);
+    QString info300, info600;
+    const QStringList messages = runDialog228([&]() { QMetaObject::invokeMethod(w, "exportGraph"); },
+                                              [&](QDialog *d) {
+        auto *dlg = qobject_cast<ImageExportDialog *>(d);
+        check228(dlg, "241b: export dialog");
+        if (!dlg)
+            return d->reject();
+        dlg->selectFilter(QStringLiteral("*.png"));
+        dlg->setResolution(300);
+        info300 = dlg->infoText();
+        dlg->setResolution(600);
+        info600 = dlg->infoText();
+        dlg->setDirectory(dir.path());
+        dlg->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))->setText(QStringLiteral("s.eps"));
+        d->accept();
+    });
+    const int real = qRound(3200.0 / g->sp->width() * 96.0);
+    const QString notice = Graph3D::tr("The 3D picture gets %1 dpi instead of %2 (3D graphs: 72 to 600 "
+                                       "dpi, at most 3200 pixels on the longer side).")
+                                   .arg(real).arg(600);
+    check228(info600.contains(notice) && !info300.contains(QLatin1String("3200")),
+             qPrintable(QStringLiteral("241b: size text: ") + info600));
+    check228(messages == QStringList{ ApplicationWindow::tr(
+                     "Output in postscript format is not available for Qt5, using PDF") },
+             qPrintable(QStringLiteral("241b: messages: ") + joined228(messages)));
+    check228(dir.entryList(QDir::Files) == QStringList{ QStringLiteral("s.pdf") },
+             qPrintable(QStringLiteral("241b: files: ") + joined228(dir.entryList(QDir::Files))));
+    g->askOnCloseEvent(false);
+    w->closeWindow(g);
 }
 
 //! Runs the blocks of one suite in a window of each language.
@@ -2562,5 +2654,7 @@ int runSuite241ReviewGuiPlotButtons(ApplicationWindow *mw)
         axisTitleFamily228(w);
         if (lang == QLatin1String("en")) // no texts in it
             dialogLosesWindow228(w);
+        pictures3D241(w);
+        export3D241(w);
     });
 }

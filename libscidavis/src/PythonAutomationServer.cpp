@@ -1847,7 +1847,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Clear all masked points on one curve or all curves on a layer.",
       "graph:str=''; curve:int|str=null; layer:int=null", "g.clear_masks()" },
     { "graph.export", "graph", "GraphProxy.export(path, dpi=None, transparent=False, *, format=None, quality=None)",
-      "Export 2D or 3D graph to PDF, SVG, EMF, PNG, TIFF, JPEG or BMP. The format follows the extension of path unless format is given; dpi is the page dpi of the graph when left out. EPS / PS cannot be written: such a request gives a PDF at path + '.pdf' and a warning.",
+      "Export 2D or 3D graph to PDF, SVG, EMF, PNG, TIFF, JPEG or BMP. The format follows the extension of path unless format is given; dpi is the page dpi of the graph when left out (3D graphs: 72 to 600 dpi, at most 3200 pixels on the longer side, with a warning when that is not dpi). EPS / PS cannot be written: such a request gives a PDF at path + '.pdf' and a warning.",
       "graph:str=''; path:str*; dpi:int=null; transparent:bool=false; format:str=''[pdf|svg|emf|png|tif|tiff|jpg|jpeg|bmp]; quality:int=100",
       "g.export('figure1.pdf', dpi=600)" },
     { "graph.copy_image", "graph", "GraphProxy.copy_image(dpi=300)",

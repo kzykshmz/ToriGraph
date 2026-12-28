@@ -521,7 +521,7 @@ void applyPlotLevelConvenienceParams(Graph *g, const QJsonObject &params)
     Plot *plt = g->plotWidget();
     if (params.contains(QStringLiteral("title")) && !params.value(QStringLiteral("title")).isNull()) {
         const QString titleTxt = optionalJsonString(params, QStringLiteral("title"));
-        g->setTitle(titleTxt);
+        g->setTitle(Graph::convertTypedScriptShorthand(titleTxt));
         QFont tf(QStringLiteral("Arial"), 12, QFont::Normal, false);
         tf.setHintingPreference(QFont::PreferNoHinting);
         g->setTitleFont(tf);

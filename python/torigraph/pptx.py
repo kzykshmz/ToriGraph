@@ -23,7 +23,7 @@ import tempfile
 import warnings
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
 from .client import BatchReadError, ToriGraphError, _abs_path
 
@@ -804,13 +804,13 @@ def _top_level_cnvpr(shape_el: Any) -> Optional[Any]:
     return cnv_list[0] if cnv_list else None
 
 
-def _find_shape_element_on_slide(
+def _shape_elements_on_slide(
     sp_tree: Any,
     *,
     shape_name: Optional[str] = None,
     graph_name: Optional[str] = None,
-) -> Optional[Any]:
-    """Locate a shape of ``sp_tree`` matching ``shape_name`` or ToriGraph alt_text.
+) -> Iterator[Any]:
+    """The shapes of ``sp_tree`` matching ``shape_name`` or ToriGraph alt_text.
 
     Shapes directly on the slide come first, then those inside groups (``<p:grpSp>``).
 
@@ -834,15 +834,17 @@ def _find_shape_element_on_slide(
         descr = cnv.get("descr", "")
         if shape_name is not None:
             if nm == shape_name or descr == shape_name:
-                return child
+                yield child
         elif graph_name is not None:
             if descr == target_alt or nm == target_ole_name or nm == target_alt:
-                return child
+                yield child
     for group in sp_tree.findall(f"{{{P_NS}}}grpSp"):
-        found = _find_shape_element_on_slide(group, shape_name=shape_name, graph_name=graph_name)
-        if found is not None:
-            return found
-    return None
+        yield from _shape_elements_on_slide(group, shape_name=shape_name, graph_name=graph_name)
+
+
+def _find_shape_element_on_slide(sp_tree: Any, shape_name: str) -> Optional[Any]:
+    """The first shape of ``sp_tree`` with this name, or ``None``."""
+    return next(_shape_elements_on_slide(sp_tree, shape_name=shape_name), None)
 
 
 def _group_axis_transforms(el: Any) -> List[Tuple[float, float, float, float]]:
@@ -870,11 +872,20 @@ def _group_axis_transforms(el: Any) -> List[Tuple[float, float, float, float]]:
     return out
 
 
-def _shape_slide_rect_emu(el: Any) -> Optional[Tuple[int, int, int, int]]:
+def _placeholder_rect_emu(slide: Any, el: Any) -> Optional[Tuple[int, int, int, int]]:
+    """Place of a placeholder without a position of its own: that of its layout or master."""
+    for ph in slide.placeholders:
+        if ph._element is el:
+            rect = (ph.left, ph.top, ph.width, ph.height)
+            return None if None in rect else rect
+    return None
+
+
+def _shape_slide_rect_emu(slide: Any, el: Any) -> Optional[Tuple[int, int, int, int]]:
     """Like :func:`_extract_shape_xfrm_emu`, in slide coordinates for a shape inside a group."""
     rect = _extract_shape_xfrm_emu(el)
     if rect is None:
-        return None
+        return _placeholder_rect_emu(slide, el)
     x, y, w, h = map(float, rect)
     for sx, tx, sy, ty in _group_axis_transforms(el):
         x, y, w, h = sx * x + tx, sy * y + ty, sx * w, sy * h
@@ -1857,6 +1868,8 @@ def export_graphs_to_pptx(
           named placeholder shapes on the specified 1-based slide(s), preserving Z-order and box.
         - ``True``: idempotently update previously embedded ``alt_text="torigraph:<graph_name>"``
           OLE shapes in-place (preserving user-resized slide geometry unless ``box`` is given).
+          One occurrence in ``graphs`` updates one copy, in slide order; copies left over are
+          named in ``warnings``.
     dpi:
         Target render resolution (36..2400).
     overwrite:
@@ -2103,21 +2116,13 @@ def export_graphs_to_pptx(
         for target_snum, target_sname in named_replace_targets:
             if target_snum is not None:
                 cand_slide, _ = _resolve_1based_slide(prs, target_snum)
-                if (
-                    _find_shape_element_on_slide(
-                        cand_slide.shapes._spTree, shape_name=target_sname
-                    )
-                    is None
-                ):
+                if _find_shape_element_on_slide(cand_slide.shapes._spTree, target_sname) is None:
                     raise KeyError(
                         f"Target shape {target_sname!r} not found on slide {target_snum}."
                     )
             else:
                 if not any(
-                    _find_shape_element_on_slide(
-                        cand_slide.shapes._spTree, shape_name=target_sname
-                    )
-                    is not None
+                    _find_shape_element_on_slide(cand_slide.shapes._spTree, target_sname) is not None
                     for cand_slide in prs.slides
                 ):
                     raise KeyError(
@@ -2405,16 +2410,12 @@ def export_graphs_to_pptx(
                 matched_el = None
                 if target_snum is not None:
                     cand_slide, cand_snum = _resolve_1based_slide(prs, target_snum)
-                    matched_el = _find_shape_element_on_slide(
-                        cand_slide.shapes._spTree, shape_name=target_sname
-                    )
+                    matched_el = _find_shape_element_on_slide(cand_slide.shapes._spTree, target_sname)
                     if matched_el is not None:
                         matched_slide, matched_snum = cand_slide, cand_snum
                 else:
                     for s_i, cand_slide in enumerate(prs.slides, start=1):
-                        el = _find_shape_element_on_slide(
-                            cand_slide.shapes._spTree, shape_name=target_sname
-                        )
+                        el = _find_shape_element_on_slide(cand_slide.shapes._spTree, target_sname)
                         if el is not None:
                             matched_slide, matched_snum, matched_el = cand_slide, s_i, el
                             break
@@ -2435,7 +2436,7 @@ def export_graphs_to_pptx(
                             l_e, t_e, w_e, h_e, slide_w, slide_h, center=False
                         )
                 elif explicit_scale_f is not None:
-                    anchor = _shape_slide_rect_emu(matched_el) or _compute_grid_cell_emu(
+                    anchor = _shape_slide_rect_emu(matched_slide, matched_el) or _compute_grid_cell_emu(
                         slide_w, slide_h, 1, 1, 0
                     )
                     l_e, t_e, w_e, h_e = _scaled_rect_emu(
@@ -2445,7 +2446,7 @@ def export_graphs_to_pptx(
                         l_e, t_e, w_e, h_e, slide_w, slide_h, anchor_rect=anchor, center=False
                     )
                 else:
-                    orig_xfrm = _shape_slide_rect_emu(matched_el)
+                    orig_xfrm = _shape_slide_rect_emu(matched_slide, matched_el)
                     if orig_xfrm is not None:
                         l_e, t_e, w_e, h_e = _fit_aspect_inside_box(
                             orig_xfrm[0],
@@ -2485,26 +2486,27 @@ def export_graphs_to_pptx(
             # Mode B / C: Idempotent `alt_text="torigraph:<graph>"` in-place update,
             # explicit `slide=` overlay, or paginated `per_slide` new-slide grid!
             pending_indices: List[int] = []
+            # The copies of each graph found in the deck: a graph given twice replaces two.
+            copies: Dict[str, List[Tuple[int, Any, Any]]] = {}
             for idx, item in enumerate(built_items):
                 if auto_replace_alt and len(prs.slides) > 0:
-                    search_slides: List[Tuple[int, Any]] = []
-                    if slide is not None:
-                        s_obj, s_num = _resolve_1based_slide(prs, slide)
-                        search_slides.append((s_num, s_obj))
-                    else:
-                        search_slides = list(enumerate(prs.slides, start=1))
+                    if item["graph_name"] not in copies:
+                        search_slides: List[Tuple[int, Any]] = []
+                        if slide is not None:
+                            s_obj, s_num = _resolve_1based_slide(prs, slide)
+                            search_slides.append((s_num, s_obj))
+                        else:
+                            search_slides = list(enumerate(prs.slides, start=1))
+                        copies[item["graph_name"]] = [
+                            (s_num, s_obj, el)
+                            for s_num, s_obj in search_slides
+                            for el in _shape_elements_on_slide(
+                                s_obj.shapes._spTree, graph_name=item["graph_name"]
+                            )
+                        ]
 
-                    found_pair: Optional[Tuple[int, Any, Any]] = None
-                    for s_num, s_obj in search_slides:
-                        el = _find_shape_element_on_slide(
-                            s_obj.shapes._spTree, graph_name=item["graph_name"]
-                        )
-                        if el is not None:
-                            found_pair = (s_num, s_obj, el)
-                            break
-
-                    if found_pair is not None:
-                        s_num, s_obj, existing_el = found_pair
+                    if copies[item["graph_name"]]:
+                        s_num, s_obj, existing_el = copies[item["graph_name"]].pop(0)
                         cur_box = per_graph_boxes[idx] if per_graph_boxes is not None else single_box
                         clamped_orig_cm = None
                         if cur_box is not None:
@@ -2517,7 +2519,7 @@ def export_graphs_to_pptx(
                                     l_e, t_e, w_e, h_e, slide_w, slide_h, center=False
                                 )
                         elif explicit_scale_f is not None:
-                            anchor = _shape_slide_rect_emu(existing_el) or _compute_grid_cell_emu(
+                            anchor = _shape_slide_rect_emu(s_obj, existing_el) or _compute_grid_cell_emu(
                                 slide_w, slide_h, 1, 1, 0
                             )
                             l_e, t_e, w_e, h_e = _scaled_rect_emu(
@@ -2527,7 +2529,7 @@ def export_graphs_to_pptx(
                                 l_e, t_e, w_e, h_e, slide_w, slide_h, anchor_rect=anchor, center=False
                             )
                         else:
-                            orig_xfrm = _shape_slide_rect_emu(existing_el)
+                            orig_xfrm = _shape_slide_rect_emu(s_obj, existing_el)
                             if orig_xfrm is not None:
                                 ox, oy, ow, oh = orig_xfrm
                                 old_ar = float(ow) / float(max(1, oh))
@@ -2579,6 +2581,16 @@ def export_graphs_to_pptx(
                     warnings.warn(msg, UserWarning, stacklevel=2)
 
                 pending_indices.append(idx)
+
+            for g_nm, left_over in copies.items():
+                if left_over:
+                    nums = ", ".join(str(n) for n in sorted({n for n, _, _ in left_over}))
+                    msg = (
+                        f"replace=True: '{g_nm}' is in the presentation more than once; the copy on "
+                        f"slide {nums} was not updated. Name the graph once per copy, or use slide=."
+                    )
+                    warn_list.append(msg)
+                    warnings.warn(msg, UserWarning, stacklevel=2)
 
             # Place remaining graphs onto explicit `slide` OR newly appended `per_slide` slides
             if pending_indices:

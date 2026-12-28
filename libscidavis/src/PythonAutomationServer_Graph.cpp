@@ -168,7 +168,6 @@
 #include <QTableView>
 #include <QTcpServer>
 #include <QTcpSocket>
-#include <QTemporaryFile>
 #include <QTextCharFormat>
 #include <QTextCodec>
 #include <QTextCursor>
@@ -5183,61 +5182,15 @@ void sanitizeAllProjectFunctionCurves(ApplicationWindow *app)
 }
 
 namespace {
-QImage captureGraph3DWithFallback(Graph3D *g3d, int dpi = 0)
+//! The 3D graph as the PNG export draws it, not the pixels of its window.
+QImage captureGraph3D(Graph3D *g3d, int dpi)
 {
-    QImage fb;
     QPointer<Graph3D> g3dGuard(g3d);
     if (!g3dGuard)
-        return fb;
+        return QImage();
     g3dGuard->update();
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    if (!g3dGuard)
-        return fb;
-    if (dpi == 0 && g3dGuard->sp) {
-        g3dGuard->sp->makeCurrent();
-        if (!g3dGuard)
-            return fb;
-        fb = g3dGuard->sp->grabFramebuffer();
-    }
-    if (!g3dGuard)
-        return fb;
-    bool hasFg = false;
-    if (!fb.isNull() && fb.width() >= 16 && fb.height() >= 16) {
-        const QImage p = fb.convertToFormat(QImage::Format_ARGB32);
-        const QRgb bg = p.pixel(0, 0);
-        const int bgR = qRed(bg), bgG = qGreen(bg), bgB = qBlue(bg);
-        const int sx = std::max(1, p.width() / 48);
-        const int sy = std::max(1, p.height() / 48);
-        int hits = 0;
-        for (int y = 0; y < p.height() && !hasFg; y += sy) {
-            const QRgb *ln = reinterpret_cast<const QRgb *>(p.constScanLine(y));
-            for (int x = 0; x < p.width(); x += sx) {
-                const QRgb px = ln[x];
-                if (qAlpha(px) > 16
-                    && std::max({ std::abs(qRed(px) - bgR), std::abs(qGreen(px) - bgG),
-                                  std::abs(qBlue(px) - bgB) })
-                            > 8) {
-                    if (++hits >= 12) {
-                        hasFg = true;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    if (!hasFg && g3dGuard) {
-        QTemporaryFile tmpPng(
-                QDir::temp().filePath(QStringLiteral("torigraph_3dcap_XXXXXX.png")));
-        if (tmpPng.open()) {
-            const QString tmpPath = tmpPng.fileName();
-            tmpPng.close();
-            if (g3dGuard)
-                g3dGuard->exportImage(tmpPath, 100, false, dpi);
-            fb.load(tmpPath);
-            QFile::remove(tmpPath);
-        }
-    }
-    return fb;
+    return g3dGuard ? g3dGuard->renderExportImage(dpi) : QImage();
 }
 } // namespace
 
@@ -5251,7 +5204,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 ? params.value(QStringLiteral("title")).toString()
                 : params.value(QStringLiteral("text")).toString();
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Set Plot Title"));
-        g->setTitle(txt);
+        g->setTitle(Graph::convertTypedScriptShorthand(txt));
         double pt = 12.0;
         if (g->plotWidget() && g->plotWidget()->title().font().pointSizeF() > 0.0)
             pt = g->plotWidget()->title().font().pointSizeF();
@@ -7534,6 +7487,12 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             if (actW->inherits("Graph3D"))
                 targetG3D = static_cast<Graph3D *>(actW);
         }
+        const bool isVectorPsRequest =
+                (effExt == QStringLiteral("eps") || effExt == QStringLiteral("ps"));
+        const QString fallbackPdfPath =
+                absPath.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive)
+                ? absPath
+                : (absPath + QStringLiteral(".pdf"));
         QString exportReason; // why the exporter failed, for the error message
         const auto because = [&exportReason]() {
             return exportReason.isEmpty() ? QStringLiteral(".")
@@ -7543,12 +7502,21 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             // Never delete the existing destination up-front: render into a sibling temp file
             // and atomically replace the target only after a non-empty result was produced.
             const bool is3dEmf = (effExt == QStringLiteral("emf"));
+            // eps/ps become a PDF next to the request, as for 2D graphs: gl2ps writes an empty
+            // page with software OpenGL.
+            const QString fmt3d = isVectorPsRequest ? QStringLiteral("pdf") : effExt;
+            const QString out3d = isVectorPsRequest ? fallbackPdfPath : absPath;
+            const int dpi3d = (params.contains(QStringLiteral("dpi"))
+                               && !params.value(QStringLiteral("dpi")).isNull())
+                    ? parseBoundedInt(params, QStringLiteral("dpi"), 300, 36, 2400)
+                    : 0; // 0: export_dpi of the graph, or 300
+            int realDpi = dpi3d;
             QString tmp3d;
             if (!is3dEmf) {
-                if (!ApplicationWindow::probeExportWritableNoTruncate(absPath)) {
+                if (!ApplicationWindow::probeExportWritableNoTruncate(out3d)) {
                     throwRpcRuntime(QStringLiteral(
                                             "Failed to export 3D graph to '%1': destination is not writable.")
-                                            .arg(absPath));
+                                            .arg(out3d));
                 }
                 const QDir dst3d = fi.dir();
                 for (int attempt = 0; attempt < 16 && tmp3d.isEmpty(); ++attempt) {
@@ -7585,18 +7553,13 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 cleanup3dTemp();
                 throwRpcRuntime(QStringLiteral("3D graph window was closed during export."));
             }
-            if (effExt == QStringLiteral("pdf")) {
-                (void)targetG3dGuard->exportVectorChecked(tmp3d, effExt, &exportReason);
-            } else if (effExt == QStringLiteral("svg") || effExt == QStringLiteral("eps")
-                       || effExt == QStringLiteral("ps")) {
-                (void)targetG3dGuard->exportVectorChecked(tmp3d, effExt, &exportReason);
+            if (dpi3d > 0 && fmt3d != QStringLiteral("pdf") && fmt3d != QStringLiteral("svg"))
+                realDpi = qRound(targetG3dGuard->exportDpi(dpi3d));
+            if (fmt3d == QStringLiteral("pdf") || fmt3d == QStringLiteral("svg")) {
+                (void)targetG3dGuard->exportVectorChecked(tmp3d, fmt3d, &exportReason);
             } else if (is3dEmf) {
 #ifdef Q_OS_WIN
-                const int dpi3d = (params.contains(QStringLiteral("dpi"))
-                                   && !params.value(QStringLiteral("dpi")).isNull())
-                        ? parseBoundedInt(params, QStringLiteral("dpi"), 300, 36, 2400)
-                        : 0;
-                const QImage fb = captureGraph3DWithFallback(targetG3dGuard.data(), dpi3d);
+                const QImage fb = captureGraph3D(targetG3dGuard.data(), dpi3d);
                 if (!targetG3dGuard || fb.isNull())
                     throwRpcRuntime(QStringLiteral("Failed to capture 3D framebuffer for EMF export."));
                 const auto emfRendered = SciDAVisEmf::renderFromImage(fb);
@@ -7613,13 +7576,6 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 throwInvalidParams(QStringLiteral("EMF export is only supported on Windows."));
 #endif
             } else {
-                // 2D と同じく dpi を解像度として渡す（指定が無ければ 0 = 3D グラフ既定の
-                // export_dpi / 300 dpi）。以前は dpi を渡しておらず、常に既定の寸法になっていた。
-                // Graph3D::renderExportImage は 72..600 dpi・長辺 3200 px に収める。
-                const int dpi3d = (params.contains(QStringLiteral("dpi"))
-                                   && !params.value(QStringLiteral("dpi")).isNull())
-                        ? parseBoundedInt(params, QStringLiteral("dpi"), 300, 36, 2400)
-                        : 0;
                 (void)targetG3dGuard->exportImageChecked(
                         tmp3d,
                         parseBoundedInt(params, QStringLiteral("quality"), 100, 1, 100),
@@ -7630,28 +7586,44 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 if (!QFileInfo::exists(tmp3d) || QFileInfo(tmp3d).size() <= 0) {
                     cleanup3dTemp();
                     throwRpcRuntime(QStringLiteral("Failed to export 3D graph to '%1'%2")
-                                            .arg(absPath, because()));
+                                            .arg(out3d, because()));
                 }
                 QString found3d;
-                if (!exportMagicMatches(tmp3d, effExt, &found3d)) {
+                if (!exportMagicMatches(tmp3d, fmt3d, &found3d)) {
                     cleanup3dTemp();
                     throwRpcRuntime(QStringLiteral("Failed to export 3D graph to '%1': %2 was "
                                                    "requested but the exporter produced %3.")
-                                            .arg(absPath, effExt.toUpper(), found3d));
+                                            .arg(out3d, fmt3d.toUpper(), found3d));
                 }
-                if (!ApplicationWindow::commitExportTempFile(tmp3d, absPath)) {
+                if (!ApplicationWindow::commitExportTempFile(tmp3d, out3d)) {
                     cleanup3dTemp();
                     throwRpcRuntime(
-                            QStringLiteral("Failed to export 3D graph to '%1'.").arg(absPath));
+                            QStringLiteral("Failed to export 3D graph to '%1'.").arg(out3d));
                 }
             }
-            if (!QFileInfo::exists(absPath) || QFileInfo(absPath).size() <= 0) {
+            if (!QFileInfo::exists(out3d) || QFileInfo(out3d).size() <= 0) {
                 throwRpcRuntime(
-                        QStringLiteral("Failed to export 3D graph to '%1'.").arg(absPath));
+                        QStringLiteral("Failed to export 3D graph to '%1'.").arg(out3d));
             }
             outResult[QStringLiteral("ok")] = true;
-            outResult[QStringLiteral("path")] = absPath;
-            outResult[QStringLiteral("bytes")] = QFileInfo(absPath).size();
+            outResult[QStringLiteral("path")] = out3d;
+            if (out3d != absPath) {
+                outResult[QStringLiteral("requested_path")] = absPath;
+                outResult[QStringLiteral("actual_path")] = out3d;
+                outResult[QStringLiteral("format")] = fmt3d;
+            }
+            if (isVectorPsRequest) {
+                outResult[QStringLiteral("warning")] = QStringLiteral(
+                        "PostScript/EPS output is not available in Qt5; exported as PDF to '%1'.")
+                                                               .arg(out3d);
+            } else if (realDpi != dpi3d) {
+                outResult[QStringLiteral("warning")] = QStringLiteral(
+                        "The picture has %1 dpi instead of %2: a 3D graph is drawn with 72 to 600 "
+                        "dpi and at most 3200 pixels on the longer side.")
+                                                               .arg(realDpi)
+                                                               .arg(dpi3d);
+            }
+            outResult[QStringLiteral("bytes")] = QFileInfo(out3d).size();
             if (effExt == QStringLiteral("png") || effExt == QStringLiteral("jpg")
                 || effExt == QStringLiteral("jpeg") || effExt == QStringLiteral("bmp")
                 || effExt == QStringLiteral("tif") || effExt == QStringLiteral("tiff")) {
@@ -7673,8 +7645,6 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         const bool transparent = optionalJsonBool(params, QStringLiteral("transparent"), false);
         const int quality = parseBoundedInt(params, QStringLiteral("quality"), 100, 1, 100);
 
-        const bool isVectorPsRequest =
-                (effExt == QStringLiteral("eps") || effExt == QStringLiteral("ps"));
 #if QT_VERSION >= 0x050000
         // Qt5 has no PostScript engine: an eps/ps request (by extension or by 'format') is
         // written as PDF next to the request ('path' + ".pdf") with a warning, the same way the
@@ -7683,11 +7653,6 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
 #else
         const bool expectsQt5PdfFallback = false;
 #endif
-        const QString fallbackPdfPath =
-                absPath.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive)
-                ? absPath
-                : (absPath + QStringLiteral(".pdf"));
-
         const QString expectedTargetPath = expectsQt5PdfFallback ? fallbackPdfPath : absPath;
         if (!ApplicationWindow::probeExportWritableNoTruncate(expectedTargetPath)) {
             throwRpcRuntime(
@@ -7846,7 +7811,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         }
         if (targetG3D) {
             QPointer<Graph3D> targetG3dGuard(targetG3D);
-            const QImage fb = captureGraph3DWithFallback(targetG3dGuard.data());
+            const QImage fb = captureGraph3D(targetG3dGuard.data(), 300);
             if (!targetG3dGuard || fb.isNull())
                 throwRpcRuntime(QStringLiteral("Failed to render 3D graph image for OLE clipboard."));
             const QString targetGName = targetG3dGuard->name();
@@ -8096,7 +8061,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             targetName = targetG3dGuard->name();
             payload.targetWindow = targetName;
             payload.targetLayer = 0;
-            const QImage fb = captureGraph3DWithFallback(targetG3dGuard.data());
+            const QImage fb = captureGraph3D(targetG3dGuard.data(), dpi);
             if (!targetG3dGuard || fb.isNull())
                 throwRpcRuntime(QStringLiteral("Failed to render 3D graph image for OLE export."));
             rg = SciDAVisEmf::renderFromImage(fb);
