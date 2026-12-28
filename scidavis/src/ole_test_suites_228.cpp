@@ -2153,6 +2153,55 @@ void folderNamedLikeWindow228(ApplicationWindow *w)
     w->changeFolder(root, true);
 }
 
+// 228ak: a new graph has the axis title font of Preferences, a copy the one of its source.
+void axisTitleFamily228(ApplicationWindow *w)
+{
+    const QString times = QStringLiteral("Times New Roman"), courier = QStringLiteral("Courier New");
+    auto families = [](Graph *g) {
+        QStringList s;
+        for (int a = 0; a < QwtPlot::axisCnt; ++a)
+            s << g->axisTitleFont(a).family();
+        s.removeDuplicates();
+        return s.join(QLatin1Char('|'));
+    };
+    const QString preset = MultiLayer::newGraphStylePresetId();
+    const QFont axes = w->plotAxesFont, numbers = w->plotNumbersFont;
+    MultiLayer::setNewGraphStylePresetId(QString());
+    Table *t = table228(w, QStringLiteral("Family228"), { { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 } });
+    Table *other = table228(w, QStringLiteral("Family228b"), { { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 } });
+    check228(families(plot228(w, t)) == axes.family(), "228ak: factory setting");
+
+    w->plotAxesFont.setFamily(times);
+    w->plotNumbersFont.setFamily(courier);
+    Graph *g = plot228(w, t);
+    check228(families(g) == times,
+             qPrintable(QStringLiteral("228ak: new graph: %1").arg(families(g))));
+    // Double Y: the fonts of the axes stay
+    w->activateSubWindow(t);
+    t->selectAll();
+    w->plotDoubleY();
+    MultiLayer *ml = qobject_cast<MultiLayer *>(w->activeWindow());
+    if (ml)
+        ml->askOnCloseEvent(false);
+    Graph *y2 = ml ? ml->activeGraph() : nullptr;
+    check228(y2 && y2 != g && y2->plotWidget()->axisEnabled(QwtPlot::yRight) && families(y2) == times
+                     && y2->axisFont(QwtPlot::yRight).family() == courier,
+             qPrintable(QStringLiteral("228ak: double Y: %1, numbers %2")
+                                .arg(y2 ? families(y2) : QString(),
+                                     y2 ? y2->axisFont(QwtPlot::yRight).family() : QString())));
+    w->plotAxesFont = axes;
+    w->plotNumbersFont = numbers;
+
+    // Duplicate (batch plotting)
+    MultiLayer *copy = w->batchCloneGraphToTable(g->multiLayerParent(), other);
+    if (copy)
+        copy->askOnCloseEvent(false);
+    check228(copy && copy->activeGraph() && families(copy->activeGraph()) == times,
+             qPrintable(QStringLiteral("228ak: copy: %1")
+                                .arg(copy ? families(copy->activeGraph()) : QString())));
+    MultiLayer::setNewGraphStylePresetId(preset);
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -2239,6 +2288,7 @@ int runSuite241ReviewGuiPlotButtons(ApplicationWindow *mw)
         toolbarButtons228(w);
         quickStartFits228(w);
         folderNamedLikeWindow228(w);
+        axisTitleFamily228(w);
         if (lang == QLatin1String("en")) // no texts in it
             dialogLosesWindow228(w);
     });
