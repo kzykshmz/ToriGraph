@@ -2439,6 +2439,34 @@ void plot3DOptions228(ApplicationWindow *w)
     w->savedProject();
 }
 
+// 228aj: damaged numeric formats in the settings; files that belong to a private settings file.
+void damagedSettings228()
+{
+    SavedSettings228 restore;
+    QSettings &st = ApplicationWindow::getSettings();
+    for (const char *bad : { "99999999999999", "-5" }) {
+        st.setValue(QStringLiteral("/General/DecimalDigits"), QLatin1String(bad));
+        st.setValue(QStringLiteral("/General/DefaultNumericFormat"), QLatin1String(bad));
+        ApplicationWindow *a = session228();
+        check228(a->d_decimal_digits >= 0 && a->d_decimal_digits <= 16
+                         && strchr("feEgG", a->d_default_numeric_format)
+                         && a->d_default_numeric_format,
+                 qPrintable(QStringLiteral("228aj: '%1' gives %2 digits, format %3")
+                                    .arg(QLatin1String(bad)).arg(a->d_decimal_digits)
+                                    .arg(int(a->d_default_numeric_format))));
+        close228(a);
+    }
+    for (const char *key : { "General/DockWindows", "General/OriginStyleDockWindows" })
+        check228(SettingsTransfer::isPersonalKey(QLatin1String(key)),
+                 qPrintable(QStringLiteral("228aj: %1 is exported").arg(QLatin1String(key))));
+    if (UsageLog *log = UsageLog::instance())
+        check228(QFileInfo(log->filePath()).absolutePath()
+                         == QFileInfo(QString::fromLocal8Bit(qgetenv("TORIGRAPH_SETTINGS_INI")))
+                                    .absolutePath(),
+                 qPrintable(QStringLiteral("228aj: usage log of a private profile: %1")
+                                    .arg(log->filePath())));
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -2519,6 +2547,7 @@ int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
         if (lang == QLatin1String("en")) { // sessions of their own
             viewedProject228();
             languageKeepsChoices228();
+            damagedSettings228();
         }
     });
 }

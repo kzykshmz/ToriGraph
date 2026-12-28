@@ -2410,8 +2410,10 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
         temp_locale.setNumberOptions(temp_locale.numberOptions() | QLocale::OmitGroupSeparator);
     QLocale::setDefault(temp_locale);
 
-    d_decimal_digits = settings.value("/DecimalDigits", 6).toInt();
+    d_decimal_digits = qBound(0, settings.value("/DecimalDigits", 6).toInt(), 16);
     d_default_numeric_format = settings.value("/DefaultNumericFormat", 'g').toChar().toLatin1();
+    if (!QByteArray("feEgG").contains(d_default_numeric_format))
+        d_default_numeric_format = 'g';
     if (d_default_numeric_format == 'f' && d_decimal_digits == 14) {
         d_default_numeric_format = 'g';
         d_decimal_digits = 6;

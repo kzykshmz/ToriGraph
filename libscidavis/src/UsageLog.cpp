@@ -143,6 +143,10 @@ QString UsageLog::filePath() const
 {
     if (!pathOverride().isEmpty())
         return pathOverride();
+    // A private settings file (tests, automation) keeps the log of the user out of it.
+    const QString overrideIni = qEnvironmentVariable("TORIGRAPH_SETTINGS_INI");
+    if (!overrideIni.isEmpty())
+        return QFileInfo(overrideIni).absoluteFilePath() + QStringLiteral(".usage_log.jsonl");
     QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (dir.isEmpty())
         dir = QDir::homePath() + QStringLiteral("/.torigraph");

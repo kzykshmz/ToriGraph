@@ -385,6 +385,7 @@ bool SettingsTransfer::isPersonalKey(const QString &key)
         "PptxExport/LastPath",
         "PptxExport/LastProjectId",
         "General/DockWindows",
+        "General/OriginStyleDockWindows",
         "General/ExplorerSplitter",
         "AutoUpdate/RequireCodeSignature",
         "AutoUpdate/AllowUnverifiedInstall",
