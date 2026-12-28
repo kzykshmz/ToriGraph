@@ -7050,6 +7050,25 @@ bool ApplicationWindow::writeProjectFile(Folder *folder, const QString &projectP
 
     // Write the uncompressed data to a scratch file next to the target, so that neither an
     // existing "<name>.sciprj" nor its backup is touched by saving "<name>.sciprj.gz".
+    // Another ToriGraph that saves the same project now uses the same scratch files: one waits.
+    const QString lockPath = projectLockFilePath(projectPath);
+    QLockFile saving(lockPath + QStringLiteral(".save"));
+    saving.setStaleLockTime(0);
+    if (!lockPath.isEmpty()) {
+        QDir().mkpath(QFileInfo(lockPath).absolutePath());
+        if (!saving.tryLock(20000) && saving.error() == QLockFile::LockFailedError) {
+            if (!isNonInteractiveContext(this)) {
+                SafeModal::critical(
+                        this, tr("Project not saved"),
+                        tr("<html>The compressed project file <em>%1</em> could not be "
+                           "written:<br>%2<br><br>If there already was a version of this project "
+                           "on disk, it has not been changed.</html>")
+                                .arg(QDir::toNativeSeparators(projectPath).toHtmlEscaped(),
+                                     tr("Another ToriGraph window is saving this file.")));
+            }
+            return false;
+        }
+    }
     const QString rawTmp = projectPath.left(projectPath.length() - 3) + ".uncompressed.tmp";
     QFile::remove(rawTmp);
     if (!saveFolder(folder, rawTmp))

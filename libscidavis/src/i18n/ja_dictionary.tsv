@@ -8993,3 +8993,4 @@ The worksheet or graph to analyze no longer exists. Please select a worksheet.	�
 Bars that stand side by side cannot overlap: a smaller gap stops at the value where they touch	横に並ぶ棒は重ねられません。これより小さい間隔を入れると、棒どうしが接する値で止まります
 Unknown name in the formula: %1	数式に未知の名前があります: %1
 The model has no finite value at x = %1 with the initial values.	x = %1 で、初期値でのモデルの値が有限になりません。
+Another ToriGraph window is saving this file.	別の ToriGraph がこのファイルを保存しています。
