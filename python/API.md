@@ -83,7 +83,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `tbl.set_column(col, values, mode, *, data, units, long_name, plot_designation)`<br><sub>table.set_column_data</sub> | Write data to one column (`None` and NaN become empty cells). |
 | `tbl.get_column(col, *, compact=False, include_masked=True, start_row, end_row)`<br><sub>table.get_column_data</sub> | Read the values of a column. With `include_masked=False` masked cells are `None`, like empty ones. |
 | `tbl.set_data_dict(data, meta, units, long_names, comments, designations, column_order, *, columns, include_index)`<br><sub>table.set_data_dict</sub> | Write several columns at once. |
-| `tbl.paste_tsv(text, *, header, separator, encoding="auto", units_row, numeric=True, start_row=0, start_col=0, tsv)`<br><sub>table.paste_tsv</sub> | Paste TSV / CSV text or the clipboard. |
+| `tbl.paste_tsv(text, *, header, separator, encoding="auto", units_row, numeric=True, start_row=0, start_col=0, tsv)`<br><sub>table.paste_tsv</sub> | Paste TSV / CSV text or the clipboard. Without `header`, a first row of numbers is data and a first row of words gives the names. |
 | `tbl.set_cell(row, col, value)`<br><sub>table.set_cell</sub> | Write one cell. |
 | `tbl.get_cell(row, col)`<br><sub>table.get_cell</sub> | Read one cell. |
 | `tbl.set_meta(col, *, name, long_name, units, comment, plot_designation, mode, numeric_format, precision)`<br><sub>table.set_column_meta</sub> | Change name, Long Name, units, comment and role of a column. |

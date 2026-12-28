@@ -147,7 +147,7 @@ pip install -e ./python
 pip install -e "./python[dev]"
 ```
 
-On Windows, [`scripts/install-python-sdk.ps1`](scripts/install-python-sdk.ps1) (invoked automatically by the Inno Setup installer) locates Python 3.8+ (`py -3`, `python`, `python3`) and installs either a bundled wheel (`python/wheels/torigraph-*.whl`) or `./python`. It also supports `-Uninstall` and `-PythonExe <path>`.
+On Windows, [`scripts/install-python-sdk.ps1`](scripts/install-python-sdk.ps1) (invoked automatically by the Inno Setup installer) locates Python 3.8+ (`py -3`, `python`, `python3`) and installs either a bundled wheel (`python/wheels/torigraph-*.whl`) or `./python`. It also supports `-Uninstall` and `-PythonExe <path>`. When it fails, the exit code is 1 (0 with `-Silent`).
 
 ## 8. License
 

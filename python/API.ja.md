@@ -83,7 +83,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `tbl.set_column(col, values, mode, *, data, units, long_name, plot_designation)`<br><sub>table.set_column_data</sub> | 1 列にデータを書く（`None` と NaN は空欄） |
 | `tbl.get_column(col, *, compact=False, include_masked=True, start_row, end_row)`<br><sub>table.get_column_data</sub> | 1 列の値を読む。`include_masked=False` にすると、マスクしたセルも空のセルと同じ `None` になる |
 | `tbl.set_data_dict(data, meta, units, long_names, comments, designations, column_order, *, columns, include_index)`<br><sub>table.set_data_dict</sub> | 複数の列を一度に書く |
-| `tbl.paste_tsv(text, *, header, separator, encoding="auto", units_row, numeric=True, start_row=0, start_col=0, tsv)`<br><sub>table.paste_tsv</sub> | TSV / CSV の文字列、またはクリップボードを貼る |
+| `tbl.paste_tsv(text, *, header, separator, encoding="auto", units_row, numeric=True, start_row=0, start_col=0, tsv)`<br><sub>table.paste_tsv</sub> | TSV / CSV の文字列、またはクリップボードを貼る。`header` を省くと、数値だけの 1 行目はデータ、語の並ぶ 1 行目は列名になる |
 | `tbl.set_cell(row, col, value)`<br><sub>table.set_cell</sub> | 1 つのセルに書く |
 | `tbl.get_cell(row, col)`<br><sub>table.get_cell</sub> | 1 つのセルを読む |
 | `tbl.set_meta(col, *, name, long_name, units, comment, plot_designation, mode, numeric_format, precision)`<br><sub>table.set_column_meta</sub> | 列の名前、ロングネーム、単位、コメント、役割を変える |

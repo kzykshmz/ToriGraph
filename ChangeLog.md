@@ -15,6 +15,7 @@ Corrections of 1.1.0. Each line names what was affected.
 
 - **Fit curves after Undo or reopening**: drawn beside the data → [Fits and peaks](#fits-and-peaks)
 - **Fits recalculated after a change in the data**, statistical weighting, peak areas and shapes, analyses of shifted or normalised curves → [Fits and peaks](#fits-and-peaks)
+- **Your own fit formulas** with `<` or `>`, or in `fit_implicit_odr`; **`curve_eval("add", ...)`** in Python → [Fits and peaks](#fits-and-peaks), [Signals](#signals-curves-and-column-formulas)
 - **Weibull, Kaplan-Meier, two-way ANOVA** with gaps or unread status words; **t = ±1000000, F = 1e12**; normality of more than 5000 values → [Statistics](#statistics)
 - **Tensile curves with unloading**; Young's modulus in Python for ksi, psi, kN/mm² or kgf/mm² → [Tensile tests](#tensile-tests)
 - **Imported files**: first row, decimal commas, two-digit years. **`3,125` typed into a field** became 3125 → [Import and decimal commas](#import-and-decimal-commas)
@@ -44,6 +45,11 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Unreadable entries** in the Kissinger, Peak Analyzer and implicit fit dialogs counted as 0 or were skipped.
 - **Copies of graphs with a fit** (duplicated, merged or extracted): the data followed the worksheet, the curve and the result box did not. A **deleted fit curve** came back at the next edit, and Undo then Redo of a fit lost the result box.
 - **Very small numbers** (below about 1e-9, such as lengths in m) could give wrong values, no peaks or an empty plot in many analyses.
+- **Your own formulas in the fit dialog**: text between `<` and `>` was cut out, and another formula was fitted. Parameters named `e` or `E` did not work, and a saved function with `(` in its name was lost.
+- **"Fit converged" after a failed fit** in the Nonlinear Curve Fit dialog. It now says "Fit failed" with the reason and keeps your start values. The category **Plugins** was empty in the installed program.
+- **`fit_implicit_odr` with your own formula** returned negative parameters named `a`, `b` or `R` without their sign.
+- **Undo after a change in the data** showed the fit of the old data, or removed normalised curves.
+- **Polynomial and multi-peak fits** ignored the number of points and other settings of the fitting preferences.
 
 #### Statistics
 
@@ -56,6 +62,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Statistics on Rows** (menu) included the X and error columns.
 - **Numbers stored in a text column**: `anova_oneway` and box plots left the column out without a word; most other statistics refused it. Text such as `n/a` counted as 0 in multiple and logistic regression, ROC, correlation, Q-Q, Pareto and ternary plots.
 - **Kaplan-Meier with one group** gave a log-rank p of 1 (now none).
+- **`fit_quantile`** sometimes reported a failure although its line was right.
 
 #### Tensile tests
 
@@ -79,6 +86,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Matrix coordinates**: Apply rounded them to 10 decimals and cut them at 1e12.
 - **Inverse 2D FFT** had frequencies as coordinates. The **line profile of an image** left out the first pixel.
 - **XRD peak widths** (FWHM) of neighbouring lines were up to 3 times too large, and with them the Scherrer and Williamson-Hall values wrong. Close or overlapping lines can still read up to about 30 % too wide.
+- **`curve_eval("add", a, b)`** in Python subtracted. Analyses called with `table=` and `curve=` ignored `curve` and used the first Y column.
 
 #### Figures
 
@@ -105,6 +113,11 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Plotting other worksheets like this graph** (`batch_clone`, Batch Plotting): the graph showed the fit of the original data, or took a wrong column when a name was missing. `x_col` and `y_cols` changed your worksheet instead of the choice of columns.
 - **VASP bands and DOS side by side** could be shifted against each other by different energies. Look at such figures again.
 - **Backgrounds and axis titles**: Undo, a new page size or an export removed the fill of all layers; titles written by a preset fell back to the column names.
+- **Right and top axes without a curve** lost their own range, step or logarithmic scale on reopening.
+- **Box plots** lost their group names when anything on the Tick Labels or Title tab of the axes dialog was applied. OK on its Break tab switched autoscale off.
+- **Object Manager**: a click on a curve of another layer could mark a different one, which `Delete` then removed. Opacity removed hatching, and the line added to a scatter curve was gone on reopening.
+- **Bars side by side**: a small gap made the bars narrower instead of wider. White symbols were filled with the edge colour. Insets did not move with their layer.
+- **`batch_clone`** used the first X column when the right one was missing.
 
 #### Import and decimal commas
 
@@ -137,6 +150,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Notes**: Delete Selection, or Undo in a note just opened, deleted all text.
 - **After an Origin import**, commands for your `Book1` could act on the imported one.
 - **Dialogs and templates**: 3D settings, axis titles, formats, limits and category names could be lost or copied to other axes. Templates changed `_` in names to `-` and lost settings.
+- **Date and time columns**: Fill Down, Replace, or `Enter` in an unchanged cell kept only what the cell showed, so hidden parts of the date or time were lost.
+- **TeX export** overwrote files without asking, and left out texts in number columns.
+- **Import Settings**: preferences changed afterwards were lost on closing. Imported shortcuts worked only after a restart.
+- **Masked values** were returned by `get_column(include_masked=False)`, and `paste_tsv` could take a first row of numbers as names.
 
 #### 3D graphs
 
@@ -146,6 +163,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Saved pictures** above 3200 pixels had the wrong size in mm, slides and copies only the resolution of the screen, and transparent JPEG and BMP a black background.
 - **Missing cells** were drawn. **Ribbons** were not at their X values.
 - **Wrong pictures**: a needle-thin box (repair: **Graph → Fit frame to window**), nothing for X near 1e-15, too wide bars for Z near 1e6, cut SVG, turned `.eps`.
+- **3D settings**: Opacity did nothing, OK on the Colors page removed the colour map, and Cancel kept changes.
+- **Matrices with descending X or Y** had their ticks and numbers inside the box. **Orthogonal view** cut off axis titles; it is now as large as the perspective view.
+- **Exports at 300 dpi** had hairline axes, and titles over the numbers. The position after moving a graph with the right mouse button is now saved.
 
 #### Crashes and long waits
 
@@ -188,6 +208,14 @@ Corrections of 1.1.0. Each line names what was affected.
 - **3D graphs**: `.eps` gives a PDF with a warning, as for 2D graphs. A result with less than the requested dpi has a `warning`.
 - **`to_pptx(replace=True)`** updates one copy of a graph for each time you name it, in slide order, and warns about copies left over.
 - **`fit_polynomial`** writes the equation only with `show_legend=True`; `legend=False` works in `plot_stacked_bars`; `set_curve_style(y_axis=...)` also moves the error bars.
+- **`fit_nonlinear` and `fit_implicit_odr`** give an error for `constraints`, `bounds`, `fixed` or start values that they cannot read; these were ignored. `fixed` takes true or false, not a value.
+- **`table=` with `curve=`**: `curve` is a Y column of that table: its name, its number from 0, or the label of its curve.
+- **`paste_tsv`** keeps a first row of numbers as data; use `header=True` for names.
+- **`color=` in `plot_xy` and `plot_polar`** colours all curves of the call.
+- **`bar_gap`** of bars side by side stops where the bars touch (56 for two series).
+- **`set_axis` on a pie graph** gives an error when it should show an axis.
+- **Unknown `stat_mode`, `algorithm`, `paste_format` scopes** and similar words give an error.
+- **`install-python-sdk.ps1`** ends with exit code 1 when it fails, except with `-Silent`.
 
 #### Documentation
 
@@ -201,6 +229,7 @@ Corrections of 1.1.0. Each line names what was affected.
 
 - **「元に戻す」や開き直しの後のフィット曲線**：データからずれて描かれていました → [フィットとピーク](#フィットとピーク)
 - **データを直した後に計算し直されたフィット**、統計重み、ピークの面積と形、ずらした曲線や正規化した曲線の解析 → [フィットとピーク](#フィットとピーク)
+- **自分で書いたフィットの式**で、`<` か `>` を使ったものと、`fit_implicit_odr` に渡したもの。**Python の `curve_eval("add", ...)`** → [フィットとピーク](#フィットとピーク)、[信号処理](#信号処理曲線の計算列の式)
 - **ワイブル、Kaplan-Meier、二元配置分散分析**で、データに空きや読めない語があるもの。**t = ±1000000、F = 1e12** という結果。5000 個を超えるデータの正規性 → [統計](#統計)
 - **除荷を含む引張試験**と、応力が ksi、psi、kN/mm²、kgf/mm² のときの Python のヤング率 → [引張試験](#引張試験)
 - **読み込んだファイル**の 1 行目、小数点のカンマ、2 桁の年。**入力欄に打った `3,125`** が 3125 になっていた場合 → [読み込みと小数点のカンマ](#読み込みと小数点のカンマ)
@@ -230,6 +259,11 @@ Corrections of 1.1.0. Each line names what was affected.
 - **読めない入力**：Kissinger 解析、ピークアナライザ、陰関数フィットの画面で、0 とみなすか飛ばしていました。
 - **フィットのあるグラフを複製、結合、抽出したもの**：データは表に従って変わるのに、曲線と結果の枠は古いままでした。**消したフィット曲線** は次の編集で戻り、フィットを「元に戻す」「やり直し」すると結果の枠が消えていました。
 - **とても小さい数値**（およそ 1e-9 以下。m で書いた長さなど）：多くの解析で、値が誤る、ピークが見つからない、図が空になることがありました。
+- **自分で書いたフィットの式**：画面では `<` と `>` の間の文字が削られ、別の式でフィットしていました。`e` や `E` という名前のパラメータは使えず、名前に `(` のある保存済みの関数は消えていました。
+- **失敗したフィット**が、画面に「収束」と出ることがありました。「失敗」と理由を表示し、入力した初期値を残します。インストール版では、分類「プラグイン」が空でした。
+- **`fit_implicit_odr` に自分の式を渡したとき**、`a`、`b`、`R` という名前のパラメータが負になると、符号が消えていました。
+- **データを直した後の「元に戻す」** で、古いデータのフィットが表示されたり、正規化した曲線が消えたりしていました。
+- **多項式フィットと複数ピークのフィット** が、環境設定にあるフィット曲線の点数などを使っていませんでした。
 
 #### 統計
 
@@ -242,6 +276,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **行の統計**（メニュー）：X と誤差の列まで計算に入っていました。
 - **文字の列に入っている数値**：`anova_oneway` と箱ひげ図は、その列を黙って除いていました。ほかの統計の多くはエラーになっていました。重回帰とロジスティック回帰、ROC、相関、Q-Q、パレート図、三角図は、`n/a` のような文字を 0 としていました。
 - **1 群だけの Kaplan-Meier**：ログランク検定の p を 1 と出していました（今は値なし）。
+- **`fit_quantile`** が、正しい直線を求めたのに失敗と返すことがありました。
 
 #### 引張試験
 
@@ -265,6 +300,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **行列の座標**：「適用」で、小数 10 桁に丸め、1e12 で切っていました。
 - **2 次元の逆 FFT**：座標が周波数のままでした。**画像の線プロファイル**：最初の画素が抜けていました。
 - **XRD のピーク幅（FWHM）**：隣り合うピークで最大 3 倍も広く、Scherrer と Williamson-Hall の値も誤っていました。近すぎるピークや重なったピークでは、今も最大 30 % ほど広く出ることがあります。
+- **Python の `curve_eval("add", a, b)`** が引き算をしていました。`table=` と `curve=` を一緒に渡した解析は、`curve` を使わず、最初の Y 列を解析していました。
 
 #### 図
 
@@ -291,6 +327,11 @@ Corrections of 1.1.0. Each line names what was affected.
 - **同じ体裁で別の表を描く機能**（`batch_clone`、一括プロット）：元のデータのフィット曲線が載り、同じ名前の列がないと違う列を描いていました。`x_col` と `y_cols` は、描く列を選ばずに、表の列の役割を書き換えていました。
 - **VASP のバンドと状態密度を並べた図**：2 つの図のエネルギーが、別々の値だけずれることがありました。図を見直してください。
 - **背景色と軸の題**：「元に戻す」、用紙の変更、書き出しで、レイヤーの背景色が消えていました。プリセットが書いた軸の題は、列名に戻ることがありました。
+- **曲線のない右軸と上軸** に付けた範囲、目盛りの間隔、対数目盛りが、開き直すと失われていました。
+- **箱ひげ図**：軸の画面の「目盛りラベル」か「タイトル」のタブで何かを適用すると、群の名前が消えていました。「軸の省略」のタブで OK を押すと、自動スケールが切れていました。
+- **オブジェクトマネージャ**：別のレイヤーの曲線をクリックすると違う曲線が選ばれ、`Delete` でそちらが消えることがありました。不透明度を変えると塗りの模様が消え、散布図に付けた線は開き直すと消えていました。
+- **並べた棒**：間隔を小さくすると、棒が太くならずに細くなっていました。白で塗ったシンボルは、縁の色になっていました。レイヤーを動かしても、挿入図が付いてきませんでした。
+- **`batch_clone`** は、対応する X 列がないと、最初の X 列を使っていました。
 
 #### 読み込みと小数点のカンマ
 
@@ -323,6 +364,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **ノート**：**選択範囲を削除** と、開いた直後の「元に戻す」で、本文がすべて消えていました。
 - **Origin のファイルを取り込んだ後**：自分の `Book1` への操作が、取り込んだ `Book1` に向くことがありました。
 - **設定画面とテンプレート**：3D の設定、軸の題、書式、範囲、項目名が、失われたり、ほかの軸に写ったりしていました。テンプレートでは、名前の `_` が `-` に変わり、設定の一部が失われていました。
+- **日付と時刻の列**：フィルダウン、置換、何も変えずに `Enter` を押す操作で、セルに表示していない日付や時刻の部分が失われていました。
+- **TeX への書き出し** が、確認せずにファイルを上書きし、数値の列にある文字を省いていました。
+- **設定のインポート** の後に変えた環境設定が、終了すると失われていました。取り込んだショートカットは、再起動するまで効きませんでした。
+- **`get_column(include_masked=False)`** がマスクした値も返していました。`paste_tsv` は、数値だけの 1 行目を列名にすることがありました。
 
 #### 3D グラフ
 
@@ -332,6 +377,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **保存した画像**：3200 画素を超えると mm の寸法が誤っていました。スライドとコピーは画面の細かさしかなく、背景を透明にした JPEG と BMP は黒くなっていました。
 - **欠損セル** まで描いていました。**リボン** は X の値の位置にありませんでした。
 - **図の誤り**：針のように細い箱（**グラフ → 枠をウィンドウに合わせる** で直ります）、X が 1e-15 程度のときの空の図、Z が 1e6 程度のときの太すぎる棒、端の切れた SVG、回った `.eps`。
+- **3D の設定画面**：不透明度が効かず、「カラー」のページで OK を押すとカラーマップが消え、キャンセルしても変更が残っていました。
+- **X か Y が降順の行列** で、目盛りと数字が箱の内側に描かれていました。**平行投影** では軸の題が切れていました。大きさは透視投影と同じになります。
+- **300 dpi の書き出し** で、軸の線が細くなりすぎ、題が数字に重なっていました。右ボタンで動かした位置も、保存されるようになりました。
 
 #### 異常終了と長い待ち時間
 
@@ -374,6 +422,14 @@ Corrections of 1.1.0. Each line names what was affected.
 - **3D グラフ**：`.eps` を指定すると、2D と同じく PDF と警告になります。指定より低い dpi になったときは、結果に `warning` が入ります。
 - **`to_pptx(replace=True)`** は、同じグラフを 1 回渡すごとに、スライドの順に 1 か所ずつ差し替えます。残った分は警告で知らせます。
 - **`fit_polynomial`** が式を書くのは `show_legend=True` のときだけです。`plot_stacked_bars` で `legend=False` が効きます。`set_curve_style(y_axis=...)` は、エラーバーも一緒に移します。
+- **`fit_nonlinear` と `fit_implicit_odr`** は、読めない `constraints`、`bounds`、`fixed`、初期値を、無視せずエラーにします。`fixed` に渡すのは値ではなく、true か false です。
+- **`table=` と一緒に渡す `curve=`** は、その表の Y 列です。列名、0 から数えた番号、曲線の名前のどれかで指定します。
+- **`paste_tsv`** は、数値だけの 1 行目をデータとして残します。列名なら `header=True` を指定してください。
+- **`plot_xy` と `plot_polar` の `color=`** は、その呼び出しで描くすべての曲線に効きます。
+- **並べた棒の `bar_gap`** は、棒どうしが接する値（2 系列なら 56）より小さくなりません。
+- **円グラフへの `set_axis`** は、軸を表示させようとするとエラーになります。
+- **`stat_mode`、`algorithm`、`paste_format` の範囲** などは、知らない語をエラーにします。
+- **`install-python-sdk.ps1`** は、失敗すると終了コード 1 を返します（`-Silent` のときを除く）。
 
 #### ドキュメント
 

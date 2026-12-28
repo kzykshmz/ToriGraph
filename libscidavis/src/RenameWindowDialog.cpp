@@ -97,7 +97,7 @@ void RenameWindowDialog::setWidget(MyWidget *w)
     window = w;
     connect(w, &QObject::destroyed, this, &QWidget::close);
     boxNameLine->setText(w->name());
-    boxLabelEdit->setText(w->windowLabel());
+    boxLabelEdit->setPlainText(w->windowLabel());
     switch (w->captionPolicy()) {
     case MyWidget::Name:
         boxName->setChecked(true);
