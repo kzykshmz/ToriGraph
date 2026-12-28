@@ -76,3 +76,22 @@ def test_ascending_matrix_is_not_inverted(tg_app: tg.Session) -> None:
     m.set_coordinates(0, 10, 0, 6)
     g = tg_app.plot_matrix(m, graph_name="G2")
     assert _y(g) == (0, 6, False)
+
+
+# --- R8-matrix-2: crack along x, void ahead of the tip ----------------------------------------
+
+
+def test_ct_sample_has_the_crack_along_x(tg_app: tg.Session) -> None:
+    tg_app.new_project(force=True)
+    res = tg_app.load_sample_dataset("ct_local_strain_map")
+    name = next(w["name"] for w in tg_app.list_windows() if w["type"] == "Matrix")
+    z = tg_app.matrix(name).to_numpy()
+    assert res and z.shape == (128, 128)
+
+    def at(x: float, y: float) -> float:
+        return float(z[round(y / 200 * 127), round(x / 200 * 127)])
+
+    assert at(30, 100) < 0  # compressive wake behind the tip (68, 100)
+    assert at(75, 100) > 1  # in front of the tip
+    # the void at (136, 104): high strain above it, low strain beside it
+    assert at(136, 114) > at(146, 104) + 0.5
