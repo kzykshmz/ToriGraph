@@ -1248,7 +1248,8 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
             }
             Table *srcTbl = RecalcManager::sourceTableForCurve(safeG.data(), curveTitle);
             Table *outSheet = nullptr;
-            if (isOriginProUiStyle() && srcTbl && !fitter.ptr->results().empty()) {
+            if (isOriginProUiStyle() && srcTbl && !fitter.ptr->results().empty()
+                && fitter.ptr->chiSquare() >= 0.0) {
                 const QString prefix = (whichFit == "fitLinear" || whichFit == "fitApparentLinear")
                         ? QStringLiteral("FitLinear")
                         : QStringLiteral("FitNL");

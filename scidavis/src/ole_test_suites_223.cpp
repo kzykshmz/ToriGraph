@@ -17,6 +17,7 @@
 #include "Legend.h"
 #include "Matrix.h"
 #include "MultiLayer.h"
+#include "FitDialog.h"
 #include "MultiPeakFit.h"
 #include "NonLinearFit.h"
 #include "OriginGadgets.h"
@@ -31,16 +32,24 @@
 #include "core/column/Column.h"
 
 #include <QApplication>
+#include <QCompleter>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QLabel>
 #include <QLibrary>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QLocale>
 #include <QMessageBox>
 #include <QPointer>
+#include <QPushButton>
 #include <QRegularExpression>
+#include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTextEdit>
 #include <QTimer>
 #include <QUndoStack>
 
@@ -102,6 +111,71 @@ double upperY223(Graph *g)
 {
     return g->plotWidget()->axisScaleDiv(QwtPlot::yLeft)->upperBound();
 }
+
+//! Closes every message box that opens and keeps its text.
+struct BoxReader223
+{
+    QStringList texts;
+    QTimer timer;
+    BoxReader223()
+    {
+        QObject::connect(&timer, &QTimer::timeout, &timer, [this]() {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                texts << box->text();
+                box->reject();
+            }
+        });
+        timer.start(20);
+    }
+};
+
+//! The Nonlinear Curve Fit dialog with a function of the user, driven through its widgets.
+struct UserFit223
+{
+    FitDialog dlg;
+    QListWidget *categories = dlg.findChild<QListWidget *>(QStringLiteral("fitCategoryList"));
+    QListWidget *functions = dlg.findChild<QListWidget *>(QStringLiteral("fitFunctionList"));
+    QLineEdit *name = dlg.findChild<QLineEdit *>(QStringLiteral("fitUserNameEdit"));
+    QLineEdit *parameters = dlg.findChild<QLineEdit *>(QStringLiteral("fitUserParametersEdit"));
+    QTextEdit *formula = dlg.findChild<QTextEdit *>(QStringLiteral("fitUserFormulaEdit"));
+    QTextEdit *shown = dlg.findChild<QTextEdit *>(QStringLiteral("fitFormulaView"));
+    QTableWidget *table = dlg.findChild<QTableWidget *>(QStringLiteral("fitParamsTable"));
+
+    UserFit223(ApplicationWindow *mw, Graph *g, const QStringList &saved = QStringList())
+        : dlg(mw)
+    {
+        dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+        dlg.addUserFunctions(saved);
+        dlg.setGraph(g);
+        categories->setCurrentRow(1);
+        categories->setCurrentRow(0);
+    }
+    void type(const QString &n, const QString &p, const QString &f)
+    {
+        name->setText(n);
+        parameters->setText(p);
+        formula->setPlainText(f);
+    }
+    void start(int row, double value)
+    {
+        table->item(row, 1)->setText(QLocale().toString(value, 'g', 15));
+    }
+    double value(int row) const
+    {
+        bool ok = false;
+        const double v = QLocale().toDouble(table->item(row, 1)->text(), &ok);
+        return ok ? v : std::numeric_limits<double>::quiet_NaN();
+    }
+    void click(const char *button)
+    {
+        dlg.findChild<QPushButton *>(QString::fromLatin1(button))->click();
+        pump223();
+    }
+    QString status() const
+    {
+        return dlg.findChild<QLabel *>(QStringLiteral("fitStatusLabel"))->text();
+    }
+};
 } // namespace
 
 int runSuite223ReviewFitting(ApplicationWindow *mw)
@@ -1211,6 +1285,271 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
             check223(mw->windowsList().size() == windows, "223s: no result made");
             delete dlg.data();
         }
+    }
+
+    // 223t: the fit dialog takes a formula as it was typed: "x<a ? ..." is no HTML tag <a ...>.
+    {
+        Table *t = mw->newTable(QStringLiteral("T223t"), 50, 2);
+        for (int i = 0; t && i < 50; ++i) {
+            const double x = 0.2 * (i + 1);
+            t->setCell(i, 0, x);
+            t->setCell(i, 1, x < 4.1 ? 2.0 * x : 8.2 + 0.5 * (x - 4.1));
+        }
+        MultiLayer *ml = t ? mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter)
+                           : nullptr;
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g != nullptr, "223t: graph");
+        if (g) {
+            const QString typed =
+                    QStringLiteral("(x<a ? b*x : 0)+(x>a ? a*b+c*(x-a) : 0)");
+            BoxReader223 boxes;
+            UserFit223 fit(mw, g);
+            QStringList saved;
+            QObject::connect(&fit.dlg, &FitDialog::saveFunctionsList, &fit.dlg,
+                             [&saved](const QStringList &l) { saved = l; });
+            fit.type(QStringLiteral("piece"), QStringLiteral("a, b, c"), typed);
+            fit.dlg.saveUserFunction();
+            check223(saved.size() == 1 && saved.last().endsWith(typed), "223t: saved as typed");
+            check223(fit.dlg.findChild<QTextEdit *>(QStringLiteral("fitExpressionView"))
+                                     ->toPlainText()
+                             == typed,
+                     "223t: shown as typed in the list");
+            // "Fit using" the saved function puts it into the editor.
+            fit.dlg.setFunction(true);
+            check223(fit.formula->toPlainText() == typed, "223t: taken from the list as saved");
+            fit.dlg.showFitPage();
+            check223(fit.shown->toPlainText() == typed, "223t: shown as typed on the fit page");
+            fit.start(0, 4.0);
+            fit.start(1, 1.5);
+            fit.start(2, 1.0);
+            fit.click("fitConvergeButton");
+            check223(std::abs(fit.value(1) - 2.0) < 0.05 && std::abs(fit.value(2) - 0.5) < 0.05,
+                     "223t: fitted with the formula as typed");
+        }
+        // The formula tab of a worksheet column: <i ...> is a tag as well.
+        if (t) {
+            const QString typed = QStringLiteral("5<i ? 1 : (i>2 ? 2 : 3)");
+            t->setCommand(1, typed);
+            t->goToCell(0, 0);
+            t->goToCell(0, 1);
+            auto *box = t->findChild<QTextEdit *>(QStringLiteral("formula_box"));
+            check223(box && box->toPlainText() == typed, "223t: formula of a worksheet column");
+        }
+    }
+
+    // 223u: a fit that failed is not "converged": the message tells the reason, and the start
+    //       values stay in the table.
+    {
+        Table *t = nullptr;
+        MultiLayer *ml = linePlot223(mw, QStringLiteral("T223u"), &t);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g != nullptr, "223u: graph");
+        const QString converged = QCoreApplication::translate("FitDialog", "Fit converged");
+        for (int kind = 0; g && kind < 4; ++kind) {
+            if (kind == 1) // now the first point has no logarithm
+                t->setCell(0, 0, 0.0);
+            pump223();
+            BoxReader223 boxes;
+            UserFit223 fit(mw, g);
+            fit.type(QStringLiteral("u"), QStringLiteral("a, b"),
+                     kind == 0          ? QStringLiteral("a*x+B")
+                             : kind < 3 ? QStringLiteral("a+b*ln(x)")
+                                        : QStringLiteral("a*x+b)"));
+            fit.dlg.showFitPage();
+            fit.start(0, 1.25);
+            fit.start(1, 2.5);
+            const int windows = mw->windowsList().size();
+            fit.click(kind == 2 ? "fitOneIterButton" : "fitConvergeButton");
+            check223(fit.value(0) == 1.25 && fit.value(1) == 2.5, "223u: start values kept");
+            check223(fit.status() != converged && !fit.status().isEmpty(), "223u: status");
+            check223(mw->windowsList().size() == windows, "223u: no empty result sheet");
+            const QString said = boxes.texts.join(QLatin1Char('\n'));
+            check223(kind == 0 ? said.contains(QRegularExpression(QStringLiteral("\\bB\\b")))
+                             : kind < 3 ? said.contains(QStringLiteral("x = 0"))
+                                        : boxes.texts.size() == 1,
+                     "223u: the message names the reason");
+        }
+        if (g) {
+            NonLinearFit fit(mw, g);
+            fit.setSilent(true);
+            fit.setParametersList({ QStringLiteral("a"), QStringLiteral("b") });
+            fit.setFormula(QStringLiteral("a+b*ln(x)"));
+            check223(fit.setDataFromCurve(g->curve(0)->title().text()), "223u: data");
+            fit.setInitialGuess(0, 1.0);
+            fit.setInitialGuess(1, 1.0);
+            fit.fit();
+            check223(!fit.converged() && !fit.convergenceMessage().isEmpty(),
+                     "223u: Fit::converged() after a failure");
+        }
+    }
+
+    // 223v: a parameter may be named like the constants e and E (Young's modulus).
+    {
+        Table *t = nullptr;
+        MultiLayer *ml = linePlot223(mw, QStringLiteral("T223v"), &t);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g != nullptr, "223v: graph");
+        if (g) {
+            BoxReader223 boxes;
+            UserFit223 fit(mw, g);
+            fit.type(QStringLiteral("young"), QStringLiteral("E, e"), QStringLiteral("E*x+e"));
+            fit.dlg.showFitPage();
+            fit.click("fitConvergeButton");
+            check223(boxes.texts.isEmpty(), "223v: no message");
+            // The drawn curve is calculated again from its formula "E=...", "e=...", "E*x+e".
+            auto *curve = g->curves() == 2 ? dynamic_cast<FunctionCurve *>(g->plotItem(1)) : nullptr;
+            const double top = topOf223(g, 1);
+            check223(curve && curve->loadData() && std::abs(topOf223(g, 1) - top) < 1e-9,
+                     "223v: the curve is drawn again from its formula");
+            check223(std::abs(fit.value(0) - 2.0) < 0.05 && std::abs(fit.value(1)) < 0.2,
+                     "223v: values of E and e");
+            // where they are no parameters, they are still the constant
+            fit.dlg.showEditPage();
+            fit.type(QStringLiteral("k"), QStringLiteral("a, b"), QStringLiteral("a*x*e+b*E"));
+            fit.dlg.showFitPage();
+            fit.click("fitConvergeButton");
+            check223(std::abs(fit.value(0) - 2.0 / 2.718281828) < 0.02, "223v: the constant e");
+        }
+    }
+
+    // 223w: a function name may contain parentheses and "=", and a parameter of the formula wins
+    //       over a saved function of the same name.
+    {
+        Table *t = nullptr;
+        MultiLayer *ml = linePlot223(mw, QStringLiteral("T223w"), &t);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g != nullptr, "223w: graph");
+        if (g) {
+            BoxReader223 boxes;
+            QStringList saved;
+            {
+                UserFit223 fit(mw, g);
+                QObject::connect(&fit.dlg, &FitDialog::saveFunctionsList, &fit.dlg,
+                                 [&saved](const QStringList &l) { saved = l; });
+                fit.type(QStringLiteral("Voce (mod)"), QStringLiteral("s1, s0, e0"),
+                         QStringLiteral("s1-(s1-s0)*exp(-x/e0)"));
+                fit.dlg.saveUserFunction();
+                fit.type(QStringLiteral("n=2 (x, y)"), QStringLiteral("p"),
+                         QStringLiteral("p*x^2*(x>=1)"));
+                fit.dlg.saveUserFunction();
+                fit.type(QStringLiteral("b"), QStringLiteral("p"), QStringLiteral("p*x"));
+                fit.dlg.saveUserFunction();
+            }
+            check223(saved.size() == 3, "223w: saved");
+            UserFit223 fit(mw, g, saved);
+            check223(fit.functions->count() == 3, "223w: all functions are listed again");
+            const QStringList wanted{ QStringLiteral("Voce (mod)|s1, s0, e0|s1-(s1-s0)*exp(-x/e0)"),
+                                      QStringLiteral("n=2 (x, y)|p|p*x^2*(x>=1)"),
+                                      QStringLiteral("b|p|p*x") };
+            for (int i = 0; i < fit.functions->count() && i < wanted.size(); ++i) {
+                fit.functions->setCurrentRow(i);
+                fit.dlg.setFunction(true);
+                check223((QStringList{ fit.name->text(), fit.parameters->text(),
+                                       fit.formula->toPlainText() })
+                                         .join(QLatin1Char('|'))
+                                 == wanted.at(i),
+                         "223w: name, parameters and formula");
+            }
+            fit.dlg.setFunction(false);
+            fit.type(QStringLiteral("line"), QStringLiteral("a, b"), QStringLiteral("a*x+b"));
+            fit.dlg.showFitPage();
+            fit.click("fitConvergeButton");
+            check223(std::abs(fit.value(0) - 2.0) < 0.05 && std::abs(fit.value(1)) < 0.2,
+                     "223w: b is the parameter, not the saved function");
+        }
+    }
+
+    // 223x: the fit plugins are found next to the program unless the user chose another folder.
+    {
+        QTemporaryDir dir;
+        const QString app = dir.path() + QStringLiteral("/app");
+        const QString own = app + QStringLiteral("/fitPlugins");
+        const QString other = dir.path() + QStringLiteral("/other");
+        const QString missing = dir.path() + QStringLiteral("/missing");
+        check223(QDir().mkpath(own) && QDir().mkpath(other), "223x: folders");
+        check223(FitDialog::pluginFolder(QStringLiteral(PLUGIN_PATH), app) == own
+                         && FitDialog::pluginFolder(missing, app) == own
+                         && FitDialog::pluginFolder(QString(), app) == own,
+                 "223x: folder next to the program");
+        check223(FitDialog::pluginFolder(other, app) == other, "223x: chosen folder");
+        check223(FitDialog::pluginFolder(missing, other) == missing, "223x: nothing to fall back to");
+    }
+
+    // 223y: Enter in the model search takes the model of that name, not the first one whose
+    //       description or category contains the text.
+    {
+        Table *t = nullptr;
+        MultiLayer *ml = linePlot223(mw, QStringLiteral("T223y"), &t);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g != nullptr, "223y: graph");
+        if (g) {
+            UserFit223 fit(mw, g);
+            auto *search = fit.dlg.findChild<QLineEdit *>(QStringLiteral("fitModelSearchBox"));
+            auto enter = [search](const QString &text) {
+                search->setText(text);
+                search->completer()->setCompletionPrefix(text); // as typing does
+                QMetaObject::invokeMethod(search, "returnPressed");
+                pump223();
+            };
+            for (const char *model : { "Logarithm", "Hill", "Richards", "Gauss" }) {
+                enter(QString::fromLatin1(model).toLower());
+                QListWidgetItem *item = fit.functions->currentItem();
+                check223(item && item->text() == QLatin1String(model), model);
+            }
+            enter(QStringLiteral("logarith")); // no model has this name
+            check223(fit.functions->currentItem() && search->text().isEmpty(),
+                     "223y: part of a name");
+        }
+    }
+
+    // 223z: the polynomial fit dialog follows the preferences "Points", "Same X as Fitting Data"
+    //       and "Scale Errors with sqrt(Chi^2/doF)".
+    {
+        const bool uniform = mw->generateUniformFitPoints;
+        const bool scale = mw->fit_scale_errors;
+        const int points = mw->fitPoints;
+        double errors[2] = { 0.0, 0.0 };
+        for (int kind = 0; kind < 2; ++kind) {
+            Table *t = nullptr;
+            MultiLayer *ml =
+                    linePlot223(mw, QStringLiteral("T223z%1").arg(QLatin1Char(kind ? 'b' : 'a')), &t);
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            check223(g != nullptr, "223z: graph");
+            if (!g)
+                break;
+            t->setNumCols(3);
+            t->setColPlotDesignation(2, SciDAVis::yErr);
+            for (int i = 0; i < 10; ++i)
+                t->setCell(i, 2, 1.0); // ten times the scatter
+            g->addErrorBars(t->colName(0), t->colName(1), t, t->colName(2));
+            pump223();
+            const int curves = g->curves();
+            const auto before = mw->windowsList();
+            mw->generateUniformFitPoints = kind == 0;
+            mw->fitPoints = 77;
+            mw->fit_scale_errors = kind == 0;
+            QPointer<PolynomFitDialog> dlg = new PolynomFitDialog(mw);
+            dlg->setAttribute(Qt::WA_DontShowOnScreen, true);
+            dlg->setGraph(g);
+            dlg->fit();
+            pump223();
+            const int size = g->curves() == curves + 1 ? g->curve(curves)->dataSize() : 0;
+            check223(size == (kind == 0 ? 77 : 10), "223z: points of the fit curve");
+            for (auto *w : mw->windowsList()) {
+                Table *sheet = before.contains(w) ? nullptr : qobject_cast<Table *>(w);
+                if (sheet && sheet->numCols() > 2)
+                    errors[kind] = sheet->cell(1, 2); // the error of a1
+            }
+            // calculating again keeps the number of points
+            scaleY223(t, 3.0);
+            check223(g->curves() == curves + 1 && g->curve(curves)->dataSize() == size,
+                     "223z: points after calculating again");
+            delete dlg.data();
+        }
+        check223(errors[0] > 0.0 && errors[0] < 0.3 * errors[1], "223z: scaled errors");
+        mw->generateUniformFitPoints = uniform;
+        mw->fit_scale_errors = scale;
+        mw->fitPoints = points;
     }
 
     if (g223Failures == 0)

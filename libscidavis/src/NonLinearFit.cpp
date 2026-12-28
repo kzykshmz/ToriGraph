@@ -50,6 +50,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
+#include <QSignalBlocker>
 #include "SafeModalDialog.h"
 #include <QMessageBox>
 #include <QPointer>
@@ -1363,6 +1364,32 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
     setByName("a4", 0.05);
 
     d_initial_guesses_set = true;
+}
+
+QString NonLinearFit::failureReason()
+{
+    if (!d_script || !d_param_init)
+        return QString();
+    const QSignalBlocker blocker(d_script.get()); // its errors have been shown
+    const QStringList unknown = d_script->unsetVariables();
+    if (!unknown.isEmpty())
+        return tr("Unknown name in the formula: %1").arg(unknown.join(QStringLiteral(", ")));
+
+    for (unsigned i = 0; i < d_p; i++)
+        d_script->setDouble(gsl_vector_get(d_param_init, i), d_param_names[i].toUtf8());
+    for (size_t i = 0; i < d_x.size() && i < d_y_errors.size(); ++i) {
+        if (!std::isfinite(d_y_errors[i]) || !(d_y_errors[i] > 0.0))
+            continue; // not a point of the fit
+        d_script->setDouble(d_x[i], "x");
+        bool ok = false;
+        const double y = d_script->eval().toDouble(&ok);
+        if (!ok)
+            return QString(); // an error in the formula itself
+        if (!std::isfinite(y))
+            return tr("The model has no finite value at x = %1 with the initial values.")
+                    .arg(QLocale().toString(d_x[i], 'g', 6));
+    }
+    return QString();
 }
 
 bool NonLinearFit::calculateFitCurveData(const vector<double> &par, std::vector<double> &X,

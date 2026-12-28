@@ -63,8 +63,15 @@ public:
     FitDialog(QWidget *parent = 0, Qt::WindowFlags fl = Qt::Widget);
     ~FitDialog() override;
 
+    //! Puts the definitions of the functions (names, defs) used in rawFormula in front of it,
+    //! except those named like one of the parameters.
     static QString expandUserFunctions(const QString &rawFormula, const QStringList &names,
-                                       const QStringList &defs);
+                                       const QStringList &defs,
+                                       const QStringList &parameters = QStringList());
+
+    //! Folder the fit plugins are loaded from: the chosen one, or the folder fitPlugins next to the
+    //! program (appDir) when none was chosen or the chosen one does not exist.
+    static QString pluginFolder(const QString &chosen, const QString &appDir);
 
     //! Esc goes through close() so it behaves exactly like the Close buttons (C4-#12).
     void reject() override;

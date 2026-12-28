@@ -6003,7 +6003,7 @@ class Session:
         ``"Lorentz"``, ``"PseudoVoigt1"``, ``"Boltzmann"``, ``"Arrhenius"``,
         ``"Hollomon"``, ``"Voce"``, ...; ``app.list_fit_models()`` lists them) or
         ``formula`` (muParser expression in ``x``, e.g. ``"a*exp(-x/t)+c"``, with
-        ``param_names`` when they cannot be inferred).
+        ``param_names``, which is then required).
 
         Args:
             graph, curve: plotted curve to fit (active graph when omitted).

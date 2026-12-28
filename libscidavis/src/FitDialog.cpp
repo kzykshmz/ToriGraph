@@ -76,6 +76,7 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QApplication>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSet>
@@ -398,6 +399,7 @@ void FitDialog::initFitPage()
     lblFunction = new QLabel();
     gl1->addWidget(lblFunction, 1, 1);
     boxFunction = new QTextEdit();
+    boxFunction->setObjectName(QStringLiteral("fitFormulaView"));
     boxFunction->setReadOnly(true);
     QPalette palette = boxFunction->palette();
     palette.setColor(QPalette::Active, QPalette::Base, Qt::lightGray);
@@ -706,11 +708,12 @@ void FitDialog::initEditPage()
         QCompleter *c = modelSearchBox->completer();
         if (c && c->popup() && c->popup()->isVisible())
             c->popup()->hide();
+        // The name of a model wins over the first entry that only mentions the text.
+        if (jumpToModel(modelSearchBox->text()))
+            return;
         if (c && c->completionCount() > 0) {
             c->setCurrentRow(0);
             jumpToModel(c->currentCompletion());
-        } else {
-            jumpToModel(modelSearchBox->text());
         }
     });
     searchRow->addWidget(modelSearchBox, 1);
@@ -734,6 +737,7 @@ void FitDialog::initEditPage()
     refreshRecentModelsBox();
 
     categoryBox = new QListWidget();
+    categoryBox->setObjectName(QStringLiteral("fitCategoryList"));
     categoryBox->addItem(tr("User defined"));
     categoryBox->addItem(tr("Built-in"));
     categoryBox->addItem(tr("Basic"));
@@ -748,9 +752,11 @@ void FitDialog::initEditPage()
 
     gl1->addWidget(categoryBox, 1, 0);
     funcBox = new QListWidget();
+    funcBox->setObjectName(QStringLiteral("fitFunctionList"));
     funcBox->setMinimumHeight(105);
     gl1->addWidget(funcBox, 1, 1);
     explainBox = new QTextEdit();
+    explainBox->setObjectName(QStringLiteral("fitExpressionView"));
     explainBox->setReadOnly(true);
     explainBox->setMinimumHeight(105);
     gl1->addWidget(explainBox, 1, 2);
@@ -787,11 +793,13 @@ void FitDialog::initEditPage()
     QGridLayout *gl2 = new QGridLayout();
     gl2->addWidget(new QLabel(tr("Name")), 0, 0);
     boxName = new QLineEdit(tr("user1"));
+    boxName->setObjectName(QStringLiteral("fitUserNameEdit"));
     gl2->addWidget(boxName, 0, 1);
     btnAddFunc = new QPushButton(tr("&Save"));
     gl2->addWidget(btnAddFunc, 0, 2);
     gl2->addWidget(new QLabel(tr("Parameters")), 1, 0);
     boxParam = new QLineEdit("a, b");
+    boxParam->setObjectName(QStringLiteral("fitUserParametersEdit"));
     gl2->addWidget(boxParam, 1, 1);
     btnDelFunc = new QPushButton(tr("&Remove"));
     gl2->addWidget(btnDelFunc, 1, 2);
@@ -800,6 +808,7 @@ void FitDialog::initEditPage()
     gb->setLayout(gl2);
 
     editBox = new QTextEdit();
+    editBox->setObjectName(QStringLiteral("fitUserFormulaEdit"));
     editBox->setAcceptRichText(false);
     editBox->setMinimumHeight(64);
     editBox->setFocus();
@@ -1259,10 +1268,10 @@ void FitDialog::updateLivePreview()
     }
 
     QString formula = expandUserFunctions(boxFunction->toPlainText(), d_user_function_names,
-                                          d_user_functions);
+                                          d_user_functions, paramNames);
     for (int i = 0; i < d_built_in_function_names.count() && i < d_built_in_functions.count(); ++i) {
         const QString &biName = d_built_in_function_names[i];
-        if (biName.isEmpty())
+        if (biName.isEmpty() || paramNames.contains(biName))
             continue;
         QRegularExpression re(QStringLiteral("\\b") + QRegularExpression::escape(biName)
                               + QStringLiteral("\\b"));
@@ -1591,6 +1600,16 @@ void FitDialog::activateCurve(const QString &curveName)
     updateLivePreview();
 }
 
+namespace {
+//! Position of the '=' in "name(x, a, b)=formula" (a name may contain '=' as well), or -1.
+int definitionEqualSign(const QString &def, const QString &name)
+{
+    const int close = def.startsWith(name) ? def.indexOf(QLatin1Char(')'), name.size()) : -1;
+    const int eq = (close >= 0) ? def.indexOf(QLatin1Char('='), close) : -1;
+    return (eq >= 0 && def.midRef(close + 1, eq - close - 1).trimmed().isEmpty()) ? eq : -1;
+}
+}
+
 void FitDialog::saveUserFunction()
 {
     QPointer<FitDialog> self(this);
@@ -1673,7 +1692,7 @@ void FitDialog::removeUserFunction()
         return;
     QString name = funcBox->currentItem()->text();
     if (d_user_function_names.contains(name)) {
-        explainBox->setText(QString());
+        explainBox->setPlainText(QString());
 
         // C4-#9: remove by position. removeAll() removed by value, so a parameter string
         // shared with another function (the default "a, b") vanished for both and the three
@@ -1771,7 +1790,7 @@ void FitDialog::showFitPage()
         }
     }
 
-    boxFunction->setText(editBox->toPlainText().simplified());
+    boxFunction->setPlainText(editBox->toPlainText().simplified());
     lblFunction->setText(boxName->text() + " (x, " + par + ")");
     boxParams->blockSignals(false);
 
@@ -1882,7 +1901,7 @@ void FitDialog::setFunction(bool ok)
     // categories check boxUseBuiltIn before selecting a row), so guard the dereference.
     if (ok && funcBox->currentItem()) {
         boxName->setText(funcBox->currentItem()->text());
-        editBox->setText(explainBox->toPlainText());
+        editBox->setPlainText(explainBox->toPlainText());
 
         if (categoryBox->currentRow() == 0 && funcBox->currentRow() >= 0
             && funcBox->currentRow() < d_user_function_params.size())
@@ -1952,7 +1971,10 @@ void FitDialog::addUserFunctions(const QStringList &list)
     for (int i = 0; i < list.count(); i++) {
         QString s = list.at(i).simplified();
         if (!s.isEmpty()) {
-            int pos1 = s.indexOf('(', 0);
+            // "name(x, a, b)=formula"; the name may contain parentheses as well: "Voce (mod)"
+            static const QRegularExpression argsRe(QStringLiteral("\\(\\s*x\\s*,[^()]*\\)\\s*="));
+            const int argsPos = s.indexOf(argsRe);
+            int pos1 = (argsPos >= 0) ? argsPos : s.indexOf('(', 0);
             int pos2 = (pos1 >= 0) ? s.indexOf(')', pos1) : -1;
             if (pos1 < 0 || pos2 <= pos1)
                 continue;
@@ -2219,12 +2241,25 @@ void FitDialog::choosePluginsFolder()
     }
 }
 
+QString FitDialog::pluginFolder(const QString &chosen, const QString &appDir)
+{
+    const QString own = appDir + QStringLiteral("/fitPlugins");
+    if (!QFileInfo(own).isDir())
+        return chosen;
+#ifdef PLUGIN_PATH
+    // The folder of the machine that built the program, written to the settings as the default.
+    if (chosen == QLatin1String(PLUGIN_PATH))
+        return own;
+#endif
+    return !chosen.isEmpty() && QFileInfo(chosen).isDir() ? chosen : own;
+}
+
 void FitDialog::loadPlugins()
 {
     typedef char *(*fitFunc)();
 
     ApplicationWindow *app = (ApplicationWindow *)this->parent();
-    QString path = app->fitPluginsPath + "/";
+    QString path = pluginFolder(app->fitPluginsPath, qApp->applicationDirPath()) + "/";
     QDir dir(path);
     QStringList lst = dir.entryList(QDir::Files | QDir::NoSymLinks);
 
@@ -2296,7 +2331,7 @@ void FitDialog::showExpression(int function)
         return;
 
     if (categoryBox->currentRow() == 2) {
-        explainBox->setText(MyParser::explainFunction(function));
+        explainBox->setPlainText(MyParser::explainFunction(function));
     } else if (categoryBox->currentRow() == 1 || categoryBox->currentRow() >= 4) {
         QString fn = funcBox->currentItem() ? funcBox->currentItem()->text() : QString();
         polynomOrderLabel->hide();
@@ -2307,46 +2342,46 @@ void FitDialog::showExpression(int function)
             polynomOrderLabel->show();
             polynomOrderBox->show();
             if (polynomOrderBox->value() > 1)
-                explainBox->setText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
-                                                                  MultiPeakFit::GaussAmp));
+                explainBox->setPlainText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
+                                                                       MultiPeakFit::GaussAmp));
             else
-                explainBox->setText(NonLinearFit::builtInModelFormula("GaussAmp"));
+                explainBox->setPlainText(NonLinearFit::builtInModelFormula("GaussAmp"));
         } else if (fn == "Gauss") {
             polynomOrderLabel->setText(tr("Peaks"));
             polynomOrderLabel->show();
             polynomOrderBox->show();
-            explainBox->setText(
+            explainBox->setPlainText(
                     MultiPeakFit::generateFormula(polynomOrderBox->value(), MultiPeakFit::Gauss));
         } else if (fn == "Lorentz") {
             polynomOrderLabel->setText(tr("Peaks"));
             polynomOrderLabel->show();
             polynomOrderBox->show();
-            explainBox->setText(
+            explainBox->setPlainText(
                     MultiPeakFit::generateFormula(polynomOrderBox->value(), MultiPeakFit::Lorentz));
         } else if (fn == "Polynomial") {
             polynomOrderLabel->setText(tr("Polynomial Order"));
             polynomOrderLabel->show();
             polynomOrderBox->show();
-            explainBox->setText(PolynomialFit::generateFormula(polynomOrderBox->value()));
+            explainBox->setPlainText(PolynomialFit::generateFormula(polynomOrderBox->value()));
         } else if (fn == "PseudoVoigt") {
             polynomOrderLabel->setText(tr("Peaks"));
             polynomOrderLabel->show();
             polynomOrderBox->show();
-            explainBox->setText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
-                                                              MultiPeakFit::PseudoVoigt));
+            explainBox->setPlainText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
+                                                                   MultiPeakFit::PseudoVoigt));
         } else if (fn == "PearsonVII" && categoryBox->currentRow() == 1) {
             polynomOrderLabel->setText(tr("Peaks"));
             polynomOrderLabel->show();
             polynomOrderBox->show();
-            explainBox->setText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
-                                                              MultiPeakFit::PearsonVII));
+            explainBox->setPlainText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
+                                                                   MultiPeakFit::PearsonVII));
         } else {
             polynomOrderBox->setValue(1);
             QString expr = NonLinearFit::builtInModelFormula(fn);
             const int fnIdx = d_built_in_function_names.indexOf(fn);
             if (expr.isEmpty() && fnIdx >= 0 && fnIdx < d_built_in_functions.size())
                 expr = d_built_in_functions[fnIdx];
-            explainBox->setText(expr);
+            explainBox->setPlainText(expr);
             QString desc = NonLinearFit::builtInModelDescription(fn);
             if (!desc.isEmpty())
                 explainBox->setToolTip(desc);
@@ -2354,15 +2389,16 @@ void FitDialog::showExpression(int function)
         setFunction(boxUseBuiltIn->isChecked());
     } else if (categoryBox->currentRow() == 0) {
         if (d_user_functions.size() > function) {
-            const int eqPos = d_user_functions[function].indexOf('=');
-            explainBox->setText(eqPos >= 0 ? d_user_functions[function].mid(eqPos + 1)
-                                           : d_user_functions[function]);
+            const int eqPos = definitionEqualSign(d_user_functions[function],
+                                                  d_user_function_names.value(function));
+            explainBox->setPlainText(eqPos >= 0 ? d_user_functions[function].mid(eqPos + 1)
+                                                : d_user_functions[function]);
         } else
             explainBox->clear();
         setFunction(boxUseBuiltIn->isChecked());
     } else if (categoryBox->currentRow() == 3) {
         if (d_plugin_functions.size() > 0) {
-            explainBox->setText(d_plugin_functions[function]);
+            explainBox->setPlainText(d_plugin_functions[function]);
             setFunction(boxUseBuiltIn->isChecked());
         } else
             explainBox->clear();
@@ -2521,13 +2557,18 @@ bool FitDialog::performFit(int maxIterationsOverride)
     std::vector<double> hiBounds(static_cast<size_t>(rows), std::numeric_limits<double>::infinity());
     std::vector<bool> hasBounds(static_cast<size_t>(rows), false);
 
+    // A parameter wins over a saved or built-in function of the same name.
+    for (int i = 0; i < rows; i++) {
+        if (boxParams->item(i, 0))
+            parameters << boxParams->item(i, 0)->text();
+    }
     QString formula = expandUserFunctions(boxFunction->toPlainText(), d_user_function_names,
-                                          d_user_functions);
+                                          d_user_functions, parameters);
 
     // define variables for builtin functions used in formula
     for (int i = 0; i < d_built_in_function_names.count() && i < d_built_in_functions.count(); i++) {
         const QString &biName = d_built_in_function_names[i];
-        if (biName.isEmpty())
+        if (biName.isEmpty() || parameters.contains(biName))
             continue;
         QRegularExpression re(QStringLiteral("\\b") + QRegularExpression::escape(biName)
                               + QStringLiteral("\\b"));
@@ -2550,7 +2591,6 @@ bool FitDialog::performFit(int maxIterationsOverride)
             return false;
         }
         paramsInit[static_cast<size_t>(i)] = v;
-        parameters << nameItem->text();
 
         const QString loTxt = boxParams->item(i, 3) ? boxParams->item(i, 3)->text().trimmed() : QString();
         const QString hiTxt = boxParams->item(i, 4) ? boxParams->item(i, 4)->text().trimmed() : QString();
@@ -2885,6 +2925,28 @@ bool FitDialog::performFit(int maxIterationsOverride)
     d_fitter->fit();
     if (!self || !d_fitter)
         return false;
+    if (d_fitter->results().empty() || !(d_fitter->chiSquare() >= 0.0)) {
+        // There is no result: the start values stay in the table for another try.
+        if (lblFitStatus)
+            lblFitStatus->setText(tr("Fit failed"));
+        // In the other states Fit::fit() has told the reason already.
+        if ((d_fitter->convergenceState() == Fit::Failed || isStepIter)
+            && !d_fitter->formulaErrorShown()
+            && (!app || !app->isHeadlessMode())
+            && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
+            const QStringList reasons = QStringList(d_fitter->convergenceMessage())
+                    + d_fitter->fitNotes();
+            SafeModal::warning(msgParent.data(), tr("Fit Warning"),
+                               reasons.join(QLatin1Char('\n')).trimmed());
+            if (!self)
+                return false;
+        }
+        delete d_fitter;
+        d_fitter = 0;
+        activeFitter = nullptr;
+        rollbackCreatedPlot();
+        return false;
+    }
     // F11: remember the built-in model for the "Recently used" list
     if (!isStepIter && boxUseBuiltIn->isChecked()
         && (categoryBox->currentRow() == 1 || categoryBox->currentRow() >= 4)
@@ -3306,7 +3368,7 @@ void FitDialog::fitBuiltInFunction(const QString &function, double *initVal)
 }
 
 QString FitDialog::expandUserFunctions(const QString &rawFormula, const QStringList &names,
-                                       const QStringList &defs)
+                                       const QStringList &defs, const QStringList &parameters)
 {
     if (rawFormula.trimmed().isEmpty())
         return rawFormula;
@@ -3314,7 +3376,10 @@ QString FitDialog::expandUserFunctions(const QString &rawFormula, const QStringL
     if (n <= 0)
         return rawFormula;
 
-    auto extractRhs = [](const QString &def) -> QString {
+    auto extractRhs = [](const QString &def, const QString &name) -> QString {
+        const int eqPos = definitionEqualSign(def, name);
+        if (eqPos >= 0)
+            return def.mid(eqPos + 1).trimmed();
         for (int idx = 0; idx < def.size(); ++idx) {
             if (def[idx] != QLatin1Char('='))
                 continue;
@@ -3339,9 +3404,9 @@ QString FitDialog::expandUserFunctions(const QString &rawFormula, const QStringL
     QSet<QString> seenNames;
     for (int i = 0; i < n; ++i) {
         const QString name = names[i].trimmed();
-        if (name.isEmpty() || seenNames.contains(name))
+        if (name.isEmpty() || seenNames.contains(name) || parameters.contains(name))
             continue;
-        const QString rhs = extractRhs(defs[i]);
+        const QString rhs = extractRhs(defs[i], name);
         if (rhs.isEmpty())
             continue;
         seenNames.insert(name);

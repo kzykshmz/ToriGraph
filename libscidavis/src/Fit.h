@@ -223,15 +223,19 @@ public:
     //! Convergence state of the last iterative fit
     //! Undetermined: the solver stopped regularly, but the data do not determine every parameter
     //! TooFewPoints: fewer data points than free parameters, nothing was fitted
+    //! Failed: there is no result (the model gave no finite values, or its formula has an error)
     enum ConvergenceState {
         Converged = 0,
         MaxIterationsReached = 1,
         NoProgress = 2,
         Undetermined = 3,
-        TooFewPoints = 4
+        TooFewPoints = 4,
+        Failed = 5
     };
     ConvergenceState convergenceState() const { return d_convergence; }
     bool converged() const { return d_convergence == Converged; }
+    //! True when the last fit() has shown a message box about an error of the formula.
+    bool formulaErrorShown() const { return d_formula_error_shown; }
     //! Human readable non-convergence message (empty when converged)
     QString convergenceMessage() const;
     int lastIterationCount() const { return d_last_iterations; }
@@ -376,6 +380,9 @@ protected:
 
     //! Customs and stores the fit results according to the derived class specifications. Used by exponential fits.
     virtual void storeCustomFitResults(const std::vector<double> &par) { d_results = par; }
+
+    //! What makes the model unusable with the initial values, as a fit note; empty when unknown.
+    virtual QString failureReason() { return QString(); }
 
     //! Called by fit() after a successful solver run and before the results are stored or
     //! plotted. A subclass may reject the solution and run the solver again (updating par,
@@ -551,6 +558,7 @@ protected:
 
     //! Convergence bookkeeping of the last fit (set by fitGslMultifit / fitGslMultimin)
     ConvergenceState d_convergence = Converged;
+    bool d_formula_error_shown = false;
     int d_last_iterations = 0;
     int d_points_needed = 0; // for TooFewPoints
     QStringList d_fit_notes;

@@ -214,7 +214,7 @@ void FunctionDialog::setCurveToModify(Graph *g, int curve)
 
     QStringList formulas = c->formulas();
     if (c->functionType() == FunctionCurve::Normal) {
-        boxFunction->setText(formulas[0]);
+        boxFunction->setPlainText(formulas[0]);
         boxFrom->setText(QString::number(c->startRange(), 'g', 15));
         boxTo->setText(QString::number(c->endRange(), 'g', 15));
         boxPoints->setValue(c->dataSize());

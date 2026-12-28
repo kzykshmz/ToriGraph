@@ -221,6 +221,8 @@ void PolynomFitDialog::fit()
 
     fitter.ptr->setColor(color);
     fitter.ptr->suppressCurveOutput(!(plotCurve && hasGraph));
+    fitter.ptr->scaleErrors(appGuard->fit_scale_errors);
+    fitter.ptr->generateFunction(appGuard->generateUniformFitPoints, appGuard->fitPoints);
     const QVariantMap fitSettings = fitter.ptr->settings(false);
     const QVector<int> textsBefore = g ? g->textMarkerKeys() : QVector<int>();
     fitter.ptr->fit();
