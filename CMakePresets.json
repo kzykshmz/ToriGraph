@@ -52,6 +52,7 @@
       "binaryDir": "${sourceDir}/build-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
         "TORIGRAPH_SANITIZE_ADDRESS": "OFF"
       }
     }
@@ -73,6 +74,14 @@
     {
       "name": "asan",
       "configurePreset": "asan",
+      "targets": [
+        "scidavis",
+        "scidavis_ole_test"
+      ]
+    },
+    {
+      "name": "debug",
+      "configurePreset": "debug",
       "targets": [
         "scidavis",
         "scidavis_ole_test"
