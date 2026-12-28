@@ -76,6 +76,7 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QApplication>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSet>
@@ -1259,10 +1260,10 @@ void FitDialog::updateLivePreview()
     }
 
     QString formula = expandUserFunctions(boxFunction->toPlainText(), d_user_function_names,
-                                          d_user_functions);
+                                          d_user_functions, paramNames);
     for (int i = 0; i < d_built_in_function_names.count() && i < d_built_in_functions.count(); ++i) {
         const QString &biName = d_built_in_function_names[i];
-        if (biName.isEmpty())
+        if (biName.isEmpty() || paramNames.contains(biName))
             continue;
         QRegularExpression re(QStringLiteral("\\b") + QRegularExpression::escape(biName)
                               + QStringLiteral("\\b"));
@@ -1589,6 +1590,16 @@ void FitDialog::activateCurve(const QString &curveName)
     d_graph->range(d_graph->curveIndex(curveName), start, end);
     setRangeBoundsExact(qMin(start, end), qMax(start, end));
     updateLivePreview();
+}
+
+namespace {
+//! Position of the '=' in "name(x, a, b)=formula" (a name may contain '=' as well), or -1.
+int definitionEqualSign(const QString &def, const QString &name)
+{
+    const int close = def.startsWith(name) ? def.indexOf(QLatin1Char(')'), name.size()) : -1;
+    const int eq = (close >= 0) ? def.indexOf(QLatin1Char('='), close) : -1;
+    return (eq >= 0 && def.midRef(close + 1, eq - close - 1).trimmed().isEmpty()) ? eq : -1;
+}
 }
 
 void FitDialog::saveUserFunction()
@@ -1952,7 +1963,10 @@ void FitDialog::addUserFunctions(const QStringList &list)
     for (int i = 0; i < list.count(); i++) {
         QString s = list.at(i).simplified();
         if (!s.isEmpty()) {
-            int pos1 = s.indexOf('(', 0);
+            // "name(x, a, b)=formula"; the name may contain parentheses as well: "Voce (mod)"
+            static const QRegularExpression argsRe(QStringLiteral("\\(\\s*x\\s*,[^()]*\\)\\s*="));
+            const int argsPos = s.indexOf(argsRe);
+            int pos1 = (argsPos >= 0) ? argsPos : s.indexOf('(', 0);
             int pos2 = (pos1 >= 0) ? s.indexOf(')', pos1) : -1;
             if (pos1 < 0 || pos2 <= pos1)
                 continue;
@@ -2219,12 +2233,25 @@ void FitDialog::choosePluginsFolder()
     }
 }
 
+QString FitDialog::pluginFolder(const QString &chosen, const QString &appDir)
+{
+    const QString own = appDir + QStringLiteral("/fitPlugins");
+    if (!QFileInfo(own).isDir())
+        return chosen;
+#ifdef PLUGIN_PATH
+    // The folder of the machine that built the program, written to the settings as the default.
+    if (chosen == QLatin1String(PLUGIN_PATH))
+        return own;
+#endif
+    return !chosen.isEmpty() && QFileInfo(chosen).isDir() ? chosen : own;
+}
+
 void FitDialog::loadPlugins()
 {
     typedef char *(*fitFunc)();
 
     ApplicationWindow *app = (ApplicationWindow *)this->parent();
-    QString path = app->fitPluginsPath + "/";
+    QString path = pluginFolder(app->fitPluginsPath, qApp->applicationDirPath()) + "/";
     QDir dir(path);
     QStringList lst = dir.entryList(QDir::Files | QDir::NoSymLinks);
 
@@ -2354,9 +2381,10 @@ void FitDialog::showExpression(int function)
         setFunction(boxUseBuiltIn->isChecked());
     } else if (categoryBox->currentRow() == 0) {
         if (d_user_functions.size() > function) {
-            const int eqPos = d_user_functions[function].indexOf('=');
-            explainBox->setText(eqPos >= 0 ? d_user_functions[function].mid(eqPos + 1)
-                                           : d_user_functions[function]);
+            const int eqPos = definitionEqualSign(d_user_functions[function],
+                                                  d_user_function_names.value(function));
+            explainBox->setPlainText(eqPos >= 0 ? d_user_functions[function].mid(eqPos + 1)
+                                                : d_user_functions[function]);
         } else
             explainBox->clear();
         setFunction(boxUseBuiltIn->isChecked());
@@ -2521,13 +2549,18 @@ bool FitDialog::performFit(int maxIterationsOverride)
     std::vector<double> hiBounds(static_cast<size_t>(rows), std::numeric_limits<double>::infinity());
     std::vector<bool> hasBounds(static_cast<size_t>(rows), false);
 
+    // A parameter wins over a saved or built-in function of the same name.
+    for (int i = 0; i < rows; i++) {
+        if (boxParams->item(i, 0))
+            parameters << boxParams->item(i, 0)->text();
+    }
     QString formula = expandUserFunctions(boxFunction->toPlainText(), d_user_function_names,
-                                          d_user_functions);
+                                          d_user_functions, parameters);
 
     // define variables for builtin functions used in formula
     for (int i = 0; i < d_built_in_function_names.count() && i < d_built_in_functions.count(); i++) {
         const QString &biName = d_built_in_function_names[i];
-        if (biName.isEmpty())
+        if (biName.isEmpty() || parameters.contains(biName))
             continue;
         QRegularExpression re(QStringLiteral("\\b") + QRegularExpression::escape(biName)
                               + QStringLiteral("\\b"));
@@ -2550,7 +2583,6 @@ bool FitDialog::performFit(int maxIterationsOverride)
             return false;
         }
         paramsInit[static_cast<size_t>(i)] = v;
-        parameters << nameItem->text();
 
         const QString loTxt = boxParams->item(i, 3) ? boxParams->item(i, 3)->text().trimmed() : QString();
         const QString hiTxt = boxParams->item(i, 4) ? boxParams->item(i, 4)->text().trimmed() : QString();
@@ -3328,7 +3360,7 @@ void FitDialog::fitBuiltInFunction(const QString &function, double *initVal)
 }
 
 QString FitDialog::expandUserFunctions(const QString &rawFormula, const QStringList &names,
-                                       const QStringList &defs)
+                                       const QStringList &defs, const QStringList &parameters)
 {
     if (rawFormula.trimmed().isEmpty())
         return rawFormula;
@@ -3336,7 +3368,10 @@ QString FitDialog::expandUserFunctions(const QString &rawFormula, const QStringL
     if (n <= 0)
         return rawFormula;
 
-    auto extractRhs = [](const QString &def) -> QString {
+    auto extractRhs = [](const QString &def, const QString &name) -> QString {
+        const int eqPos = definitionEqualSign(def, name);
+        if (eqPos >= 0)
+            return def.mid(eqPos + 1).trimmed();
         for (int idx = 0; idx < def.size(); ++idx) {
             if (def[idx] != QLatin1Char('='))
                 continue;
@@ -3361,9 +3396,9 @@ QString FitDialog::expandUserFunctions(const QString &rawFormula, const QStringL
     QSet<QString> seenNames;
     for (int i = 0; i < n; ++i) {
         const QString name = names[i].trimmed();
-        if (name.isEmpty() || seenNames.contains(name))
+        if (name.isEmpty() || seenNames.contains(name) || parameters.contains(name))
             continue;
-        const QString rhs = extractRhs(defs[i]);
+        const QString rhs = extractRhs(defs[i], name);
         if (rhs.isEmpty())
             continue;
         seenNames.insert(name);
