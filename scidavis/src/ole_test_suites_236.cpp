@@ -1881,6 +1881,44 @@ void opacityKeepsFill236(ApplicationWindow *w)
     check(QStringLiteral("another fill at 50"), 255, 255);
 }
 
+// 236ab: the texts of the boxes to tick on the Curve page fit into the panel as it opens.
+void curvePageTexts236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 1, 2, 3, 4 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::LineSymbols);
+    Graph::GraphSelection sel;
+    sel.kind = Graph::GraphSelection::Curve;
+    sel.primaryId = 0;
+    ml->activeGraph()->setCurrentSelection(sel, false);
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabCurve);
+    // as the program shows it: below the object manager, which is narrower
+    const bool managerMode = dock->isOriginProObjectManagerMode();
+    dock->setOriginProObjectManagerMode(true);
+    dock->switchToInspectorPage(GraphInspectorDock::PageTabCurve);
+    pump236();
+    // the part of the box inside all the widgets around it
+    const auto shown = [](QWidget *b) {
+        QRect r = b->rect();
+        for (QWidget *p = b->parentWidget(); p && !p->isWindow(); p = p->parentWidget()) {
+            const QPoint at = b->mapTo(p, QPoint(0, 0));
+            const QRect seen = r.translated(at) & p->rect().adjusted(0, -100000, 0, 100000);
+            r = seen.translated(-at);
+        }
+        return r.width();
+    };
+    int seen = 0;
+    for (QCheckBox *b : dock->findChildren<QCheckBox *>()) {
+        if (!b->isVisible() || b->text().isEmpty())
+            continue;
+        ++seen;
+        check236(qMin(b->width(), shown(b)) >= b->sizeHint().width(),
+                 QStringLiteral("236ab: '%1' needs %2 px and has %3").arg(b->text())
+                         .arg(b->sizeHint().width()).arg(shown(b)));
+    }
+    check236(seen > 0, QStringLiteral("236ab: no boxes"));
+    dock->setOriginProObjectManagerMode(managerMode);
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1925,6 +1963,7 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         }
         imageGeometry236(w);
         opacityKeepsFill236(w);
+        curvePageTexts236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

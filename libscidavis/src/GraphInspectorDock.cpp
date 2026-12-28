@@ -3465,7 +3465,7 @@ void GraphInspectorDock::retranslateUi()
     if (d_chk_sym_hollow)
         d_chk_sym_hollow->setText(tr("Hollow Symbol (White Fill)"));
     if (d_chk_link_sym_color) {
-        d_chk_link_sym_color->setText(tr("One Series Color for Line, Symbol and Error Bars"));
+        d_chk_link_sym_color->setText(tr("One Color for Line, Symbol, Error Bars"));
         d_chk_link_sym_color->setToolTip(
                 tr("On: the color button colors the line, the symbol and the error bars "
                    "together. Off: the symbol keeps its own outline and fill colors."));
