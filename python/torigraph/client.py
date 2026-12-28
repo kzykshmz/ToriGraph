@@ -2894,14 +2894,19 @@ class GraphProxy:
     def paste_format(
         self,
         layer: Optional[int] = None,
-        scopes: Optional[Sequence[str]] = None,
+        scopes: Optional[Union[str, Sequence[str]]] = None,
     ) -> Dict[str, Any]:
-        """Paste the copied format onto this graph; ``layer=N`` onto that layer only."""
+        """Paste the copied format onto this graph; ``layer=N`` onto that layer only.
+
+        ``scopes`` is one or more of ``"fonts"``, ``"colors"`` (curves and symbols), ``"frame"``
+        (frame and ticks), ``"dimensions"`` (page size), ``"scales"`` (axis ranges), ``"breaks"``
+        (axis breaks and reference lines) and ``"all"``. Without it, the first four are pasted.
+        """
         return self.session.call(
             "graph.paste_format",
             graph=self.name,
             layer=layer,
-            scopes=(list(scopes) if scopes is not None else None),
+            scopes=([scopes] if isinstance(scopes, str) else list(scopes) if scopes is not None else None),
         )
 
     def batch_clone(
@@ -4822,6 +4827,8 @@ class Session:
         **kwargs: Any,
     ) -> TableProxy:
         eff_col_names = col_names if col_names is not None else columns
+        if isinstance(eff_col_names, Mapping):
+            raise TypeError("'columns' takes column names; give the values as data={name: values}")
 
         rows_explicit = False
         if rows is None:
@@ -6023,7 +6030,8 @@ class Session:
             table, x_col, y_col: fit worksheet columns instead of a plotted curve.
             init_params: initial values ``{"a": 1.0, ...}``.
             bounds: ``{"a": [lower, upper], ...}`` (``None`` for an open side).
-            fixed: names of parameters held at their initial value.
+            fixed: names of parameters held at their initial value, or ``{name: True}``; the
+                value itself goes into ``init_params``.
             x_min, x_max: fit range in x; a side that is not given is the end of the data.
             max_iter: iteration limit (default 1000); tolerance: default 1e-7.
             points: number of points of the drawn fit curve (default 100); more are used where
@@ -6057,10 +6065,10 @@ class Session:
             when there is something to report (e.g. a parameter that ended on its bound). Unknown
             parameter names in ``init_params`` / ``bounds`` / ``fixed`` raise an invalid-params error.
         """
-        eff_fixed: Optional[Union[List[Any], Dict[str, bool]]] = None
+        eff_fixed: Optional[Union[List[Any], Dict[str, Any]]] = None
         if fixed is not None:
             if isinstance(fixed, Mapping):
-                eff_fixed = {str(k): bool(v) for k, v in fixed.items()}
+                eff_fixed = {str(k): v for k, v in fixed.items()}
             elif isinstance(fixed, str):
                 eff_fixed = [fixed]
             else:

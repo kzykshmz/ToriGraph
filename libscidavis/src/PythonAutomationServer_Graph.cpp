@@ -5906,6 +5906,22 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 : 0;
         spec.value = optionalJsonFiniteDouble(params, QStringLiteral("value"), 0.0);
         spec.statMode = optionalJsonString(params, QStringLiteral("stat_mode"));
+        {
+            // the words Graph::updateStatReferenceLines() knows; the line of another one stays at 0
+            static const QStringList kStatModes = {
+                QString(), QStringLiteral("constant"), QStringLiteral("mean"),
+                QStringLiteral("median"), QStringLiteral("mean+sd"), QStringLiteral("+sd"),
+                QStringLiteral("mean-sd"), QStringLiteral("-sd"), QStringLiteral("sd"),
+                QStringLiteral("min"), QStringLiteral("max")
+            };
+            const QString word = spec.statMode.toLower().remove(QLatin1Char(' ')).trimmed();
+            if (!kStatModes.contains(word)) {
+                throwInvalidParams(
+                        QStringLiteral("Unknown reference line stat_mode '%1' (expected 'constant'"
+                                       "|'mean'|'median'|'mean+sd'|'mean-sd'|'sd'|'min'|'max').")
+                                .arg(spec.statMode));
+            }
+        }
         spec.color =
                 parseColorValue(params.value(QStringLiteral("color")), QColor(30, 102, 184));
         const QJsonValue stV = params.contains(QStringLiteral("style"))
@@ -6433,6 +6449,18 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         Graph *g = resolveGraphLayer(ml, params);
         const QJsonValue modeVal = params.value(QStringLiteral("mode"));
         const QString modeStr = modeVal.toString().trimmed().toLower();
+        static const QStringList kModes = {
+            QString(), QStringLiteral("1"), QStringLiteral("waterfall"), QStringLiteral("auto_gap"),
+            QStringLiteral("0"), QStringLiteral("uniform"), QStringLiteral("none"),
+            QStringLiteral("off"), QStringLiteral("reset")
+        };
+        if (!kModes.contains(modeStr)
+            || (modeVal.isDouble() && modeVal.toDouble() != 0.0 && modeVal.toDouble() != 1.0)) {
+            throwInvalidParams(
+                    QStringLiteral("Unknown stack offset mode '%1' (expected 1|'waterfall'|0|"
+                                   "'uniform'|'none').")
+                            .arg(modeVal.toVariant().toString()));
+        }
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Stack Offsets"));
         if (optionalJsonBool(params, QStringLiteral("reset"), false)
             || modeStr == QStringLiteral("none") || modeStr == QStringLiteral("off")

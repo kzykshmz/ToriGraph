@@ -1021,3 +1021,92 @@ def test_api_reference_says_what_these_methods_do(doc: str) -> None:
     assert "`auto`" in rows["nonparametric"] and "Welch" in rows["nonparametric"]
     assert 'app.matrix(r["name"])' in rows["fft2d"]
     assert "`sigma`" in rows["filter2d"]
+
+
+def test_reference_line_refuses_an_unknown_statistic(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    g = tg_app.plot_xy(x=[0.0, 1.0, 2.0, 3.0], y=[0.0, 1.0, 5.0, 10.0])
+    for bad in ("average", "std", "zz"):
+        with pytest.raises(tg.RpcError, match=r"stat_mode '%s' \(expected .*median" % bad):
+            g.add_reference_line(stat_mode=bad)
+    assert not g.info()["layers"][0].get("reference_lines")
+
+    spec = {p["name"]: p for p in tg_app.describe_api("graph.add_reference_line")["params"]}
+    assert spec["stat_mode"]["enum"] == ["constant", "mean", "median", "mean+sd", "mean-sd", "sd", "min", "max"]
+    for word, value in {
+        "constant": 7.0, "mean": 4.0, "Median": 3.0, "min": 0.0, "max": 10.0, "": 7.0,
+        "sd": 4.546061, "Mean+SD": 8.546061, "mean - sd": -0.546061,
+    }.items():
+        g.add_reference_line(7.0, stat_mode=word)
+        line = g.info()["layers"][0]["reference_lines"][-1]
+        assert line["value"] == pytest.approx(value, abs=1e-5), word
+
+
+def test_paste_format_scopes(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    t = tg_app.create_table({"x": [1.0, 2.0, 3.0], "y": [1.0, 4.0, 9.0]})
+    a = tg_app.plot_xy(t, "x", "y", color="#ff0000")
+    b = tg_app.plot_xy(t, "x", "y", color="#00ff00")
+    a.copy_format()
+
+    def color() -> str:
+        return str(b.info()["layers"][0]["curves"][0]["color"]).lower()
+
+    for bad in (["axes"], ["fonts", "colours"], "colours", [1]):
+        with pytest.raises(tg.RpcError, match="scope.*fonts.*breaks"):
+            tg_app.call("graph.paste_format", graph=b.name, scopes=bad)
+    with pytest.raises(tg.RpcError, match="'axes'"):
+        b.paste_format(scopes="axes")
+    for scopes in ("fonts", ["fonts"], ["frame", "scales"], "dimensions"):
+        b.paste_format(scopes=scopes)
+        assert color() == "#00ff00", scopes
+    b.paste_format(scopes="colors")
+    assert color() == "#ff0000"
+    b.set_curve_style(0, color="#00ff00")
+    b.paste_format()
+    assert color() == "#ff0000"
+
+
+def test_unknown_words_of_analysis_options_are_refused(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    x = [i * 0.25 for i in range(64)]
+    y = [2.0 + (v - 8.0) ** 2 * 0.1 + (i % 3) * 0.2 for i, v in enumerate(x)]
+    g = tg_app.plot_xy(x=x, y=[y, y])
+    calls: List[Tuple[str, Dict[str, Any], str, List[Any]]] = [
+        ("analysis.fit_nonlinear", {"model": "Gauss"}, "algorithm",
+         ["", "lm", "LM", "lm_unscaled", "simplex", "nelder_mead"]),
+        ("signal.envelope", {}, "method", ["", "hilbert", "Peak"]),
+        ("signal.wavelet_denoise", {}, "wavelet", ["", "db4", "haar", "Haar"]),
+        ("signal.fsd", {"gamma": 0.5}, "apodization", ["", "bessel", "Gaussian"]),
+        ("graph.set_stack_offsets", {}, "mode", [0, 1, "0", "1", "uniform", "waterfall", "none", ""]),
+    ]
+    for method, base, key, good in calls:
+        for word in good:
+            tg_app.call(method, graph=g.name, **base, **{key: word})
+        with pytest.raises(tg.RpcError, match="'zz' .expected"):
+            tg_app.call(method, graph=g.name, **base, **{key: "zz"})
+    with pytest.raises(tg.RpcError, match="mode"):
+        g.set_stack_offsets(mode=7)
+
+
+def test_fixed_parameters_of_a_fit_take_no_values(tg_app: tg.Session) -> None:
+    """fixed={'a': 0.9} was read as "fixed at the estimated start value"."""
+    tg_app.call("app.new_project", force=True)
+    x = [float(i) for i in range(10)]
+    t = tg_app.create_table({"x": x, "y": [1.0 + 2.0 * v for v in x]})
+    kw: Dict[str, Any] = dict(
+        formula="a+b*x", param_names=["a", "b"], table=t, x_col="x", y_col="y", plot_curve=False
+    )
+    for bad in ({"a": 0.9}, {"a": 0}, [0.9]):
+        with pytest.raises(tg.RpcError, match="'fixed' takes"):
+            tg_app.fit_nonlinear(fixed=bad, **kw)
+    r = tg_app.fit_nonlinear(fixed={"a": True, "b": False}, init_params={"a": 0.9, "b": 1.0}, **kw)
+    assert r["params"]["a"] == pytest.approx(0.9)
+    assert r["params"]["b"] != pytest.approx(1.0)
+
+
+def test_create_table_refuses_values_as_column_names(tg_app: tg.Session) -> None:
+    for key in ("columns", "col_names"):
+        with pytest.raises(TypeError, match="data="):
+            tg_app.create_table(**{key: {"a": [1, 2]}})
+    assert tg_app.create_table(columns=["a", "b"]).info()["cols"] == 2

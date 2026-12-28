@@ -6687,9 +6687,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 ? resolveGraphLayer(ml, params, true)
                 : nullptr;
         int scopeFlags = ApplicationWindow::FormatDefaultSafe;
-        if (params.value(QStringLiteral("scopes")).isArray()) {
+        const QJsonValue scopesVal = params.value(QStringLiteral("scopes"));
+        if (!scopesVal.isUndefined() && !scopesVal.isNull()) {
             scopeFlags = 0;
-            for (const QJsonValue &sv : params.value(QStringLiteral("scopes")).toArray()) {
+            const QJsonArray scopes =
+                    scopesVal.isArray() ? scopesVal.toArray() : QJsonArray{ scopesVal };
+            for (const QJsonValue &sv : scopes) {
                 const QString s = sv.toString().trimmed().toLower();
                 if (s == QStringLiteral("fonts") || s == QStringLiteral("typography"))
                     scopeFlags |= ApplicationWindow::FormatFonts;
@@ -6710,6 +6713,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     scopeFlags |= (ApplicationWindow::FormatDefaultSafe
                                    | ApplicationWindow::FormatAxisScales
                                    | ApplicationWindow::FormatBreaksAndRefLines);
+                else if (!sv.isString() || !s.isEmpty())
+                    throwInvalidParams(
+                            QStringLiteral("Unknown format scope '%1' (expected 'fonts'|'colors'|"
+                                           "'frame'|'scales'|'dimensions'|'breaks'|'all').")
+                                    .arg(sv.toVariant().toString()));
             }
             if (scopeFlags == 0)
                 scopeFlags = ApplicationWindow::FormatDefaultSafe;

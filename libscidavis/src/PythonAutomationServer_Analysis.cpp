@@ -1084,6 +1084,20 @@ int resolveCurveIndex(Graph *g, const QJsonObject &params, const QString &key, b
 }
 
 namespace {
+// The option 'key' in lower case, the first of 'words' when it is not given. An unknown word is
+// refused: it used to stand for the default.
+QString optionWord(const QJsonObject &params, const QString &key, const QStringList &words)
+{
+    const QString word = optionalJsonString(params, key).trimmed().toLower();
+    if (word.isEmpty())
+        return words.first();
+    if (!words.contains(word)) {
+        throwInvalidParams(QStringLiteral("Unknown %1 '%2' (expected %3).")
+                                   .arg(key, word, words.join(QLatin1Char('|'))));
+    }
+    return word;
+}
+
 // Two curves of the same Y column that also show the same X column and rows.
 bool plotsSameData(const QwtPlotCurve *a, const QwtPlotCurve *b)
 {
@@ -1735,6 +1749,11 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("analysis.fit_nonlinear")) {
+        const QString algo =
+                optionWord(params, QStringLiteral("algorithm"),
+                           { QStringLiteral("lm"), QStringLiteral("lm_unscaled"),
+                             QStringLiteral("simplex"), QStringLiteral("nelder_mead"),
+                             QStringLiteral("levenberg_marquardt") });
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
@@ -1916,6 +1935,10 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                         names << v.toString();
                     else if (v.isBool())
                         ++boolCount;
+                    else
+                        throwInvalidParams(QStringLiteral(
+                                "analysis.fit_nonlinear: 'fixed' takes parameter names, or true "
+                                "or false for each parameter."));
                 }
                 requireKnownNames(names, QStringLiteral("fixed"));
                 if (names.isEmpty())
@@ -1933,6 +1956,14 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 const QJsonObject fo = fv.toObject();
                 requireKnownNames(fo.keys(), QStringLiteral("fixed"));
                 for (int i = 0; i < pNames.size(); ++i) {
+                    // a number would look like the value to keep, but only the flag was read
+                    if (fo.contains(pNames[i]) && !fo.value(pNames[i]).isBool()) {
+                        throwInvalidParams(
+                                QStringLiteral("analysis.fit_nonlinear: 'fixed' takes true or "
+                                               "false for '%1'; give the value to keep in "
+                                               "'init_params'.")
+                                        .arg(pNames[i]));
+                    }
                     if (fo.contains(pNames[i]))
                         nlf.setParameterFixed(i, fo.value(pNames[i]).toBool());
                 }
@@ -1987,7 +2018,6 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (params.value(QStringLiteral("pred_band")).toBool(false))
             nlf.enablePredictionBand(true, confLevel);
 
-        const QString algo = params.value(QStringLiteral("algorithm")).toString().toLower();
         if (algo == QStringLiteral("simplex") || algo == QStringLiteral("nelder_mead"))
             nlf.setAlgorithm(Fit::NelderMeadSimplex);
         else if (algo == QStringLiteral("lm_unscaled"))
@@ -4423,12 +4453,13 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("signal.envelope")) {
+        const QString mode = optionWord(params, QStringLiteral("method"),
+                                        { QStringLiteral("hilbert"), QStringLiteral("peak") });
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
         resolveGraphAndCurveOrAutoPlot(d_app, params, ml, g, curveTitle);
         requireCurveMinPoints(g, curveTitle, 4, QStringLiteral("signal.envelope"));
-        const QString mode = params.value(QStringLiteral("method")).toString().trimmed().toLower();
         if (mode == QStringLiteral("peak")) {
             ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Signal Envelope"));
             QwtPlotCurve *lo = nullptr;
@@ -4494,12 +4525,15 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("signal.wavelet_denoise")) {
+        const QString wt =
+                optionWord(params, QStringLiteral("wavelet"),
+                           { QStringLiteral("db4"), QStringLiteral("daubechies4"),
+                             QStringLiteral("haar") });
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
         resolveGraphAndCurveOrAutoPlot(d_app, params, ml, g, curveTitle);
         requireCurveMinPoints(g, curveTitle, 4, QStringLiteral("signal.wavelet_denoise"));
-        const QString wt = optionalJsonString(params, QStringLiteral("wavelet")).toLower();
         auto wtype = (wt == QStringLiteral("haar")) ? AdvancedSignalProc::Haar
                                                     : AdvancedSignalProc::Daubechies4;
         const int levels = parseBoundedInt(params, QStringLiteral("levels"), 4, 1, 16);
@@ -4637,6 +4671,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("signal.fsd")) {
+        const QString apodStr =
+                optionWord(params, QStringLiteral("apodization"),
+                           { QStringLiteral("bessel"), QStringLiteral("gaussian") });
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
@@ -4663,10 +4700,6 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             kSharp = (smVal > 0.0 && smVal < 1.0) ? std::clamp(1.0 / smVal, 1.05, 4.0)
                                                   : std::clamp(smVal, 1.01, 4.0);
         }
-        const QString apodStr =
-                optionalJsonString(params, QStringLiteral("apodization"), QStringLiteral("bessel"))
-                        .trimmed()
-                        .toLower();
         const int apod = (apodStr == QStringLiteral("gaussian")) ? 1 : 0;
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Fourier Self-Deconvolution"));
         QwtPlotCurve *outC = AdvancedSignalProc::fourierSelfDeconvolve(d_app, g, curveTitle, gamma,
