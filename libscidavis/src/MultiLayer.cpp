@@ -3411,7 +3411,9 @@ void MultiLayer::dropEvent(QDropEvent *e)
     urlMime.setUrls(dataUrls);
     QDropEvent importEvt(QPointF(0.0, 0.0), Qt::CopyAction, &urlMime, e->mouseButtons(),
                          e->keyboardModifiers());
-    QApplication::sendEvent(appGuard.data(), &importEvt);
+    // Not through QApplication::sendEvent(): it gives every Drop to the widget that accepted the
+    // drag, which is this window, so this function would call itself without end.
+    appGuard->dropEvent(&importEvt);
     if (!self || !appGuard)
         return;
 

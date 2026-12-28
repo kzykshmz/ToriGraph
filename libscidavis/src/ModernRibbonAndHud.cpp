@@ -3004,8 +3004,12 @@ bool ModernRibbonBar::eventFilter(QObject *watched, QEvent *event)
         && event) {
         const QEvent::Type et = event->type();
         if (watched == d_welcome_hub_card && (et == QEvent::DragEnter || et == QEvent::Drop)) {
-            if (d_app)
-                QApplication::sendEvent(d_app.data(), event);
+            // Called directly: QApplication::sendEvent() gives a Drop to the widget that accepted
+            // the drag, which is this card, so this filter would call itself without end.
+            if (d_app && et == QEvent::DragEnter)
+                d_app->dragEnterEvent(static_cast<QDragEnterEvent *>(event));
+            else if (d_app)
+                d_app->dropEvent(static_cast<QDropEvent *>(event));
             if (et == QEvent::Drop)
                 updateEmptyWelcomeHub();
             return true;
