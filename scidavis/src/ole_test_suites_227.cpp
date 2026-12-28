@@ -2114,6 +2114,27 @@ void testInsetBesideLegend227(ApplicationWindow *mw)
     close227(ml);
     close227(t);
 }
+
+// 227ah: a graph the user makes from a matrix gets the preset for new graphs too
+void testPresetOfMatrixGraph227(ApplicationWindow *mw)
+{
+    Matrix *m = mw->newMatrix(QStringLiteral("S227Matrix"), 12, 12);
+    for (int r = 0; r < 12; ++r)
+        for (int c = 0; c < 12; ++c)
+            m->setCell(r, c, r * c);
+    MultiLayer *byUser = nullptr, *byAnalysis = nullptr;
+    byHand227([&] {
+        byUser = mw->plotContour(m);
+        byAnalysis = mw->plotSpectrogram(m, Graph::ColorMap);
+    });
+    check227(byUser && byUser->pageUnit() == MultiLayer::UnitMm && byUser->pageWidthPhysical() == 85.0,
+             "227ah: the contour graph did not get the preset");
+    check227(byAnalysis && byAnalysis->pageUnit() == MultiLayer::UnitPx,
+             "227ah: a graph laid out by an analysis got the preset");
+    close227(byUser);
+    close227(byAnalysis);
+    close227(m);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -2160,6 +2181,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testPanelsOfPreset227(mw);
     testLegendOfFinishedGraph227(mw);
     testInsetBesideLegend227(mw);
+    testPresetOfMatrixGraph227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

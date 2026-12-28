@@ -5833,10 +5833,19 @@ void ApplicationWindow::plot3DMatrix(int style)
     warnIfEmpty3DPlot(plot);
 }
 
+//! A graph the user makes from a matrix gets the new-graph preset like one from a worksheet. (The
+//! analyses that call plotSpectrogram() lay out their graphs themselves.)
+static MultiLayer *withNewGraphPreset(MultiLayer *ml)
+{
+    if (ml)
+        MultiLayer::requestNewGraphStylePreset(ml->activeGraph());
+    return ml;
+}
+
 void ApplicationWindow::plotGrayScale()
 {
     if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
-        plotSpectrogram(mat, Graph::GrayMap);
+        plotGrayScale(mat);
     else
         showUxHint(tr("This plot is made from a matrix. Click a matrix window first."));
 }
@@ -5846,13 +5855,13 @@ MultiLayer *ApplicationWindow::plotGrayScale(Matrix *m)
     if (!m)
         return 0;
 
-    return plotSpectrogram(m, Graph::GrayMap);
+    return withNewGraphPreset(plotSpectrogram(m, Graph::GrayMap));
 }
 
 void ApplicationWindow::plotContour()
 {
     if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
-        plotSpectrogram(mat, Graph::ContourMap);
+        plotContour(mat);
     else
         showUxHint(tr("This plot is made from a matrix. Click a matrix window first."));
 }
@@ -5862,13 +5871,13 @@ MultiLayer *ApplicationWindow::plotContour(Matrix *m)
     if (!m)
         return 0;
 
-    return plotSpectrogram(m, Graph::ContourMap);
+    return withNewGraphPreset(plotSpectrogram(m, Graph::ContourMap));
 }
 
 void ApplicationWindow::plotColorMap()
 {
     if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
-        plotSpectrogram(mat, Graph::ColorMap);
+        plotColorMap(mat);
     else
         showUxHint(tr("This plot is made from a matrix. Click a matrix window first."));
 }
@@ -5878,7 +5887,7 @@ MultiLayer *ApplicationWindow::plotColorMap(Matrix *m)
     if (!m)
         return 0;
 
-    return plotSpectrogram(m, Graph::ColorMap);
+    return withNewGraphPreset(plotSpectrogram(m, Graph::ColorMap));
 }
 
 MultiLayer *ApplicationWindow::plotSpectrogram(Matrix *m, Graph::CurveType type)
