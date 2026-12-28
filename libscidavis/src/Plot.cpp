@@ -607,9 +607,7 @@ Plot::Plot(QWidget *parent, QString) : QwtPlot(parent)
     QColor background = QColor(Qt::white);
     background.setAlpha(0);
 
-    QPalette cg;
-    cg.setColor(QPalette::Window, background);
-    setPalette(cg);
+    setFillColor(this, background);
 
     setAutoFillBackground(false);
 
@@ -626,6 +624,7 @@ Plot::Plot(QWidget *parent, QString) : QwtPlot(parent)
 namespace {
 const char kInkLineProp[] = "_toriInkLine";
 const char kInkNumbersProp[] = "_toriInkNumbers";
+const char kFillProp[] = "_toriFill";
 
 void restoreInkColors(QWidget *w)
 {
@@ -640,6 +639,7 @@ void restoreInkColors(QWidget *w)
     };
     restore(kInkLineProp, QPalette::WindowText);
     restore(kInkNumbersProp, QPalette::Text);
+    restore(kFillProp, QPalette::Window);
     if (changed)
         w->setPalette(pal);
 }
@@ -702,6 +702,21 @@ void Plot::setInkColor(QWidget *w, QPalette::ColorRole role, const QColor &c)
     pal.setColor(role, c);
     w->setPalette(pal);
     w->setProperty(role == QPalette::Text ? kInkNumbersProp : kInkLineProp, c);
+}
+
+void Plot::setFillColor(QWidget *w, const QColor &c)
+{
+    if (!w)
+        return;
+    QPalette pal = w->palette();
+    pal.setColor(QPalette::Window, c);
+    w->setPalette(pal);
+    w->setProperty(kFillProp, c);
+}
+
+void Plot::setCanvasBackground(const QColor &c)
+{
+    setFillColor(canvas(), c);
 }
 
 QColor Plot::frameColor()
@@ -2487,8 +2502,13 @@ void Plot::updateLayout()
                 const int maxDist = (axis == QwtPlot::xBottom || axis == QwtPlot::xTop) ? 8 : 6;
                 sw->setBorderDist(qMin(sDist, maxDist), qMin(eDist, maxDist));
             } else {
+                // The others have no minimum: Graph::updateSecondaryAxis() may have left the one
+                // of the bottom axis on the top axis, which moved the frame of a linked layer
+                // that has only a top axis.
                 if (axis == QwtPlot::xBottom)
                     sw->setMinBorderDist(10, 28);
+                else
+                    sw->setMinBorderDist(0, 0);
                 int sDist = 0, eDist = 0;
                 sw->getBorderDistHint(sDist, eDist);
                 sw->setBorderDist(sDist, eDist);
@@ -4062,7 +4082,7 @@ bool Plot::eventFilter(QObject *object, QEvent *e)
 
     if (e->type() == QEvent::StyleChange || e->type() == QEvent::Polish) {
         QWidget *w = qobject_cast<QWidget *>(object);
-        if (w && (w == this || qobject_cast<QwtScaleWidget *>(w)))
+        if (w && (w == this || w == canvas() || w == parent() || qobject_cast<QwtScaleWidget *>(w)))
             restoreInkColors(w);
     }
 

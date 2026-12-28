@@ -717,6 +717,8 @@ void ApplicationWindow::plotDoubleY()
             leg->setOrigin(legendPxBefore);
         g->replot();
     }
+    if (createdNewMl)
+        ml->finishNewGraphStylePreset();
     if (!createdNewMl && !beforeSnap.isEmpty())
         ml->pushUndoSnapshot(tr("Convert to Double-Y Plot"), beforeSnap);
     else if (createdNewMl && ml->undoStack())
@@ -773,9 +775,22 @@ void ApplicationWindow::plotYOffsetStack()
         g->setProperty("normalizeStackZeroOne", false);
         g->setProperty("stackAutoscale", true);
         g->setProperty("stackReverseOrder", false);
+        ml->finishNewGraphStylePreset();
         emit modified();
-        if (!isNonInteractiveContext(this))
+        if (!isNonInteractiveContext(this)) {
+            const QPointer<MultiLayer> guard(ml);
+            const QString before = ml->captureUndoSnapshot();
             showStackOffsetsDialog();
+            if (guard && guard->undoStack()) {
+                // The preview has scaled the axes again, also if it was cancelled: the legend needs
+                // its room back. New offsets stay one undo step.
+                const bool changed = guard->undoStack()->count() > 0;
+                guard->finishNewGraphStylePreset();
+                guard->undoStack()->clear();
+                if (changed)
+                    guard->pushUndoSnapshot(tr("Waterfall / Y-Offset Stack"), before);
+            }
+        }
         return;
     }
 
@@ -2418,8 +2433,9 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
             finalizePieGraphLegendAndLayout(ag, w, pieCol, startRow, endRow);
         }
     }
-    g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
-    if (g->layers() >= 2) {
+    // E1: apply the new-graph preset now. It gives the page its size and lays out the panels; a
+    // page without a preset must be large enough to read on the screen.
+    if (!g->applyPendingNewGraphStylePreset() && g->layers() >= 2) {
         const int effCols = qMax(1, c);
         const int effRows = qMax(1, qMax(r, (g->layers() + effCols - 1) / effCols));
         const int targetW = (effCols >= 2) ? qBound(960, effCols * 500 + 80, 1440) : 700;
@@ -5333,7 +5349,15 @@ void ApplicationWindow::autoArrangeLayers()
     const QString before = plot->captureUndoSnapshot();
     plot->setMargins(5, 5, 5, 5);
     plot->setSpacing(5, 5);
-    plot->arrangeLayers(true, false);
+    // Panels that fill their grid keep its rows and columns (stacked panels, shared axes).
+    int panels = 0;
+    for (Graph *g : plot->layersList()) {
+        if (g && !g->linkedParentLayer() && !plot->isInsetLayer(g))
+            ++panels;
+    }
+    const int rows = plot->getRows(), cols = plot->getCols();
+    const bool inGrid = panels >= cols && panels > (rows - 1) * cols && panels <= rows * cols;
+    plot->arrangeLayers(!inGrid, false);
     plot->pushUndoSnapshot(tr("Automatic Layout"), before);
     emit modified();
 }
@@ -5809,10 +5833,19 @@ void ApplicationWindow::plot3DMatrix(int style)
     warnIfEmpty3DPlot(plot);
 }
 
+//! A graph the user makes from a matrix gets the new-graph preset like one from a worksheet. (The
+//! analyses that call plotSpectrogram() lay out their graphs themselves.)
+static MultiLayer *withNewGraphPreset(MultiLayer *ml)
+{
+    if (ml)
+        MultiLayer::requestNewGraphStylePreset(ml->activeGraph());
+    return ml;
+}
+
 void ApplicationWindow::plotGrayScale()
 {
     if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
-        plotSpectrogram(mat, Graph::GrayMap);
+        plotGrayScale(mat);
     else
         showUxHint(tr("This plot is made from a matrix. Click a matrix window first."));
 }
@@ -5822,13 +5855,13 @@ MultiLayer *ApplicationWindow::plotGrayScale(Matrix *m)
     if (!m)
         return 0;
 
-    return plotSpectrogram(m, Graph::GrayMap);
+    return withNewGraphPreset(plotSpectrogram(m, Graph::GrayMap));
 }
 
 void ApplicationWindow::plotContour()
 {
     if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
-        plotSpectrogram(mat, Graph::ContourMap);
+        plotContour(mat);
     else
         showUxHint(tr("This plot is made from a matrix. Click a matrix window first."));
 }
@@ -5838,13 +5871,13 @@ MultiLayer *ApplicationWindow::plotContour(Matrix *m)
     if (!m)
         return 0;
 
-    return plotSpectrogram(m, Graph::ContourMap);
+    return withNewGraphPreset(plotSpectrogram(m, Graph::ContourMap));
 }
 
 void ApplicationWindow::plotColorMap()
 {
     if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
-        plotSpectrogram(mat, Graph::ColorMap);
+        plotColorMap(mat);
     else
         showUxHint(tr("This plot is made from a matrix. Click a matrix window first."));
 }
@@ -5854,7 +5887,7 @@ MultiLayer *ApplicationWindow::plotColorMap(Matrix *m)
     if (!m)
         return 0;
 
-    return plotSpectrogram(m, Graph::ColorMap);
+    return withNewGraphPreset(plotSpectrogram(m, Graph::ColorMap));
 }
 
 MultiLayer *ApplicationWindow::plotSpectrogram(Matrix *m, Graph::CurveType type)

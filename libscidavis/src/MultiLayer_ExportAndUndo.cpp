@@ -617,9 +617,7 @@ QImage MultiLayer::renderPageToImage(int effectiveDpi, bool transparent, QString
             savedCanvasBg[i] = gr->plotWidget()->canvasBackground();
             QColor bg = savedBg[i];
             bg.setAlpha(0);
-            QPalette pal = gr->plotWidget()->palette();
-            pal.setColor(QPalette::Window, bg);
-            gr->plotWidget()->setPalette(pal);
+            Plot::setFillColor(gr->plotWidget(), bg);
             QColor cbg = savedCanvasBg[i];
             cbg.setAlpha(0);
             gr->plotWidget()->setCanvasBackground(cbg);
@@ -670,9 +668,7 @@ QImage MultiLayer::renderPageToImage(int effectiveDpi, bool transparent, QString
             Graph *gr = qobject_cast<Graph *>(graphsList.at(i));
             if (!gr || !gr->plotWidget())
                 continue;
-            QPalette pal = gr->plotWidget()->palette();
-            pal.setColor(QPalette::Window, savedBg[i]);
-            gr->plotWidget()->setPalette(pal);
+            Plot::setFillColor(gr->plotWidget(), savedBg[i]);
             gr->plotWidget()->setCanvasBackground(savedCanvasBg[i]);
         }
     }
@@ -1507,18 +1503,12 @@ void MultiLayer::finalizePhase5Restore()
                         ? cGr->plotWidget()->palette().color(QPalette::Window)
                         : QColor(Qt::white);
                 const bool opaqueBg = savedBg.isValid() && savedBg.alpha() > 0;
-                if (opaqueBg) {
-                    QPalette insetPal = cGr->palette();
-                    insetPal.setColor(QPalette::Window, savedBg);
-                    cGr->setPalette(insetPal);
-                }
+                if (opaqueBg)
+                    Plot::setFillColor(cGr, savedBg);
                 cGr->setAutoFillBackground(opaqueBg);
                 if (cGr->plotWidget()) {
-                    if (opaqueBg) {
-                        QPalette plotPal = cGr->plotWidget()->palette();
-                        plotPal.setColor(QPalette::Window, savedBg);
-                        cGr->plotWidget()->setPalette(plotPal);
-                    }
+                    if (opaqueBg)
+                        Plot::setFillColor(cGr->plotWidget(), savedBg);
                     cGr->plotWidget()->setAutoFillBackground(opaqueBg);
                 }
                 installLayerEventFilters(cGr);

@@ -130,6 +130,9 @@ public:
     //! backdrop when the zoom changes for an export) polishes the widget again and resets its
     //! palette, and eventFilter() then puts the remembered colours back.
     static void setInkColor(QWidget *w, QPalette::ColorRole role, const QColor &c);
+    //! Remembered in the same way: the fill (Window) of a layer or its canvas.
+    static void setFillColor(QWidget *w, const QColor &c);
+    void setCanvasBackground(const QColor &c);
     //! True if any line of \a text has markup. Qt::mightBeRichText() reads the first line only.
     static bool hasRichText(const QString &text);
     //! \a text with its line breaks as "<br>", as the titles are drawn.

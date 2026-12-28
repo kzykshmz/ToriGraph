@@ -2687,6 +2687,14 @@ bool MultiLayer::applyPendingNewGraphStylePreset()
     return true;
 }
 
+void MultiLayer::finishNewGraphStylePreset()
+{
+    if (!property("_toriNewGraphPresetDone").toBool())
+        return;
+    setProperty("_toriNewGraphPresetPending", true);
+    applyPendingNewGraphStylePreset();
+}
+
 bool MultiLayer::keepDamagedPresetsFile(const QString &path, QString *errOut)
 {
     QFile f(path);

@@ -583,11 +583,9 @@ bool Graph::exportImageChecked(const QString &fileName, int quality, bool transp
         origPlotPal = d_plot->palette();
         origAutoFill = d_plot->autoFillBackground();
         origCanvasBg = d_plot->canvasBackground();
-        QPalette transPal = origPlotPal;
-        QColor winCol = transPal.color(QPalette::Window);
+        QColor winCol = origPlotPal.color(QPalette::Window);
         winCol.setAlpha(0);
-        transPal.setColor(QPalette::Window, winCol);
-        d_plot->setPalette(transPal);
+        Plot::setFillColor(d_plot, winCol);
         d_plot->setAutoFillBackground(false);
         QColor cbg = origCanvasBg;
         cbg.setAlpha(0);
@@ -601,7 +599,7 @@ bool Graph::exportImageChecked(const QString &fileName, int quality, bool transp
     }
 
     if (transparent && d_plot) {
-        d_plot->setPalette(origPlotPal);
+        Plot::setFillColor(d_plot, origPlotPal.color(QPalette::Window));
         d_plot->setAutoFillBackground(origAutoFill);
         d_plot->setCanvasBackground(origCanvasBg);
     }
@@ -1221,9 +1219,7 @@ void Graph::setFrame(int width, const QColor &color)
 
 void Graph::setBackgroundColor(const QColor &color)
 {
-    QPalette p = d_plot->palette();
-    p.setColor(QPalette::Window, color);
-    d_plot->setPalette(p);
+    Plot::setFillColor(d_plot, color);
 
     const bool opaque = (color.alpha() > 0);
     setAutoFillBackground(opaque);

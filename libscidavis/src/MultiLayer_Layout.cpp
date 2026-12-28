@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include <algorithm>
+#include <functional>
 #include <QVector>
 #include <QWidgetList>
 #include <QPrinter>
@@ -3898,6 +3899,9 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
     int ix = srcGeo.x() + qRound(initialNormGeo.x() * srcGeo.width());
     int iy = srcGeo.y() + qRound(initialNormGeo.y() * srcGeo.height());
     QRect pCanvasBound;
+    //! Finds the free place for an inset of one of the given sizes: sets ix, iy, iw and ih.
+    std::function<void(const QVector<QSize> &)> findPlace;
+    QVector<QRect> occupied; // legend, text and other insets
     if (srcPlot) {
         srcPlot->updateLayout();
         const QRect pCanvas = srcPlot->plotLayout()->canvasRect().translated(srcGeo.topLeft());
@@ -4000,77 +4004,81 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                     sizeCandidates << sz;
             }
 
-            qint64 bestScore = std::numeric_limits<qint64>::max();
-            for (int si = 0; si < sizeCandidates.size(); ++si) {
-                const int candW = sizeCandidates[si].width();
-                const int candH = sizeCandidates[si].height();
-                const int xLeft = pCanvas.left() + 8;
-                const int xRight = qMax(xLeft, pCanvas.right() - candW - 8);
-                const int yTop = qBound(pCanvas.top() + 6, pCanvas.top() + 8,
-                                        qMax(pCanvas.top() + 6, pCanvas.bottom() - candH - 6));
-                const int yBottom = qMax(yTop, pCanvas.bottom() - candH - 8);
+            occupied = avoidLegendAndMarkers + avoidInsets;
+            findPlace = [=, &ix, &iy, &iw, &ih](const QVector<QSize> &sizeCandidates) {
+                qint64 bestScore = std::numeric_limits<qint64>::max();
+                for (int si = 0; si < sizeCandidates.size(); ++si) {
+                    const int candW = sizeCandidates[si].width();
+                    const int candH = sizeCandidates[si].height();
+                    const int xLeft = pCanvas.left() + 8;
+                    const int xRight = qMax(xLeft, pCanvas.right() - candW - 8);
+                    const int yTop = qBound(pCanvas.top() + 6, pCanvas.top() + 8,
+                                            qMax(pCanvas.top() + 6, pCanvas.bottom() - candH - 6));
+                    const int yBottom = qMax(yTop, pCanvas.bottom() - candH - 8);
 
-                QVector<QPoint> candidates;
-                candidates << QPoint(xRight, yTop) << QPoint(xLeft, yTop) << QPoint(xRight, yBottom)
-                           << QPoint(xLeft, yBottom)
-                           << QPoint((xLeft + xRight) / 2, yTop)
-                           << QPoint((xLeft + xRight) / 2, yBottom)
-                           << QPoint(xLeft, (yTop + yBottom) / 2)
-                           << QPoint(xRight, (yTop + yBottom) / 2);
-                const int gxCount = 7;
-                const int gyCount = 7;
-                for (int gy = 0; gy < gyCount; ++gy) {
-                    for (int gx = 0; gx < gxCount; ++gx) {
-                        const int cx = xLeft
-                                + qRound((double(gx) / double(qMax(1, gxCount - 1)))
-                                         * double(qMax(0, xRight - xLeft)));
-                        const int cy = yTop
-                                + qRound((double(gy) / double(qMax(1, gyCount - 1)))
-                                         * double(qMax(0, yBottom - yTop)));
-                        candidates.append(QPoint(cx, cy));
+                    QVector<QPoint> candidates;
+                    candidates << QPoint(xRight, yTop) << QPoint(xLeft, yTop) << QPoint(xRight, yBottom)
+                               << QPoint(xLeft, yBottom)
+                               << QPoint((xLeft + xRight) / 2, yTop)
+                               << QPoint((xLeft + xRight) / 2, yBottom)
+                               << QPoint(xLeft, (yTop + yBottom) / 2)
+                               << QPoint(xRight, (yTop + yBottom) / 2);
+                    const int gxCount = 7;
+                    const int gyCount = 7;
+                    for (int gy = 0; gy < gyCount; ++gy) {
+                        for (int gx = 0; gx < gxCount; ++gx) {
+                            const int cx = xLeft
+                                    + qRound((double(gx) / double(qMax(1, gxCount - 1)))
+                                             * double(qMax(0, xRight - xLeft)));
+                            const int cy = yTop
+                                    + qRound((double(gy) / double(qMax(1, gyCount - 1)))
+                                             * double(qMax(0, yBottom - yTop)));
+                            candidates.append(QPoint(cx, cy));
+                        }
                     }
-                }
 
-                for (int ci = 0; ci < candidates.size(); ++ci) {
-                    const QPoint cPos = candidates[ci];
-                    const QRect cand(cPos.x(), cPos.y(), candW, candH);
-                    qint64 score = qint64(si) * 50;
-                    for (const QRect &ar : avoidLegendAndMarkers) {
-                        const QRect inter = cand.intersected(ar.adjusted(-6, -6, 6, 6));
-                        if (!inter.isEmpty())
-                            score += 100000 + qint64(inter.width()) * qint64(inter.height()) * 800;
+                    for (int ci = 0; ci < candidates.size(); ++ci) {
+                        const QPoint cPos = candidates[ci];
+                        const QRect cand(cPos.x(), cPos.y(), candW, candH);
+                        qint64 score = qint64(si) * 50;
+                        for (const QRect &ar : avoidLegendAndMarkers) {
+                            const QRect inter = cand.intersected(ar.adjusted(-6, -6, 6, 6));
+                            if (!inter.isEmpty())
+                                score += 100000 + qint64(inter.width()) * qint64(inter.height()) * 800;
+                        }
+                        for (const QRect &ir : avoidInsets) {
+                            const QRect inter = cand.intersected(ir.adjusted(-6, -6, 6, 6));
+                            if (!inter.isEmpty())
+                                score += 100000 + qint64(inter.width()) * qint64(inter.height()) * 800;
+                        }
+                        if (!roiRectPx.isEmpty()) {
+                            const QRect inter = cand.intersected(roiRectPx);
+                            if (!inter.isEmpty())
+                                score += qint64(inter.width()) * qint64(inter.height()) * 25;
+                        }
+                        const QRectF hitZone(cand.adjusted(-5, -5, 5, 5));
+                        qint64 curveHits = 0;
+                        for (const QPointF &pt : dataSamples) {
+                            if (hitZone.contains(pt))
+                                ++curveHits;
+                        }
+                        score += curveHits * 5000;
+                        score += qint64(ci);
+                        if (score < bestScore) {
+                            bestScore = score;
+                            ix = cPos.x();
+                            iy = cPos.y();
+                            iw = candW;
+                            ih = candH;
+                            if (score == 0)
+                                break;
+                        }
                     }
-                    for (const QRect &ir : avoidInsets) {
-                        const QRect inter = cand.intersected(ir.adjusted(-6, -6, 6, 6));
-                        if (!inter.isEmpty())
-                            score += 100000 + qint64(inter.width()) * qint64(inter.height()) * 800;
-                    }
-                    if (!roiRectPx.isEmpty()) {
-                        const QRect inter = cand.intersected(roiRectPx);
-                        if (!inter.isEmpty())
-                            score += qint64(inter.width()) * qint64(inter.height()) * 25;
-                    }
-                    const QRectF hitZone(cand.adjusted(-5, -5, 5, 5));
-                    qint64 curveHits = 0;
-                    for (const QPointF &pt : dataSamples) {
-                        if (hitZone.contains(pt))
-                            ++curveHits;
-                    }
-                    score += curveHits * 5000;
-                    score += qint64(ci);
-                    if (score < bestScore) {
-                        bestScore = score;
-                        ix = cPos.x();
-                        iy = cPos.y();
-                        iw = candW;
-                        ih = candH;
-                        if (score == 0)
-                            break;
-                    }
+                    if (bestScore < 500)
+                        break;
                 }
-                if (bestScore < 500)
-                    break;
-            }
+            };
+            findPlace(sizeCandidates);
 
             if (srcGeo.width() >= 20 && srcGeo.height() >= 20) {
                 initialNormGeo = QRectF(double(ix - srcGeo.x()) / double(srcGeo.width()),
@@ -4106,16 +4114,9 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
     inset->setTitle("");
     inset->setBackgroundColor(QColor(Qt::white));
     inset->setCanvasBackground(QColor("#FFFFFF"));
-    {
-        QPalette insetPal = inset->palette();
-        insetPal.setColor(QPalette::Window, QColor(Qt::white));
-        inset->setPalette(insetPal);
-        inset->setAutoFillBackground(true);
-    }
+    Plot::setFillColor(inset, QColor(Qt::white));
+    inset->setAutoFillBackground(true);
     if (inset->plotWidget()) {
-        QPalette plotPal = inset->plotWidget()->palette();
-        plotPal.setColor(QPalette::Window, QColor(Qt::white));
-        inset->plotWidget()->setPalette(plotPal);
         inset->plotWidget()->setAutoFillBackground(true);
         inset->plotWidget()->setMargin(4);
     }
@@ -4340,6 +4341,11 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                             qMax(pCanvasBound.left() + 6, pCanvasBound.right() - iw - 6));
                 iy = qBound(pCanvasBound.top() + 6, iy,
                             qMax(pCanvasBound.top() + 6, pCanvasBound.bottom() - ih - 6));
+                // The larger inset may reach what the smaller one was kept clear of.
+                const QRect grown(ix, iy, iw, ih);
+                if (std::any_of(occupied.cbegin(), occupied.cend(),
+                                [&](const QRect &r) { return r.intersects(grown); }))
+                    findPlace({ QSize(iw, ih) });
                 inset->setGeometry(ix, iy, iw, ih);
                 inset->plotWidget()->resize(QSize(iw, ih));
                 inset->plotWidget()->updateLayout();

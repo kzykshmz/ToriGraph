@@ -39,7 +39,7 @@ A preset sets the size, the fonts and the line widths together. All of them use 
 | `slide_28pt` | Large Slide | 185 × 185 | 300 | 28 / 28 / 24 | 3 / 12 | one large graph on a slide |
 
 - The two paper presets rewrite an axis title such as `Stress (MPa)` as `Stress / MPa`. Brackets that do not hold a unit, as in `Yield (theoretical)`, stay.
-- **A new graph made in the GUI gets `isij_85mm` automatically. A graph made from Python does not.** Its page is 640 × 640 px with fresh settings, and otherwise the size used last in the GUI. Call `g.apply_style_preset(...)` in Python so that the size is always the same.
+- **A graph that you plot from a worksheet or a matrix in the GUI gets `isij_85mm` automatically. A graph made from Python does not.** Empty new graphs, pie, ternary and polar plots, the scatter matrix and most graphs made by an analysis keep a page in pixels. The page of a graph made from Python is 640 × 640 px with fresh settings, and otherwise the size used last in the GUI. Call `g.apply_style_preset(...)` in Python so that the size is always the same.
 
 | To do this | GUI | Python |
 |---|---|---|

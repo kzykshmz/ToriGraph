@@ -27,6 +27,7 @@
 #include "SelectionMoveResizer.h"
 
 #include <QRegularExpression>
+#include <QTimer>
 #include <gsl/gsl_statistics.h>
 
 namespace {
@@ -1867,6 +1868,273 @@ void testLockOfOtherGraph227(ApplicationWindow *mw)
     close227(b);
     close227(t);
 }
+// 227ad: the fills of the layers survive the backdrop of the default window style, which is set
+// again for another zoom or page size, an undo and the export of a page in mm
+void testFillsAfterBackdrop227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Fill"), { 1, 2, 3, 4 }, { 3, 5, 4, 6 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227ad: graph created");
+    if (!g)
+        return;
+    ml->setOriginProStyle(true);
+    const QColor back(0xc0, 0xe0, 0xff), canvas(0xff, 0xe0, 0xa0);
+    g->setBackgroundColor(back);
+    g->setCanvasBackground(canvas);
+    ml->addInsetLayer(g);
+    const auto verify = [&](const QString &when) {
+        qApp->processEvents();
+        QStringList now;
+        for (Graph *layer : ml->layersList())
+            for (QWidget *w : { static_cast<QWidget *>(layer->plotWidget()),
+                                static_cast<QWidget *>(layer->plotWidget()->canvas()) })
+                now << w->palette().color(QPalette::Window).name(QColor::HexArgb);
+        const QString want = QStringLiteral("%1 %2 #ffffffff #ffffffff")
+                                     .arg(back.name(QColor::HexArgb), canvas.name(QColor::HexArgb));
+        check227(now.join(QLatin1Char(' ')) == want,
+                 QStringLiteral("227ad: the fills are %1 %2").arg(now.join(QLatin1Char(' ')), when));
+    };
+    verify(QStringLiteral("at first"));
+    const QString before = ml->captureUndoSnapshot();
+    g->setTitle(QStringLiteral("Title"));
+    ml->pushUndoSnapshot(QStringLiteral("Title"), before);
+    ml->undoStack()->undo();
+    verify(QStringLiteral("after an undo"));
+    ml->setPageSizePhysical(85.0, 85.0, MultiLayer::UnitMm, 300);
+    verify(QStringLiteral("on a page in mm"));
+    ml->setPageZoom(1.6);
+    verify(QStringLiteral("after zooming the page"));
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("fill.png"));
+    check227(ml->exportImageChecked(path), "227ad: export");
+    verify(QStringLiteral("after an export"));
+    const QImage img(path);
+    int coloured = 0;
+    for (int y = 0; y < img.height(); y += 4)
+        for (int x = 0; x < img.width(); x += 4)
+            coloured += img.pixelColor(x, y) == canvas;
+    check227(coloured > img.width() * img.height() / 16 / 10,
+             QStringLiteral("227ad: %1 pixels of the picture have the canvas colour").arg(coloured));
+    const QString sheet = ml->styleSheet();
+    ml->setStyleSheet(QStringLiteral("QWidget { background: #f0f0f0; }"));
+    verify(QStringLiteral("after a style sheet change"));
+    ml->setStyleSheet(sheet);
+    close227(ml);
+    close227(t);
+}
+
+//! Runs \a make as if the user had clicked: new graphs get the preset, dialogs are accepted (or
+//! cancelled).
+void byHand227(const std::function<void()> &make, bool cancel = false)
+{
+    const QString prevPreset = MultiLayer::newGraphStylePresetId();
+    const QVariant prev = qApp->property("torigraph_noninteractive");
+    MultiLayer::setNewGraphStylePresetId(QStringLiteral("isij_85mm"));
+    qApp->setProperty("torigraph_noninteractive", QVariant());
+    QTimer accept;
+    QObject::connect(&accept, &QTimer::timeout, &accept, [cancel] {
+        if (auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+            cancel ? dlg->reject() : dlg->accept();
+    });
+    accept.start(20);
+    make();
+    qApp->processEvents(); // the preset of a matrix graph is applied after the command
+    accept.stop();
+    qApp->setProperty("torigraph_noninteractive", prev);
+    MultiLayer::setNewGraphStylePresetId(prevPreset);
+}
+
+//! A worksheet of \a cols: the first one is X.
+Table *columns227(ApplicationWindow *mw, const QString &name, const QVector<QVector<double>> &cols,
+                  const QStringList &names)
+{
+    Table *t = mw->newTable(name, cols.first().size(), cols.size());
+    for (int c = 0; c < cols.size(); ++c) {
+        t->setColName(c, names.at(c));
+        for (int r = 0; r < cols.at(c).size(); ++r)
+            t->setCell(r, c, cols.at(c).at(r));
+    }
+    for (int c = 0; c < cols.size(); ++c)
+        t->setColPlotDesignation(c, c == 0 ? SciDAVis::X : SciDAVis::Y);
+    return t;
+}
+
+//! For each panel, the row of 6 and the column of 4 of the page in which its centre lies.
+QString grid227(MultiLayer *ml)
+{
+    QStringList l;
+    for (Graph *g : ml->layersList()) {
+        const QRect f = MultiLayer::layerFrameRect(g);
+        const QSize page = g->parentWidget()->size();
+        l << QStringLiteral("%1/%2").arg(f.center().y() * 6 / page.height()).arg(f.center().x() * 4 / page.width());
+    }
+    return l.join(QLatin1Char(' '));
+}
+
+// 227ae: panels made with one of the layer commands get the page of the preset, and the automatic
+// layout keeps their rows and columns
+void testPanelsOfPreset227(ApplicationWindow *mw)
+{
+    Table *t = columns227(mw, QStringLiteral("S227Panels"),
+                          { { 0, 1, 2, 3 }, { 1, 5, 3, 4 }, { 2, 3, 5, 4 }, { 6, 3, 1, 2 } },
+                          { "x", "a", "b", "c" });
+    struct Command {
+        const char *what;
+        void (ApplicationWindow::*plot)();
+        QSizeF mm;
+    };
+    const QVector<Command> commands = {
+        { "stacked", &ApplicationWindow::plotStackedLayers, { 85, 255 } },
+        { "four", &ApplicationWindow::plot4Layers, { 170, 170 } },
+    };
+    for (const Command &c : commands) {
+        const QString what = QStringLiteral("227ae: %1: ").arg(QLatin1String(c.what));
+        mw->activateSubWindow(t);
+        const QList<MyWidget *> had = mw->windowsList();
+        byHand227([&] { (mw->*c.plot)(); });
+        MultiLayer *ml = nullptr;
+        for (MyWidget *w : mw->windowsList())
+            if (!had.contains(w))
+                ml = qobject_cast<MultiLayer *>(w);
+        check227(ml && ml->layersList().size() == 3, what + QStringLiteral("graph with 3 panels"));
+        if (!ml)
+            continue;
+        const QSizeF page(ml->pageWidthPhysical(), ml->pageHeightPhysical());
+        check227(ml->pageUnit() == MultiLayer::UnitMm && page == c.mm,
+                 what + QStringLiteral("page %1 x %2").arg(page.width()).arg(page.height()));
+        const QString before = grid227(ml);
+        mw->activateSubWindow(ml);
+        mw->autoArrangeLayers();
+        qApp->processEvents();
+        check227(before == grid227(ml),
+                 what + QStringLiteral("%1 became %2").arg(before, grid227(ml)));
+        close227(ml);
+    }
+    // a free place in the grid is still closed up
+    MultiLayer *ml = mw->newGraph(QStringLiteral("S227Free"));
+    ml->addLayer();
+    ml->setCols(3);
+    ml->setRows(3);
+    mw->activateSubWindow(ml);
+    mw->autoArrangeLayers();
+    check227(ml->getRows() * ml->getCols() == 2,
+             QStringLiteral("227ae: two layers in a grid of %1 x %2").arg(ml->getRows()).arg(ml->getCols()));
+    close227(ml);
+    close227(t);
+}
+
+// 227af: a command that goes on changing the new graph (right axis, stacked curves) leaves the
+// legend clear of the data; the dialog of the stack stays one undo step
+void testLegendOfFinishedGraph227(ApplicationWindow *mw)
+{
+    QVector<double> k, cond, exp, tt, xrd[3];
+    for (int i = 0; i < 30; ++i) {
+        k << 300 + 20 * i;
+        cond << 240 - 2 * i;
+        exp << 23 + 0.2 * i;
+    }
+    for (int i = 0; i < 700; ++i) {
+        tt << 20 + 0.1 * i;
+        for (int c = 0; c < 3; ++c) {
+            double y = 20;
+            for (const QPointF &peak : { QPointF(38.5, 1000), QPointF(44.7, 470), QPointF(65.1, 220), QPointF(78.2, 240) })
+                y += peak.y() / (1 + std::pow((tt.last() - peak.x()) / 0.2, 2));
+            xrd[c] << y;
+        }
+    }
+    Table *dy = columns227(mw, QStringLiteral("S227DY"), { k, cond, exp },
+                           { "T", "Conductivity_W_mK", "Expansion_per_MK" });
+    Table *wf = columns227(mw, QStringLiteral("S227WF"), { tt, xrd[0], xrd[1], xrd[2] },
+                           { "angle", "Al", "AlZn", "AlZnMg_alloy" });
+    bool cancel = false;
+    for (Table *t : { dy, wf, wf }) {
+        const QString what = QStringLiteral("227af: %1%2: ").arg(t->name(), QLatin1String(cancel ? ", cancelled" : ""));
+        mw->activateSubWindow(t);
+        const QList<MyWidget *> had = mw->windowsList();
+        byHand227([&] { t == dy ? mw->plotDoubleY() : mw->plotYOffsetStack(); }, cancel);
+        MultiLayer *ml = nullptr;
+        for (MyWidget *w : mw->windowsList())
+            if (!had.contains(w))
+                ml = qobject_cast<MultiLayer *>(w);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check227(g && g->legend(), what + QStringLiteral("graph with a legend"));
+        if (!g || !g->legend())
+            continue;
+        check227(ml->pageUnit() == MultiLayer::UnitMm, what + QStringLiteral("no preset"));
+        const int hits = g->countRectCurveOverlapSamples(g->legend()->rect());
+        check227(hits == 0, what + QStringLiteral("the legend covers %1 points").arg(hits));
+        if (t == dy) {
+            check227(g->curve(1)->yAxis() == QwtPlot::yRight, what + QStringLiteral("no right axis"));
+            check227(ml->undoStack()->count() == 0, what + QStringLiteral("an undo step"));
+        } else {
+            auto *top = dynamic_cast<PlotCurve *>(g->curve(2));
+            check227(top && top->stackOffsetY() > 0.0, what + QStringLiteral("the curves are not stacked"));
+            check227(ml->undoStack()->count() <= (cancel ? 0 : 1),
+                     what + QStringLiteral("%1 undo steps").arg(ml->undoStack()->count()));
+            cancel = true;
+        }
+        close227(ml);
+    }
+    close227(dy);
+    close227(wf);
+}
+
+// 227ag: an inset that grows for its tick labels stays clear of the legend
+void testInsetBesideLegend227(ApplicationWindow *mw)
+{
+    QVector<double> e, y[3];
+    for (int i = 0; i < 240; ++i) {
+        const double x = 12.0 * i / 239;
+        e << x;
+        const double sy[3] = { 150, 450, 380 }, kk[3] = { 500, 300, 350 }, n[3] = { .4, .4, .45 };
+        for (int c = 0; c < 3; ++c)
+            y[c] << std::min(70000 * x / 100, sy[c] + kk[c] * std::pow(std::max(x / 100 - sy[c] / 70000, 0.0), n[c]));
+    }
+    Table *t = columns227(mw, QStringLiteral("S227Inset"), { e, y[0], y[1], y[2] },
+                          { "Strain", "UA", "PA", "OA" });
+    for (int c = 0; c < 4; ++c) { // the axes get titles
+        t->column(c)->setLongName(t->colLabel(c));
+        t->column(c)->setUnits(c == 0 ? QStringLiteral("%") : QStringLiteral("MPa"));
+    }
+    MultiLayer *ml = nullptr;
+    byHand227([&] {
+        ml = mw->multilayerPlot(t, QStringList() << t->colName(1) << t->colName(2) << t->colName(3), Graph::Line);
+    });
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    Graph *inset = g ? ml->addInsetLayer(g) : nullptr;
+    check227(inset && g->legend(), "227ag: inset on a graph with a legend");
+    if (inset && g->legend()) {
+        const QPoint canvasPos = g->plotWidget()->canvas()->mapTo(g, QPoint(0, 0)) + g->pos();
+        const QRect legend = g->legend()->rect().translated(canvasPos);
+        const QRect common = legend.intersected(MultiLayer::layerFrameRect(inset));
+        check227(common.isEmpty(), QStringLiteral("227ag: the inset covers %1 x %2 px of the legend")
+                                           .arg(common.width()).arg(common.height()));
+    }
+    close227(ml);
+    close227(t);
+}
+
+// 227ah: a graph the user makes from a matrix gets the preset for new graphs too
+void testPresetOfMatrixGraph227(ApplicationWindow *mw)
+{
+    Matrix *m = mw->newMatrix(QStringLiteral("S227Matrix"), 12, 12);
+    for (int r = 0; r < 12; ++r)
+        for (int c = 0; c < 12; ++c)
+            m->setCell(r, c, r * c);
+    MultiLayer *byUser = nullptr, *byAnalysis = nullptr;
+    byHand227([&] {
+        byUser = mw->plotContour(m);
+        byAnalysis = mw->plotSpectrogram(m, Graph::ColorMap);
+    });
+    check227(byUser && byUser->pageUnit() == MultiLayer::UnitMm && byUser->pageWidthPhysical() == 85.0,
+             "227ah: the contour graph did not get the preset");
+    check227(byAnalysis && byAnalysis->pageUnit() == MultiLayer::UnitPx,
+             "227ah: a graph laid out by an analysis got the preset");
+    close227(byUser);
+    close227(byAnalysis);
+    close227(m);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -1909,6 +2177,11 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testLockedFrameAfterEdits227(mw);
     testPlaceAfterLongLabel227(mw);
     testLockOfOtherGraph227(mw);
+    testFillsAfterBackdrop227(mw);
+    testPanelsOfPreset227(mw);
+    testLegendOfFinishedGraph227(mw);
+    testInsetBesideLegend227(mw);
+    testPresetOfMatrixGraph227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)
