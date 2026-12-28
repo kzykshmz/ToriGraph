@@ -295,6 +295,81 @@ void graph3D231(ApplicationWindow *w)
     check231(g->zStart() == 100.0 && g->zStop() == 108.0 && g->sp->hull().minVertex.z >= 100.0,
              "231c: cells outside the matrix were given the value 0");
 }
+//! Repeatable random numbers 0..1
+double random231()
+{
+    static quint32 state = 1;
+    state = state * 1664525u + 1013904223u;
+    return double(state >> 8) / double(1u << 24);
+}
+
+// 231f: a line through many unsorted points is drawn in a moment, and looks as before.
+void tangledLine231()
+{
+    QVector<double> x(150000), y(150000);
+    for (int i = 0; i < x.size(); ++i) {
+        x[i] = random231() + random231() + random231() - 1.5;
+        y[i] = random231() + random231() + random231() - 1.5;
+    }
+    const auto draw = [&x, &y](int n, const QColor &color, double zoom, bool reference, qint64 *ms) {
+        const QRect canvas(10, 10, 460, 380);
+        QwtScaleMap xMap, yMap;
+        xMap.setScaleInterval(-1.6 / zoom, 1.6 / zoom);
+        xMap.setPaintInterval(canvas.left(), canvas.right());
+        yMap.setScaleInterval(-1.6 / zoom, 1.6 / zoom);
+        yMap.setPaintInterval(canvas.bottom(), canvas.top());
+        QImage img(480, 400, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        p.setClipRect(canvas);
+        const QPen pen(color, 1.5);
+        if (reference) {
+            QPolygonF poly;
+            for (int i = 0; i < n; ++i)
+                poly << QPointF(xMap.xTransform(x[i]), yMap.xTransform(y[i]));
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(pen);
+            p.drawPolyline(poly);
+        } else {
+            PlotCurve c(QStringLiteral("tangle"));
+            c.setData(x.constData(), y.constData(), n);
+            c.setStyle(QwtPlotCurve::Lines);
+            c.setRenderHint(QwtPlotItem::RenderAntialiased, true);
+            c.setPen(pen);
+            QElapsedTimer timer;
+            timer.start();
+            c.draw(&p, xMap, yMap, canvas);
+            if (ms)
+                *ms = timer.elapsed();
+        }
+        p.end();
+        return img;
+    };
+    for (double zoom : { 1.0, 3.0 }) {
+        qint64 ms = 0;
+        draw(150000, Qt::blue, zoom, false, &ms);
+        std::cout << "[INFO] 231f: 150000 points, zoom " << zoom << ": " << ms << " ms\n";
+        check231(ms < 4000, "231f: drawing an unsorted line takes seconds");
+    }
+    // The picture is the one of the plain polyline, for a transparent pen as well.
+    for (const QColor &color : { QColor(0, 0, 160), QColor(0, 0, 160, 100) }) {
+        for (double zoom : { 1.0, 3.0 }) {
+            const QImage a = draw(30000, color, zoom, false, nullptr);
+            const QImage b = draw(30000, color, zoom, true, nullptr);
+            int differ = 0, painted = 0;
+            for (int py = 0; py < a.height(); ++py) {
+                for (int px = 0; px < a.width(); ++px) {
+                    const int va = qRed(a.pixel(px, py)), vb = qRed(b.pixel(px, py));
+                    painted += (vb < 250);
+                    differ += (std::abs(va - vb) > 60);
+                }
+            }
+            std::cout << "[INFO] 231f: " << differ << " of " << painted << " pixels differ\n";
+            check231(painted > 20000 && differ < painted / 50, "231f: the line looks different");
+        }
+    }
+}
+
 } // namespace
 
 int runSuite231ReviewColorMaps(ApplicationWindow *mw)
@@ -319,6 +394,8 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         QApplication::processEvents();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
+
+    tangledLine231();
 
     if (g231Failures == 0)
         std::cout << "[PASS] Suite 231 passed.\n";

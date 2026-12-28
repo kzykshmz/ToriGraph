@@ -40,6 +40,7 @@
 #include "core/column/Column.h"
 #include "core/datatypes/DateTime2StringFilter.h"
 #include <QDateTime>
+#include <QImage>
 #include <QLineF>
 #include <QMessageBox>
 #include <QPaintDevice>
@@ -1989,6 +1990,156 @@ void PlotCurve::drawAdditiveDropLines(QPainter *painter, const QwtScaleMap &xMap
     painter->restore();
 }
 
+namespace {
+
+//! The part of \a s inside \a r; false when there is none.
+bool clipLineToRect(QLineF &s, const QRectF &r)
+{
+    double t0 = 0.0, t1 = 1.0;
+    const double p[4] = { -s.dx(), s.dx(), -s.dy(), s.dy() };
+    const double q[4] = { s.x1() - r.left(), r.right() - s.x1(), s.y1() - r.top(),
+                          r.bottom() - s.y1() };
+    for (int i = 0; i < 4; ++i) {
+        if (p[i] == 0.0) {
+            if (q[i] < 0.0)
+                return false;
+        } else if (p[i] < 0.0) {
+            t0 = qMax(t0, q[i] / p[i]);
+        } else {
+            t1 = qMin(t1, q[i] / p[i]);
+        }
+    }
+    if (t0 > t1)
+        return false;
+    const QLineF whole = s;
+    if (t0 > 0.0)
+        s.setP1(whole.pointAt(t0));
+    if (t1 < 1.0)
+        s.setP2(whole.pointAt(t1));
+    return true;
+}
+
+} // namespace
+
+//! A solid line that runs to and fro over the canvas so often that it covers it many times (two
+//! noisy signals against each other). As one polyline it takes the rasteriser many seconds. The
+//! segments are drawn into a layer in short pieces instead, and those lying on painted pixels
+//! only are left out. False: an ordinary line, nothing was drawn.
+bool PlotCurve::drawTangledLine(QPainter *painter, const QwtScaleMap &xMap,
+                                const QwtScaleMap &yMap, int from, int to) const
+{
+    const QTransform toDevice = painter->deviceTransform();
+    const double scale = std::hypot(toDevice.m11(), toDevice.m12());
+    QPen linePen = painter->pen();
+    const double penPx = qMax(1.0, linePen.widthF() * scale);
+    if (!d_canvas_rect.isValid() || !(scale > 0.0))
+        return false;
+    const double pad = linePen.widthF() + 1.0;
+    const QRectF visible = d_canvas_rect.adjusted(-pad, -pad, pad, pad);
+    const QRect area = toDevice.mapRect(visible).toAlignedRect();
+
+    QVector<QLineF> segments; // an isolated point is a segment without length
+    double ink = 0.0;
+    bool hasPrev = false, drawn = false;
+    QPointF prev;
+    const auto append = [&](QLineF s) {
+        if (clipLineToRect(s, visible)) {
+            segments.append(s);
+            ink += s.length() * scale * penPx;
+        }
+    };
+    for (int i = from; i <= to; ++i) {
+        const double px = xMap.xTransform(x(i));
+        const double py = yMap.xTransform(y(i));
+        const bool ok = std::isfinite(px) && std::isfinite(py);
+        const QPointF pt = ok ? clampExtremePoint(QPointF(px, py)) : QPointF();
+        if (hasPrev && ok) {
+            append(QLineF(prev, pt));
+            drawn = true;
+        } else if (hasPrev && !drawn) {
+            append(QLineF(prev, prev));
+        }
+        if (!ok || !hasPrev)
+            drawn = false;
+        prev = pt;
+        hasPrev = ok;
+    }
+    if (hasPrev && !drawn)
+        append(QLineF(prev, prev));
+    // Less than that is drawn quickly, and exactly, as one polyline.
+    if (ink < 20.0 * double(area.width()) * double(area.height()))
+        return false;
+
+    QImage layer(area.size(), QImage::Format_ARGB32_Premultiplied);
+    if (layer.isNull())
+        return false;
+    layer.fill(Qt::transparent);
+    const double opacity = linePen.color().alphaF();
+    QColor opaque = linePen.color();
+    opaque.setAlpha(255);
+    linePen.setColor(opaque);
+    const QTransform toLayer = toDevice * QTransform::fromTranslate(-area.left(), -area.top());
+    {
+        QPainter p(&layer);
+        p.setRenderHints(painter->renderHints());
+        p.setPen(linePen);
+        p.setTransform(toLayer);
+
+        const auto painted = [&layer](double lx, double ly) {
+            const int ix = int(std::floor(lx)), iy = int(std::floor(ly));
+            return ix < 0 || iy < 0 || ix >= layer.width() || iy >= layer.height()
+                    || qAlpha(reinterpret_cast<const QRgb *>(layer.constScanLine(iy))[ix]) >= 250;
+        };
+        // Looks along the middle and both edges of the line.
+        const double step = qMax(1.0, 0.5 * penPx);
+        const double edge = 0.5 * penPx - 0.5;
+        const auto covered = [&](const QLineF &s) {
+            const QLineF d = toLayer.map(s);
+            const double len = d.length();
+            const QPointF u = len > 0.0 ? QPointF(d.dx() / len, d.dy() / len) : QPointF(1.0, 0.0);
+            for (double t = 0.0;; t += step) {
+                const double at = qMin(t, len);
+                const double cx = d.x1() + at * u.x(), cy = d.y1() + at * u.y();
+                if (!painted(cx, cy) || !painted(cx - edge * u.y(), cy + edge * u.x())
+                    || !painted(cx + edge * u.y(), cy - edge * u.x()))
+                    return false;
+                if (t >= len)
+                    return true;
+            }
+        };
+        QPolygonF run;
+        const auto flush = [&]() {
+            if (run.size() >= 2)
+                p.drawPolyline(run);
+            run.clear();
+        };
+        for (const QLineF &s : segments) {
+            if (covered(s)) {
+                flush();
+                continue;
+            }
+            if (s.p1() == s.p2()) {
+                flush();
+                p.drawPoint(s.p1());
+                continue;
+            }
+            if (!run.isEmpty() && (run.last() != s.p1() || run.size() >= 16))
+                flush();
+            if (run.isEmpty())
+                run.append(s.p1());
+            run.append(s.p2());
+        }
+        flush();
+    }
+    painter->save();
+    painter->resetTransform();
+    painter->setTransform(painter->deviceTransform().inverted());
+    painter->setOpacity(painter->opacity() * opacity);
+    painter->drawImage(area.topLeft(), layer);
+    painter->restore();
+    return true;
+}
+
 void PlotCurve::drawCurve(QPainter *painter, int style, const QwtScaleMap &xMap,
                           const QwtScaleMap &yMap, int from, int to) const
 {
@@ -2273,6 +2424,11 @@ void PlotCurve::drawCurve(QPainter *painter, int style, const QwtScaleMap &xMap,
                 break;
             }
         }
+
+        if (!isFitted && !brk.any() && spanCount > 2000 && isRasterEngine
+            && brush().style() == Qt::NoBrush && painter->pen().style() == Qt::SolidLine
+            && drawTangledLine(painter, xMap, yMap, from, to))
+            break;
 
         QPolygonF run;
         run.reserve(qMin(4096, to - from + 1));
