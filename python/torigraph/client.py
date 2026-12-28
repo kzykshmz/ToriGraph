@@ -7197,7 +7197,7 @@ class Session:
         """Kaplan-Meier curves and log-rank test (RPC ``stats.kaplan_meier``).
 
         ``event_col`` holds 1 (event) and 0 (censored), or words such as ``failed`` and
-        ``censored``.
+        ``censored``.  ``log_rank_p`` is None when there is only one group to compare.
         """
         tbl_ref = self._ensure_table_ref(table) if table is not None else None
         return self.call(

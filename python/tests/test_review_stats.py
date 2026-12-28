@@ -594,3 +594,10 @@ def test_groups_without_a_value_are_named(tg_app):
     for test in ("mann_whitney", "wilcoxon"):
         res = tg_app.nonparametric(third, ["A", "B", "C"], test=test)
         assert "not used: C" in res["notice"], test
+
+
+def test_kaplan_meier_of_one_group_has_no_log_rank_p(tg_app):
+    t = _table(tg_app, T=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], E=[1, 0, 1, 1, 0, 1], G=[1, 1, 1, 2, 2, 2], One=[1] * 6)
+    assert tg_app.kaplan_meier(t, "T", "E")["log_rank_p"] is None
+    assert tg_app.kaplan_meier(t, "T", "E", group_col="One")["log_rank_p"] is None
+    assert 0.0 < tg_app.kaplan_meier(t, "T", "E", group_col="G")["log_rank_p"] < 1.0
