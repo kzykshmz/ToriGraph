@@ -754,6 +754,8 @@ public slots:
     bool isAxisTitleAuto(int axis) const;
     //! Title the axis would get from its data columns ("列名から自動"), empty if none.
     QString columnAxisTitle(int axis) const { return resolvedAutoAxisTitle(axis, d_axis_unit_format); }
+    //! Whether the axis shows columnAxisTitle(), also where the title is not automatic.
+    bool axisTitleNamesColumn(int axis) const;
     void setAxisUnitFormat(Column::UnitFormat fmt);
     Column::UnitFormat axisUnitFormat() const { return d_axis_unit_format; }
     //! Whether the automatic titles also write a unit that is part of the column name as "Name / Unit"
@@ -954,6 +956,9 @@ public slots:
     //@}
 
     void addFitCurve(QwtPlotCurve *c);
+    //! A fit or another curve the program calculated from the data of this graph. \a resultSheets:
+    //! curves of the sheets that hold the result of an analysis count too.
+    bool isAnalysisCurve(int index, bool resultSheets) const;
     void deleteFitCurves();
     QList<QwtPlotCurve *> fitCurvesList() { return d_fit_curves; };
     /*! Set start and end to to the curve's minimum and maximum.

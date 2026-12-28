@@ -9,10 +9,20 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Fit.h"
+#include "Legend.h"
+#include "PolynomialFit.h"
+#include "RecalcEngine.h"
 
 #include <QDesktopServices>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPointer>
 #include <QSettings>
+#include <QTabWidget>
+#include <QTemporaryDir>
 #include <QTextBrowser>
+#include <QTimer>
 
 #include <clocale>
 
@@ -124,6 +134,38 @@ Graph *plot230(ApplicationWindow *mw, Table *t)
     return ml->activeGraph();
 }
 
+//! 230c: Duplicate (Batch Plotting) kept the box with the results of a fit of the original data,
+//! which the program updates through the link of the fit, whatever its text is.
+void runBatchCloneFitBox230c(ApplicationWindow *mw)
+{
+    Table *a = table230(mw, QStringLiteral("Fit230"), { QStringLiteral("x"), QStringLiteral("y") }, 2);
+    Table *b = table230(mw, QStringLiteral("Fit230b"), { QStringLiteral("x"), QStringLiteral("y") }, -1);
+    Graph *g = plot230(mw, a);
+    LinearFit fit(mw, g, a->colName(1));
+    fit.fit();
+    Legend *box = fit.insertFitSummaryBoxOnGraph();
+    check230(g->curves() == 2 && box, "c: setup");
+    if (g->curves() != 2 || !box)
+        return;
+    box->setText(QStringLiteral("My fit: slope 2"));
+    RecalcManager *rm = RecalcManager::instance(mw);
+    rm->setLinkSummaryMarker(rm->registerLink(mw, g, a, a->colName(1), g->curve(1)->title().text(),
+                                              RecalcManager::OpLinearFit),
+                             box);
+    const int texts = g->textMarkerKeys().size();
+    for (Table *target : { b, a }) {
+        MultiLayer *ml = mw->batchCloneGraphToTable(g->multiLayerParent(), target);
+        Graph *copy = ml ? ml->activeGraph() : nullptr;
+        if (ml)
+            ml->askOnCloseEvent(false);
+        const int same = target == a ? 1 : 0;
+        check230(copy && copy->curves() == 1 + same
+                         && copy->textMarkerKeys().size() == texts - 1 + same,
+                 same ? "c: a copy for the same table keeps the fit"
+                      : "c: the fit of the original data is on the graph of another table");
+    }
+}
+
 //! 230d: a style preset writes the column name "Strain (%)" as "Strain / %". Any later refresh of
 //! the automatic titles put the column name back, on a copy and a new layer as well.
 void runPresetTitles230d(ApplicationWindow *mw)
@@ -162,6 +204,75 @@ void runPresetTitles230d(ApplicationWindow *mw)
     g->setAxisUnitFormat(Column::UnitFormat::ISIJSlash);
     check230(titles(g) == slashed, "d: format Name / Unit");
 }
+
+//! 230e: the dialog "Duplicate (Batch Plotting)" says which curves a worksheet has no column for.
+void runBatchPlotReport230e()
+{
+    QTemporaryDir dir;
+    const QByteArray prevIni = qgetenv("TORIGRAPH_SETTINGS_INI");
+    const QVariant prevNonInteractive = qApp->property("torigraph_noninteractive");
+    qputenv("TORIGRAPH_SETTINGS_INI", dir.filePath("user.ini").toLocal8Bit());
+    qApp->setProperty("torigraph_noninteractive", QVariant());
+    auto *w = new ApplicationWindow();
+    w->applyUserSettings();
+    if (!ApplicationWindow::isNonInteractiveContext(w)) {
+        Table *t = table230(w, QStringLiteral("Src230"),
+                            { QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("z") }, 2);
+        table230(w, QStringLiteral("NoZ230"), { QStringLiteral("x"), QStringLiteral("y") }, 1);
+        table230(w, QStringLiteral("OnlyX230"), { QStringLiteral("x") }, 1);
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::Line);
+        ml->askOnCloseEvent(false);
+        w->activateSubWindow(ml);
+
+        QStringList messages;
+        QList<QPointer<QWidget>> seen;
+        QTimer timer;
+        timer.setInterval(20);
+        QObject::connect(&timer, &QTimer::timeout, [&]() {
+            auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dlg || seen.contains(dlg))
+                return;
+            seen << dlg;
+            if (auto *box = qobject_cast<QMessageBox *>(dlg)) {
+                messages << box->text();
+                box->reject();
+                return;
+            }
+            auto *list = dlg->findChild<QTabWidget *>()->widget(0)->findChild<QListWidget *>();
+            for (int i = 0; i < list->count(); ++i)
+                list->item(i)->setCheckState(Qt::Checked);
+            dlg->accept();
+        });
+        timer.start();
+        w->showBatchPlotDialog();
+        timer.stop();
+
+        const QStringList lines = messages.join(QLatin1Char('\n')).split(QLatin1Char('\n'));
+        const QString noZ = QStringLiteral("NoZ230: ")
+                + ApplicationWindow::tr("Left out, because the worksheet has no such column: %1")
+                          .arg(QStringLiteral("Src230_z"));
+        const QString none = QStringLiteral("OnlyX230: ")
+                + ApplicationWindow::tr(
+                          "No graph was made: the worksheet has no columns for the curves.");
+        check230(messages.size() == 1 && lines.size() == 2 && lines.contains(noZ)
+                         && lines.contains(none),
+                 "e: report of the curves without a column");
+        int graphs = 0;
+        for (MyWidget *win : w->windowsList())
+            graphs += qobject_cast<MultiLayer *>(win) ? 1 : 0;
+        check230(graphs == 3, "e: graphs of Src230 and NoZ230 only");
+    } else {
+        std::cout << "[INFO] Suite 230e: window is non-interactive, check skipped\n";
+    }
+    w->savedProject();
+    w->setOleEmbeddedMode(true);
+    delete w;
+    qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
+    if (prevIni.isNull())
+        qunsetenv("TORIGRAPH_SETTINGS_INI");
+    else
+        qputenv("TORIGRAPH_SETTINGS_INI", prevIni);
+}
 } // namespace
 
 int runSuite230ReviewAppStartup(ApplicationWindow *mw)
@@ -172,7 +283,9 @@ int runSuite230ReviewAppStartup(ApplicationWindow *mw)
 
     runManualOption230a();
     runOpjOutsideCodePage230b(mw);
+    runBatchCloneFitBox230c(mw);
     runPresetTitles230d(mw);
+    runBatchPlotReport230e();
 
     if (g230Failures == 0)
         std::cout << "[PASS] Suite 230 passed.\n";

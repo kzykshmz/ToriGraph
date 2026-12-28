@@ -99,6 +99,7 @@
 #include "QwtHistogram.h"
 #include "BoxCurve.h"
 #include "QwtBarCurve.h"
+#include "VectorCurve.h"
 #include "OpenProjectDialog.h"
 #include "IconLoader.h"
 #include "MenuDisposal.h"
@@ -5459,7 +5460,8 @@ void ApplicationWindow::mergeOpenGraphsDialog()
         statusBar()->showMessage(merged->layoutPageGrowthMessage(mergeGrownFrom), 10000);
 }
 
-MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *targetTable)
+MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *targetTable,
+                                                      BatchCloneColumns *columns)
 {
     if (!srcMl || !targetTable || srcMl->isEmpty())
         return nullptr;
@@ -5485,70 +5487,217 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
         return best;
     };
 
-    auto mapColumnToTarget = [&](const QString &colRef, Table **outOrigTbl = nullptr) -> QString {
-        QString shortName;
-        Table *origTbl = findOwnerTable(colRef, shortName);
-        if (outOrigTbl)
-            *outOrigTbl = origTbl;
-        if (!origTbl || targetTable->numCols() <= 0)
-            return colRef;
-
+    // The column of the target that stands for a column of the source graph, by role (0: X, 1: Y,
+    // error bars and all others). -1: the target has none, and what needs the column is left out.
+    QHash<QString, int> columnMap[2];
+    QSet<int> usedColumns; // a column that already stands for another one is not taken by position
+    auto columnWithSameName = [&](const QString &shortName) -> int {
+        const int c = targetTable->colIndex(QString(targetTable->name()) + "_" + shortName);
+        return c >= 0 ? c : targetTable->colIndex(shortName);
+    };
+    auto findColumn = [&](Table *origTbl, const QString &colRef, const QString &shortName,
+                          bool isX) -> int {
+        const int byName = columnWithSameName(shortName);
         const int origIdx = origTbl->colIndex(colRef);
-        int dstIdx = targetTable->colIndex(QString(targetTable->name()) + "_" + shortName);
-        if (dstIdx < 0)
-            dstIdx = targetTable->colIndex(shortName);
-
-        if (dstIdx < 0 && origIdx >= 0) {
-            if (Column *origCol = origTbl->column(origIdx)) {
-                const QString origLn = origCol->longName().trimmed();
-                const SciDAVis::PlotDesignation origPd = origTbl->colPlotDesignation(origIdx);
-                if (!origLn.isEmpty()) {
-                    for (int c = 0; c < targetTable->numCols(); ++c) {
-                        Column *candCol = targetTable->column(c);
-                        if (candCol
-                            && candCol->longName().trimmed().compare(origLn, Qt::CaseInsensitive)
-                                    == 0
-                            && targetTable->colPlotDesignation(c) == origPd) {
-                            dstIdx = c;
-                            break;
-                        }
-                    }
-                    if (dstIdx < 0) {
-                        for (int c = 0; c < targetTable->numCols(); ++c) {
-                            Column *candCol = targetTable->column(c);
-                            if (candCol
-                                && candCol->longName().trimmed().compare(origLn,
-                                                                         Qt::CaseInsensitive)
-                                        == 0) {
-                                dstIdx = c;
-                                break;
-                            }
-                        }
-                    }
-                }
+        if (byName >= 0 || origIdx < 0)
+            return byName;
+        const SciDAVis::PlotDesignation origPd = origTbl->colPlotDesignation(origIdx);
+        const Column *origCol = origTbl->column(origIdx);
+        const QString origLn = origCol ? origCol->longName().trimmed() : QString();
+        auto isFree = [&](int c) { return isX || !usedColumns.contains(c); };
+        auto sameLongName = [&](int c) {
+            const Column *cand = targetTable->column(c);
+            return !origLn.isEmpty() && cand
+                    && cand->longName().trimmed().compare(origLn, Qt::CaseInsensitive) == 0;
+        };
+        const bool samePlace = origIdx < targetTable->numCols() && isFree(origIdx)
+                && targetTable->colPlotDesignation(origIdx) == origPd;
+        if (samePlace && sameLongName(origIdx))
+            return origIdx;
+        for (const bool anyDesignation : { false, true }) {
+            for (int c = 0; c < targetTable->numCols(); ++c) {
+                if (isFree(c) && sameLongName(c)
+                    && (anyDesignation || targetTable->colPlotDesignation(c) == origPd))
+                    return c;
             }
         }
-
-        if (dstIdx < 0 && origIdx >= 0 && origIdx < targetTable->numCols())
-            dstIdx = origIdx;
-
-        if (dstIdx < 0 && origIdx >= 0) {
-            if (origTbl->colPlotDesignation(origIdx) == SciDAVis::X)
-                dstIdx = targetTable->firstXCol();
-            if (dstIdx < 0)
-                dstIdx = qMin(origIdx, targetTable->numCols() - 1);
+        return samePlace ? origIdx : (isX ? targetTable->firstXCol() : -1);
+    };
+    //! False if the target has no column for \a colRef. \a mapped (may be null) gets its name.
+    auto mapColumn = [&](const QString &colRef, bool isX, QString *mapped) -> bool {
+        QHash<QString, int> &map = columnMap[isX ? 0 : 1];
+        auto known = map.constFind(colRef);
+        if (known == map.constEnd()) {
+            QString shortName;
+            Table *origTbl = findOwnerTable(colRef, shortName);
+            if (!origTbl) {
+                if (mapped)
+                    *mapped = colRef;
+                return true; // not a column
+            }
+            known = map.insert(colRef, findColumn(origTbl, colRef, shortName, isX));
+            usedColumns.insert(known.value());
         }
-
-        if (dstIdx >= 0 && dstIdx < targetTable->numCols())
-            return targetTable->colName(dstIdx);
-        return colRef;
+        if (known.value() < 0)
+            return false;
+        if (mapped)
+            *mapped = targetTable->colName(known.value());
+        return true;
     };
 
-    auto remapGraphSpecLines = [&](const QStringList &rawLines) -> QStringList {
+    // The curves of the source, the ones made from its data by an analysis apart: these show the
+    // numbers of the source table and are left out of a graph of other data.
+    struct SourceCurve
+    {
+        int layer = 0;
+        int index = 0; // among the curves saveCurves() writes
+        QStringList x, y; // the columns it needs
+        QString name, masterY; // masterY: of error bars
+        bool analysis = false;
+        bool missing = false;
+    };
+    QVector<SourceCurve> srcCurves;
+    const QList<Graph *> srcLayers = srcMl->layersList();
+    bool hasPlainCurve = false;
+    for (Graph *g : srcLayers) {
+        for (int i = 0; i < g->curves() && !hasPlainCurve; ++i) {
+            const DataCurve *dc = dynamic_cast<DataCurve *>(g->curve(i));
+            hasPlainCurve = dc && dc->table() && g->curveType(i) != Graph::ErrorBars
+                    && !g->isAnalysisCurve(i, true);
+        }
+    }
+    for (int li = 0; li < srcLayers.size(); ++li) {
+        Graph *g = srcLayers[li];
+        for (int i = 0, saved = 0; i < g->curves(); ++i) {
+            QwtPlotItem *item = g->plotItem(i);
+            if (item && item->rtti() == QwtPlotItem::Rtti_PlotSpectrogram) {
+                ++saved;
+                continue;
+            }
+            QwtPlotCurve *c = g->curve(i);
+            DataCurve *dc = dynamic_cast<DataCurve *>(c);
+            if (!dc && !dynamic_cast<FunctionCurve *>(c))
+                continue; // not among the curves of saveCurves() (polar series)
+            SourceCurve sc;
+            sc.layer = li;
+            sc.index = saved++;
+            sc.name = g->curveName(i);
+            sc.analysis = g->isAnalysisCurve(i, hasPlainCurve);
+            if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(c)) {
+                if (!er->masterCurve()) {
+                    --saved;
+                    continue;
+                }
+                sc.masterY = er->masterCurve()->title().text();
+                sc.x << er->masterCurve()->xColumnName();
+                sc.y << sc.masterY << er->title().text();
+            } else if (dc && dc->table()) {
+                if (dc->type() != Graph::Box)
+                    sc.x << dc->xColumnName();
+                sc.y << dc->title().text();
+                if (auto *v = dynamic_cast<VectorCurve *>(c))
+                    sc.y << v->vectorEndXAColName() << v->vectorEndYMColName();
+            } else if (!sc.analysis) {
+                continue; // a function the user has added
+            }
+            srcCurves << sc;
+        }
+    }
+
+    // The columns the caller has chosen come first, then equal names, then the rest in order.
+    if (columns && columns->xCol >= 0) {
+        for (const SourceCurve &sc : qAsConst(srcCurves)) {
+            for (const QString &ref : sc.x) {
+                if (!sc.analysis)
+                    columnMap[0].insert(ref, columns->xCol);
+            }
+        }
+        usedColumns.insert(columns->xCol);
+    }
+    QSet<QString> otherY; // Y columns that get another column than the one of the same name
+    if (columns && !columns->yCols.isEmpty()) {
+        int n = 0;
+        for (const SourceCurve &sc : qAsConst(srcCurves)) {
+            const QString ref = sc.y.value(0);
+            if (sc.analysis || !sc.masterY.isEmpty() || columnMap[1].contains(ref))
+                continue;
+            const int c = columns->yCols.value(n++, -1);
+            columnMap[1].insert(ref, c);
+            QString shortName;
+            findOwnerTable(ref, shortName);
+            if (c != columnWithSameName(shortName))
+                otherY.insert(ref);
+        }
+        columns->sourceYCols = n;
+        for (int c : qAsConst(columns->yCols))
+            usedColumns.insert(c);
+    }
+    for (const SourceCurve &sc : qAsConst(srcCurves)) {
+        for (const QString &ref : sc.x + sc.y) {
+            QString shortName;
+            if (!sc.analysis && findOwnerTable(ref, shortName))
+                usedColumns.insert(columnWithSameName(shortName));
+        }
+    }
+    bool sameData = true; // the graph shows the same numbers as the source
+    int dataCurves = 0, keptDataCurves = 0;
+    for (SourceCurve &sc : srcCurves) {
+        if (sc.analysis)
+            continue;
+        for (int k = 0; k < sc.x.size() + sc.y.size(); ++k) {
+            const bool isX = k < sc.x.size();
+            const QString ref = isX ? sc.x[k] : sc.y[k - sc.x.size()];
+            QString mapped;
+            if (!mapColumn(ref, isX, &mapped))
+                sc.missing = true;
+            else if (mapped != ref)
+                sameData = false;
+        }
+        if (otherY.contains(sc.masterY))
+            sc.missing = true; // the error column of the same name belongs to another Y column
+        if (sc.missing)
+            sameData = false;
+        if (sc.masterY.isEmpty()) {
+            ++dataCurves;
+            keptDataCurves += sc.missing ? 0 : 1;
+        }
+    }
+    if (dataCurves > 0 && keptDataCurves == 0)
+        return nullptr;
+
+    QSet<QString> analysisColumns;
+    for (const SourceCurve &sc : qAsConst(srcCurves)) {
+        if (sc.analysis)
+            analysisColumns += (sc.x + sc.y).toSet();
+    }
+    QStringList missingColumns, analysisCurves; // for the report
+    //! The curves that do not fit the target are read like the others, so that the tags after them
+    //! still count the curves right, and removed from the finished layer.
+    auto remapGraphSpecLines = [&](int layer, const QStringList &rawLines) -> QStringList {
+        QHash<int, SourceCurve> curves;
+        for (const SourceCurve &sc : qAsConst(srcCurves)) {
+            if (sc.layer == layer)
+                curves.insert(sc.index, sc);
+        }
+        auto isRemoved = [&](int index) {
+            const SourceCurve sc = curves.value(index);
+            return sc.missing || (sc.analysis && !sameData);
+        };
+        int curveNo = -1;
         QStringList out;
         out.reserve(rawLines.size());
         const int targetLastRow = qMax(0, targetTable->numRows() - 1);
         for (const QString &line : rawLines) {
+            if (line.startsWith("curve\t") || line.startsWith("ErrorBars\t")
+                || line.startsWith("PieCurve\t") || line.startsWith("FunctionCurve\t")
+                || line == QLatin1String("<spectrogram>")) {
+                ++curveNo;
+                const SourceCurve sc = curves.value(curveNo);
+                if (sc.analysis || (sc.missing && sc.masterY.isEmpty())) {
+                    out.append(line);
+                    continue;
+                }
+            }
             if (line.startsWith("curve\t")) {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
                 QStringList parts = line.split('\t', Qt::KeepEmptyParts);
@@ -5558,17 +5707,19 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                 if (parts.size() >= 6) {
                     const int plotType = parts[3].toInt();
                     Table *origTbl = nullptr;
-                    if (plotType != Graph::Box)
-                        parts[1] = mapColumnToTarget(parts[1], &origTbl);
-                    Table *origYTbl = nullptr;
-                    parts[2] = mapColumnToTarget(parts[2], &origYTbl);
+                    QString shortName;
+                    if (plotType != Graph::Box) {
+                        origTbl = findOwnerTable(parts[1], shortName);
+                        mapColumn(parts[1], true, &parts[1]);
+                    }
                     if (!origTbl)
-                        origTbl = origYTbl;
+                        origTbl = findOwnerTable(parts[2], shortName);
+                    mapColumn(parts[2], false, &parts[2]);
                     if (plotType == Graph::VectXYXY || plotType == Graph::VectXYAM) {
                         for (int vi = 20; vi < qMin(parts.size() - 5, 26); ++vi) {
                             QString sn;
                             if (findOwnerTable(parts[vi], sn))
-                                parts[vi] = mapColumnToTarget(parts[vi]);
+                                mapColumn(parts[vi], false, &parts[vi]);
                         }
                     }
                     if (plotType != Graph::Box && parts.size() >= 8) {
@@ -5590,9 +5741,13 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                 QStringList parts = line.split('\t', QString::SkipEmptyParts);
 #endif
                 if (parts.size() >= 5) {
-                    parts[2] = mapColumnToTarget(parts[2]);
-                    parts[3] = mapColumnToTarget(parts[3]);
-                    parts[4] = mapColumnToTarget(parts[4]);
+                    if (!mapColumn(parts[2], true, &parts[2])
+                        || !mapColumn(parts[3], false, &parts[3])) {
+                        out.append(line); // goes with its curve
+                        continue;
+                    }
+                    if (!mapColumn(parts[4], false, &parts[4]))
+                        parts[4] = parts[3];
                     out.append(parts.join("\t"));
                     continue;
                 }
@@ -5603,8 +5758,9 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                 QStringList parts = line.split('\t', QString::SkipEmptyParts);
 #endif
                 if (parts.size() >= 8) {
-                    Table *origTbl = nullptr;
-                    parts[1] = mapColumnToTarget(parts[1], &origTbl);
+                    QString shortName;
+                    Table *origTbl = findOwnerTable(parts[1], shortName);
+                    mapColumn(parts[1], false, &parts[1]);
                     const int endRowIdx = parts.size() - 2;
                     const int origEndRow = parts[endRowIdx].toInt();
                     if (origEndRow < 0 || (origTbl && origEndRow >= origTbl->numRows() - 1)
@@ -5623,9 +5779,9 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                         const QString payload = parts[ai].mid(semi + 1);
                         if (fmtCode == static_cast<int>(Graph::AxisType::Txt)) {
                             QString sn;
-                            if (findOwnerTable(payload, sn))
-                                parts[ai] = QString::number(fmtCode) + ";"
-                                        + mapColumnToTarget(payload);
+                            QString mapped = payload;
+                            if (findOwnerTable(payload, sn) && mapColumn(payload, true, &mapped))
+                                parts[ai] = QString::number(fmtCode) + ";" + mapped;
                         } else if (fmtCode == static_cast<int>(Graph::AxisType::ColHeader)) {
                             parts[ai] = QString::number(fmtCode) + ";" + targetTable->name();
                         }
@@ -5636,18 +5792,34 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
             } else if (line.trimmed().startsWith("<ToriErrorBand")
                        || line.trimmed().startsWith("<ToriPointColorMap")) {
                 QString remappedLine = line;
+                QString yColumn;
+                bool keep = true;
                 for (const char *attrKey : { "x", "y", "err", "z", "size" }) {
                     const QRegularExpression rxAttr(
                             QStringLiteral("\\b%1=\"([^\"]*)\"").arg(QLatin1String(attrKey)));
                     const QRegularExpressionMatch m = rxAttr.match(remappedLine);
-                    if (m.hasMatch() && !m.captured(1).isEmpty()) {
-                        const QString mapped = mapColumnToTarget(m.captured(1));
-                        if (mapped != m.captured(1)) {
-                            remappedLine.replace(m.capturedStart(1), m.capturedLength(1), mapped);
+                    if (!m.hasMatch() || m.captured(1).isEmpty())
+                        continue;
+                    const QString key = QLatin1String(attrKey), ref = m.captured(1);
+                    if (analysisColumns.contains(ref))
+                        break;
+                    QString mapped;
+                    if (!mapColumn(ref, key == QLatin1String("x"), &mapped)) {
+                        if (key == QLatin1String("x") || key == QLatin1String("y"))
+                            break; // goes with its curve
+                        if (key != QLatin1String("err")) { // no colours or sizes from a column
+                            missingColumns << ref;
+                            keep = false;
+                            break;
                         }
+                        mapped = yColumn; // as in the ErrorBars line
                     }
+                    if (key == QLatin1String("y"))
+                        yColumn = mapped;
+                    remappedLine.replace(m.capturedStart(1), m.capturedLength(1), mapped);
                 }
-                out.append(remappedLine);
+                if (keep)
+                    out.append(remappedLine);
                 continue;
             } else if (line.trimmed().startsWith("<ToriDerivedCurve")) {
                 continue; // its helper table belongs to the curves of the original
@@ -5658,7 +5830,23 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                 const QRegularExpressionMatch m =
                         QRegularExpression(QStringLiteral("\\by=\"([^\"]*)\"")).match(line);
                 const QString yRef = m.hasMatch() ? m.captured(1) : QString();
-                if (!yRef.isEmpty() && mapColumnToTarget(yRef) == yRef)
+                QString mapped;
+                if (!yRef.isEmpty()
+                    && (analysisColumns.contains(yRef)
+                                ? sameData
+                                : mapColumn(yRef, false, &mapped) && mapped == yRef))
+                    out.append(line);
+                continue;
+            } else if (!sameData && line.trimmed().startsWith("<ToriRefLine")) {
+                // the band of a fit, or between two curves of which one is left out
+                static const QRegularExpression rxFitBand(
+                        QStringLiteral("\\btitle=\"[^\"]*_(?:Conf|Pred)Band\""));
+                static const QRegularExpression rxSource(QStringLiteral("\\bsrc[AB]=\"(\\d+)\""));
+                bool keep = !rxFitBand.match(line).hasMatch();
+                auto it = rxSource.globalMatch(line);
+                while (it.hasNext())
+                    keep &= !isRemoved(it.next().captured(1).toInt());
+                if (keep)
                     out.append(line);
                 continue;
             }
@@ -5672,6 +5860,28 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
 
     const QString mlSerialized = srcMl->saveToString("");
     QTextStream ts(const_cast<QString *>(&mlSerialized), QIODevice::ReadOnly);
+
+    // Text boxes with the results of an analysis: the ones the program keeps up to date
+    QHash<int, QSet<int>> resultBoxes; // layer -> positions in Graph::textMarkerKeys()
+    if (!sameData) {
+        static const QRegularExpression rxLayer(QStringLiteral("^<ToriRecalcLinks layer=\"(\\d+)\""));
+        static const QRegularExpression rxBox(
+                QStringLiteral("summaryMarkerIndex=(?:&quot;|\")(\\d+)"));
+        static const QRegularExpression rxDerived(
+                QStringLiteral("^<ToriDerivedCurve .*\\btext=\"(\\d+)\""));
+        int layer = -1;
+        for (const QString &line : mlSerialized.split(QLatin1Char('\n'))) {
+            if (line.startsWith(QLatin1String("<graph>")))
+                ++layer;
+            const QRegularExpressionMatch derived = rxDerived.match(line);
+            if (derived.hasMatch())
+                resultBoxes[layer].insert(derived.captured(1).toInt());
+            const QRegularExpressionMatch links = rxLayer.match(line);
+            auto it = rxBox.globalMatch(links.hasMatch() ? line : QString());
+            while (it.hasNext())
+                resultBoxes[links.captured(1).toInt()].insert(it.next().captured(1).toInt());
+        }
+    }
 
     const QString baseCap = generateUniqueName(QString("%1_%2").arg(srcMl->name(), targetTable->name()));
     MultiLayer *cloned = multilayerPlot(baseCap);
@@ -5697,6 +5907,7 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
 
     cloned->blockSignals(true);
     QString s;
+    int layerNo = -1;
     while (!ts.atEnd()) {
         s = ts.readLine();
         if (s == "</multiLayer>")
@@ -5709,7 +5920,7 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                 if (s == "</graph>")
                     break;
             }
-            openGraph(this, cloned, remapGraphSpecLines(gLines));
+            openGraph(this, cloned, remapGraphSpecLines(++layerNo, gLines));
         } else if (s.trimmed().startsWith("<Tori")) {
             const QString trimmedTag = s.trimmed();
             if (!trimmedTag.startsWith(QLatin1String("<ToriRecalcLinks")))
@@ -5717,15 +5928,66 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
         }
     }
     cloned->finalizePhase5Restore();
+    QList<Graph *> clonedLayers = cloned->layersList();
+    for (int k = srcCurves.size() - 1; k >= 0; --k) { // the last curve first: the numbers stay valid
+        const SourceCurve &sc = srcCurves[k];
+        Graph *lg = clonedLayers.value(sc.layer);
+        if (!lg || (!sc.missing && (!sc.analysis || sameData)))
+            continue;
+        (sc.analysis ? analysisCurves : missingColumns).prepend(sc.name);
+        lg->removeCurve(sc.index);
+        // An analysis without a link: its box names the curve or gives the R² of the fit.
+        const QVector<int> boxes = lg->textMarkerKeys();
+        for (int b = 0; sc.analysis && b < boxes.size(); ++b) {
+            Legend *box = lg->textMarker(boxes[b]);
+            if (!box || box == lg->legend())
+                continue;
+            bool isResult = box->text().contains(QStringLiteral("R²"))
+                    || box->text().contains(QLatin1String("R^2"));
+            for (const SourceCurve &data : qAsConst(srcCurves))
+                isResult |= !data.analysis && box->text().contains(QChar(0x00B1))
+                        && box->text().contains(data.y.value(0));
+            if (isResult)
+                resultBoxes[sc.layer].insert(b);
+        }
+    }
+    for (auto it = resultBoxes.constBegin(); it != resultBoxes.constEnd(); ++it) {
+        Graph *lg = clonedLayers.value(it.key());
+        const QVector<int> boxes = lg ? lg->textMarkerKeys() : QVector<int>();
+        for (int b : it.value()) {
+            if (b < boxes.size())
+                lg->removeMarkerByKey(boxes[b]);
+        }
+    }
+    if (columns) {
+        missingColumns.removeDuplicates();
+        columns->missing = missingColumns;
+        columns->analysis = analysisCurves;
+    }
     cloned->blockSignals(false);
     d_file_version = savedFileVer;
 
     const bool preserveScales = srcMl->property("_tg_batch_preserve_scales").toBool();
-    QList<Graph *> clonedLayers = cloned->layersList();
-    for (Graph *lg : clonedLayers) {
+    for (int li = 0; li < clonedLayers.size(); ++li) {
+        Graph *lg = clonedLayers[li];
         if (!lg)
             continue;
+        // A title that was made from the column once and is not automatic (the right axis of
+        // plot.double_y) names the new column too.
+        QVector<int> fixedTitles;
+        for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+            if (!lg->isAxisTitleAuto(a) && srcLayers.value(li)
+                && srcLayers[li]->axisTitleNamesColumn(a)) {
+                fixedTitles << a;
+                lg->setAxisTitleAuto(a, true);
+            }
+        }
         applyWorksheetMetadataToGraph(lg, targetTable);
+        for (int a : fixedTitles) {
+            if (lg->columnAxisTitle(a).isEmpty())
+                lg->setAxisTitle(a, QString()); // its curves are left out
+            lg->setAxisTitleAuto(a, false);
+        }
         if (!preserveScales)
             lg->setAutoScale();
         lg->updateStatReferenceLines();
@@ -6003,12 +6265,28 @@ void ApplicationWindow::showBatchPlotDialog()
     srcMl->setProperty("_tg_batch_preserve_scales", preserveScales);
 
     if (modeTabs->currentIndex() == 0) {
+        QStringList problems;
         for (int i = 0; i < wsList->count() && i < allTables.size(); ++i) {
             if (!safeSelf || !dlgGuard.ptr || !srcMl)
                 break;
-            if (wsList->item(i)->checkState() == Qt::Checked && allTables[i])
-                batchCloneGraphToTable(srcMl, allTables[i]);
+            if (wsList->item(i)->checkState() != Qt::Checked || !allTables[i])
+                continue;
+            const QString name = allTables[i]->name() + QStringLiteral(": ");
+            BatchCloneColumns columns;
+            if (!batchCloneGraphToTable(srcMl, allTables[i], &columns)) {
+                problems << name + tr("No graph was made: the worksheet has no columns for the curves.");
+                continue;
+            }
+            if (!columns.missing.isEmpty())
+                problems << name + tr("Left out, because the worksheet has no such column: %1")
+                                           .arg(columns.missing.join(QStringLiteral(", ")));
+            if (!columns.analysis.isEmpty())
+                problems << name + tr("Left out, because it was calculated from the data of the original graph: %1")
+                                           .arg(columns.analysis.join(QStringLiteral(", ")));
         }
+        if (safeSelf && !problems.isEmpty())
+            SafeModal::warning(this, tr("Duplicate (Batch Plotting)"),
+                               problems.join(QLatin1Char('\n')));
     } else {
         const int ti = targetTblCombo->currentIndex();
         Table *tbl = (ti >= 0 && ti < allTables.size()) ? allTables[ti].data() : nullptr;

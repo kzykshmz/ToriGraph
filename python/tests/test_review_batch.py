@@ -1,12 +1,13 @@
-"""Regression tests for titles of a style preset, and the SDK installer."""
+"""Regression tests for graph.batch_clone, titles of a style preset, and the SDK installer."""
 
 from __future__ import annotations
 
 import os
 import shutil
 import subprocess
+import warnings
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import pytest
 
@@ -17,8 +18,158 @@ POWERSHELL = shutil.which("powershell")
 X = [float(i) for i in range(1, 11)]
 
 
+def _tables(app: tg.Session) -> Tuple[tg.TableProxy, tg.TableProxy]:
+    app.call("app.new_project", force=True)
+    a = {"x": X, "y": [2 * v + 1 + 0.1 * (-1) ** int(v) for v in X], "z": [v * v for v in X], "e": [1.0] * 10}
+    b = {"x": X, "y": [20 - 1.5 * v for v in X], "z": [v**3 for v in X], "e": [2.0] * 10}
+    return app.create_table(a, name="A"), app.create_table(b, name="B")
+
+
+def _clone(graph: tg.GraphProxy, table: Any, **kwargs: Any) -> Tuple[List[str], str]:
+    """Names of the new graphs and the text of all warnings."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = graph.batch_clone([table], **kwargs)
+    assert res["ok"] is True
+    return res["cloned_graphs"], "\n".join(str(w.message) for w in caught)
+
+
 def _layer(app: tg.Session, graph: str, index: int = 0) -> Dict[str, Any]:
     return app.call("graph.get_info", graph=graph)["layers"][index]
+
+
+def _curves(app: tg.Session, graph: str) -> List[str]:
+    return [c["title"] for c in _layer(app, graph)["curves"]]
+
+
+def _saved_graph(app: tg.Session, graph: str, path: Path) -> str:
+    app.save_project(str(path))
+    text = path.read_bytes().decode("utf-8", "replace")
+    return next(p for p in text.split("<multiLayer>") if p.lstrip().startswith(graph + "\t"))
+
+
+@pytest.mark.parametrize("analysis", ["linear", "robust", "smooth"])
+def test_batch_clone_leaves_out_results_of_the_old_data(tg_app: tg.Session, tmp_path: Path, analysis: str) -> None:
+    """The graph of B showed the fit line of A, and raw data of B as the smoothed curve."""
+    a, b = _tables(tg_app)
+    g = tg_app.plot_xy(a, "x", ["y", "z"], style="scatter", graph_name="Src")
+    if analysis == "linear":
+        tg_app.fit_linear(graph=g, curve=0, conf_band=True)
+    elif analysis == "robust":
+        tg_app.fit_robust(graph=g, curve=0)  # adds a text box with slope and intercept
+    else:
+        tg_app.smooth(graph=g, curve=0, method="savgol")
+    before = _curves(tg_app, g.name)
+    assert len(before) > 2
+
+    (name,), message = _clone(g, b)
+    assert _curves(tg_app, name) == ["B_y", "B_z"]
+    assert before[2] in message and "calculated from the data of graph 'Src'" in message
+    saved = _saved_graph(tg_app, name, tmp_path / "p.sciprj")
+    assert "ConfBand" not in saved and "<text>" not in saved
+    legend = next(line for line in saved.splitlines() if line.startswith("<legend>"))
+    assert legend.count("\\c{") == 2
+    assert _curves(tg_app, g.name) == before
+
+    # On its own table the fit still belongs to the data.
+    (name,), message = _clone(g, a)
+    assert _curves(tg_app, name) == before and message == ""
+
+
+def test_batch_clone_leaves_out_the_distribution_of_the_old_data(tg_app: tg.Session) -> None:
+    a, b = _tables(tg_app)
+    g = tg_app.plot_histogram(a, ["y"], overlay_pdf="normal")
+    assert len(_curves(tg_app, g.name)) == 2
+    (name,), message = _clone(g, b)
+    assert _curves(tg_app, name) == ["B_y"] and "calculated from" in message
+
+
+def test_batch_clone_keeps_functions_and_notes_of_the_user(tg_app: tg.Session, tmp_path: Path) -> None:
+    a, b = _tables(tg_app)
+    g = tg_app.plot_xy(a, "x", ["y"], style="scatter", graph_name="Src")
+    tg_app.fit_linear(graph=g, curve=0)
+    g.add_text("T = 25 \u00b1 2 K")
+    tg_app.call("plot.function", graph=g.name, formula="2*x+1", x_min=1, x_max=10)
+    curves = _curves(tg_app, g.name)
+    (name,), _ = _clone(g, b)
+    assert _curves(tg_app, name) == ["B_y", curves[-1]] and len(curves) == 3
+    assert "T = 25" in _saved_graph(tg_app, name, tmp_path / "p.sciprj")
+
+
+def test_batch_clone_leaves_out_what_has_no_column(tg_app: tg.Session) -> None:
+    """The last column stood in: Y as its own error bars, and one Y column drawn twice."""
+    a, _ = _tables(tg_app)
+    no_err = tg_app.create_table({"x": X, "y": X}, name="NoErr")
+    g = tg_app.plot_xy(a, "x", ["y"], y_err_cols=["e"], style="scatter")
+    assert _curves(tg_app, g.name) == ["A_y", "A_e"]
+    (name,), message = _clone(g, no_err)
+    assert _curves(tg_app, name) == ["NoErr_y"] and "A_e" in message
+
+    g = tg_app.plot_xy(a, "x", ["y", "z"])
+    other = tg_app.create_table({"x": X, "z": X}, name="NoY")
+    (name,), message = _clone(g, other)
+    assert _curves(tg_app, name) == ["NoY_z"] and "A_y" in message
+
+    short = tg_app.create_table({"p": [1.0, 2.0, 3.0], "q": [3.0, 2.0, 1.0]}, name="Short")
+    (name,), message = _clone(g, short)
+    assert _curves(tg_app, name) == ["Short_q"] and "A_z" in message
+
+    # Other names in the same places are the same curves.
+    same = tg_app.create_table({"t": X, "load": X, "disp": X, "err": X}, name="Same")
+    g = tg_app.plot_xy(a, "x", ["y", "z"], y_err_cols=["e", None])
+    (name,), message = _clone(g, same)
+    assert sorted(_curves(tg_app, name)) == ["Same_disp", "Same_err", "Same_load"] and message == ""
+
+    only_x = tg_app.create_table({"x": X}, name="OnlyX")
+    names, message = _clone(g, only_x)
+    assert names == [] and "OnlyX" in message
+    with pytest.raises(tg.ToriGraphError, match="no column"):
+        tg_app.call("graph.batch_clone", graph=g.name, table="OnlyX")
+
+
+def test_batch_clone_draws_the_columns_asked_for(tg_app: tg.Session, tmp_path: Path) -> None:
+    """x_col and y_cols changed the designations of the table and not the curves."""
+    a, b = _tables(tg_app)
+
+    def lines(graph: str) -> List[List[str]]:
+        saved = _saved_graph(tg_app, graph, tmp_path / "p.sciprj")
+        return [s.split("\t")[1:3] for s in saved.splitlines() if s.startswith("curve\t")]
+
+    g = tg_app.plot_xy(a, "x", ["y"], y_err_cols=["e"])
+    designations = [c["plot_designation"] for c in b.info()["columns"]]
+    (name,), message = _clone(g, b, y_cols=["z"])
+    assert lines(name) == [["B_x", "B_z"]]
+    assert _curves(tg_app, name) == ["B_z"] and "A_e" in message  # e is the error of y
+    (name,), _ = _clone(g, b, y_cols=["y"])
+    assert _curves(tg_app, name) == ["B_y", "B_e"]
+    (name,), _ = _clone(g, b, x_col="y", y_cols=["z"])
+    assert lines(name) == [["B_y", "B_z"]]
+    assert _layer(tg_app, name)["axes"]["x"]["title"] == "y"
+    assert [c["plot_designation"] for c in b.info()["columns"]] == designations
+
+    g = tg_app.plot_xy(a, "x", ["y", "z"])
+    (name,), _ = _clone(g, b, y_cols=["z", "e"])
+    assert lines(name) == [["B_x", "B_z"], ["B_x", "B_e"]]
+    (name,), message = _clone(g, b, y_cols=["e"])
+    assert lines(name) == [["B_x", "B_e"]] and "A_z" in message
+    windows = len(tg_app.list_windows())
+    with pytest.raises(tg.ToriGraphError):
+        g.batch_clone([a, b], y_cols=["none"])
+    assert len(tg_app.list_windows()) == windows
+
+
+def test_batch_clone_names_the_new_column_on_the_right_axis(tg_app: tg.Session) -> None:
+    a, _ = _tables(tg_app)
+    c = tg_app.create_table({"time": X, "load": X, "disp": X}, name="C")
+    g = tg_app.plot_double_y(a, "x", "y", "z")
+    assert _layer(tg_app, g.name)["axes"]["right"]["title"] == "z"
+    (name,), _ = _clone(g, c)
+    axes = _layer(tg_app, name)["axes"]
+    assert [axes[k]["title"] for k in ("x", "y", "right")] == ["time", "load", "disp"]
+
+    g.set_axis("right", title="Typed")
+    (name,), _ = _clone(g, c)
+    assert _layer(tg_app, name)["axes"]["right"]["title"] == "Typed"
 
 
 def test_preset_titles_stay_after_reopen_redo_and_new_curve(tg_app: tg.Session, tmp_path: Path) -> None:
