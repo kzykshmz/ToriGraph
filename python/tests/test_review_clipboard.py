@@ -70,3 +70,16 @@ def test_undo_gives_the_entered_value_of_a_running_sum_back(tg_app, value):
     assert t.get_column("Sum") == before
     t.redo()
     assert t.get_column("Sum") == after
+
+
+@pytest.mark.parametrize(
+    "text, names, columns",
+    [
+        ("\n1\t2\n3\t4\n", ["A", "B"], [[1, 3], [2, 4]]),
+        ("\n\t\nTime\tLoad\n3\t4\n", ["Time", "Load"], [[3], [4]]),
+    ],
+)
+def test_empty_rows_above_a_pasted_table_are_no_names(tg_app, text, names, columns):
+    t = tg_app.paste_tsv(text, name="BlankAbove")
+    assert [c["name"] for c in t.info()["columns"]] == names
+    assert _columns(t) == columns
