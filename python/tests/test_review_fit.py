@@ -1561,3 +1561,103 @@ def test_describe_api_lists_every_parameter(tg_app):
             if not other & known:
                 missing.setdefault(method, []).append(name)
     assert not missing
+
+
+def _xrd(app):
+    x = [round(30 + 0.02 * i, 4) for i in range(3001)]
+
+    def g(v, c, h, w):
+        return h * math.exp(-4 * math.log(2) * ((v - c) / w) ** 2)
+
+    peaks = [(38.47, 5000, 0.15), (44.72, 2300, 0.15), (65.10, 1400, 0.17), (78.23, 1500, 0.18)]
+    return peaks, _table(app, X=x, Sum=[200 + sum(g(v, *p) for p in peaks) for v in x], One=[
+        200 + g(v, 44.72, 2300, 0.10) for v in x
+    ])
+
+
+def test_drawn_fit_reaches_the_height_of_narrow_peaks(tg_app):
+    peaks, t = _xrd(tg_app)
+    g = tg_app.plot_xy(t, "X", ["Sum"], style="line")
+    tg_app.analyze_peaks(graph=g.name, peak_count=4, baseline="constant")
+    curves = g.info()["layers"][0]["curves"][1:]
+    assert len(curves) == 5
+    for c, height in zip(curves, [5000, *(p[1] for p in peaks)]):
+        assert c["y_max"] - c["y_min"] == pytest.approx(height, rel=0.015), c["title"]
+    g = tg_app.plot_xy(t, "X", ["Sum"], style="line")
+    tg_app.batch_peaks(graph=g.name)
+    assert g.info()["layers"][0]["curves"][1]["y_max"] == pytest.approx(5200, rel=0.015)
+    for kw in ({"model": "Gauss"}, {"formula": "y0+h*exp(-((x-c)/s)^2)", "param_names": ["y0", "h", "c", "s"],
+                                    "init_params": {"y0": 190, "h": 2000, "c": 44.7, "s": 0.07}}):
+        g = tg_app.plot_xy(t, "X", ["One"], style="line")
+        assert tg_app.fit_nonlinear(graph=g, points=50, **kw)["converged"]
+        assert g.info()["layers"][0]["curves"][1]["y_max"] == pytest.approx(2500, rel=0.015)
+
+
+RESULT_CURVES = {
+    "average": lambda app, g: app.average_curves(g),
+    "a_minus_b": lambda app, g: app.curve_eval(graph=g.name, curve_a=0, curve_b=1, op="subtract"),
+    "normalize": lambda app, g: app.normalize_curve(graph=g.name, curve=0),
+    "gaussian": lambda app, g: app.smooth(graph=g.name, curve=0, method="gaussian"),
+    "derivative": lambda app, g: app.savgol_derivative(graph=g.name, curve=0),
+    "iir": lambda app, g: app.iir_filter(graph=g.name, curve=0, cutoff=2),
+    "hilbert": lambda app, g: app.envelope(graph=g.name, curve=0),
+    "peak_envelope": lambda app, g: app.envelope(graph=g.name, curve=0, method="peak", plot_lower=True),
+    "wavelet": lambda app, g: app.wavelet_denoise(graph=g.name, curve=0),
+    "decimate": lambda app, g: app.decimate(graph=g.name, curve=0),
+    "fsd": lambda app, g: app.fsd(graph=g.name, curve=0),
+}
+
+
+@pytest.mark.parametrize("name", RESULT_CURVES)
+def test_result_curve_leaves_the_axis_titles(tg_app, name):
+    x = [0.1 * i for i in range(101)]
+    tables = [
+        tg_app.create_table(
+            {"ひずみ": x, "応力": [100 * math.sqrt(v) + k + math.sin(v) for v in x]},
+            units={"ひずみ": "%", "応力": "MPa"},
+            designations={"ひずみ": "X", "応力": "Y"},
+        )
+        for k in range(3)
+    ]
+    g = tg_app.plot_xy(tables[0], "ひずみ", ["応力"], style="line")
+    for t in tables[1:]:
+        g.add_curve(t, "応力", "ひずみ", style="line")
+
+    def titles():
+        axes = g.info()["layers"][0]["axes"]
+        return axes["x"]["title"], axes["y"]["title"]
+
+    assert titles() == ("ひずみ / %", "応力 / MPa")
+    RESULT_CURVES[name](tg_app, g)
+    assert len(g.info()["layers"][0]["curves"]) > 3
+    assert titles() == ("ひずみ / %", "応力 / MPa")
+
+
+def _impulse_sigma(app, t, **kw):
+    res = app.smooth(method="gaussian", table=t, x_col="X", y_col="Y", **kw)
+    y = app.table(res["table"]).get_column(1)
+    return math.sqrt(sum(v * (i - 200) ** 2 for i, v in enumerate(y)) / sum(y)), res.get("notice")
+
+
+def test_gaussian_smoothing_applies_sigma(tg_app):
+    t = _table(tg_app, X=range(401), Y=[float(i == 200) for i in range(401)])
+    for sigma in (1, 2, 5, 10, 40):
+        width, notice = _impulse_sigma(tg_app, t, sigma=sigma)
+        assert width == pytest.approx(sigma, rel=0.005) and not notice, sigma
+    width, notice = _impulse_sigma(tg_app, t, sigma=10, window=81)
+    assert width == pytest.approx(10, rel=0.005) and not notice
+    width, notice = _impulse_sigma(tg_app, t, sigma=10, window=7)  # as asked for, but told
+    assert width < 2 and "10" in notice
+    assert not _impulse_sigma(tg_app, t)[1] and not _impulse_sigma(tg_app, t, window=7)[1]
+
+
+def test_lowess_applies_a_small_span(tg_app):
+    # The local lines through 1 % of 1000 points follow a wave with a period of 40 points
+    y = [math.sin(2 * math.pi * i / 40) for i in range(1000)]
+    t = _table(tg_app, X=range(1000), Y=y)
+    amplitude = {}
+    for span in (0.01, 0.02):
+        g = tg_app.plot_xy(t, "X", ["Y"], style="line")
+        tg_app.smooth(method="lowess", graph=g.name, curve=0, span=span)
+        amplitude[span] = g.info()["layers"][0]["curves"][1]["y_max"]
+    assert amplitude[0.01] > 0.94 > amplitude[0.02] + 0.05

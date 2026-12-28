@@ -72,6 +72,10 @@ public:
     //! PlotCurve::followStackTransform().
     static void attachToSourceAxes(Graph *g, QwtPlotCurve *result, const QwtPlotCurve *source,
                                    bool sameUnits = true);
+    //! For the worksheet of a result that is drawn in the graph of its source: like the hidden
+    //! result sheets it gives no automatic axis title ("X", "Mean" next to the columns of the
+    //! source made the titles the generic "X / %", "Y / MPa"). Call it before the curve is added.
+    static void markResultSheet(Table *t);
     //! Both curves on one X grid over the range they share, with a point at every crossing: what
     //! fillBetweenCurves() shades. In data coordinates or (asShown) where the graph draws them.
     static bool sampleBetweenCurves(QwtPlotCurve *curveA, QwtPlotCurve *curveB, bool asShown,

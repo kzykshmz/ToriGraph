@@ -5125,11 +5125,15 @@ void Fit::generateFitCurve(const vector<double> &par)
         d_points = d_points < 2 ? 2 : std::min(d_points, 1000000);
     if (d_points <= 0)
         return;
+    const int requestedPoints = d_points;
+    if (d_gen_function)
+        d_points = pointsToDraw(par);
 
     std::vector<double> X(d_points);
     std::vector<double> Y(d_points);
 
     if (!evaluateModelCurve(par, X, Y)) {
+        d_points = requestedPoints;
         if (!isNonInteractiveFit(parent(), d_silent))
             SafeModal::critical(0, tr("Fit failed"), tr("An error occurred during fit!"));
         return;
@@ -5185,8 +5189,105 @@ void Fit::generateFitCurve(const vector<double> &par)
         if (d_graph)
             d_graph->replot();
     }
+    d_points = requestedPoints;
     if (ml && !beforeSnap.isEmpty())
         ml->pushUndoSnapshot(tr("Fit Curve"), beforeSnap);
+}
+
+int Fit::pointsToDraw(int points, const std::vector<double> &dataX, double x0, double x1, bool logX,
+                      const ModelParts &model)
+{
+    constexpr int kMaxPoints = 100000;
+    if (points < 2 || points > kMaxPoints / 2 || !(x1 > x0))
+        return points;
+    const bool ratio = logX && x0 > 0.0;
+
+    std::vector<double> data;
+    for (size_t i = 0; i < dataX.size(); i += 1 + dataX.size() / kMaxPoints) {
+        if (dataX[i] >= x0 && dataX[i] <= x1)
+            data.push_back(dataX[i]);
+    }
+    std::sort(data.begin(), data.end());
+    std::vector<double> at;
+    for (size_t i = 0; i < data.size(); ++i) {
+        if (i > 0 && data[i] > data[i - 1])
+            at.push_back(ratio ? std::sqrt(data[i - 1]) * std::sqrt(data[i])
+                               : data[i - 1] + 0.5 * (data[i] - data[i - 1]));
+        at.push_back(data[i]);
+    }
+    std::vector<std::vector<double>> want, drawn;
+    if (at.empty() || !model(at, want))
+        return points;
+    std::vector<double> tolerance;
+    for (const std::vector<double> &part : want) {
+        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+        for (double v : part) {
+            if (std::isfinite(v)) {
+                lo = std::min(lo, v);
+                hi = std::max(hi, v);
+            }
+        }
+        // (and more than the rounding errors of a flat part)
+        tolerance.push_back(0.01 * (hi - lo) + 1e-12 * std::max(std::abs(lo), std::abs(hi)));
+    }
+
+    // Each step halves the spacing, so the points of the coarser curve stay.
+    for (int n = points;; n = 2 * n - 1) {
+        std::vector<double> x(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i)
+            x[size_t(i)] = FunctionCurve::sampleX(x0, x1, i, n, ratio);
+        if (!model(x, drawn) || drawn.size() != want.size())
+            return points;
+        bool follows = true;
+        size_t k = 0;
+        for (size_t i = 0; i < at.size() && follows; ++i) {
+            while (k + 2 < x.size() && x[k + 1] < at[i])
+                ++k;
+            const double t = ratio ? std::log(at[i] / x[k]) / std::log(x[k + 1] / x[k])
+                                   : (at[i] - x[k]) / (x[k + 1] - x[k]);
+            for (size_t p = 0; p < want.size() && follows; ++p) {
+                const double miss =
+                        drawn[p][k] + t * (drawn[p][k + 1] - drawn[p][k]) - want[p][i];
+                follows = !(std::abs(miss) > tolerance[p]); // NaN: no value to compare with
+            }
+        }
+        if (follows || n > kMaxPoints / 2)
+            return n;
+    }
+}
+
+int Fit::pointsToDraw(const std::vector<double> &solverPar)
+{
+    return pointsToDraw(d_points, d_x, d_x.front(), d_x.back(),
+                        logSpacedX(d_x.front(), d_x.back()),
+                        [&](const std::vector<double> &x, std::vector<std::vector<double>> &y) {
+                            return evaluateModelParts(solverPar, x, y);
+                        });
+}
+
+bool Fit::evaluateModelAt(const std::vector<double> &par, bool solverPar,
+                          const std::vector<double> &x, std::vector<double> &y)
+{
+    // The curve functions of the models take X from the data when no uniform X is generated.
+    std::vector<double> X(x.size()), at = x;
+    y.assign(x.size(), 0.0);
+    const bool oldGen = d_gen_function;
+    const int oldPoints = d_points;
+    d_x.swap(at);
+    d_gen_function = false;
+    d_points = int(x.size());
+    const bool ok = solverPar ? evaluateModelCurve(par, X, y) : calculateFitCurveData(par, X, y);
+    d_x.swap(at);
+    d_gen_function = oldGen;
+    d_points = oldPoints;
+    return ok;
+}
+
+bool Fit::evaluateModelParts(const std::vector<double> &solverPar, const std::vector<double> &x,
+                             std::vector<std::vector<double>> &y)
+{
+    y.resize(1);
+    return evaluateModelAt(solverPar, true, x, y[0]);
 }
 
 void Fit::insertFitFunctionCurve(const QString &name, std::vector<double> &x,
@@ -5453,7 +5554,6 @@ bool Fit::evaluatePreviewCurve(std::vector<double> &X, std::vector<double> &Y, i
     if (d_init_err || d_x.size() < 2 || d_p == 0)
         return false;
 
-    const int pts = std::max(2, nPoints);
     bool createdScript = false;
     if (!d_script && !d_formula.isEmpty() && scriptEnv) {
         d_script.reset(scriptEnv->newScript(d_formula, this, metaObject()->className()));
@@ -5488,6 +5588,13 @@ bool Fit::evaluatePreviewCurve(std::vector<double> &X, std::vector<double> &Y, i
         }
     }
 
+    const int pts = pointsToDraw(
+            std::max(2, nPoints), d_x, d_x.front(), d_x.back(),
+            logSpacedX(d_x.front(), d_x.back()),
+            [&](const std::vector<double> &x, std::vector<std::vector<double>> &y) {
+                y.resize(1);
+                return evaluateModelAt(userGuess, false, x, y[0]);
+            });
     const bool oldGen = d_gen_function;
     const int oldPoints = d_points;
     d_gen_function = true;
@@ -5849,7 +5956,7 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
     }
 
     int savedPoints = d_points;
-    int nPts = d_gen_function ? std::max(2, d_points) : int(d_x.size());
+    int nPts = d_gen_function ? std::max(2, pointsToDraw(solverPar)) : int(d_x.size());
     d_points = nPts;
 
     std::vector<double> X_band(nPts), Y_hat(nPts);

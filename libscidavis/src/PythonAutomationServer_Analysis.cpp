@@ -3834,6 +3834,25 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                                                         std::max(0.75, double(totalWin) / 4.0),
                                                         1e6))
                     : std::max(0.75, double(totalWin) / 4.0);
+            const auto given = [&](const QString &key) {
+                return params.contains(key) && !params.value(key).isNull();
+            };
+            // The kernel reaches 4 sigma to each side unless the call gives a window: with the
+            // default of 7 points every sigma above 3 was the same moving average.
+            if (given(QStringLiteral("sigma")) && !given(QStringLiteral("window"))
+                && !given(QStringLiteral("points")) && !given(QStringLiteral("left_points"))
+                && !given(QStringLiteral("right_points"))) {
+                halfLeft = halfRight =
+                        int(std::min(std::ceil(4.0 * sigma), double(kMaxSmoothHalfPoints)));
+            }
+            const int halfShort = std::min({ halfLeft, halfRight, nValid - 1 });
+            const bool kernelCut = given(QStringLiteral("sigma")) && halfShort < nValid - 1
+                    && halfShort < 3.0 * sigma;
+            std::vector<double> weight; // at distance 0, 1, ... from the point
+            for (int d = 0; d <= std::min(std::max(halfLeft, halfRight), nValid - 1); ++d) {
+                const double z = double(d) / sigma;
+                weight.push_back(std::exp(-0.5 * z * z));
+            }
             std::vector<double> ySmooth(size_t(nValid), 0.0);
             for (int i = 0; i < nValid; ++i) {
                 double wSum = 0.0;
@@ -3841,8 +3860,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 const int jLo = std::max(0, i - halfLeft);
                 const int jHi = std::min(nValid - 1, i + halfRight);
                 for (int j = jLo; j <= jHi; ++j) {
-                    const double z = double(j - i) / sigma;
-                    const double w = std::exp(-0.5 * z * z);
+                    const double w = weight[size_t(std::abs(j - i))];
                     wSum += w;
                     acc += w * ys[size_t(j)];
                 }
@@ -3856,6 +3874,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             smTbl->column(0)->replaceValues(0, QVector<double>::fromStdVector(xs));
             smTbl->column(1)->replaceValues(0, QVector<double>::fromStdVector(ySmooth));
             smTbl->hide();
+            CurveMathTools::markResultSheet(smTbl);
             const int curvesBefore = g->curves();
             ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Smooth Curve"));
             const QString fullY = fullColumnName(smTbl, 1);
@@ -3880,9 +3899,12 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 outResult[QStringLiteral("output_curve")] = g->curve(g->curves() - 1)->title().text();
             // The kernel works on the point index: say so when X is not equally spaced or not
             // monotonic (as the other smoothers and differentiate do).
-            const QString gaussNotice = SmoothFilter::indexSmoothingXNotice(xs, QString());
-            if (!gaussNotice.isEmpty())
-                outResult[QStringLiteral("notice")] = gaussNotice;
+            QStringList gaussNotices{ SmoothFilter::indexSmoothingXNotice(xs, QString()) };
+            if (kernelCut)
+                gaussNotices << SmoothFilter::cutGaussianNotice(halfShort, sigma);
+            gaussNotices.removeAll(QString());
+            if (!gaussNotices.isEmpty())
+                outResult[QStringLiteral("notice")] = gaussNotices.join(QLatin1Char(' '));
             return true;
         }
 
@@ -3938,7 +3960,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             sf.setSmoothPoints(halfRight, halfLeft);
         }
         if (sm == SmoothFilter::LOWESS)
-            sf.setLowessSpan(std::clamp(lowessSpan, 0.02, 1.0));
+            sf.setLowessSpan(lowessSpan);
         if (sm == SmoothFilter::Whittaker)
             sf.setWhittakerLambda(whittakerLambda);
 

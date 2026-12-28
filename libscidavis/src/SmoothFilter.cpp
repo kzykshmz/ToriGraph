@@ -134,6 +134,8 @@ void registerSmoothNoticeTranslationsOnce()
     reg("FFT smoothing assumes equal X spacing; the spacing of the first two points was used.",
         "FFT 平滑化は X の等間隔を前提とし、先頭 2 点の間隔を使いました。");
     reg("Gaussian smoothing", "ガウス平滑化");
+    reg("The window reaches only %1 points to one side: the Gaussian with sigma = %2 is cut off and smooths less.",
+        "窓が片側 %1 点しかないため、sigma = %2 のガウス関数が途中で切れ、平滑化が弱くなります。");
 }
 
 } // namespace
@@ -162,6 +164,15 @@ QString SmoothFilter::indexSmoothingXNotice(const std::vector<double> &x, const 
                 .arg(QString::number(maxDevPct, 'g', 3), name);
     }
     return QString();
+}
+
+QString SmoothFilter::cutGaussianNotice(int halfPoints, double sigma)
+{
+    registerSmoothNoticeTranslationsOnce();
+    return tr("The window reaches only %1 points to one side: the Gaussian with sigma = %2 is cut "
+              "off and smooths less.")
+            .arg(halfPoints)
+            .arg(sigma);
 }
 
 QString SmoothFilter::logInfo()

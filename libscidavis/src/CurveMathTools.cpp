@@ -363,6 +363,8 @@ QwtPlotCurve *insertStyledCurve(Graph *g, Table *t, int xColIdx, int yColIdx, in
 {
     if (!g || !t || nRows <= 0)
         return nullptr;
+    if (source)
+        CurveMathTools::markResultSheet(t);
     if (!g->insertCurve(t, t->colName(xColIdx), t->colName(yColIdx), Graph::Line, 0, nRows - 1))
         return nullptr;
     QwtPlotCurve *curve = g->curve(g->curves() - 1);
@@ -390,6 +392,12 @@ void CurveMathTools::attachToSourceAxes(Graph *g, QwtPlotCurve *result, const Qw
     result->setAxis(source->xAxis(), source->yAxis());
     // 挿入した直後は左軸の曲線だったので、左軸の自動の題が消えている。
     g->refreshAutoAxisTitlesFromColumns();
+}
+
+void CurveMathTools::markResultSheet(Table *t)
+{
+    if (t && t->d_future_table)
+        t->d_future_table->setProperty("_tg_result_sheet", true);
 }
 
 QString CurveMathTools::curvePairProblem(Graph *g, const QString &curveA, const QString &curveB)

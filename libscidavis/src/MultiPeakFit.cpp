@@ -2602,6 +2602,23 @@ bool MultiPeakFit::evaluateModelCurve(const std::vector<double> &solverPar, std:
     return true;
 }
 
+bool MultiPeakFit::evaluateModelParts(const std::vector<double> &solverPar,
+                                      const std::vector<double> &x,
+                                      std::vector<std::vector<double>> &y)
+{
+    if (solverPar.size() < size_t(3 * d_peaks + 1))
+        return false;
+    std::vector<double> effPar = solverPar;
+    if (!d_doublet_constraints.isEmpty())
+        applyDoubletConstraints(effPar);
+    y.assign(size_t(d_peaks), std::vector<double>(x.size()));
+    for (int j = 0; j < d_peaks; ++j) {
+        for (size_t i = 0; i < x.size(); ++i)
+            y[size_t(j)][i] = evalPeakAt(effPar, j, x[i], false);
+    }
+    return true;
+}
+
 double MultiPeakFit::toInternalParameter(int index, double userVal) const
 {
     if (!usesCustomMultiPeakCallbacks() && d_profile == Lorentz && index >= 0
@@ -2766,9 +2783,13 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
 
     if (d_points <= 0 || d_x.empty())
         return;
+    const int requestedPoints = d_points;
+    if (d_gen_function)
+        d_points = pointsToDraw(par);
 
     gsl_matrix *m = gsl_matrix_alloc(d_points, d_peaks);
     if (!m) {
+        d_points = requestedPoints;
         if (!isNonInteractiveFit(app, d_silent))
             SafeModal::warning(app, tr("Fit Error"),
                                tr("Could not allocate enough memory for the fit curves!"));
@@ -2923,6 +2944,7 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
     }
     d_graph->replot();
 
+    d_points = requestedPoints;
     gsl_matrix_free(m);
     if (ml && !beforeSnap.isEmpty())
         ml->pushUndoSnapshot(tr("Fit Curve"), beforeSnap);
@@ -4163,21 +4185,17 @@ void MultiPeakFit::showBatchPeakDialog(ApplicationWindow *app, Graph *g)
             return;
         }
         mpf.setBaselineMode(bMode);
-        std::vector<double> baseVec;
-        if (bMode != BaselineZero) {
-            baseVec = mpf.computeBaseline();
+        if (bMode != BaselineZero)
             mpf.subtractBaselineFromData();
-        }
         mpf.autoDetectAndUpdateNumPeaks(10, 0.08);
         std::vector<double> px, py;
         if (!mpf.evaluatePreviewCurve(px, py, int(mpf.d_x.size())) || px.size() < 2) {
             previewGuard.clear();
             return;
         }
-        if (baseVec.size() == mpf.d_x.size() && py.size() == baseVec.size()) {
-            for (size_t i = 0; i < py.size(); ++i)
-                py[i] += baseVec[i];
-        }
+        const std::vector<double> baseVec = mpf.evaluateSubtractedBaselineOnGrid(px);
+        for (size_t i = 0; i < py.size(); ++i)
+            py[i] += baseVec[i];
 
         if (!previewGuard.curve) {
             previewGuard.curve = new QwtPlotCurve(tr("Composite Preview"));

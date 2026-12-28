@@ -2511,13 +2511,12 @@ void RoiGadgetTool::recalculate()
     }
 
     case QuickFit: {
-        const int nGrid = 120;
         const double xStart = roi.left();
         const double xEnd = roi.right();
         Plot *plotPtr = d_graph_guard ? d_graph_guard->plotWidget() : nullptr;
         const bool logX = isAxisLog10(plotPtr, curve->xAxis()) && xStart > 0.0 && xEnd > xStart;
         const bool logY = isAxisLog10(plotPtr, curve->yAxis());
-        auto gridX = [&](int k) -> double {
+        auto gridX = [&](int k, int nGrid) -> double {
             const double t = double(k) / double(nGrid - 1);
             if (logX) {
                 const double lx0 = std::log10(xStart);
@@ -2532,6 +2531,20 @@ void RoiGadgetTool::recalculate()
             if (logY && gy <= 0.0)
                 gy = std::max(1e-100, minY > 0.0 ? minY * 0.1 : 1e-12 * std::min(1.0, maxY));
             d_overlay_curve_pts.append(QPointF(gx, gy));
+        };
+        auto drawModel = [&](auto model) {
+            const int nGrid = Fit::pointsToDraw(
+                    120, xv, xStart, xEnd, logX,
+                    [&](const std::vector<double> &x, std::vector<std::vector<double>> &y) {
+                        y.assign(1, std::vector<double>());
+                        for (double gx : x)
+                            y[0].push_back(model(gx));
+                        return true;
+                    });
+            for (int k = 0; k < nGrid; ++k) {
+                const double gx = gridX(k, nGrid);
+                appendCurvePt(gx, model(gx));
+            }
         };
 
         std::vector<double> yHat(n, meanY);
@@ -2563,10 +2576,7 @@ void RoiGadgetTool::recalculate()
                              << qMakePair(QString("Intercept"), c0)
                              << qMakePair(QString("Intercept_SE"), se0)
                              << qMakePair(QString("RSS"), sumsq);
-            for (int k = 0; k < nGrid; ++k) {
-                const double gx = gridX(k);
-                appendCurvePt(gx, c0 + c1 * gx);
-            }
+            drawModel([&](double gx) { return c0 + c1 * gx; });
         } else if (d_fit_model == FitPoly2 && n >= 3) {
             gsl_matrix *X = gsl_matrix_alloc(n, 3);
             gsl_vector *Y = gsl_vector_alloc(n);
@@ -2618,10 +2628,7 @@ void RoiGadgetTool::recalculate()
                              << qMakePair(QString("c1_SE"), se1)
                              << qMakePair(QString("c2"), c2)
                              << qMakePair(QString("c2_SE"), se2);
-            for (int k = 0; k < nGrid; ++k) {
-                const double gx = gridX(k);
-                appendCurvePt(gx, c0 + c1 * gx + c2 * gx * gx);
-            }
+            drawModel([&](double gx) { return c0 + c1 * gx + c2 * gx * gx; });
         } else if (d_fit_model == FitGauss && n >= 4) {
             const double fwhmGuess = estimateFwhm(xv, yv, minY, maxIdx);
             const double kFwhm = std::sqrt(2.0 * std::log(2.0));
@@ -2658,11 +2665,10 @@ void RoiGadgetTool::recalculate()
                              << qMakePair(QString("Amplitude_SE"), seAmp)
                              << qMakePair(QString("y0"), p[0])
                              << qMakePair(QString("y0_SE"), seY0);
-            for (int k = 0; k < nGrid; ++k) {
-                const double gx = gridX(k);
+            drawModel([&](double gx) {
                 const double u = (gx - p[2]) / std::max(kMinPeakWidth, p[3]);
-                appendCurvePt(gx, p[0] + p[1] * std::exp(std::max(-500.0, -2.0 * u * u)));
-            }
+                return p[0] + p[1] * std::exp(std::max(-500.0, -2.0 * u * u));
+            });
         } else if (d_fit_model == FitLorentz && n >= 4) {
             const double fwhmGuess = estimateFwhm(xv, yv, minY, maxIdx);
             std::vector<double> p = { minY, maxY - minY, xAtMax, fwhmGuess };
@@ -2697,12 +2703,11 @@ void RoiGadgetTool::recalculate()
                              << qMakePair(QString("Height_SE"), seH)
                              << qMakePair(QString("y0"), p[0])
                              << qMakePair(QString("y0_SE"), seY0);
-            for (int k = 0; k < nGrid; ++k) {
-                const double gx = gridX(k);
+            drawModel([&](double gx) {
                 const double dx = gx - p[2];
                 const double w2 = p[3] * p[3];
-                appendCurvePt(gx, p[0] + p[1] * w2 / (4.0 * dx * dx + w2));
-            }
+                return p[0] + p[1] * w2 / (4.0 * dx * dx + w2);
+            });
         } else if (d_fit_model == FitExpDec1 && n >= 3) {
             const double xRef = xv.front();
             const double span = std::max(kMinPeakWidth, xv.back() - xv.front());
@@ -2733,11 +2738,10 @@ void RoiGadgetTool::recalculate()
                              << qMakePair(QString("A_SE"), seA)
                              << qMakePair(QString("y0"), p[0])
                              << qMakePair(QString("y0_SE"), seY0);
-            for (int k = 0; k < nGrid; ++k) {
-                const double gx = gridX(k);
+            drawModel([&](double gx) {
                 const double u = std::clamp((gx - xRef) / t1Safe, -500.0, 500.0);
-                appendCurvePt(gx, p[0] + p[1] * std::exp(-u));
-            }
+                return p[0] + p[1] * std::exp(-u);
+            });
         } else if (d_fit_model == FitBoltzmann && n >= 4) {
             const BoltzmannFitOutput bf = fitBoltzmannRoiData(xv, yv);
             const auto &p = bf.params;
@@ -2767,11 +2771,10 @@ void RoiGadgetTool::recalculate()
                              << qMakePair(QString("A1_SE"), seA1)
                              << qMakePair(QString("A2"), p[1])
                              << qMakePair(QString("A2_SE"), seA2);
-            for (int k = 0; k < nGrid; ++k) {
-                const double gx = gridX(k);
+            drawModel([&](double gx) {
                 const double u = std::clamp((gx - p[2]) / dxSafe, -500.0, 500.0);
-                appendCurvePt(gx, p[1] + (p[0] - p[1]) / (1.0 + std::exp(u)));
-            }
+                return p[1] + (p[0] - p[1]) / (1.0 + std::exp(u));
+            });
         } else {
             d_summary_text = QString("%1 [%2]\n%3 (N=%4)")
                                      .arg(tr("Quick Fit"))

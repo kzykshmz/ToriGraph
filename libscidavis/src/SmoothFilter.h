@@ -78,6 +78,8 @@ public:
     //! The same notice for a smoother that works on the point index (e.g. the Gaussian kernel of
     //! signal.smooth): non-monotonic or unequally spaced X; empty if X is equally spaced.
     static QString indexSmoothingXNotice(const std::vector<double> &x, const QString &methodName);
+    //! Notice for a window that ends before 3 sigma of the Gaussian kernel
+    static QString cutGaussianNotice(int halfPoints, double sigma);
 
     void setPlotResult(bool on) { d_plot_result = on; }
     bool setDataFromTable(Table *t, const QString &xColName, const QString &yColName,

@@ -6000,7 +6000,8 @@ class Session:
             fixed: names of parameters held at their initial value.
             x_min, x_max: fit range in x; a side that is not given is the end of the data.
             max_iter: iteration limit (default 1000); tolerance: default 1e-7.
-            points: number of points of the drawn fit curve (default 100).
+            points: number of points of the drawn fit curve (default 100); more are used where
+                a feature of the fitted function, such as a narrow peak, needs them.
             weighting: how the points are weighted. Not given: ``"instrumental"``
                 (1/sigma^2 from the curve's Y error bars) when the fitted curve has Y error
                 bars, otherwise ``"none"`` (unweighted). An explicit value always applies
@@ -6239,7 +6240,9 @@ class Session:
                 ``"gaussian"``.
             graph, curve: curve to smooth (active graph when omitted).
             table, x_col, y_col: smooth worksheet columns instead.
-            window: window length in points (default ``min(7, n)``).
+            window: window length in points (default ``min(7, n)``; for ``"gaussian"`` with
+                ``sigma``: 4 sigma to each side). A window that cuts the Gaussian off is
+                told in ``notice``.
             poly_order: Savitzky-Golay polynomial order (default 2).
             span: LOWESS span as a fraction of the points (default 0.2).
             lambda_: Whittaker smoothing parameter (sent as ``lambda``; default 100).
