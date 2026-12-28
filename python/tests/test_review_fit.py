@@ -1435,6 +1435,24 @@ def test_peak_baseline_is_the_height_under_the_peak(tg_app, baseline):
     assert summary["y0"][0] == pytest.approx(res["peaks"][0]["baseline"])
 
 
+@pytest.mark.parametrize("formula", ["a*log(x)+b", "a/x+b", "log(x-5)*a+b"])
+def test_global_fit_without_a_model_value_is_not_converged(tg_app, formula):
+    x = [float(i) for i in range(11)]
+    y = [3 * math.log(v) + 5 if v else 1.0 for v in x]
+    g = tg_app.plot_xy(_table(tg_app, x=x, a=y, b=[v + 2 for v in y]), "x", ["a", "b"]).name
+    before = _curve_ranges(tg_app, g)
+    single = tg_app.fit_nonlinear(formula=formula, param_names=["a", "b"], graph=g, curve=0)
+    res = tg_app.fit_global(graph=g, curves=[0, 1], formula=formula, param_names=["a", "b"])
+    assert not single["ok"] and not single["converged"]
+    assert not res["ok"] and not res["converged"], res
+    assert res["convergence_message"] and res["notes"] == [single["convergence_message"]]
+    assert _curve_ranges(tg_app, g) == before
+    # the same model on the points where it has a value
+    g = tg_app.plot_xy(_table(tg_app, x=x[6:], a=y[6:], b=[v + 2 for v in y[6:]]), "x", ["a", "b"]).name
+    res = tg_app.fit_global(graph=g, curves=[0, 1], formula=formula, param_names=["a", "b"])
+    assert res["ok"] and res["converged"], res
+
+
 def parameters_read_by_the_server():
     """The parameter names that the handler of each RPC method reads, from the C++ sources."""
     sources = [

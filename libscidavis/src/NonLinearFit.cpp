@@ -1546,6 +1546,29 @@ struct GlobalFitContext
         return true;
     }
 
+    //! True when the model has a value at every point the fit uses. evalCurveY puts 1e100 for one
+    //! without (ln x at x = 0), which the solver can only leave, not fit.
+    bool definedAtPoints(const std::vector<std::vector<double>> &params) const
+    {
+        for (int m = 0; m < M; ++m) {
+            for (int j = 0; j < P; ++j)
+                (*var_p)[size_t(j)] = params[size_t(m)][size_t(j)];
+            for (size_t i = 0; i < curvesX[size_t(m)].size(); ++i) {
+                const double s = curvesSigma[size_t(m)][i];
+                if (!(std::isfinite(s) && s > 0.0 && s < 1e140))
+                    continue;
+                *var_x = curvesX[size_t(m)][i];
+                try {
+                    if (!std::isfinite(parser->Eval()))
+                        return false;
+                } catch (...) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     //! For Fit::limitedStep
     bool probeStep(const std::vector<std::vector<double>> &params, const GlobalFitSlot &sl, double pk,
                    double h, double &change, double &bend, double &size) const
@@ -2436,6 +2459,16 @@ bool NonLinearFit::fitGlobal(const QStringList &curveTitles, const QVector<bool>
                 }
             }
         }
+    }
+
+    if (!ctx.definedAtPoints(fittedParams)) {
+        d_fit_notes << QObject::tr("Not converged (the fit failed: the model gave no finite values "
+                                   "at the parameters the solver reached; check the initial "
+                                   "values)");
+        d_convergence = NoProgress;
+        chi_2 = -1.0;
+        d_results.assign(d_p, nanVal);
+        return false;
     }
 
     // Compute per-curve R^2 and global R^2, and plot fitted curves on d_graph

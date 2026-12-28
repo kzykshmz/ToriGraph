@@ -423,11 +423,10 @@ int runSuite222SwarmDeepAuditRegressions(ApplicationWindow *mw)
         CHECK222(okGood, "222o: initial fitGlobal should succeed");
         nlf.setFormula(QStringLiteral("sqrt(x - 1000) + a + b"));
         const bool okBad = nlf.fitGlobal(QStringList() << curveName, QVector<bool>{ false, false });
-        if (!okBad) {
-            const std::vector<double> &res = nlf.results();
-            CHECK222(res.size() >= 2 && std::isnan(res[0]) && std::isnan(res[1]),
-                     "222o: failed fitGlobal must clear stale d_results to NaN");
-        }
+        CHECK222(!okBad && !nlf.converged(), "222o: a model without a value at the points must fail");
+        const std::vector<double> &res = nlf.results();
+        CHECK222(res.size() >= 2 && std::isnan(res[0]) && std::isnan(res[1]),
+                 "222o: failed fitGlobal must clear stale d_results to NaN");
     }
 
     // 222p: removeRows and shrinking setRowCount must defer formula recalc and keep rowCount in sync
