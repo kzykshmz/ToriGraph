@@ -381,6 +381,7 @@ void ScaleDraw::setLabelFormat(char f, int prec)
 {
     d_fmt = f;
     d_prec = prec;
+    forgetTexts();
     d_choice_made = false;
 }
 
@@ -438,7 +439,7 @@ QString ScaleDraw::valueText(double value) const
     return text;
 }
 
-QVector<ScaleDraw::TickLabel> ScaleDraw::tickLabels(const QFont &font, double lengthPx) const
+QVector<ScaleDraw::TickLabel> ScaleDraw::tickLabels(double lengthPx) const
 {
     QVector<TickLabel> labels;
     const double p1 = map().p1();
@@ -447,18 +448,25 @@ QVector<ScaleDraw::TickLabel> ScaleDraw::tickLabels(const QFont &font, double le
         return labels;
     const QwtScaleDiv &div = scaleDiv();
     for (double v : div.ticks(QwtScaleDiv::MajorTick)) {
-        const QwtText text = div.contains(v) ? tickText(v) : QwtText();
         const double px = (map().xTransform(v) - p1) / len * lengthPx;
-        if (text.isEmpty() || !std::isfinite(px))
-            continue;
-        QSizeF size = text.textSize(font);
-        if (Qt::mightBeRichText(text.text())) // the empty margin of a QTextDocument
-            size = QSizeF(qMax(1.0, size.width() - 8.0), qMax(1.0, size.height() - 8.0));
-        labels.append({ v, px, size });
+        if (div.contains(v) && std::isfinite(px))
+            labels.append({ v, px, QSizeF() });
     }
     std::sort(labels.begin(), labels.end(),
               [](const TickLabel &a, const TickLabel &b) { return a.value < b.value; });
     return labels;
+}
+
+bool ScaleDraw::measure(TickLabel &label, const QFont &font) const
+{
+    const QwtText text = tickText(label.value);
+    if (text.isEmpty())
+        return false;
+    label.size = text.textSize(font);
+    if (Qt::mightBeRichText(text.text())) // the empty margin of a QTextDocument
+        label.size = QSizeF(qMax(1.0, label.size.width() - 8.0),
+                            qMax(1.0, label.size.height() - 8.0));
+    return true;
 }
 
 bool ScaleDraw::labelsFit(const TickLabel &a, const TickLabel &b, double rotation,
@@ -477,11 +485,16 @@ static double minTickLabelGap(const QFont &font)
 
 bool ScaleDraw::tickLabelsFit(double rotation, const QFont &font, double lengthPx) const
 {
-    const QVector<TickLabel> labels = tickLabels(font, lengthPx);
+    // Measured one by one: of thousands of labels the first two already have no room.
     const double minGap = minTickLabelGap(font);
-    for (int i = 0; i + 1 < labels.size(); ++i) {
-        if (!labelsFit(labels[i], labels[i + 1], rotation, minGap))
+    const TickLabel *last = nullptr;
+    QVector<TickLabel> labels = tickLabels(lengthPx);
+    for (TickLabel &label : labels) {
+        if (!measure(label, font))
+            continue;
+        if (last && !labelsFit(*last, label, rotation, minGap))
             return false;
+        last = &label;
     }
     return true;
 }
@@ -512,12 +525,16 @@ void ScaleDraw::chooseLabels() const
     const double rotation = labelRotation();
     // A label may reach past the end of the axis by about the margin beside a frame.
     const auto fitInside = [&]() {
-        for (const TickLabel &l : tickLabels(d_axis_font, length)) {
-            if (qMax(0.5 * l.size.width() - l.px, l.px + 0.5 * l.size.width() - length)
-                > 0.2 * length)
+        if (!tickLabelsFit(rotation, d_axis_font, length))
+            return false;
+        QVector<TickLabel> labels = tickLabels(length);
+        for (TickLabel &l : labels) {
+            if (measure(l, d_axis_font)
+                && qMax(0.5 * l.size.width() - l.px, l.px + 0.5 * l.size.width() - length)
+                        > 0.2 * length)
                 return false;
         }
-        return tickLabelsFit(rotation, d_axis_font, length);
+        return true;
     };
     const bool sideBySide = orientation() == Qt::Horizontal && rotation == 0.0;
     if (sideBySide ? fitInside() : tickLabelsFit(rotation, d_axis_font, length))
@@ -537,7 +554,11 @@ void ScaleDraw::chooseLabels() const
     if (tickLabelsFit(rotation, d_axis_font, length))
         return;
 
-    const QVector<TickLabel> labels = tickLabels(d_axis_font, length);
+    QVector<TickLabel> labels;
+    for (const TickLabel &l : tickLabels(length)) {
+        if (!tickText(l.value).isEmpty())
+            labels.append(l);
+    }
     const double minGap = minTickLabelGap(d_axis_font);
     const int n = labels.size();
     if (n < 2)
@@ -564,6 +585,8 @@ void ScaleDraw::chooseLabels() const
     const auto tryEvery = [&](int k, int from) {
         QVector<int> chosen;
         for (int i = from; i < n; i += k) {
+            if (!labels[i].size.isValid()) // only the candidates are measured
+                measure(labels[i], d_axis_font);
             if (!chosen.isEmpty()
                 && !labelsFit(labels[chosen.last()], labels[i], rotation, minGap))
                 return false;
@@ -585,8 +608,9 @@ void ScaleDraw::chooseLabels() const
         else if (isRound(k))
             tryEvery(k, int(((-qint64(std::llround(index0))) % k + k) % k));
     }
-    for (int k = 2; k < n && kept.isEmpty(); ++k) {
-        for (int from = 0; from < k && kept.isEmpty(); ++from)
+    const int stride = qMax(1, n / 100); // of thousands of labels not every combination
+    for (int k = 2; k < n && kept.isEmpty(); k += stride) {
+        for (int from = 0; from < k && kept.isEmpty(); from += stride)
             tryEvery(k, from);
     }
     if (kept.isEmpty())
@@ -620,6 +644,85 @@ QString ScaleDraw::shortTimeFormat(const QString &format, const QVector<QTime> &
                        [](const QTime &t) { return t.second() == 0 && t.msec() == 0; }))
         text.remove(seconds);
     return text;
+}
+
+const ScaleDraw::MajorTicks &ScaleDraw::majorTicks() const
+{
+    const QwtScaleDiv &div = scaleDiv();
+    const QwtValueList &maj = div.ticks(QwtScaleDiv::MajorTick);
+    MajorTicks &m = d_major;
+    if (m.valid && m.lower == div.lowerBound() && m.upper == div.upperBound() && m.source == maj) {
+        m.source = maj; // shares the list again: the next comparison is one of pointers
+        return m;
+    }
+    m = MajorTicks();
+    m.valid = true;
+    m.source = maj;
+    m.lower = div.lowerBound();
+    m.upper = div.upperBound();
+    if (maj.size() < 2)
+        return m;
+
+    const double rawLo = qMin(m.lower, m.upper);
+    const double rawHi = qMax(m.lower, m.upper);
+    double tSpan = std::fabs(transformValue(rawHi) - transformValue(rawLo));
+    if (!std::isfinite(tSpan)) // e.g. a 1/x axis formula at 0
+        tSpan = rawHi - rawLo;
+    QVector<double> &tMaj = m.values;
+    tMaj.reserve(maj.size());
+    double maxAbsMaj = 0.0;
+    for (int i = 0; i < maj.size(); ++i) {
+        double tv = transformValue(maj[i]);
+        if (!std::isfinite(tv))
+            continue;
+        if (rawLo <= 0.0 && rawHi >= 0.0 && std::fabs(tv) <= 1e-11 * tSpan)
+            tv = 0.0;
+        tMaj.append(tv);
+        maxAbsMaj = qMax(maxAbsMaj, std::fabs(tv));
+    }
+    std::sort(tMaj.begin(), tMaj.end());
+    for (int i = 0; i + 1 < tMaj.size(); ++i) {
+        const double dt = tMaj[i + 1] - tMaj[i];
+        if (dt > 0.0 && (m.minGap <= 0.0 || dt < m.minGap))
+            m.minGap = dt;
+    }
+
+    bool uniformStep = (tMaj.size() >= 2);
+    if (uniformStep && !d_break_enabled && tMaj.size() >= 3) {
+        double minDt = 1e300;
+        double maxDt = 0.0;
+        for (int i = 0; i + 1 < tMaj.size(); ++i) {
+            const double dt = tMaj[i + 1] - tMaj[i];
+            if (dt > 1e-300) {
+                minDt = qMin(minDt, dt);
+                maxDt = qMax(maxDt, dt);
+            }
+        }
+        if (!(minDt < 1e290 && maxDt <= 1.03 * minDt))
+            uniformStep = false;
+    }
+
+    if (uniformStep && maxAbsMaj >= 1e-4 && maxAbsMaj <= 99999.5) {
+        double pow10 = 1.0;
+        for (int d = 0; d <= 6 && d <= qMax(4, d_prec) && m.decimals < 0; ++d) {
+            bool allExact = true;
+            for (double tv : tMaj) {
+                // The rounding must also be small against the tick spacing: at
+                // 60000 the relative tolerance alone accepts an error of 0.6, so
+                // ticks every 0.5 were labelled 60000, 60000, 60001, 60001.
+                const double sc = tv * pow10;
+                if (std::fabs(sc - std::round(sc))
+                    > qMin(1e-5 * qMax(1.0, std::fabs(sc)), 1e-3 * m.minGap * pow10)) {
+                    allExact = false;
+                    break;
+                }
+            }
+            if (allExact)
+                m.decimals = d;
+            pow10 *= 10.0;
+        }
+    }
+    return m;
 }
 
 QwtText ScaleDraw::tickText(double value) const
@@ -669,80 +772,18 @@ QwtText ScaleDraw::tickText(double value) const
         stripNegativeZeroString(num);
     } else {
         bool formattedLinear = false;
-        QVector<double> tMaj; // transformed, sorted major tick values (linear axes only)
-        double minGap = 0.0;  // smallest distance between two major ticks (0 = unknown)
-        if (!isLog10) {
-            const QwtValueList maj = scDiv.ticks(QwtScaleDiv::MajorTick);
-            if (maj.size() >= 2) {
-                double tSpan = std::fabs(transformValue(rawHi) - transformValue(rawLo));
-                if (!std::isfinite(tSpan)) // e.g. a 1/x axis formula at 0
-                    tSpan = rawHi - rawLo;
-                tMaj.reserve(maj.size());
-                double maxAbsMaj = 0.0;
-                for (int i = 0; i < maj.size(); ++i) {
-                    double tv = transformValue(maj[i]);
-                    if (!std::isfinite(tv))
-                        continue;
-                    if (rawLo <= 0.0 && rawHi >= 0.0 && std::fabs(tv) <= 1e-11 * tSpan)
-                        tv = 0.0;
-                    tMaj.append(tv);
-                    maxAbsMaj = qMax(maxAbsMaj, std::fabs(tv));
-                }
-                std::sort(tMaj.begin(), tMaj.end());
-                for (int i = 0; i + 1 < tMaj.size(); ++i) {
-                    const double dt = tMaj[i + 1] - tMaj[i];
-                    if (dt > 0.0 && (minGap <= 0.0 || dt < minGap))
-                        minGap = dt;
-                }
-
-                bool uniformStep = (tMaj.size() >= 2);
-                if (uniformStep && !d_break_enabled && tMaj.size() >= 3) {
-                    double minDt = 1e300;
-                    double maxDt = 0.0;
-                    for (int i = 0; i + 1 < tMaj.size(); ++i) {
-                        const double dt = tMaj[i + 1] - tMaj[i];
-                        if (dt > 1e-300) {
-                            minDt = qMin(minDt, dt);
-                            maxDt = qMax(maxDt, dt);
-                        }
-                    }
-                    if (!(minDt < 1e290 && maxDt <= 1.03 * minDt))
-                        uniformStep = false;
-                }
-
-                if (uniformStep && maxAbsMaj >= 1e-4 && maxAbsMaj <= 99999.5) {
-                    int neededDec = -1;
-                    double pow10 = 1.0;
-                    const int maxDec = qMax(4, d_prec);
-                    for (int d = 0; d <= qMin(6, maxDec); ++d) {
-                        bool allExact = true;
-                        for (double tv : tMaj) {
-                            // The rounding must also be small against the tick spacing: at
-                            // 60000 the relative tolerance alone accepts an error of 0.6, so
-                            // ticks every 0.5 were labelled 60000, 60000, 60001, 60001.
-                            const double sc = tv * pow10;
-                            if (std::fabs(sc - std::round(sc))
-                                > qMin(1e-5 * qMax(1.0, std::fabs(sc)), 1e-3 * minGap * pow10)) {
-                                allExact = false;
-                                break;
-                            }
-                        }
-                        if (allExact) {
-                            const double vSc = v * pow10;
-                            if (std::fabs(vSc - std::round(vSc))
-                                <= qMin(1e-4 * qMax(1.0, std::fabs(vSc)), 1e-2 * minGap * pow10)) {
-                                neededDec = d;
-                            }
-                            break;
-                        }
-                        pow10 *= 10.0;
-                    }
-                    if (neededDec >= 0) {
-                        num = cLoc.toString(v, 'f', neededDec);
-                        stripNegativeZeroString(num);
-                        formattedLinear = true;
-                    }
-                }
+        const MajorTicks none;
+        const MajorTicks &major = isLog10 ? none : majorTicks();
+        const QVector<double> &tMaj = major.values;
+        const double minGap = major.minGap;
+        if (major.decimals >= 0) {
+            const double pow10 = std::pow(10.0, major.decimals);
+            const double vSc = v * pow10;
+            if (std::fabs(vSc - std::round(vSc))
+                <= qMin(1e-4 * qMax(1.0, std::fabs(vSc)), 1e-2 * minGap * pow10)) {
+                num = cLoc.toString(v, 'f', major.decimals);
+                stripNegativeZeroString(num);
+                formattedLinear = true;
             }
         }
 
@@ -765,11 +806,14 @@ QwtText ScaleDraw::tickText(double value) const
 
             // Neighbouring major ticks must not share a label (101300/101320/101340 all became
             // "1.013e+05"; 1.00000/1.00005/1.00010 all became "1"). If this label equals a
-            // neighbour's at the configured precision, raise the significant digits to what the
-            // local tick spacing needs. Labels that are already distinct are left untouched.
+            // neighbour's at the configured precision, or if the rounding moves it by a visible part
+            // of the tick spacing (101350 beside 101340 became "1.014e+05"), raise the significant
+            // digits to what the local tick spacing needs. Other labels are left untouched.
             int prec = d_prec;
             int idx = -1;
-            for (int i = 0; tMaj.size() >= 2 && i < tMaj.size(); ++i) {
+            const int from = int(std::lower_bound(tMaj.begin(), tMaj.end(), v) - tMaj.begin());
+            for (int i = qMax(0, from - 1); tMaj.size() >= 2 && i < qMin(from + 2, tMaj.size());
+                 ++i) {
                 const double gap = (i + 1 < tMaj.size()) ? (tMaj[i + 1] - tMaj[i])
                                                          : (tMaj[i] - tMaj[i - 1]);
                 if (std::fabs(tMaj[i] - v) <= 1e-6 * std::fabs(gap)) {
@@ -783,27 +827,27 @@ QwtText ScaleDraw::tickText(double value) const
                     nb.append(tMaj[idx - 1]);
                 if (idx + 1 < tMaj.size())
                     nb.append(tMaj[idx + 1]);
-                auto collides = [&](int p) {
+                double nbGap = 1e300;
+                double maxAbs = std::fabs(v);
+                for (double x : nb) {
+                    if (std::fabs(x - v) > 0.0)
+                        nbGap = qMin(nbGap, std::fabs(x - v));
+                    maxAbs = qMax(maxAbs, std::fabs(x));
+                }
+                auto misleads = [&](int p) {
                     const QString self = formatAuto(v, p);
                     for (double x : nb) {
                         if (formatAuto(x, p) == self)
                             return true;
                     }
-                    return false;
+                    return std::fabs(cLoc.toDouble(self) - v) > 0.05 * nbGap;
                 };
-                if (collides(prec)) {
-                    double nbGap = 1e300;
-                    double maxAbs = std::fabs(v);
-                    for (double x : nb) {
-                        if (std::fabs(x - v) > 0.0)
-                            nbGap = qMin(nbGap, std::fabs(x - v));
-                        maxAbs = qMax(maxAbs, std::fabs(x));
-                    }
+                if (misleads(prec)) {
                     int need = prec + 1;
                     if (nbGap < 1e300 && maxAbs > 0.0)
                         need = int(std::ceil(std::log10(maxAbs / nbGap))) + 1;
                     int p = qMin(15, qMax(prec + 1, need));
-                    while (p < 15 && collides(p))
+                    while (p < 15 && misleads(p))
                         ++p;
                     prec = p;
                 }
@@ -893,8 +937,45 @@ void ScaleDraw::syncLayoutMetrics(int axisLengthPx, const QFont &font)
         d_cached_rotation = labelRotation();
         d_axis_font = font;
         d_has_axis_font = true;
-        invalidateCache();
+        d_choice_made = false;
+        QwtScaleDraw::invalidateCache();
     }
+}
+
+//! extent() with the labels that are left out. It does not depend on the length of the axis, which
+//! the layout changes many times: thousands of labels are measured once only.
+int ScaleDraw::extentOfAllLabels(const QPen &pen, const QFont &font) const
+{
+    const QwtScaleDiv &div = scaleDiv();
+    const QwtValueList &major = div.ticks(QwtScaleDiv::MajorTick);
+    const QVector<double> key { div.lowerBound(),
+                                div.upperBound(),
+                                double(map().transformation()->type()),
+                                labelRotation(),
+                                double(alignment()),
+                                double(labelAlignment()),
+                                double(spacing()),
+                                double(majTickLength()),
+                                double(minimumExtent()),
+                                double(pen.width()),
+                                double(hasComponent(Labels)),
+                                double(hasComponent(Ticks)),
+                                double(hasComponent(Backbone)) };
+    const bool onScreen = QwtPainter::metricsMap().isIdentity();
+    AllLabelsExtent &all = d_all_labels;
+    if (onScreen && all.valid && all.key == key && all.font == font
+        && all.shortFormat == d_short_format && all.ticks == major) {
+        all.ticks = major;
+        return all.extent;
+    }
+    auto *self = const_cast<ScaleDraw *>(this);
+    d_show_all = true;
+    self->QwtScaleDraw::invalidateCache();
+    const int ext = QwtScaleDraw::extent(pen, font);
+    self->QwtScaleDraw::invalidateCache();
+    d_show_all = false;
+    all = { onScreen, major, key, font, d_short_format, ext };
+    return ext;
 }
 
 int ScaleDraw::extent(const QPen &pen, const QFont &font) const
@@ -904,13 +985,8 @@ int ScaleDraw::extent(const QPen &pen, const QFont &font) const
     chooseLabels();
     // Labels that are left out keep their room: otherwise a narrower column of numbers would make
     // the frame larger, the labels would fit again, and the frame would never settle.
-    d_show_all = !d_left_out.isEmpty();
-    if (d_show_all)
-        self->QwtScaleDraw::invalidateCache();
-    const int ext = QwtScaleDraw::extent(pen, font);
-    if (d_show_all)
-        self->QwtScaleDraw::invalidateCache();
-    d_show_all = false;
+    const int ext = d_left_out.isEmpty() ? QwtScaleDraw::extent(pen, font)
+                                         : extentOfAllLabels(pen, font);
     if (d_colorbar_border) {
         const QwtMetricsMap map = QwtPainter::metricsMap();
         const int extra = map.isIdentity() ? 6 : map.screenToLayoutX(6);
