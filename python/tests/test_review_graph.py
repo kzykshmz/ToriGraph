@@ -1925,6 +1925,28 @@ def test_auto_layout_keeps_a_range_that_zooms_in(rt: RoundTrip) -> None:
     assert x_range == (0, 4) and low <= 1 and high >= 8
 
 
+def test_auto_layout_adds_no_room_to_a_range_you_set(rt: RoundTrip) -> None:
+    """R8-regrlayout-3: the documentation said that room for the legend may be added to it."""
+    x = [i / 40 for i in range(401)]
+    waves = {f"y{k}": [5 + 4.99 * math.sin(7 * v + 1.6 * k) for v in x] for k in range(4)}
+    rt.app.create_table("Full", data={"x": x, **waves})
+    top = {}
+    for fixed in (False, True):
+        g = rt.app.plot_xy("Full", "x", list(waves), graph_name=f"full{fixed}")
+        if fixed:
+            g.set_axis("y", min=0, max=10)
+        g.auto_layout(allow_outside_legend=False)
+        top[fixed] = rt.axis(g.name, "y")["max"]
+    assert top[True] == 10 < top[False]
+    docs = [
+        next(m for m in rt.app.describe_api()["methods"] if m["method"] == "graph.auto_layout"),
+        tg.GraphProxy.auto_layout.__doc__,
+    ]
+    for text in docs:
+        assert "may be added" not in str(text)
+        assert "no room" in " ".join(str(text).split())
+
+
 @pytest.mark.parametrize("page", [None, (180, 90)])
 def test_page_with_a_linked_top_axis_reopens_the_same(rt: RoundTrip, page: Any) -> None:
     """R8-regrlayout-2: 176 x 176 px panels were 169 x 176 px after opening the project."""
