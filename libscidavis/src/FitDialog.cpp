@@ -1673,7 +1673,7 @@ void FitDialog::removeUserFunction()
         return;
     QString name = funcBox->currentItem()->text();
     if (d_user_function_names.contains(name)) {
-        explainBox->setText(QString());
+        explainBox->setPlainText(QString());
 
         // C4-#9: remove by position. removeAll() removed by value, so a parameter string
         // shared with another function (the default "a, b") vanished for both and the three
@@ -1771,7 +1771,7 @@ void FitDialog::showFitPage()
         }
     }
 
-    boxFunction->setText(editBox->toPlainText().simplified());
+    boxFunction->setPlainText(editBox->toPlainText().simplified());
     lblFunction->setText(boxName->text() + " (x, " + par + ")");
     boxParams->blockSignals(false);
 
@@ -1882,7 +1882,7 @@ void FitDialog::setFunction(bool ok)
     // categories check boxUseBuiltIn before selecting a row), so guard the dereference.
     if (ok && funcBox->currentItem()) {
         boxName->setText(funcBox->currentItem()->text());
-        editBox->setText(explainBox->toPlainText());
+        editBox->setPlainText(explainBox->toPlainText());
 
         if (categoryBox->currentRow() == 0 && funcBox->currentRow() >= 0
             && funcBox->currentRow() < d_user_function_params.size())
@@ -2296,7 +2296,7 @@ void FitDialog::showExpression(int function)
         return;
 
     if (categoryBox->currentRow() == 2) {
-        explainBox->setText(MyParser::explainFunction(function));
+        explainBox->setPlainText(MyParser::explainFunction(function));
     } else if (categoryBox->currentRow() == 1 || categoryBox->currentRow() >= 4) {
         QString fn = funcBox->currentItem() ? funcBox->currentItem()->text() : QString();
         polynomOrderLabel->hide();
@@ -2307,46 +2307,46 @@ void FitDialog::showExpression(int function)
             polynomOrderLabel->show();
             polynomOrderBox->show();
             if (polynomOrderBox->value() > 1)
-                explainBox->setText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
-                                                                  MultiPeakFit::GaussAmp));
+                explainBox->setPlainText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
+                                                                       MultiPeakFit::GaussAmp));
             else
-                explainBox->setText(NonLinearFit::builtInModelFormula("GaussAmp"));
+                explainBox->setPlainText(NonLinearFit::builtInModelFormula("GaussAmp"));
         } else if (fn == "Gauss") {
             polynomOrderLabel->setText(tr("Peaks"));
             polynomOrderLabel->show();
             polynomOrderBox->show();
-            explainBox->setText(
+            explainBox->setPlainText(
                     MultiPeakFit::generateFormula(polynomOrderBox->value(), MultiPeakFit::Gauss));
         } else if (fn == "Lorentz") {
             polynomOrderLabel->setText(tr("Peaks"));
             polynomOrderLabel->show();
             polynomOrderBox->show();
-            explainBox->setText(
+            explainBox->setPlainText(
                     MultiPeakFit::generateFormula(polynomOrderBox->value(), MultiPeakFit::Lorentz));
         } else if (fn == "Polynomial") {
             polynomOrderLabel->setText(tr("Polynomial Order"));
             polynomOrderLabel->show();
             polynomOrderBox->show();
-            explainBox->setText(PolynomialFit::generateFormula(polynomOrderBox->value()));
+            explainBox->setPlainText(PolynomialFit::generateFormula(polynomOrderBox->value()));
         } else if (fn == "PseudoVoigt") {
             polynomOrderLabel->setText(tr("Peaks"));
             polynomOrderLabel->show();
             polynomOrderBox->show();
-            explainBox->setText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
-                                                              MultiPeakFit::PseudoVoigt));
+            explainBox->setPlainText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
+                                                                   MultiPeakFit::PseudoVoigt));
         } else if (fn == "PearsonVII" && categoryBox->currentRow() == 1) {
             polynomOrderLabel->setText(tr("Peaks"));
             polynomOrderLabel->show();
             polynomOrderBox->show();
-            explainBox->setText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
-                                                              MultiPeakFit::PearsonVII));
+            explainBox->setPlainText(MultiPeakFit::generateFormula(polynomOrderBox->value(),
+                                                                   MultiPeakFit::PearsonVII));
         } else {
             polynomOrderBox->setValue(1);
             QString expr = NonLinearFit::builtInModelFormula(fn);
             const int fnIdx = d_built_in_function_names.indexOf(fn);
             if (expr.isEmpty() && fnIdx >= 0 && fnIdx < d_built_in_functions.size())
                 expr = d_built_in_functions[fnIdx];
-            explainBox->setText(expr);
+            explainBox->setPlainText(expr);
             QString desc = NonLinearFit::builtInModelDescription(fn);
             if (!desc.isEmpty())
                 explainBox->setToolTip(desc);
@@ -2362,7 +2362,7 @@ void FitDialog::showExpression(int function)
         setFunction(boxUseBuiltIn->isChecked());
     } else if (categoryBox->currentRow() == 3) {
         if (d_plugin_functions.size() > 0) {
-            explainBox->setText(d_plugin_functions[function]);
+            explainBox->setPlainText(d_plugin_functions[function]);
             setFunction(boxUseBuiltIn->isChecked());
         } else
             explainBox->clear();

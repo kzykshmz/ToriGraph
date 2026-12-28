@@ -1779,7 +1779,7 @@ void TableView::setColumnForControlTabs(int col)
         }
         if (fxStr.isEmpty())
             fxStr = col_ptr->formula(0);
-        ui.formula_box->setText(fxStr);
+        ui.formula_box->setPlainText(fxStr);
         syncQuickBarState();
     }
 }
@@ -4099,7 +4099,7 @@ void TableView::applyQuickFormula()
     }
     if (ui.formula_box) {
         QSignalBlocker sb(ui.formula_box);
-        ui.formula_box->setText(fx);
+        ui.formula_box->setPlainText(fx);
     }
 
     const bool multiCol = (targetCols.size() > 1);
