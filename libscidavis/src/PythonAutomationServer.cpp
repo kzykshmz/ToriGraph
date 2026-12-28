@@ -402,7 +402,16 @@ QString pyFormatNum(double v)
         return QStringLiteral("None");
     if (v == 0.0)
         return QStringLiteral("0.0");
-    return QString::number(v, 'g', 12);
+    // 12 digits where they are the number; time stamps, 1/3 ... need all that tell it from others
+    const QString text = QString::number(v, 'g', 12);
+    return text.toDouble() == v ? text
+                                : QString::number(v, 'g', QLocale::FloatingPointShortest);
+}
+
+//! A number that was calculated here: without the rounding noise of the last digits.
+QString pyFormatCalculated(double v)
+{
+    return pyFormatNum(QString::number(v, 'g', 12).toDouble());
 }
 
 } // namespace
@@ -2923,6 +2932,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         }
         return out.join(QLatin1Char('\n')) + QLatin1Char('\n');
     };
+    auto noteFormula = [&](const QString &what) {
+        noteUnreproduced(pyTr("formula of %1 (its values are written as numbers)").arg(what));
+    };
     if (standalone) {
         lines << QStringLiteral("app = tg.connect_or_launch()");
         lines << QString();
@@ -2935,6 +2947,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         lines << QString();
     }
 
+    Table::AsciiExportOptions scriptCsv;
+    scriptCsv.forImport = true;
     auto plotDesigPyStr = [](Table *t, int c) -> QString {
         const SciDAVis::PlotDesignation pd = t->colPlotDesignation(c);
         if (pd == SciDAVis::X)
@@ -2970,6 +2984,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
 
     QHash<Table *, QString> tblVarMap;
     QSet<QString> usedCsvNames;
+    QStringList formulaLines; // after all worksheets, as a formula may read another one of them
     for (int ti = 0; ti < refTables.size(); ++ti) {
         Table *t = refTables[ti];
         const QString varName =
@@ -3046,7 +3061,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     noteUnreproduced(pyTr(
                             "CSV file (%1) resolved outside output directory and was not written")
                                              .arg(csvName));
-                } else if (!t->exportASCII(fullCsv, QStringLiteral(","), true, false)) {
+                } else if (!t->exportASCII(fullCsv, QStringLiteral(","), true, false,
+                                           scriptCsv)) {
                     const QString expErr = t->lastExportError().trimmed();
                     noteUnreproduced(expErr.isEmpty()
                                              ? pyTr("Failed to write CSV file (%1)").arg(csvName)
@@ -3058,8 +3074,28 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                         "embed_data='csv' requires an output directory; CSV file (%1) was not written")
                                          .arg(csvName));
             }
-            lines << QStringLiteral("%1 = app.import_csv(os.path.join(_script_dir, %2), name=%3)")
+            // the first line holds the names and the second one is data, whatever they look like
+            lines << QStringLiteral("%1 = app.import_csv(os.path.join(_script_dir, %2), "
+                                    "separator=',', header=True, units_row=False, name=%3)")
                              .arg(varName, pyEscapeStr(csvName), pyEscapeStr(t->name()));
+            // The import takes "Strain (%)" or "Stress / MPa" apart into a name and a unit.
+            const QStringList colNames = t->colNames();
+            bool renamed = colNames.filter(QRegularExpression(QStringLiteral("\\D"))).isEmpty();
+            QStringList qColNames;
+            for (const QString &cn : colNames) {
+                QString shortName, longName, units;
+                AsciiTableImportFilter::splitHeaderNameAndUnits(cn, shortName, longName, units);
+                renamed = renamed || !units.isEmpty() || cn.trimmed().isEmpty();
+                qColNames << pyEscapeStr(cn);
+            }
+            if (renamed) {
+                lines << QStringLiteral("_names = [%1]").arg(qColNames.join(QStringLiteral(", ")));
+                lines << QStringLiteral("for _i in range(len(_names)):  # no name is taken then");
+                lines << QStringLiteral("    %1.set_meta(_i, name='_column_%d' % _i)").arg(varName);
+                lines << QStringLiteral("for _i, _name in enumerate(_names):");
+                lines << QStringLiteral("    %1.set_meta(_i, name=_name, long_name='', units='')")
+                                 .arg(varName);
+            }
             for (int c = 0; c < t->numCols(); ++c) {
                 Column *col = t->column(c);
                 if (!col)
@@ -3067,15 +3103,17 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 const QString cLbl = t->colLabel(c);
                 QStringList metaArgs;
                 const SciDAVis::ColumnMode cMode = col->columnMode();
-                bool restoreNumericTextCol = false;
+                bool restoreTextCol = false;
                 if (cMode == SciDAVis::ColumnMode::Text) {
                     int nonEmptyCount = 0;
                     int validNum = 0;
                     int strayNonNum = 0;
+                    bool outerBlanks = false; // the import cuts them off
                     for (int r = 0; r < t->numRows(); ++r) {
                         if (col->isInvalid(r))
                             continue;
                         const QString s = col->textAt(r).trimmed();
+                        outerBlanks = outerBlanks || s.size() != col->textAt(r).size();
                         if (s.isEmpty())
                             continue;
                         ++nonEmptyCount;
@@ -3084,12 +3122,14 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                             || s.compare(QStringLiteral("n/a"), Qt::CaseInsensitive) == 0
                             || s.compare(QStringLiteral("null"), Qt::CaseInsensitive) == 0
                             || s.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0
-                            || s == QStringLiteral("-")) {
+                            || s == QStringLiteral("-")
+                            || AsciiTableImportFilter::isMissingDataToken(s)
+                            || AsciiTableImportFilter::isOverflowNumberToken(s)) {
                             continue;
                         }
                         bool okNum = false;
-                        s.toDouble(&okNum);
-                        if (okNum)
+                        double num = s.toDouble(&okNum);
+                        if (okNum || AsciiTableImportFilter::parseNumberToken(s, num))
                             ++validNum;
                         else
                             ++strayNonNum;
@@ -3097,13 +3137,14 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     // app.import_csv (numeric=True) parses a column as Numeric when all non-missing
                     // cells parse as numbers (or >=5 and >=90% do), stripping leading zeros,
                     // trailing decimals, or high-precision digits from numeric-looking Text columns.
-                    restoreNumericTextCol = (nonEmptyCount > 0)
-                            && (strayNonNum == 0
-                                || (validNum >= 5
-                                    && qint64(validNum) * 10
-                                            >= qint64(validNum + strayNonNum) * 9));
+                    restoreTextCol = outerBlanks
+                            || ((nonEmptyCount > 0)
+                                && (strayNonNum == 0
+                                    || (validNum >= 5
+                                        && qint64(validNum) * 10
+                                                >= qint64(validNum + strayNonNum) * 9)));
                 }
-                if (restoreNumericTextCol) {
+                if (restoreTextCol) {
                     QStringList rawVals;
                     rawVals.reserve(t->numRows());
                     for (int r = 0; r < t->numRows(); ++r) {
@@ -3115,7 +3156,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     lines << QStringLiteral("%1.set_column(%2, [%3], mode='text')")
                                      .arg(varName, pyEscapeStr(cLbl),
                                           rawVals.join(QStringLiteral(", ")));
-                } else if (cMode != SciDAVis::ColumnMode::Numeric) {
+                } else if (cMode != SciDAVis::ColumnMode::Numeric
+                           || !future::Table::mixedCellTextsMap(col).isEmpty()) {
                     metaArgs << QStringLiteral("mode=%1")
                                         .arg(pyEscapeStr(colModePyStr(cMode)));
                 }
@@ -3146,11 +3188,23 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
         } else {
             // Inline data emission
-            lines << QStringLiteral("%1 = app.create_table(rows=%2, cols=%3, name=%4)")
+            // set_data_dict() takes a column "B" for the "B" (or "2") every new worksheet has,
+            // wherever that is: such names are given first.
+            static const QRegularExpression rxDefaultName(QStringLiteral("^([A-Z]+|\\d+)$"));
+            const QStringList colNames = t->colNames();
+            QString columnsKw;
+            if (!colNames.filter(rxDefaultName).isEmpty()) {
+                QStringList qColNames;
+                for (const QString &cn : colNames)
+                    qColNames << pyEscapeStr(cn);
+                columnsKw = QStringLiteral(", columns=[%1]")
+                                    .arg(qColNames.join(QStringLiteral(", ")));
+            }
+            lines << QStringLiteral("%1 = app.create_table(rows=%2, cols=%3, name=%4%5)")
                              .arg(varName)
                              .arg(t->numRows())
                              .arg(t->numCols())
-                             .arg(pyEscapeStr(t->name()));
+                             .arg(pyEscapeStr(t->name()), columnsKw);
             QStringList dataEntries, metaEntries, unitEntries, longEntries, desigEntries;
             for (int c = 0; c < t->numCols(); ++c) {
                 Column *col = t->column(c);
@@ -3222,10 +3276,12 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             Column *col = t->column(c);
             if (!col)
                 continue;
-            const QString fStr = col->formula(0).trimmed();
-            if (!fStr.isEmpty()) {
-                lines << QStringLiteral("%1.set_formula(%2, %3)")
-                                 .arg(varName, pyEscapeStr(t->colLabel(c)), pyEscapeStr(fStr));
+            if (t->formulaGivesValues(c, refTables)) {
+                formulaLines << QStringLiteral("%1.set_formula(%2, %3)")
+                                        .arg(varName, pyEscapeStr(t->colLabel(c)),
+                                             pyEscapeStr(col->formula(0).trimmed()));
+            } else if (!col->formulaIntervals().isEmpty()) {
+                noteFormula(t->name() + QStringLiteral(" / ") + t->colLabel(c));
             }
             QStringList maskedIdx;
             for (int r = 0; r < t->numRows(); ++r) {
@@ -3240,6 +3296,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         }
         lines << QString();
     }
+    if (!formulaLines.isEmpty())
+        lines << formulaLines << QString();
 
     QHash<Matrix *, QString> matVarMap;
     for (int mi = 0; mi < refMatrices.size(); ++mi) {
@@ -3262,10 +3320,13 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                          .arg(pyFormatNum(m->xEnd()))
                          .arg(pyFormatNum(m->yStart()))
                          .arg(pyFormatNum(m->yEnd()));
-        if (!m->formula().trimmed().isEmpty()) {
+        const bool hasFormula = !m->formula().trimmed().isEmpty();
+        if (hasFormula && m->formulaGivesValues()) {
             lines << QStringLiteral("%1.set_formula(%2)")
                              .arg(varName, pyEscapeStr(m->formula().trimmed()));
         } else {
+            if (hasFormula)
+                noteFormula(m->name());
             QStringList rowLiterals;
             for (int r = 0; r < m->numRows(); ++r) {
                 QStringList cellLiterals;
@@ -3477,7 +3538,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             cbArgs << QStringLiteral("z_max=%1").arg(pyFormatNum(zInt.maxValue()));
         }
         cbArgs << QStringLiteral("title=%1").arg(pyEscapeStr(sp->colorBarTitle()));
-        cbArgs << QStringLiteral("levels=%1").arg(sp->levels());
+        if (sp->levels() >= 2) // a matrix of equal cells has one, which set_colorbar() refuses
+            cbArgs << QStringLiteral("levels=%1").arg(sp->levels());
         const bool showContours = sp->testDisplayMode(QwtPlotSpectrogram::ContourMode);
         cbArgs << QStringLiteral("show_contour_lines=%1")
                           .arg(showContours ? QStringLiteral("True") : QStringLiteral("False"));
@@ -3743,9 +3805,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 const double cn = yv * invH;
                 const double bn = xv - 0.5 * cn;
                 const double an = 1.0 - bn - cn;
-                aVals << pyFormatNum(100.0 * an);
-                bVals << pyFormatNum(100.0 * bn);
-                cVals << pyFormatNum(100.0 * cn);
+                aVals << pyFormatCalculated(100.0 * an);
+                bVals << pyFormatCalculated(100.0 * bn);
+                cVals << pyFormatCalculated(100.0 * cn);
             }
             break;
         }
@@ -3794,8 +3856,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     double deg = std::atan2(yv, xv) * kRadToDeg;
                     if (deg < -1e-9)
                         deg += 360.0;
-                    curTh << pyFormatNum(deg);
-                    curR << pyFormatNum(rv);
+                    curTh << pyFormatCalculated(deg);
+                    curR << pyFormatCalculated(rv);
                 }
                 if (curR.isEmpty())
                     continue;
@@ -4273,10 +4335,16 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
         }
         bool hasStackOffset = false;
+        // (these layers are written with the points as they are drawn)
+        const bool pointsWritten = invokeGraphIsPolarPlot(lg) || lg->isTernaryPlot();
         for (int ci = 0; ci < lg->curves(); ++ci) {
             QwtPlotCurve *c = lg->curve(ci);
             if (!c)
                 continue;
+            if (auto *dc = dynamic_cast<DataCurve *>(c)) {
+                if (!pointsWritten && dc->table() && !dc->isFullRange())
+                    noteUnreproduced(pyTr("row range of a curve (all rows are drawn)"));
+            }
             const int ct = lg->curveType(ci);
             if (ct == Graph::VectXYXY || ct == Graph::VectXYAM)
                 noteUnreproduced(pyTr("vector plot arrows (drawn as connected line segments instead)"));
@@ -4502,13 +4570,13 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                 ? QStringLiteral("x")
                                 : fc->variable().trimmed();
                         lines << QStringLiteral(
-                                         "app.call('plot.function', graph=g.name, layer=%1, formula=%2, variable=%3, x_min=%4, x_max=%5, points=%6, type=%7, title=%8)")
+                                         "app.call('plot.function', graph=g.name, layer=%1, formula=%2, variable=%3, x_min=%4, x_max=%5, points=%6, type=%7)")
                                          .arg(li)
                                          .arg(fArg, pyEscapeStr(vStr),
                                               pyFormatNum(fc->startRange()),
                                               pyFormatNum(fc->endRange()))
                                          .arg(std::max(2, static_cast<int>(fc->dataSize())))
-                                         .arg(pyEscapeStr(tStr), pyEscapeStr(c->title().text()));
+                                         .arg(pyEscapeStr(tStr));
                         curvePresent = true;
                     }
                 }
@@ -4555,8 +4623,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     styleExtra += QStringLiteral(", fill_area=False");
                 }
                 // The user's own label; a function has no column and keeps it as its title.
-                const QString ownLabel = fc ? (addedHere ? QString() : c->title().text())
-                                            : lg->curveCustomLabel(ci);
+                const QString ownLabel = fc ? c->title().text() : lg->curveCustomLabel(ci);
                 const QString labelExtra = ownLabel.trimmed().isEmpty()
                         ? QString()
                         : QStringLiteral(", label=%1").arg(pyEscapeStr(ownLabel));
@@ -4792,8 +4859,18 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                         if (std::abs(di - d0) > 1e-4 * std::max(1.0, d0))
                             uniform = false;
                     }
-                    if (uniform)
-                        effStep = d0;
+                    // The difference carries the rounding error of the ticks (0.0499999998 between
+                    // dates): the shortest number within that error. Where the error counts, as
+                    // between milliseconds of a time stamp, a given step would leave out the first
+                    // or last tick; the automatic one is right there.
+                    const double err = 4.0 * std::numeric_limits<double>::epsilon()
+                            * std::max(std::abs(lo), std::abs(hi));
+                    uniform = uniform && err < 1e-6 * d0;
+                    for (int digits = 1; uniform && digits <= 12; ++digits) {
+                        effStep = QString::number(d0, 'g', digits).toDouble();
+                        if (std::abs(effStep - d0) <= err)
+                            break;
+                    }
                 }
             }
             if (effStep > 0.0)
@@ -4912,7 +4989,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                  "g.set_axis_break(%1, enabled=True, start=%2, end=%3, position_pct=%4, log_before=%5, log_after=%6%7)")
                                  .arg(pyEscapeStr(QLatin1String(kAxNames[ai])),
                                       pyFormatNum(brk.breakFrom), pyFormatNum(brk.breakTo),
-                                      pyFormatNum(brk.positionPct * 100.0),
+                                      pyFormatCalculated(brk.positionPct * 100.0),
                                       brk.log10Before ? QStringLiteral("True")
                                                       : QStringLiteral("False"),
                                       brk.log10After ? QStringLiteral("True")

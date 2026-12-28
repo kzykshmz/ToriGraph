@@ -7563,6 +7563,8 @@ value-mapped scatter coloring and colorbar	値で色を変える散布図の色�
 custom or probability tick labels (probability plots fall back to standard ticks)	確率目盛りなど目盛りの独自ラベル(確率プロットは軸が通常の目盛りになる)
 vector plot arrows (drawn as connected line segments instead)	ベクトル図の矢印(点を結んだ線として描かれる)
 stacked bar stacking (bars overlap; recreate with app.plot_stacked_bars)	積み上げ棒グラフの積み上げ(棒が重なって描かれる。app.plot_stacked_bars で作り直す)
+formula of %1 (its values are written as numbers)	%1 の数式(値を数値として書き込む)
+row range of a curve (all rows are drawn)	曲線に使う行の範囲(すべての行を描く)
 positions of the panels set by hand	手で動かしたパネルの位置
 data labels of the points of a curve	曲線の点に付けたデータラベル
 fill pattern (drawn as a solid fill)	塗りの模様(べた塗りになる)

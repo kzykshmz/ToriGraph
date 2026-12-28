@@ -168,6 +168,9 @@ public slots:
 
     //! Calculate matrix values using the formula for all selected cells
     bool recalculate();
+    //! Whether the formula gives the values all cells have now, without reading them: the matrix
+    //! can have been transposed or edited since the formula was applied.
+    bool formulaGivesValues();
 
     //! Return the content of the cell as a string
     QString text(int row, int col);

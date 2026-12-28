@@ -59,6 +59,7 @@
 #include <QShortcut>
 #include <QPainter>
 #include <QLocale>
+#include <QRegularExpression>
 #include <QUndoStack>
 #include <QXmlStreamWriter>
 #include <QtDebug>
@@ -700,6 +701,47 @@ void Matrix::forgetSavedCells()
     }
 }
 
+namespace {
+//! The value of the compiled formula `script` of `m` for one cell.
+QVariant formulaValue(Matrix *m, Script *script, int row, int col)
+{
+    // x runs along the columns and y along the rows (as in MatrixModel::headerData), so dx is
+    // divided by the column count and dy by the row count; the sign is kept so that a reversed
+    // range (xEnd < xStart) matches the header, and a single column/row gives a step of 0.
+    const int nCols = m->numCols();
+    const int nRows = m->numRows();
+    const double dx = nCols > 1 ? (m->xEnd() - m->xStart()) / double(nCols - 1) : 0.0;
+    const double dy = nRows > 1 ? (m->yEnd() - m->yStart()) / double(nRows - 1) : 0.0;
+    script->setInt(row + 1, "i");
+    script->setInt(row + 1, "row");
+    script->setDouble(m->yStart() + row * dy, "y");
+    script->setInt(col + 1, "j");
+    script->setInt(col + 1, "col");
+    script->setDouble(m->xStart() + col * dx, "x");
+    return script->eval();
+}
+} // namespace
+
+bool Matrix::formulaGivesValues()
+{
+    static const QRegularExpression readsCells(QStringLiteral("\\bcell\\s*\\("));
+    if (formula().contains(readsCells))
+        return false;
+    QScopedPointer<Script> script(scriptEnv->newScript(formula(), this, QString("<%1>").arg(name())));
+    if (!script || !script->compile())
+        return false;
+    for (int row = 0; row < numRows(); ++row) {
+        for (int col = 0; col < numCols(); ++col) {
+            const QVariant ret = formulaValue(this, script.data(), row, col);
+            const double was = cell(row, col);
+            if (!ret.isValid()
+                || (ret.toDouble() != was && !(std::isnan(ret.toDouble()) && std::isnan(was))))
+                return false;
+        }
+    }
+    return true;
+}
+
 bool Matrix::recalculate()
 {
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
@@ -745,11 +787,6 @@ bool Matrix::recalculate()
 
     QVariant ret;
     saveCellsToMemory();
-    // x runs along the columns and y along the rows (as in MatrixModel::headerData), so dx is
-    // divided by the column count and dy by the row count; the sign is kept so that a reversed
-    // range (xEnd < xStart) matches the header, and a single column/row gives a step of 0.
-    const double dx = nCols > 1 ? (xEnd() - xStart()) / double(nCols - 1) : 0.0;
-    const double dy = nRows > 1 ? (yEnd() - yStart()) / double(nRows - 1) : 0.0;
     std::pair<double, bool> unsetValue(std::numeric_limits<double>::quiet_NaN(), false);
     std::vector<std::vector<std::pair<double, bool>>> calculatedValues(
             endRow - startRow + 1,
@@ -758,13 +795,7 @@ bool Matrix::recalculate()
         for (int col = startCol; col <= endCol; col++) {
             if (hasSelection && !isCellSelected(row, col))
                 continue;
-            script->setInt(row + 1, "i");
-            script->setInt(row + 1, "row");
-            script->setDouble(yStart() + row * dy, "y");
-            script->setInt(col + 1, "j");
-            script->setInt(col + 1, "col");
-            script->setDouble(xStart() + col * dx, "x");
-            ret = script->eval();
+            ret = formulaValue(this, script.data(), row, col);
             if (!ret.isValid()) {
                 forgetSavedCells();
                 blockSignals(false);

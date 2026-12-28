@@ -810,6 +810,8 @@ QHash<const Table *, QList<QStringList>> &pendingRemovedColNames()
 }
 
 bool s_validateFormulaErrorsOnly = false;
+//! Set with s_validateFormulaErrorsOnly when a formula gives other values than the column has.
+bool s_formulaValuesDiffer = false;
 
 QVector<QPointer<Table>> &pendingUndoRedoErrorRefreshTables()
 {
@@ -1584,6 +1586,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     }
                 }
             }
+            s_formulaValuesDiffer = s_formulaValuesDiffer || anyChanged;
             if (!s_validateFormulaErrorsOnly && anyChanged) {
                 col_ptr->replaceValues(start_row, results);
                 QList<Interval<int>> empty;
@@ -1657,6 +1660,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                 bool anyChanged = (col_ptr->rowCount() <= end_row);
                 for (int k = 0; !anyChanged && k < texts.size(); ++k)
                     anyChanged = col_ptr->asStringColumn()->textAt(start_row + k) != texts.at(k);
+                s_formulaValuesDiffer = s_formulaValuesDiffer || anyChanged;
                 if (!s_validateFormulaErrorsOnly && anyChanged)
                     col_ptr->asStringColumn()->replaceTexts(start_row, texts);
                 break;
@@ -1669,6 +1673,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     || (!newInvalid && col_ptr->dateTimeAt(r) != dates.at(k)))
                     anyChanged = true;
             }
+            s_formulaValuesDiffer = s_formulaValuesDiffer || anyChanged;
             if (!anyChanged || s_validateFormulaErrorsOnly)
                 break;
             const bool macro = anyText && d_future_table;
@@ -1728,6 +1733,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     }
                 }
             }
+            s_formulaValuesDiffer = s_formulaValuesDiffer || anyChanged;
             if (!s_validateFormulaErrorsOnly && anyChanged)
                 col_ptr->asStringColumn()->replaceTexts(start_row, results);
             break;
@@ -2291,6 +2297,49 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
     });
 }
 } // namespace
+
+bool Table::formulaGivesValues(int col, const QVector<Table *> &available)
+{
+    const Column *c = column(col);
+    if (!c || !scriptEnv || numRows() <= 0 || !c->formulaError().isEmpty())
+        return false;
+    const QString formula = c->formula(0);
+    if (formula.trimmed().isEmpty())
+        return false;
+    int covered = 0;
+    for (const Interval<int> &iv : c->formulaIntervals()) {
+        if (c->formula(iv.start()) != formula)
+            return false;
+        covered += qMin(iv.end(), numRows() - 1) - iv.start() + 1;
+    }
+    if (covered < numRows())
+        return false;
+
+    QStringList names(name());
+    for (Table *t : available)
+        names << t->name();
+    bool atHand = true;
+    forEachFormulaRefCall(formula, [&](const FormulaRefCall &call) {
+        QString raw;
+        if (call.isTableColumn()) {
+            atHand = atHand && quotedFormulaArgument(call.args.at(0), raw)
+                    && names.contains(decodeLegacyOrPathToken(raw));
+            return;
+        }
+        // "Src/y"; the whole text can be a column's name, too (see collectSameTableRefs())
+        if (!quotedFormulaArgument(call.args.value(call.rowFirst() ? 1 : 0), raw)
+            || resolveFormulaColIndex(this, decodeLegacyOrPathToken(raw)) >= 0)
+            return;
+        const QStringList parts = splitUnescapedFormulaPath(raw);
+        atHand = atHand && (parts.size() < 2 || names.contains(parts.at(parts.size() - 2)));
+    });
+    if (!atHand)
+        return false;
+
+    QScopedValueRollback<bool> validateOnly(s_validateFormulaErrorsOnly, true);
+    QScopedValueRollback<bool> differ(s_formulaValuesDiffer, false);
+    return recalculateColumnInternal(col, false, true) && !s_formulaValuesDiffer;
+}
 
 void Table::setColumnFormulaError(int col, const QString &message)
 {
@@ -5575,6 +5624,16 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
         return quoteCsvField(raw, separator);
     };
 
+    auto quoteText = [&](const QString &raw) -> QString {
+        const QString field = quoteField(raw);
+        const QString text = raw.trimmed();
+        const bool comment = text.startsWith(QLatin1Char('#')) || text.startsWith(QLatin1Char(';'))
+                || text.startsWith(QLatin1Char('!'));
+        return options.forImport && comment && field == raw
+                ? QLatin1Char('"') + raw + QLatin1Char('"')
+                : field;
+    };
+
     const QString noNumber = emptyNumericCsvField(separator);
 
     QLocale cLoc = QLocale::c();
@@ -5610,7 +5669,7 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
             QString label = anyNonDigitName ? header[c] : QStringLiteral("C") + header[c];
             if (options.longNameAndUnits && col && !col->longName().trimmed().isEmpty())
                 label = col->longName().trimmed();
-            nameRow << quoteField(label);
+            nameRow << quoteText(label);
             const QString unit = col ? col->units().trimmed() : QString();
             if (!unit.isEmpty())
                 anyUnit = true;
@@ -5648,8 +5707,10 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
                                 ? quoteField(cLoc.toString(val, 'g',
                                                            QLocale::FloatingPointShortest))
                                 : noNumber);
+            } else if (options.forImport && col->columnMode() == SciDAVis::ColumnMode::DateTime) {
+                out << col->dateTimeAt(i).toString(QStringLiteral("yyyy-MM-dd hh:mm:ss.zzz"));
             } else {
-                out << quoteField(col->asStringColumn()->textAt(i));
+                out << quoteText(col->asStringColumn()->textAt(i));
             }
         }
         out << "\n";
