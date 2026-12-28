@@ -13,12 +13,11 @@ def test_two_programs_save_the_same_compressed_project(
     torigraph_exe: Path, tmp_path: Path
 ) -> None:
     target = tmp_path / "shared.sciprj.gz"
-    with (
-        tg.launch(exe_path=torigraph_exe, headless=True) as a,
-        tg.launch(exe_path=torigraph_exe, headless=True) as b,
-        tg.launch(exe_path=torigraph_exe, headless=True) as reader,
-        ThreadPoolExecutor(2) as pool,
-    ):
+
+    def start() -> tg.Session:
+        return tg.launch(exe_path=torigraph_exe, headless=True)
+
+    with start() as a, start() as b, start() as reader, ThreadPoolExecutor(2) as pool:
         rows = 20000
         for app, factor in ((a, 1.0), (b, 3.0)):
             app.create_table({"x": [i * factor + 0.123 for i in range(rows)]}, name="T")
