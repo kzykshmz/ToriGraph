@@ -3176,6 +3176,48 @@ void breakTabKeepsAutoscale240(ApplicationWindow *w)
     check228(g->axisBreakSuspended(left), "240d: OK on Break dropped a waiting break");
 }
 
+// 240e: Arrange Layers: an inset follows its layer at once, as it does when the graph is opened
+// again; the size of the inset itself can be typed too.
+void insetFollowsLayer240(ApplicationWindow *w)
+{
+    Graph *g = plot228(w, table228(w, QStringLiteral("Inset240"), { { 1, 2, 3, 4 }, { 4, 6, 5, 7 } }));
+    MultiLayer *ml = g->multiLayerParent();
+    Graph *inset = ml->addInsetLayer(g);
+    pump228();
+    auto text = [](const QRect &r) {
+        return QStringLiteral("%1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+    };
+    for (int layer = 1; layer <= 2; ++layer) {
+        const QRect start = ml->layer(layer)->geometry();
+        ml->setActiveGraph(ml->layer(layer));
+        LayerDialog d(w);
+        d.setMultiLayer(ml);
+        d.show();
+        auto *width = d.findChild<QSpinBox *>(QStringLiteral("LayerDialogLayerGeoW"));
+        auto *height = d.findChild<QSpinBox *>(QStringLiteral("LayerDialogLayerGeoH"));
+        width->setValue(start.width() * 7 / 10);
+        height->setValue(start.height() * 6 / 10);
+        QMetaObject::invokeMethod(&d, "accept", Qt::DirectConnection);
+        pump228();
+        const QRect host = ml->layer(1)->geometry(), child = ml->layer(2)->geometry();
+        check228(ml->layer(layer)->width() == start.width() * 7 / 10
+                         && ml->layer(layer)->height() == start.height() * 6 / 10,
+                 qPrintable(QStringLiteral("240e: layer %1 is %2").arg(layer)
+                                    .arg(text(ml->layer(layer)->geometry()))));
+        check228(host.contains(child), qPrintable(QStringLiteral("240e: inset %1 outside its layer %2")
+                                                          .arg(text(child), text(host))));
+        const QString saved = ml->captureUndoSnapshot();
+        ml->restoreSnapshotInPlace(w, saved);
+        pump228();
+        check228(ml->layer(1)->geometry() == host && ml->layer(2)->geometry() == child,
+                 qPrintable(QStringLiteral("240e: layer %1: %2 and inset %3 come back as %4 and %5")
+                                    .arg(layer).arg(text(host), text(child),
+                                                    text(ml->layer(1)->geometry()),
+                                                    text(ml->layer(2)->geometry()))));
+    }
+    Q_UNUSED(inset);
+}
+
 // 240f: Plot Details, Box/Whiskers: a typed coefficient counts also when another tab is in front
 // at the moment it is applied.
 void boxCoefficient240(ApplicationWindow *w)
@@ -3300,6 +3342,7 @@ int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
         objectListOtherLayer240(w);
         whiteFill240(w);
         breakTabKeepsAutoscale240(w);
+        insetFollowsLayer240(w);
         boxCoefficient240(w);
         if (lang == QLatin1String("en")) { // sessions of their own
             viewedProject228();
