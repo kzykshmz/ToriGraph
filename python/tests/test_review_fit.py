@@ -1631,3 +1631,33 @@ def test_result_curve_leaves_the_axis_titles(tg_app, name):
     RESULT_CURVES[name](tg_app, g)
     assert len(g.info()["layers"][0]["curves"]) > 3
     assert titles() == ("ひずみ / %", "応力 / MPa")
+
+
+def _impulse_sigma(app, t, **kw):
+    res = app.smooth(method="gaussian", table=t, x_col="X", y_col="Y", **kw)
+    y = app.table(res["table"]).get_column(1)
+    return math.sqrt(sum(v * (i - 200) ** 2 for i, v in enumerate(y)) / sum(y)), res.get("notice")
+
+
+def test_gaussian_smoothing_applies_sigma(tg_app):
+    t = _table(tg_app, X=range(401), Y=[float(i == 200) for i in range(401)])
+    for sigma in (1, 2, 5, 10, 40):
+        width, notice = _impulse_sigma(tg_app, t, sigma=sigma)
+        assert width == pytest.approx(sigma, rel=0.005) and not notice, sigma
+    width, notice = _impulse_sigma(tg_app, t, sigma=10, window=81)
+    assert width == pytest.approx(10, rel=0.005) and not notice
+    width, notice = _impulse_sigma(tg_app, t, sigma=10, window=7)  # as asked for, but told
+    assert width < 2 and "10" in notice
+    assert not _impulse_sigma(tg_app, t)[1] and not _impulse_sigma(tg_app, t, window=7)[1]
+
+
+def test_lowess_applies_a_small_span(tg_app):
+    # The local lines through 1 % of 1000 points follow a wave with a period of 40 points
+    y = [math.sin(2 * math.pi * i / 40) for i in range(1000)]
+    t = _table(tg_app, X=range(1000), Y=y)
+    amplitude = {}
+    for span in (0.01, 0.02):
+        g = tg_app.plot_xy(t, "X", ["Y"], style="line")
+        tg_app.smooth(method="lowess", graph=g.name, curve=0, span=span)
+        amplitude[span] = g.info()["layers"][0]["curves"][1]["y_max"]
+    assert amplitude[0.01] > 0.94 > amplitude[0.02] + 0.05

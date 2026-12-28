@@ -6236,7 +6236,9 @@ class Session:
                 ``"gaussian"``.
             graph, curve: curve to smooth (active graph when omitted).
             table, x_col, y_col: smooth worksheet columns instead.
-            window: window length in points (default ``min(7, n)``).
+            window: window length in points (default ``min(7, n)``; for ``"gaussian"`` with
+                ``sigma``: 4 sigma to each side). A window that cuts the Gaussian off is
+                told in ``notice``.
             poly_order: Savitzky-Golay polynomial order (default 2).
             span: LOWESS span as a fraction of the points (default 0.2).
             lambda_: Whittaker smoothing parameter (sent as ``lambda``; default 100).

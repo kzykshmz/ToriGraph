@@ -1982,7 +1982,8 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
 
     // 8. Signal Processing (signal.*)
     { "signal.smooth", "signal", "Session.smooth(*, method='savgol', window=7, poly_order=2, graph=None, curve=None)",
-      "Smooth noisy curve data ('savgol', 'fft', 'average', 'median', 'lowess', 'whittaker', 'gaussian').",
+      "Smooth noisy curve data ('savgol', 'fft', 'average', 'median', 'lowess', 'whittaker', 'gaussian'). "
+      "'gaussian': sigma in points; without window the kernel reaches 4 sigma to each side.",
       "method:str='savgol'[savgol|fft|average|median|lowess|whittaker|gaussian]; window:int=7; poly_order:int=2; span:float=0.2; lambda:float=100.0; sigma:float=null; graph:str=''; curve:int|str=null; left_points:int=null; right_points:int=null; table:str=''; x_col:int|str=null; y_col:int|str=null; layer:int=null; new_graph:bool=false",
       "app.smooth(graph=g, method='savgol', window=9, poly_order=3)" },
     { "signal.savgol_derivative", "signal", "Session.savgol_derivative(*, order=1, window=9, poly_order=3, graph=None)",
