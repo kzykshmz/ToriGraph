@@ -804,10 +804,10 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         check225(allAtMidnight(), "225k: ticks after the time is taken out of the labels");
         const QwtValueList saved = ticks();
         QTemporaryDir dir;
-        const QJsonObject path{ { QStringLiteral("path"),
-                                  dir.filePath(QStringLiteral("dates.sciprj")) },
-                                { QStringLiteral("force"), true } };
+        QJsonObject path{ { QStringLiteral("path"),
+                            dir.filePath(QStringLiteral("dates.sciprj")) } };
         rpc("app.save_project", path);
+        path[QStringLiteral("force")] = true;
         rpc("app.open_project", path); // deletes ml and g
         ml = nullptr;
         for (MyWidget *w : app.windowsList()) {
@@ -2062,8 +2062,10 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
                              { "style", "scatter" }, { "graph_name", "S3" } });
         rpc("plot.3d_xyz", { { "table", tn }, { "x_col", "A" }, { "z_col", "N" },
                              { "style", "ribbon" }, { "graph_name", "R3" } });
-        rpc("matrix.create", { { "name", "M3" },
-                               { "data", QJsonArray{ QJsonArray{ 1, 2, 3 }, QJsonArray{ 4, 5, 9 } } } });
+        rpc("matrix.create", { { "name", "M3" }, { "rows", 2 }, { "cols", 3 } });
+        rpc("matrix.set_data",
+            { { "matrix", "M3" },
+              { "data", QJsonArray{ QJsonArray{ 1, 2, 3 }, QJsonArray{ 4, 5, 9 } } } });
         rpc("plot.3d_matrix", { { "matrix", "M3" }, { "style", "surface" }, { "graph_name", "P3" } });
         auto all = [&]() { return QStringList{ shown("S3"), shown("R3"), shown("P3") }; };
         const QStringList before = all();

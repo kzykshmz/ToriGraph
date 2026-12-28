@@ -526,8 +526,8 @@ int runSuite170SchemaHeaderAndTcpPreAuth(ApplicationWindow *mw)
                      "170d: authenticated connection closed by the auth timeout");
             // a request line far above the pre-auth limit is accepted after rpc.auth
             const QByteArray pad(32 * kLine, 'p');
-            s->write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\",\"params\":{\"pad\":\"" + pad
-                     + "\"}}\n");
+            s->write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\",\"pad\":\"" + pad
+                     + "\"}\n");
             s->flush();
             const QJsonObject big = readLine170(s.get());
             CHECK170(big.value(QStringLiteral("id")).toInt() == 2

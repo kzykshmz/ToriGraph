@@ -782,9 +782,7 @@ _SCALE_CASES: Dict[str, Tuple[Callable[..., Any], str, str]] = {
     ),
     "auto_layout": (_then(_line, lambda g, sx, sy: g.auto_layout()), "x", "y"),
     "paired": (
-        lambda app, sx, sy: app.graph(
-            app.paired_plot(_values(app, sy), "v", "w", graph_name="paired")["graph"]
-        ),
+        lambda app, sx, sy: app.graph(app.paired_plot(_values(app, sy), "v", "w")["graph"]),
         "1",
         "y",
     ),
@@ -1145,7 +1143,7 @@ def test_shared_axes_keep_one_range_after_an_edit(rt: RoundTrip) -> None:
     names = [rt.app.plot_xy(t, "x", ["y"]).name for t in ("SA", "SB")]
     before = rt.axis(names[0], "y")
     merged = rt.app.call(
-        "graph.merge_graphs", graphs=names, rows=1, cols=2, share_y=True, hide_inner_axes=True
+        "graph.merge_graphs", graphs=names, rows=1, cols=2, hide_inner_axes=True
     )
 
     def ranges() -> List[Any]:

@@ -53,6 +53,10 @@ version = { attr = "torigraph.__version__" }
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+filterwarnings = [
+    # ToriGraph ignores a parameter it does not know: such a test checks something else than it says.
+    "error:.* was ignored:UserWarning",
+]
 markers = [
     "app: drives a real ToriGraph process (skipped when the executable is not found)",
     "slow: long end-to-end gate; deselect with -m \"not slow\"",

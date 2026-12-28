@@ -3760,9 +3760,8 @@ class GraphProxy:
     def query_gadget(
         self, gadget_type: Optional[str] = None, **kwargs: Any
     ) -> Dict[str, Any]:
-        return self.session.call(
-            "gadget.query", graph=self.name, type=gadget_type, **kwargs
-        )
+        # A graph has one gadget at a time; the server reads whichever it is.
+        return self.session.call("gadget.query", graph=self.name, **kwargs)
 
     def clear_gadgets(self, gadget_type: str = "all") -> Dict[str, Any]:
         return self.session.call("gadget.clear", graph=self.name, type=gadget_type)

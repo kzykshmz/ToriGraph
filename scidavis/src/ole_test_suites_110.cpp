@@ -567,7 +567,7 @@ int runSuite110CurveMathKeepsGraphAndColumns(ApplicationWindow *mw)
                 { "G110Fsubl", "curvemath.subtract_line",
                   QJsonObject{ { "curve", 1 }, { "x1", 0.0 }, { "y1", 1000.0 }, { "x2", 10.0 }, { "y2", 2000.0 } } },
                 { "G110Feval", "curvemath.eval",
-                  QJsonObject{ { "curve1", 2 }, { "curve2", 1 }, { "op", "sub" } } },
+                  QJsonObject{ { "curve_a", 2 }, { "curve_b", 1 }, { "op", "sub" } } },
                 { "G110Favg", "curvemath.average_curves",
                   QJsonObject{ { "curves", QJsonArray{ 1, 2 } }, { "sd_band", true } } },
                 { "G110Fgauss", "signal.smooth",

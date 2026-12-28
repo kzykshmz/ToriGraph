@@ -2922,7 +2922,6 @@ int runSuite45Round5ZeroDefectGate(ApplicationWindow *mw)
                    "gadget.set_roi(x=5.0) failed");
         QJsonObject pQVc;
         pQVc["graph"] = mlHj->name();
-        pQVc["type"] = "vertical_cursor";
         QJsonObject rQVc = rpcCall(4505, "gadget.query", pQVc).value("result").toObject();
         CHECK_COND(std::fabs(rQVc.value("x").toDouble(-1.0) - 5.0) < 1e-6,
                    "gadget.query(vertical_cursor) did not reflect x=5.0!");

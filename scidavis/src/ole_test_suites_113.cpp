@@ -863,7 +863,7 @@ int runSuite113SwarmAuditRegressions(ApplicationWindow *mw)
             CHECK113(Rpc113::ok(plR), "113e: plot TxtG113");
             const QJsonObject pyR = rpc.call(
                     QStringLiteral("graph.to_python"),
-                    QJsonObject { { "graph", "TxtG113" }, { "data_mode", "inline" } });
+                    QJsonObject { { "graph", "TxtG113" }, { "embed_data", "inline" } });
             CHECK113(Rpc113::ok(pyR), "113e: graph.to_python TxtG113");
             const QString code = Rpc113::result(pyR).value(QStringLiteral("code")).toString();
             CHECK113(code.contains(QStringLiteral("'001'"))
@@ -1017,15 +1017,14 @@ int runSuite113SwarmAuditRegressions(ApplicationWindow *mw)
                                 QStringLiteral("analysis.analyze_peaks"),
                                 QJsonObject { { "graph", "UndoG113" },
                                               { "curve", 0 },
-                                              { "num_peaks", 1 },
-                                              { "plot_fit", true } });
+                                              { "num_peaks", 1 } });
             verifyGraphUndoRedo(QStringLiteral("plot.color_scatter"),
                                 QStringLiteral("plot.color_scatter"),
                                 QJsonObject { { "graph", "UndoG113" },
                                               { "table", "Undo113" },
-                                              { "x_col", "x" },
-                                              { "y_col", "y" },
-                                              { "color_col", "z" },
+                                              { "x", "x" },
+                                              { "y", "y" },
+                                              { "z", "z" },
                                               { "colorbar_title", "ZVal" } });
         }
         std::cout << "[PASS] 113e: ImportOPJU bounds & RPC safety / undo checks passed\n";

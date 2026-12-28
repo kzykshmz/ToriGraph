@@ -1188,3 +1188,17 @@ def test_preset_makes_only_the_room_the_result_box_needs(tg_app: tg.Session, kin
         assert (new_hi - new_lo) / (hi - lo) < 2.5, preset
         codes = [w["code"] for w in g.inspect()["warnings"]]
         assert not [c for c in codes if c.startswith(("CALLOUT", "LEGEND"))], (preset, codes)
+
+
+def test_axis_limits_of_a_plot_call_are_not_reported_as_ignored(tg_app: tg.Session) -> None:
+    """The limits were applied, but a warning said "'xlim' was ignored" for every plot but plot.xy."""
+    t = tg_app.create_table({"a": [1.0, 2.0, 2.0, 3.0, 5.0], "b": [2.0, 4.0, 5.0, 4.0, 1.0]})
+    limits = {"xlim": [0.5, 7.5], "ylim": [-2.0, 9.0]}
+    for g in (
+        tg_app.plot_histogram(t, "a", bins=4, **limits),
+        tg_app.plot_box(t, ["a", "b"], **limits),
+        tg_app.plot_violin(t, ["a", "b"], **limits),
+        tg_app.plot_qq(t, "a", **limits),
+        tg_app.plot_waterfall(t, "a", ["b"], **limits),
+    ):
+        assert [list(_axis(tg_app, g.name, axis)) for axis in "xy"] == list(limits.values()), g.name

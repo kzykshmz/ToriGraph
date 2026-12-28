@@ -476,6 +476,9 @@ private:
     HolderInfo *m_holderInfo = nullptr;
 };
 
+//! PythonAutomationServer.cpp (regression-test hook)
+extern QStringList *torigraphIgnoredParamsForTesting;
+
 //! Runs one modular suite from the run's settings baseline, holding the clipboard lock when the
 //! suite uses the clipboard. Every path (--suite lists, the full run) goes through here.
 static int runIsolatedSuite(const ModularSuiteEntry &entry, ApplicationWindow *mw,
@@ -496,7 +499,18 @@ static int runIsolatedSuite(const ModularSuiteEntry &entry, ApplicationWindow *m
     // suite run on its own (--suite, dev.ps1 test -Parallel) starts with the window hidden:
     // hide it again after each suite, so a full run gives every suite the same start.
     const bool mwWasVisible = mw->isVisible();
-    const int rc = entry.run(mw);
+    // A misspelt parameter is ignored by the server: the suite would check something else than it
+    // says and still pass.
+    QStringList ignoredParams;
+    torigraphIgnoredParamsForTesting = &ignoredParams;
+    int rc = entry.run(mw);
+    torigraphIgnoredParamsForTesting = nullptr;
+    ignoredParams.removeDuplicates();
+    for (const QString &message : ignoredParams)
+        std::cerr << "[FAIL] Suite " << entry.id << " RPC parameter " << message.toStdString()
+                  << std::endl;
+    if (rc == 0 && !ignoredParams.isEmpty())
+        rc = 1;
     mw->savedProject();
     if (!mwWasVisible && mw->isVisible()) {
         mw->hide();

@@ -14,7 +14,7 @@ WRITES = {
     "set_data_dict": ("table.set_data_dict", {"data": {"B": [7, 8, 9]}}, [7, 8, 9]),
     "paste_tsv": (
         "table.paste_tsv",
-        {"text": "7\n8", "start_row": 1, "start_col": 1, "has_header": False},
+        {"text": "7\n8", "start_row": 1, "start_col": 1, "header": False},
         [None, 7, 8],
     ),
 }
