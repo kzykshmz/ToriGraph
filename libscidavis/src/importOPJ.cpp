@@ -50,6 +50,7 @@
 #include <QTemporaryFile>
 #include <algorithm>
 #include <cmath>
+#include <clocale>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -142,6 +143,34 @@ QString posixTimeToString(time_t pt)
     return qdt.toString("dd.MM.yyyy hh.mm.ss");
 }
 
+#ifdef Q_OS_WIN
+namespace {
+//! While it lives, the C runtime reads the narrow file names of this thread as UTF-8 (Windows 10
+//! 1803 and later) instead of the Windows code page.
+class Utf8FileNames
+{
+public:
+    Utf8FileNames() : d_threadMode(_configthreadlocale(_ENABLE_PER_THREAD_LOCALE))
+    {
+        d_previous = setlocale(LC_CTYPE, nullptr);
+        d_active = setlocale(LC_CTYPE, ".UTF8") != nullptr;
+    }
+    ~Utf8FileNames()
+    {
+        setlocale(LC_CTYPE, d_previous.constData());
+        _configthreadlocale(d_threadMode);
+    }
+    bool isActive() const { return d_active; }
+
+private:
+    Q_DISABLE_COPY(Utf8FileNames)
+    int d_threadMode;
+    QByteArray d_previous;
+    bool d_active;
+};
+} // namespace
+#endif
+
 ImportOPJ::ImportOPJ(ApplicationWindow *app, const QString &filename, const QString &codec)
     : parse_error(-1), xoffset(0), mw(app), d_codec(nullptr)
 {
@@ -168,6 +197,9 @@ ImportOPJ::ImportOPJ(ApplicationWindow *app, const QString &filename, const QStr
             mw->setStatusBarText(QObject::tr("Import start ..."));
         QByteArray localPath = filename.toLocal8Bit();
         std::unique_ptr<QTemporaryFile> unicodeStaging;
+#ifdef Q_OS_WIN
+        std::unique_ptr<Utf8FileNames> utf8FileNames;
+#endif
         if (QString::fromLocal8Bit(localPath) != filename) {
             QFile srcFile(filename);
             if (srcFile.open(QIODevice::ReadOnly)) {
@@ -183,6 +215,14 @@ ImportOPJ::ImportOPJ(ApplicationWindow *app, const QString &filename, const QStr
                     unicodeStaging->flush();
                     unicodeStaging->close();
                     localPath = unicodeStaging->fileName().toLocal8Bit();
+#ifdef Q_OS_WIN
+                    // The user name, and with it %TEMP%, can be outside the code page too.
+                    if (QString::fromLocal8Bit(localPath) != unicodeStaging->fileName()) {
+                        utf8FileNames.reset(new Utf8FileNames);
+                        if (utf8FileNames->isActive())
+                            localPath = unicodeStaging->fileName().toUtf8();
+                    }
+#endif
                 } else {
                     unicodeStaging.reset();
                 }
@@ -190,6 +230,9 @@ ImportOPJ::ImportOPJ(ApplicationWindow *app, const QString &filename, const QStr
         }
         OriginFile opj(localPath.constData());
         const bool parsedOk = opj.parse();
+#ifdef Q_OS_WIN
+        utf8FileNames.reset();
+#endif
         if (!parsedOk) {
             parse_error = -1;
             if (mw)
