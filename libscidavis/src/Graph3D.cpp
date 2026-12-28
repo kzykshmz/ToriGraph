@@ -5030,7 +5030,8 @@ QString Graph3D::saveToString(const QString &geometry)
     s += QString::number(sp->meshLineWidth()) + "\n";
     s += "WindowLabel\t" + escapeGraph3DText(windowLabel()) + "\t"
             + QString::number(captionPolicy()) + "\n";
-    s += "Orthogonal\t" + QString::number(sp->ortho()) + "\n";
+    // The second number: the zoom is meant for the size of the box in perspective (openSurfacePlot())
+    s += "Orthogonal\t" + QString::number(sp->ortho()) + "\t1\n";
     if (scaleType.size() >= 3 && (scaleType[0] != 0 || scaleType[1] != 0 || scaleType[2] != 0)) {
         s += "ScaleTypes\t" + QString::number(scaleType[0]) + "\t"
                 + QString::number(scaleType[1]) + "\t" + QString::number(scaleType[2]) + "\n";
@@ -5042,6 +5043,10 @@ QString Graph3D::saveToString(const QString &geometry)
     }
     if (!smoothMesh)
         s += "SmoothMesh\t0\n";
+    if (sp->xViewportShift() != 0.0 || sp->yViewportShift() != 0.0) {
+        s += "ViewportShift\t" + QString::number(sp->xViewportShift()) + "\t"
+                + QString::number(sp->yViewportShift()) + "\n";
+    }
     s += "</SurfacePlot>\n";
     return s;
 }
@@ -5606,6 +5611,7 @@ void Graph3D::copy(Graph3D *g)
         setRelativeZoom(g->zoom());
     setScale(g->xScale(), g->yScale(), g->zScale());
     setShift(g->xShift(), g->yShift(), g->zShift());
+    sp->setViewportShift(g->sp->xViewportShift(), g->sp->yViewportShift());
     setMeshLineWidth((int)g->meshLineWidth());
     setOrtho(g->isOrthogonal());
     setSmoothMesh(g->smoothMesh);

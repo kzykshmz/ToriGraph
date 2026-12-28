@@ -203,7 +203,8 @@ void Plot3D::paintGL()
 
     if (beg != end) {
         if (ortho_) {
-            glOrtho(-1.0, 1.0, -1.0, 1.0, 0.0, 40.0);
+            // as large as in perspective at the centre of the box: 7 away, with the near plane at 5
+            glOrtho(-1.4, 1.4, -1.4, 1.4, 0.0, 40.0);
         } else {
             glFrustum(-1.0, 1.0, -1.0, 1.0, 5.0, 400.0);
         }
