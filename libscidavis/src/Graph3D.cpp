@@ -313,6 +313,9 @@ UserFunction::~UserFunction()
     userFunctionErrorStates().remove(this);
 }
 
+//! Gap between the ticks and the numbers of the axes in pixels
+static constexpr int kNumbersDist = 6;
+
 Graph3D::Graph3D(const QString &label, QWidget *parent, const char *name, Qt::WindowFlags f)
     : MyWidget(label, parent, name, f)
 {
@@ -463,7 +466,7 @@ void Graph3D::initCoord()
     sp->coordinates()->setNumberFont(QFont("Arial", 11, QFont::Normal, false));
     sp->coordinates()->setLabelFont(QFont("Arial", 12, QFont::Normal, false));
     sp->coordinates()->setAutoScale(true);
-    sp->coordinates()->adjustNumbers(6);
+    sp->coordinates()->adjustNumbers(kNumbersDist);
     sp->coordinates()->adjustLabels(labelsDist);
 }
 
@@ -2762,11 +2765,24 @@ bool Graph3D::exportImageChecked(const QString &fileName, int quality, bool tran
         }
         if (transparent) {
             QImage rgba = im.convertToFormat(QImage::Format_ARGB32);
-            const QRgb bgRgb = bgCol.isValid() ? bgCol.rgb() : QColor(Qt::white).rgb();
+            const QColor bg = bgCol.isValid() ? bgCol : QColor(Qt::white);
+            // Data can have the colour of the background: only what changes with it is background.
+            const QColor bg2((bg.red() + 64) % 128 + (bg.red() / 128) * 128, bg.green(), bg.blue());
+            const QColor savedBg = bgCol;
+            sp->setBackgroundColor(Qt2GL(bg2));
+            bgCol = bg2;
+            const QImage other = renderExportImage(dpi).convertToFormat(QImage::Format_ARGB32);
+            sp->setBackgroundColor(Qt2GL(bg));
+            bgCol = savedBg;
+            sp->update();
+            const bool compare = other.size() == rgba.size();
             for (int y = 0; y < rgba.height(); ++y) {
                 QRgb *scan = reinterpret_cast<QRgb *>(rgba.scanLine(y));
+                const QRgb *scan2 =
+                        compare ? reinterpret_cast<const QRgb *>(other.constScanLine(y)) : nullptr;
                 for (int x = 0; x < rgba.width(); ++x) {
-                    if ((scan[x] & 0x00FFFFFF) == (bgRgb & 0x00FFFFFF))
+                    if ((scan[x] & 0x00FFFFFF) == (bg.rgb() & 0x00FFFFFF)
+                        && (!scan2 || (scan2[x] & 0x00FFFFFF) == (bg2.rgb() & 0x00FFFFFF)))
                         scan[x] = 0x00000000;
                 }
             }
@@ -3912,6 +3928,16 @@ QImage Graph3D::renderExportImage(int dpi)
     const double origMeshLw = sp->meshLineWidth();
     const bool scaleScatterDots =
             (sp->plotStyle() == Qwt3D::USER && pointStyle == Dots && pointSize > 0.0);
+    // Lines and the gaps between axis, numbers and title, which are in pixels as well
+    auto scaleLinesAndGaps = [&](double factor) {
+        sp->coordinates()->adjustNumbers(qRound(kNumbersDist * factor));
+        sp->coordinates()->adjustLabels(qRound(labelsDist * factor));
+        sp->coordinates()->setLineWidth(factor);
+        sp->legend()->setLineWidth(factor);
+        if (sp->plotStyle() == Qwt3D::USER && pointStyle == HairCross)
+            sp->setPlotStyle(CrossHair(crossHairRad, crossHairLineWidth * factor, crossHairSmooth,
+                                       crossHairBoxed));
+    };
     ignoreFonts = true;
     if (!sp->context())
         (void)sp->grabFramebuffer();
@@ -3937,6 +3963,7 @@ QImage Graph3D::renderExportImage(int dpi)
         QCoreApplication::sendEvent(sp, &rev);
         (void)sp->grabFramebuffer();
         scaleFonts(renderScale); // drawn in pixels, whatever the display scale
+        scaleLinesAndGaps(renderScale);
         if (origMeshLw > 0.0)
             sp->setMeshLineWidth(origMeshLw * renderScale);
         if (scaleScatterDots)
@@ -3956,6 +3983,7 @@ QImage Graph3D::renderExportImage(int dpi)
             sp->setMeshLineWidth(origMeshLw);
         if (scaleScatterDots)
             sp->setPlotStyle(Dot(pointSize, smooth));
+        scaleLinesAndGaps(1.0);
         restoreExactFonts();
         sp->resize(origSize);
         QResizeEvent revBack(origSize, targetSize);

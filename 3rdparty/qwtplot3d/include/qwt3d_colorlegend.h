@@ -63,6 +63,7 @@ public:
                        bool italic = false);
     void setNumberFont(QFont const &font);
     QFont const &numberFont() const { return axis_.numberFont(); }
+    void setLineWidth(double val); //!< Sets the line width of the frame and the scale.
 
     Qwt3D::ColorVector colors; //!< The color vector
 
@@ -78,6 +79,7 @@ private:
     ORIENTATION orientation_;
 
     bool showaxis_;
+    double linewidth_ = 1.0;
 };
 
 } // ns
