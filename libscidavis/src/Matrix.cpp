@@ -1311,4 +1311,5 @@ void Matrix::handleAspectDescriptionChange(const AbstractAspect *aspect)
         return;
     aw->changeMatrixName(oldMatrixName, newMatrixName);
     aw->renameListViewItem(oldMatrixName, newMatrixName);
+    aw->modifiedProject();
 }

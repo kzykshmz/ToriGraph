@@ -3500,10 +3500,8 @@ QMenu *ApplicationWindow::showWindowPopupMenuImpl(QTreeWidgetItem *it)
         itv++;
     }
 
-    if (auto fl = dynamic_cast<FolderListItem *>(it)) {
-        current_folder = fl->folder();
+    if (auto fl = dynamic_cast<FolderListItem *>(it))
         return showFolderPopupMenuImpl(fl, false);
-    }
 
     if (auto wli = dynamic_cast<WindowListItem *>(it))
         if (auto w = wli->window())
@@ -6786,14 +6784,30 @@ QMenu *ApplicationWindow::showFolderPopupMenuImpl(QTreeWidgetItem *it, bool from
     if (!it || folders.isRenaming())
         return nullptr;
 
+    // A folder of the list pane is not the open one. The actions take the folder that was clicked;
+    // only those that work in the open folder open it first, not the menu itself.
+    const QPointer<Folder> clicked(((FolderListItem *)it)->folder());
+    auto open = [this, clicked]() {
+        if (clicked && clicked != current_folder)
+            folders.setCurrentItem(clicked->folderListItem());
+        return !clicked.isNull();
+    };
+
     QMenu *cm = new QMenu(this);
-    cm->addAction(tr("&Find..."), this, SLOT(showFindDialogue()));
+    cm->addAction(tr("&Find..."), this, [this, open]() {
+        if (open())
+            showFindDialogue();
+    });
     cm->addSeparator();
-    QAction *appendProjAct = cm->addAction(tr("App&end Project..."), this, SLOT(appendProject()));
+    QAction *appendProjAct = cm->addAction(tr("App&end Project..."), this, [this, open]() {
+        if (open())
+            appendProject();
+    });
     if (appendProjAct && d_ole_embedded)
         appendProjAct->setEnabled(false);
     if (((FolderListItem *)it)->folder()->parent())
-        cm->addAction(tr("Save &As Project..."), this, SLOT(saveAsProject()));
+        cm->addAction(tr("Save &As Project..."), this,
+                      [this, clicked]() { saveFolderAsProject(clicked); });
     else
         cm->addAction(tr("Save Project &As..."), this, SLOT(saveProjectAs()));
     cm->addSeparator();
@@ -6805,9 +6819,17 @@ QMenu *ApplicationWindow::showFolderPopupMenuImpl(QTreeWidgetItem *it, bool from
     }
 
     if (((FolderListItem *)it)->folder()->parent()) {
-        cm->addAction(IconLoader::duotoneIcon("delete"), tr("&Delete Folder"), this,
-                      SLOT(deleteFolder()), Qt::Key_F8);
-        cm->addAction(tr("&Rename"), this, SLOT(startRenameFolder()), Qt::Key_F2);
+        cm->addAction(
+                IconLoader::duotoneIcon("delete"), tr("&Delete Folder"), this,
+                [this, clicked]() {
+                    if (clicked == current_folder)
+                        deleteFolder();
+                    else
+                        deleteFolder(clicked);
+                },
+                Qt::Key_F8);
+        cm->addAction(
+                tr("&Rename"), this, [this, clicked]() { editFolderName(clicked); }, Qt::Key_F2);
         cm->addSeparator();
     }
 
@@ -6822,8 +6844,13 @@ QMenu *ApplicationWindow::showFolderPopupMenuImpl(QTreeWidgetItem *it, bool from
         window->addAction(actionNewSurfacePlot);
     }
 
-    cm->addAction(IconLoader::duotoneIcon("folder-closed"), tr("New F&older"), this,
-                  SLOT(addFolder()), Qt::Key_F7);
+    cm->addAction(
+            IconLoader::duotoneIcon("folder-closed"), tr("New F&older"), this,
+            [this, open]() {
+                if (open())
+                    addFolder();
+            },
+            Qt::Key_F7);
     cm->addSeparator();
 
     QMenu *viewWindowsMenu = cm->addMenu(tr("&View Windows"));
@@ -6837,7 +6864,10 @@ QMenu *ApplicationWindow::showFolderPopupMenuImpl(QTreeWidgetItem *it, bool from
         actId->setChecked(show_windows_policy == i);
     }
     cm->addSeparator();
-    cm->addAction(tr("&Properties..."), this, SLOT(folderProperties()));
+    cm->addAction(tr("&Properties..."), this, [this, clicked]() {
+        if (clicked)
+            folderProperties(clicked);
+    });
     ModernUiTheme::upgradeMenuIcons(cm);
     return cm;
 }
