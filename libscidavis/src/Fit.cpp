@@ -1707,6 +1707,9 @@ QString Fit::convergenceMessage() const
                 .arg(d_undetermined_names.join(QStringLiteral(", ")));
     case TooFewPoints:
         return tooFewPointsMessage(d_points_needed);
+    case Failed:
+        return tr("Not converged (the fit failed: the model gave no finite values at the "
+                  "parameters the solver reached; check the initial values)");
     case Converged:
         break;
     }
@@ -4580,6 +4583,8 @@ const vector<double> &Fit::errors()
 
 void Fit::fit()
 {
+    d_convergence = Failed; // until the solver runs
+    d_formula_error_shown = false;
     if ((!d_graph && !d_table) || d_init_err)
         return;
     if (d_curve && (!d_graph || d_graph->curveIndex(d_curve) < 0)) {
@@ -4607,6 +4612,8 @@ void Fit::fit()
     const int minNeeded = std::max(1, effectiveFreeParameters());
     const int nActive = effectivePointCount();
     if (minNeeded > nActive) {
+        d_convergence = TooFewPoints;
+        d_points_needed = minNeeded;
         if (!isNonInteractiveFit(parent(), d_silent))
             SafeModal::critical(
                     (ApplicationWindow *)parent(), tr("Fit Error"),
@@ -4683,6 +4690,10 @@ void Fit::fit()
         if (status == GSL_SUCCESS)
             status = GSL_EINVAL;
         par.assign(d_p, std::numeric_limits<double>::quiet_NaN());
+        d_convergence = Failed;
+        const QString reason = failureReason();
+        if (!reason.isEmpty())
+            d_fit_notes << reason;
     }
 
     storeCustomFitResults(par);
@@ -4730,9 +4741,11 @@ void Fit::fit()
 
 void Fit::scriptError(const QString &message, const QString &script_name, int line_number)
 {
-    if (!isNonInteractiveFit(parent(), d_silent))
-        SafeModal::critical(qobject_cast<QWidget *>(parent()), tr("Input function error"),
-                            QString("%1:%2\n").arg(script_name).arg(line_number) + message);
+    if (isNonInteractiveFit(parent(), d_silent))
+        return;
+    d_formula_error_shown = true;
+    SafeModal::critical(qobject_cast<QWidget *>(parent()), tr("Input function error"),
+                        QString("%1:%2\n").arg(script_name).arg(line_number) + message);
 }
 
 int Fit::evaluate_f(const gsl_vector *x, gsl_vector *f)

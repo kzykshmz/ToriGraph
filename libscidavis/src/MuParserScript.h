@@ -34,6 +34,7 @@
 #include "QStringStdString.h"
 #include <QtCore/QHash>
 #include <QtCore/QMap>
+#include <QtCore/QSet>
 #include <QtCore/QVector>
 #include <muParser.h>
 #include <functional>
@@ -102,8 +103,11 @@ public slots:
     {
         return setDouble(static_cast<double>(value), name);
     }
+    QStringList unsetVariables() const override;
 
 private:
+    //! A variable of this name takes the place of the constant (e, E, pi, ...).
+    void removeConstant(const QString &name);
     static double formulaCellValue(const Column *column, int row);
     static double *variableFactory(const mu::string_type::value_type *name, void *self);
     static double tableColumnFunction(const mu::string_type::value_type *columnPath);
@@ -162,6 +166,7 @@ private:
     QMap<QString, double> m_variables;
     double *m_lastSet = nullptr; // the variable setDouble() was last called for
     QByteArray m_lastSetName;
+    QSet<QString> m_foundVariables; // made by variableFactory() and not set since
     QHash<const Column *, CachedColumnStats> m_columnStatsCache;
 
     static MuParserScript *s_currentInstance;

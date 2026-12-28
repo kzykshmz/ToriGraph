@@ -2885,6 +2885,28 @@ bool FitDialog::performFit(int maxIterationsOverride)
     d_fitter->fit();
     if (!self || !d_fitter)
         return false;
+    if (d_fitter->results().empty() || !(d_fitter->chiSquare() >= 0.0)) {
+        // There is no result: the start values stay in the table for another try.
+        if (lblFitStatus)
+            lblFitStatus->setText(tr("Fit failed"));
+        // In the other states Fit::fit() has told the reason already.
+        if ((d_fitter->convergenceState() == Fit::Failed || isStepIter)
+            && !d_fitter->formulaErrorShown()
+            && (!app || !app->isHeadlessMode())
+            && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
+            const QStringList reasons = QStringList(d_fitter->convergenceMessage())
+                    + d_fitter->fitNotes();
+            SafeModal::warning(msgParent.data(), tr("Fit Warning"),
+                               reasons.join(QLatin1Char('\n')).trimmed());
+            if (!self)
+                return false;
+        }
+        delete d_fitter;
+        d_fitter = 0;
+        activeFitter = nullptr;
+        rollbackCreatedPlot();
+        return false;
+    }
     // F11: remember the built-in model for the "Recently used" list
     if (!isStepIter && boxUseBuiltIn->isChecked()
         && (categoryBox->currentRow() == 1 || categoryBox->currentRow() >= 4)

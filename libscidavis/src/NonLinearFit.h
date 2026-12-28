@@ -66,6 +66,7 @@ public:
 private:
     bool calculateFitCurveData(const std::vector<double> &, std::vector<double> &,
                                std::vector<double> &) override;
+    QString failureReason() override;
     void init();
     QString d_model_name;
 };

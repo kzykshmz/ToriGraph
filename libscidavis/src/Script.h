@@ -116,6 +116,8 @@ public slots:
     virtual bool setQObject(QObject *, const char *) { return false; }
     virtual bool setInt(int, const char *) { return false; }
     virtual bool setDouble(double, const char *) { return false; }
+    //! Names used in the code that have no value: neither set from outside nor assigned in the code
+    virtual QStringList unsetVariables() const { return QStringList(); }
 
 signals:
     //! This is emitted whenever the code to be executed by exec() and eval() is changed.

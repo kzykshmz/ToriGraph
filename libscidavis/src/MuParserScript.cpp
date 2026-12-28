@@ -217,7 +217,31 @@ MuParserScript::MuParserScript(ScriptingEnv *environment, const QString &code, Q
 double *MuParserScript::variableFactory(const mu::string_type::value_type *name, void *self)
 {
     MuParserScript *me = static_cast<MuParserScript *>(self);
+    me->m_foundVariables.insert(QStringFromString(name));
     return me->m_variables.insert(QStringFromString(name), NAN).operator->();
+}
+
+QStringList MuParserScript::unsetVariables() const
+{
+    QStringList names;
+    for (const QString &name : m_foundVariables) {
+        const QRegularExpression assigned(QStringLiteral("\\b") + QRegularExpression::escape(name)
+                                          + QStringLiteral("\\s*=(?!=)"));
+        if (!Code.contains(assigned))
+            names << name;
+    }
+    names.sort();
+    return names;
+}
+
+void MuParserScript::removeConstant(const QString &name)
+{
+    mu::valmap_type constants = m_parser.GetConst();
+    if (!constants.erase(toString<mu::string_type>(name)))
+        return;
+    m_parser.ClearConst();
+    for (const auto &constant : constants)
+        m_parser.DefineConst(constant.first, constant.second);
 }
 
 /**
@@ -241,6 +265,7 @@ bool MuParserScript::setDouble(double value, const char *name)
         // variable is not known yet
         entry = m_variables.insert(baName, value);
         try {
+            removeConstant(baName);
             m_parser.DefineVar(toString<mu::string_type>(baName).c_str(), entry.operator->());
         } catch (mu::ParserError &e) {
             m_variables.erase(entry);
@@ -250,6 +275,7 @@ bool MuParserScript::setDouble(double value, const char *name)
     } else
         // variable is known and only needs to be updated
         *entry = value;
+    m_foundVariables.remove(baName);
     m_lastSet = entry.operator->();
     m_lastSetName = name;
     return true;
@@ -1684,6 +1710,11 @@ bool MuParserScript::compile(bool asFunction)
     }
 
     try {
+        // "E=70, E*x": the formula of a fit curve sets its parameters this way.
+        static const QRegularExpression assignment(
+                QStringLiteral("(?:^|,)\\s*(\\w+)\\s*=(?!=)"));
+        for (auto it = assignment.globalMatch(intermediate); it.hasNext();)
+            removeConstant(it.next().captured(1));
         m_parser.SetExpr(toString<mu::string_type>(intermediate));
     } catch (mu::ParserError &e) {
         emit_error(formatMuParserError(e), 0);
