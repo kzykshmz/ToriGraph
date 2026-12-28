@@ -927,6 +927,7 @@ Matrix *ApplicationWindow::gridXyzColumns(Table *t, int xCol, int yCol, int zCol
     // Distances are relative to the range of each axis, so that the map does not depend on the
     // units of X and Y.
     const double xSpan = xMax - xMin, ySpan = yMax - yMin;
+    std::vector<double> cells(size_t(gridN) * size_t(gridN));
     for (int r = 0; r < gridN; ++r) {
         const double gy = yMin + r * ySpan / (gridN - 1);
         for (int c = 0; c < gridN; ++c) {
@@ -944,9 +945,10 @@ Matrix *ApplicationWindow::gridXyzColumns(Table *t, int xCol, int yCol, int zCol
                 wSum += 1.0 / d2;
                 wzSum += zs.at(i) / d2;
             }
-            m->setCell(r, c, exact >= 0 ? zs.at(exact) : wzSum / wSum);
+            cells[size_t(r) * size_t(gridN) + size_t(c)] = exact >= 0 ? zs.at(exact) : wzSum / wSum;
         }
     }
+    m->replaceCells(cells);
     m->notifyChanges();
     return m;
 }
@@ -1038,6 +1040,7 @@ void ApplicationWindow::plotPareto()
 
     QStringList names;
     double runningSum = 0.0;
+    ScopedColumnFill fill(paretoTable->columns());
     for (int i = 0; i < items.size(); ++i) {
         runningSum += items[i].value;
         double cumPct = (runningSum / totalSum) * 100.0;
@@ -1047,6 +1050,7 @@ void ApplicationWindow::plotPareto()
         paretoTable->column(3)->setTextAt(i, items[i].name);
         names << items[i].name;
     }
+    fill.finish();
 
     QStringList barCols;
     barCols << paretoTable->colName(1);
@@ -1164,6 +1168,7 @@ void ApplicationWindow::plotQQ()
     qqTable->setColName(2, "Normal_Ref_Line");
     qqTable->setColPlotDesignation(2, SciDAVis::Y);
 
+    ScopedColumnFill fill(qqTable->columns());
     for (int i = 0; i < n; ++i) {
         const double p = (i + 1.0 - 0.375) / (n + 0.25);
         const double z = inverseStandardNormalCDF(p);
@@ -1172,6 +1177,7 @@ void ApplicationWindow::plotQQ()
         qqTable->setCell(i, 1, vals[i]);
         qqTable->setCell(i, 2, refY);
     }
+    fill.finish();
 
     QStringList plotCols;
     plotCols << qqTable->colName(1);
@@ -1263,10 +1269,12 @@ void ApplicationWindow::plotTernary()
     ternTable->setColName(1, "Ternary_Y");
     ternTable->setColPlotDesignation(1, SciDAVis::Y);
 
+    ScopedColumnFill fill(ternTable->columns());
     for (int i = 0; i < ternaryPts.size(); ++i) {
         ternTable->setCell(i, 0, ternaryPts[i].x());
         ternTable->setCell(i, 1, ternaryPts[i].y());
     }
+    fill.finish();
 
     QStringList plotCols;
     plotCols << ternTable->colName(1);

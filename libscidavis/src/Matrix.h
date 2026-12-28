@@ -179,6 +179,8 @@ public slots:
     void setCell(int row, int col, double value);
     //! Set the value of all cells
     void setCells(const QVector<qreal> &);
+    //! Set all cells (row by row) in one Undo command with one modifiedWindow()
+    void replaceCells(const std::vector<double> &rowMajor);
 
     /*!
      * \brief Return the text format code ('e', 'f', ...)

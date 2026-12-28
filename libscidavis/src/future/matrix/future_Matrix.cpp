@@ -398,19 +398,22 @@ void Matrix::pasteIntoSelection()
             cols = last_col - first_col + 1;
             const QVector<bool> decimalComma =
                     AsciiTableImportFilter::decimalCommaColumns(cell_texts, input_col_count);
+            QVector<QVector<qreal>> columns = d_matrix_private->allColumns();
             for (int r = 0; r < rows && r < input_row_count; r++) {
                 for (int c = 0; c < cols && c < input_col_count; c++) {
                     if (d_view->isCellSelected(first_row + r, first_col + c)
-                        && (c < cell_texts.at(r).count())) {
+                        && (c < cell_texts.at(r).count()) && first_row + r < rowCount()
+                        && first_col + c < columnCount()) {
                         const QString token = cell_texts.at(r).at(c).trimmed();
                         // an empty cell or a text is a missing value, not 0
                         double val = 0.0;
                         const bool ok = parseCellText(token, val, decimalComma.value(c));
-                        setCell(first_row + r, first_col + c,
-                                ok ? val : std::numeric_limits<double>::quiet_NaN());
+                        columns[first_col + c][first_row + r] =
+                                ok ? val : std::numeric_limits<double>::quiet_NaN();
                     }
                 }
             }
+            exec(new MatrixReplaceCellsCmd(d_matrix_private, columns));
         }
     }
     endMacro();
@@ -534,11 +537,13 @@ void Matrix::clearSelectedRows()
 
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: clear selected rows(s)").arg(name()));
+    QVector<QVector<qreal>> columns = d_matrix_private->allColumns();
     for (int i = first; i <= last; i++) {
         if (d_view->isRowSelected(i))
-            for (int j = 0; j < columnCount(); j++)
-                exec(new MatrixSetCellValueCmd(d_matrix_private, i, j, 0.0));
+            for (int j = 0; j < columns.size(); j++)
+                columns[j][i] = 0.0;
     }
+    exec(new MatrixReplaceCellsCmd(d_matrix_private, columns));
     endMacro();
     RESET_CURSOR;
 }
@@ -558,10 +563,12 @@ void Matrix::clearSelectedCells()
 
     WAIT_CURSOR;
     beginMacro(tr("%1: clear selected cell(s)").arg(name()));
+    QVector<QVector<qreal>> columns = d_matrix_private->allColumns();
     for (int i = first_row; i <= last_row; i++)
         for (int j = first_col; j <= last_col; j++)
             if (d_view->isCellSelected(i, j))
-                exec(new MatrixSetCellValueCmd(d_matrix_private, i, j, 0.0));
+                columns[j][i] = 0.0;
+    exec(new MatrixReplaceCellsCmd(d_matrix_private, columns));
     endMacro();
     RESET_CURSOR;
 }
@@ -1086,6 +1093,20 @@ void Matrix::setCells(const QVector<qreal> &data)
     d_matrix_private->setCells(data);
 }
 
+void Matrix::replaceCells(const std::vector<double> &rowMajor)
+{
+    const int rows = rowCount(), cols = columnCount();
+    if (rows < 1 || cols < 1 || rowMajor.size() != size_t(rows) * size_t(cols))
+        return;
+    QVector<QVector<qreal>> columns(cols, QVector<qreal>(rows));
+    for (int c = 0; c < cols; ++c) {
+        qreal *column = columns[c].data();
+        for (int r = 0; r < rows; ++r)
+            column[r] = rowMajor[size_t(r) * size_t(cols) + size_t(c)];
+    }
+    exec(new MatrixReplaceCellsCmd(d_matrix_private, columns));
+}
+
 void Matrix::dimensionsDialog()
 {
     bool ok;
@@ -1462,8 +1483,9 @@ bool Matrix::load(XmlStreamReader *reader)
             if (newF != formula())
                 setFormula(newF);
         }
+        // readCellElement() wrote the cells without Undo: one command keeps them for Redo
         if (!reader->hasError() && rowCount() > 0 && columnCount() > 0)
-            emit dataChanged(0, 0, rowCount() - 1, columnCount() - 1);
+            exec(new MatrixReplaceCellsCmd(d_matrix_private, d_matrix_private->allColumns()));
     } else // no matrix element
         reader->raiseError(tr("no matrix element found"));
 
@@ -1612,7 +1634,9 @@ bool Matrix::readCellElement(XmlStreamReader *reader)
         reader->raiseError(tr("invalid cell value"));
         return false;
     }
-    setCell(row, col, value);
+    // no Undo command per cell (see load()): a matrix of 1000 x 1000 cells took 24 s
+    if (row >= 0 && row < rowCount() && col >= 0 && col < columnCount())
+        d_matrix_private->setCell(row, col, value);
 
     return true;
 }

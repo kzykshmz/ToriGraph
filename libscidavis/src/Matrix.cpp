@@ -213,6 +213,11 @@ void Matrix::setCells(const QVector<qreal> &data)
     d_future_matrix->setCells(data);
 }
 
+void Matrix::replaceCells(const std::vector<double> &rowMajor)
+{
+    d_future_matrix->replaceCells(rowMajor);
+}
+
 QString Matrix::text(int row, int col)
 {
     return d_future_matrix->text(row, col);
@@ -651,13 +656,9 @@ void Matrix::invert()
         return;
     }
 
-    // future::Matrix::setCells expects column-major flat layout (col * rows + row) or let's verify!
     this->blockSignals(true);
     d_future_matrix->beginMacro(tr("%1: invert").arg(name()));
-    for (int i = 0; i < n; ++i) {
-        for (int j = 0; j < n; ++j)
-            setCell(i, j, inv[size_t(i) * size_t(n) + size_t(j)]);
-    }
+    replaceCells(inv);
     d_future_matrix->endMacro();
     this->blockSignals(false);
 

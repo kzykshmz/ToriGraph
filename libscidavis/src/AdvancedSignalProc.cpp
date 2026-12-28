@@ -1851,7 +1851,7 @@ Matrix *AdvancedSignalProc::computeSTFT(ApplicationWindow *app, Graph *g,
     std::vector<double> frameBuf(static_cast<size_t>(W), 0.0);
     std::vector<double> unpacked(static_cast<size_t>(2 * W), 0.0);
 
-    mat->d_future_matrix->beginMacro(trSig("Compute STFT"));
+    std::vector<double> cells(static_cast<size_t>(nFreqs) * static_cast<size_t>(nFrames));
     for (int f = 0; f < nFrames; ++f) {
         const int startIdx = f * H;
         for (int m = 0; m < W; ++m) {
@@ -1869,10 +1869,10 @@ Matrix *AdvancedSignalProc::computeSTFT(ApplicationWindow *app, Graph *g,
             double mag = std::hypot(re, im) * normFactor;
             if (k == 0 || (W % 2 == 0 && k == W / 2))
                 mag *= 0.5;
-            mat->setCell(k, f, mag);
+            cells[static_cast<size_t>(k) * static_cast<size_t>(nFrames) + static_cast<size_t>(f)] = mag;
         }
     }
-    mat->d_future_matrix->endMacro();
+    mat->replaceCells(cells);
 
     gsl_fft_real_wavetable_free(realWt);
     gsl_fft_real_workspace_free(realWs);
@@ -2005,7 +2005,7 @@ Matrix *AdvancedSignalProc::waveletCWT(ApplicationWindow *app, Graph *g,
     const double omega0 = 6.0;
     std::vector<double> prodBuf(2 * nFft, 0.0);
 
-    mat->d_future_matrix->beginMacro(trSig("Compute Wavelet CWT"));
+    std::vector<double> cells(static_cast<size_t>(nScales) * n);
     for (int r = 0; r < nScales; ++r) {
         const double frac = static_cast<double>(r) / static_cast<double>(std::max(1, nScales - 1));
         const double scale = sMin * std::pow(sMax / sMin, frac);
@@ -2044,10 +2044,10 @@ Matrix *AdvancedSignalProc::waveletCWT(ApplicationWindow *app, Graph *g,
 
         for (size_t c = 0; c < n; ++c) {
             const double mag = std::hypot(prodBuf[2 * c], prodBuf[2 * c + 1]);
-            mat->setCell(r, static_cast<int>(c), mag);
+            cells[static_cast<size_t>(r) * n + c] = mag;
         }
     }
-    mat->d_future_matrix->endMacro();
+    mat->replaceCells(cells);
 
     gsl_fft_complex_wavetable_free(wt);
     gsl_fft_complex_workspace_free(ws);
@@ -2335,17 +2335,17 @@ Matrix *AdvancedSignalProc::fft2D(ApplicationWindow *app, Matrix *srcMatrix,
     outMat->setCoordinates(outXStart, outXEnd, outYStart, outYEnd);
 
     const bool outputSignedReal = (inverse || outputMode == Fft2DComplexReIm);
-    outMat->d_future_matrix->beginMacro(inverse ? trSig("2D IFFT") : trSig("2D FFT"));
+    std::vector<double> cells(R * C);
     for (size_t r = 0; r < R; ++r) {
         for (size_t c = 0; c < C; ++c) {
             const size_t idx = 2 * (r * C + c);
             const double val = outputSignedReal
                     ? grid[idx]
                     : std::hypot(grid[idx], grid[idx + 1]);
-            outMat->setCell(static_cast<int>(r), static_cast<int>(c), val);
+            cells[r * C + c] = val;
         }
     }
-    outMat->d_future_matrix->endMacro();
+    outMat->replaceCells(cells);
 
     if (outAuxMatrix
         && (outputMode == Fft2DComplexReIm || (!inverse && outputMode == Fft2DMagnitudeAndPhase))) {
@@ -2354,17 +2354,16 @@ Matrix *AdvancedSignalProc::fft2D(ApplicationWindow *app, Matrix *srcMatrix,
                 : QStringLiteral("FFT2DPhase");
         if (Matrix *auxMat = app->newMatrix(uniqueWinName(app, auxPrefix), rows, cols)) {
             auxMat->setCoordinates(outXStart, outXEnd, outYStart, outYEnd);
-            auxMat->d_future_matrix->beginMacro(inverse ? trSig("2D IFFT") : trSig("2D FFT"));
             for (size_t r = 0; r < R; ++r) {
                 for (size_t c = 0; c < C; ++c) {
                     const size_t idx = 2 * (r * C + c);
                     const double auxVal = (outputMode == Fft2DComplexReIm)
                             ? grid[idx + 1]
                             : std::atan2(grid[idx + 1], grid[idx]);
-                    auxMat->setCell(static_cast<int>(r), static_cast<int>(c), auxVal);
+                    cells[r * C + c] = auxVal;
                 }
             }
-            auxMat->d_future_matrix->endMacro();
+            auxMat->replaceCells(cells);
             *outAuxMatrix = auxMat;
         }
     }
@@ -4108,10 +4107,7 @@ Matrix *AdvancedSignalProc::filterMatrix2D(ApplicationWindow *app, Matrix *srcMa
     }
 
     targetMat->d_future_matrix->beginMacro(QObject::tr("2D Matrix Filter"));
-    for (int r = 0; r < rows; ++r) {
-        for (int c = 0; c < cols; ++c)
-            targetMat->setCell(r, c, dst[static_cast<size_t>(r * cols + c)]);
-    }
+    targetMat->replaceCells(dst);
     targetMat->d_future_matrix->endMacro();
 
     if (inPlace && app) {

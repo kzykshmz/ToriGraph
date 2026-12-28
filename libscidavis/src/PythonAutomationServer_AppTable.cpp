@@ -8203,8 +8203,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             applyDefaultNumericFormat6g(t, c);
             col->clearValidity();
             col->replaceValues(0, colVec);
-            for (int ir : invalidRows)
-                col->setInvalid(ir, true);
+            setRowsInvalid(col, 0, invalidRows);
             t->setColPlotDesignation(c, SciDAVis::Y);
         }
         outResult = serializeTableInfo(t);

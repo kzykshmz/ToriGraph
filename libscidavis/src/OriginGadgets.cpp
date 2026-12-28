@@ -6977,6 +6977,7 @@ Table *ImageProfileGadgetTool::extractProfilesToTableAndGraph(bool createGraph)
 
     auto writeProfile = [&](int col, const auto &profile) {
         const int n = profile.size();
+        const ScopedColumnFill fill({ t->column(col), t->column(col + 1) });
         QVector<qreal> pos(n), val(n);
         for (int r = 0; r < n; ++r) {
             pos[r] = profile[r].x();

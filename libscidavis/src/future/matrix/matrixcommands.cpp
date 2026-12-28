@@ -629,3 +629,37 @@ void MatrixSetCellsCmd::undo()
 {
     d_private_obj->setCells(d_first_row, d_first_column, d_old_values);
 }
+
+///////////////////////////////////////////////////////////////////////////
+// class MatrixReplaceCellsCmd
+///////////////////////////////////////////////////////////////////////////
+MatrixReplaceCellsCmd::MatrixReplaceCellsCmd(future::Matrix::Private *private_obj,
+                                             const QVector<QVector<qreal>> &columns,
+                                             QUndoCommand *parent)
+    : QUndoCommand(parent), d_private_obj(private_obj), d_columns(columns)
+{
+    setText(QObject::tr("%1: set values for multiple cells").arg(d_private_obj->name()));
+}
+
+void MatrixReplaceCellsCmd::redo()
+{
+    const int last_row = d_private_obj->rowCount() - 1;
+    d_private_obj->blockChangeSignals(true);
+    for (int col = 0; col < d_columns.size(); col++) {
+        const QVector<qreal> before = d_private_obj->columnCells(col, 0, last_row);
+        if (before.constData() == d_columns.at(col).constData())
+            continue; // an unchanged column, shared with the matrix: needs no memory
+        d_private_obj->setColumnCells(col, 0, last_row, d_columns.at(col));
+        d_columns[col] = before;
+    }
+    d_private_obj->blockChangeSignals(false);
+    d_private_obj->emitDataChanged(0, 0, last_row, d_columns.size() - 1);
+}
+
+void MatrixReplaceCellsCmd::undo()
+{
+    redo(); // swaps the cells back
+}
+///////////////////////////////////////////////////////////////////////////
+// end of class MatrixReplaceCellsCmd
+///////////////////////////////////////////////////////////////////////////

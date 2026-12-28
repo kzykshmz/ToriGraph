@@ -13,17 +13,22 @@
 #include "Convolution.h"
 #include "Correlation.h"
 #include "CurveMathTools.h"
+#include "ExtraPlotTypes.h"
 #include "FFT.h"
 #include "FFTDialog.h"
 #include "Graph.h"
 #include "FunctionCurve.h"
 #include "GraphStatsAndSurfaceFit.h"
 #include "Legend.h"
+#include "Matrix.h"
 #include "MultiLayer.h"
 #include "Plot.h"
 #include "Table.h"
 #include "TranslateCurveTool.h"
+#include "core/Project.h"
 #include "core/column/Column.h"
+#include "lib/XmlStreamReader.h"
+#include "matrix/future_Matrix.h"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -39,10 +44,13 @@
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QTimer>
+#include <QUndoStack>
+#include <QXmlStreamWriter>
 #include <qwt_plot_canvas.h>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -115,6 +123,36 @@ std::pair<double, int> spectrum224(ApplicationWindow *mw, FFT &fft)
             return { t->column(0)->valueAt(2) - t->column(0)->valueAt(1), t->numRows() };
     }
     return { 0.0, 0 };
+}
+
+int commands224(const QUndoCommand *cmd)
+{
+    int n = 1;
+    for (int i = 0; i < cmd->childCount(); ++i)
+        n += commands224(cmd->child(i));
+    return n;
+}
+
+// Number of undo commands, those inside of macros included, that run() leaves behind.
+template<class Run>
+int undoCommands224(ApplicationWindow *mw, const Run &run)
+{
+    QUndoStack *stack = mw->project()->undoStack();
+    stack->clear();
+    run();
+    int n = 0;
+    for (int i = 0; i < stack->count(); ++i)
+        n += commands224(stack->command(i));
+    return n;
+}
+
+std::vector<double> cells224(Matrix *m)
+{
+    std::vector<double> v;
+    for (int r = 0; m && r < m->numRows(); ++r)
+        for (int c = 0; c < m->numCols(); ++c)
+            v.push_back(m->cell(r, c));
+    return v;
 }
 
 void mouse224(QWidget *w, QEvent::Type type, const QPoint &pos)
@@ -489,6 +527,312 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
         check224(two.contains("#1: Y = 5\n") && two.contains("#2: Y = 9\n"),
                  qPrintable("224i: Y at 5 on both branches, got " + two));
         check224(lookup(line, 5.0).contains("Y(X = 5) = 10"), "224i: Y at 5 on a single branch");
+    }
+
+    // 224j: a result matrix is written in one step, not with one undo command and one update of
+    // every window per cell (a filter of a 700 x 700 image took 34 s).
+    {
+        const int rows = 40, cols = 60; // 2400 cells
+        const int fewCommands = 200;
+        std::vector<double> ramp;
+        Matrix *src = mw->newMatrix("S224Ramp", rows, cols);
+        src->setCoordinates(1.0, cols, 1.0, rows);
+        for (int r = 0; r < rows; ++r) {
+            for (int c = 0; c < cols; ++c) {
+                ramp.push_back(1000.0 * r + c);
+                src->setCell(r, c, ramp.back());
+            }
+        }
+        QUndoStack *stack = mw->project()->undoStack();
+        const auto report = [&](const char *what, int n) {
+            check224(n > 0 && n < fewCommands,
+                     qPrintable(QString("224j: %1 used %2 undo commands").arg(what).arg(n)));
+        };
+
+        Matrix *res = nullptr;
+        report("median filter", undoCommands224(mw, [&]() {
+            res = AdvancedSignalProc::filterMatrix2D(mw, src, AdvancedSignalProc::FilterMedian2D);
+        }));
+        bool inside = res && res->numRows() == rows && res->numCols() == cols;
+        for (int r = 1; inside && r < rows - 1; ++r)
+            for (int c = 1; c < cols - 1; ++c)
+                inside = inside && res->cell(r, c) == 1000.0 * r + c;
+        check224(inside, "224j: the median of a ramp is the ramp");
+
+        // in place: one undo step gives the old cells back, redo the new ones
+        src->setCell(5, 7, 1e6);
+        const std::vector<double> before = cells224(src);
+        report("filter in place", undoCommands224(mw, [&]() {
+            AdvancedSignalProc::filterMatrix2D(mw, src, AdvancedSignalProc::FilterMedian2D, 1.5, 1,
+                                               true);
+        }));
+        const std::vector<double> after = cells224(src);
+        check224(after[5 * cols + 7] < 1e5 && stack->count() == 1, "224j: filter in place");
+        stack->undo();
+        check224(cells224(src) == before, "224j: undo of the filter");
+        stack->redo();
+        check224(cells224(src) == after, "224j: redo of the filter");
+        stack->undo();
+        src->setCell(5, 7, ramp[5 * cols + 7]);
+
+        Matrix *re = nullptr, *im = nullptr;
+        report("2D FFT", undoCommands224(mw, [&]() {
+            re = AdvancedSignalProc::fft2D(mw, src, false, false, nullptr, &im,
+                                           AdvancedSignalProc::Fft2DComplexReIm);
+        }));
+        double sum = 0.0, sumRow1 = 0.0;
+        for (int r = 0; r < rows; ++r)
+            for (int c = 0; c < cols; ++c) {
+                sum += ramp[size_t(r * cols + c)];
+                sumRow1 += ramp[size_t(r * cols + c)] * std::cos(2.0 * M_PI * r / rows);
+            }
+        check224(re && im && std::fabs(re->cell(0, 0) - sum) < 1e-6 * sum
+                         && std::fabs(re->cell(1, 0) - sumRow1) < 1e-6 * sum,
+                 "224j: coefficients of the 2D FFT");
+        report("inverse 2D FFT", undoCommands224(mw, [&]() {
+            Matrix *back = AdvancedSignalProc::fft2D(mw, re, true, false, im, nullptr,
+                                                     AdvancedSignalProc::Fft2DComplexReIm);
+            check224(near224(cells224(back), ramp, 1e-6), "224j: the inverse FFT gives the image");
+        }));
+
+        GraphStatsAndSurfaceFit::SurfaceFitResult plane;
+        report("surface fit", undoCommands224(mw, [&]() {
+            plane = GraphStatsAndSurfaceFit::fitSurfaceMatrix(mw, src,
+                                                              GraphStatsAndSurfaceFit::Plane2D);
+        }));
+        check224(near224(cells224(plane.fittedMatrix), ramp, 1e-3), "224j: fitted plane");
+
+        const int n = 400;
+        std::vector<double> t(n), y(n);
+        for (int i = 0; i < n; ++i) {
+            t[size_t(i)] = 0.01 * i;
+            y[size_t(i)] = std::sin(2.0 * M_PI * 10.0 * t[size_t(i)]);
+        }
+        Graph *g = plot224(mw, table224(mw, "S224Tone", { "X", "Y" }, n, { t, y }), "Y");
+        Matrix *stft = nullptr, *cwt = nullptr;
+        report("STFT", undoCommands224(mw, [&]() {
+            stft = AdvancedSignalProc::computeSTFT(mw, g, "S224Tone_Y", 64, 4, false);
+        }));
+        report("CWT", undoCommands224(mw, [&]() {
+            cwt = AdvancedSignalProc::waveletCWT(mw, g, "S224Tone_Y", 16,
+                                                 AdvancedSignalProc::Morlet, false);
+        }));
+        for (Matrix *m : { stft, cwt }) { // a tone: some rows are strong, others next to zero
+            double weakest = 1e300, strongest = 0.0;
+            for (int r = 0; m && r < m->numRows(); ++r) {
+                const double v = std::fabs(m->cell(r, m->numCols() / 2));
+                weakest = std::min(weakest, v);
+                strongest = std::max(strongest, v);
+            }
+            check224(m && strongest > 10.0 * weakest, "224j: STFT / CWT of a tone");
+        }
+
+        // 'Invert' of a square matrix, and a matrix read from a project while undo is recorded
+        const int k = 45;
+        Matrix *sq = mw->newMatrix("S224Square", k, k);
+        std::vector<double> inverse;
+        for (int r = 0; r < k; ++r)
+            for (int c = 0; c < k; ++c) {
+                sq->setCell(r, c, c == (r + 1) % k ? r + 1.0 : 0.0);
+                inverse.push_back(r == (c + 1) % k ? 1.0 / (c + 1.0) : 0.0);
+            }
+        report("matrix inversion", undoCommands224(mw, [&]() { sq->invert(); }));
+        check224(near224(cells224(sq), inverse, 1e-12), "224j: inverse matrix");
+
+        QString xml;
+        QXmlStreamWriter writer(&xml);
+        src->d_future_matrix->save(&writer);
+        Matrix *read = mw->newMatrix("S224Read", 3, 3);
+        report("reading a matrix", undoCommands224(mw, [&]() {
+            stack->beginMacro("read");
+            XmlStreamReader reader(xml);
+            while (!reader.atEnd() && !reader.isStartElement())
+                reader.readNext();
+            check224(read->d_future_matrix->load(&reader), "224j: read a matrix");
+            stack->endMacro();
+        }));
+        check224(cells224(read) == ramp, "224j: cells of the matrix that was read");
+        stack->undo();
+        check224(read->numRows() == 3 && read->numCols() == 3, "224j: undo of the reading");
+        stack->redo();
+        check224(cells224(read) == ramp, "224j: redo of the reading");
+
+        Table *tab = nullptr;
+        mw->activateSubWindow(src);
+        report("matrix to table", undoCommands224(mw, [&]() { tab = mw->convertMatrixToTable(); }));
+        check224(tab && tab->numRows() == rows && tab->numCols() == cols
+                         && tab->cell(39, 59) == ramp.back() && tab->cell(7, 0) == 7000.0,
+                 "224j: matrix to table");
+    }
+
+    // 224k: the same for result sheets, which had one undo command per cell.
+    {
+        const int n = 300;
+        std::vector<double> state, score, b, x, group;
+        for (int i = 0; i < n; ++i) {
+            const double noise = std::fmod(i * 0.6180339887, 1.0);
+            state.push_back(i % 2);
+            score.push_back(10.0 + i % 2 + 3.0 * noise);
+            b.push_back(score.back() + 0.1 * std::fmod(i * 0.414213562, 1.0));
+            x.push_back(1.0 + std::fmod(i * 0.7320508, 1.0));
+            group.push_back(i % 3);
+        }
+        Table *t = table224(mw, "S224Bulk", { "State", "Score", "B", "X", "Group", "R" }, n,
+                            { state, score, b, x, group, { 1.0 } });
+        const auto result = [&](const char *what, const std::function<void()> &run) {
+            const QList<MyWidget *> before = mw->windowsList();
+            const int cmds = undoCommands224(mw, run);
+            // The report tables around the data have some cells of their own.
+            check224(cmds > 0 && cmds < 200,
+                     qPrintable(QString("224k: %1 used %2 undo commands").arg(what).arg(cmds)));
+            QList<Table *> made;
+            for (MyWidget *w : mw->windowsList())
+                if (auto *res = before.contains(w) ? nullptr : qobject_cast<Table *>(w))
+                    made << res;
+            return made;
+        };
+        const auto withRows = [](const QList<Table *> &tables, int rows) -> Table * {
+            for (Table *res : tables)
+                if (res->numRows() == rows)
+                    return res;
+            return nullptr;
+        };
+        using Stats = GraphStatsAndSurfaceFit;
+
+        double auc = 0.0;
+        const QList<Table *> roc = result("ROC", [&]() {
+            Stats::plotROCCurve(mw, t, "S224Bulk_State", "S224Bulk_Score", &auc);
+        });
+        check224(auc > 0.6 && roc.size() == 1 && roc[0]->numRows() > n / 2, "224k: ROC table");
+        result("Kaplan-Meier", [&]() {
+            Stats::plotKaplanMeier(mw, t, "S224Bulk_Score", "S224Bulk_State", "S224Bulk_Group");
+        });
+        Table *scores = nullptr;
+        result("PCA", [&]() {
+            Stats::runPCAAndBiplot(mw, t, { "S224Bulk_Score", "S224Bulk_B", "S224Bulk_X" },
+                                   &scores);
+        });
+        check224(scores && scores->numRows() >= n, "224k: PCA scores");
+
+        Table *ba = withRows(result("Bland-Altman", [&]() {
+            Stats::plotBlandAltman(mw, t, "S224Bulk_Score", "S224Bulk_B");
+        }), n);
+        std::vector<double> mean, diff;
+        for (int i = 0; i < n; ++i) {
+            mean.push_back(0.5 * (score[size_t(i)] + b[size_t(i)]));
+            diff.push_back(score[size_t(i)] - b[size_t(i)]);
+        }
+        check224(ba && near224(values224(ba, 0), mean, 1e-12)
+                         && near224(values224(ba, 1), diff, 1e-12),
+                 "224k: Bland-Altman table");
+
+        result("Weibull", [&]() { Stats::plotWeibullProbability(mw, t, "S224Bulk_Score"); });
+        result("k-means", [&]() {
+            Stats::runKMeansClustering(mw, t, { "S224Bulk_Score", "S224Bulk_X" }, 3);
+        });
+        std::vector<double> sorted = score;
+        std::sort(sorted.begin(), sorted.end());
+        Table *prob = withRows(result("probability plot", [&]() {
+            ExtraPlotTypes::plotProbability(mw, t, "S224Bulk_Score", ExtraPlotTypes::Gumbel,
+                                            ExtraPlotTypes::MeanRank);
+        }), n);
+        check224(prob && near224(values224(prob, 0), sorted, 0.0)
+                         && prob->text(2, 4).isEmpty() && !prob->text(1, 4).isEmpty(),
+                 "224k: table of the probability plot");
+
+        const int cols = t->numCols();
+        result("convolution", [&]() {
+            Convolution conv(mw, t, "S224Bulk_Score", "S224Bulk_R"); // R = 1: no change
+            conv.run();
+        });
+        std::vector<double> convolved = values224(t, cols + 1);
+        convolved.resize(size_t(n));
+        check224(t->numCols() == cols + 2 && t->cell(9, cols) == 10.0
+                         && near224(convolved, score, 1e-9),
+                 "224k: convolution columns");
+        QUndoStack *stack = mw->project()->undoStack();
+        stack->undo();
+        check224(t->numCols() == cols, "224k: one undo removes the convolution");
+    }
+
+    // 224l: cells set one by one in a ScopedColumnFill give the same column as without it, in one
+    // undo step.
+    {
+        const auto write = [](Table *t) {
+            t->column(0)->setValueAt(1, 2.5);
+            t->column(0)->setInvalid(2, true);
+            t->column(0)->setValueAt(3, 7.0);
+            t->column(0)->setInvalid(3, true);
+            t->column(0)->setValueAt(3, 8.0);
+            t->setText(4, 0, "9.5");
+            t->setCell(0, 0, -1.0);
+            t->column(1)->setTextAt(0, "a");
+            t->setText(4, 1, "e");
+            t->column(2)->setDateTimeAt(1, QDateTime(QDate(2026, 12, 28), QTime(1, 2, 3)));
+            t->column(2)->setInvalid(4, true);
+        };
+        const auto shown = [](Table *t) {
+            QStringList s;
+            for (int c = 0; c < 4; ++c)
+                for (int r = 0; r < t->numRows(); ++r)
+                    s << (t->column(c)->isInvalid(r) ? QString("-") : t->text(r, c));
+            return s;
+        };
+        const auto make = [&](const char *name) {
+            Table *t = table224(mw, name, { "N", "T", "D", "U" }, 5,
+                                { { 1, 2, 3, 4, 5 }, {}, {}, { 5, 4, 3, 2, 1 } });
+            t->column(1)->setColumnMode(SciDAVis::ColumnMode::Text);
+            t->column(2)->setColumnMode(SciDAVis::ColumnMode::DateTime);
+            return t;
+        };
+        Table *one = make("S224One"), *bulk = make("S224Fill");
+        write(one);
+        const QStringList before = shown(bulk);
+        int changes = 0;
+        for (int c = 0; c < 4; ++c)
+            QObject::connect(bulk->column(c), &Column::dataChanged, bulk, [&]() { ++changes; });
+        QUndoStack *stack = mw->project()->undoStack();
+        stack->clear();
+        stack->beginMacro("fill");
+        {
+            ScopedColumnFill fill(bulk->columns());
+            const ScopedColumnFill nested(bulk->columns()); // no effect
+            write(bulk);
+            check224(shown(bulk) == before && changes == 0, "224l: nothing changes while filling");
+            fill.finish();
+            check224(changes == 3, "224l: one change per written column");
+        }
+        stack->endMacro();
+        check224(shown(bulk) == shown(one) && shown(bulk) != before, "224l: same cells");
+        check224(commands224(stack->command(0)) == 4, "224l: one command per written column");
+        stack->undo();
+        check224(shown(bulk) == before, "224l: undo");
+        stack->redo();
+        check224(shown(bulk) == shown(one), "224l: redo");
+        bulk->column(0)->setValueAt(1, 3.5);
+        check224(bulk->cell(1, 0) == 3.5, "224l: a cell set afterwards is written at once");
+
+        // The mode change owns the container of the new mode: undoing the fill must not give it to
+        // another column (wrong cells after redo, then freed twice).
+        Column *u = bulk->column(3);
+        stack->clear();
+        u->setColumnMode(SciDAVis::ColumnMode::Text);
+        const QString converted = u->textAt(0);
+        {
+            ScopedColumnFill fill({ u });
+            u->setTextAt(0, "written");
+        }
+        stack->undo();
+        stack->undo();
+        check224(u->valueAt(0) == 5.0, "224l: undo of the fill and of the mode");
+        stack->redo();
+        check224(!converted.isEmpty() && u->textAt(0) == converted, "224l: redo of the mode");
+        stack->redo();
+        check224(u->textAt(0) == "written", "224l: redo of the fill after the mode");
+        stack->undo();
+        stack->undo();
+        stack->clear();
+        check224(u->valueAt(4) == 1.0, "224l: the cells without the undo history");
     }
 
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);

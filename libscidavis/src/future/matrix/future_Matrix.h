@@ -151,6 +151,12 @@ public:
     void setCell(int row, int col, double value);
     //! Set the value of all cells
     void setCells(const QVector<qreal> &data);
+    //! Set all cells (row by row) in one Undo command with one dataChanged()
+    /**
+     * setCell() is an Undo command and visits every open graph for each cell: 24 s for
+     * 1000 x 1000 cells.
+     */
+    void replaceCells(const std::vector<double> &rowMajor);
     //! Return the values in the given cells as double vector
     QVector<qreal> columnCells(int col, int first_row, int last_row);
     //! Set the values in the given cells from a double vector
@@ -422,6 +428,8 @@ public:
     void setCell(int row, int col, double value);
     //! Set the value of all cells
     void setCells(const QVector<qreal> &data);
+    //! All cells, one vector per column (shares the data with the matrix)
+    QVector<QVector<qreal>> allColumns() const { return d_data; }
     //! Return the values in the given cells as double vector
     QVector<qreal> columnCells(int col, int first_row, int last_row);
     //! Set the values in the given cells from a double vector

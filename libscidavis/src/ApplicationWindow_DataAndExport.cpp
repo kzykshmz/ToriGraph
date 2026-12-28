@@ -1019,12 +1019,14 @@ Table *ApplicationWindow::convertMatrixToTable()
     int cols = m->numCols();
 
     Table *w = new Table(scriptEnv, rows, cols, "", &d_workspace, 0);
+    ScopedColumnFill fill(w->columns());
     for (int i = 0; i < rows; i++) {
         for (int j = 0; j < cols; j++) {
             if (std::isfinite(m->cell(i, j))) // a missing value stays an empty cell
                 w->setCell(i, j, m->cell(i, j));
         }
     }
+    fill.finish();
 
     w->setName(generateUniqueName(defaultTableBaseName()));
     d_project->addChild(w->d_future_table);

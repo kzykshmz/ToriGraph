@@ -177,6 +177,7 @@ void Convolution::addResultCurve()
     d_table->addCol();
     d_table->addCol();
     std::vector<double> x_temp(nOut);
+    ScopedColumnFill fill({ d_table->column(cols), d_table->column(cols2) });
     for (size_t i = 0; i < nOut; i++) {
         double x = double(i + 1);
         x_temp[i] = x;
@@ -184,6 +185,7 @@ void Convolution::addResultCurve()
         d_table->column(cols)->setValueAt(static_cast<int>(i), x);
         d_table->column(cols2)->setValueAt(static_cast<int>(i), d_x[i]);
     }
+    fill.finish();
 
     QStringList l = d_table->colNames().filter(tr("Index"));
     QString id = QString::number((int)l.size() + 1);

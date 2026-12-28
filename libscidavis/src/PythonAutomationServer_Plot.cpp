@@ -4177,6 +4177,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         QStringList sortedLabels;
         sortedLabels.reserve(items.size());
         double runSum = 0.0;
+        ScopedColumnFill fill(pt->columns());
         for (int i = 0; i < items.size(); ++i) {
             runSum += items[i].val;
             pt->setCell(i, 0, i + 1);
@@ -4186,6 +4187,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 pt->column(3)->setTextAt(i, items[i].label);
             sortedLabels.append(items[i].label);
         }
+        fill.finish();
         MultiLayer *ml = d_app->multilayerPlot(pt, QStringList() << pt->colName(1),
                                                Graph::VerticalBars, 0, items.size() - 1);
         if (!ml)
@@ -4298,6 +4300,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         qt->setColPlotDesignation(1, SciDAVis::Y);
         qt->setColName(2, QStringLiteral("Normal_Ref_Line"));
         qt->setColPlotDesignation(2, SciDAVis::Y);
+        ScopedColumnFill fill(qt->columns());
         for (int i = 0; i < n; ++i) {
             const double p = (i + 1.0 - 0.375) / (n + 0.25);
             const double z = standardNormalInvCdf(p);
@@ -4305,6 +4308,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             qt->setCell(i, 1, vals[i]);
             qt->setCell(i, 2, mean + sd * z);
         }
+        fill.finish();
         MultiLayer *ml = d_app->multilayerPlot(qt, QStringList() << qt->colName(1), Graph::Scatter,
                                                0, n - 1);
         if (!ml)
@@ -4608,10 +4612,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         tt->setColPlotDesignation(0, SciDAVis::X);
         tt->setColName(1, QStringLiteral("Ternary_Y"));
         tt->setColPlotDesignation(1, SciDAVis::Y);
+        ScopedColumnFill fill(tt->columns());
         for (int i = 0; i < pts.size(); ++i) {
             tt->setCell(i, 0, pts[i].x());
             tt->setCell(i, 1, pts[i].y());
         }
+        fill.finish();
         MultiLayer *ml = d_app->multilayerPlot(tt, QStringList() << tt->colName(1), Graph::Scatter,
                                                0, pts.size() - 1);
         if (!ml)
@@ -4648,6 +4654,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             t->setColPlotDesignation(0, SciDAVis::X);
             t->setColName(1, QStringLiteral("R"));
             t->setColPlotDesignation(1, SciDAVis::Y);
+            const ScopedColumnFill fill(t->columns());
             for (int i = 0; i < nPts; ++i) {
                 t->setCell(i, 0, parseFiniteCoordDouble(thArr[i], QStringLiteral("theta")));
                 t->setCell(i, 1, parseFiniteCoordDouble(rArr[i], QStringLiteral("r")));

@@ -2334,6 +2334,7 @@ PiecewiseAndRobustFit::fitMultipleLinearRegression(ApplicationWindow *app, Table
             diagTbl->column(2)->setPlotDesignation(SciDAVis::Y);
 
             double minPred = yHat[0], maxPred = yHat[0];
+            ScopedColumnFill fill(diagTbl->columns());
             for (int i = 0; i < n; ++i) {
                 diagTbl->column(0)->setValueAt(i, yHat[size_t(i)]);
                 diagTbl->column(1)->setValueAt(i, yObs[size_t(i)]);
@@ -2341,6 +2342,7 @@ PiecewiseAndRobustFit::fitMultipleLinearRegression(ApplicationWindow *app, Table
                 minPred = std::min(minPred, yHat[size_t(i)]);
                 maxPred = std::max(maxPred, yHat[size_t(i)]);
             }
+            fill.finish();
 
             MultiLayer *ml = app->newGraph(
                     app->generateUniqueName(QStringLiteral("MLR_Diagnostics"), false));
@@ -3036,6 +3038,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
             plotTbl->column(1)->setPlotDesignation(SciDAVis::Y);
             plotTbl->column(2)->setPlotDesignation(SciDAVis::Y);
 
+            ScopedColumnFill fill(plotTbl->columns());
             for (int i = 0; i < n; ++i) {
                 double eta = res.betas[0];
                 for (int j = 0; j < k; ++j)
@@ -3044,6 +3047,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                 plotTbl->column(1)->setValueAt(i, double(yBin[size_t(i)]));
                 plotTbl->column(2)->setValueAt(i, sigmoidStable(eta));
             }
+            fill.finish();
 
             MultiLayer *ml = app->newGraph(
                     app->generateUniqueName(QStringLiteral("Logistic_Probability"), false));

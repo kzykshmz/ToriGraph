@@ -2257,9 +2257,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         QVector<double> outVec(t->numRows(), std::numeric_limits<double>::quiet_NaN());
         QJsonArray previewArr;
         for (int r = 0; r < t->numRows(); ++r) {
-            if (!srcC || srcC->isInvalid(r)) {
-                if (dstC)
-                    dstC->setInvalid(r, true);
+            if (!srcC || srcC->isInvalid(r)) { // outVec keeps NaN: an empty cell below
                 if (r < 2000)
                     previewArr.append(QJsonValue::Null);
                 continue;
@@ -2273,6 +2271,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             if (dstC->columnMode() != SciDAVis::ColumnMode::Numeric)
                 dstC->setColumnMode(SciDAVis::ColumnMode::Numeric);
             applyDefaultNumericFormat6g(t, dstIdx);
+            const ScopedColumnFill fill({ dstC });
             dstC->replaceValues(0, outVec);
             for (int r = 0; r < t->numRows(); ++r) {
                 if (!std::isfinite(outVec[r]))
@@ -4228,20 +4227,24 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             for (Graph *lg : ml->layersList())
                 enforceArialGraphFonts(lg);
         }
+        // the cells of each column, read once for all pairs (NaN: empty, masked or no number)
+        std::vector<std::vector<double>> colVals(static_cast<size_t>(colIdxs.size()));
+        for (int k = 0; k < colIdxs.size(); ++k) {
+            const Column *c = t->column(colIdxs[k]);
+            for (int r = 0; c && r < t->numRows(); ++r) {
+                const double v = !c->isInvalid(r) && !c->isMasked(r) ? t->cell(r, colIdxs[k]) : NAN;
+                colVals[static_cast<size_t>(k)].push_back(std::isfinite(v) ? v : NAN);
+            }
+        }
         auto countPairwiseValid = [&](int idxA, int idxB) -> int {
             if (idxA < 0 || idxA >= colIdxs.size() || idxB < 0 || idxB >= colIdxs.size())
                 return 0;
-            Column *cA = t->column(colIdxs[idxA]);
-            Column *cB = t->column(colIdxs[idxB]);
-            if (!cA || !cB)
-                return 0;
+            const std::vector<double> &a = colVals[static_cast<size_t>(idxA)];
+            const std::vector<double> &b = colVals[static_cast<size_t>(idxB)];
             int cnt = 0;
-            for (int r = 0; r < t->numRows(); ++r) {
-                if (!cA->isInvalid(r) && !cA->isMasked(r) && !cB->isInvalid(r) && !cB->isMasked(r)
-                    && std::isfinite(t->cell(r, colIdxs[idxA]))
-                    && std::isfinite(t->cell(r, colIdxs[idxB]))) {
+            for (size_t r = 0; r < std::min(a.size(), b.size()); ++r) {
+                if (!std::isnan(a[r]) && !std::isnan(b[r]))
                     ++cnt;
-                }
             }
             return cnt;
         };
@@ -4251,18 +4254,14 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         auto pairVaries = [&](int idxA, int idxB) -> bool {
             if (idxA < 0 || idxA >= colIdxs.size() || idxB < 0 || idxB >= colIdxs.size())
                 return false;
-            Column *cA = t->column(colIdxs[idxA]);
-            Column *cB = t->column(colIdxs[idxB]);
-            if (!cA || !cB)
-                return false;
+            const std::vector<double> &colA = colVals[static_cast<size_t>(idxA)];
+            const std::vector<double> &colB = colVals[static_cast<size_t>(idxB)];
             bool first = true, variesA = false, variesB = false;
             double a0 = 0.0, b0 = 0.0;
-            for (int r = 0; r < t->numRows(); ++r) {
-                if (cA->isInvalid(r) || cA->isMasked(r) || cB->isInvalid(r) || cB->isMasked(r))
-                    continue;
-                const double a = t->cell(r, colIdxs[idxA]);
-                const double b = t->cell(r, colIdxs[idxB]);
-                if (!std::isfinite(a) || !std::isfinite(b))
+            for (size_t r = 0; r < std::min(colA.size(), colB.size()); ++r) {
+                const double a = colA[r];
+                const double b = colB[r];
+                if (std::isnan(a) || std::isnan(b))
                     continue;
                 if (first) {
                     a0 = a;

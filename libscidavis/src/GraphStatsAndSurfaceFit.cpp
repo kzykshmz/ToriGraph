@@ -1789,6 +1789,7 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
     Matrix *fm = app->newMatrix(matName, nRows, nCols);
     if (fm) {
         fm->setCoordinates(ctx.xMin, ctx.xMax, ctx.yMin, ctx.yMax);
+        std::vector<double> cells(size_t(nRows) * size_t(nCols));
         for (int r = 0; r < nRows; ++r) {
             double py = ctx.yMin
                     + (nRows > 1 ? r * (ctx.yMax - ctx.yMin) / static_cast<double>(nRows - 1)
@@ -1797,9 +1798,10 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
                 double px = ctx.xMin
                         + (nCols > 1 ? c * (ctx.xMax - ctx.xMin) / static_cast<double>(nCols - 1)
                                      : 0.0);
-                fm->setCell(r, c, ctx.evalPoint(px, py, bestP.data()));
+                cells[size_t(r) * size_t(nCols) + size_t(c)] = ctx.evalPoint(px, py, bestP.data());
             }
         }
+        fm->replaceCells(cells);
         out.fittedMatrix = fm;
     }
 
@@ -3708,6 +3710,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotROCCurve(ApplicationWindow *app, Table 
         rocTbl->column(c)->setPlotDesignation(c == 0 ? SciDAVis::X : SciDAVis::Y);
         rocTbl->column(c)->setLongName(rocLongNames[c]);
     }
+    ScopedColumnFill fill(rocTbl->columns());
     for (int i = 0; i < mRows; ++i) {
         const RocPoint &rp = pts[static_cast<size_t>(i)];
         rocTbl->column(0)->setValueAt(i, rp.fpr);
@@ -3717,6 +3720,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotROCCurve(ApplicationWindow *app, Table 
         rocTbl->column(4)->setValueAt(i, 1.0 - rp.fpr);
         rocTbl->column(5)->setValueAt(i, rp.youden);
     }
+    fill.finish();
 
     MultiLayer *ml =
             app->newGraph(app->generateUniqueName(QStringLiteral("ROC_") + srcTable->name(), false));
@@ -4035,6 +4039,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
         kmTbl->column(baseC + 1)->setPlotDesignation(SciDAVis::Y);
         kmTbl->column(baseC + 2)->setPlotDesignation(SciDAVis::yErr);
 
+        const ScopedColumnFill fill(kmTbl->columns());
         for (int r = 0; r < maxSteps; ++r) {
             if (r < static_cast<int>(sc.t.size())) {
                 kmTbl->column(baseC)->setValueAt(r, sc.t[static_cast<size_t>(r)]);
@@ -4315,6 +4320,7 @@ MultiLayer *GraphStatsAndSurfaceFit::runPCAAndBiplot(ApplicationWindow *app, Tab
     scoresTbl->column(1)->setPlotDesignation(SciDAVis::Y);
 
     double cumPct = 0.0;
+    ScopedColumnFill fill(scoresTbl->columns());
     for (int r = 0; r < tblRows; ++r) {
         if (r < N) {
             scoresTbl->column(0)->setValueAt(r, pc1[static_cast<size_t>(r)]);
@@ -4343,6 +4349,7 @@ MultiLayer *GraphStatsAndSurfaceFit::runPCAAndBiplot(ApplicationWindow *app, Tab
             scoresTbl->column(8)->setInvalid(r, true);
         }
     }
+    fill.finish();
 
     if (scoresTableOut)
         *scoresTableOut = scoresTbl;
@@ -5514,6 +5521,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotBlandAltman(ApplicationWindow *app, Tab
 
     double mMin = means.front(), mMax = means.front();
     double dMin = diffs.front(), dMax = diffs.front();
+    ScopedColumnFill fill(baTbl->columns());
     for (int i = 0; i < n; ++i) {
         const double mv = means[static_cast<size_t>(i)];
         const double dv = diffs[static_cast<size_t>(i)];
@@ -5527,6 +5535,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotBlandAltman(ApplicationWindow *app, Tab
         baTbl->column(3)->setValueAt(i, loaUpper);
         baTbl->column(4)->setValueAt(i, loaLower);
     }
+    fill.finish();
 
     MultiLayer *ml = app->newGraph(
             app->generateUniqueName(QStringLiteral("BlandAltman_") + srcTable->name(), false));
@@ -7535,6 +7544,7 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
     std::vector<double> ciLoVec(static_cast<size_t>(mFail), 0.0);
     std::vector<double> ciHiVec(static_cast<size_t>(mFail), 0.0);
     const double effLnS0 = std::log(std::max(1e-300, effSigma0));
+    ScopedColumnFill fill(repTbl->columns());
     for (int i = 0; i < mFail; ++i) {
         const double uv = uLnX[static_cast<size_t>(i)];
         const double wh = interceptA + betaM * uv;
@@ -7565,6 +7575,7 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
         repTbl->column(5)->setValueAt(i, wh - hb);
         repTbl->column(6)->setValueAt(i, wh + hb);
     }
+    fill.finish();
     if (Column *c3 = repTbl->column(3))
         c3->setComment(QStringLiteral("Empirical"));
     if (Column *c4 = repTbl->column(4))
@@ -8662,6 +8673,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
     tbl->column(5)->setPlotDesignation(SciDAVis::Y);
     tbl->column(6)->setPlotDesignation(SciDAVis::yErr);
 
+    ScopedColumnFill fill(tbl->columns());
     for (int i = 0; i < m; ++i) {
         tbl->column(0)->setValueAt(i, 1.0);
         tbl->column(1)->setValueAt(i, bef[static_cast<size_t>(i)]);
@@ -8683,6 +8695,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
         tbl->column(6)->setInvalid(r, true);
         tbl->column(7)->setInvalid(r, true);
     }
+    fill.finish();
 
     MultiLayer *ml = app->newGraph(
             app->generateUniqueName(QStringLiteral("PairedPlot_") + srcTable->name(), false));
@@ -8844,17 +8857,27 @@ MultiLayer *GraphStatsAndSurfaceFit::plotCorrelationMatrixHeatmap(
         pMat[diag] = 0.0;
     }
 
+    // Each column is read once (NaN: no number): reading the cells again for every pair took 20 s
+    // for 100 columns with 10,000 rows.
+    std::vector<std::vector<double>> colVals;
+    for (Column *c : cols) {
+        std::vector<double> v(static_cast<size_t>(c->rowCount()),
+                              std::numeric_limits<double>::quiet_NaN());
+        for (size_t r = 0; r < v.size(); ++r)
+            readNumericColumnCell(c, static_cast<int>(r), v[r]);
+        colVals.push_back(std::move(v));
+    }
+
     for (int i = 0; i < P; ++i) {
         for (int j = i + 1; j < P; ++j) {
-            Column *ci = cols[static_cast<size_t>(i)];
-            Column *cj = cols[static_cast<size_t>(j)];
-            const int nRows = std::min(ci->rowCount(), cj->rowCount());
+            const std::vector<double> &ci = colVals[static_cast<size_t>(i)];
+            const std::vector<double> &cj = colVals[static_cast<size_t>(j)];
+            const size_t nRows = std::min(ci.size(), cj.size());
             std::vector<double> xi, xj;
-            for (int r = 0; r < nRows; ++r) {
-                double vi = 0.0, vj = 0.0;
-                if (readNumericColumnCell(ci, r, vi) && readNumericColumnCell(cj, r, vj)) {
-                    xi.push_back(vi);
-                    xj.push_back(vj);
+            for (size_t r = 0; r < nRows; ++r) {
+                if (!std::isnan(ci[r]) && !std::isnan(cj[r])) {
+                    xi.push_back(ci[r]);
+                    xj.push_back(cj[r]);
                 }
             }
 
@@ -8916,10 +8939,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotCorrelationMatrixHeatmap(
     // to [0.5, P + 0.5] x [0.5, P + 0.5], centered at integer ticks (j + 1, i + 1) without
     // bilinear smearing.
     corrMat->setCoordinates(1.0, static_cast<double>(P), 1.0, static_cast<double>(P));
-    for (int i = 0; i < P; ++i) {
-        for (int j = 0; j < P; ++j)
-            corrMat->setCell(i, j, rMat[static_cast<size_t>(i) * pSz + static_cast<size_t>(j)]);
-    }
+    corrMat->replaceCells(rMat);
     if (corrMatrixOut)
         *corrMatrixOut = corrMat;
 
@@ -9315,6 +9335,7 @@ GraphStatsAndSurfaceFit::KMeansResult GraphStatsAndSurfaceFit::runKMeansClusteri
         if (D >= 2)
             resTbl->column(1)->setPlotDesignation(SciDAVis::Y);
 
+        const ScopedColumnFill fill(resTbl->columns());
         for (int i = 0; i < N; ++i) {
             for (int d = 0; d < D; ++d)
                 resTbl->column(d)->setValueAt(
