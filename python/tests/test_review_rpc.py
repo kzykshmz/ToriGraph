@@ -922,3 +922,37 @@ def test_curve_eval_takes_the_operator_first(tg_app: tg.Session) -> None:
         tg_app.curve_eval("zz", 0, 1, graph=g)
     with pytest.raises(TypeError, match="op"):
         tg_app.curve_eval("add", 0, 1, graph=g, op="mul")
+
+
+def test_curve_names_the_column_of_a_table(tg_app: tg.Session) -> None:
+    """table= with curve=: that Y column is analysed, or the call is refused."""
+    tg_app.call("app.new_project", force=True)
+    x = [float(i) for i in range(1, 11)]
+    data = {"x": x, "y": [2 * v for v in x], "y2": [5 - 3 * v for v in x]}
+
+    def graphs() -> int:
+        return len(tg_app.list_windows("MultiLayer"))
+
+    def slope(t: Any, **kw: Any) -> float:
+        return round(tg_app.fit_linear(table=t, plot_curve=False, **kw)["slope"], 6)
+
+    for plotted in (False, True):
+        t = tg_app.create_table(data, long_names={"y2": "second"})
+        if plotted:
+            g = tg_app.plot_xy(t, "x", ["y", "y2"])
+            g.set_curve_style(1, label="falling")
+        before = graphs()
+        for bad in ("nope", 2, -1):
+            with pytest.raises(tg.RpcError, match="(?i)curve"):
+                tg_app.fit_linear(table=t, curve=bad)
+        with pytest.raises(tg.RpcError, match="y_col"):
+            tg_app.fit_linear(table=t, y_col="y", curve="y2")
+        assert graphs() == before  # nothing was plotted for a refused call
+        assert slope(t) == 2.0
+        assert slope(t, curve="y") == slope(t, curve=0) == 2.0
+        for name in ("y2", f"{t.name}_y2", "Y2", "second", 1):
+            assert slope(t, curve=name) == -3.0, (plotted, name)
+        assert slope(t, curve="y2", x_col="x") == slope(t, curve="y2", y_col="y2") == -3.0
+        assert slope(t, curve=0, y_col="y2") == -3.0
+        if plotted:
+            assert slope(t, curve="falling") == -3.0

@@ -1306,18 +1306,70 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
                 t->setColPlotDesignation(0, SciDAVis::X);
             }
         }
-        int yIdx = -1;
-        if (params.contains(QStringLiteral("y_col")) && !params.value(QStringLiteral("y_col")).isNull()) {
-            yIdx = resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true);
-        } else {
-            for (int c = 0; c < t->numCols(); ++c) {
-                if (c != xIdx && t->colPlotDesignation(c) == SciDAVis::Y) {
-                    yIdx = c;
-                    break;
+        QList<int> yColumns;
+        for (int c = 0; c < t->numCols(); ++c) {
+            if (c != xIdx && t->colPlotDesignation(c) == SciDAVis::Y)
+                yColumns << c;
+        }
+        if (yColumns.isEmpty())
+            yColumns << (t->numCols() >= 2 ? 1 : 0);
+        const bool newGraph = params.value(QStringLiteral("new_graph")).toBool(false);
+        // 表とともに指定した curve は、その表の Y 列（列の名前、または何番目の Y 列か）を指す。
+        // 以前は読まずに最初の Y 列を解析していた。描く前に確かめ、断るときに図を残さない。
+        const bool hasYCol = params.contains(QStringLiteral("y_col"))
+                && !params.value(QStringLiteral("y_col")).isNull();
+        int yIdx = hasYCol ? resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true)
+                           : yColumns.first();
+        QJsonValue curveSpec = params.value(QStringLiteral("curve"));
+        if (curveSpec.isUndefined() || curveSpec.isNull()
+            || (curveSpec.isString() && curveSpec.toString().trimmed().isEmpty()))
+            curveSpec = params.value(QStringLiteral("curve_index"));
+        if (!curveSpec.isUndefined() && !curveSpec.isNull()) {
+            int curveCol = -1;
+            if (curveSpec.isDouble()) {
+                const int n = parseStrictJsonInt(curveSpec, QStringLiteral("curve"));
+                // 0 is also the only curve of a graph made from y_col
+                curveCol = (n == 0) ? yIdx : yColumns.value(n, -1);
+            } else {
+                curveCol = resolveColumnIndex(t, curveSpec, false);
+            }
+            // the label of a curve that shows a column of this table
+            const QList<MyWidget *> windows =
+                    (curveCol < 0 && curveSpec.isString() && !newGraph) ? app->windowsList()
+                                                                       : QList<MyWidget *>();
+            for (MyWidget *mw : windows) {
+                auto *candMl = qobject_cast<MultiLayer *>(mw);
+                const QList<Graph *> layers = candMl ? candMl->layersList() : QList<Graph *>();
+                for (Graph *lg : layers) {
+                    const int ci = lg ? lg->curveIndexByCustomLabel(curveSpec.toString()) : -1;
+                    const auto *dc =
+                            ci >= 0 ? dynamic_cast<const DataCurve *>(lg->curve(ci)) : nullptr;
+                    if (!dc || dc->table() != t
+                        || (explicitX && dc->xColumnName() != fullColumnName(t, xIdx))
+                        || (hasYCol && dc->yColumnName() != fullColumnName(t, yIdx)))
+                        continue;
+                    outMl = candMl;
+                    outGraph = lg;
+                    outCurveTitle = resolveCurveTitle(lg, params, QStringLiteral("curve"), true);
+                    return;
                 }
             }
-            if (yIdx < 0)
-                yIdx = (t->numCols() >= 2) ? 1 : 0;
+            if (curveCol < 0) {
+                QStringList names;
+                for (int c : yColumns)
+                    names << t->colLabel(c);
+                throwInvalidParamsWithAvailable(
+                        QStringLiteral("Curve '%1' not found: with 'table', 'curve' is a Y column "
+                                       "of '%2' (its name, or its number among the Y columns).")
+                                .arg(curveSpec.toVariant().toString(), t->name()),
+                        names);
+            }
+            if (hasYCol && curveCol != yIdx) {
+                throwInvalidParams(QStringLiteral("'curve' (%1) and 'y_col' (%2) are different "
+                                                  "columns of '%3'; give one of them.")
+                                           .arg(t->colLabel(curveCol), t->colLabel(yIdx), t->name()));
+            }
+            yIdx = curveCol;
         }
         if (t->colPlotDesignation(yIdx) == SciDAVis::noDesignation)
             t->setColPlotDesignation(yIdx, SciDAVis::Y);
@@ -1333,7 +1385,7 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
             const auto *dc = dynamic_cast<const DataCurve *>(lg->curve(ci));
             return dc && dc->table() == t && dc->xColumnName() == wantXFull;
         };
-        if (!params.value(QStringLiteral("new_graph")).toBool(false)) {
+        if (!newGraph) {
             for (MyWidget *mw : app->windowsList()) {
                 if (mw && mw->inherits("MultiLayer")) {
                     auto *candMl = static_cast<MultiLayer *>(mw);
@@ -1357,7 +1409,7 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
             throwRpcRuntime(QStringLiteral("Failed to create plot from table '%1'.").arg(t->name()));
         outGraph = resolveGraphLayer(outMl, params, true);
         enforceArialGraphFonts(outGraph);
-        outCurveTitle = resolveCurveTitle(outGraph, params, QStringLiteral("curve"), true);
+        outCurveTitle = resolveCurveTitle(outGraph, QJsonObject(), QStringLiteral("curve"), true);
         return;
     }
 

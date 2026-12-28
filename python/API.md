@@ -375,6 +375,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 ### Which curve is used
 
 - `graph` left out means the active graph, and `curve` left out its first curve. A curve is given by its number (from 0) or its name.
+- With `table` in place of `graph`, `curve` is a Y column of the table: its name, or its number among the Y columns (from 0). Left out, the first Y column is used.
 - Methods that use several curves at once (`fit_global`, `compare_datasets`, `batch_peaks`, `average_curves`) leave out fit curves and plotted functions unless you name them in `curves`.
 - Methods that use two curves (`curve_eval`, `coherence`, `intersections`, `fill_between`) take the first two. If you give only one of the two, the other is its partner.
 - When two curves share a Y column but have different X columns, analysis methods stop with an error rather than guess. Plot the one you need in a graph of its own.
