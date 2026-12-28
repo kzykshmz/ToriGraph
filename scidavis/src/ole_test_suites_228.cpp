@@ -2994,6 +2994,102 @@ void axisNamesStay240(ApplicationWindow *w)
     }
 }
 
+// 240b: a click in the object list on an object of another layer highlights that object, and
+// Delete removes it.
+void objectListOtherLayer240(ApplicationWindow *w)
+{
+    Table *t = table228(w, QStringLiteral("Tree240"), { { 1, 2, 3 }, { 2, 4, 3 }, { 9, 7, 8 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::LineSymbols);
+    ml->askOnCloseEvent(false);
+    w->activateSubWindow(ml);
+    pump228();
+    ml->addInsetLayer(ml->activeGraph());
+    pump228();
+    GraphInspectorDock *dock = w->graphInspectorDock();
+    dock->show();
+    dock->setCollapsedRail(false);
+    dock->setTargetMultiLayer(ml, true);
+    pump228();
+    QTreeWidget *tree = dock->objectTree();
+    // layer (1, 2), text of the row
+    auto find = [tree](int layer, const QString &text) {
+        QTreeWidgetItem *found = nullptr;
+        QTreeWidgetItem *top = tree->topLevelItem(0)->child(layer - 1);
+        for (QTreeWidgetItemIterator it(top); *it; ++it) {
+            if (*it == tree->topLevelItem(0)->child(layer))
+                break;
+            if ((*it)->text(0) == text) {
+                found = *it;
+                break;
+            }
+        }
+        return found;
+    };
+    auto click = [&](int layer, const QString &text) {
+        QTreeWidgetItem *item = find(layer, text);
+        check228(item, qPrintable(QStringLiteral("240b: no row '%1' in layer %2").arg(text).arg(layer)));
+        if (!item)
+            return;
+        tree->scrollToItem(item);
+        const QPoint p = tree->visualItemRect(item).center();
+        for (QEvent::Type type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) {
+            QMouseEvent e(type, p, tree->viewport()->mapToGlobal(p), Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                          Qt::NoModifier);
+            QApplication::sendEvent(tree->viewport(), &e);
+        }
+        pump228(150);
+        QTreeWidgetItem *now = tree->currentItem();
+        check228(now && now == find(layer, text) && tree->selectedItems().size() == 1,
+                 qPrintable(QStringLiteral("240b: click on '%1' of layer %2 highlights '%3'")
+                                    .arg(text).arg(layer).arg(now ? now->text(0) : QString())));
+    };
+    auto state = [ml]() {
+        QStringList s;
+        for (Graph *g : ml->layersList())
+            s << QStringLiteral("%1%2").arg(g->curves()).arg(g->hasLegend() ? "L" : "-");
+        return s.join(QLatin1Char(' '));
+    };
+    QStringList curves;
+    for (QTreeWidgetItemIterator it(tree->topLevelItem(0)->child(0)); *it; ++it)
+        if ((*it)->parent() && (*it)->parent()->text(0).startsWith(
+                    GraphInspectorDock::tr("Curves (%1)").arg(2)))
+            curves << (*it)->text(0);
+    curves = curves.mid(0, 2);
+    check228(curves.size() == 2, "240b: setup, curves");
+    if (curves.size() < 2)
+        return;
+    const QString legend = GraphInspectorDock::tr("Legend");
+    const QString header = GraphInspectorDock::tr("Curves (%1)").arg(2);
+    ml->layer(1)->newLegend();
+    ml->layer(2)->newLegend();
+    dock->refreshAll();
+    pump228();
+    const QString before = state();
+    auto pressDelete = [&]() {
+        QKeyEvent e(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+        QApplication::sendEvent(tree, &e);
+        pump228(150);
+    };
+    // A group row stands for no object: Delete does nothing.
+    click(1, legend);
+    click(2, curves[0]);
+    click(1, header);
+    pressDelete();
+    check228(state() == before, qPrintable(QStringLiteral("240b: Delete on a group row: %1 -> %2")
+                                                   .arg(before, state())));
+    click(2, legend);
+    click(1, curves[1]);
+    click(2, curves[0]);
+    click(1, curves[0]);
+    pressDelete();
+    Graph *g = ml->layer(1);
+    check228(g->curves() == 1 && g->hasLegend() && ml->layer(2)->curves() == 2
+                     && g->curve(0)->title().text().contains(curves[1]),
+             qPrintable(QStringLiteral("240b: Delete removed another object: %1 -> %2")
+                                .arg(before, state())));
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -3078,6 +3174,7 @@ int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
         unreadableNumbers228(w);
         plot3DOptions228(w);
         axisNamesStay240(w);
+        objectListOtherLayer240(w);
         if (lang == QLatin1String("en")) { // sessions of their own
             viewedProject228();
             languageKeepsChoices228();
