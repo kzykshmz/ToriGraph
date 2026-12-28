@@ -2638,12 +2638,9 @@ bool AxesDialog::updatePlot()
             commitSpecialTicks = true;
         } else if (cur == refLinesPage) {
             commitRefLines = true;
-        } else if (cur == axisBreakPage && axisBreakAxesList) {
-            int r = qBound(0, axisBreakAxesList->currentRow(), 3);
-            captureBreakRowFromUi(r);
-            d_stagedBreaks[r].dirty = true;
-            commitBreak = true;
         }
+        // Break: an unchanged page has nothing to apply. An unchecked box can also mean a break that
+        // waits for a range that contains it.
     }
 
     // Pre-validate all dirty Scale, Axis Formula, and Axis Break inputs before mutating d_graph

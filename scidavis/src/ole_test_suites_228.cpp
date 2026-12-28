@@ -3127,6 +3127,55 @@ void whiteFill240(ApplicationWindow *w)
     pump228();
 }
 
+// 240d: OK on the Break tab without a break leaves the axis on autoscale; a break that is there
+// is still removed.
+void breakTabKeepsAutoscale240(ApplicationWindow *w)
+{
+    Table *t = table228(w, QStringLiteral("Break240"), { { 1, 2, 3 }, { 2, 9, 5 } });
+    Graph *g = plot228(w, t);
+    const int left = QwtPlot::yLeft;
+    auto breakTab = [&](bool touch) {
+        AxesDialog d;
+        d.setParent(w, Qt::Dialog);
+        d.setGraph(g);
+        d.show();
+        showTab240(&d, AxesDialog::tr("Break"));
+        for (QListWidget *l : d.findChildren<QListWidget *>())
+            if (l->isVisible())
+                l->setCurrentRow(1);
+        if (touch)
+            for (QCheckBox *b : d.findChildren<QCheckBox *>())
+                if (b->text() == AxesDialog::tr("Enable Axis Break"))
+                    b->setChecked(!b->isChecked());
+        d.updatePlot();
+        pump228(20);
+    };
+    auto top = [&]() { return g->plotWidget()->axisScaleDiv(left)->upperBound(); };
+    auto put = [&](double v) {
+        t->column(1)->setValueAt(0, v);
+        emit t->modifiedData(t, t->colName(1));
+        pump228(200);
+    };
+    breakTab(false);
+    put(50.0);
+    check228(top() >= 50.0,
+             qPrintable(QStringLiteral("240d: after OK on Break the axis ends at %1, data at 50")
+                                .arg(top())));
+    breakTab(true);
+    check228(g->axisBreak(left).enabled, "240d: setup, break");
+    breakTab(true);
+    check228(!g->axisBreak(left).enabled && !g->axisBreakSuspended(left),
+             "240d: the break was not removed");
+    Graph::AxisBreakSpec outside; // kept until the range contains it
+    outside.enabled = true;
+    outside.breakFrom = 200.0;
+    outside.breakTo = 300.0;
+    g->setAxisBreak(left, outside);
+    check228(g->axisBreakSuspended(left), "240d: setup, waiting break");
+    breakTab(false);
+    check228(g->axisBreakSuspended(left), "240d: OK on Break dropped a waiting break");
+}
+
 // 240f: Plot Details, Box/Whiskers: a typed coefficient counts also when another tab is in front
 // at the moment it is applied.
 void boxCoefficient240(ApplicationWindow *w)
@@ -3250,6 +3299,7 @@ int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
         axisNamesStay240(w);
         objectListOtherLayer240(w);
         whiteFill240(w);
+        breakTabKeepsAutoscale240(w);
         boxCoefficient240(w);
         if (lang == QLatin1String("en")) { // sessions of their own
             viewedProject228();

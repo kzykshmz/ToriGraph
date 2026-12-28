@@ -5242,6 +5242,8 @@ void Graph::clearAxisBreak(int axis)
     const AxisBreakSpec prevBrk =
             d_axis_breaks[axis].enabled ? d_axis_breaks[axis] : d_suspended_axis_breaks[axis];
     const bool prevWasBreak = d_axis_breaks[axis].enabled || d_suspended_axis_breaks[axis].enabled;
+    if (!prevWasBreak) // nothing to clear: setScale() below would end autoscaling
+        return;
     d_axis_breaks[axis].enabled = false;
     d_suspended_axis_breaks[axis] = AxisBreakSpec();
     if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(axis)))
@@ -5252,8 +5254,7 @@ void Graph::clearAxisBreak(int axis)
     const double lo = oldDiv ? qMin(oldDiv->lowerBound(), oldDiv->upperBound()) : 0.0;
     const double hi = oldDiv ? qMax(oldDiv->lowerBound(), oldDiv->upperBound()) : 100.0;
     const bool inv = oldEng ? oldEng->testAttribute(QwtScaleEngine::Inverted) : false;
-    bool wasLog = prevWasBreak ? (prevBrk.log10Before && prevBrk.log10After)
-                               : (oldEng && Plot::isLog10ScaleEngine(oldEng));
+    bool wasLog = prevBrk.log10Before && prevBrk.log10After;
     if (wasLog && !(lo > 0.0 && hi > 0.0))
         wasLog = false;
 
