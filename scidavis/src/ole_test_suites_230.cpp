@@ -9,6 +9,7 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "AutoUpdater.h"
 #include "ConfigDialog.h"
 #include "Fit.h"
 #include "Legend.h"
@@ -17,10 +18,13 @@
 #include "SettingsTransfer.h"
 #include "ShortcutManager.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
+#include <QTcpServer>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPointer>
@@ -424,6 +428,37 @@ void runOldTranslations230h(ApplicationWindow *mw)
     });
     QFile::remove(old);
 }
+
+//! 230i: "Check for Updates Now" stored the check boxes of Preferences although the dialog was
+//! cancelled afterwards.
+void runUpdateCheckCancelled230i()
+{
+    withOwnSettings230([](ApplicationWindow *w) {
+        // allows the feed on this computer; deleting the window ends the request
+        qApp->setProperty("torigraph_noninteractive", true);
+        QTcpServer silent; // accepts the request and never answers
+        check230(silent.listen(QHostAddress::LocalHost) && w->autoUpdater(), "i: test server");
+        if (!w->autoUpdater())
+            return;
+        w->autoUpdater()->setFeedUrl(
+                QUrl(QStringLiteral("http://127.0.0.1:%1/latest").arg(silent.serverPort())));
+        QSettings &st = ApplicationWindow::getSettings();
+        const QString pre = QStringLiteral("AutoUpdate/IncludePreReleases");
+        const QString atStart = QStringLiteral("General/AutoSearchUpdates");
+        const QVariant oldPre = st.value(pre), oldAtStart = st.value(atStart);
+        const bool oldAuto = w->autoSearchUpdates;
+        const int checks = w->autoUpdater()->networkCheckCount();
+        ConfigDialog dlg(w);
+        dlg.findChild<QCheckBox *>(QStringLiteral("ConfigAutoCheckUpdatesCheck"))->toggle();
+        dlg.findChild<QCheckBox *>(QStringLiteral("ConfigUpdatePreReleaseCheck"))->toggle();
+        dlg.findChild<QPushButton *>(QStringLiteral("ConfigCheckUpdatesNowBtn"))->click();
+        dlg.reject();
+        check230(w->autoUpdater()->networkCheckCount() == checks + 1, "i: no check was started");
+        check230(st.value(pre) == oldPre && st.value(atStart) == oldAtStart
+                         && w->autoSearchUpdates == oldAuto,
+                 "i: the check boxes of a cancelled dialog were stored");
+    });
+}
 } // namespace
 
 int runSuite230ReviewAppStartup(ApplicationWindow *mw)
@@ -440,6 +475,7 @@ int runSuite230ReviewAppStartup(ApplicationWindow *mw)
     runImportSettings230f(mw);
     runPresetNotes230g(mw);
     runOldTranslations230h(mw);
+    runUpdateCheckCancelled230i();
 
     if (g230Failures == 0)
         std::cout << "[PASS] Suite 230 passed.\n";

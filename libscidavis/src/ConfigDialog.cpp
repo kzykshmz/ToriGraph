@@ -1975,17 +1975,11 @@ void ConfigDialog::checkForUpdatesFromDialog()
     if (!app)
         return;
 
-    if (boxUpdatePreRelease) {
-        ApplicationWindow::getSettings().setValue("AutoUpdate/IncludePreReleases",
-                                                  boxUpdatePreRelease->isChecked());
-    }
-    if (boxSearchUpdates) {
-#ifdef SEARCH_FOR_UPDATES
-        app->autoSearchUpdates = boxSearchUpdates->isChecked();
-#endif
-        ApplicationWindow::getSettings().setValue("/General/AutoSearchUpdates",
-                                                  boxSearchUpdates->isChecked());
-    }
+    // The check reads this setting at its start. Only OK and Apply store the check boxes.
+    const QString preKey = QStringLiteral("AutoUpdate/IncludePreReleases");
+    const QVariant storedPre = ApplicationWindow::getSettings().value(preKey);
+    if (boxUpdatePreRelease)
+        ApplicationWindow::getSettings().setValue(preKey, boxUpdatePreRelease->isChecked());
 
 #ifdef SEARCH_FOR_UPDATES
     app->autoSearchUpdatesRequest = false;
@@ -2000,4 +1994,8 @@ void ConfigDialog::checkForUpdatesFromDialog()
         updater->checkForUpdates(false);
     }
 #endif
+    if (storedPre.isValid())
+        ApplicationWindow::getSettings().setValue(preKey, storedPre);
+    else
+        ApplicationWindow::getSettings().remove(preKey);
 }
