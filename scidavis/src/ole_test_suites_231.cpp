@@ -9,8 +9,10 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "FirstRunGuide.h"
 #include "Graph3D.h"
 #include "GraphInspectorDock.h"
+#include "LayoutLint.h"
 #include "Plot3DDialog.h"
 #include "Spectrogram.h"
 #include "SurfaceDialog.h"
@@ -295,6 +297,276 @@ void graph3D231(ApplicationWindow *w)
     check231(g->zStart() == 100.0 && g->zStop() == 108.0 && g->sp->hull().minVertex.z >= 100.0,
              "231c: cells outside the matrix were given the value 0");
 }
+//! Repeatable random numbers 0..1
+double random231()
+{
+    static quint32 state = 1;
+    state = state * 1664525u + 1013904223u;
+    return double(state >> 8) / double(1u << 24);
+}
+
+QVector<double> ranges231(Graph *g)
+{
+    QVector<double> out;
+    for (int axis : { int(QwtPlot::xBottom), int(QwtPlot::yLeft) }) {
+        const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(axis);
+        out << sd->lowerBound() << sd->upperBound();
+    }
+    return out;
+}
+
+// 231d: an automatic scale fits the data after they became much smaller or larger, too: it is
+// the scale of a new graph of the same data.
+void autoscaleAfterChange231(ApplicationWindow *w)
+{
+    const auto fill = [](Table *t, double fx, double fy, double y0) {
+        for (int r = 0; r < 21; ++r) {
+            const double x = 0.5 * r;
+            t->setCell(r, 0, fx * x);
+            t->setCell(r, 1, fy * (y0 + 10 * x + 3 * std::sin(x)));
+        }
+    };
+    const auto plot = [w](Table *t, int style) -> Graph * {
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, style);
+        pump231(20);
+        return ml ? ml->activeGraph() : nullptr;
+    };
+    const QList<QPair<double, double>> factors = { { 1.0, 1e-3 },   { 1.0, 1e-9 }, { 1.0, 1e-15 },
+                                                   { 1e-9, 1e-9 }, { 1e3, 1e6 } };
+    for (int style : { int(Graph::Scatter), int(Graph::LineSymbols) }) {
+        for (bool log : { false, true }) {
+            for (const auto &f : factors) {
+                // 1e3, 1e6: y no longer begins near zero, so zero does not belong to the axis
+                const double y0 = (f.second > 1.0) ? 200.0 : 0.0;
+                Table *t = w->newTable(w->generateUniqueName(QStringLiteral("Data231")), 21, 2);
+                fill(t, 1.0, 1.0, 0.0);
+                Graph *g = plot(t, style);
+                Table *t2 = w->newTable(w->generateUniqueName(QStringLiteral("Data231")), 21, 2);
+                fill(t2, f.first, f.second, y0);
+                Graph *fresh = plot(t2, style);
+                check231(g && fresh, "231d: setup");
+                if (!g || !fresh)
+                    return;
+                if (log) {
+                    for (Graph *gr : { g, fresh }) {
+                        gr->setScale(QwtPlot::yLeft, 1.0, 10.0, 0.0, 5, 8, 1);
+                        gr->setAutoScale();
+                    }
+                }
+                fill(t, f.first, f.second, y0);
+                w->updateCurves(t, t->colName(0));
+                w->updateCurves(t, t->colName(1));
+                pump231(20);
+                const QVector<double> a = ranges231(g), b = ranges231(fresh);
+                bool same = true;
+                for (int i = 0; i < a.size(); ++i)
+                    same = same && std::fabs(a[i] - b[i]) <= 1e-6 * std::fabs(b[i]);
+                if (!same) {
+                    std::cerr << "  factors " << f.first << " " << f.second << " log " << log << ": "
+                              << a[0] << ".." << a[1] << ", " << a[2] << ".." << a[3] << " new graph "
+                              << b[0] << ".." << b[1] << ", " << b[2] << ".." << b[3] << std::endl;
+                }
+                check231(same, "231d: the scale depends on the earlier data");
+                check231(log || a[3] <= 1.5 * f.second * (y0 + 98.4), "231d: the scale does not fit");
+                for (Graph *gr : { g, fresh }) {
+                    MultiLayer *ml = gr->multiLayerParent();
+                    ml->askOnCloseEvent(false);
+                    ml->close();
+                }
+            }
+        }
+    }
+}
+
+// Masking the points far outside keeps the automatic scale on a round number: they are still
+// shown and belong to the range, so they decide as well whether it begins at zero.
+void autoscaleWithMask231(ApplicationWindow *w)
+{
+    Table *t = w->newTable(w->generateUniqueName(QStringLiteral("Data231")), 20, 2);
+    for (int r = 0; r < 20; ++r) {
+        t->setCell(r, 0, r);
+        t->setCell(r, 1, r < 17 ? 6.4 + 5 * r : 1e8);
+    }
+    for (int i = 0; i < 2; ++i) { // a graph from before the mask, a new one
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check231(g != nullptr, "231d: setup of the mask");
+        if (!g)
+            return;
+        t->column(1)->setMasked(Interval<int>(17, 19), true);
+        w->updateCurves(t, t->colName(1));
+        pump231(20);
+        const QVector<double> a = ranges231(g);
+        std::cout << "[INFO] 231d: masked " << a[2] << ".." << a[3] << "\n";
+        check231(a[2] == 0.0 && a[3] >= 1e8, "231d: the scale does not begin at zero");
+        ml->askOnCloseEvent(false);
+        ml->close();
+    }
+}
+
+// 231e: the search for a free place for the legend stays quick with very many points, and does
+// not overlook a narrow peak.
+void legendOfManyCurves231(ApplicationWindow *w)
+{
+    const int rows = 5000, curves = 240;
+    Table *t = w->newTable(w->generateUniqueName(QStringLiteral("Data231")), 3, 2);
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check231(g != nullptr, "231e: setup");
+    if (!g)
+        return;
+    QVector<double> x(rows), y(rows);
+    const auto addCurves = [&](bool noise) {
+        while (g->curves() > 1)
+            g->removeCurve(1);
+        for (int c = 0; c < curves; ++c) {
+            for (int r = 0; r < rows; ++r) {
+                x[r] = r;
+                // peaks of one point in the right half, at the height of the legend
+                y[r] = noise ? random231() : ((r > 2600 && r % 501 == c) ? 0.95 : 0.1);
+            }
+            auto *pc = new PlotCurve(QStringLiteral("c%1").arg(c));
+            pc->setData(x.constData(), y.constData(), rows);
+            pc->setStyle(QwtPlotCurve::Lines);
+            g->insertPlotItem(pc, Graph::Line);
+        }
+        g->setScale(QwtPlot::xBottom, 0, rows);
+        g->setScale(QwtPlot::yLeft, 0, 1);
+        if (!g->legend())
+            g->newLegend();
+        g->legend()->setText(QStringLiteral("\\c{2}one line"));
+    };
+    addCurves(true);
+    QElapsedTimer timer;
+    timer.start();
+    g->placeLegendAnchor(Graph::LegendAutoAvoidData);
+    const qint64 ms = timer.elapsed();
+    std::cout << "[INFO] 231e: legend placed in " << ms << " ms\n";
+    check231(ms < 4000, "231e: placing the legend takes seconds");
+
+    addCurves(false);
+    g->placeLegendAnchor(Graph::LegendAutoAvoidData);
+    const QRect leg = g->legend()->rect();
+    const double half = g->plotWidget()->canvasMap(QwtPlot::xBottom).xTransform(2600.0);
+    const double base = g->plotWidget()->canvasMap(QwtPlot::yLeft).xTransform(0.1);
+    if (leg.right() > half && leg.top() < base)
+        std::cerr << "  legend " << leg.left() << ".." << leg.right() << ", peaks from " << half
+                  << std::endl;
+    check231(leg.right() <= half || leg.top() >= base, "231e: the legend lies on the peaks");
+    ml->askOnCloseEvent(false);
+    ml->close();
+}
+
+// 231f: a line through many unsorted points is drawn in a moment, and looks as before.
+void tangledLine231()
+{
+    QVector<double> x(150000), y(150000);
+    for (int i = 0; i < x.size(); ++i) {
+        x[i] = random231() + random231() + random231() - 1.5;
+        y[i] = random231() + random231() + random231() - 1.5;
+    }
+    const auto draw = [&x, &y](int n, const QColor &color, double zoom, bool reference, qint64 *ms) {
+        const QRect canvas(10, 10, 460, 380);
+        QwtScaleMap xMap, yMap;
+        xMap.setScaleInterval(-1.6 / zoom, 1.6 / zoom);
+        xMap.setPaintInterval(canvas.left(), canvas.right());
+        yMap.setScaleInterval(-1.6 / zoom, 1.6 / zoom);
+        yMap.setPaintInterval(canvas.bottom(), canvas.top());
+        QImage img(480, 400, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        p.setClipRect(canvas);
+        const QPen pen(color, 1.5);
+        if (reference) {
+            QPolygonF poly;
+            for (int i = 0; i < n; ++i)
+                poly << QPointF(xMap.xTransform(x[i]), yMap.xTransform(y[i]));
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(pen);
+            p.drawPolyline(poly);
+        } else {
+            PlotCurve c(QStringLiteral("tangle"));
+            c.setData(x.constData(), y.constData(), n);
+            c.setStyle(QwtPlotCurve::Lines);
+            c.setRenderHint(QwtPlotItem::RenderAntialiased, true);
+            c.setPen(pen);
+            QElapsedTimer timer;
+            timer.start();
+            c.draw(&p, xMap, yMap, canvas);
+            if (ms)
+                *ms = timer.elapsed();
+        }
+        p.end();
+        return img;
+    };
+    for (double zoom : { 1.0, 3.0 }) {
+        qint64 ms = 0;
+        draw(150000, Qt::blue, zoom, false, &ms);
+        std::cout << "[INFO] 231f: 150000 points, zoom " << zoom << ": " << ms << " ms\n";
+        check231(ms < 4000, "231f: drawing an unsorted line takes seconds");
+    }
+    // The picture is the one of the plain polyline, for a transparent pen as well.
+    for (const QColor &color : { QColor(0, 0, 160), QColor(0, 0, 160, 100) }) {
+        for (double zoom : { 1.0, 3.0 }) {
+            const QImage a = draw(30000, color, zoom, false, nullptr);
+            const QImage b = draw(30000, color, zoom, true, nullptr);
+            int differ = 0, painted = 0;
+            for (int py = 0; py < a.height(); ++py) {
+                for (int px = 0; px < a.width(); ++px) {
+                    const int va = qRed(a.pixel(px, py)), vb = qRed(b.pixel(px, py));
+                    painted += (vb < 250);
+                    differ += (std::abs(va - vb) > 60);
+                }
+            }
+            std::cout << "[INFO] 231f: " << differ << " of " << painted << " pixels differ\n";
+            check231(painted > 20000 && differ < painted / 50, "231f: the line looks different");
+        }
+    }
+}
+
+// 231g: in a low window (1366x768 at 125 %) a new graph keeps a page on which its text fits, and
+// the buttons of the tips can be reached.
+void lowWorkspace231(ApplicationWindow *w)
+{
+    w->setUiStyleByName(QStringLiteral("origin"), false);
+    w->resize(1097, 569);
+    pump231(200);
+    MultiLayer *ml = CurveMathTools::loadSampleDataset(w, QStringLiteral("intro_simple_xy"), true);
+    pump231(300);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check231(g && g->legend(), "231g: setup");
+    if (!g || !g->legend())
+        return;
+    const QSizeF page = ml->currentPageSize();
+    const LayoutLint::Report rep = LayoutLint::check(ml);
+    std::cout << "[INFO] 231g: workspace " << w->d_workspace.viewport()->height() << " px, page "
+              << page.width() << " x " << page.height() << " zoom " << ml->pageZoom() << ", "
+              << rep.problems.size() << " problems\n";
+    for (const QString &line : rep.logLines())
+        std::cout << "[INFO] 231g: " << line.toStdString() << "\n";
+    for (const LayoutLint::Problem &p : rep.problems) {
+        check231(p.kind != LayoutLint::ProblemKind::OutsidePage
+                         && p.kind != LayoutLint::ProblemKind::Clipped,
+                 "231g: text of a new graph is cut off");
+    }
+    check231(ml->width() <= w->d_workspace.viewport()->width()
+                     && ml->height() <= w->d_workspace.viewport()->height(),
+             "231g: the graph window is larger than the workspace");
+
+    ToriFirstRunGuide::resetSessionState();
+    QWidget *card = ToriFirstRunGuide::showOn(ml);
+    pump231();
+    auto *close = card ? card->findChild<QPushButton *>(QStringLiteral("firstRunGuideClose")) : nullptr;
+    check231(close != nullptr, "231g: tips");
+    if (close) {
+        const QPoint corner = close->mapTo(ml, close->rect().bottomRight());
+        check231(ml->contentsRect().contains(corner), "231g: the Close button is out of reach");
+        close->click();
+        pump231();
+    }
+    w->resize(1280, 900);
+    pump231();
+}
 } // namespace
 
 int runSuite231ReviewColorMaps(ApplicationWindow *mw)
@@ -313,12 +585,19 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         curveToColorBarAxis231(w);
         colorBarOnCurveAxis231(w);
         graph3D231(w);
+        autoscaleAfterChange231(w);
+        autoscaleWithMask231(w);
+        lowWorkspace231(w);
+        if (lang == QLatin1String("en"))
+            legendOfManyCurves231(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;
         QApplication::processEvents();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
+
+    tangledLine231();
 
     if (g231Failures == 0)
         std::cout << "[PASS] Suite 231 passed.\n";

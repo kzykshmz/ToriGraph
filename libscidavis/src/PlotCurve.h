@@ -199,6 +199,8 @@ public:
 protected:
     void drawCurve(QPainter *p, int style, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                    int from, int to) const override;
+    bool drawTangledLine(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap, int from,
+                         int to) const;
     void drawAdditiveDropLines(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                                int from, int to) const;
     void drawSymbols(QPainter *p, const QwtSymbol &symbol, const QwtScaleMap &xMap,

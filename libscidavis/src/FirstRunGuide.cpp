@@ -20,6 +20,7 @@
 #include <QLabel>
 #include <QMdiArea>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSettings>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -154,7 +155,15 @@ FirstRunGuideCard::FirstRunGuideCard(MultiLayer *graph) : QFrame(graph), d_graph
     d_body->setObjectName(QStringLiteral("firstRunGuideBody"));
     d_body->setTextFormat(Qt::RichText);
     d_body->setWordWrap(true);
-    layout->addWidget(d_body);
+    // In a low graph window the text scrolls, so that the buttons below it stay in reach.
+    d_body_area = new QScrollArea(this);
+    d_body_area->setFrameShape(QFrame::NoFrame);
+    d_body_area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    d_body_area->setWidgetResizable(true);
+    d_body_area->setWidget(d_body);
+    d_body_area->viewport()->setAutoFillBackground(false);
+    d_body->setAutoFillBackground(false);
+    layout->addWidget(d_body_area);
     auto *footer = new QGridLayout();
     footer->setObjectName(QStringLiteral("firstRunGuideFooterLayout"));
     footer->setContentsMargins(0, 0, 0, 0);
@@ -291,11 +300,20 @@ void FirstRunGuideCard::reposition()
     }
 
     setFixedWidth(w);
+    const QRect area = host->contentsRect();
+    const int bodyH = d_body->heightForWidth(w - marginsW);
+    d_body_area->setFixedHeight(bodyH);
     if (layout())
         layout()->activate();
     adjustSize();
+    const int tooHigh = height() - (area.height() - 30 - 14);
+    if (tooHigh > 0) {
+        d_body_area->setFixedHeight(qMax(40, bodyH - tooHigh));
+        if (layout())
+            layout()->activate();
+        adjustSize();
+    }
     // Bottom-left of the window content, clear of the frame; the canvas stays visible above.
-    const QRect area = host->contentsRect();
     const int x = area.left() + 14;
     const int y = qMax(area.top() + 30, area.bottom() - height() - 14);
     move(x, y);

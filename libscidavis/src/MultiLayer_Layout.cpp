@@ -2330,6 +2330,24 @@ void MultiLayer::fitPageZoomToViewport()
     d_internal_zoom_change = prevInternal;
 }
 
+void MultiLayer::keepNewPageReadable()
+{
+    if (d_page_unit != UnitPx || d_page_view_mode || qAbs(d_page_zoom - 1.0) > 1e-4 || !canvas)
+        return;
+    if (widget() && widget()->layout())
+        widget()->layout()->activate();
+    const QSize seen = canvas->size();
+    if (seen.width() < 80 || seen.height() < 80 || seen.height() >= 320)
+        return;
+    const QSize page(640, 520);
+    setPageSizePhysical(page.width(), page.height(), UnitPx, d_page_dpi);
+    const bool prevInternal = d_internal_zoom_change;
+    d_internal_zoom_change = true;
+    setPageZoom(qMin(double(seen.width()) / page.width(), double(seen.height()) / page.height()));
+    d_internal_zoom_change = prevInternal;
+    setProperty("_tg_low_window_zoom", d_page_zoom);
+}
+
 QString MultiLayer::appliedStylePresetId() const
 {
     return d_applied_style_preset_id;

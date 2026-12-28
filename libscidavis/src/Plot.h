@@ -138,6 +138,8 @@ public:
 
     void print(QPainter *, const QRect &rect,
                const QwtPlotPrintFilter & = QwtPlotPrintFilter()) const override;
+    //! QwtPlot::updateAxes(), repeated until automatic scales fit the symbols of the curves too.
+    void updateAxes();
     void updateLayout() override;
     //! Where the title of \a axis is drawn on screen (plot coordinates); a title longer than its
     //! axis runs past the ends of the axis. \a beyond: the scale widget cannot show it all, or

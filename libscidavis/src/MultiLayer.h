@@ -193,6 +193,10 @@ public:
     QSize preferredSubWindowSizeForPage(const QSize &viewportSize = QSize()) const;
     Q_INVOKABLE void fitPageZoomToViewport();
     void autoFitPageZoomToViewport();
+    //! The page of a new graph follows its window. In a low workspace (a small or strongly
+    //! scaled screen) the text would not fit on it: the page gets a usable size and is shown
+    //! smaller instead.
+    void keepNewPageReadable();
     Q_INVOKABLE double fitPageZoomFactor() const;
     Q_INVOKABLE QString appliedStylePresetId() const;
     Q_INVOKABLE void setInsetZoomDataRect(Graph *insetLayer, const QRectF &roi);
