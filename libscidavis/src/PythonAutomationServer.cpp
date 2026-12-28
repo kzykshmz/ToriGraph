@@ -4859,7 +4859,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     || minTickStyles.value(ax, majStyle) != majStyle))
                 noteUnreproduced(pyTr("ticks on both sides of an axis, or minor ticks drawn "
                                       "differently from the major ticks"));
-            if (lg->labelsRotation(ax) != 0)
+            if (lg->labelsRotation(ax) != 0
+                || (!cats.isEmpty() && lg->labelAngle(ax) == Graph::LabelAngle::User))
                 axArgs += QStringLiteral(", label_rotation=%1").arg(lg->labelsRotation(ax));
             if (!lg->isAxisBackboneVisible(ax) || !stylePresetId.isEmpty())
                 axArgs += QStringLiteral(", show_backbone=%1")

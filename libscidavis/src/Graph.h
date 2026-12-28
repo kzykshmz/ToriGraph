@@ -144,6 +144,13 @@ public:
         ColHeader = 6,
         DateTime = 22
     };
+    //! Who chose the angle of the tick labels. The values are saved in projects.
+    enum class LabelAngle : int {
+        Unknown = 0, //!< read from a project that did not save it: kept, but not as a wish
+        User = 1,    //!< by the user or for custom ticks: kept
+        Level = 2,   //!< fitCategoryLabels(), starting at 0 degrees
+        Tilted = 3   //!< fitCategoryLabels(), starting at -35 degrees
+    };
     enum MarkerType { None = -1, Text = 0, Arrow = 1, Image = 2 };
 
     struct GraphSelection {
@@ -806,6 +813,8 @@ public slots:
 
     int labelsRotation(int axis);
     void setAxisLabelRotation(int axis, int rotation);
+    LabelAngle labelAngle(int axis) const { return d_label_angle[axis]; }
+    void setLabelAngle(int axis, LabelAngle angle) { d_label_angle[axis] = angle; }
     //! Whether each tick label of \a axis is wanted: a category name, or a number at a step the
     //! user has set. The layout check reports those that are left out for lack of room.
     bool wantsEveryTickLabel(int axis) const;
@@ -1239,6 +1248,11 @@ public:
     };
 
     void setAxisBreak(int axis, const AxisBreakSpec &spec);
+    //! The places of the names of a category axis; empty when the user has set another step.
+    QwtValueList categoryTicks(int axis) const;
+    //! Gives a category axis the range from \a lo to \a hi with one tick at each of \a ticks. A
+    //! break of the axis stays: the ticks between its limits are left out.
+    void setCategoryScale(int axis, const QwtValueList &ticks, double lo, double hi);
     //! Most major ticks of an axis with a break: few beside large numbers.
     int breakAxisMaxMajor(int axis);
     AxisBreakSpec axisBreak(int axis) const;
@@ -1722,8 +1736,8 @@ private:
     QVector<double> d_custom_tick_positions[4];
     QStringList d_custom_tick_labels[4];
     double d_custom_tick_rotation[4] = { 0.0, 0.0, 0.0, 0.0 };
-    bool d_label_rotation_set[4] = {}; //!< by the user, a project or custom ticks
-    int d_min_category_tilt[4] = {};   //!< 0 or -35, see tiltCategoryLabels()
+    LabelAngle d_label_angle[4] = { LabelAngle::Level, LabelAngle::Level, LabelAngle::Level,
+                                    LabelAngle::Level };
     bool d_weibull_prob_axis[4] = { false, false, false, false };
     struct PolarSeriesSpec {
         QVector<double> x;

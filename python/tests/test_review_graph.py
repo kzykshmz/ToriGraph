@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import math
 import re
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Tuple
 
@@ -1558,3 +1560,204 @@ def test_a_new_graph_does_not_lock_the_one_before(rt: RoundTrip) -> None:
     app.plot_xy(rt.table, "x", "y", graph_name="second")
     locks = [app.call("graph.get_info", graph=g)["keep_aspect_ratio"] for g in ("first", "second")]
     assert locks == [False, True]
+
+
+LONG_NAMES = ["alpha one", "beta two", "gamma three", "delta four", "epsilon five"]
+
+
+def _as_older_version(path: Path, *strip: Tuple[str, str]) -> None:
+    """Take out of a saved project what version 1.1.0 did not write yet."""
+    raw = path.read_bytes()
+    text = (gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw).decode("utf-8")
+    for pattern, new in strip:
+        text, count = re.subn(pattern, new, text)
+        assert count, pattern
+    path.write_bytes(text.encode("utf-8"))
+
+
+def _picture(rt: RoundTrip, graph: str) -> bytes:
+    f = rt.path.with_name(f"{graph}.png")
+    rt.app.call("graph.export", graph=graph, path=str(f), dpi=70)
+    return f.read_bytes()
+
+
+@pytest.mark.parametrize("way", ["session", "clone", "undo", "reopen", "old file"])
+def test_longer_names_are_turned_after_undo_and_open(rt: RoundTrip, way: str) -> None:
+    """R6-diffgraph-2: undo and open took the angle 0 for one of the user."""
+    t = rt.app.create_table("Nm", data={"c": list("abcde"), "y": [1, 2, 3, 4, 5]})
+    g = rt.app.plot_bars(t, "c", "y", graph_name="nm")
+    name = "nm"
+    if way == "clone":
+        rt.app.clone_window("nm", "nm2")
+        name = "nm2"
+    elif way == "undo":
+        g.set_title("later edit")
+        g.undo()
+    elif way in ("reopen", "old file"):
+        rt.app.save_project(str(rt.path))
+        if way == "old file":
+            _as_older_version(rt.path, (r"<ToriLabelAngles [^>]*/>\r?\n", ""))
+        rt.app.open_project(str(rt.path), force=True)
+    assert rt.axis(name, "x")["label_rotation"] == 0
+    rt.app.table("Nm").set_column("c", LONG_NAMES)
+    a = rt.axis(name, "x")
+    if way == "old file":  # whose angle it is, is not known: it stays
+        assert a["label_rotation"] == 0
+        rt.app.graph(name).apply_style_preset("isij_85mm")
+        a = rt.axis(name, "x")
+    assert (a["tick_labels"], a["label_rotation"] < 0) == (LONG_NAMES, True)
+
+
+@pytest.mark.parametrize("preset", ["isij_85mm", "lab_slide_83mm", "slide_28pt"])
+def test_presets_keep_the_label_angle_of_the_user(rt: RoundTrip, preset: str) -> None:
+    """R6-diffgraph-3: only an angle other than 0 was kept; also after undo and open."""
+    t = rt.app.create_table("Nm", data={"c": LONG_NAMES, "y": [1, 2, 3, 4, 5]})
+    rt.app.plot_bars(t, "c", "y", graph_name="nm").set_axis("x", label_rotation=0)
+
+    def angle(graph: str) -> float:
+        rt.app.graph(graph).apply_style_preset(preset)
+        return rt.axis(graph, "x")["label_rotation"]
+
+    _assert_all(rt.after_each_way("nm", angle), 0)
+
+
+@pytest.mark.parametrize(
+    "lo, hi",
+    [(101290, 101350), (16080000, 16107165), (4.6e-6, 4.6006e-6), (0, 5e5), (1e-12, 1.0035e-12)],
+)
+def test_tick_labels_give_the_value_of_the_tick(rt: RoundTrip, lo: float, hi: float) -> None:
+    """R6-numbers-1: a label that was unlike its neighbours was taken for right (1.014e+05)."""
+    g = rt.app.plot_xy(rt.table, "x", "y", graph_name="tv")
+    g.set_axis("y", lim=(lo, hi))
+    a = rt.axis("tv", "y")
+    ticks = a["major_ticks"]
+    step = min(abs(q - p) for p, q in zip(ticks, ticks[1:]))
+    assert any(a["tick_labels"])
+    for tick, text in zip(ticks, a["tick_labels"]):
+        assert not text or abs(float(text) - tick) <= 0.05 * step, (tick, text)
+
+
+def test_many_names_do_not_freeze(rt: RoundTrip) -> None:
+    """R6-bigdata-1: each layout measured every combination of the names (35 s for 1000)."""
+    n = 1000
+    rt.app.create_table("Big", data={"c": [f"run {i} a" for i in range(n)], "y": list(range(n))})
+    start = time.monotonic()
+    g = rt.app.plot_xy("Big", "c", "y", style="line", graph_name="big")
+    rt.app.table("Big").set_cell(3, "y", 2.0)
+    g.apply_style_preset("isij_85mm")
+    # about 1 s; the limit only has to tell it from the 46 s on a slow or busy computer
+    assert time.monotonic() - start < 20
+
+
+@pytest.mark.parametrize("bars, first", [("x", "bars"), ("x", "band"), ("y", "bars")])
+def test_error_band_and_bars_of_one_column(rt: RoundTrip, bars: str, first: str) -> None:
+    """R6-oldfiles-1: the band was found by the name of its column, so the bars became the band."""
+    rt.app.table("RT").add_column("e")
+    rt.app.table("RT").set_column("e", [0.5, 0.4, 0.6, 0.3, 0.5, 0.7, 0.2, 0.4])
+    rt.app.plot_xy(rt.table, "x", "y", style="scatter", graph_name="eb")
+    calls = {
+        "bars": ("plot.add_error_bars", {"table": "RT", "err_col": "e", "direction": bars}),
+        "band": ("graph.add_error_band", {"table": "RT", "err": "e"}),
+    }
+    for what in (first, "band" if first == "bars" else "bars"):
+        rt.app.call(calls[what][0], graph="eb", curve=0, **calls[what][1])
+    before = _picture(rt, "eb")
+    for way, now in rt.after_each_way("eb", lambda n: _picture(rt, n)):
+        assert now == before, way
+    if bars == "x":  # the band is the vertical one, which an older file tells as well
+        _as_older_version(rt.path, (r"(<ToriErrorBand[^>]*?) idx=\"\d+\" n=\"\d+\"", r"\1"))
+        rt.app.open_project(str(rt.path), force=True)
+        assert _picture(rt, "eb") == before
+
+
+def test_moved_polar_series_keep_their_data(rt: RoundTrip) -> None:
+    """R6 lead-2: a moved polar curve was drawn with the data of the other one after opening."""
+    rt.app.call("plot.polar", table="RT", theta_col="x", r_cols=["y", "y2"], graph_name="pm")
+    rt.app.call("graph.move_curve", graph="pm", curve=0, direction="top")
+
+    def curves(graph: str) -> List[Any]:
+        layer = rt.app.call("graph.inspect", graph=graph)["layers"][0]
+        return [
+            (c["color"], [round(v, 6) for v in c["data_bounds"].values()]) for c in layer["curves"]
+        ]
+
+    before = curves("pm")
+    assert before[0][1] != before[1][1]
+    _assert_all(rt.after_each_way("pm", curves), before)
+
+
+@pytest.mark.parametrize("scale", ["linear", "log10"])
+def test_ticks_beside_a_break_follow_the_font_at_once(rt: RoundTrip, scale: str) -> None:
+    """R6 lead-1: smaller numbers gave more ticks, but only after the project was opened again."""
+    y = [math.cos(i / 4) * 50 + 100 for i in range(40)]
+    t = rt.app.create_table("Bk", data={"x": list(range(40)), "y": y})
+    g = rt.app.plot_xy(t, "x", "y", graph_name="bk")
+    g.set_axis("y", scale=scale)
+    g.set_axis_break("y", start=70, end=90)
+    for preset in ("slide_28pt", "isij_85mm"):
+        g.apply_style_preset(preset)
+        ticks = rt.axis("bk", "y")["major_ticks"]
+        _assert_all(rt.after_each_way("bk", lambda n: rt.axis(n, "y")["major_ticks"]), ticks)
+        g = rt.app.graph("bk")
+
+
+@pytest.mark.parametrize("axis, style", [("x", "vertical_bars"), ("y", "horizontal_bars")])
+def test_break_of_a_category_axis_stays(rt: RoundTrip, axis: str, style: str) -> None:
+    """R6 lead-2: only the break marks were left, and the bars beside them were cut off."""
+    names_in = [f"n{i}" for i in range(1, 7)]
+    t = rt.app.create_table("Cb", data={"c": names_in, "y": [3, 5, 4, 8, 6, 7]})
+    g = rt.app.plot_xy(t, "c", "y", style=style, graph_name="cb")
+    g.set_axis_break(axis, start=2.2, end=3.8)
+
+    def names(graph: str) -> List[str]:
+        return rt.axis(graph, axis)["tick_labels"]
+
+    assert names("cb") == ["n1", "n2", "n4", "n5", "n6"]
+    before = _picture(rt, "cb")
+    for way, now in rt.after_each_way("cb", lambda n: (names(n), _picture(rt, n))):
+        assert now == (["n1", "n2", "n4", "n5", "n6"], before), way
+    rt.app.table("Cb").set_cell(0, "y", 3.5)
+    assert names("cb") == ["n1", "n2", "n4", "n5", "n6"]
+    rt.app.graph("cb").apply_style_preset("isij_85mm")
+    _assert_all(rt.after_each_way("cb", names), ["n1", "n2", "n4", "n5", "n6"])
+    rt.app.graph("cb").set_axis(axis, lim=(0.5, 9.5))
+    _assert_all(rt.after_each_way("cb", names), ["n1", "n2", "n4", "n5", "n6"])
+
+
+@pytest.mark.parametrize("what", ["log10", "break"])
+@pytest.mark.parametrize("kind", ["double_y", "color_scatter"])
+def test_left_axis_does_not_change_the_right_one(rt: RoundTrip, kind: str, what: str) -> None:
+    """R6 lead-2: a clone gave the right curve the break of the left axis, and the colour bar
+    was logarithmic after opening."""
+    if kind == "double_y":
+        g = rt.app.plot_double_y(rt.table, "x", "y", "y", graph_name="lr")
+    else:
+        g = rt.app.plot_color_scatter(rt.table, "x", "y", "y2", graph_name="lr")
+    if what == "break":
+        g.set_axis_break("y", start=4.2, end=5.8)
+    else:
+        g.set_axis("y", scale="log10")
+    before = _picture(rt, "lr")
+    for way, now in rt.after_each_way("lr", lambda n: _picture(rt, n)):
+        assert now == before, way
+
+
+def test_older_polar_graph_with_a_table_curve(rt: RoundTrip) -> None:
+    """R6-oldfiles-2: version 1.1.0 did not save the place of a series; the table curve came
+    first and stood under the legend entry of the series."""
+    rt.app.call("plot.polar", table="RT", theta_col="x", r_cols=["y"], graph_name="po")
+    rt.app.call(
+        "plot.add_curve", graph="po", table="RT", x_col="x", y_col="y2", style="line_symbol"
+    )
+
+    def state() -> Any:
+        curves = rt.app.call("graph.inspect", graph="po")["layers"][0]["curves"]
+        info = rt.app.call("graph.get_info", graph="po")["layers"][0]
+        bounds = [[round(v, 6) for v in c["data_bounds"].values()] for c in curves]
+        return [(c["title"], c["color"]) for c in curves], bounds, info["legend_text"]
+
+    before = state()
+    rt.app.save_project(str(rt.path))
+    _as_older_version(rt.path, (r'(<ToriPolarSeries[^>]*?) idx="\d+"', r"\1"))
+    rt.app.open_project(str(rt.path), force=True)
+    assert state() == before

@@ -35,6 +35,7 @@
 #include <QStringList>
 #include <QLocale>
 #include <QMap>
+#include <QVector>
 
 #include <qwt_scale_draw.h>
 
@@ -52,6 +53,7 @@ public:
     void setFormulaString(const QString &formula)
     {
         formula_string = formula;
+        forgetTexts();
         d_choice_made = false;
     };
 
@@ -117,6 +119,7 @@ public:
     //! Forgets the labels: call it after anything they depend on has changed.
     void invalidateCache()
     {
+        forgetTexts();
         d_choice_made = false;
         QwtScaleDraw::invalidateCache();
     }
@@ -164,9 +167,39 @@ private:
         double px; //!< from the start of the axis
         QSizeF size;
     };
+    //! What the texts of the numbers need to know about all major ticks, for one scale division.
+    struct MajorTicks
+    {
+        bool valid = false;
+        QwtValueList source;
+        double lower = 0.0;
+        double upper = 0.0;
+        QVector<double> values; //!< transformed and sorted; empty for fewer than two ticks
+        double minGap = 0.0;    //!< smallest distance between two of them (0 = unknown)
+        int decimals = -1;      //!< with which all of them are exact; -1 = none
+    };
 
     QGradientStops shownColorBarStops(double pLo, double pHi) const;
-    QVector<TickLabel> tickLabels(const QFont &font, double lengthPx) const;
+    struct AllLabelsExtent
+    {
+        bool valid = false;
+        QwtValueList ticks;
+        QVector<double> key;
+        QFont font;
+        QString shortFormat;
+        int extent = 0;
+    };
+    const MajorTicks &majorTicks() const;
+    void forgetTexts()
+    {
+        d_major.valid = false;
+        d_all_labels.valid = false;
+    }
+    int extentOfAllLabels(const QPen &pen, const QFont &font) const;
+    //! The major ticks in the order of their values, not measured yet.
+    QVector<TickLabel> tickLabels(double lengthPx) const;
+    //! Sets the size of \a label. Returns false if the tick has no text.
+    bool measure(TickLabel &label, const QFont &font) const;
     bool labelsFit(const TickLabel &a, const TickLabel &b, double rotation, double minGap) const;
     void chooseLabels() const;
 
@@ -194,6 +227,8 @@ private:
     mutable bool d_has_axis_font = false;
     mutable int d_cached_layout_len = -1;
     double d_cached_rotation = 0.0;
+    mutable MajorTicks d_major;
+    mutable AllLabelsExtent d_all_labels;
     // Which labels are left out, for the ticks, the length, the turn and the font below.
     mutable bool d_choice_made = false;
     mutable double d_choice_key[8] = {};

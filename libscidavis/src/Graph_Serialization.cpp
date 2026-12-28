@@ -1212,6 +1212,11 @@ QString Graph::saveToString(bool saveAsTemplate)
             }
         }
 
+        // Who chose the angles in the LabelsRotation line.
+        s += QStringLiteral("<ToriLabelAngles");
+        for (int a = 0; a < QwtPlot::axisCnt; ++a)
+            s += QStringLiteral(" a%1=\"%2\"").arg(a).arg(int(d_label_angle[a]));
+        s += QStringLiteral("/>\n");
         s += QString("<ToriAutoscaleFonts val=\"%1\"/>\n").arg(autoScaleFonts ? 1 : 0);
         s += QString("<ToriDataInFront val=\"%1\"/>\n").arg(dataInFront() ? 1 : 0);
 
@@ -1361,7 +1366,8 @@ QString Graph::saveToString(bool saveAsTemplate)
                 if (c_type[i] == ErrorBars) {
                     auto *er = dynamic_cast<QwtErrorPlotCurve *>(pit);
                     if (er && er->isBand() && er->masterCurve()) {
-                        s += QStringLiteral("<ToriErrorBand")
+                        s += QStringLiteral("<ToriErrorBand") + attr("idx", QString::number(i))
+                                + attr("n", QString::number(n_curves))
                                 + attr("x", er->masterCurve()->xColumnName())
                                 + attr("y", er->masterCurve()->title().text())
                                 + attr("err", er->title().text())
@@ -1376,7 +1382,8 @@ QString Graph::saveToString(bool saveAsTemplate)
                 if (!dc || !dc->hasPointColorMap())
                     continue;
                 const DataCurve::PointColorMap &pm = dc->pointColorMap();
-                s += QStringLiteral("<ToriPointColorMap") + attr("x", dc->xColumnName())
+                s += QStringLiteral("<ToriPointColorMap") + attr("idx", QString::number(i))
+                        + attr("n", QString::number(n_curves)) + attr("x", dc->xColumnName())
                         + attr("y", dc->title().text()) + attr("z", pm.zColumn)
                         + attr("size", pm.sizeColumn) + attr("preset", QString::number(pm.preset))
                         + attr("reverse", QString::number(pm.reverse ? 1 : 0))
@@ -1948,7 +1955,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                 : ((i == QwtPlot::yRight) ? QwtPlot::yLeft : -1);
         const bool useMirrorBreak = (!d_axis_breaks[i].enabled && primaryMirror >= 0
                                      && g->axisBreak(primaryMirror).enabled
-                                     && !g->hasColorScaleOnAxis(i));
+                                     && !g->hasCurveOnAxis(i) && !g->hasColorScaleOnAxis(i));
         const AxisBreakSpec &activeBreak =
                 d_axis_breaks[i].enabled ? d_axis_breaks[i] : g->axisBreak(qMax(0, primaryMirror));
 
@@ -2148,10 +2155,8 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
         if (g->d_weibull_prob_axis[a])
             setWeibullProbabilityAxis(a, true);
     }
-    for (int a = 0; a < 4; ++a) {
-        d_label_rotation_set[a] = g->d_label_rotation_set[a];
-        d_min_category_tilt[a] = g->d_min_category_tilt[a];
-    }
+    for (int a = 0; a < 4; ++a)
+        d_label_angle[a] = g->d_label_angle[a];
     setEnabledTickLabels(g->enabledTickLabels()); // setting category labels shows them
 
     if (g->d_is_polar) {
@@ -2357,6 +2362,10 @@ bool Graph::restorePhase5Tag(const QString &line)
         return false;
 
     const QMap<QString, QString> attrs = parsePhase5XmlAttrs(s);
+    // The place of the curve a tag belongs to; -1 when it was not saved or when a curve could not
+    // be read. Curves from the same columns cannot be told apart by their names.
+    const int savedIndex = (attrs.value("n").toInt() == n_curves) ? attrs.value("idx", "-1").toInt()
+                                                                  : -1;
 
     if (s.startsWith("<ToriDensity2D") || s.startsWith("<ToriPoleFigure")) // E11b
         return ExtraPlotTypes::restoreGraphTag(this, s);
@@ -2848,10 +2857,20 @@ bool Graph::restorePhase5Tag(const QString &line)
         return true;
     }
 
+    if (s.startsWith("<ToriLabelAngles")) {
+        for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+            const int angle = attrs.value(QStringLiteral("a%1").arg(a), "0").toInt();
+            if (angle >= int(LabelAngle::Unknown) && angle <= int(LabelAngle::Tilted))
+                d_label_angle[a] = LabelAngle(angle);
+        }
+        return true;
+    }
+
     if (s.startsWith("<ToriErrorBand")) {
         const QString xName = attrs.value("x");
         const QString yName = attrs.value("y");
         const QString errName = attrs.value("err");
+        QwtErrorPlotCurve *band = nullptr;
         for (int i = 0; i < n_curves && i < c_keys.size() && i < c_type.size(); ++i) {
             if (c_type[i] != ErrorBars)
                 continue;
@@ -2860,11 +2879,21 @@ bool Graph::restorePhase5Tag(const QString &line)
                 || er->masterCurve()->title().text() != yName
                 || er->masterCurve()->xColumnName() != xName)
                 continue;
-            er->setBand(true);
-            er->setBandAlpha(attrs.value("alpha", "64").toInt());
-            er->drawPlusSide(attrs.value("plus", "1").toInt() != 0);
-            er->drawMinusSide(attrs.value("minus", "1").toInt() != 0);
-            break;
+            if (i == savedIndex) {
+                band = er;
+                break;
+            }
+            // Older projects do not tell which of the error curves from one column is the band:
+            // a new band is always vertical.
+            if (!band || (band->direction() == QwtErrorPlotCurve::Horizontal
+                          && er->direction() == QwtErrorPlotCurve::Vertical))
+                band = er;
+        }
+        if (band) {
+            band->setBand(true);
+            band->setBandAlpha(attrs.value("alpha", "64").toInt());
+            band->drawPlusSide(attrs.value("plus", "1").toInt() != 0);
+            band->drawMinusSide(attrs.value("minus", "1").toInt() != 0);
         }
         syncCurveZOrder();
         return true;
@@ -2929,6 +2958,7 @@ bool Graph::restorePhase5Tag(const QString &line)
     if (s.startsWith("<ToriPointColorMap")) {
         const QString xName = attrs.value("x");
         const QString yName = attrs.value("y");
+        DataCurve *target = nullptr;
         for (int i = 0; i < n_curves && i < c_keys.size() && i < c_type.size(); ++i) {
             if (c_type[i] == ErrorBars)
                 continue;
@@ -2936,6 +2966,10 @@ bool Graph::restorePhase5Tag(const QString &line)
             if (!dc || dc->hasPointColorMap() || dc->title().text() != yName
                 || dc->xColumnName() != xName)
                 continue;
+            if (!target || i == savedIndex)
+                target = dc;
+        }
+        if (target) {
             DataCurve::PointColorMap pm;
             pm.enabled = true;
             pm.zColumn = attrs.value("z");
@@ -2949,8 +2983,7 @@ bool Graph::restorePhase5Tag(const QString &line)
             pm.sizeMaxPx = attrs.value("smax", "16").toDouble();
             pm.showColorBar = (attrs.value("cb", "1") != "0");
             pm.colorBarTitle = attrs.value("title");
-            dc->setPointColorMap(pm);
-            break;
+            target->setPointColorMap(pm);
         }
         // Older projects may have a curve on the axis of the colour bar: they keep the bar.
         const DataCurve *mapped = pointColorMapCurve();
