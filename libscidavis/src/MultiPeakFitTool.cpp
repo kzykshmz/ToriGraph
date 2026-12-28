@@ -33,12 +33,12 @@
 #include "DataPickerTool.h"
 #include "Plot.h"
 #include "PlotCurve.h"
+#include "ScaleDraw.h"
 #include <qwt_plot_curve.h>
 #include <qwt_symbol.h>
 #include <qwt_text.h>
 #include <QApplication>
 #include <QKeyEvent>
-#include <QLocale>
 #include <QMouseEvent>
 #include <QPointer>
 
@@ -206,8 +206,8 @@ void MultiPeakFitTool::selectPeak(QwtPlotCurve *curve, int point_index)
                    "auto-detect remaining peaks!")
                         .arg(QString::number(d_selected_peaks))
                         .arg(QString::number(d_num_peaks))
-                        .arg(QLocale().toString(xc, 'g', 6))
-                        .arg(QLocale().toString(yc, 'g', 6)));
+                        .arg(axisReadoutText(d_graph->plotWidget(), curve->xAxis(), xc))
+                        .arg(axisReadoutText(d_graph->plotWidget(), curve->yAxis(), yc)));
 }
 
 void MultiPeakFitTool::finalize()

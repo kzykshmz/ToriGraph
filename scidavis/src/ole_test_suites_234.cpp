@@ -20,11 +20,13 @@
 #include "LineDialog.h"
 #include "Matrix.h"
 #include "ModernRibbonAndHud.h"
+#include "MultiPeakFitTool.h"
 #include "MultiLayer.h"
 #include "Note.h"
 #include "OriginGadgets.h"
 #include "PenWidget.h"
 #include "Plot.h"
+#include "PxMmSpinBox.h"
 #include "RecalcEngine.h"
 #include "ScaleDraw.h"
 #include "TeXTableSettings.h"
@@ -656,6 +658,13 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         box.findChild<QLineEdit *>()->setText(QStringLiteral("2,345"));
         box.interpretText();
         check234(box.value() == 2.345, QStringLiteral("234l: '2,345' became %1").arg(box.value()));
+        PxMmSpinBox size;
+        size.setRange(0, 100000);
+        size.setMmMode(true);
+        size.findChild<QLineEdit *>()->setText(QStringLiteral("60.125 mm"));
+        size.interpretText();
+        check234(size.value() == PxMmSpinBox::mmToPx(60.125),
+                 QStringLiteral("234l: '60.125 mm' became %1 px").arg(size.value()));
     }
 
     // 234m: OK in the Properties of an arrow leaves its ends where they are. "1.234" was read as
@@ -799,6 +808,16 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
                              .arg(g->referenceLines().at(0).value, 0, 'g', 12)
                              .arg(g->referenceLines().at(0).label, dragged));
             QObject::disconnect(conn);
+
+            {
+                MultiPeakFitTool peaks(g, mw, MultiPeakFit::Gauss, 2, nullptr, nullptr);
+                QString picked;
+                QObject::connect(&peaks, &MultiPeakFitTool::statusText,
+                                 [&picked](const QString &t) { picked = t; });
+                QMetaObject::invokeMethod(&peaks, "selectPeak", Q_ARG(QwtPlotCurve *, c), Q_ARG(int, 10));
+                check234(picked.contains(QStringLiteral("x=%1, y=100210.25").arg(a)),
+                         "234o: picked peak: " + picked);
+            }
 
             auto *cursors = DeltaCursorTool::attach(mw, g, DeltaCursorTool::SnapInterpolateCurve);
             cursors->setCursorPositions(c->x(10), c->x(50));

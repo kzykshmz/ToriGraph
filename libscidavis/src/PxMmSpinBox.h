@@ -86,8 +86,10 @@ protected:
             return QSpinBox::valueFromText(text);
         QString t = text;
         t.remove(suffix());
+        QLocale loc;
+        loc.setNumberOptions(QLocale::RejectGroupSeparator); // "1.234" in German is 1.234
         bool ok = false;
-        double mm = QLocale().toDouble(t.trimmed(), &ok);
+        double mm = loc.toDouble(t.trimmed(), &ok);
         if (!ok)
             mm = t.trimmed().toDouble(&ok);
         return ok ? int(std::lround(mm * d_zoom * 96.0 / 25.4)) : value();
