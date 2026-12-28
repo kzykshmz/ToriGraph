@@ -52,6 +52,8 @@
 #include <QClipboard>
 #include <QThread>
 #include <QToolBar>
+#include <QFile>
+#include <QSaveFile>
 #include <QtDebug>
 #include <QMimeData>
 #include <QMdiSubWindow>
@@ -2967,8 +2969,19 @@ void Table::showTeXTableExportDialog()
 
         // Add file extension if not already present
         const QString ext = export_Dialog.selectedNameFilter().remove(0, 1);
-        if (!ext.isEmpty() && !fileName.endsWith(ext, Qt::CaseInsensitive))
+        if (!ext.isEmpty() && !fileName.endsWith(ext, Qt::CaseInsensitive)) {
             fileName += ext;
+            // the dialog asked for the name without the extension only
+            if (QFile::exists(fileName)
+                && SafeModal::question(
+                           d_view, tr("Overwrite file?"),
+                           tr("A file called: <p><b>%1</b><p>already exists. Do you want to "
+                              "overwrite it?")
+                                   .arg(fileName),
+                           QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+                        != QMessageBox::Yes)
+                return;
+        }
 
         // Get TeX table settings
         TeXTableSettings tex_settings = export_Dialog.tex_TableSettings();
@@ -2983,22 +2996,27 @@ bool Table::export_to_TeX(QString fileName, TeXTableSettings &tex_settings)
 
     WAIT_CURSOR;
 
-    QFile file(fileName);
-
-    if (!file.open(QIODevice::WriteOnly)) {
+    const auto failed = [&]() {
         QApplication::restoreOverrideCursor();
         SafeModal::critical(0, tr("TeX Export Error"),
                             tr("Could not write to file: <br><h4>%1</h4><p>Please verify that "
                                "you have the right to write to this location!")
                                     .arg(fileName));
         return false;
-    }
+    };
+    // (an existing file is replaced once everything is written)
+    QSaveFile file(fileName);
+    if (!file.open(QIODevice::WriteOnly))
+        return failed();
 
     QList<Column *> columns_list;
     int first_row_index = 0;
     int last_row_index = -1;
 
-    if (d_view && d_view->selectedColumnCount() != 0) {
+    // (the current cell alone is no selection: the whole table is written)
+    if (d_view && d_view->selectedColumnCount() != 0
+        && (d_view->selectedColumnCount() > 1
+            || d_view->firstSelectedRow() != d_view->lastSelectedRow())) {
         // Get selected columns
         for (int i = 0; i < columnCount(); i++) {
             if (d_view->isColumnSelected(i))
@@ -3068,8 +3086,13 @@ bool Table::export_to_TeX(QString fileName, TeXTableSettings &tex_settings)
     if (first_row_index >= 0 && last_row_index >= first_row_index) {
         for (int row_index = first_row_index; row_index <= last_row_index; row_index++) {
             str_row.clear();
-            foreach (Column *col, columns_list)
-                str_row << escaped(col->asStringColumn()->textAt(row_index));
+            foreach (Column *col, columns_list) {
+                // a text left in a numeric column is shown in place of the missing number
+                const bool textLeft = col->columnMode() == SciDAVis::ColumnMode::Numeric
+                        && col->isInvalid(row_index);
+                str_row << escaped(textLeft ? mixedCellText(col, row_index)
+                                            : col->asStringColumn()->textAt(row_index));
+            }
             out << str_row.join(" & ") << " \\\\ \\hline \n ";
         }
     }
@@ -3078,6 +3101,10 @@ bool Table::export_to_TeX(QString fileName, TeXTableSettings &tex_settings)
 
     if (tex_settings.with_caption())
         out << "\\end{table} \n";
+
+    out.flush();
+    if (out.status() != QTextStream::Ok || !file.commit())
+        return failed();
 
     RESET_CURSOR;
 

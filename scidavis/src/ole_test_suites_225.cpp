@@ -16,6 +16,8 @@
 #include "IntDialog.h"
 #include "GraphInspectorDock.h"
 #include "TableStatistics.h"
+#include "TeXTableExportDialog.h"
+#include "TeXTableSettings.h"
 #include "matrix/MatrixView.h"
 #include "Spectrogram.h"
 #include "Matrix.h"
@@ -3054,6 +3056,82 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
                                + QLatin1String(" | -"),
                        label);
             }
+        }
+        app.saved = true;
+    }
+
+    // 225ak: Export to TeX: asks before it replaces a file, writes texts left in numeric columns,
+    // and the whole table unless a range is selected
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        QTemporaryDir dir;
+        Table *t = table225(app, "Tex225", { "X", "A" }, { 1, 2, 3 });
+        for (int r = 0; r < 3; ++r)
+            t->setCell(r, 1, r + 0.5);
+        t->column(1)->setInvalid(0, true);
+        future::Table::setMixedCellText(t->column(1), 0, QStringLiteral("n.d._1"));
+        const auto read = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        };
+        const auto rowsOf = [&]() {
+            TeXTableSettings settings;
+            const QString path = dir.filePath(QStringLiteral("rows.tex"));
+            check225(t->d_future_table->export_to_TeX(path, settings), "225ak: export");
+            QStringList rows;
+            for (const QString &line : read(path).split(QLatin1Char('\n'))) {
+                const int end = line.indexOf(QLatin1String("\\\\"));
+                if (end > 0)
+                    rows << line.left(end).simplified();
+            }
+            return rows;
+        };
+        const QStringList all{ QStringLiteral("1 & n.d.\\_1"), QStringLiteral("2 & 1.5"),
+                               QStringLiteral("3 & 2.5") };
+        const auto withoutLabels = [&]() {
+            QStringList rows = rowsOf();
+            while (rows.size() > 0 && rows.first() == QLatin1String("X & A"))
+                rows.removeFirst();
+            return rows;
+        };
+        t->deselectAll();
+        check225(withoutLabels() == all, "225ak: the text of a numeric column");
+        t->setCellSelected(1, 1, true);
+        t->goToCell(1, 1);
+        check225(withoutLabels() == all, "225ak: one current cell is no selection");
+        t->deselectAll();
+        t->setCellsSelected(1, 0, 2, 1);
+        check225(withoutLabels() == all.mid(1), "225ak: the selected rows");
+        t->deselectAll();
+
+        // the dialog: name without a suffix, the file exists
+        const QString path = dir.filePath(QStringLiteral("Tex225.tex"));
+        for (bool overwrite : { false, true }) {
+            QFile f(path);
+            check225(f.open(QIODevice::WriteOnly) && f.write("PRECIOUS") > 0, "225ak: old file");
+            f.close();
+            int asked = 0;
+            QTimer poll;
+            QObject::connect(&poll, &QTimer::timeout, [&]() {
+                QWidget *w = QApplication::activeModalWidget();
+                if (auto *box = qobject_cast<QMessageBox *>(w)) {
+                    ++asked;
+                    box->button(overwrite ? QMessageBox::Yes : QMessageBox::No)->click();
+                } else if (auto *dlg = qobject_cast<TeXTableExportDialog *>(w)) {
+                    dlg->setDirectory(dir.path());
+                    if (auto *name = dlg->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+                        name->setText(QStringLiteral("Tex225"));
+                    QMetaObject::invokeMethod(dlg, "accept");
+                }
+            });
+            poll.start(50);
+            t->d_future_table->showTeXTableExportDialog();
+            poll.stop();
+            check225(asked == 1, "225ak: asks before an existing file is replaced");
+            check225((read(path) == QLatin1String("PRECIOUS")) == !overwrite,
+                     "225ak: the answer decides");
         }
         app.saved = true;
     }
