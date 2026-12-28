@@ -1066,6 +1066,62 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
         delete a;
     }
 
+    // 223q: undo and redo of a fit take and bring back the curve, the band, the result box and the
+    //       Y range together, and the first undo acts on the graph.
+    {
+        const ApplicationWindow::UiStyle style = mw->uiStyle();
+        mw->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false); // with a hidden sheet for the results
+        for (const QString &fit : { QStringLiteral("fitLinear"), QStringLiteral("fitGauss") }) {
+            Table *t = nullptr;
+            MultiLayer *ml = linePlot223(mw, QStringLiteral("T223q_") + fit, &t);
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            check223(g != nullptr, "223q: graph");
+            if (!g)
+                continue;
+            if (fit == QLatin1String("fitGauss")) {
+                for (int i = 0; i < 10; ++i)
+                    t->setCell(i, 1, 1.0 + 100.0 * std::exp(-0.5 * (i - 4.5) * (i - 4.5)));
+                pump223();
+            }
+            const double upper0 = upperY223(g);
+            const int texts0 = g->textMarkerKeys().size();
+            ml->undoStack()->clear();
+            mw->project()->undoStack()->clear(); // a full stack drops an old step for a new one
+            const int step0 = mw->project()->undoStack()->index();
+            mw->analyzeCurve(g, fit, g->curve(0)->title().text());
+            pump223();
+            const double upper1 = upperY223(g);
+            const int texts1 = g->textMarkerKeys().size();
+            check223(g->curves() == 2 && texts1 == texts0 + 1, "223q: fit with a result box");
+            check223(ml->undoStack()->count() == 1, "223q: one step on the graph");
+            const int step1 = mw->project()->undoStack()->index();
+            check223(step1 > step0, "223q: step of the result sheet");
+            mw->d_workspace.setActiveSubWindow(ml);
+            pump223();
+            mw->undo();
+            pump223();
+            g = ml->activeGraph();
+            check223(g->curves() == 1 && g->textMarkerKeys().size() == texts0
+                             && std::abs(upperY223(g) - upper0) < 1e-9,
+                     "223q: the first undo removes the fit from the graph");
+            check223(mw->project()->undoStack()->index() == step1,
+                     "223q: the first undo leaves the result sheet");
+            for (int k = 0; k < 5 && mw->project()->undoStack()->index() > step0; ++k)
+                mw->undo();
+            check223(mw->project()->undoStack()->index() == step0, "223q: result sheet undone");
+            for (int k = 0; k < 5 && ml->undoStack()->canRedo(); ++k) {
+                mw->d_workspace.setActiveSubWindow(ml);
+                mw->redo();
+            }
+            pump223();
+            g = ml->activeGraph();
+            check223(g->curves() == 2 && g->textMarkerKeys().size() == texts1
+                             && std::abs(upperY223(g) - upper1) < 1e-9,
+                     "223q: redo brings the box and the Y range back");
+        }
+        mw->setUiStyle(style, false);
+    }
+
     if (g223Failures == 0)
         std::cout << "[PASS] Suite 223 passed.\n";
     return g223Failures == 0 ? 0 : 1;

@@ -2434,6 +2434,9 @@ bool FitDialog::performFit(int maxIterationsOverride)
     AcceptDepthGuard acceptGuard(this, &activeFitter);
     QPointer<QWidget> msgParent(parentWidget());
     auto *undoApp = qobject_cast<ApplicationWindow *>(parent());
+    // The step of the graph comes after (is undone before) the one of the result sheet.
+    const ScopedMultiLayerUndoStep graphStep(d_graph ? d_graph->multiLayerParent() : nullptr,
+                                             tr("Fit Curve"));
     const ScopedProjectUndoStep oneStep(undoApp ? undoApp->project() : nullptr);
 
     QString curve;
@@ -2876,6 +2879,9 @@ bool FitDialog::performFit(int maxIterationsOverride)
             curveKeysBefore.append(d_graph->curveKey(i));
     }
     QVariantMap fitSettings = d_fitter->settings();
+    // The graph may have been made only now, from the worksheet.
+    const ScopedMultiLayerUndoStep newGraphStep(
+            (d_graph && !isStepIter) ? d_graph->multiLayerParent() : nullptr, tr("Fit Curve"));
     d_fitter->fit();
     if (!self || !d_fitter)
         return false;

@@ -5315,12 +5315,15 @@ void LinearFitXDialog::accept()
 
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("LinearFit"), settings);
+    Graph *g = d_frame->graph();
+    // The step of the graph comes after (is undone before) the one of the result sheet.
+    const ScopedMultiLayerUndoStep graphStep(g ? g->multiLayerParent() : nullptr, tr("Fit Curve"));
     const ScopedProjectUndoStep oneStep(d_app->project());
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
 
-    Graph *g = d_frame->graph();
     Table *srcTbl = d_frame->selectedTable();
     const bool wantPlot = d_frame->plotResultToGraph();
+    std::unique_ptr<ScopedMultiLayerUndoStep> newGraphStep;
     if (!g && wantPlot && srcTbl) {
         const QString yCol = d_frame->selectedYColumnName();
         if (!yCol.isEmpty()) {
@@ -5329,6 +5332,7 @@ void LinearFitXDialog::accept()
                     Graph::Scatter, d_frame->selectedStartRow(), d_frame->selectedEndRow());
             if (ml)
                 g = ml->activeGraph();
+            newGraphStep.reset(new ScopedMultiLayerUndoStep(ml, tr("Fit Curve")));
         }
     }
 

@@ -4700,6 +4700,7 @@ void Fit::fit()
                               "solution; check the initial values.");
     }
     if (status == GSL_SUCCESS && chi_2 >= 0.0 && !d_suppress_curve_output && d_graph) {
+        const ScopedMultiLayerUndoStep graphStep(d_graph->multiLayerParent(), tr("Fit Curve"));
         generateFitCurve(par);
         if (!self) {
             QApplication::restoreOverrideCursor();

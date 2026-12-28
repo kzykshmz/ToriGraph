@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "PolynomFitDialog.h"
+#include "MultiLayer.h"
 #include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "ColorButton.h"
@@ -162,10 +163,12 @@ void PolynomFitDialog::fit()
     const QColor color = btnColor->color();
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("PolyFit"), settings);
+    QPointer<Graph> g(d_frame->graph());
+    // The step of the graph comes after (is undone before) the one of the result sheet.
+    const ScopedMultiLayerUndoStep graphStep(g ? g->multiLayerParent() : nullptr, tr("Fit Curve"));
     const ScopedProjectUndoStep oneStep(appGuard->project());
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
 
-    QPointer<Graph> g(d_frame->graph());
     const bool hasGraph = (g != nullptr);
     QPointer<Table> srcTbl(d_frame->selectedTable());
     const bool plotCurve = d_frame->plotResultToGraph();

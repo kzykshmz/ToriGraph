@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "ExpDecayDialog.h"
+#include "MultiLayer.h"
 #include "Graph.h"
 #include "ColorButton.h"
 #include "ApplicationWindow.h"
@@ -285,6 +286,8 @@ void ExpDecayDialog::fit()
         fitter->scaleErrors(app->fit_scale_errors);
         fitter->setOutputPrecision(app->fit_output_precision);
         fitter->generateFunction(app->generateUniformFitPoints, app->fitPoints);
+        const ScopedMultiLayerUndoStep graphStep(graph ? graph->multiLayerParent() : nullptr,
+                                                 tr("Fit Curve"));
         fitter->fit();
 
         if (app->pasteFitResultsToPlot && graph && !fitter->results().empty()
