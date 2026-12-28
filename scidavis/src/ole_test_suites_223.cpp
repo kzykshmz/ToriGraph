@@ -54,7 +54,9 @@
 #include <QUndoStack>
 
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <random>
 #include <vector>
 
 namespace {
@@ -176,6 +178,93 @@ struct UserFit223
         return dlg.findChild<QLabel *>(QStringLiteral("fitStatusLabel"))->text();
     }
 };
+
+//! Peak temperature (deg C) of a desorption with Ea = 100 kJ/mol at \a rate K/min.
+double kissingerPeak223(double rate)
+{
+    const double ea = 1e5 / 8.314462618;
+    const double a = (200.0 / 3600.0) * ea / (400.0 * 400.0) * std::exp(ea / 400.0);
+    double lo = 250.0, hi = 700.0;
+    for (int i = 0; i < 100; ++i) {
+        const double m = 0.5 * (lo + hi);
+        (rate / 60.0 * ea / (m * m) > a * std::exp(-ea / m) ? lo : hi) = m;
+    }
+    return lo - 273.15;
+}
+
+//! TDS curves at 1, 5, 20 and 30 K/min, one column each, on a grid of \a step K.
+Table *tdsTable223(ApplicationWindow *app, const QString &name, double step, double noise)
+{
+    const int n = int(250.0 / step) + 1;
+    Table *t = app->newTable(name, n, 5);
+    t->setHeader(QStringList{ "T", "F_1Kmin", "F_5Kmin", "F_20Kmin", "F_30Kmin" });
+    std::mt19937 rng(4);
+    const double rates[4] = { 1.0, 5.0, 20.0, 30.0 };
+    for (int c = 0; c < 4; ++c) {
+        const double peak = kissingerPeak223(rates[c]);
+        for (int i = 0; i < n; ++i) {
+            const double x = 30.0 + step * i;
+            const double u = (x - peak) / 25.0;
+            double gauss = -6.0;
+            for (int k = 0; k < 12; ++k)
+                gauss += rng() / 4294967296.0;
+            t->setCell(i, 0, x);
+            t->setCell(i, c + 1, std::exp(-0.5 * u * u) + noise * gauss);
+        }
+    }
+    app->activateSubWindow(t);
+    pump223();
+    return t;
+}
+
+//! Runs the Kissinger dialog on the active table; \a change gets the list of the TDS columns and
+//! the field of the heating rates. Returns the (rate, peak in deg C) pairs of the result.
+std::vector<std::pair<double, double>>
+runKissinger223(ApplicationWindow *app, const std::function<void(QListWidget *, QLineEdit *)> &change,
+                QStringList *messages, QString *ratesShown = nullptr)
+{
+    const QList<MyWidget *> before = app->windowsList();
+    QPointer<QDialog> seen;
+    QTimer timer;
+    QObject::connect(&timer, &QTimer::timeout, &timer, [&]() {
+        auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (auto *box = qobject_cast<QMessageBox *>(dlg)) {
+            *messages << box->text();
+            box->reject();
+            return;
+        }
+        if (!dlg || dlg == seen)
+            return;
+        seen = dlg;
+        QListWidget *columns = dlg->findChildren<QListWidget *>().value(0);
+        QLineEdit *rates = nullptr;
+        for (QLineEdit *e : dlg->findChildren<QLineEdit *>()) {
+            if (e->text() == QLatin1String("1, 5, 20, 30"))
+                rates = e;
+        }
+        check223(columns && columns->count() == 4 && rates, "223aa: the dialog fills in the rates");
+        if (columns && rates) {
+            change(columns, rates);
+            if (ratesShown)
+                *ratesShown = rates->text();
+            dlg->accept();
+        } else {
+            dlg->reject();
+        }
+    });
+    timer.start(20);
+    CurveMathTools::showKissingerDialog(app);
+    timer.stop();
+    std::vector<std::pair<double, double>> pairs;
+    for (MyWidget *w : app->windowsList()) {
+        Table *t = before.contains(w) ? nullptr : qobject_cast<Table *>(w);
+        const int rate = t ? t->colIndex(QStringLiteral("HeatingRateKmin")) : -1;
+        const int peak = t ? t->colIndex(QStringLiteral("PeakTempC")) : -1;
+        for (int i = 0; rate >= 0 && peak >= 0 && i < t->numRows(); ++i)
+            pairs.emplace_back(t->cell(i, rate), t->cell(i, peak));
+    }
+    return pairs;
+}
 } // namespace
 
 int runSuite223ReviewFitting(ApplicationWindow *mw)
@@ -1550,6 +1639,62 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
         mw->generateUniformFitPoints = uniform;
         mw->fit_scale_errors = scale;
         mw->fitPoints = points;
+    }
+
+    // 223aa: the Kissinger dialog gives every TDS column its own heating rate, whatever the order
+    //        in which the columns were clicked, and refuses a different number of rates.
+    {
+        tdsTable223(mw, QStringLiteral("T223aa"), 1.0, 0.0);
+        auto matches = [](const std::vector<std::pair<double, double>> &pairs, size_t count) {
+            bool ok = pairs.size() == count;
+            for (const auto &p : pairs)
+                ok = ok && std::abs(p.second - kissingerPeak223(p.first)) < 0.1;
+            return ok;
+        };
+        QStringList messages;
+        QString shown;
+        auto pairs = runKissinger223(mw, [](QListWidget *, QLineEdit *) {}, &messages);
+        check223(matches(pairs, 4), "223aa: dialog as opened");
+        pairs = runKissinger223(
+                mw,
+                [](QListWidget *columns, QLineEdit *) {
+                    columns->item(0)->setSelected(false);
+                    columns->item(0)->setSelected(true);
+                },
+                &messages, &shown);
+        check223(matches(pairs, 4) && shown == QLatin1String("1, 5, 20, 30"),
+                 "223aa: a column off and on again");
+        pairs = runKissinger223(
+                mw, [](QListWidget *columns, QLineEdit *) { columns->item(0)->setSelected(false); },
+                &messages, &shown);
+        check223(matches(pairs, 3) && shown == QLatin1String("5, 20, 30"),
+                 "223aa: the rates follow the selected columns");
+        check223(messages.isEmpty(), "223aa: no message");
+        pairs = runKissinger223(
+                mw,
+                [](QListWidget *columns, QLineEdit *rates) {
+                    rates->selectAll();
+                    rates->insert(QStringLiteral("1, 5, 20")); // typed by the user
+                    columns->item(1)->setSelected(false);
+                    columns->item(1)->setSelected(true);
+                },
+                &messages, &shown);
+        check223(pairs.empty() && messages.size() == 1 && shown == QLatin1String("1, 5, 20"),
+                 "223aa: 3 rates for 4 columns are refused");
+    }
+
+    // 223ab: the Kissinger dialog finds the peak of a noisy curve from the samples around it, not
+    //        from the largest sample alone.
+    {
+        tdsTable223(mw, QStringLiteral("T223ab"), 1.0, 0.02);
+        QStringList messages;
+        const auto pairs = runKissinger223(mw, [](QListWidget *, QLineEdit *) {}, &messages);
+        check223(pairs.size() == 4 && messages.isEmpty(), "223ab: result");
+        for (const auto &p : pairs) {
+            std::cout << "[INFO] 223ab " << p.first << " K/min: " << p.second << " (true "
+                      << kissingerPeak223(p.first) << ")\n";
+            check223(std::abs(p.second - kissingerPeak223(p.first)) < 1.5, "223ab: noisy peak");
+        }
     }
 
     if (g223Failures == 0)

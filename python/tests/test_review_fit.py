@@ -1769,3 +1769,82 @@ def test_implicit_odr_line_with_negative_slope(tg_app):
         initial_values={"a": -1, "b": 1},
     )
     assert res["params"] == pytest.approx({"a": -2, "b": 5}, abs=0.02)
+
+
+GAS_R = 8.314462618
+
+
+def _tds_table(app, name, step):
+    """Noise-free desorption peaks for Ea = 100 kJ/mol at 100, 200, 400 and 800 K/h."""
+    ea = 1e5 / GAS_R
+    a = (200 / 3600) * ea / 400**2 * math.exp(ea / 400)
+    temps = [30 + step * i for i in range(int(250 / step) + 1)]
+    data = {"T": temps}
+    peaks = []
+    for rate in (100, 200, 400, 800):
+        lo, hi = 250.0, 700.0
+        for _ in range(100):
+            mid = 0.5 * (lo + hi)
+            if rate / 3600 * ea / mid**2 > a * math.exp(-ea / mid):
+                lo = mid
+            else:
+                hi = mid
+        peaks.append(lo)
+        data[f"F{rate}"] = [math.exp(-(((v + 273.15 - lo) / 25) ** 2) / 2) for v in temps]
+    return app.create_table(data=data, name=name), peaks
+
+
+@pytest.mark.parametrize("step", [1, 5, 10])
+def test_kissinger_peak_is_not_bound_to_the_sampling_grid(tg_app, step):
+    t, peaks = _tds_table(tg_app, f"Tds{step}", step)
+    res = tg_app.analyze_kissinger(
+        t, temp_col="T", heating_rates=[100, 200, 400, 800], y_cols=[1, 2, 3, 4], rate_in_k_per_hour=True, plot=False
+    )
+    assert sorted(res["peak_temps_k"]) == pytest.approx(peaks, abs=0.2)
+    assert res["ea_kj_mol"] == pytest.approx(100, abs=1)
+
+
+def _rates_table(app, name, unit, temps=(200, 250, 300, 350, 400, 450), column="T"):
+    kelvin = [v if unit in ("K", "kelvin") else v + 273.15 for v in temps]
+    t = app.create_table(
+        data={column: list(map(float, temps)), "k": [1e13 * math.exp(-1.2e5 / (GAS_R * v)) for v in kelvin]}, name=name
+    )
+    if unit:
+        t.set_meta(column, units=unit)
+    return t
+
+
+@pytest.mark.parametrize("unit", ["°C", "℃", "degC", "C", "K", "kelvin"])
+def test_arrhenius_takes_the_temperature_unit_of_the_column(tg_app, unit):
+    t = _rates_table(tg_app, "ArrUnit", unit)
+    res = tg_app.arrhenius(t, "T", "k")
+    assert res["ea_kj_mol"] == pytest.approx(120, abs=0.01)
+    assert res["temp_in_celsius"] is (unit not in ("K", "kelvin"))
+    forced = tg_app.arrhenius(t, "T", "k", temp_in_celsius=False)
+    assert forced["temp_in_celsius"] is False
+    if unit not in ("K", "kelvin"):
+        assert forced["ea_kj_mol"] < 60  # the caller's word counts
+
+
+def test_arrhenius_without_a_unit_is_kelvin_and_reports_left_out_rows(tg_app):
+    temps = [400.0, 450.0, 500.0, 550.0, 600.0]
+    rates = [1e13 * math.exp(-1.2e5 / (GAS_R * v)) for v in temps]
+    rates[2] = -1.0
+    t = tg_app.create_table(data={"T": temps, "k": rates}, name="ArrK")
+    res = tg_app.arrhenius(t, "T", "k")
+    assert res["temp_in_celsius"] is False
+    assert res["ea_kj_mol"] == pytest.approx(120, abs=0.01)
+    assert any("1" in note and "5" in note for note in res["notes"]), res
+
+
+def test_kissinger_takes_kelvin_from_the_unit_of_the_column(tg_app):
+    peaks = [385.51, 405.12, 423.63, 429.35]
+    t = tg_app.create_table(data={"rate": [1.0, 5.0, 20.0, 30.0], "Tp": peaks}, name="KisK")
+    want = tg_app.analyze_kissinger(t, "rate", "Tp", temp_in_celsius=False, plot=False)["ea_kj_mol"]
+    as_celsius = tg_app.analyze_kissinger(t, "rate", "Tp", plot=False)["ea_kj_mol"]
+    assert as_celsius > 1.5 * want  # no unit: degrees Celsius, as documented
+    t.set_meta("Tp", units="K")
+    res = tg_app.analyze_kissinger(t, "rate", "Tp", plot=False)
+    assert res["ea_kj_mol"] == pytest.approx(want) and res["temp_in_celsius"] is False
+    forced = tg_app.analyze_kissinger(t, "rate", "Tp", temp_in_celsius=True, plot=False)
+    assert forced["ea_kj_mol"] == pytest.approx(as_celsius)
