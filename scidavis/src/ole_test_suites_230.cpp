@@ -9,6 +9,7 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "ConfigDialog.h"
 #include "Fit.h"
 #include "Legend.h"
 #include "PolynomialFit.h"
@@ -16,7 +17,9 @@
 #include "SettingsTransfer.h"
 #include "ShortcutManager.h"
 
+#include <QComboBox>
 #include <QDesktopServices>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
@@ -387,6 +390,25 @@ void runImportSettings230f(ApplicationWindow *mw)
         ToriShortcuts::applySavedOverrides(mw);
     }
 }
+
+//! 230g: the preset for new graphs replaces the line widths, ticks and fonts of Preferences.
+//! Nothing on these tabs said so.
+void runPresetNotes230g(ApplicationWindow *mw)
+{
+    ConfigDialog dlg(mw);
+    auto *preset = dlg.findChild<QComboBox *>(QStringLiteral("ConfigNewGraphStylePreset"));
+    const QList<QLabel *> notes =
+            dlg.findChildren<QLabel *>(QStringLiteral("ConfigNewGraphPresetNote"));
+    check230(preset && notes.size() == 4, "g: notes about the preset");
+    if (!preset)
+        return;
+    for (const QString &id : { QStringLiteral("isij_85mm"), QString() }) {
+        preset->setCurrentIndex(preset->findData(id));
+        for (QLabel *note : notes)
+            check230(note->isHidden() == id.isEmpty() && !note->text().isEmpty(),
+                     "g: the notes must be there only with a preset");
+    }
+}
 } // namespace
 
 int runSuite230ReviewAppStartup(ApplicationWindow *mw)
@@ -401,6 +423,7 @@ int runSuite230ReviewAppStartup(ApplicationWindow *mw)
     runPresetTitles230d(mw);
     runBatchPlotReport230e();
     runImportSettings230f(mw);
+    runPresetNotes230g(mw);
 
     if (g230Failures == 0)
         std::cout << "[PASS] Suite 230 passed.\n";

@@ -179,6 +179,10 @@ private:
             *lblMinTicksLength, *lblPoints, *lblPeaksColor;
     QLabel *lblNewGraphStylePreset = nullptr;
     QComboBox *boxNewGraphStylePreset = nullptr;
+    //! Say on the tabs Options, Curves, Ticks and Fonts what the preset for new graphs replaces.
+    QList<QLabel *> d_presetNotes;
+    QLabel *addPresetNote();
+    void updatePresetNotes();
     QLabel *lblDefaultCurvePalette = nullptr;
     QComboBox *boxDefaultCurvePalette = nullptr;
     QLabel *lblUndoLimit;

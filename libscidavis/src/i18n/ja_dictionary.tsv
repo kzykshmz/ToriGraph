@@ -8430,6 +8430,10 @@ ISIJ Style	ISIJ様式	OriginStyleUiManager
 Slide Style	スライド様式	OriginStyleUiManager
 Subwindow Workspace (MDI)	サブウィンドウ表示 (MDI)	OriginStyleUiManager
 Preset applied to new graphs	新しいグラフに適用するプリセット
+In new graphs the preset replaces the axes line width, backbones and canvas frame, and the values of the tabs Curves, Ticks and Fonts. Choose None to use your own values.	新しいグラフでは、軸の線幅・軸線・キャンバス枠と、「曲線」「目盛り」「フォント」タブの値がプリセットの値に置き換わります。ここで決めた値を使うには「なし」を選んでください。
+The preset for new graphs (Options tab) replaces the line width and the symbol size. Choose None there to use these values.	新しいグラフの線幅とシンボルサイズは、「オプション」タブのプリセットの値に置き換わります。ここの値を使うには、プリセットを「なし」にしてください。
+The preset for new graphs (Options tab) replaces these values. Choose None there to use them.	新しいグラフでは、これらの値が「オプション」タブのプリセットの値に置き換わります。ここの値を使うには、プリセットを「なし」にしてください。
+A project or graph that already has steps to undo keeps its old limit until it is opened again.	元に戻せる操作がすでにあるプロジェクトやグラフでは、開き直すまで前の上限のままです。
 Unknown function '%1'.	関数 '%1' は使えません。	MuParserScript
 Unknown column or variable '%1'.	列または変数 '%1' が見つかりません。	MuParserScript
 Missing parenthesis in formula.	数式の括弧が閉じていません。	MuParserScript
