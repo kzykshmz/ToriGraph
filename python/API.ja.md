@@ -140,7 +140,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 
 | メソッド | 働き |
 |---|---|
-| `app.plot_xy(table, x_col, y_cols, y_err_col, x_err_col, style="line_symbol", graph_name, *, x, y, y_err, y_err_cols, title, xlabel, ylabel, xlim, ylim, color, lw, ls, marker, ms, bar_gap, symbol_skip)`<br><sub>plot.xy</sub> | XY グラフ。種類は `style` で選ぶ。`style`：`line`、`scatter`、`line_symbol`、`spline`、`vertical_bars`、`horizontal_bars`、`area`、`vertical_steps`、`horizontal_steps`、`drop_lines` |
+| `app.plot_xy(table, x_col, y_cols, y_err_col, x_err_col, style="line_symbol", graph_name, *, x, y, y_err, y_err_cols, title, xlabel, ylabel, xlim, ylim, color, lw, ls, marker, ms, bar_gap, symbol_skip)`<br><sub>plot.xy</sub> | XY グラフ。種類は `style` で選ぶ。`style`：`line`、`scatter`、`line_symbol`、`spline`、`vertical_bars`、`horizontal_bars`、`area`、`vertical_steps`、`horizontal_steps`、`drop_lines`。`xlim` と `ylim` は `(最小, 最大)` で指定し、データを変えても残る（[軸の範囲](#軸の範囲)） |
 | `app.plot_stacked_bars(table, x_col, y_cols, horizontal=False, bar_gap=25, graph_name, *, percent_100=False, legend=True)`<br><sub>plot.stacked_bars</sub> | 積み上げ棒。`percent_100=True` で 100 % 積み上げになり、軸は 0〜100 %、凡例は枠の右側に付く。それ以外では、凡例の場所を空けるために値の軸が長めになり、大きい凡例だけが枠の外に出る。範囲を決めたいときは `g.set_axis` で指定する |
 | `g.add_curve(table, y_col, x_col, style="line_symbol", right_axis=False, layer, *, color, lw, ls, marker, ms, symbol_skip)`<br><sub>plot.add_curve</sub> | 既存のグラフに曲線を足す。`right_axis=True` で右 Y 軸（カラーバーが右にあるグラフでは使えない） |
 | `g.remove_curve(curve, layer)`<br><sub>plot.remove_curve</sub> | 曲線を消す |
@@ -184,12 +184,12 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `g.fit_layers_to_page()`<br><sub>graph.fit_layers_to_page</sub> | レイヤーをページに合わせる |
 | `g.apply_style_preset(preset)`<br><sub>graph.apply_style_preset</sub> | スタイルプリセットを当てる。`preset`：`isij_85mm`、`lab_slide_83mm`、`slide_28pt`、`journal_2col_175mm` |
 | `g.apply_frame_preset(preset="box_inward", layer)`<br><sub>graph.apply_frame_preset</sub> | 枠の形を選ぶ（`box_inward`、`box_plain`、`open_l`、`zero_crossed`）`preset`：`box_inward`、`box`、`box_plain`、`open_l`、`top_right_off`、`zero_crossed` |
-| `g.set_aspect_ratio(enabled=True, ratio=1.0, *, keep)`<br><sub>graph.set_aspect_ratio</sub> | 枠の縦横比を決める |
+| `g.set_aspect_ratio(enabled=True, ratio=1.0, *, keep)`<br><sub>graph.set_aspect_ratio</sub> | 枠の縦横比を固定する。軸、題、凡例を変えても比は変わらず、場所が足りないときは枠が小さくなる。`g.set_aspect_ratio(False)` で固定をやめ、枠をページいっぱいに広げる |
 | `g.copy_format(layer)`<br><sub>graph.copy_format</sub> | 書式をコピーする |
 | `g.paste_format(layer, scopes)`<br><sub>graph.paste_format</sub> | 書式を貼り付ける |
 | `g.batch_clone(tables, *, x_col, y_cols)`<br><sub>graph.batch_clone</sub> | 同じ体裁のグラフを、別の表で作る |
 | `g.set_title(title, *, font_size, color, layer)`<br><sub>graph.set_title</sub> | グラフの題を付ける・消す |
-| `g.set_axis(axis="x", *, layer, min, max, lim, step, scale, title, categories, font_family, font_size, title_font_size, numbers_font_size, tick_font_size, ticks_inward, show_backbone, show_labels, show_ticks, unit_format, tick_format, precision, label_rotation, divide_by, prefix, suffix, inverted, enabled, axes_linewidth, ticks_linewidth, minor_ticks, backbone_visible, color, axis_color, title_color, numbers_color, rotation)`<br><sub>graph.set_axis</sub> | 軸の題、範囲、目盛り、書式を決める。`axis`：`x`、`y`、`top`、`right`。`scale`：`linear`、`log10`。`unit_format`：`paren`、`slash`、`bracket`。`tick_format`：`auto`、`f`、`e`、`superscript` |
+| `g.set_axis(axis="x", *, layer, min, max, lim, step, scale, title, categories, font_family, font_size, title_font_size, numbers_font_size, tick_font_size, ticks_inward, show_backbone, show_labels, show_ticks, unit_format, tick_format, precision, label_rotation, divide_by, prefix, suffix, inverted, enabled, axes_linewidth, ticks_linewidth, minor_ticks, backbone_visible, color, axis_color, title_color, numbers_color, rotation)`<br><sub>graph.set_axis</sub> | 軸の題、範囲、目盛り、書式を決める。`axis`：`x`、`y`、`top`、`right`。`scale`：`linear`、`log10`。`unit_format`：`paren`、`slash`、`bracket`。`tick_format`：`auto`、`f`、`e`、`superscript`。`label_rotation` でラベルの角度（度）を固定でき、`0` なら項目名は水平のままになる（入りきらない名前は省かれる） |
 | `g.set_category_labels(axis_or_labels, labels_arg, *, axis, labels, layer)`<br><sub>graph.set_category_labels</sub> | 目盛りに文字を付ける。`axis`：`x`、`y`、`top`、`right` |
 | `g.sync_axis_color(axis="right", curve, layer, *, reset)`<br><sub>graph.sync_axis_color</sub> | 軸の色を曲線に合わせる。`axis`：`x`、`y`、`top`、`right` |
 | `g.set_axis_break(axis="x", *, enabled=True, start, end, position_pct=0.5, log_before, log_after, layer)`<br><sub>graph.set_axis_break</sub> | 軸の途中を省く。`axis`：`x`、`y`、`top`、`right` |
@@ -240,13 +240,13 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.fit_piecewise(segments=2, *, graph, curve, table, x_col, y_col, annotate=True)`<br><sub>analysis.fit_piecewise</sub> | 折れ線フィット（折れ点は自動） |
 | `app.fit_robust(method="bisquare", *, graph, curve, table, x_col, y_col, plot_curve=True, annotate=True)`<br><sub>analysis.fit_robust</sub> | 外れ値に強い直線フィット（`huber`、`bisquare`、`theil_sen`、`siegel`） |
 | `app.fit_quantile(tau=0.5, *, graph, curve, table, x_col, y_col, plot_curve=True, annotate)`<br><sub>analysis.fit_quantile</sub> | 分位点回帰 |
-| `app.fit_logistic(table, x_col, y_col, *, x_cols, plot=True)`<br><sub>analysis.fit_logistic</sub> | 二値ロジスティック回帰。2 群が完全に分かれるデータでは `converged` が `False` になり、係数に意味はない |
+| `app.fit_logistic(table, x_col, y_col, *, x_cols, plot=True)`<br><sub>analysis.fit_logistic</sub> | 二値ロジスティック回帰。2 群が完全に分かれるデータでは `converged` が `False` になり、係数に意味はない。X の 1 単位あたりのオッズ比が数値で表せないほど大きい（小さい）ときは `None` になり、`notes` で知らせる。X をもっと小さい単位にすると求められる |
 | `app.fit_mlr(table, x_cols, y_col, *, plot_diagnostics=False)`<br><sub>analysis.fit_mlr</sub> | 重回帰（VIF 付き）。データから区別できない説明変数は `notes` に入り、その誤差は `None` になる |
 | `app.fit_implicit_odr(shape, x_col, y_col, *, table, model, graph, curve, formula, param_names, initial_values, max_iter=150, tolerance=1e-6, plot_curve=True)`<br><sub>analysis.fit_implicit_odr</sub> | 円・楕円などの幾何フィット。`model`：`circle`、`ellipse`、`superellipse`、`custom`（`formula` と `param_names` を指定）。初期値はデータから決める。`r["converged"]` が `False` のときは、`initial_values={"a": 1.0}` のように指定する |
 | `app.fit_surface_3d(*, matrix, table, x_col, y_col, z_col, model="gaussian2d", formula, grid_side=40)`<br><sub>analysis.fit_surface_3d</sub> | 曲面フィット。`model`：`plane`、`paraboloid`、`gaussian2d`、`lorentzian2d`、`custom` |
-| `app.compare_models(*, models, graph, curve, table, x_col, y_col)`<br><sub>analysis.compare_models</sub> | 複数のモデルを AICc・BIC・F 検定で比べる。点よりパラメータが多いモデルは、理由を付けて最後に並び、順位は付かない |
+| `app.compare_models(*, models, graph, curve, table, x_col, y_col)`<br><sub>analysis.compare_models</sub> | 複数のモデルを AICc・BIC・F 検定で比べる。点よりパラメータが多いモデルは、理由を付けて最後に並び、順位は付かない。1000 点以上のデータでは、ほとんど改善しなくなったモデルを打ち切り、「未収束」とする |
 | `app.compare_datasets(*, graph, model="ExpDec1", curves)`<br><sub>analysis.compare_datasets</sub> | 曲線の間でパラメータが同じかを検定する |
-| `app.analyze_peaks(*, graph, curve, table, profile="Gauss", peak_count, baseline="linear", voigt_mu, pearson_m, tail_tau, plot_components=True)`<br><sub>analysis.analyze_peaks</sub> | ベースラインを引き、ピークを分離する。`profile`：`Gauss`、`GaussAmp`、`Lorentz`、`PseudoVoigt`、`Voigt`、`PearsonVII`、`BiGaussian`、`EMG`、`LogNormal`、`DoniachSunjic`。`baseline`：`none`、`constant`、`linear`、`als`、`anchors`。`voigt_mu`（`PseudoVoigt`、`Voigt`）と `pearson_m`（`PearsonVII`）はピークの形を固定し、省略すると形もフィットする。`tail_tau` は `EMG` の尾の長さ。フィットはせず、省略すると代表的なピークの幅の半分になる。形を固定したかどうかは、結果の `shape_fixed` で分かる |
+| `app.analyze_peaks(*, graph, curve, table, profile="Gauss", peak_count, baseline="linear", voigt_mu, pearson_m, tail_tau, plot_components=True)`<br><sub>analysis.analyze_peaks</sub> | ベースラインを引き、ピークを分離する。`profile`：`Gauss`、`GaussAmp`、`Lorentz`、`PseudoVoigt`、`Voigt`、`PearsonVII`、`BiGaussian`、`EMG`、`LogNormal`、`DoniachSunjic`。`baseline`：`none`、`constant`、`linear`、`als`、`anchors`。`voigt_mu`（`PseudoVoigt`、`Voigt`）と `pearson_m`（`PearsonVII`）はピークの形を固定し、省略すると形もフィットする。`tail_tau` は `EMG` の尾の長さ。フィットはせず、省略すると代表的なピークの幅の半分になる。形を固定したかどうかは、結果の `shape_fixed` で分かる。`peaks` の `baseline` は、そのピークの位置でのベースラインの高さ |
 | `app.batch_peaks(table, x_col, y_cols, *, graph, profile="Gauss", baseline="linear")`<br><sub>analysis.batch_peaks</sub> | 複数の Y 列をまとめてピーク分離する。`PseudoVoigt`、`Voigt`、`PearsonVII` の形は、列ごとにフィットする |
 
 ## 信号処理
@@ -298,14 +298,14 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 
 | メソッド | 働き |
 |---|---|
-| `app.normality(table, col, *, graph)`<br><sub>stats.normality</sub> | 正規性の検定 |
+| `app.normality(table, col, *, graph)`<br><sub>stats.normality</sub> | 正規性の検定（Shapiro-Wilk、Anderson-Darling、Kolmogorov-Smirnov）。5000 個を超えると Shapiro-Wilk の p 値は近似値なので、`is_normal` は Anderson-Darling の結果で決める |
 | `app.outlier(table, col, *, method="grubbs", alpha=0.05, max_outliers=5, mask_outliers)`<br><sub>stats.outlier</sub> | 外れ値の検定（Grubbs、GESD、Dixon Q）`method`：`grubbs`、`gesd`、`dixon` |
 | `app.anova_oneway(table, cols, *, posthoc="holm", control, graph, add_brackets)`<br><sub>stats.anova_oneway</sub> | 一元配置分散分析と多重比較。`posthoc`：`holm`、`tukey`、`games_howell`、`dunnett` |
 | `app.anova_twoway(table, factor_a, factor_b, response, *, factor_a_col, factor_b_col, response_col, plot=True)`<br><sub>stats.anova_twoway</sub> | 二元配置分散分析。データのない組み合わせがあると、主効果は Type II の平方和で計算する。交互作用を検定できないときは `p_interaction` が `None` になる |
 | `app.nonparametric(table, cols, *, test, graph, add_brackets)`<br><sub>stats.nonparametric</sub> | ノンパラメトリック検定。`test`：`mann_whitney`、`wilcoxon`、`kruskal_wallis`、`friedman` |
 | `app.paired_plot(table, col_a, col_b, *, before_col, after_col, wilcoxon)`<br><sub>stats.paired_plot</sub> | 対応のある 2 群の前後比較図。対になった点を線で結び、平均と標準誤差、対応のある検定の p 値を付ける |
 | `app.bland_altman(table, col_a, col_b)`<br><sub>stats.bland_altman</sub> | Bland-Altman 図 |
-| `app.passing_bablok(table, x_col, y_col, *, lambda=1, plot=True)`<br><sub>stats.passing_bablok</sub> | Passing-Bablok・Deming 回帰 |
+| `app.passing_bablok(table, x_col, y_col, *, lambda=1, plot=True)`<br><sub>stats.passing_bablok</sub> | Passing-Bablok・Deming 回帰。10,000 行まで |
 | `app.weibull(table, col, *, censor_col, three_param, mle, plot, censor_coding)`<br><sub>stats.weibull</sub> | ワイブル解析（打ち切り、3 母数も可）。破壊か打ち切りかの欄が空の行と、読めない語の行は除く。`censor_coding`：`0`、`1` |
 | `app.probability_plot(table, col, *, distribution="lognormal", position, return_period, plot)`<br><sub>stats.probability_plot</sub> | 対数正規・グンベルの確率プロット（最大欠陥寸法など）`distribution`：`lognormal`、`gumbel`。`position`：`median`、`mean`、`hazen`、`blom` |
 | `app.kaplan_meier(table, time_col, event_col, *, group_col)`<br><sub>stats.kaplan_meier</sub> | Kaplan-Meier 生存曲線とログランク検定。`event_col` は 1（発生）と 0（打ち切り）か、`failed`、`censored` などの語 |
@@ -370,6 +370,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 - 点の数がパラメータの数より少ないと、`tg.RpcError` になるか、`ok=False` が返ります。
 - `ok` が `False` のときは、`error`、または `message`、`notice`、`convergence_message` などに理由が入ります。
 - `fit_linear`、`fit_polynomial`、`fit_nonlinear`、`weibull` は、除いた点があると `r["notes"]` で知らせます。
+- 統計量が `None` のときは、`notice` に理由が入ります。`anova_oneway`、`anova_twoway`、`nonparametric` では、群内の値にばらつきがなく、統計量が無限大です。`normality` では、値がすべて等しく、検定できません。
 
 ### どの曲線が使われるか
 
@@ -384,6 +385,10 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 
 - 呼び出しに直接渡したデータ（辞書、DataFrame など）では、すべての列を描きます。
 - すでにある表では、X の列を除き、そのことを `UserWarning` で知らせます。X の列も描くときは、`cols` で指定してください。
+
+### 軸の範囲
+
+`xlim=(0, 10)` と `ylim=(0, 500)` は、`plot_stacked_bars`、`plot_double_y`（`ylim` は左軸）、`plot_waterfall`、`plot_histogram`、`plot_box`、`plot_violin`、`plot_pareto`、`plot_qq`、`plot_vectors`、`plot_function`、`plot_matrix` でも使えます。ほかのグラフでは `g.set_axis("x", lim=(0, 10))` を使ってください。
 
 ### 表に入れられる値
 

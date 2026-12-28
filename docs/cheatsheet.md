@@ -70,7 +70,7 @@ In the GUI use the **Axis** tab of the inspector, or **Format → Axes...**. In 
 | Precision | number of digits; the format `"auto"` chooses them by itself | `precision` | — | `tick_format="f", precision=2` |
 | Tick Labels | show the numbers or not | `show_labels` | — | `show_labels=False` |
 | Ticks | inward or not | `ticks_inward` | — | `ticks_inward=True` |
-| Angle (dialog) | rotation of the labels in degrees | `label_rotation` | category names on the X axis are turned by -35° or -90° when they would overlap; an angle you set is kept | `label_rotation=45` |
+| Angle (dialog) | rotation of the labels in degrees | `label_rotation` | category names on the X axis are turned by -35° or -90° when they would overlap; an angle you set is kept, also by presets | `label_rotation=45`; `0` keeps the names level |
 | Categories | text instead of numbers | `categories` | — | `categories=["A", "B", "C"]` |
 
 | Other axis settings | GUI | Python (defaults) |
@@ -126,7 +126,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 |---|---|---|---|
 | Set the page size | **Format → Page Setup...** | `g.set_page_size(85, 60, unit="mm", dpi=600)` | `unit` is `mm` (default), `cm`, `inch` or `px`; `dpi=300` |
 | Set the size of the frame around the plot | Inspector **Overall**, "Plot Frame Size (at 100%)" | `g.set_page_size(85, 60, frame_width=50, frame_height=35)` | in mm, 5 to 1000; drawn smaller if the page has no room for the labels |
-| Fix the aspect ratio | **Format → Graph Aspect Ratio** | `g.set_aspect_ratio(1.0)` | 1.0 = square |
+| Fix the aspect ratio | **Format → Graph Aspect Ratio** | `g.set_aspect_ratio(1.0)` | 1.0 = square; kept when axes or the legend change, with a smaller frame if needed |
 | Fix margins and overlaps | **Graph → Automatic Layout** | `g.auto_layout()` | `dry_run=True` only reports |
 | Add a panel | **Graph → New Layer (Axes)** | `g.add_layer()` | |
 | Arrange panels | **Graph → Arrange Layers...** | `g.arrange_layers(1, 2)` (1 row, 2 columns) | `share_x=True`: one X range per column; `share_y=True`: one Y range per row; the range then stays as it is when the data changes |

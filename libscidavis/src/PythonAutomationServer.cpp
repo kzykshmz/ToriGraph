@@ -1824,7 +1824,8 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "app.drop_columns(g, tbl, ['Stress_2'])" },
     { "graph.add_text", "graph",
       "GraphProxy.add_text(text, x, y, *, font_size=11, color='#000000', frame=0, angle=0, layer=None)",
-      "Add an Arial text callout/annotation at data coordinates (x, y) returning marker id.",
+      "Add an Arial text callout/annotation at data coordinates (x, y) returning marker id. "
+      "'angle' turns the text counterclockwise, in degrees; (x, y) is the top left corner of the box around the turned text.",
       "graph:str=''; text:str*; x:float=0.0; y:float=0.0; font_size:float=11; color:str='#000000'; frame:bool|int=0; angle:float=0; layer:int=null; font_family:str='Arial'; bold:bool=false; background_color:str=''",
       "m = g.add_text('Yield Point', x=0.22, y=415.0)" },
     { "graph.add_arrow", "graph",
@@ -1877,7 +1878,8 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "code = g.to_python_script(embed_data='inline', standalone=True)" },
     { "graph.set_3d_options", "graph",
       "GraphProxy.set_3d_options(*, title=None, x_rotation=None, y_rotation=None, z_rotation=None, zoom=None, orthogonal=None)",
-      "Configure 3D Graph camera angles, zoom, projection, resolution, and axes labels.",
+      "Configure 3D Graph camera angles, zoom, projection, resolution, and axes labels. "
+      "x_range, y_range and z_range: [min, max] stays when the data change, 'auto' follows them.",
       "graph:str=''; title:str=null; x_rotation:float=null; y_rotation:float=null; z_rotation:float=null; zoom:float=null; orthogonal:bool=null; resolution:int=null; title_color:str=null; title_font_size:int=null; style:str=null; coord_style:str=null; axes_labels:list=null; colormap:str=''; reverse_colormap:bool=false; from_color:str=null; to_color:str=null; scale:list=null; x_scale:float=null; y_scale:float=null; z_scale:float=null; x_range:list|str=null; y_range:list|str=null; z_range:list|str=null; legend:bool=null; transparency:float=null; mesh_line_width:int=null; smooth_mesh:bool=null",
       "g3.set_3d_options(x_rotation=30, z_rotation=45)" },
 

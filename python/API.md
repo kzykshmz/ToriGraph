@@ -140,7 +140,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 
 | Method | What it does |
 |---|---|
-| `app.plot_xy(table, x_col, y_cols, y_err_col, x_err_col, style="line_symbol", graph_name, *, x, y, y_err, y_err_cols, title, xlabel, ylabel, xlim, ylim, color, lw, ls, marker, ms, bar_gap, symbol_skip)`<br><sub>plot.xy</sub> | XY graph; choose the type with `style`. `style`: `line`, `scatter`, `line_symbol`, `spline`, `vertical_bars`, `horizontal_bars`, `area`, `vertical_steps`, `horizontal_steps`, `drop_lines`. |
+| `app.plot_xy(table, x_col, y_cols, y_err_col, x_err_col, style="line_symbol", graph_name, *, x, y, y_err, y_err_cols, title, xlabel, ylabel, xlim, ylim, color, lw, ls, marker, ms, bar_gap, symbol_skip)`<br><sub>plot.xy</sub> | XY graph; choose the type with `style`. `style`: `line`, `scatter`, `line_symbol`, `spline`, `vertical_bars`, `horizontal_bars`, `area`, `vertical_steps`, `horizontal_steps`, `drop_lines`. `xlim` and `ylim` are `(min, max)` and stay when the data change; see [Axis ranges](#axis-ranges). |
 | `app.plot_stacked_bars(table, x_col, y_cols, horizontal=False, bar_gap=25, graph_name, *, percent_100=False, legend=True)`<br><sub>plot.stacked_bars</sub> | Stacked bars. `percent_100=True` draws shares on an axis of 0 to 100 %, with the legend to the right of the frame. Otherwise the value axis is extended to make room for the legend, and only a large legend goes outside; set the range you want with `g.set_axis`. |
 | `g.add_curve(table, y_col, x_col, style="line_symbol", right_axis=False, layer, *, color, lw, ls, marker, ms, symbol_skip)`<br><sub>plot.add_curve</sub> | Add a curve; `right_axis=True` uses the right Y axis (not possible when a colour bar is there). |
 | `g.remove_curve(curve, layer)`<br><sub>plot.remove_curve</sub> | Remove a curve from a graph layer by title or 0-based index. |
@@ -184,12 +184,12 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `g.fit_layers_to_page()`<br><sub>graph.fit_layers_to_page</sub> | Refit all primary layers into the current physical page dimensions. |
 | `g.apply_style_preset(preset)`<br><sub>graph.apply_style_preset</sub> | Apply a style preset. `preset`: `isij_85mm`, `lab_slide_83mm`, `slide_28pt`, `journal_2col_175mm`. |
 | `g.apply_frame_preset(preset="box_inward", layer)`<br><sub>graph.apply_frame_preset</sub> | Choose the frame (`box_inward`, `box_plain`, `open_l`, `zero_crossed`). `preset`: `box_inward`, `box`, `box_plain`, `open_l`, `top_right_off`, `zero_crossed`. |
-| `g.set_aspect_ratio(enabled=True, ratio=1.0, *, keep)`<br><sub>graph.set_aspect_ratio</sub> | Lock or set target canvas width/height aspect ratio. |
+| `g.set_aspect_ratio(enabled=True, ratio=1.0, *, keep)`<br><sub>graph.set_aspect_ratio</sub> | Fix the width-to-height ratio of the frame. It is kept when axes, titles or the legend change; the frame gets smaller if they need more room. `g.set_aspect_ratio(False)` lets the frame fill the page. |
 | `g.copy_format(layer)`<br><sub>graph.copy_format</sub> | Copy the format of a graph or of one layer. |
 | `g.paste_format(layer, scopes)`<br><sub>graph.paste_format</sub> | Paste copied graph formatting onto another graph window; layer=N pastes onto that layer only. |
 | `g.batch_clone(tables, *, x_col, y_cols)`<br><sub>graph.batch_clone</sub> | Make the same graph from other tables. |
 | `g.set_title(title, *, font_size, color, layer)`<br><sub>graph.set_title</sub> | Set or clear the title. |
-| `g.set_axis(axis="x", *, layer, min, max, lim, step, scale, title, categories, font_family, font_size, title_font_size, numbers_font_size, tick_font_size, ticks_inward, show_backbone, show_labels, show_ticks, unit_format, tick_format, precision, label_rotation, divide_by, prefix, suffix, inverted, enabled, axes_linewidth, ticks_linewidth, minor_ticks, backbone_visible, color, axis_color, title_color, numbers_color, rotation)`<br><sub>graph.set_axis</sub> | Set title, range, ticks and number format of an axis. `axis`: `x`, `y`, `top`, `right`; `scale`: `linear`, `log10`; `unit_format`: `paren`, `slash`, `bracket`; `tick_format`: `auto`, `f`, `e`, `superscript`. |
+| `g.set_axis(axis="x", *, layer, min, max, lim, step, scale, title, categories, font_family, font_size, title_font_size, numbers_font_size, tick_font_size, ticks_inward, show_backbone, show_labels, show_ticks, unit_format, tick_format, precision, label_rotation, divide_by, prefix, suffix, inverted, enabled, axes_linewidth, ticks_linewidth, minor_ticks, backbone_visible, color, axis_color, title_color, numbers_color, rotation)`<br><sub>graph.set_axis</sub> | Set title, range, ticks and number format of an axis. `axis`: `x`, `y`, `top`, `right`; `scale`: `linear`, `log10`; `unit_format`: `paren`, `slash`, `bracket`; `tick_format`: `auto`, `f`, `e`, `superscript`. `label_rotation` fixes the angle of the labels in degrees; with `0` category names stay level, and some are left out if there is no room. |
 | `g.set_category_labels(axis_or_labels, labels_arg, *, axis, labels, layer)`<br><sub>graph.set_category_labels</sub> | Assign discrete text category tick labels at integer coordinates 1..N on a graph axis. `axis`: `x`, `y`, `top`, `right`. |
 | `g.sync_axis_color(axis="right", curve, layer, *, reset)`<br><sub>graph.sync_axis_color</sub> | Give an axis the colour of a curve. `axis`: `x`, `y`, `top`, `right`. |
 | `g.set_axis_break(axis="x", *, enabled=True, start, end, position_pct=0.5, log_before, log_after, layer)`<br><sub>graph.set_axis_break</sub> | Leave out a middle range of an axis. `axis`: `x`, `y`, `top`, `right`. |
@@ -240,13 +240,13 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.fit_piecewise(segments=2, *, graph, curve, table, x_col, y_col, annotate=True)`<br><sub>analysis.fit_piecewise</sub> | Piecewise linear fit; the break points are found for you. |
 | `app.fit_robust(method="bisquare", *, graph, curve, table, x_col, y_col, plot_curve=True, annotate=True)`<br><sub>analysis.fit_robust</sub> | Linear fit that resists outliers (`huber`, `bisquare`, `theil_sen`, `siegel`). |
 | `app.fit_quantile(tau=0.5, *, graph, curve, table, x_col, y_col, plot_curve=True, annotate)`<br><sub>analysis.fit_quantile</sub> | Quantile regression. |
-| `app.fit_logistic(table, x_col, y_col, *, x_cols, plot=True)`<br><sub>analysis.fit_logistic</sub> | Binary logistic regression. If the predictors separate the two groups completely, `converged` is `False` and the coefficients have no meaning. |
+| `app.fit_logistic(table, x_col, y_col, *, x_cols, plot=True)`<br><sub>analysis.fit_logistic</sub> | Binary logistic regression. If the predictors separate the two groups completely, `converged` is `False` and the coefficients have no meaning. An odds ratio per unit of X that is too large or too small for a number is `None`; `notes` says so, and a smaller unit of X helps. |
 | `app.fit_mlr(table, x_cols, y_col, *, plot_diagnostics=False)`<br><sub>analysis.fit_mlr</sub> | Multiple linear regression with VIF. Predictors that the data cannot tell apart are named in `notes`; their errors are `None`. |
 | `app.fit_implicit_odr(shape, x_col, y_col, *, table, model, graph, curve, formula, param_names, initial_values, max_iter=150, tolerance=1e-6, plot_curve=True)`<br><sub>analysis.fit_implicit_odr</sub> | Geometric fit of a circle, an ellipse or F(x, y) = 0. `model`: `circle`, `ellipse`, `superellipse`, `custom` (with `formula` and `param_names`). Starting values are estimated from the data; set them with `initial_values={"a": 1.0}` when `r["converged"]` is `False`. |
 | `app.fit_surface_3d(*, matrix, table, x_col, y_col, z_col, model="gaussian2d", formula, grid_side=40)`<br><sub>analysis.fit_surface_3d</sub> | Fit a surface z = f(x, y). `model`: `plane`, `paraboloid`, `gaussian2d`, `lorentzian2d`, `custom`. |
-| `app.compare_models(*, models, graph, curve, table, x_col, y_col)`<br><sub>analysis.compare_models</sub> | Compare models by AICc, BIC and F-test. A model with more parameters than points comes last, with the reason and without a rank. |
+| `app.compare_models(*, models, graph, curve, table, x_col, y_col)`<br><sub>analysis.compare_models</sub> | Compare models by AICc, BIC and F-test. A model with more parameters than points comes last, with the reason and without a rank. With 1000 points or more, a model that hardly improves any more is given up as not converged. |
 | `app.compare_datasets(*, graph, model="ExpDec1", curves)`<br><sub>analysis.compare_datasets</sub> | Test whether curves share the same parameters. |
-| `app.analyze_peaks(*, graph, curve, table, profile="Gauss", peak_count, baseline="linear", voigt_mu, pearson_m, tail_tau, plot_components=True)`<br><sub>analysis.analyze_peaks</sub> | Subtract a baseline and separate peaks. `profile`: `Gauss`, `GaussAmp`, `Lorentz`, `PseudoVoigt`, `Voigt`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `DoniachSunjic`; `baseline`: `none`, `constant`, `linear`, `als`, `anchors`. `voigt_mu` (`PseudoVoigt`, `Voigt`) and `pearson_m` (`PearsonVII`) fix the peak shape, which is fitted when they are not given. `tail_tau` is the tail of `EMG`; it is not fitted, and is half the typical peak width when not given. `shape_fixed` in the result tells you whether the shape was fixed. |
+| `app.analyze_peaks(*, graph, curve, table, profile="Gauss", peak_count, baseline="linear", voigt_mu, pearson_m, tail_tau, plot_components=True)`<br><sub>analysis.analyze_peaks</sub> | Subtract a baseline and separate peaks. `profile`: `Gauss`, `GaussAmp`, `Lorentz`, `PseudoVoigt`, `Voigt`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `DoniachSunjic`; `baseline`: `none`, `constant`, `linear`, `als`, `anchors`. `voigt_mu` (`PseudoVoigt`, `Voigt`) and `pearson_m` (`PearsonVII`) fix the peak shape, which is fitted when they are not given. `tail_tau` is the tail of `EMG`; it is not fitted, and is half the typical peak width when not given. `shape_fixed` in the result tells you whether the shape was fixed. `baseline` of each entry in `peaks` is the height of the baseline under that peak. |
 | `app.batch_peaks(table, x_col, y_cols, *, graph, profile="Gauss", baseline="linear")`<br><sub>analysis.batch_peaks</sub> | Separate peaks in many Y columns. The shape of `PseudoVoigt`, `Voigt` and `PearsonVII` is fitted for each column. |
 
 ## Signal processing
@@ -298,14 +298,14 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 
 | Method | What it does |
 |---|---|
-| `app.normality(table, col, *, graph)`<br><sub>stats.normality</sub> | Normality tests (Shapiro-Wilk, Anderson-Darling, Kolmogorov-Smirnov). |
+| `app.normality(table, col, *, graph)`<br><sub>stats.normality</sub> | Normality tests (Shapiro-Wilk, Anderson-Darling, Kolmogorov-Smirnov). Above 5000 values the p value of Shapiro-Wilk is approximate, so `is_normal` follows Anderson-Darling. |
 | `app.outlier(table, col, *, method="grubbs", alpha=0.05, max_outliers=5, mask_outliers)`<br><sub>stats.outlier</sub> | Outlier tests (Grubbs, GESD, Dixon Q). `method`: `grubbs`, `gesd`, `dixon`. |
 | `app.anova_oneway(table, cols, *, posthoc="holm", control, graph, add_brackets)`<br><sub>stats.anova_oneway</sub> | One-way ANOVA with multiple comparisons. `posthoc`: `holm`, `tukey`, `games_howell`, `dunnett`. |
 | `app.anova_twoway(table, factor_a, factor_b, response, *, factor_a_col, factor_b_col, response_col, plot=True)`<br><sub>stats.anova_twoway</sub> | Two-way ANOVA with interaction. When a combination of factors has no data, the main effects use Type II sums of squares, and `p_interaction` is `None` if the interaction cannot be tested. |
 | `app.nonparametric(table, cols, *, test, graph, add_brackets)`<br><sub>stats.nonparametric</sub> | Mann-Whitney, Wilcoxon, Kruskal-Wallis or Friedman test. `test`: `mann_whitney`, `wilcoxon`, `kruskal_wallis`, `friedman`. |
 | `app.paired_plot(table, col_a, col_b, *, before_col, after_col, wilcoxon)`<br><sub>stats.paired_plot</sub> | Before-after plot of paired samples: a line per pair, the means with their standard error, and the p value of the paired test. |
 | `app.bland_altman(table, col_a, col_b)`<br><sub>stats.bland_altman</sub> | Bland-Altman plot. |
-| `app.passing_bablok(table, x_col, y_col, *, lambda=1, plot=True)`<br><sub>stats.passing_bablok</sub> | Passing-Bablok and Deming regression. |
+| `app.passing_bablok(table, x_col, y_col, *, lambda=1, plot=True)`<br><sub>stats.passing_bablok</sub> | Passing-Bablok and Deming regression, for at most 10,000 rows. |
 | `app.weibull(table, col, *, censor_col, three_param, mle, plot, censor_coding)`<br><sub>stats.weibull</sub> | Weibull analysis, also censored or with three parameters. Rows with an empty or unknown status are left out. `censor_coding`: `0`, `1`. |
 | `app.probability_plot(table, col, *, distribution="lognormal", position, return_period, plot)`<br><sub>stats.probability_plot</sub> | Lognormal or Gumbel probability plot, for example for maximum defect size. `distribution`: `lognormal`, `gumbel`; `position`: `median`, `mean`, `hazen`, `blom`. |
 | `app.kaplan_meier(table, time_col, event_col, *, group_col)`<br><sub>stats.kaplan_meier</sub> | Kaplan-Meier curves and log-rank test. `event_col` holds 1 (event) and 0 (censored), or words such as `failed` and `censored`. |
@@ -370,6 +370,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 - With fewer points than parameters, a fit raises `tg.RpcError` or returns `ok=False`.
 - When `ok` is `False`, the result says why, in `error` or in a field such as `message`, `notice` or `convergence_message`.
 - `fit_linear`, `fit_polynomial`, `fit_nonlinear` and `weibull` say in `r["notes"]` when points were left out.
+- `None` in place of a statistic comes with a `notice`. In `anova_oneway`, `anova_twoway` and `nonparametric` the statistic is infinite because the values within each group do not vary; in `normality` all values are equal and there is nothing to test.
 
 ### Which curve is used
 
@@ -384,6 +385,10 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 
 - For data given in the call (a dictionary, a DataFrame), every column is drawn.
 - For an existing table, the X column is left out and a `UserWarning` says so. Name it in `cols` to include it.
+
+### Axis ranges
+
+`xlim=(0, 10)` and `ylim=(0, 500)` also work in `plot_stacked_bars`, `plot_double_y` (`ylim`: left axis), `plot_waterfall`, `plot_histogram`, `plot_box`, `plot_violin`, `plot_pareto`, `plot_qq`, `plot_vectors`, `plot_function` and `plot_matrix`. For other graphs use `g.set_axis("x", lim=(0, 10))`.
 
 ### What tables accept
 
