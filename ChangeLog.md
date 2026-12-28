@@ -42,6 +42,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Two curves with the same Y but different X columns**: an analysis of the second used the first.
 - **Fit curves of narrow peaks** were drawn with too few points and did not reach the top (54 of 2300 in one test). The fitted values were right. In older projects repeat the fit.
 - **Unreadable entries** in the Kissinger, Peak Analyzer and implicit fit dialogs counted as 0 or were skipped.
+- **Copies of graphs with a fit** (duplicated, merged or extracted): the data followed the worksheet, the curve and the result box did not. A **deleted fit curve** came back at the next edit, and Undo then Redo of a fit lost the result box.
 - **Very small numbers** (below about 1e-9, such as lengths in m) could give wrong values, no peaks or an empty plot in many analyses.
 
 #### Statistics
@@ -60,6 +61,7 @@ Corrections of 1.1.0. Each line names what was affected.
 
 - **Curves with unloading**: work-hardening values were wrong (Hollomon n 0.139 instead of 0.068 in one test), or the analysis stopped with "fractured". The loops are now left out.
 - **`youngs_modulus_gpa` in Python** was wrong for stress in ksi, psi, kN/mm² or kgf/mm².
+- **Stress in N/m², or in an unknown unit named in the column**: Young's modulus was wrong without a word.
 
 #### Signals, curves and column formulas
 
@@ -75,6 +77,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Move and Remove Bad Data Points** could change the wrong row when a legend or text was selected, or act on another panel after Pointer or Esc. Enter without a chosen point moved data to 0.
 - **Convert to Matrix and ternary plots** used the digits shown (usually 6) and 0 for empty cells. Text pasted into a matrix became 0.
 - **Matrix coordinates**: Apply rounded them to 10 decimals and cut them at 1e12.
+- **Inverse 2D FFT** had frequencies as coordinates. The **line profile of an image** left out the first pixel.
+- **XRD peak widths** (FWHM) of neighbouring lines were up to 3 times too large, and with them the Scherrer and Williamson-Hall values wrong. Close or overlapping lines can still read up to about 30 % too wide.
 
 #### Figures
 
@@ -96,6 +100,11 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Wrong place**: confidence ellipses of right-axis curves, stacked bars without X, stacked areas not starting at 0, example k-points in VASP bands.
 - **Right numbers, wrong shape**: Kaplan-Meier curves had no steps (make them again); fit curves on a logarithmic X axis began with a straight line.
 - **FFT graphs** lost the unit of the X axis on reopening; old projects still do.
+- **Heat maps of a matrix with descending coordinates** turned upside down after reopening or adding a curve. Contour lines ended before the top and right edge, and without a colour bar the right frame had the ticks of the Z values.
+- **Logarithmic colour scale**: giving only one limit, or ticking **Custom Z Range**, gave a wrong range.
+- **Plotting other worksheets like this graph** (`batch_clone`, Batch Plotting): the graph showed the fit of the original data, or took a wrong column when a name was missing. `x_col` and `y_cols` changed your worksheet instead of the choice of columns.
+- **VASP bands and DOS side by side** could be shifted against each other by different energies. Look at such figures again.
+- **Backgrounds and axis titles**: Undo, a new page size or an export removed the fill of all layers; titles written by a preset fell back to the column names.
 
 #### Import and decimal commas
 
@@ -108,6 +117,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **CSV, text, Excel**: names or a first record such as `A1, N/A, N/A` could be lost, and `Al 7075` was split. Reading the file again (`Ctrl+4`) turned `007` into 7.
 - **Origin files**: missing matrix cells became 0. From `.opju`, sheets were merged, rows of 0 added, names shifted, text columns, matrices and milliseconds lost. Some `.opj` files with foreign letters in their path did not open.
 - **VASP `DOSCAR`** (non-collinear): magnetisation was added to the s, p and d densities. **SPEC**: MCA spectra were read as points. **`.uxd`** with counts only: no angles.
+- **`DOSCAR` with f electrons**: orbital densities were missing or wrong; f is now read. **VASP files dropped on the window** left out spin down and the Fermi energy.
 
 #### Lost data and files that did not open
 
@@ -115,6 +125,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Projects that did not open**: with a control character in a column comment, a broken character in a cell, or more than 25,000,000 cells in a worksheet (saving is now refused); QtiPlot `.qti` files after `Ctrl+S`. Files of the first and last kind open again.
 - **Old SciDAVis 0.1.x and QtiPlot 0.9.0 files** with the other decimal sign than your PC: numbers became 0 or 1000 times too large. For files with only numbers such as `3,125`, your PC still decides.
 - **Undo did not bring back** error bars, histograms, box plots, pie charts, vectors and 3D data after a column became text.
+- **Running sums and other formulas that read their own column**: Undo of Delete, Cut or typing left the cell empty or 0.
+- **Copy and paste of cells**: `Al 7075` or `Sample 1` was split and overwrote the next column, rows that start with `#N/A` or `#1` were dropped, empty cells at the end left the old values.
+- **`to_python_script`** wrote scripts that lost typed values in formula columns, stopped with an error, or rounded time stamps.
 - **Overwritten**: read-only projects, a project appended to an untitled one, damaged preset files.
 - **Exports**: of `Data` and `data` only one was kept, `fig:2.png` was empty, printed worksheets lost wide columns and long texts, TeX tables everything after `%`.
 - **Worksheets**: OK in the properties cut tables at 1,000,000 rows, Fill Down wrote to other columns too, and changing a curve to bars deleted its error bars.
@@ -137,6 +150,7 @@ Corrections of 1.1.0. Each line names what was affected.
 #### Crashes and long waits
 
 - Crashes after dialogs opened from a menu, on closing the window of an open dialog, and after undoing a result sheet. A damaged worksheet in a folder made opening hang.
+- Crashes when a data file was dropped on a graph, an empty file was imported, **Find** had no match, a graph with several layers and a vertical cursor was closed, a new text was still open on closing, or a worksheet was deleted while an analysis dialog was open.
 - Waits of 10 seconds to minutes, now mostly seconds: matrix filters, 2D FFT, wavelets, statistics of 100,000 rows, piecewise fits and model comparison of 10,000 points, lines with unsorted X, legends of many long curves.
 
 #### Graphs and windows
@@ -146,6 +160,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Undo** takes back a whole action, not one cell of a result. Result sheets that an edit does not recalculate are marked `[Stale]`.
 - **Kept as you set them**: a label angle of 0°, logarithmic axes with a break, right axis colours, the order of objects, contour and column widths.
 - **Presets**: OK in the unchanged options gave 85 mm graphs 22 pt text. The ISIJ preset sets 11/10/9 pt, not the 10/9/8 of its button.
+- **New graphs with several panels** and graphs from a matrix keep the page of the preset (85 or 170 mm wide). Automatic Layout keeps stacked panels stacked.
+- **Room for the result box of a fit**: the Y axis grows to about 3 times at most, not 5.
 - On low screens, new graphs are no longer cut off.
 
 #### Changes that can affect your scripts and files
@@ -163,6 +179,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`compare_models`** can rank differently, because exponential decays now take their start values from the data. It gives up earlier on models that hardly improve.
 - **Shifted curves**: `x_min`, `x_max` and the `x` of `lookup_xy` are values of the data. On a logarithmic axis `quick_sigmoidal` names the slope `dx_SlopeWidth_log10X`.
 - **`import_csv`** keeps a first row with a date, and `Run,1,2` below names, as data; use `header=True` for names.
+- **`import_csv` and `paste_tsv`** take the names from a line `# x,y` right above the numbers.
+- **Requests that delete windows** (`close_window`, `new_project`, `undo` ...) give an error while a dialog or menu is open in the window.
+- **`spectrograms[].z_min` and `z_max`** in `get_info` and `inspect` are data values also on a logarithmic scale.
+- **`batch_clone`** leaves out curves without a matching column, and results of the original data, with a warning.
 - **Writing into a table** (`set_cell`, `set_column`, `set_data_dict`, `paste_tsv`) removes the formula from those rows.
 - **Titles set from Python** draw `s^{-1}` and `H_{2}O` as superscript and subscript, like axis titles.
 - **3D graphs**: `.eps` gives a PDF with a warning, as for 2D graphs. A result with less than the requested dpi has a `warning`.
@@ -208,6 +228,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Y の列が同じで X の列が違う 2 本の曲線**：2 本目の解析に 1 本目を使っていました。
 - **細いピークのフィット曲線**：描く点が足りず、頂上まで届いていませんでした（ある試験で 2300 のところ 54）。フィットの値は正しい値でした。以前のプロジェクトでは、フィットをやり直してください。
 - **読めない入力**：Kissinger 解析、ピークアナライザ、陰関数フィットの画面で、0 とみなすか飛ばしていました。
+- **フィットのあるグラフを複製、結合、抽出したもの**：データは表に従って変わるのに、曲線と結果の枠は古いままでした。**消したフィット曲線** は次の編集で戻り、フィットを「元に戻す」「やり直し」すると結果の枠が消えていました。
 - **とても小さい数値**（およそ 1e-9 以下。m で書いた長さなど）：多くの解析で、値が誤る、ピークが見つからない、図が空になることがありました。
 
 #### 統計
@@ -226,6 +247,7 @@ Corrections of 1.1.0. Each line names what was affected.
 
 - **除荷を含むデータ**：加工硬化の値が誤っているか（ある試験で、Hollomon の n が 0.068 のところ 0.139）、「破断」と判断して止まっていました。今は除荷の部分を除きます。
 - **Python の `youngs_modulus_gpa`**：応力の単位が ksi、psi、kN/mm²、kgf/mm² のとき誤っていました。
+- **応力の単位が N/m² のとき、または列名に知らない単位があるとき**：何の知らせもなく、ヤング率が誤っていました。
 
 #### 信号処理、曲線の計算、列の式
 
@@ -241,6 +263,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **データ点の移動と、異常データ点の除去**：凡例や文字を選んだままだと、違う行を書き換えることがありました。ポインタや Esc の後も、別のパネルで働き続けることがありました。点を選ばずに Enter を押すと、データが 0 に動いていました。
 - **行列へ変換、三角図**：表示された桁（ふつう 6 桁）の値を使い、空のセルを 0 にしていました。行列に貼り付けた文字も 0 でした。
 - **行列の座標**：「適用」で、小数 10 桁に丸め、1e12 で切っていました。
+- **2 次元の逆 FFT**：座標が周波数のままでした。**画像の線プロファイル**：最初の画素が抜けていました。
+- **XRD のピーク幅（FWHM）**：隣り合うピークで最大 3 倍も広く、Scherrer と Williamson-Hall の値も誤っていました。近すぎるピークや重なったピークでは、今も最大 30 % ほど広く出ることがあります。
 
 #### 図
 
@@ -262,6 +286,11 @@ Corrections of 1.1.0. Each line names what was affected.
 - **位置の誤り**：右軸の曲線の信頼楕円、X のない積み上げ棒、0 から始まらない積み上げ面、VASP のバンド図に残る例の k 点。
 - **数値は正しく、形が誤っていたもの**：Kaplan-Meier 曲線が階段になっていませんでした（作り直してください）。X が対数軸のフィット曲線は、始まりが直線でした。
 - **FFT のグラフ**：開き直すと、X 軸の単位が消えていました。以前のプロジェクトでは、今も消えます。
+- **座標が大きい順の行列のヒートマップ**：開き直したり曲線を加えたりすると、上下が逆になっていました。等高線は上端と右端の手前で切れ、カラーバーがないと右の枠に Z の値の目盛りが付いていました。
+- **対数の色スケール**：片方の限界だけを指定したときと、**カスタム Z値範囲を指定** をオンにしたときに、範囲が誤っていました。
+- **同じ体裁で別の表を描く機能**（`batch_clone`、一括プロット）：元のデータのフィット曲線が載り、同じ名前の列がないと違う列を描いていました。`x_col` と `y_cols` は、描く列を選ばずに、表の列の役割を書き換えていました。
+- **VASP のバンドと状態密度を並べた図**：2 つの図のエネルギーが、別々の値だけずれることがありました。図を見直してください。
+- **背景色と軸の題**：「元に戻す」、用紙の変更、書き出しで、レイヤーの背景色が消えていました。プリセットが書いた軸の題は、列名に戻ることがありました。
 
 #### 読み込みと小数点のカンマ
 
@@ -274,6 +303,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **CSV、テキスト、Excel**：列名や、`A1, N/A, N/A` のような 1 件目のデータが失われることがあり、`Al 7075` は 2 つに分かれていました。元ファイルの読み直し（`Ctrl+4`）では、`007` が 7 になっていました。
 - **Origin のファイル**：行列の欠損セルが 0 になっていました。`.opju` では、シートが 1 つにまとまり、0 の行が付き、列名がずれ、文字の列、行列、ミリ秒が失われていました。`.opj` は、パスに Windows の言語にない文字があると開けないことがありました。
 - **VASP の `DOSCAR`**（非共線）：磁化を s、p、d の状態密度に足していました。**SPEC** では MCA スペクトルを測定点として読み、強度だけの **`.uxd`** では角度を無視していました。
+- **f 電子を含む `DOSCAR`**：軌道ごとの状態密度が抜けるか誤っていました。今は f も読みます。**窓にドロップした VASP のファイル** では、下向きスピンとフェルミ準位が無視されていました。
 
 #### 失われたデータと、開けなかったファイル
 
@@ -281,6 +311,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **開けなかったプロジェクト**：列のコメントに制御文字、セルに壊れた文字があるもの、25,000,000 セルを超えるワークシートがあるもの（今は保存を断ります）、`Ctrl+S` で上書きした QtiPlot の `.qti`。最初と最後のものは、開けるようになりました。
 - **小数点の記号が PC と違う、古い SciDAVis 0.1.x と QtiPlot 0.9.0 のファイル**：数値が 0 や 1000 倍になっていました。`3,125` のような数値しかないファイルでは、今も PC の設定に従います。
 - **「元に戻す」で戻らなかったもの**：列を文字に変えたときのエラーバー、ヒストグラム、箱ひげ図、円グラフ、ベクトル図、3D のデータ。
+- **累積和など、自分の列を参照する式**：削除、切り取り、入力を「元に戻す」と、セルが空か 0 になっていました。
+- **セルのコピーと貼り付け**：`Al 7075` や `Sample 1` が分かれて隣の列を上書きし、`#N/A` や `#1` で始まる行が抜け、末尾の空のセルの場所には古い値が残っていました。
+- **`to_python_script`**：式の列に手で入れた値が失われる、エラーで止まる、時刻が丸められる、というスクリプトを書いていました。
 - **上書きされたもの**：読み取り専用のプロジェクト、無題のプロジェクトに追加した元のファイル、壊れたプリセットのファイル。
 - **書き出し**：`Data` と `data` は片方しか残らず、`fig:2.png` は空でした。ワークシートの印刷では幅に入らない列と長い文字が、TeX の表では `%` から後ろが失われていました。
 - **ワークシート**：プロパティの OK で 100 万行を超えた行が消え、下方向へのコピーは選んでいない列にも書き込み、曲線を棒に変えるとエラーバーが消えていました。
@@ -303,6 +336,7 @@ Corrections of 1.1.0. Each line names what was affected.
 #### 異常終了と長い待ち時間
 
 - メニューから開いた画面を閉じた後、ダイアログの元の窓を閉じたとき、結果のワークシートを「元に戻す」で消した後に、落ちることがありました。フォルダの中のワークシートが壊れていると、開くときに止まっていました。
+- 次の操作でも落ちていました。グラフへのデータファイルのドロップ、空のファイルの読み込み、**検索** で見つからないとき、垂直カーソルを付けた複数レイヤーのグラフを閉じたとき、書きかけの文字があるまま閉じたとき、解析の画面を開いたままワークシートを消したとき。
 - 10 秒から数分待たされた次の処理が、ほぼ数秒で終わります。行列のフィルタ、2 次元 FFT、ウェーブレット、10 万行の統計、1 万点の折れ線フィットとモデル比較、X が並んでいない折れ線、点の多い曲線を何本も描いたグラフの凡例。
 
 #### グラフと画面
@@ -312,6 +346,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **「元に戻す」** の 1 回で、結果のセル 1 つではなく、操作全体が戻ります。データを直しても計算し直さない結果のワークシートには `[Stale]` が付きます。
 - **設定したとおりに残るもの**：0° にしたラベルの角度、途中を省略した対数軸、右軸の色、図形の重なり順、等高線の太さ、列の幅。
 - **プリセット**：オプションの画面で何も変えずに OK を押すと、85 mm のグラフの文字が 22 pt になっていました。ISIJ のプリセットの文字は 11/10/9 pt です（ボタンの説明は 10/9/8 pt となっていました）。
+- **複数パネルの新しいグラフ** と、行列から描いたグラフは、プリセットの用紙（幅 85 mm か 170 mm）になります。自動レイアウトは、縦に並べたパネルの並びを保ちます。
+- **フィットの結果の枠を置く余白**：Y 軸は 5 倍ではなく、広くても 3 倍ほどまでです。
 - 低い画面でも、新しいグラフの端が切れなくなりました。
 
 #### スクリプトとファイルに影響する変更
@@ -329,6 +365,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`compare_models`**：指数減衰の初期値をデータから決めるようになったので、順位が変わることがあります。ほとんど改善しないモデルは、早めに打ち切ります。
 - **ずらして並べた曲線**：`x_min`、`x_max` と `lookup_xy` の `x` は、元のデータの値です。X が対数軸の `quick_sigmoidal` では、傾きの名前が `dx_SlopeWidth_log10X` です。
 - **`import_csv`** は、日付のある 1 行目と、列名の下の `Run,1,2` のような行を、データとして読みます。列名なら `header=True` を指定してください。
+- **`import_csv` と `paste_tsv`** は、数値のすぐ上の行 `# x,y` を列名にします。
+- **窓を消す呼び出し**（`close_window`、`new_project`、`undo` など）は、画面にダイアログやメニューが出ている間、エラーになります。
+- **`get_info` と `inspect` の `spectrograms[].z_min`、`z_max`** は、対数の色スケールでもデータの値です。
+- **`batch_clone`** は、対応する列のない曲線と、元のデータの解析結果を除き、警告で知らせます。
 - **表への書き込み**（`set_cell`、`set_column`、`set_data_dict`、`paste_tsv`）は、書き込んだ行の式を外します。
 - **Python で付けたグラフの題** の `s^{-1}` や `H_{2}O` は、軸の題と同じく上付き、下付きになります。
 - **3D グラフ**：`.eps` を指定すると、2D と同じく PDF と警告になります。指定より低い dpi になったときは、結果に `warning` が入ります。

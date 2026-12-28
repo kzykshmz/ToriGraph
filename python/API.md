@@ -187,7 +187,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `g.set_aspect_ratio(enabled=True, ratio=1.0, *, keep)`<br><sub>graph.set_aspect_ratio</sub> | Fix the width-to-height ratio of the frame. It is kept when axes, titles or the legend change; the frame gets smaller if they need more room. `g.set_aspect_ratio(False)` lets the frame fill the page. |
 | `g.copy_format(layer)`<br><sub>graph.copy_format</sub> | Copy the format of a graph or of one layer. |
 | `g.paste_format(layer, scopes)`<br><sub>graph.paste_format</sub> | Paste copied graph formatting onto another graph window; layer=N pastes onto that layer only. |
-| `g.batch_clone(tables, *, x_col, y_cols)`<br><sub>graph.batch_clone</sub> | Make the same graph from other tables. |
+| `g.batch_clone(tables, *, x_col, y_cols)`<br><sub>graph.batch_clone</sub> | Make the same graph from other tables. Columns are matched by name. Curves without a column, and results of the original data, are left out with a warning. |
 | `g.set_title(title, *, font_size, color, layer)`<br><sub>graph.set_title</sub> | Set or clear the title. |
 | `g.set_axis(axis="x", *, layer, min, max, lim, step, scale, title, categories, font_family, font_size, title_font_size, numbers_font_size, tick_font_size, ticks_inward, show_backbone, show_labels, show_ticks, unit_format, tick_format, precision, label_rotation, divide_by, prefix, suffix, inverted, enabled, axes_linewidth, ticks_linewidth, minor_ticks, backbone_visible, color, axis_color, title_color, numbers_color, rotation)`<br><sub>graph.set_axis</sub> | Set title, range, ticks and number format of an axis. `axis`: `x`, `y`, `top`, `right`; `scale`: `linear`, `log10`; `unit_format`: `paren`, `slash`, `bracket`; `tick_format`: `auto`, `f`, `e`, `superscript`. `label_rotation` fixes the angle of the labels in degrees; with `0` category names stay level, and some are left out if there is no room. |
 | `g.set_category_labels(axis_or_labels, labels_arg, *, axis, labels, layer)`<br><sub>graph.set_category_labels</sub> | Assign discrete text category tick labels at integer coordinates 1..N on a graph axis. `axis`: `x`, `y`, `top`, `right`. |
@@ -401,7 +401,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 
 | Exception | When |
 |---|---|
-| `tg.RpcError` | a wrong argument or name, or data that cannot be used. For a wrong column name and the like, `err.available` holds the valid ones |
+| `tg.RpcError` | a wrong argument or name, or data that cannot be used. For a wrong column name and the like, `err.available` holds the valid ones. Also when a window cannot be closed or undone because a dialog or menu is open |
 | `TypeError`, `ValueError` | a value of a type a table cannot hold, a `to_pptx` path that does not end in `.pptx` |
 | `tg.ToriGraphTimeoutError` | no answer in time (120 s by default) |
 | `tg.ToriGraphDisconnectedError` | ToriGraph has ended or the connection was lost |

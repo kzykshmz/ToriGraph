@@ -187,7 +187,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `g.set_aspect_ratio(enabled=True, ratio=1.0, *, keep)`<br><sub>graph.set_aspect_ratio</sub> | 枠の縦横比を固定する。軸、題、凡例を変えても比は変わらず、場所が足りないときは枠が小さくなる。`g.set_aspect_ratio(False)` で固定をやめ、枠をページいっぱいに広げる |
 | `g.copy_format(layer)`<br><sub>graph.copy_format</sub> | 書式をコピーする |
 | `g.paste_format(layer, scopes)`<br><sub>graph.paste_format</sub> | 書式を貼り付ける |
-| `g.batch_clone(tables, *, x_col, y_cols)`<br><sub>graph.batch_clone</sub> | 同じ体裁のグラフを、別の表で作る |
+| `g.batch_clone(tables, *, x_col, y_cols)`<br><sub>graph.batch_clone</sub> | 同じ体裁のグラフを、別の表で作る。列は名前で対応させる。対応する列のない曲線と、元のデータの解析結果は除き、警告で知らせる |
 | `g.set_title(title, *, font_size, color, layer)`<br><sub>graph.set_title</sub> | グラフの題を付ける・消す |
 | `g.set_axis(axis="x", *, layer, min, max, lim, step, scale, title, categories, font_family, font_size, title_font_size, numbers_font_size, tick_font_size, ticks_inward, show_backbone, show_labels, show_ticks, unit_format, tick_format, precision, label_rotation, divide_by, prefix, suffix, inverted, enabled, axes_linewidth, ticks_linewidth, minor_ticks, backbone_visible, color, axis_color, title_color, numbers_color, rotation)`<br><sub>graph.set_axis</sub> | 軸の題、範囲、目盛り、書式を決める。`axis`：`x`、`y`、`top`、`right`。`scale`：`linear`、`log10`。`unit_format`：`paren`、`slash`、`bracket`。`tick_format`：`auto`、`f`、`e`、`superscript`。`label_rotation` でラベルの角度（度）を固定でき、`0` なら項目名は水平のままになる（入りきらない名前は省かれる） |
 | `g.set_category_labels(axis_or_labels, labels_arg, *, axis, labels, layer)`<br><sub>graph.set_category_labels</sub> | 目盛りに文字を付ける。`axis`：`x`、`y`、`top`、`right` |
@@ -401,7 +401,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 
 | 例外 | 起きるとき |
 |---|---|
-| `tg.RpcError` | 引数や名前の間違い、計算できないデータ。列名などを間違えたときは `err.available` に候補が入ります |
+| `tg.RpcError` | 引数や名前の間違い、計算できないデータ。列名などを間違えたときは `err.available` に候補が入ります。ダイアログやメニューが出ていて、窓を閉じたり元に戻したりできないときも |
 | `TypeError`、`ValueError` | 表に入れられない型の値、`.pptx` で終わらない `to_pptx` の保存先 |
 | `tg.ToriGraphTimeoutError` | 応答が時間内に返らない（既定は 120 秒） |
 | `tg.ToriGraphDisconnectedError` | ToriGraph が終了した、接続が切れた |
