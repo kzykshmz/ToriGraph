@@ -1115,7 +1115,11 @@ QwtDoubleInterval Spectrogram::colorAxisRange() const
     const QwtDoubleInterval r = effectiveValueRange();
     if (!d_log_color)
         return r;
-    return QwtDoubleInterval(std::pow(10.0, r.minValue()), std::pow(10.0, r.maxValue()));
+    // 15 digits: 10^log10(64) is 63.99999999999998
+    const auto dataUnits = [](double log10z) {
+        return QString::number(std::pow(10.0, log10z), 'g', 15).toDouble();
+    };
+    return QwtDoubleInterval(dataUnits(r.minValue()), dataUnits(r.maxValue()));
 }
 
 void Spectrogram::syncColorAxisEngine()

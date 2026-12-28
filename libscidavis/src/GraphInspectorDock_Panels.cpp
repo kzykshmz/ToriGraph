@@ -3557,8 +3557,8 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                 || !rangeEditComplete(d_edit_spec_zmin, d_edit_spec_zmax, zMin, zMax))
                 return;
         } else {
-            zMin = sp->effectiveValueRange().minValue(); // the range shown so far
-            zMax = sp->effectiveValueRange().maxValue();
+            zMin = sp->colorAxisRange().minValue(); // the range shown so far, in data units
+            zMax = sp->colorAxisRange().maxValue();
         }
         if (custom && zMax == zMin)
             zMax = zMin + 1.0;

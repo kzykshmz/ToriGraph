@@ -110,3 +110,26 @@ def test_ifft2d_has_real_space_coordinates(tg_app: tg.Session, shift: bool) -> N
     r = tg_app.matrix(f.fft2d(inverse=True, shift=shift)["name"]).info()
     got = [r[k] for k in ("x_min", "x_max", "y_min", "y_max")]
     assert got == pytest.approx([0, 10, 0, 6])
+
+
+# --- R8-docsclaims-1: limits of a logarithmic colour scale in data units ----------------------
+
+
+def _z_range(g: tg.GraphProxy) -> Tuple[Any, Any, Any, Any]:
+    layer = g.info()["layers"][0]
+    bar, spec = layer["axes"]["right"], layer["spectrograms"][0]
+    return bar["min"], bar["max"], spec["z_min"], spec["z_max"]
+
+
+def test_one_limit_of_a_log_color_scale(tg_app: tg.Session) -> None:
+    tg_app.new_project(force=True)
+    m = tg_app.create_matrix([[1.0, 5, 10], [50, 100, 200], [300, 500, 1000]])
+    g = tg_app.plot_matrix(m)
+    g.set_colorbar(log=True)
+    assert _z_range(g) == pytest.approx((1, 1000, 1, 1000))
+    g.set_colorbar(z_min=2)
+    assert _z_range(g) == pytest.approx((2, 1000, 2, 1000))
+    g.set_colorbar(z_max=700)
+    assert _z_range(g) == pytest.approx((2, 700, 2, 700))
+    g.set_colorbar(z_min=10)
+    assert _z_range(g) == pytest.approx((10, 700, 10, 700))

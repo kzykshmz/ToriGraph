@@ -4752,7 +4752,7 @@ QJsonObject serializeGraphInfo(MultiLayer *ml)
                         sObj[QStringLiteral("index")] = si++;
                         sObj[QStringLiteral("matrix")] =
                                 sp->matrix() ? sp->matrix()->name() : QString();
-                        const QwtDoubleInterval zInt = sp->effectiveValueRange();
+                        const QwtDoubleInterval zInt = sp->colorAxisRange();
                         sObj[QStringLiteral("z_min")] = safeJsonDouble(zInt.minValue());
                         sObj[QStringLiteral("z_max")] = safeJsonDouble(zInt.maxValue());
                         sObj[QStringLiteral("colorbar_visible")] = sp->hasColorScale();
@@ -6654,7 +6654,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 && !params.value(QStringLiteral("z_max")).isNull();
         if (hasZMin || hasZMax) {
             // A limit that is not given keeps the value shown now.
-            const QwtDoubleInterval zNow = targetSpec->effectiveValueRange();
+            const QwtDoubleInterval zNow = targetSpec->colorAxisRange();
             const double zLo = optionalJsonFiniteDouble(params, QStringLiteral("z_min"),
                                                         zNow.minValue());
             const double zHi = optionalJsonFiniteDouble(params, QStringLiteral("z_max"),

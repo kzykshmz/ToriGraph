@@ -718,6 +718,37 @@ void imageTools231(ApplicationWindow *w)
     ml->askOnCloseEvent(false);
     ml->close();
 }
+
+// 231l: with a logarithmic colour scale the inspector shows and sets the Z range in data units.
+void logColorRange231(ApplicationWindow *w)
+{
+    Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("Mat231")), 4, 4);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            m->setCell(r, c, std::pow(10.0, (4 * r + c) / 5.0)); // 1..1000
+    MultiLayer *ml = w->plotSpectrogram(m, Graph::ColorMap);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    auto *sp = g ? dynamic_cast<Spectrogram *>(g->plotItem(0)) : nullptr;
+    check231(sp != nullptr, "231l: setup");
+    if (!sp)
+        return;
+    w->activateSubWindow(ml);
+    sp->setLogColorScale(true);
+    g->replot();
+    QCheckBox *custom = inspectorCheck231(w, ml, "Custom Z Range", m->name());
+    check231(custom && !custom->isChecked(), "231l: inspector check box");
+    if (custom) {
+        custom->click();
+        pump231();
+        const QwtScaleDiv *bar = g->plotWidget()->axisScaleDiv(QwtPlot::yRight);
+        check231(sp->hasCustomValueRange() && std::fabs(bar->lowerBound() - 1) < 1e-9
+                         && std::fabs(bar->upperBound() - 1000) < 1e-6,
+                 "231l: ticking the box changed the colour range");
+        check231(sp->customZMin() == 1 && sp->customZMax() == 1000, "231l: limits of the box");
+    }
+    ml->askOnCloseEvent(false);
+    ml->close();
+}
 } // namespace
 
 int runSuite231ReviewColorMaps(ApplicationWindow *mw)
@@ -741,6 +772,7 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         descendingMatrix231(w);
         contourLinesToTheEdge231(w);
         imageTools231(w);
+        logColorRange231(w);
         lowWorkspace231(w);
         if (lang == QLatin1String("en"))
             legendOfManyCurves231(w);

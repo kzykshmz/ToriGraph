@@ -1829,7 +1829,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                         sObj[QStringLiteral("index")] = si++;
                         sObj[QStringLiteral("matrix")] =
                                 sp->matrix() ? sp->matrix()->name() : QString();
-                        const QwtDoubleInterval zInt = sp->effectiveValueRange();
+                        const QwtDoubleInterval zInt = sp->colorAxisRange();
                         sObj[QStringLiteral("z_min")] = safeJsonDouble(zInt.minValue());
                         sObj[QStringLiteral("z_max")] = safeJsonDouble(zInt.maxValue());
                         sObj[QStringLiteral("colorbar_visible")] = sp->hasColorScale();
