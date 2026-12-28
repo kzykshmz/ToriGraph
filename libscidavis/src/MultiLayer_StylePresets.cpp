@@ -2916,10 +2916,13 @@ bool MultiLayer::findStylePreset(const QString &idOrName, GraphStylePresetSpec *
     return false;
 }
 
-bool MultiLayer::saveStylePreset(const GraphStylePresetSpec &inSpec, QString *errOut)
+bool MultiLayer::saveStylePreset(const GraphStylePresetSpec &inSpec, QString *errOut,
+                                 GraphStylePresetSpec *saved)
 {
     GraphStylePresetSpec spec = inSpec;
     normalizePresetSpecForPersonalSave(spec, defaultBuiltInStylePresets());
+    if (saved)
+        *saved = spec;
 
     QVector<GraphStylePresetSpec> userEntries = readRawUserPresetEntries();
     bool replaced = false;

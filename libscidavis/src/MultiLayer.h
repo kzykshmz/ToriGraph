@@ -182,7 +182,9 @@ public:
     static QVector<GraphStylePresetSpec> defaultBuiltInStylePresets();
     static QVector<GraphStylePresetSpec> listStylePresets();
     static bool findStylePreset(const QString &idOrName, GraphStylePresetSpec *outSpec);
-    static bool saveStylePreset(const GraphStylePresetSpec &spec, QString *errOut = nullptr);
+    //! \a saved gets the preset as it was stored, with the id a new one was given.
+    static bool saveStylePreset(const GraphStylePresetSpec &spec, QString *errOut = nullptr,
+                                GraphStylePresetSpec *saved = nullptr);
     static bool deleteStylePreset(const QString &id, QString *errOut = nullptr);
     static bool resetBuiltInStylePreset(const QString &id, QString *errOut = nullptr);
     static bool exportStylePresetsToJson(const QString &filePath, QString *errOut = nullptr);

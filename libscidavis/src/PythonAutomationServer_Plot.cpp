@@ -6402,6 +6402,16 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         if (!reqId.isEmpty())
             spec.id = reqId;
         const QString reqName = optionalJsonString(params, QStringLiteral("name")).trimmed();
+        if (reqId.isEmpty() && !reqName.isEmpty()) {
+            // A personal preset of this name is changed: a second one would never be found by it.
+            for (const auto &p : MultiLayer::listStylePresets()) {
+                if (!p.builtIn && !p.readOnly
+                    && p.name.compare(reqName, Qt::CaseInsensitive) == 0) {
+                    spec = p;
+                    break;
+                }
+            }
+        }
         if (!reqName.isEmpty())
             spec.name = reqName;
         if (params.contains(QStringLiteral("page_width_mm")))
@@ -6474,7 +6484,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         }
 
         QString err;
-        if (!MultiLayer::saveStylePreset(spec, &err))
+        if (!MultiLayer::saveStylePreset(spec, &err, &spec))
             throwInvalidParams(err.isEmpty() ? QStringLiteral("Failed to save style preset.") : err);
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("id")] = spec.id;

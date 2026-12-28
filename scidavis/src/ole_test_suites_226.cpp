@@ -14,6 +14,7 @@
 #include "ModernRibbonAndHud.h"
 #include "MultiLayer.h"
 #include "Note.h"
+#include "PythonAutomationServer.h"
 #include "SettingsTransfer.h"
 #include "future/core/datatypes/DateTime2StringFilter.h"
 #include "future/core/datatypes/Double2StringFilter.h"
@@ -1435,6 +1436,56 @@ void surplusRows226(ApplicationWindow *mw)
     }
 }
 
+//! A style preset saved without an id can be found again: its id is returned, and saving it once
+//! more under the same name changes it.
+void presetWithoutId226(ApplicationWindow *mw)
+{
+    const QString prevIni = QString::fromLocal8Bit(qgetenv("TORIGRAPH_SETTINGS_INI"));
+    QTemporaryDir dir;
+    qputenv("TORIGRAPH_SETTINGS_INI", dir.filePath("user.ini").toLocal8Bit());
+    PythonAutomationServer srv(mw);
+    const auto call = [&](const char *method, const QJsonObject &params) {
+        return srv.handleRpcRequest(QJsonObject{ { "jsonrpc", "2.0" },
+                                                 { "id", 1 },
+                                                 { "method", method },
+                                                 { "params", params } })
+                .value("result")
+                .toObject();
+    };
+    const auto named = [](const char *name) {
+        QVector<MultiLayer::GraphStylePresetSpec> found;
+        for (const auto &p : MultiLayer::listStylePresets()) {
+            if (p.name == QLatin1String(name))
+                found << p;
+        }
+        return found;
+    };
+    const QString id = call("app.save_style_preset",
+                            { { "name", "PZ" }, { "legend_pt", 9 }, { "target_dpi", 450 } })["id"]
+                               .toString();
+    check226(!id.isEmpty() && named("PZ").size() == 1 && named("PZ").first().id == id,
+             "226ze: id of the new preset");
+    const QJsonObject again = call("app.save_style_preset", { { "name", "PZ" }, { "legend_pt", 20 } });
+    check226(again["id"].toString() == id, "226ze: id of the changed preset");
+    check226(named("PZ").size() == 1 && named("PZ").first().legendPt == 20.0
+                     && named("PZ").first().targetDpi == 450,
+             "226ze: the preset was not changed");
+    check226(call("app.delete_style_preset", { { "id", id } })["ok"].toBool()
+                     && named("PZ").isEmpty(),
+             "226ze: delete with the returned id");
+    // the name of a built-in preset: the built-in one stays as it is
+    const QString builtIn = MultiLayer::defaultBuiltInStylePresets().first().name;
+    const QJsonObject own = call("app.save_style_preset", { { "name", builtIn }, { "legend_pt", 20 } });
+    check226(own["id"].toString().startsWith("custom_"), "226ze: own preset with a built-in name");
+    MultiLayer::GraphStylePresetSpec spec;
+    check226(MultiLayer::findStylePreset("isij_85mm", &spec) && spec.legendPt == 9.0,
+             "226ze: the built-in preset was changed");
+    // neither id nor name: the id is the name
+    const QJsonObject bare = call("app.save_style_preset", { { "legend_pt", 12 } });
+    check226(!bare["id"].toString().isEmpty() && bare["name"] == bare["id"], "226ze: bare preset");
+    qputenv("TORIGRAPH_SETTINGS_INI", prevIni.toLocal8Bit());
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -1471,6 +1522,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     slashUnits226();
     commentedHeader226();
     surplusRows226(mw);
+    presetWithoutId226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;

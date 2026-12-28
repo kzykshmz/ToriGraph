@@ -35,3 +35,18 @@ def test_two_programs_save_the_same_compressed_project(
                     reader.open_project(path, force=True)
                     assert reader.call("table.get_info", table="T")["rows"] >= rows, (round_no, path)
     assert sorted(p.name for p in tmp_path.iterdir()) == [target.name, target.name + "~"]
+
+
+def test_preset_saved_by_name_can_be_changed_and_deleted(tg_app: tg.Session) -> None:
+    first = tg_app.save_style_preset(name="PZ-files", legend_pt=9, target_dpi=450)
+    try:
+        assert first["id"]
+        again = tg_app.save_style_preset(name="PZ-files", legend_pt=20)
+        assert again["id"] == first["id"]
+        found = [p for p in tg_app.list_style_presets() if p["name"] == "PZ-files"]
+        assert [(p["id"], p["legend_pt"], p["target_dpi"]) for p in found] == [
+            (first["id"], 20, 450)
+        ]
+    finally:
+        tg_app.delete_style_preset(first["id"])
+    assert not [p for p in tg_app.list_style_presets() if p["name"] == "PZ-files"]
