@@ -521,6 +521,28 @@ def test_rejected_plot_leaves_the_designations(tg_app, method, params):
     assert [t.get_meta(c)["plot_designation"] for c in "ABE"] == before
     tg_app.call("plot.xy", table=t.name, x_col="B", y_cols=["A"])  # an accepted one sets them
     assert [t.get_meta(c)["plot_designation"] for c in "AB"] == ["Y", "X"]
+
+
+def _sum_table(app):
+    t = app.create_table({"A": [1, 2, 3, 4, 5], "Sum": [0] * 5, "E": [0] * 5})
+    t.set_formula("Sum", 'if(i==1, col("A"), cell("Sum", i-1) + col("A"))')
+    t.set_formula("E", 'col("Sum")*10')
+    return t
+
+
+def test_value_in_a_running_sum_reaches_the_rows_below(tg_app):
+    t = _sum_table(tg_app)
+    t.set_cell(1, "Sum", 100)
+    assert t.get_column("Sum") == [1, 100, 103, 107, 112]
+    assert t.get_column("E") == [10, 1000, 1030, 1070, 1120]
+    t = _sum_table(tg_app)
+    tg_app.call(
+        "table.paste_tsv", table=t.name, text="100\n200", start_row=1, start_col=1, header=False
+    )
+    assert t.get_column("Sum") == [1, 100, 200, 204, 209]
+    assert t.get_column("E") == [10, 1000, 2000, 2040, 2090]
+
+
 def test_failing_formula_leaves_the_entered_values(tg_app):
     t = tg_app.create_table({"A": [1, 2, 3], "B": [4, 5, 6], "C": [0, 0, 0]})
     t.set_formula("C", 'col("A")+col("B")')

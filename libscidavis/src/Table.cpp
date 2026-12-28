@@ -2750,6 +2750,37 @@ bool Table::recalculateFormulaColumnsOrdered(const QVector<int> &fCols)
     return anyChanged;
 }
 
+namespace {
+//! The formula columns to calculate after an edit of `count` columns from `first` on: the other
+//! ones, and an edited one whose formula reads an edited column. This is above all a column that
+//! reads its own rows (a running sum): a value entered into it goes on into the rows below.
+QVector<int> formulaColumnsAfterEdit(Table *tbl, int first, int count)
+{
+    QVector<int> cols = collectFormulaColumnIndices(tbl, first, count);
+    if (count <= 0 || !tbl || !tbl->d_future_table)
+        return cols;
+    for (const QPair<int, bool> &fc : tbl->formulaColumns()) {
+        const int c = fc.first;
+        if (c < first || c >= first + count)
+            continue;
+        const Column *cp = tbl->column(c);
+        QSet<QString> formulas;
+        for (const Interval<int> &iv : cp->formulaIntervals())
+            formulas.insert(cp->formula(iv.start()));
+        QSet<int> refs;
+        bool selfNoRow = false;
+        bool readsEdited = false;
+        for (const QString &formula : qAsConst(formulas))
+            readsEdited = !collectSameTableRefs(tbl, -1, formula, refs, selfNoRow) || readsEdited;
+        for (int ref : qAsConst(refs))
+            readsEdited = readsEdited || (ref >= first && ref < first + count);
+        if (readsEdited)
+            cols.push_back(c);
+    }
+    return cols;
+}
+} // namespace
+
 void Table::scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount)
 {
     if (!d_auto_recalc_formulas || d_in_auto_recalc || isUndoRedoReplaying() || !d_future_table
@@ -2790,7 +2821,7 @@ void Table::scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount)
     }
 
     // Quick check: if neither this table nor any cross-referenced table has formulas, skip connecting.
-    bool anyFormula = !collectFormulaColumnIndices(this, changedFirstCol, changedCount).isEmpty();
+    bool anyFormula = !formulaColumnsAfterEdit(this, changedFirstCol, changedCount).isEmpty();
     if (!anyFormula) {
         if (ApplicationWindow *aw = owningApplicationWindowForTable(this)) {
             for (MyWidget *mw : aw->windowsList()) {
@@ -2877,7 +2908,7 @@ void Table::autoRecalculateDependentColumns(int changedFirstCol, int changedCoun
         || !scriptEnv || isProjectLoading(this))
         return;
 
-    const QVector<int> fCols = collectFormulaColumnIndices(this, changedFirstCol, changedCount);
+    const QVector<int> fCols = formulaColumnsAfterEdit(this, changedFirstCol, changedCount);
     if (s_inCrossTableAutoRecalc) {
         if (!fCols.isEmpty()) {
             d_in_auto_recalc = true;
@@ -3252,7 +3283,8 @@ void Table::clearCol()
 namespace {
 // A value (or nothing) written into cells by the user replaces the formulas of these cells, as
 // typing a value does (TableModel::setData); otherwise the next recalculation of the column
-// brings the old formula results back.
+// brings the old formula results back. Call it before the values are written: a column that reads
+// its own rows (a running sum) is recalculated with each write.
 void clearFormulas(Column *col, const Interval<int> &rows)
 {
     if (!col->formulaIntervals().isEmpty())
@@ -3267,6 +3299,7 @@ void Table::clearCell(int row, int col)
         return;
     if (d_future_table)
         d_future_table->beginMacro(tr("%1: clear selected cell(s)").arg(name()));
+    clearFormulas(colPtr, Interval<int>(row, row));
     if (colPtr->columnMode() == SciDAVis::ColumnMode::Text) {
         if (row < colPtr->rowCount()) {
             colPtr->setTextAt(row, QString());
@@ -3279,7 +3312,6 @@ void Table::clearCell(int row, int col)
             future::Table::setMixedCellText(colPtr, row, QString());
         colPtr->setInvalid(row, true);
     }
-    clearFormulas(colPtr, Interval<int>(row, row));
     if (d_future_table)
         d_future_table->endMacro();
 }
@@ -4614,6 +4646,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         };
 
         auto writeNumericAndMixedCells = [&](const QVector<qreal> &values) {
+            clearPastedRowFormulas(colPtr);
             colPtr->replaceValues(startRow, values);
             markInvalidRows(colPtr, startRow, invalid);
             for (int r = 0; r < dataRowCount; ++r) {
@@ -4627,7 +4660,6 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 else
                     future::Table::setMixedCellText(colPtr, startRow + r, nextMixed);
             }
-            clearPastedRowFormulas(colPtr);
         };
 
         if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
@@ -4702,6 +4734,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             invalid.fill(false);
         }
 
+        clearPastedRowFormulas(colPtr);
         if (colPtr->columnMode() == SciDAVis::ColumnMode::Text) {
             colPtr->replaceTexts(startRow, cells);
         } else {
@@ -4714,7 +4747,6 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             colPtr->asStringColumn()->replaceTexts(startRow, cells);
             markInvalidRows(colPtr, startRow, invalid);
         }
-        clearPastedRowFormulas(colPtr);
     }
 
     deselectAll();
@@ -5050,6 +5082,8 @@ int Table::replaceAllCells(const QString &what, const QString &with, bool matchC
         Column *col = column(pe.col);
         if (!col)
             continue;
+        if (!formulaMode)
+            clearFormulas(col, Interval<int>(pe.row, pe.row));
         if (formulaMode) {
             col->setFormula(pe.row, pe.nextVal);
             col->setInvalid(pe.row, false);
@@ -5064,8 +5098,6 @@ int Table::replaceAllCells(const QString &what, const QString &with, bool matchC
         } else {
             col->asStringColumn()->setTextAt(pe.row, pe.nextVal);
         }
-        if (!formulaMode)
-            clearFormulas(col, Interval<int>(pe.row, pe.row));
         ++replaced;
     }
     d_future_table->endMacro();
@@ -5194,6 +5226,8 @@ void Table::showFindReplaceDialog(bool replace)
                             d_future_table->beginMacro(tr("%1: replace").arg(name()));
                             if (convertColToText)
                                 future::Table::convertColumnToTextKeepingMixed(col);
+                            if (!formulaMode)
+                                clearFormulas(col, Interval<int>(curRow, curRow));
                             if (formulaMode) {
                                 col->setFormula(curRow, nextStr);
                                 col->setInvalid(curRow, false);
@@ -5208,8 +5242,6 @@ void Table::showFindReplaceDialog(bool replace)
                             } else {
                                 col->asStringColumn()->setTextAt(curRow, nextStr);
                             }
-                            if (!formulaMode)
-                                clearFormulas(col, Interval<int>(curRow, curRow));
                             d_future_table->endMacro();
                             replacedCurrent = true;
                         }

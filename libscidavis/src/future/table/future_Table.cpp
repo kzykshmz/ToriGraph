@@ -1774,7 +1774,8 @@ void Table::recalculateSelectedCells()
 namespace {
 // Values written into cells replace the formulas of these cells, as typing a value does
 // (TableModel::setData); otherwise the next recalculation of the column brings the old
-// formula results back.
+// formula results back. Call it before the values are written: a column that reads its own rows
+// (a running sum) is recalculated with each write.
 void clearFormulasInRows(Column *col, int first, int last)
 {
     if (!col->formulaIntervals().isEmpty())
@@ -1801,10 +1802,10 @@ void Table::fillSelectedCellsWithRowNumbers()
             QVector<qreal> run;
             auto flushRun = [&]() {
                 if (runStart >= 0 && !run.isEmpty()) {
+                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
                     col_ptr->replaceValues(runStart, run);
                     // the rows written hold a value now: a text left there before goes (R2A-02)
                     dropMixedCellTextsInRows(col_ptr, runStart, runStart + run.size() - 1);
-                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
                 }
                 runStart = -1;
                 run.clear();
@@ -1825,8 +1826,8 @@ void Table::fillSelectedCellsWithRowNumbers()
             QStringList run;
             auto flushRun = [&]() {
                 if (runStart >= 0 && !run.isEmpty()) {
-                    col_ptr->replaceTexts(runStart, run);
                     clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
+                    col_ptr->replaceTexts(runStart, run);
                 }
                 runStart = -1;
                 run.clear();
@@ -1875,10 +1876,10 @@ void Table::fillSelectedCellsWithRandomNumbers()
             QVector<qreal> run;
             auto flushRun = [&]() {
                 if (runStart >= 0 && !run.isEmpty()) {
+                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
                     col_ptr->replaceValues(runStart, run);
                     // the rows written hold a value now: a text left there before goes (R2A-02)
                     dropMixedCellTextsInRows(col_ptr, runStart, runStart + run.size() - 1);
-                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
                 }
                 runStart = -1;
                 run.clear();
@@ -1905,8 +1906,8 @@ void Table::fillSelectedCellsWithRandomNumbers()
             QStringList run;
             auto flushRun = [&]() {
                 if (runStart >= 0 && !run.isEmpty()) {
-                    col_ptr->replaceTexts(runStart, run);
                     clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
+                    col_ptr->replaceTexts(runStart, run);
                 }
                 runStart = -1;
                 run.clear();
@@ -1934,8 +1935,8 @@ void Table::fillSelectedCellsWithRandomNumbers()
             QList<QDateTime> run;
             auto flushRun = [&]() {
                 if (runStart >= 0 && !run.isEmpty()) {
-                    col_ptr->replaceDateTimes(runStart, run);
                     clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
+                    col_ptr->replaceDateTimes(runStart, run);
                 }
                 runStart = -1;
                 run.clear();
@@ -2118,8 +2119,8 @@ void normalizeReplaceRowRuns(Column *col, const QVector<qreal> &values, const QV
         int last = row;
         while (last + 1 < n && write.at(last + 1))
             ++last;
-        col->replaceValues(row, values.mid(row, last - row + 1));
         clearFormulasInRows(col, row, last);
+        col->replaceValues(row, values.mid(row, last - row + 1));
         row = last + 1;
     }
 }

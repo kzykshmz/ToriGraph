@@ -2240,6 +2240,99 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225aa: a value entered into a running sum goes on into the rows below and the other columns
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const auto make = [&]() {
+            Table *t = table225(app, "Run", { "A", "Sum", "E" }, { 1, 2, 3, 4, 5 });
+            t->setCommand(1, QStringLiteral("if(i==1, col(\"A\"), cell(\"Sum\", i-1) + col(\"A\"))"));
+            t->setCommand(2, QStringLiteral("Sum*10"));
+            is225(t, 1, "1 3 6 10 15; f 1 2 3 4 5", "225aa: running sum");
+            t->deselectAll();
+            return t;
+        };
+        const auto after = [](Table *t, const char *sum, const char *e, const char *what) {
+            is225(t, 1, sum, what);
+            is225(t, 2, e, what);
+        };
+        Table *t = make();
+        type225(t, 1, 1, QStringLiteral("100"));
+        after(t, "1 100 103 107 112; f 1 3 4 5", "10 1000 1030 1070 1120; f 1 2 3 4 5", "225aa: typed");
+        t->d_future_table->undoStack()->undo();
+        after(t, "1 3 6 10 15; f 1 2 3 4 5", "10 30 60 100 150; f 1 2 3 4 5", "225aa: Undo");
+        t->d_future_table->undoStack()->redo();
+        after(t, "1 100 103 107 112; f 1 3 4 5", "10 1000 1030 1070 1120; f 1 2 3 4 5", "225aa: Redo");
+
+        t = make();
+        t->goToCell(1, 1);
+        t->pasteText(QStringLiteral("100\n200"));
+        after(t, "1 100 200 204 209; f 1 4 5", "10 1000 2000 2040 2090; f 1 2 3 4 5", "225aa: pasted");
+
+        t = make();
+        for (int r : { 1, 3 })
+            t->setCellSelected(r, 1, true);
+        t->pasteText(QStringLiteral("100"));
+        after(t, "1 100 103 100 105; f 1 3 5", "10 1000 1030 1000 1050; f 1 2 3 4 5",
+              "225aa: pasted into the selection");
+
+        // two columns at once: the rows below read both
+        t = make();
+        t->goToCell(1, 0);
+        t->pasteText(QStringLiteral("20\t100"));
+        after(t, "1 100 103 107 112; f 1 3 4 5", "10 1000 1030 1070 1120; f 1 2 3 4 5",
+              "225aa: pasted over two columns");
+
+        t = make();
+        check225(t->replaceAllCells(QStringLiteral("3"), QStringLiteral("50"), true, true, false) == 2,
+                 "225aa: replaced cells");
+        after(t, "1 50 100 104 109; f 1 3 4 5", "10 500 1000 1040 1090; f 1 2 3 4 5",
+              "225aa: replaced");
+
+        // an empty cell ends the sum
+        for (int k = 0; k < 3; ++k) {
+            t = make();
+            t->setCellSelected(1, 1, true);
+            if (k == 0)
+                t->clearSelection();
+            else if (k == 1)
+                t->d_future_table->clearSelectedCells();
+            else
+                t->clearCell(1, 1);
+            after(t, "1 - - - -; f 1 3 4 5", "10 - - - -; f 1 2 3 4 5", "225aa: cleared");
+        }
+
+        t = make();
+        t->setCellSelected(1, 1, true);
+        t->setCellSelected(2, 1, true);
+        t->d_future_table->fillSelectedCellsWithRowNumbers();
+        after(t, "1 2 3 7 12; f 1 4 5", "10 20 30 70 120; f 1 2 3 4 5", "225aa: row numbers");
+
+        t = make();
+        t->setCellSelected(1, 1, true);
+        t->setCellSelected(2, 1, true);
+        t->d_future_table->fillSelectedCellsWithRandomNumbers();
+        check225(t->cell(1, 1) < 1 && t->cell(2, 1) < 1 && t->column(1)->formula(2).isEmpty()
+                         && std::abs(t->cell(4, 1) - t->cell(2, 1) - 9) < 1e-12,
+                 "225aa: random numbers");
+
+        t = make();
+        type225(t, 4, 1, QString());
+        t->d_future_table->normalizeColumns({ t->column(1) });
+        after(t, "0.1 0.3 0.6 1 -; f ", "1 3 6 10 -; f 1 2 3 4 5", "225aa: normalized");
+
+        // from Python
+        PythonAutomationServer *srv = app.pythonAutomationServer();
+        t = make();
+        srv->handleRpcRequest(QJsonObject{ { "jsonrpc", "2.0" }, { "id", 22700 },
+                                           { "method", "table.set_cell" },
+                                           { "params", QJsonObject{ { "table", t->name() }, { "row", 1 },
+                                                                    { "col", "Sum" }, { "value", 100 } } } });
+        after(t, "1 100 103 107 112; f 1 3 4 5", "10 1000 1030 1070 1120; f 1 2 3 4 5", "225aa: set_cell");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;
