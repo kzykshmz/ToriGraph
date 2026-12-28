@@ -297,3 +297,20 @@ def test_heatmap_color_matches_axis_position(
     k = slice(len(p) // 5, 4 * len(p) // 5)
     slope, offset = np.polyfit(t[k], p[k], 1)
     assert abs(slope * 0.5 + offset - 0.5) * (n - 1) < 0.05  # in cells
+
+
+@pytest.mark.parametrize("preset", ["", "isij_85mm"])
+def test_hidden_color_bar_leaves_a_plain_frame(tg_app: tg.Session, preset: str) -> None:
+    """The right side kept the numbers and the title of the bar, and the map did not fill the frame."""
+    g = _heatmap(tg_app)
+    if preset:
+        g.apply_style_preset(preset)
+    g.set_colorbar(title="Hardness", visible=True)
+    shown = _axes(g)["right"]
+    assert shown["title"] == "Hardness" and shown["enabled"]
+    g.set_colorbar(visible=False)
+    assert _axes(g)["right"]["title"] == ""
+    assert _range(g, "right") == _range(g, "y")  # a line of the frame with the ticks of the left axis
+    g.set_colorbar(visible=True)
+    assert _axes(g)["right"]["title"] == "Hardness"
+    assert _range(g, "right") == [shown["min"], shown["max"]]

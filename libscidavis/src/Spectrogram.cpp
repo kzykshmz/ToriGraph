@@ -284,7 +284,7 @@ void Spectrogram::enforceColorBarArialFont()
     const QString rawTitle = !d_colorbar_title.isEmpty()
             ? d_colorbar_title
             : GraphInternal::unwrapNoWrapAxisTitle(t.text());
-    if (!rawTitle.isEmpty())
+    if (!rawTitle.isEmpty() && colorAxis->isColorBarEnabled())
         t.setText(wrapColorBarTitleNoWrap(rawTitle));
     QFont tf = t.font();
     tf.setFamily(QStringLiteral("Arial"));
@@ -379,7 +379,7 @@ void Spectrogram::setColorBarTitle(const QString &title)
         || color_axis >= QwtPlot::axisCnt)
         return;
     QwtScaleWidget *colorAxis = plot->axisWidget(color_axis);
-    if (!colorAxis)
+    if (!colorAxis || !colorAxis->isColorBarEnabled()) // written when the bar is shown
         return;
     QwtText t = colorAxis->title();
     t.setText(wrapColorBarTitleNoWrap(d_colorbar_title));
@@ -542,6 +542,7 @@ void Spectrogram::showColorScale(int axis, bool on)
         return;
     }
 
+    const bool barRemoved = !on && color_axis == axis; // it was shown, see the next return
     if (color_axis >= 0 && color_axis < QwtPlot::axisCnt)
         removeHiddenSpecCbOwner(plot->axisWidget(color_axis), this);
     removeHiddenSpecCbOwner(plot->axisWidget(axis), this);
@@ -621,18 +622,8 @@ void Spectrogram::showColorScale(int axis, bool on)
             plot->plotLayout()->setAlignCanvasToScales(true);
             plot->plotLayout()->setCanvasMargin(0);
         }
-    } else if (plot->plotLayout()) {
-        bool anyOtherColorBar = false;
-        for (QwtPlotItem *it : plot->itemList()) {
-            if (it && it != this && it->rtti() == QwtPlotItem::Rtti_PlotSpectrogram) {
-                if (static_cast<Spectrogram *>(it)->hasColorScale()) {
-                    anyOtherColorBar = true;
-                    break;
-                }
-            }
-        }
-        if (!anyOtherColorBar)
-            plot->plotLayout()->setAlignCanvasToScales(false);
+    } else if (barRemoved) {
+        removeColorBarAxis();
     }
     if (ScaleDraw *newSd = dynamic_cast<ScaleDraw *>(plot->axisScaleDraw(color_axis))) {
         newSd->setColorBarBorder(on, colorAxis->colorBarWidth(),
@@ -644,6 +635,37 @@ void Spectrogram::showColorScale(int axis, bool on)
     if (on)
         colorAxis->show();
     plot->updateLayout();
+}
+
+void Spectrogram::removeColorBarAxis()
+{
+    QwtPlot *plot = this->plot();
+    QwtScaleWidget *widget = plot->axisWidget(color_axis);
+    if (d_colorbar_title.isEmpty())
+        d_colorbar_title = GraphInternal::unwrapNoWrapAxisTitle(widget->title().text());
+    QwtText title = widget->title();
+    title.setText(QString());
+    widget->setTitle(title);
+
+    for (QwtPlotItem *it : plot->itemList()) {
+        if (it && it != this && (it->xAxis() == color_axis || it->yAxis() == color_axis))
+            return; // the axis of a curve
+    }
+    // Closed frame: a line with the same ticks as the other line without numbers. Else no axis.
+    const bool vertical = color_axis == QwtPlot::yLeft || color_axis == QwtPlot::yRight;
+    const int other = vertical ? QwtPlot::xTop : QwtPlot::yRight;
+    const auto *otherDraw = dynamic_cast<const ScaleDraw *>(plot->axisScaleDraw(other));
+    auto *draw = dynamic_cast<ScaleDraw *>(plot->axisScaleDraw(color_axis));
+    if (!plot->axisEnabled(other) || !otherDraw || !draw
+        || otherDraw->hasComponent(QwtAbstractScaleDraw::Labels)) {
+        plot->enableAxis(color_axis, false);
+        return;
+    }
+    draw->enableComponent(QwtAbstractScaleDraw::Labels, false);
+    if (auto *pp = dynamic_cast<Plot *>(plot)) {
+        pp->setMajorTicksType(color_axis, otherDraw->majorTicksStyle());
+        pp->setMinorTicksType(color_axis, otherDraw->minorTicksStyle());
+    }
 }
 
 int Spectrogram::colorBarWidth()

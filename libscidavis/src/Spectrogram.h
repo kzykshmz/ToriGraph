@@ -87,6 +87,8 @@ public:
     //! Frame, gradient, outward ticks and distances of the colour bar on \a axis. Also used for
     //! the colour bar of a colour-mapped scatter (Graph::syncPointColorBar()).
     static void styleColorBarAxis(QwtPlot *plot, int axis, const QwtColorMap &cm);
+    //! Makes the axis of a colour bar that was switched off a plain line of the frame, or no axis.
+    void removeColorBarAxis();
     void syncColorScale();
 
     void setGrayScale();

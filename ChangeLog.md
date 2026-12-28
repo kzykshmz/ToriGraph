@@ -100,7 +100,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Wrong place**: confidence ellipses of right-axis curves, stacked bars without X, stacked areas not starting at 0, example k-points in VASP bands.
 - **Right numbers, wrong shape**: Kaplan-Meier curves had no steps (make them again); fit curves on a logarithmic X axis began with a straight line.
 - **FFT graphs** lost the unit of the X axis on reopening; old projects still do.
-- **Heat maps of a matrix with descending coordinates** turned upside down after reopening or adding a curve. Contour lines ended before the top and right edge, and without a colour bar the right frame had the ticks of the Z values.
+- **Heat maps of a matrix with descending coordinates** turned upside down after reopening or adding a curve. Contour lines ended before the top and right edge, and without a colour bar the right frame had the ticks, numbers or title of the Z values.
 - **Logarithmic colour scale**: giving only one limit, or ticking **Custom Z Range**, gave a wrong range.
 - **Plotting other worksheets like this graph** (`batch_clone`, Batch Plotting): the graph showed the fit of the original data, or took a wrong column when a name was missing. `x_col` and `y_cols` changed your worksheet instead of the choice of columns.
 - **VASP bands and DOS side by side** could be shifted against each other by different energies. Look at such figures again.
@@ -286,7 +286,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **位置の誤り**：右軸の曲線の信頼楕円、X のない積み上げ棒、0 から始まらない積み上げ面、VASP のバンド図に残る例の k 点。
 - **数値は正しく、形が誤っていたもの**：Kaplan-Meier 曲線が階段になっていませんでした（作り直してください）。X が対数軸のフィット曲線は、始まりが直線でした。
 - **FFT のグラフ**：開き直すと、X 軸の単位が消えていました。以前のプロジェクトでは、今も消えます。
-- **座標が大きい順の行列のヒートマップ**：開き直したり曲線を加えたりすると、上下が逆になっていました。等高線は上端と右端の手前で切れ、カラーバーがないと右の枠に Z の値の目盛りが付いていました。
+- **座標が大きい順の行列のヒートマップ**：開き直したり曲線を加えたりすると、上下が逆になっていました。等高線は上端と右端の手前で切れ、カラーバーがないと、右の枠に Z の値の目盛り、数字、題が残っていました。
 - **対数の色スケール**：片方の限界だけを指定したときと、**カスタム Z値範囲を指定** をオンにしたときに、範囲が誤っていました。
 - **同じ体裁で別の表を描く機能**（`batch_clone`、一括プロット）：元のデータのフィット曲線が載り、同じ名前の列がないと違う列を描いていました。`x_col` と `y_cols` は、描く列を選ばずに、表の列の役割を書き換えていました。
 - **VASP のバンドと状態密度を並べた図**：2 つの図のエネルギーが、別々の値だけずれることがありました。図を見直してください。
