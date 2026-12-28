@@ -1771,6 +1771,77 @@ void testLockedFrameAfterEdits227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227ac: a layer placed by hand has its rectangle back when a long tick label is short again, also
+// if the page was zoomed, the layer moved or the right axis added while the label was long
+void testPlaceAfterLongLabel227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Place"), { 1, 2, 3, 4 }, { 1, 5, 3, 4 });
+    const auto value = [&](double v) {
+        t->setCell(1, 1, v);
+        mw->updateCurves(t, t->colName(1));
+        qApp->processEvents();
+    };
+    const auto same = [&](const QRect &now, const QRect &expected, const QString &what) {
+        check227(now == expected, QStringLiteral("227ac: %1: %2,%3 %4x%5, expected %6,%7 %8x%9").arg(what)
+                         .arg(now.x()).arg(now.y()).arg(now.width()).arg(now.height())
+                         .arg(expected.x()).arg(expected.y()).arg(expected.width()).arg(expected.height()));
+    };
+    for (const QString &what : { QStringLiteral("edit"), QStringLiteral("zoom"), QStringLiteral("move"), QStringLiteral("keeper") }) {
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        if (!g)
+            return;
+        qApp->processEvents(); // the window gets its size
+        ml->setTargetAspectRatio(1.0);
+        ml->setKeepAspectRatio(true);
+        g->setAxisFont(QwtPlot::yLeft, QFont(QStringLiteral("Arial"), 20));
+        g->setGeometry(20, 60, 380, 372);
+        g->plotWidget()->resize(380, 372);
+        MultiLayer::setLayerFrameRect(g, QRect(100, 90, 260, 260));
+        qApp->processEvents();
+        ml->settleFrames();
+        const QRect rect = g->geometry(), frame = MultiLayer::layerFrameRect(g);
+        ml->setPageZoom(1.5);
+        const QRect zoomed = g->geometry();
+        ml->setPageZoom(1.0);
+        same(g->geometry(), rect, what + QStringLiteral(", zoomed"));
+
+        value(1500000);
+        const QRect fitted = MultiLayer::layerFrameRect(g);
+        check227(fitted.width() < frame.width() && std::abs(fitted.width() - fitted.height()) <= 1,
+                 QStringLiteral("227ac: %1: frame %2x%3 beside a long label").arg(what).arg(fitted.width()).arg(fitted.height()));
+        QPoint moved;
+        if (what == QLatin1String("zoom")) {
+            ml->setPageZoom(1.5);
+            value(5);
+            same(g->geometry(), zoomed, QStringLiteral("at 150 %"));
+            value(1500000);
+            ml->setPageZoom(1.0);
+        } else if (what == QLatin1String("move")) {
+            moved = QPoint(7, 40);
+            g->move(g->pos() + moved);
+        } else if (what == QLatin1String("keeper")) {
+            const LayerFrameKeeper keeper(g);
+            g->setAxisFont(QwtPlot::yLeft, QFont(QStringLiteral("Arial"), 26));
+            g->plotWidget()->updateLayout();
+            keeper.restore();
+            g->setAxisFont(QwtPlot::yLeft, QFont(QStringLiteral("Arial"), 20));
+        }
+        value(5);
+        same(g->geometry(), rect.translated(moved), what);
+        same(MultiLayer::layerFrameRect(g), frame.translated(moved), what + QStringLiteral(", frame"));
+        value(1500000);
+        g->setGeometry(30, 50, 300, 300); // a new place of the user
+        g->plotWidget()->resize(300, 300);
+        qApp->processEvents();
+        ml->settleFrames();
+        value(5);
+        check227(g->geometry().size() != rect.size(), "227ac: the place before the last one is back");
+        close227(ml);
+    }
+    close227(t);
+}
+
 // 227ab: the check mark of "Keep Aspect Ratio" shows the lock of the active graph; making another
 // graph active must not lock the graph that was active before
 void testLockOfOtherGraph227(ApplicationWindow *mw)
@@ -1836,6 +1907,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testCrowdedCategories227(mw);
     testDateLabels227(mw);
     testLockedFrameAfterEdits227(mw);
+    testPlaceAfterLongLabel227(mw);
     testLockOfOtherGraph227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 

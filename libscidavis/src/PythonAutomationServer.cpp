@@ -1863,7 +1863,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "pkg = g.export_ole(dpi=300)" },
     { "graph.auto_layout", "graph",
       "GraphProxy.auto_layout(*, pad_fraction=0.05, allow_page_resize=True, allow_tick_rotation=True, allow_outside_legend=True, max_passes=3, dry_run=False)",
-      "Deterministic 5-stage self-healing layout solver fixing disabled axes, clipped curves, multi-panel canvas mismatch, tick collisions, and legend/callout overlaps.",
+      "Deterministic 5-stage self-healing layout solver fixing disabled axes, clipped curves, multi-panel canvas mismatch, tick collisions, and legend/callout overlaps. An axis range set by the user is kept as long as it shows a part of the data; room for the legend or a callout may be added to it.",
       "graph:str=''; pad_fraction:float=0.05; allow_page_resize:bool=true; allow_tick_rotation:bool=true; allow_outside_legend:bool=true; max_passes:int=3; dry_run:bool=false",
       "res = g.auto_layout()" },
     { "graph.fix_layout", "graph",

@@ -2525,7 +2525,11 @@ class GraphProxy:
         allow_outside_legend: bool = True,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        """Deterministically resolve axis, clipping, panel, tick-collision, and legend/callout overlaps."""
+        """Deterministically resolve axis, clipping, panel, tick-collision, and legend/callout overlaps.
+
+        An axis range you set is kept as long as it shows a part of the data; room for the
+        legend or a callout may be added to it.
+        """
         return self.session.call(
             "graph.auto_layout",
             graph=self.name,
