@@ -5202,7 +5202,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 ? params.value(QStringLiteral("title")).toString()
                 : params.value(QStringLiteral("text")).toString();
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Set Plot Title"));
-        g->setTitle(txt);
+        g->setTitle(Graph::convertTypedScriptShorthand(txt));
         double pt = 12.0;
         if (g->plotWidget() && g->plotWidget()->title().font().pointSizeF() > 0.0)
             pt = g->plotWidget()->title().font().pointSizeF();

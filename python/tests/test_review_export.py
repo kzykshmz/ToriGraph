@@ -256,3 +256,19 @@ def test_replace_true_with_the_same_graph_on_two_slides(app: tg.Session, tmp_pat
     # The way the message names works, and is complete for that slide.
     res = app.to_pptx(deck, [g], replace=True, slide=2, overwrite=True)
     assert [p["slide"] for p in res["placements"]] == [2] and res["warnings"] == []
+
+
+# -- lead: super- and subscripts in the graph title ---------------------------------------------------
+
+
+def test_title_converts_the_same_shorthand_as_axis_titles(app: tg.Session) -> None:
+    """"s^{-1}" was drawn literally in the title, as a superscript in the axis title below it."""
+    app.create_table(name="T", data={"x": [1, 2, 3], "y": [1, 4, 2]})
+    text, want = "H_{2}O at 10^{-3} s^{-1}", "H<sub>2</sub>O at 10<sup>-3</sup> s<sup>-1</sup>"
+    g = app.plot_xy("T", "x", ["y"], title=text, xlabel=text)
+    layer = g.info()["layers"][0]
+    assert layer["title"] == want and layer["axes"]["x"]["title"] == want
+    g.set_title("plain")
+    assert g.info()["layers"][0]["title"] == "plain"
+    g.set_title(text)
+    assert g.info()["layers"][0]["title"] == want
