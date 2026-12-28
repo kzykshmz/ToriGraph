@@ -717,6 +717,8 @@ void ApplicationWindow::plotDoubleY()
             leg->setOrigin(legendPxBefore);
         g->replot();
     }
+    if (createdNewMl)
+        ml->finishNewGraphStylePreset();
     if (!createdNewMl && !beforeSnap.isEmpty())
         ml->pushUndoSnapshot(tr("Convert to Double-Y Plot"), beforeSnap);
     else if (createdNewMl && ml->undoStack())
@@ -773,9 +775,22 @@ void ApplicationWindow::plotYOffsetStack()
         g->setProperty("normalizeStackZeroOne", false);
         g->setProperty("stackAutoscale", true);
         g->setProperty("stackReverseOrder", false);
+        ml->finishNewGraphStylePreset();
         emit modified();
-        if (!isNonInteractiveContext(this))
+        if (!isNonInteractiveContext(this)) {
+            const QPointer<MultiLayer> guard(ml);
+            const QString before = ml->captureUndoSnapshot();
             showStackOffsetsDialog();
+            if (guard && guard->undoStack()) {
+                // The preview has scaled the axes again, also if it was cancelled: the legend needs
+                // its room back. New offsets stay one undo step.
+                const bool changed = guard->undoStack()->count() > 0;
+                guard->finishNewGraphStylePreset();
+                guard->undoStack()->clear();
+                if (changed)
+                    guard->pushUndoSnapshot(tr("Waterfall / Y-Offset Stack"), before);
+            }
+        }
         return;
     }
 

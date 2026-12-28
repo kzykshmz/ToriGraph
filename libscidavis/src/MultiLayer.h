@@ -159,6 +159,10 @@ public:
     static void requestNewGraphStylePreset(Graph *g);
     //! Applies the new-graph preset now if one is pending; returns true if applied.
     bool applyPendingNewGraphStylePreset();
+    //! For a command that goes on changing the graph multilayerPlot() made (curve to the right
+    //! axis, stacked curves): applies the new-graph preset again, if it was applied. The first
+    //! time it placed the legend for other ranges.
+    void finishNewGraphStylePreset();
     //! Warnings from the last preset application (e.g. axis titles wider than the axis).
     QStringList lastStylePresetWarnings() const { return d_last_preset_warnings; }
     //! What the last "Square Frame (70%)" left for the user to decide (crowded tick numbers),

@@ -2023,6 +2023,62 @@ void testPanelsOfPreset227(ApplicationWindow *mw)
     close227(ml);
     close227(t);
 }
+
+// 227af: a command that goes on changing the new graph (right axis, stacked curves) leaves the
+// legend clear of the data; the dialog of the stack stays one undo step
+void testLegendOfFinishedGraph227(ApplicationWindow *mw)
+{
+    QVector<double> k, cond, exp, tt, xrd[3];
+    for (int i = 0; i < 30; ++i) {
+        k << 300 + 20 * i;
+        cond << 240 - 2 * i;
+        exp << 23 + 0.2 * i;
+    }
+    for (int i = 0; i < 700; ++i) {
+        tt << 20 + 0.1 * i;
+        for (int c = 0; c < 3; ++c) {
+            double y = 20;
+            for (const QPointF &peak : { QPointF(38.5, 1000), QPointF(44.7, 470), QPointF(65.1, 220), QPointF(78.2, 240) })
+                y += peak.y() / (1 + std::pow((tt.last() - peak.x()) / 0.2, 2));
+            xrd[c] << y;
+        }
+    }
+    Table *dy = columns227(mw, QStringLiteral("S227DY"), { k, cond, exp },
+                           { "T", "Conductivity_W_mK", "Expansion_per_MK" });
+    Table *wf = columns227(mw, QStringLiteral("S227WF"), { tt, xrd[0], xrd[1], xrd[2] },
+                           { "angle", "Al", "AlZn", "AlZnMg_alloy" });
+    bool cancel = false;
+    for (Table *t : { dy, wf, wf }) {
+        const QString what = QStringLiteral("227af: %1%2: ").arg(t->name(), QLatin1String(cancel ? ", cancelled" : ""));
+        mw->activateSubWindow(t);
+        const QList<MyWidget *> had = mw->windowsList();
+        byHand227([&] { t == dy ? mw->plotDoubleY() : mw->plotYOffsetStack(); }, cancel);
+        MultiLayer *ml = nullptr;
+        for (MyWidget *w : mw->windowsList())
+            if (!had.contains(w))
+                ml = qobject_cast<MultiLayer *>(w);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check227(g && g->legend(), what + QStringLiteral("graph with a legend"));
+        if (!g || !g->legend())
+            continue;
+        check227(ml->pageUnit() == MultiLayer::UnitMm, what + QStringLiteral("no preset"));
+        const int hits = g->countRectCurveOverlapSamples(g->legend()->rect());
+        check227(hits == 0, what + QStringLiteral("the legend covers %1 points").arg(hits));
+        if (t == dy) {
+            check227(g->curve(1)->yAxis() == QwtPlot::yRight, what + QStringLiteral("no right axis"));
+            check227(ml->undoStack()->count() == 0, what + QStringLiteral("an undo step"));
+        } else {
+            auto *top = dynamic_cast<PlotCurve *>(g->curve(2));
+            check227(top && top->stackOffsetY() > 0.0, what + QStringLiteral("the curves are not stacked"));
+            check227(ml->undoStack()->count() <= (cancel ? 0 : 1),
+                     what + QStringLiteral("%1 undo steps").arg(ml->undoStack()->count()));
+            cancel = true;
+        }
+        close227(ml);
+    }
+    close227(dy);
+    close227(wf);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -2067,6 +2123,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testLockOfOtherGraph227(mw);
     testFillsAfterBackdrop227(mw);
     testPanelsOfPreset227(mw);
+    testLegendOfFinishedGraph227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)
