@@ -1888,6 +1888,11 @@ class TableProxy:
         start_row: Optional[int] = None,
         end_row: Optional[int] = None,
     ) -> List[Any]:
+        """Values of a column; an empty cell is ``None``.
+
+        With ``include_masked=False`` a masked cell is ``None`` as well, so that the rows stay
+        aligned with those of the other columns.
+        """
         eff_inc_mask: Optional[bool] = (
             False if not include_masked else (None if compact else True)
         )

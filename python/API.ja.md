@@ -81,7 +81,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `tbl.add_column(name, plot_designation="Y", mode, data, *, units, long_name)`<br><sub>table.add_column</sub> | 列を足す。`plot_designation`：`X`、`Y`、`Z`、`xErr`、`yErr`、`Label`、`None`。`mode`：`numeric`、`text`、`datetime` |
 | `tbl.remove_column(col)`<br><sub>table.remove_column</sub> | 列を消す |
 | `tbl.set_column(col, values, mode, *, data, units, long_name, plot_designation)`<br><sub>table.set_column_data</sub> | 1 列にデータを書く（`None` と NaN は空欄） |
-| `tbl.get_column(col, *, compact=False, include_masked=True, start_row, end_row)`<br><sub>table.get_column_data</sub> | 1 列の値を読む |
+| `tbl.get_column(col, *, compact=False, include_masked=True, start_row, end_row)`<br><sub>table.get_column_data</sub> | 1 列の値を読む。`include_masked=False` にすると、マスクしたセルも空のセルと同じ `None` になる |
 | `tbl.set_data_dict(data, meta, units, long_names, comments, designations, column_order, *, columns, include_index)`<br><sub>table.set_data_dict</sub> | 複数の列を一度に書く |
 | `tbl.paste_tsv(text, *, header, separator, encoding="auto", units_row, numeric=True, start_row=0, start_col=0, tsv)`<br><sub>table.paste_tsv</sub> | TSV / CSV の文字列、またはクリップボードを貼る |
 | `tbl.set_cell(row, col, value)`<br><sub>table.set_cell</sub> | 1 つのセルに書く |

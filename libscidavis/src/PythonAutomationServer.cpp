@@ -1426,7 +1426,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "tbl.set_column('Strain', [0.0, 0.2, 0.5], units='%', plot_designation='X')" },
     { "table.get_column_data", "table",
       "TableProxy.get_column(col, *, compact=False, include_masked=True)",
-      "Read column values (null for invalid/NaN cells) and sparse/dense row mask metadata.",
+      "Read column values (null for invalid/NaN cells) and sparse/dense row mask metadata. With include_masked=false masked cells are null as well.",
       "table:str=''; col:int|str*; compact:bool=false; include_masked:bool=true; start_row:int=0; end_row:int=null",
       "vals = tbl.get_column('Stress')" },
     { "table.set_data_dict", "table",

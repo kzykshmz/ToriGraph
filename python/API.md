@@ -81,7 +81,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `tbl.add_column(name, plot_designation="Y", mode, data, *, units, long_name)`<br><sub>table.add_column</sub> | Append a new column with optional metadata and initial values. `plot_designation`: `X`, `Y`, `Z`, `xErr`, `yErr`, `Label`, `None`; `mode`: `numeric`, `text`, `datetime`. |
 | `tbl.remove_column(col)`<br><sub>table.remove_column</sub> | Remove a column by 0-based index or name. |
 | `tbl.set_column(col, values, mode, *, data, units, long_name, plot_designation)`<br><sub>table.set_column_data</sub> | Write data to one column (`None` and NaN become empty cells). |
-| `tbl.get_column(col, *, compact=False, include_masked=True, start_row, end_row)`<br><sub>table.get_column_data</sub> | Read the values of a column. |
+| `tbl.get_column(col, *, compact=False, include_masked=True, start_row, end_row)`<br><sub>table.get_column_data</sub> | Read the values of a column. With `include_masked=False` masked cells are `None`, like empty ones. |
 | `tbl.set_data_dict(data, meta, units, long_names, comments, designations, column_order, *, columns, include_index)`<br><sub>table.set_data_dict</sub> | Write several columns at once. |
 | `tbl.paste_tsv(text, *, header, separator, encoding="auto", units_row, numeric=True, start_row=0, start_col=0, tsv)`<br><sub>table.paste_tsv</sub> | Paste TSV / CSV text or the clipboard. |
 | `tbl.set_cell(row, col, value)`<br><sub>table.set_cell</sub> | Write one cell. |

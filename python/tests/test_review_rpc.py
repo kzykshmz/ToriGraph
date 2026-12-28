@@ -956,3 +956,18 @@ def test_curve_names_the_column_of_a_table(tg_app: tg.Session) -> None:
         assert slope(t, curve=0, y_col="y2") == -3.0
         if plotted:
             assert slope(t, curve="falling") == -3.0
+
+
+def test_get_column_can_leave_masked_values_out(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    t = tg_app.create_table({"a": [10.0, 20.0, 30.0, 1000.0, 40.0], "s": list("vwxyz")})
+    t.mask_rows([3])
+    for compact in (False, True):
+        kw: Dict[str, Any] = {"compact": compact}
+        assert t.get_column("a", **kw) == [10.0, 20.0, 30.0, 1000.0, 40.0]
+        # None in its place: the rows stay aligned with the other columns
+        assert t.get_column("a", include_masked=False, **kw) == [10.0, 20.0, 30.0, None, 40.0]
+        assert t.get_column("s", include_masked=False, **kw) == ["v", "w", "x", None, "z"]
+    assert t.get_column("a", include_masked=False, start_row=2) == [30.0, None, 40.0]
+    raw = tg_app.call("table.get_column_data", table=t.name, col="a", include_masked=False)
+    assert raw["masked_rows"] == [3] and "masked" not in raw
