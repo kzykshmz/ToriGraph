@@ -201,6 +201,9 @@ public:
      * order.
      */
     static void runAfterCommand(const std::function<void()> &work);
+    //! Run \a command, which sends such signals itself, as exec() does: what runAfterCommand()
+    //! got meanwhile follows when it has returned.
+    static void runAsCommand(const std::function<void()> &command);
     //! Begin an undo stack macro (series of commands)
     void beginMacro(const QString &text);
     //! End the undo stack macro

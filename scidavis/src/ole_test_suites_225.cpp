@@ -2803,6 +2803,86 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225ai: rows are removed or inserted while a live statistics sheet follows the columns: all
+    // columns keep the length of the worksheet, the project opens again, Undo gives the rows back
+    {
+        QTemporaryDir dir;
+        const char *formulas[] = { "A/B", "col(\"A\")/col(\"B\")", "col(j-1)/2",
+                                   "A/tablecol(\"Rows225-ColStats\",\"Mean\")" };
+        enum { Remove, Shorten, Selected, Insert, Edit };
+        int file = 0;
+        for (const char *formula : formulas) {
+            for (int op : { Remove, Shorten, Selected, Insert, Edit }) {
+                ApplicationWindow app;
+                app.setHeadlessMode(true);
+                app.applyUserSettings();
+                Table *t = table225(app, "Rows225", { "A", "B", "C", "D" }, { 1, 2, 3, 4, 5 });
+                for (int r = 0; r < 5; ++r) {
+                    t->setCell(r, 1, 2 * (r + 1));
+                    t->setCell(r, 3, 10 * (r + 1));
+                }
+                // (statistics of C, too, unless its formula reads them)
+                QList<int> targets{ 0, 1, 3 };
+                if (!QByteArray(formula).contains("tablecol"))
+                    targets << 2;
+                TableStatistics *st =
+                        app.newTableStatistics(t, TableStatistics::StatColumn, targets);
+                st->setName(QStringLiteral("Rows225-ColStats"));
+                st->setColName(2, QStringLiteral("Mean"));
+                setFormula225(t, 2, QString::fromLatin1(formula));
+                t->d_future_table->undoStack()->clear();
+                const auto state = [&]() {
+                    QStringList out;
+                    for (int c = 0; c < t->numCols(); ++c) {
+                        for (int r = 0; r < t->column(c)->rowCount(); ++r)
+                            out << t->text(r, c) + t->column(c)->formula(r);
+                        out << QStringLiteral("|");
+                    }
+                    return out.join(QLatin1Char(' ')) + QString::number(t->numRows());
+                };
+                const QString before = state();
+                if (op == Remove) {
+                    t->d_future_table->removeRows(1, 3);
+                } else if (op == Shorten) {
+                    t->d_future_table->setRowCount(2);
+                } else if (op == Insert) {
+                    t->d_future_table->insertRows(1, 2);
+                } else if (op == Edit) {
+                    t->setCell(0, 0, 100);
+                } else {
+                    t->deselectAll();
+                    t->setCellsSelected(1, 0, 3, 3);
+                    t->d_future_table->removeSelectedRows();
+                }
+                const QString what =
+                        QStringLiteral("225ai: %1, step %2: ").arg(QLatin1String(formula)).arg(op);
+                bool same = t->numRows() == (op == Insert ? 7 : op == Edit ? 5 : 2);
+                for (int c = 0; c < t->numCols(); ++c)
+                    same = same && t->column(c)->rowCount() == t->numRows();
+                check225(same, qPrintable(what + QStringLiteral("rows of the columns")));
+                const QString name = dir.filePath(QStringLiteral("rows%1.sciprj").arg(++file));
+                check225(app.saveFolder(app.projectFolder(), name), "225ai: save");
+                ApplicationWindow *again = app.open(name);
+                check225(again && again != &app && again->table(QStringLiteral("Rows225")),
+                         qPrintable(what + QStringLiteral("the saved project opens")));
+                if (again && again != &app) {
+                    again->saved = true;
+                    delete again;
+                }
+                app.activateSubWindow(t);
+                const QString after = state();
+                app.undo();
+                if (state() != before)
+                    std::cerr << "  [225ai] before " << before.toStdString() << "\n  Undo gives "
+                              << state().toStdString() << std::endl;
+                check225(state() == before, qPrintable(what + QStringLiteral("Undo")));
+                app.redo();
+                check225(state() == after, qPrintable(what + QStringLiteral("Redo")));
+                app.saved = true;
+            }
+        }
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;

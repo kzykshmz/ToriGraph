@@ -1043,7 +1043,7 @@ void Table::removeRows(int first, int count)
         if (new_row_count > 0) {
             const QVariant prevIncludeChanged = property("_tg_recalc_include_changed");
             setProperty("_tg_recalc_include_changed", true);
-            emit dataChanged(0, 0, new_row_count - 1, end - 1);
+            runAsCommand([&]() { emit dataChanged(0, 0, new_row_count - 1, end - 1); });
             setProperty("_tg_recalc_include_changed", prevIncludeChanged);
         } else if (::Table *legacy = qobject_cast<::Table *>(d_view.data())) {
             legacy->scheduleOrRunDependentRecalc(-1, 0);
@@ -1098,7 +1098,7 @@ void Table::insertRows(int before, int count)
     if (d_formula_recalc_defer_depth == 0 && end > 0 && new_row_count > before) {
         const QVariant prevIncludeChanged = property("_tg_recalc_include_changed");
         setProperty("_tg_recalc_include_changed", true);
-        emit dataChanged(before, 0, new_row_count - 1, end - 1);
+        runAsCommand([&]() { emit dataChanged(before, 0, new_row_count - 1, end - 1); });
         setProperty("_tg_recalc_include_changed", prevIncludeChanged);
     }
     endMacro();
@@ -1141,7 +1141,7 @@ void Table::setRowCount(int new_size)
             if (new_size > 0) {
                 const QVariant prevIncludeChanged = property("_tg_recalc_include_changed");
                 setProperty("_tg_recalc_include_changed", true);
-                emit dataChanged(0, 0, new_size - 1, end - 1);
+                runAsCommand([&]() { emit dataChanged(0, 0, new_size - 1, end - 1); });
                 setProperty("_tg_recalc_include_changed", prevIncludeChanged);
             } else if (::Table *legacy = qobject_cast<::Table *>(d_view.data())) {
                 legacy->scheduleOrRunDependentRecalc(-1, 0);
@@ -4503,7 +4503,9 @@ void Table::sortColumns(Column *leading, QList<Column *> cols, bool ascending)
                     --d_formula_recalc_defer_depth;
                     const QVariant prevIncludeChanged = property("_tg_recalc_include_changed");
                     setProperty("_tg_recalc_include_changed", true);
-                    emit dataChanged(0, touched.at(k), lastRow, touched.at(end));
+                    runAsCommand([&]() {
+                        emit dataChanged(0, touched.at(k), lastRow, touched.at(end));
+                    });
                     setProperty("_tg_recalc_include_changed", prevIncludeChanged);
                 } else {
                     emit dataChanged(0, touched.at(k), lastRow, touched.at(end));

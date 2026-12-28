@@ -2486,6 +2486,11 @@ bool Table::evaluateCrossTableDag(const QVector<int> &localEvalCols, bool includ
 
     for (Table *t : allTables) {
         const bool isRoot = (t == this);
+        // The rows of this table are being removed, inserted or sorted, column by column, and a
+        // live statistics sheet that follows its columns brought us here. A formula column
+        // calculated now would get the old number of rows back; all of them are calculated when
+        // the table is finished (see scheduleOrRunDependentRecalc()).
+        const bool changing = t->d_future_table && t->d_future_table->isFormulaRecalcDeferred();
         if (!isRoot && !t->autoRecalcFormulas() && includeProjectTables) {
             // Even when another table has auto-recalc disabled, include its formula nodes as
             // edges for cycle detection while leaving its evaluate flag false.
@@ -2505,7 +2510,7 @@ bool Table::evaluateCrossTableDag(const QVector<int> &localEvalCols, bool includ
                 const bool hasErr = (t->column(c) && !t->column(c)->formulaError().isEmpty());
                 n.evaluate = includeProjectTables
                         && (t->autoRecalcFormulas() || (s_validateFormulaErrorsOnly && hasErr))
-                        && !t->d_in_auto_recalc && hasCross;
+                        && !t->d_in_auto_recalc && !changing && hasCross;
                 n.markErrors = n.evaluate;
             }
             nodeIndex[t][c] = nodes.size();
