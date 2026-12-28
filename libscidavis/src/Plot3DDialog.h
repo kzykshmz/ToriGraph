@@ -60,6 +60,7 @@ public:
 
 public slots:
     void accept();
+    void reject() override; //!< Takes back what was changed at once since the last Apply
     bool updatePlot();
 
     QColor pickFromColor();
@@ -130,7 +131,7 @@ public slots:
     void showGeneralTab();
 
     void pickDataColorMap();
-    void setPlot(Graph3D *plot) { d_plot = plot; };
+    void setPlot(Graph3D *plot);
 
 signals:
     void showWorksheet();
@@ -180,6 +181,20 @@ private:
     void showEntryError(QWidget *page, QListWidget *list, int axis, QLineEdit *box,
                         const QString &caption, const QString &text);
 
+    //! What this dialog changes in the plot at once
+    struct PlotState
+    {
+        QString colorMap;
+        double transparency = 1.0;
+        bool legend = false, orthogonal = false;
+        double meshLineWidth = 1.0;
+        int resolution = 1, labelsDistance = 0;
+        double zoom = 1.0;
+        double scale[3] = { 1.0, 1.0, 1.0 };
+    };
+    PlotState d_plotState; //!< of the plot when the dialog was opened or after the last Apply
+    void rememberPlot();
+
     QPointer<Graph3D> d_plot;
     QFont titleFont, xAxisFont, yAxisFont, zAxisFont, numbersFont;
     QStringList labels, scales, tickLengths;
@@ -194,6 +209,7 @@ private:
     bool d_axisEdited[3] = { false, false, false };
     QColor titleColor, meshColor, bgColor, axesColor, numColor, labelColor, gridColor;
     QColor fromColor, toColor; // custom data colors
+    bool d_dataColorsPicked = false; // the user chose one of them after the last Apply
 
     QSpinBox *boxMeshLineWidth;
     QPushButton *buttonApply;

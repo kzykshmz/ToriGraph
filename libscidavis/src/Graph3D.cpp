@@ -5267,6 +5267,7 @@ void Graph3D::setDataColors(const QColor &cMin, const QColor &cMax)
     col_->setColorVector(cv);
     sp->setDataColor(col_);
     d_applied_alpha = curAlpha;
+    sp->updateData();
 
     if (legendOn) {
         sp->showColorLegend(false);

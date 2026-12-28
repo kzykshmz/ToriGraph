@@ -3886,6 +3886,7 @@ Plot3DDialog *ApplicationWindow::openPlot3dDialogConfigured(
                 SLOT(setDataColorMap(const QString &)));
         connect(pd, SIGNAL(updateDataColors(const QColor &, const QColor &)), g,
                 SLOT(setDataColors(const QColor &, const QColor &)));
+        connect(pd, SIGNAL(updateTransparency(double)), g, SLOT(changeTransparency(double)));
         connect(pd, SIGNAL(updateTitle(const QString &, const QColor &, const QFont &)), g,
                 SLOT(updateTitle(const QString &, const QColor &, const QFont &)));
         connect(pd, SIGNAL(updateResolution(int)), g, SLOT(setResolution(int)));
@@ -3912,6 +3913,7 @@ Plot3DDialog *ApplicationWindow::openPlot3dDialogConfigured(
 
         pd->setMeshLineWidth(g->meshLineWidth());
         pd->setDataColors(g->minDataColor(), g->maxDataColor());
+        pd->setTransparency(g->transparency());
         pd->setColors(g->titleColor(), g->meshColor(), g->axesColor(), g->numColor(),
                       g->labelColor(), g->bgColor(), g->gridColor());
 
