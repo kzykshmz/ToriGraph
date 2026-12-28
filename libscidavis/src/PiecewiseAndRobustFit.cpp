@@ -2472,7 +2472,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
             return true;
         }
         double v = 0.0;
-        if (!AsciiTableImportFilter::parseCellNumber(rawTxt, v) || !std::isfinite(v))
+        if (!Table::numberInText(rawTxt, v) || !std::isfinite(v))
             return false;
         valOut = v;
         return true;

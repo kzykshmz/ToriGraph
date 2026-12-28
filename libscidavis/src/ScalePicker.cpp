@@ -30,6 +30,7 @@
 #include "CanvasInlineTextEditor.h"
 #include "SafeLinearScaleEngine.h"
 #include "ScaleDraw.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "Plot.h"
 #include "Graph.h"
 #include "GraphMiniToolbar.h"
@@ -825,10 +826,8 @@ bool ScalePicker::commitInlineScaleEditor(bool openOppositeEnd)
     }
 
     const QString txt = d_inline_scale_edit->text().trimmed();
-    bool ok = false;
-    double enteredDisp = txt.toDouble(&ok);
-    if (!ok)
-        enteredDisp = QLocale().toDouble(txt, &ok);
+    double enteredDisp = 0.0;
+    const bool ok = AsciiTableImportFilter::parseCellNumber(txt, enteredDisp);
 
     const ScaleDraw *scDraw = dynamic_cast<const ScaleDraw *>(sc->scaleDraw());
     const double divFactor = (scDraw && std::isfinite(scDraw->divideByFactor())

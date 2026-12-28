@@ -6,6 +6,7 @@
  ***************************************************************************/
 
 #include "OriginGadgets.h"
+#include "ScaleDraw.h"
 
 #include "core/Project.h"
 #include "ApplicationWindow.h"
@@ -283,6 +284,18 @@ static bool isExportingOrPrinting(const Graph *g, const QPainter *painter)
     return false;
 }
 
+static void primaryAxesForGraph(Graph *g, int &xAxisOut, int &yAxisOut);
+
+//! The axes of \a curve, without a curve those a cursor of \a graph uses.
+static void curveAxes(Graph *graph, const QwtPlotCurve *curve, int &xAxisOut, int &yAxisOut)
+{
+    primaryAxesForGraph(graph, xAxisOut, yAxisOut);
+    if (curve) {
+        xAxisOut = curve->xAxis();
+        yAxisOut = curve->yAxis();
+    }
+}
+
 static bool isAxisLog10(const Plot *plot, int axisId)
 {
     if (!plot)
@@ -295,6 +308,19 @@ static bool isAxisLog10(const Plot *plot, int axisId)
 static QString readoutNumber(double v, int prec)
 {
     return std::isfinite(v) ? QString::number(v, 'g', prec) : QStringLiteral("\u2013");
+}
+
+//! The same for a place on an axis of \a graph, see axisReadoutText().
+static QString readoutAt(const Graph *graph, int axis, double v, int prec = 6)
+{
+    return std::isfinite(v) ? axisReadoutText(graph ? graph->plotWidget() : nullptr, axis, v, prec)
+                            : QStringLiteral("\u2013");
+}
+
+static QString readoutSpan(const Graph *graph, int axis, double span)
+{
+    return std::isfinite(span) ? axisReadoutSpan(graph ? graph->plotWidget() : nullptr, axis, span)
+                               : QStringLiteral("\u2013");
 }
 
 static void primaryAxesForGraph(Graph *g, int &xAxisOut, int &yAxisOut)
@@ -1297,7 +1323,9 @@ public:
 
                 if (k < 12) {
                     const QString lbl =
-                            QString("(%1, %2)").arg(ir.x, 0, 'g', 5).arg(ir.y, 0, 'g', 5);
+                            QString("(%1, %2)").arg(
+                                    readoutAt(d_owner->d_graph_guard, ca ? ca->xAxis() : QwtPlot::xBottom, ir.x, 5),
+                                    readoutAt(d_owner->d_graph_guard, ca ? ca->yAxis() : QwtPlot::yLeft, ir.y, 5));
                     const int tw = cfm.horizontalAdvance(lbl) + 8;
                     const int th = cfm.height() + 4;
                     int lx = ix + 8;
@@ -2054,12 +2082,16 @@ void RoiGadgetTool::recalculate()
 
         d_output_metrics << qMakePair(QString("Intersection_Count"), d_primary_metric);
         if (!d_intersections.isEmpty()) {
+            const QwtPlotCurve *first =
+                    d_graph_guard ? d_graph_guard->curve(d_intersections.front().curveA) : nullptr;
             d_output_metrics << qMakePair(QString("First_X"), d_intersections.front().x)
                              << qMakePair(QString("First_Y"), d_intersections.front().y);
             d_summary_text = tr("Curve Intersection (N = %1)\nFirst: X = %2, Y = %3\n%4 × %5")
                                      .arg(d_intersections.size())
-                                     .arg(d_intersections.front().x, 0, 'g', 6)
-                                     .arg(d_intersections.front().y, 0, 'g', 6)
+                                     .arg(readoutAt(d_graph_guard, first ? first->xAxis() : QwtPlot::xBottom,
+                                                    d_intersections.front().x))
+                                     .arg(readoutAt(d_graph_guard, first ? first->yAxis() : QwtPlot::yLeft,
+                                                    d_intersections.front().y))
                                      .arg(d_intersections.front().curveA)
                                      .arg(d_intersections.front().curveB);
         } else {
@@ -2392,8 +2424,8 @@ void RoiGadgetTool::recalculate()
                                  .arg(titleLabel)
                                  .arg(curve->title().text())
                                  .arg(pts.size())
-                                 .arg(meanY, 0, 'g', 6)
-                                 .arg(meanX, 0, 'g', 6);
+                                 .arg(readoutAt(d_graph_guard, curve->yAxis(), meanY))
+                                 .arg(readoutAt(d_graph_guard, curve->xAxis(), meanX));
         if (d_app)
             d_app->setStatusBarText(d_summary_text.simplified());
         d_recalculating = false;
@@ -2612,7 +2644,8 @@ void RoiGadgetTool::recalculate()
             d_secondary_metric = p[2]; // xc
             modelLabel = tr("Gauss");
             paramLine = QString("xc = %1 ± %2\nFWHM = %3 ± %4")
-                                .arg(p[2], 0, 'g', Fit::digitsForError(p[2], seXc, 5))
+                                .arg(readoutAt(d_graph_guard, curve->xAxis(), p[2],
+                                               Fit::digitsForError(p[2], seXc, 5)))
                                 .arg(seXc, 0, 'g', 3)
                                 .arg(fwhm, 0, 'g', Fit::digitsForError(fwhm, seFwhm, 4))
                                 .arg(seFwhm, 0, 'g', 3);
@@ -2650,7 +2683,8 @@ void RoiGadgetTool::recalculate()
             d_secondary_metric = p[2]; // xc
             modelLabel = tr("Lorentz");
             paramLine = QString("xc = %1 ± %2\nFWHM = %3 ± %4")
-                                .arg(p[2], 0, 'g', Fit::digitsForError(p[2], seXc, 5))
+                                .arg(readoutAt(d_graph_guard, curve->xAxis(), p[2],
+                                               Fit::digitsForError(p[2], seXc, 5)))
                                 .arg(seXc, 0, 'g', 3)
                                 .arg(p[3], 0, 'g', Fit::digitsForError(p[3], seFwhm, 4))
                                 .arg(seFwhm, 0, 'g', 3);
@@ -2719,7 +2753,8 @@ void RoiGadgetTool::recalculate()
             d_secondary_metric = p[2]; // x0
             modelLabel = tr("Boltzmann Sigmoidal");
             paramLine = QString("x0 = %1 ± %2, dx = %3 ± %4")
-                                .arg(p[2], 0, 'g', Fit::digitsForError(p[2], seX0, 5))
+                                .arg(readoutAt(d_graph_guard, curve->xAxis(), p[2],
+                                               Fit::digitsForError(p[2], seX0, 5)))
                                 .arg(seX0, 0, 'g', 3)
                                 .arg(p[3], 0, 'g', Fit::digitsForError(p[3], seDx, 4))
                                 .arg(seDx, 0, 'g', 3);
@@ -3101,7 +3136,7 @@ void RoiGadgetTool::recalculate()
                         .arg(tr("Abs Area"))
                         .arg(absArea, 0, 'g', 6)
                         .arg(tr("Centroid X"))
-                        .arg(centroidX, 0, 'g', 6)
+                        .arg(readoutAt(d_graph_guard, curve->xAxis(), centroidX))
                         .arg(fwhm, 0, 'g', 5);
         break;
     }
@@ -3229,8 +3264,8 @@ void RoiGadgetTool::recalculate()
         d_summary_text = QString("%1 [%2]\nX = %3 -> Y = %4\ndY/dX = %5")
                                  .arg(tr("Interpolate"))
                                  .arg(curve->title().text())
-                                 .arg(xMid, 0, 'g', 6)
-                                 .arg(midY, 0, 'g', 6)
+                                 .arg(readoutAt(d_graph_guard, curve->xAxis(), xMid))
+                                 .arg(readoutAt(d_graph_guard, curve->yAxis(), midY))
                                  .arg(slope, 0, 'g', 6);
         break;
     }
@@ -3559,7 +3594,7 @@ void RoiGadgetTool::recalculate()
                         .arg(d_sg_window)
                         .arg(curve->title().text())
                         .arg(maxAbsSlope, 0, 'g', 6)
-                        .arg(xAtMaxSlope, 0, 'g', 6)
+                        .arg(readoutAt(d_graph_guard, curve->xAxis(), xAtMaxSlope))
                         .arg(maxAbsD2, 0, 'g', 5);
         break;
     }
@@ -3602,9 +3637,9 @@ void RoiGadgetTool::recalculate()
                                  .arg(curve->title().text())
                                  .arg(area, 0, 'g', 6)
                                  .arg(netArea, 0, 'g', 6)
-                                 .arg(maxY, 0, 'g', 5)
-                                 .arg(centX, 0, 'g', 5)
-                                 .arg(centY, 0, 'g', 5);
+                                 .arg(readoutAt(d_graph_guard, curve->yAxis(), maxY, 5))
+                                 .arg(readoutAt(d_graph_guard, curve->xAxis(), centX, 5))
+                                 .arg(readoutAt(d_graph_guard, curve->yAxis(), centY, 5));
         break;
     }
 
@@ -4587,7 +4622,7 @@ public:
         const QVector<QPair<QString, double>> layerVals =
                 d_owner->interpolatedValuesForGraph(d_layer_graph);
         QStringList tagLines;
-        tagLines << QString("X = %1").arg(cx, 0, 'g', 6);
+        tagLines << QString("X = %1").arg(readoutAt(d_layer_graph, primXAxis, cx));
 
         for (const auto &kv : layerVals) {
             QwtPlotCurve *c = d_layer_graph->curve(kv.first);
@@ -4605,11 +4640,18 @@ public:
             painter->drawEllipse(QPoint(cpx, py), 4, 4);
             painter->setBrush(QColor(215, 25, 28));
             painter->drawEllipse(QPoint(cpx, py), 1, 1);
-            tagLines << QString("%1: %2").arg(kv.first).arg(kv.second, 0, 'g', 6);
+            tagLines << QString("%1: %2").arg(kv.first,
+                                                 readoutAt(d_layer_graph, c ? c->yAxis() : primYAxis,
+                                                           kv.second));
         }
 
+        QVector<QRect> avoidRects;
+        if (d_layer_graph == d_owner->d_graph_guard && d_owner->d_floating_bar
+            && !d_owner->d_floating_bar->isHidden())
+            avoidRects.append(d_owner->d_floating_bar->geometry());
         drawReadoutBox(painter, canvasRect, QPoint(px, canvasRect.top() + 10),
-                       tagLines.join('\n'), QColor(200, 35, 35), QColor(255, 255, 255, 235), true);
+                       tagLines.join('\n'), QColor(200, 35, 35), QColor(255, 255, 255, 235), true,
+                       avoidRects);
 
         painter->restore();
     }
@@ -4951,17 +4993,24 @@ void VerticalCursorTool::setSyncAllLayers(bool sync)
 
 void VerticalCursorTool::updateReadoutAndReplot()
 {
-    const auto vals = interpolatedValues();
+    const QList<Graph *> graphs = targetGraphs();
+    int xAxis = 0, yAxis = 0;
+    primaryAxesForGraph(graphs.value(0), xAxis, yAxis);
     QStringList parts;
-    parts << QString("X = %1").arg(d_cursor_x, 0, 'g', 7);
-    for (const auto &kv : vals)
-        parts << QString("%1 = %2").arg(kv.first).arg(kv.second, 0, 'g', 7);
+    parts << QString("X = %1").arg(readoutAt(graphs.value(0), xAxis, d_cursor_x, 7));
+    for (Graph *g : graphs) {
+        const auto layerVals = interpolatedValuesForGraph(g);
+        for (const auto &kv : layerVals) {
+            const QwtPlotCurve *c = g->curve(kv.first);
+            parts << QString("%1 = %2").arg(kv.first,
+                                            readoutAt(g, c ? c->yAxis() : yAxis, kv.second, 7));
+        }
+    }
     d_readout = parts.join(" | ");
 
     if (d_app)
         d_app->setStatusBarText(d_readout);
 
-    const QList<Graph *> graphs = targetGraphs();
     for (Graph *g : graphs) {
         if (g)
             g->replot();
@@ -5593,11 +5642,10 @@ void DeltaCursorTool::recalculate()
 
     // FreeScreenCrosshair mode: strictly screen/axis coordinates with zero curve contamination
     if (d_snap_mode == FreeScreenCrosshair) {
-        if (d_graph_guard && d_overlay_item) {
-            int xAx = int(QwtPlot::xBottom), yAx = int(QwtPlot::yLeft);
-            primaryAxesForGraph(d_graph_guard, xAx, yAx);
+        int xAx = int(QwtPlot::xBottom), yAx = int(QwtPlot::yLeft);
+        primaryAxesForGraph(d_graph_guard, xAx, yAx);
+        if (d_graph_guard && d_overlay_item)
             d_overlay_item->setAxis(xAx, yAx);
-        }
         d_readout.x1 = d_x1;
         d_readout.y1 = d_y1;
         d_readout.x2 = d_x2;
@@ -5617,12 +5665,12 @@ void DeltaCursorTool::recalculate()
                             "C1: (%2, %3) | C2: (%4, %5)\n"
                             "ΔX = %6, ΔY = %7, Slope = %8")
                                  .arg(tr("Screen"))
-                                 .arg(d_readout.x1, 0, 'g', 6)
-                                 .arg(d_readout.y1, 0, 'g', 6)
-                                 .arg(d_readout.x2, 0, 'g', 6)
-                                 .arg(d_readout.y2, 0, 'g', 6)
-                                 .arg(d_readout.dx, 0, 'g', 6)
-                                 .arg(d_readout.dy, 0, 'g', 6)
+                                 .arg(readoutAt(d_graph_guard, xAx, d_readout.x1))
+                                 .arg(readoutAt(d_graph_guard, yAx, d_readout.y1))
+                                 .arg(readoutAt(d_graph_guard, xAx, d_readout.x2))
+                                 .arg(readoutAt(d_graph_guard, yAx, d_readout.y2))
+                                 .arg(readoutSpan(d_graph_guard, xAx, d_readout.dx))
+                                 .arg(readoutSpan(d_graph_guard, yAx, d_readout.dy))
                                  .arg(readoutNumber(d_readout.slope, 6));
         if (d_app)
             d_app->setStatusBarText(d_readout_text.simplified());
@@ -5851,17 +5899,19 @@ void DeltaCursorTool::recalculate()
     }
 
     const QString titleLabel = d_curve_title.isEmpty() ? tr("Screen") : d_curve_title;
+    int xAx = int(QwtPlot::xBottom), yAx = int(QwtPlot::yLeft);
+    curveAxes(d_graph_guard, c, xAx, yAx);
     d_readout_text = tr("Delta Cursor [%1]\n"
                         "C1: (%2, %3) | C2: (%4, %5)\n"
                         "ΔX = %6, ΔY = %7, Slope = %8\n"
                         "Area = %9, RMS = %10")
                              .arg(titleLabel)
-                             .arg(d_readout.x1, 0, 'g', 6)
-                             .arg(readoutNumber(d_readout.y1, 6))
-                             .arg(d_readout.x2, 0, 'g', 6)
-                             .arg(readoutNumber(d_readout.y2, 6))
-                             .arg(d_readout.dx, 0, 'g', 6)
-                             .arg(readoutNumber(d_readout.dy, 6))
+                             .arg(readoutAt(d_graph_guard, xAx, d_readout.x1))
+                             .arg(readoutAt(d_graph_guard, yAx, d_readout.y1))
+                             .arg(readoutAt(d_graph_guard, xAx, d_readout.x2))
+                             .arg(readoutAt(d_graph_guard, yAx, d_readout.y2))
+                             .arg(readoutSpan(d_graph_guard, xAx, d_readout.dx))
+                             .arg(readoutSpan(d_graph_guard, yAx, d_readout.dy))
                              .arg(readoutNumber(d_readout.slope, 6))
                              .arg(readoutNumber(d_readout.area, 6))
                              .arg(readoutNumber(d_readout.rms, 6));
@@ -5876,24 +5926,27 @@ void DeltaCursorTool::stampCalloutOnGraph()
         return;
 
     recalculate();
+    int xAx = int(QwtPlot::xBottom), yAx = int(QwtPlot::yLeft);
+    curveAxes(d_graph_guard,
+              (d_snap_mode == FreeScreenCrosshair) ? nullptr : resolveTargetCurve(), xAx, yAx);
     const QString callout = (d_snap_mode == FreeScreenCrosshair)
             ? tr("ΔX = %1, ΔY = %2\nSlope = %3\nC1(%4, %5) -> C2(%6, %7)")
-                      .arg(d_readout.dx, 0, 'g', 6)
-                      .arg(d_readout.dy, 0, 'g', 6)
+                      .arg(readoutSpan(d_graph_guard, xAx, d_readout.dx))
+                      .arg(readoutSpan(d_graph_guard, yAx, d_readout.dy))
                       .arg(readoutNumber(d_readout.slope, 6))
-                      .arg(d_readout.x1, 0, 'g', 5)
-                      .arg(d_readout.y1, 0, 'g', 5)
-                      .arg(d_readout.x2, 0, 'g', 5)
-                      .arg(d_readout.y2, 0, 'g', 5)
+                      .arg(readoutAt(d_graph_guard, xAx, d_readout.x1, 5))
+                      .arg(readoutAt(d_graph_guard, yAx, d_readout.y1, 5))
+                      .arg(readoutAt(d_graph_guard, xAx, d_readout.x2, 5))
+                      .arg(readoutAt(d_graph_guard, yAx, d_readout.y2, 5))
             : tr("ΔX = %1, ΔY = %2\nSlope = %3, Area = %4\nC1(%5, %6) -> C2(%7, %8)")
-                      .arg(d_readout.dx, 0, 'g', 6)
-                      .arg(readoutNumber(d_readout.dy, 6))
+                      .arg(readoutSpan(d_graph_guard, xAx, d_readout.dx))
+                      .arg(readoutSpan(d_graph_guard, yAx, d_readout.dy))
                       .arg(readoutNumber(d_readout.slope, 6))
                       .arg(readoutNumber(d_readout.area, 6))
-                      .arg(d_readout.x1, 0, 'g', 5)
-                      .arg(readoutNumber(d_readout.y1, 5))
-                      .arg(d_readout.x2, 0, 'g', 5)
-                      .arg(readoutNumber(d_readout.y2, 5));
+                      .arg(readoutAt(d_graph_guard, xAx, d_readout.x1, 5))
+                      .arg(readoutAt(d_graph_guard, yAx, d_readout.y1, 5))
+                      .arg(readoutAt(d_graph_guard, xAx, d_readout.x2, 5))
+                      .arg(readoutAt(d_graph_guard, yAx, d_readout.y2, 5));
 
     MultiLayer *ml = d_graph_guard->multiLayerParent();
     const QString beforeSnap = ml ? ml->captureUndoSnapshot() : QString();
@@ -6858,14 +6911,14 @@ void ImageProfileGadgetTool::recalculate()
                         "H: Peak X = %5, Min/Max = %6 / %7, FWHM = %8\n"
                         "V: Peak Y = %9, Min/Max = %10 / %11, FWHM = %12")
                              .arg(srcName)
-                             .arg(d_x0, 0, 'g', 5)
-                             .arg(d_y0, 0, 'g', 5)
+                             .arg(readoutAt(d_graph_guard, qwtSpec->xAxis(), d_x0, 5))
+                             .arg(readoutAt(d_graph_guard, qwtSpec->yAxis(), d_y0, 5))
                              .arg(readoutNumber(d_z0, 6))
-                             .arg(d_horiz_peak_x, 0, 'g', 5)
+                             .arg(readoutAt(d_graph_guard, qwtSpec->xAxis(), d_horiz_peak_x, 5))
                              .arg(readoutNumber(d_horiz_min, 4))
                              .arg(readoutNumber(d_horiz_max, 4))
                              .arg(d_horiz_fwhm, 0, 'g', 5)
-                             .arg(d_vert_peak_y, 0, 'g', 5)
+                             .arg(readoutAt(d_graph_guard, qwtSpec->yAxis(), d_vert_peak_y, 5))
                              .arg(readoutNumber(d_vert_min, 4))
                              .arg(readoutNumber(d_vert_max, 4))
                              .arg(d_vert_fwhm, 0, 'g', 5);

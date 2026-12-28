@@ -710,7 +710,6 @@ Weibull Probability Plot (&Q)...	ワイブル確率プロット(&Q)...
 <html><head><meta name="qrichtext" content="1" /><style type="text/css">\np, li { white-space: pre-wrap; }\n</style></head><body style=" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;">\n<p style=" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;">Apply new type and format to all selected columns</p></body></html>	選択したすべての列に新しいデータ型と書式を適用します
 <html><head><meta name="qrichtext" content="1" /><style type="text/css">\np, li { white-space: pre-wrap; }\n</style></head><body style=" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;">\n<p style=" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;">Apply the formula to all selected cells</p></body></html>	選択したすべてのセルに数式を適用します
 <html><head><meta name="qrichtext" content="1" /><style type="text/css">\np, li { white-space: pre-wrap; }\n</style></head><body style=" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;">\n<p style=" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;">Choose the display format</p></body></html>	表示書式を選択します
-<html><head><meta name="qrichtext" content="1" /><style type="text/css">\np, li { white-space: pre-wrap; }\n</style></head><body style=" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;">\n<p style=" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;">Enter the number of displayed decimal digits</p></body></html>	表示する小数点以下桁数を入力します
 <html><head><meta name="qrichtext" content="1" /><style type="text/css">\np, li { white-space: pre-wrap; }\n</style></head><body style=" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;">\n<p style=" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;">Information about the selected type and format</p></body></html>	選択したデータ型と書式に関する説明
 <html><head><meta name="qrichtext" content="1" /><style type="text/css">\np, li { white-space: pre-wrap; }\n</style></head><body style=" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;">\n<p style=" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;">Insert the column reference into the formula</p></body></html>	数式に列参照を挿入します
 <html><head><meta name="qrichtext" content="1" /><style type="text/css">\np, li { white-space: pre-wrap; }\n</style></head><body style=" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;">\n<p style=" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;">Inset the function into the formula</p></body></html>	数式に関数を挿入します
@@ -2029,8 +2028,8 @@ Execute All	すべて実行
 Execute the Python script against this ToriGraph instance	この ToriGraph インスタンスに対して Python スクリプトを実行
 Executive - 191 x 254 mm	エグゼクティブ - 191 × 254 mm
 Existing column	既存の列
-Exit Focus (F11)	フォーカス終了 (F11)
-Exit Focus HUD Mode and Restore Ribbon (F11)	フォーカスHUDモードを終了してリボンを復元 (F11)
+Exit Focus	フォーカス終了
+Exit Focus HUD Mode	フォーカスHUDモードを終了
 Expand Graph Inspector (Ctrl+Shift+I)	オブジェクトマネージャを展開 (Ctrl+Shift+I)
 Expand Inspector	オブジェクトマネージャを展開
 Explorer	エクスプローラ
@@ -3295,7 +3294,7 @@ Open Temp&late...	テンプレートを開く(&L)...
 Open Template	テンプレートを開く
 Open Template File	テンプレートファイルを開く
 Open Template...	テンプレートを開く...
-Open a new project	プロジェクトを開く
+Create a new project	新しいプロジェクトを作成
 Open an image or paste a graph screenshot from the clipboard.	画像ファイルを開くか、クリップボードからグラフ画像を貼り付けてください。
 Open project	プロジェクトを開く
 Open template	テンプレートを開く
@@ -5683,7 +5682,7 @@ Open Built-In Scientific Sample Project Gallery	組み込みの材料科学・�
 Work Hardening & Considere Analysis...	加工硬化・Considèreくびれ解析...
 Work Hardening / Considere Analysis...	加工硬化・Considèreくびれ解析...
 Work Hardening	加工硬化
-True Stress-Strain, Hollomon n, Crussard-Jaoul & Considere Necking	真応力-真ひずみ変換・Hollomon加工硬化指数 n・Kocks-Mecking・Considèreくびれ解析
+True Stress-Strain, Hollomon n, Kocks-Mecking & Considere Necking	真応力-真ひずみ変換・Hollomon加工硬化指数 n・Kocks-Mecking・Considèreくびれ解析
 &Kissinger / Thermal Desorption (TDS)...	Kissinger昇温脱離 (TDS/DSC) 解析(&K)...
 Kissinger / Thermal Desorption (TDS)...	Kissinger昇温脱離 (TDS/DSC) 解析...
 Kissinger TDS	昇温脱離(TDS)
@@ -6607,7 +6606,7 @@ Choose a recent model	最近使ったモデルから選ぶ
 Choose the layer on which this layer is overlaid as twin axes. "None" keeps it as an independent layer in its own grid cell.	このレイヤをツイン軸として重ねる先のレイヤを選びます。「なし」の場合は独立したグリッドセルのレイヤのままです。
 Circular reference between worksheets: the values did not settle and may be out of date.	ワークシート間の循環参照: 値が定まらず、古い値の可能性があります。
 Circular reference: the formula depends on its own result. The values were not updated.	循環参照: 数式が自分自身の結果を参照しています。値は更新していません。
-Click 'Line+Sym' on the Worksheet bar, or pick a graph type from the 'Plot' tab	ワークシート上部の「線+シンボル」、または上部の「プロット」タブからグラフ種類を選択
+Click 'Line+Sym' on the Worksheet bar, or pick a graph type from the 'Plot' tab	ワークシート上部の「線+シンボル」、または上部の「作図」タブからグラフ種類を選択
 Click (or press Esc) to return to the pointer	クリック(または Esc)でポインタに戻ります
 Click a Matrix or Worksheet first to create a Heatmap, Contour, or 3D Surface.	ヒートマップ・等高線・3D曲面を作成するには、先に行列またはワークシートを選択してください。
 Click a worksheet first to add a column.	列を追加するには、先にワークシートを選択してください。
@@ -6874,7 +6873,7 @@ Legend Frame:	凡例枠:
 Legend Properties...	凡例のプロパティ...
 Legend Size (pt):	凡例フォントサイズ (pt):
 Line %1: %2	行 %1: %2
-Line + symbol graph of all Y columns (use the Plot tab for other styles)	すべての Y 列を折れ線+シンボルで描きます (ほかの形は「プロット」タブから)
+Line + symbol graph of all Y columns (use the Plot tab for other styles)	すべての Y 列を折れ線+シンボルで描きます (ほかの形は「作図」タブから)
 Line Box	実線枠
 Line Profile	ラインプロファイル
 Line Width: %1 pt — click to choose a preset	線幅: %1 pt (クリックでプリセットを選択)
@@ -7935,7 +7934,7 @@ Click a curve to paste the format (Esc to cancel).	書式を写す曲線をク�
 Click a legend, text, title or tick numbers to paste the format (Esc to cancel).	書式を写す凡例・注記・タイトル・目盛り数字をクリックしてください (Esc で取り消し)。
 Click a graph first to copy its format.	先に書式を取るグラフをクリックしてください。
 Restore the deleted window (Ctrl+Z)	削除したウィンドウを元に戻します (Ctrl+Z)
-Delete the window again (Ctrl+Y)	ウィンドウをもう一度削除します (Ctrl+Y)
+Delete the window again (%1)	ウィンドウをもう一度削除します (%1)
 %1 does not keep an Undo history.	%1 は操作履歴を記録しません。
 No window is active.	作業中のウィンドウがありません。
 History of %1 (this graph only)	%1 の操作履歴 (このグラフだけ)
@@ -8058,7 +8057,7 @@ Clear Role	役割を解除
 Clear plot designation from selected column(s)	選択した列の役割を解除
 Clipboard is empty or incompatible with the active window	クリップボードが空か、現在のウィンドウには貼り付けできません
 Cop&y as Image (High-DPI PNG)	画像としてコピー (高解像度 PNG)(&Y)
-Copy a graph format first (Copy Format, Ctrl+Shift+C)	先にグラフの書式をコピーしてください (書式をコピー, Ctrl+Shift+C)
+Copy a graph format first (Copy Format, %1)	先にグラフの書式をコピーしてください (書式をコピー, %1)
 Copy active graph page to clipboard as a high-resolution PNG image	アクティブなグラフページを高解像度 PNG 画像としてクリップボードにコピーします
 Copy as Image (High-DPI PNG)	画像としてコピー (高解像度 PNG)
 Copy for &PowerPoint (Editable)	PowerPoint 用にコピー (編集可)(&P)
@@ -8264,7 +8263,7 @@ Auto Recalculate is ON (click to switch to Manual, right-click for options)	自�
 Auto Recalculate is OFF (click to switch to Auto, right-click for options)	自動再計算はオフです (クリックで自動に切替、右クリックで詳細設定)
 Descriptive Statistics	記述統計
 Font Family	フォント
-Greek && Symbol	ギリシャ文字・特殊文字
+Greek & Symbol	ギリシャ文字・特殊文字
 Line / Stroke Color	線・文字の色
 Symbol Shape	シンボル形状
 Apply ISIJ International 85mm Journal Preset	ISIJ International 85mm 論文プリセットを適用
@@ -8361,7 +8360,7 @@ Differen&tiate Gadget...	微分ガジェット (ROI)(&T)...
 Toggle Python Console (Alt+3)	コマンドウィンドウの表示切替 (Alt+3)
 Ribbon	リボン	OriginStyleUiManager
 ISIJ	ISIJ	OriginStyleUiManager
-ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)	ISIJ 85mm 様式適用 (85mm, 10/9/8pt, 600 DPI)
+ISIJ 85mm Preset (85mm, 11/10/9pt, 600 DPI)	ISIJ 85mm 様式適用 (85mm, 11/10/9pt, 600 DPI)
 Slide	スライド	OriginStyleUiManager
 Lab Slide Preset (18pt @ 140%, 83.3mm)	発表スライド様式適用 (18pt @ 140%, 83.3mm)
 Cell Text Color	セル文字色	OriginStyleUiManager
@@ -8967,3 +8966,10 @@ Worksheet %1 cannot have %2 rows and %3 columns: a project file holds at most 25
 10^n (data are log10)	10^n(データは log10)
 10^n: the data are logarithms (base 10) and are drawn as they are; the axis is numbered with powers of ten.	10^n: データは常用対数の値で、そのまま描きます。軸の数字は 10 のべき乗で示します。
 Leave both limits empty: the range follows the data.	両方を空欄にすると、範囲がデータに合わせて変わります。
+Open Command Palette	コマンドパレットを開く
+Toggle Focus HUD Mode	フォーカスHUDモードの切り替え
+Bars	3Dバー	Plot3DDialog
+Axes, error bars, and colormaps cannot be cut directly; click the layer background to cut the layer, or use Graph -> Layer Contents.	軸・エラーバー・カラーマップは直接切り取れません。レイヤを切り取るにはレイヤ背景をクリックするか、「グラフ」→「レイヤの内容」を使ってください。
+Select worksheet columns to plot, or use "Layer Contents (F12)" to add data to this graph.	列を選んで作図するか、「レイヤの内容 (F12)」でこのグラフにデータを追加してください。
+Paste X and Y data from Excel (Ctrl+V) or add a column (Column > Add Column).	ExcelからX・Yデータを貼り付ける (Ctrl+V) か、列を追加 (列 > 列を追加) してください。
+Add columns via Column -> Add Column or paste data from Excel.	メニュー「列」→「列を追加」で列を追加するか、Excel からデータを貼り付けてください。

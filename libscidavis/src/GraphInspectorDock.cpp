@@ -30,6 +30,7 @@
 #include "GraphInspectorDock_Internal.h"
 
 #include "ApplicationWindow.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "ColorHistory.h"
 #include "ArrowMarker.h"
 #include "AxesDialog.h"
@@ -724,11 +725,8 @@ bool readValueEdit(const QLineEdit *ed, double *out, Graph::AxisType type,
     const QString text = ed->text().trimmed();
     if (AxisDateTimeText::isDateTimeType(type))
         return AxisDateTimeText::toValue(type, formatInfo, text, out);
-    bool ok = false;
-    double v = QLocale::c().toDouble(text, &ok);
-    if (!ok)
-        v = QLocale().toDouble(text, &ok);
-    if (!ok || !std::isfinite(v))
+    double v = 0.0;
+    if (!AsciiTableImportFilter::parseCellNumber(text, v) || !std::isfinite(v))
         return false;
     *out = v;
     return true;

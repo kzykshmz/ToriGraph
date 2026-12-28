@@ -27,6 +27,7 @@
 #include "ModernRibbonAndHud.h"
 #include "ModernRibbonAndHud_Internal.h"
 #include "UxNavigation.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "Workbook.h"
 #include "XlsxImport.h"
 
@@ -955,11 +956,8 @@ bool FocusTableDrawer::setCellValueFromDrawer(int row, int col, const QString &t
     if (trimmed.isEmpty()) {
         tbl->clearCell(row, col);
     } else if (tbl->columnType(col) == SciDAVis::ColumnMode::Numeric) {
-        bool ok = false;
-        double numericVal = QLocale().toDouble(trimmed, &ok);
-        if (!ok)
-            numericVal = trimmed.toDouble(&ok);
-        if (ok) {
+        double numericVal = 0.0;
+        if (AsciiTableImportFilter::parseCellNumber(trimmed, numericVal)) {
             tbl->setCell(row, col, numericVal);
         } else {
             Column *colObj = tbl->column(col);
@@ -1472,22 +1470,37 @@ void FocusCanvasHudOverlay::retranslateUi()
     }
     if (d_btn_palette) {
         d_btn_palette->setText(tr("Search"));
-        d_btn_palette->setToolTip(tr("Open Command Palette (Ctrl+K)"));
     }
     if (d_btn_worksheet) {
         d_btn_worksheet->setText(tr("Worksheet"));
         d_btn_worksheet->setToolTip(tr("Show or hide the worksheet panel"));
     }
-    if (d_btn_exit_focus) {
-        d_btn_exit_focus->setText(tr("Exit Focus (F11)"));
-        d_btn_exit_focus->setToolTip(tr("Exit Focus HUD Mode and Restore Ribbon (F11)"));
-    }
+    updateShortcutTexts();
     if (d_table_drawer)
         d_table_drawer->retranslateUi();
 
     populateQuickPlotMenu();
     populateAnalyzeMenu();
     populatePresetsMenu();
+    if (d_active)
+        repositionOverlayWidgets();
+}
+
+void FocusCanvasHudOverlay::updateShortcutTexts()
+{
+    auto withShortcut = [this](const QString &text, const char *action) {
+        const QString key = d_app ? d_app->shortcutText(action) : QString();
+        return key.isEmpty() ? text : QStringLiteral("%1 (%2)").arg(text, key);
+    };
+    if (d_btn_palette) {
+        d_btn_palette->setToolTip(
+                withShortcut(tr("Open Command Palette"), "actionCommandPalette"));
+    }
+    if (d_btn_exit_focus) {
+        d_btn_exit_focus->setText(withShortcut(tr("Exit Focus"), "actionToggleFocusHudMode"));
+        d_btn_exit_focus->setToolTip(
+                withShortcut(tr("Exit Focus HUD Mode"), "actionToggleFocusHudMode"));
+    }
     if (d_active)
         repositionOverlayWidgets();
 }
@@ -1556,6 +1569,14 @@ void FocusCanvasHudOverlay::setOverlayActive(bool active)
         d_table_drawer->refreshTableList(true);
 
     syncFocusHudOleButton(d_btn_ole, d_app.data(), d_ribbon.data());
+
+    // The interface styles bind other keys, and a change of language sets them again.
+    for (const char *name : { "actionToggleFocusHudMode", "actionCommandPalette" }) {
+        if (QAction *act = d_app ? d_app->findChild<QAction *>(QLatin1String(name)) : nullptr)
+            connect(act, &QAction::changed, this, &FocusCanvasHudOverlay::updateShortcutTexts,
+                    Qt::UniqueConnection);
+    }
+    updateShortcutTexts();
 
     show();
     if (d_btn_worksheet)

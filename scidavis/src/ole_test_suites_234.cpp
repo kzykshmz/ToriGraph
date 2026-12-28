@@ -9,25 +9,53 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "ArrowMarker.h"
+#include "ColorMapEditor.h"
+#include "DataValueSpinBox.h"
+#include "Filter.h"
+#include "GraphInspectorDock.h"
+#include "GraphMiniToolbar.h"
+#include "I18nJapanese.h"
 #include "ImportASCIIDialog.h"
+#include "LineDialog.h"
 #include "Matrix.h"
+#include "ModernRibbonAndHud.h"
+#include "MultiPeakFitTool.h"
 #include "MultiLayer.h"
 #include "Note.h"
+#include "OriginGadgets.h"
+#include "PenWidget.h"
+#include "Plot.h"
+#include "PxMmSpinBox.h"
+#include "RecalcEngine.h"
+#include "ScaleDraw.h"
 #include "TeXTableSettings.h"
 #include "future/core/column/Column.h"
 #include "future/matrix/future_Matrix.h"
 #include "future/table/AsciiTableImportFilter.h"
 #include "future/table/future_Table.h"
 
+#include <QAction>
 #include <QClipboard>
+#include <QComboBox>
+#include <QDateTime>
 #include <QFile>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QLocale>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPrinter>
+#include <QPushButton>
 #include <QTableView>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTextDocument>
 #include <QTextEdit>
+#include <QToolButton>
+
+#include <qwt_plot_canvas.h>
 
 #include <cmath>
 #include <limits>
@@ -113,6 +141,55 @@ QString write234(const QTemporaryDir &dir, const char *name, const QString &text
     if (f.open(QIODevice::WriteOnly))
         f.write(text.toUtf8());
     return f.fileName();
+}
+
+double upper234(Graph *g, int axis)
+{
+    return g->plotWidget()->axisScaleDiv(axis)->upperBound();
+}
+
+//! Type \a text in the field and press Enter.
+void enter234(QWidget *parent, const char *name, const QString &text)
+{
+    QLineEdit *ed = parent->findChild<QLineEdit *>(QLatin1String(name));
+    check234(ed != nullptr, QStringLiteral("field %1 is missing").arg(QLatin1String(name)));
+    if (!ed)
+        return;
+    ed->setText(text);
+    ed->setModified(true);
+    emit ed->textEdited(text);
+    emit ed->editingFinished();
+    QCoreApplication::processEvents();
+}
+
+//! A line graph of \a ys over \a x0, x0 + step, ... or, with \a start, over date-times whose
+//! steps are \a step seconds.
+Graph *graph234(ApplicationWindow *mw, double x0, double step, const QVector<double> &ys,
+                const QDateTime &start = QDateTime())
+{
+    Table *t = mw->newTable(mw->generateUniqueName(QStringLiteral("Read234")), ys.size(), 2);
+    if (start.isValid())
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::DateTime);
+    for (int r = 0; r < ys.size(); ++r) {
+        if (start.isValid())
+            t->column(0)->setDateTimeAt(r, start.addSecs(qint64(step) * r));
+        else
+            t->setCell(r, 0, x0 + step * r);
+        t->setCell(r, 1, ys.at(r));
+    }
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    ml->show();
+    mw->activateSubWindow(ml);
+    QCoreApplication::processEvents();
+    return ml->activeGraph();
+}
+
+void mouse234(Graph *g, QEvent::Type type, const QPoint &at, Qt::MouseButton button,
+              Qt::MouseButtons buttons)
+{
+    QWidget *cv = g->plotWidget()->canvas();
+    QMouseEvent e(type, at, cv->mapToGlobal(at), button, buttons, Qt::NoModifier);
+    QCoreApplication::sendEvent(cv, &e);
 }
 } // namespace
 
@@ -498,6 +575,365 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         const int all = pages(0, 0), one = pages(2, 2);
         check234(all == 3, QStringLiteral("234k: 3 plots on %1 pages").arg(all));
         check234(one == 1, QStringLiteral("234k: page 2 only gives %1 pages").arg(one));
+    }
+
+    // 234l: "3,125" typed in the inspector, the mini toolbar or the table drawer of a German user
+    // is 3.125, as in the worksheet and the Axes dialog. It was 3125.
+    {
+        LocaleGuard234 loc("de_DE");
+        const int x = QwtPlot::xBottom;
+        Graph *g = graph234(mw, 0.5, 0.5, { 1.5, 2.25, 3.125, 4.0 });
+        MultiLayer *ml = g->multiLayerParent();
+        GraphInspectorDock *dock = mw->graphInspectorDock();
+        dock->show();
+        dock->setCollapsedRail(false);
+        dock->setTargetMultiLayer(ml, true);
+        dock->switchToInspectorPage(GraphInspectorDock::PageTabAxis);
+        for (QToolButton *b : dock->findChildren<QToolButton *>(QStringLiteral("InspectorAxisPillBtn"))) {
+            if (b->text() == GraphInspectorDock::tr("Bottom X"))
+                b->click();
+        }
+        QCoreApplication::processEvents();
+        const QVector<QPair<QString, double>> typed = {
+            { "3,125", 3.125 }, { "3,1259", 3.1259 }, { "3.250", 3.25 }, { "4e0", 4.0 }
+        };
+        for (const auto &c : typed) {
+            enter234(dock, "InspectorAxisMaxEdit", c.first);
+            check234(same234(upper234(g, x), c.second),
+                     QStringLiteral("234l: inspector: Max '%1' became %2").arg(c.first).arg(upper234(g, x)));
+        }
+        {
+            qApp->setProperty("torigraph_noninteractive", QVariant());
+            const bool hidden = mw->isHidden();
+            mw->show();
+            QCoreApplication::processEvents();
+            const bool enabled = GraphMiniToolbar::isMiniToolbarEnabled();
+            GraphMiniToolbar::setMiniToolbarEnabled(true);
+            GraphMiniToolbar *bar = GraphMiniToolbar::instance();
+            bar->popupForAxis(g, x, mw->mapToGlobal(QPoint(50, 50)));
+            QMetaObject::invokeMethod(bar, "onPopupTimerTimeout", Qt::DirectConnection);
+            QLineEdit *ed = bar->findChild<QLineEdit *>(QStringLiteral("MiniAxisMaxEdit"));
+            check234(ed != nullptr, "234l: no Max field in the mini toolbar");
+            if (ed) {
+                ed->setText(QStringLiteral("2,875"));
+                QKeyEvent key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QCoreApplication::sendEvent(ed, &key);
+                QCoreApplication::processEvents();
+                check234(same234(upper234(g, x), 2.875),
+                         QStringLiteral("234l: mini toolbar: Max '2,875' became %1").arg(upper234(g, x)));
+            }
+            bar->cancelScheduledAndHide();
+            GraphMiniToolbar::setMiniToolbarEnabled(enabled);
+            mw->setHidden(hidden);
+            qApp->setProperty("torigraph_noninteractive", true);
+        }
+
+        Graph::ReferenceLineSpec line;
+        line.value = 2.5;
+        g->addReferenceLine(line);
+        g->setCurrentSelection({ Graph::GraphSelection::ReferenceLine, 0, -1 });
+        dock->refreshAll(false);
+        QLineEdit *value = nullptr;
+        for (QLineEdit *e : dock->findChildren<QLineEdit *>()) {
+            if (e->text() == QLatin1String("2.5") && e->isEnabled())
+                value = e;
+        }
+        check234(value != nullptr, "234l: no field with the value of the reference line");
+        if (value) {
+            value->setText(QStringLiteral("2,375"));
+            emit value->editingFinished();
+            check234(g->referenceLines().at(0).value == 2.375,
+                     QStringLiteral("234l: reference line '2,375' is at %1").arg(g->referenceLines().at(0).value));
+        }
+
+        // widths are shown with '.', so a width of 1.125 must not come back as 1125
+        PenWidget pen(nullptr, QPen(Qt::black, 1.125));
+        QMetaObject::invokeMethod(&pen, "updateWidth", Q_ARG(QString, QStringLiteral("1.125")));
+        check234(pen.pen().widthF() == 1.125,
+                 QStringLiteral("234l: line width 1.125 became %1").arg(pen.pen().widthF()));
+        DataValueSpinBox box;
+        box.findChild<QLineEdit *>()->setText(QStringLiteral("1.234"));
+        box.interpretText();
+        check234(box.value() == 1.234, QStringLiteral("234l: '1.234' became %1").arg(box.value()));
+        box.findChild<QLineEdit *>()->setText(QStringLiteral("2,345"));
+        box.interpretText();
+        check234(box.value() == 2.345, QStringLiteral("234l: '2,345' became %1").arg(box.value()));
+        PxMmSpinBox size;
+        size.setRange(0, 100000);
+        size.setMmMode(true);
+        size.findChild<QLineEdit *>()->setText(QStringLiteral("60.125 mm"));
+        size.interpretText();
+        check234(size.value() == PxMmSpinBox::mmToPx(60.125),
+                 QStringLiteral("234l: '60.125 mm' became %1 px").arg(size.value()));
+    }
+
+    // 234m: OK in the Properties of an arrow leaves its ends where they are. "1.234" was read as
+    // 1234 with a German number format, and a coordinate of 17 digits was rounded.
+    for (const char *name : { "de_DE", "en_US" }) {
+        LocaleGuard234 loc(name);
+        Graph *g = graph234(mw, 0.5, 0.5, { 1.5, 2.25, 3.125, 4.0 });
+        ArrowMarker arrow;
+        g->addArrow(&arrow);
+        auto *m = dynamic_cast<ArrowMarker *>(g->arrow(g->lineMarkerKeys().last()));
+        m->setStartPoint(0.5, 1.0 / 3.0);
+        m->setEndPoint(1.234, 2.345);
+        const QwtDoublePoint from = m->startPointCoord(), to = m->endPointCoord();
+        LineDialog d(m, mw);
+        d.apply();
+        check234(m->startPointCoord() == from && m->endPointCoord() == to,
+                 QStringLiteral("234m: %1: Apply moved the arrow to %2, %3")
+                         .arg(QLatin1String(name)).arg(m->endPointCoord().x()).arg(m->endPointCoord().y()));
+        for (QLineEdit *e : d.findChildren<QLineEdit *>()) {
+            if (e->text() == QLatin1String("2.345"))
+                e->setText(QStringLiteral("0,125"));
+        }
+        d.apply();
+        check234(m->startPointCoord() == from && m->endPointCoord().x() == to.x()
+                         && m->endPointCoord().y() == 0.125,
+                 QStringLiteral("234m: %1: typed '0,125' is %2").arg(QLatin1String(name)).arg(m->endPointCoord().y()));
+
+        // The levels of a colour map: the shown form is read back as the same number, and a level
+        // that is not edited keeps all its digits.
+        ColorMapEditor ed;
+        ed.setRange(0.0, 1.0);
+        QwtLinearColorMap cmap(Qt::blue, Qt::red);
+        cmap.addColorStop(0.123456789, Qt::green);
+        cmap.addColorStop(0.5, Qt::yellow);
+        ed.setColorMap(cmap);
+        QTableWidget *levels = ed.findChild<QTableWidget *>();
+        levels->item(2, 0)->setText(QStringLiteral("0.250"));
+        const QwtArray<double> stops = ed.colorMap().colorStops();
+        check234(stops.size() == 4 && std::fabs(stops[2] - 0.25) < 1e-12,
+                 QStringLiteral("234m: %1: level '0.250' is %2").arg(QLatin1String(name)).arg(stops[2]));
+        check234(std::fabs(stops[1] - 0.123456789) < 1e-12,
+                 QStringLiteral("234m: %1: level 0.123456789 became %2").arg(QLatin1String(name)).arg(stops[1], 0, 'g', 12));
+    }
+
+    // 234n: Apply on the Coordinates tab of a matrix changes the edited coordinate only. The boxes
+    // cut the others to 10 decimals and to 1e12.
+    {
+        const double ranges[][2] = { { 1.23456e-9, 4.56789e-9 }, { 1e-12, 5e-12 },
+                                     { 4.1e14, 7.5e14 }, { 1.0 / 3.0, 2.0 / 3.0 },
+                                     { -1e-15, 1e15 } };
+        Matrix *m = mw->newMatrix(QStringLiteral("Coord234"), 4, 4);
+        for (const char *name : { "ja_JP", "de_DE" }) {
+            LocaleGuard234 loc(name);
+            for (const auto &r : ranges) {
+                m->setCoordinates(r[0], r[1], 0.0, 2.5e-9);
+                auto *lastRow = m->findChild<QDoubleSpinBox *>(QStringLiteral("last_row_spinbox"));
+                auto *lastCol = m->findChild<QDoubleSpinBox *>(QStringLiteral("last_col_spinbox"));
+                auto *button = m->findChild<QPushButton *>(QStringLiteral("button_set_coordinates"));
+                check234(lastRow && lastCol && button, "234n: fields of the Coordinates tab");
+                if (!lastRow || !lastCol || !button)
+                    break;
+                lastCol->findChild<QLineEdit *>()->selectAll();
+                lastCol->interpretText(); // as Enter in an unchanged field
+                lastRow->findChild<QLineEdit *>()->setText(QStringLiteral("3"));
+                lastRow->interpretText();
+                button->click();
+                check234(m->xStart() == r[0] && m->xEnd() == r[1] && m->yStart() == 0.0 && m->yEnd() == 3.0,
+                         QStringLiteral("234n: %1: %2..%3 became %4..%5")
+                                 .arg(QLatin1String(name)).arg(r[0], 0, 'g', 17).arg(r[1], 0, 'g', 17)
+                                 .arg(m->xStart(), 0, 'g', 17).arg(m->xEnd(), 0, 'g', 17));
+                lastCol->findChild<QLineEdit *>()->setText(QStringLiteral("7.125e14"));
+                lastCol->interpretText();
+                button->click();
+                check234(m->xStart() == r[0] && m->xEnd() == 7.125e14,
+                         QStringLiteral("234n: typed 7.125e14 is %1").arg(m->xEnd(), 0, 'g', 17));
+            }
+        }
+    }
+
+    // 234o: the readouts of a point, of the cursors and of a reference line name the place to the
+    // resolution of the axis, and as a date on a date axis.
+    {
+        const int x = QwtPlot::xBottom;
+        QVector<double> ys;
+        for (int i = 0; i < 60; ++i)
+            ys << 100200.25 + i;
+        const QDateTime start(QDate(2026, 12, 1), QTime(9, 0));
+        for (bool dates : { true, false }) {
+            Graph *g = graph234(mw, 100200.5, dates ? 600.0 : 1.0, ys, dates ? start : QDateTime());
+            Plot *p = g->plotWidget();
+            QwtPlotCurve *c = g->curve(0);
+            check234(!dates || g->axesType().value(x) == Graph::AxisType::DateTime, "234o: no date axis");
+            // 10:40 and 17:20
+            const QString a = dates ? axisValueText(p->axisScaleDraw(x), c->x(10)) : QStringLiteral("100210.5");
+            const QString b = dates ? axisValueText(p->axisScaleDraw(x), c->x(50)) : QStringLiteral("100250.5");
+            check234(a != b && (!dates || a.contains(QLatin1String("10:40"))), "234o: axis text: " + a);
+
+            QString status;
+            const auto conn = QObject::connect(g, &Graph::cursorInfo,
+                                               [&status](const QString &s) { status = s; });
+            for (int i : { 10, 50 }) {
+                const QPoint at(qRound(p->canvasMap(x).xTransform(c->x(i))),
+                                qRound(p->canvasMap(QwtPlot::yLeft).xTransform(c->y(i))));
+                mouse234(g, QEvent::MouseMove, at + QPoint(1, 0), Qt::NoButton, Qt::NoButton);
+                check234(status.contains(QStringLiteral("X=") + (i == 10 ? a : b))
+                                 && status.contains(QString::number(ys.at(i), 'f', 2)),
+                         QStringLiteral("234o: point %1: ").arg(i) + status);
+            }
+            mouse234(g, QEvent::MouseMove, QPoint(p->canvas()->width() - 30, p->canvas()->height() - 30),
+                     Qt::NoButton, Qt::NoButton);
+            check234(!status.contains(QLatin1String("e+")), "234o: free position: " + status);
+
+            // a vertical line with an automatic label, moved with the arrow key and with the mouse
+            Graph::ReferenceLineSpec line;
+            line.orientation = 1;
+            line.value = c->x(10);
+            line.label = QStringLiteral("X = 1");
+            g->addReferenceLine(line);
+            g->setCurrentSelection({ Graph::GraphSelection::ReferenceLine, 0, -1 });
+            auto names = [&]() {
+                const Graph::ReferenceLineSpec &l = g->referenceLines().at(0);
+                const QString text = l.label.mid(4);
+                if (dates)
+                    return text == axisValueText(p->axisScaleDraw(x), l.value);
+                return std::fabs(text.toDouble() - l.value) <= 0.051; // the axis is 60 wide
+            };
+            QKeyEvent key(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+            QCoreApplication::sendEvent(p->canvas(), &key);
+            check234(g->referenceLines().at(0).value != line.value && names(),
+                     QStringLiteral("234o: arrow key: line at %1 is labelled '%2'")
+                             .arg(g->referenceLines().at(0).value, 0, 'g', 12).arg(g->referenceLines().at(0).label));
+            const QPoint grip(qRound(p->canvasMap(x).xTransform(g->referenceLines().at(0).value)),
+                              p->canvas()->height() / 2);
+            mouse234(g, QEvent::MouseButtonPress, grip, Qt::LeftButton, Qt::LeftButton);
+            mouse234(g, QEvent::MouseMove, grip + QPoint(60, 0), Qt::NoButton, Qt::LeftButton);
+            const QString dragged = status;
+            mouse234(g, QEvent::MouseButtonRelease, grip + QPoint(60, 0), Qt::LeftButton, Qt::NoButton);
+            check234(g->referenceLines().at(0).value > c->x(12) && names()
+                             && dragged.contains(g->referenceLines().at(0).label.mid(4)),
+                     QStringLiteral("234o: mouse: line at %1 is labelled '%2', status '%3'")
+                             .arg(g->referenceLines().at(0).value, 0, 'g', 12)
+                             .arg(g->referenceLines().at(0).label, dragged));
+            QObject::disconnect(conn);
+
+            {
+                MultiPeakFitTool peaks(g, mw, MultiPeakFit::Gauss, 2, nullptr, nullptr);
+                QString picked;
+                QObject::connect(&peaks, &MultiPeakFitTool::statusText,
+                                 [&picked](const QString &t) { picked = t; });
+                QMetaObject::invokeMethod(&peaks, "selectPeak", Q_ARG(QwtPlotCurve *, c), Q_ARG(int, 10));
+                check234(picked.contains(QStringLiteral("x=%1, y=100210.25").arg(a)),
+                         "234o: picked peak: " + picked);
+            }
+
+            auto *cursors = DeltaCursorTool::attach(mw, g, DeltaCursorTool::SnapInterpolateCurve);
+            cursors->setCursorPositions(c->x(10), c->x(50));
+            const QString text = cursors->readoutText();
+            check234(text.contains(QStringLiteral("C1: (%1, 100210.25)").arg(a))
+                             && text.contains(QStringLiteral("C2: (%1, 100250.25)").arg(b)),
+                     "234o: Delta Cursor: " + text);
+            check234(!dates || text.contains(QStringLiteral("ΔX = 0.277778 d")),
+                     "234o: ΔX of the Delta Cursor: " + text);
+            auto *cursor = VerticalCursorTool::attachCursor(mw, g, true);
+            cursor->setCursorX(c->x(50));
+            check234(cursor->readoutText().startsWith(QStringLiteral("X = ") + b)
+                             && cursor->readoutText().contains(QLatin1String("100250.25")),
+                     "234o: Vertical Cursor: " + cursor->readoutText());
+        }
+        // small numbers are shown as before
+        Graph *g = graph234(mw, 1.0, 1.0, { 1.5, 2.5, 3.5 });
+        auto *cursor = VerticalCursorTool::attachCursor(mw, g, true);
+        cursor->setCursorX(5.0 / 3.0);
+        check234(cursor->readoutText().startsWith(QLatin1String("X = 1.666667 |")),
+                 "234o: X = 5/3: " + cursor->readoutText());
+    }
+
+    // 234p: texts name the shortcuts of the interface in use
+    {
+        auto shortcut = [](const QAction *act) { return act->shortcut().toString(QKeySequence::NativeText); };
+        ModernRibbonBar *ribbon = mw->findChild<ModernRibbonBar *>();
+        const auto style = mw->uiStyle();
+        for (auto s : { ApplicationWindow::UiStyle::OriginPro, ApplicationWindow::UiStyle::ToriGraph }) {
+            mw->setUiStyle(s, false);
+            graph234(mw, 1.0, 1.0, { 1.5, 2.5, 3.5 });
+            const QString focus = shortcut(mw->findChild<QAction *>(QStringLiteral("actionToggleFocusHudMode")));
+            const QString palette = shortcut(mw->findChild<QAction *>(QStringLiteral("actionCommandPalette")));
+            check234((s == ApplicationWindow::UiStyle::OriginPro) == (focus != QLatin1String("F11")),
+                     "234p: focus shortcut " + focus);
+            mw->toggleFocusHudMode();
+            QCoreApplication::processEvents();
+            FocusCanvasHudOverlay *hud = ribbon->focusHudOverlay();
+            QToolButton *leave = hud ? hud->exitFocusButton() : nullptr;
+            check234(leave && leave->text().contains(QStringLiteral("(%1)").arg(focus))
+                             && leave->toolTip().contains(QStringLiteral("(%1)").arg(focus)),
+                     "234p: exit button: " + (leave ? leave->text() + " / " + leave->toolTip() : QString()));
+            bool found = false;
+            for (QToolButton *b : hud ? hud->findChildren<QToolButton *>() : QList<QToolButton *>())
+                found = found || b->toolTip().contains(QStringLiteral("(%1)").arg(palette));
+            check234(found, "234p: no button of the focus mode names " + palette);
+            mw->toggleFocusHudMode();
+            QCoreApplication::processEvents();
+
+            CommandPalettePopup popup(mw, ribbon);
+            popup.refreshCommands();
+            popup.setFilterText(QStringLiteral("focus hud"));
+            QString shown;
+            for (int i = 0; i < popup.resultsList()->count(); ++i) {
+                const QListWidgetItem *item = popup.resultsList()->item(i);
+                shown += item->text() + '/' + item->data(Qt::UserRole + 2).toString() + '\n';
+            }
+            check234(shown.contains('/' + focus + '\n')
+                             && (focus == QLatin1String("F11") || !shown.contains(QLatin1String("F11"))),
+                     "234p: palette: " + shown);
+        }
+        mw->setUiStyle(style, false);
+        if (auto *greek = mw->findChild<QToolButton *>(QStringLiteral("OriginTbFmt_GreekBtn")))
+            check234(!greek->toolTip().contains(QLatin1String("&&")), "234p: tooltip " + greek->toolTip());
+        if (auto *isij = mw->findChild<QToolButton *>(QStringLiteral("OriginTbFmt_PresetIsijBtn")))
+            check234(isij->toolTip().contains(QLatin1String("11/10/9pt")), "234p: tooltip " + isij->toolTip());
+    }
+
+    // 234q: Japanese texts that named another command, tab or graph
+    {
+        ToriGraphFullJapaneseTranslator t;
+        check234(t.translate("ApplicationWindow", "Bars") == QString::fromUtf8("棒グラフ"),
+                 "234q: Bars: " + t.translate("ApplicationWindow", "Bars"));
+        check234(t.translate("ApplicationWindow", "3D Bars") == QString::fromUtf8("3D棒グラフ"),
+                 "234q: 3D Bars: " + t.translate("ApplicationWindow", "3D Bars"));
+        check234(t.translate("ApplicationWindow", "Create a new project")
+                         == QString::fromUtf8("新しいプロジェクトを作成"),
+                 "234q: New Project: " + t.translate("ApplicationWindow", "Create a new project"));
+        for (const char *text : { "Line + symbol graph of all Y columns (use the Plot tab for other styles)" }) {
+            const QString ja = t.translate("ModernRibbonBar", text);
+            check234(ja.contains(QString::fromUtf8("「作図」タブ")), "234q: " + ja);
+        }
+        QAction *hardening = mw->findChild<QAction *>(QStringLiteral("actionWorkHardeningDialog"));
+        check234(hardening && !hardening->toolTip().contains(QLatin1String("Crussard")),
+                 "234q: Work Hardening promises Crussard-Jaoul");
+        Table *digits = mw->newTable(QStringLiteral("Digits234"), 1, 1);
+        if (QWidget *box = digits->findChild<QWidget *>(QStringLiteral("digits_box")))
+            check234(!box->toolTip().contains(QLatin1String("decimal digits"))
+                             && !box->toolTip().contains(QString::fromUtf8("する小数点以下桁数")),
+                     "234q: digits box: " + box->toolTip());
+    }
+
+    // 234r: a number in a text column is the same number in every tool. A German "3,125" was 3125
+    // in the summary formulas.
+    {
+        LocaleGuard234 loc("de_DE");
+        Table *t = mw->newTable(QStringLiteral("Text234"), 3, 2);
+        t->column(1)->setColumnMode(SciDAVis::ColumnMode::Text);
+        const char *cells[] = { "3,125", "1.234", "2,5" };
+        for (int r = 0; r < 3; ++r) {
+            t->setCell(r, 0, r + 1);
+            t->column(1)->setTextAt(r, QString::fromLatin1(cells[r]));
+        }
+        struct Reader : Filter
+        {
+            using Filter::tableSignal;
+        };
+        const std::vector<double> y = Reader::tableSignal(t, 1);
+        check234(y.size() == 3 && same234(y[0], 3.125) && same234(y[1], 1.234) && same234(y[2], 2.5),
+                 QStringLiteral("234r: filter input %1 %2 %3")
+                         .arg(y.size() > 0 ? y[0] : 0).arg(y.size() > 1 ? y[1] : 0).arg(y.size() > 2 ? y[2] : 0));
+        std::vector<double> xs, read;
+        std::vector<size_t> rows;
+        RecalcManager::readTableXYData(t, t->colName(0), t->colName(1), 0, -1, -1e300, 1e300, false, xs, read, rows);
+        check234(read == y, QStringLiteral("234r: recalculated fits read %1 values, the first is %2")
+                                    .arg(read.size()).arg(read.empty() ? 0.0 : read[0]));
     }
 
     if (g234Failures == 0)

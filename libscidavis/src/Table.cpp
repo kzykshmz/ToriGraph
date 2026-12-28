@@ -5287,9 +5287,7 @@ int Table::columnCount()
     return d_future_table ? d_future_table->columnCount() : 0;
 }
 
-namespace {
-// Number of a text cell; "0,5" stays a text where ',' is not the decimal mark (a label "1,2").
-bool readTextNumber(const QString &text, double &out)
+bool Table::numberInText(const QString &text, double &out)
 {
     const QString txt = text.trimmed();
     if (QLocale().decimalPoint() != QLatin1Char(',') && txt.contains(QLatin1Char(','))
@@ -5297,7 +5295,6 @@ bool readTextNumber(const QString &text, double &out)
         return false;
     return AsciiTableImportFilter::parseCellNumber(txt, out);
 }
-} // namespace
 
 double Table::cell(int row, int col)
 {
@@ -5308,7 +5305,7 @@ double Table::cell(int row, int col)
         if (colPtr->columnMode() == SciDAVis::ColumnMode::Text) {
             QString yval = colPtr->textAt(row);
             double dbval = 0.0;
-            return readTextNumber(yval, dbval) ? dbval : 0.0;
+            return numberInText(yval, dbval) ? dbval : 0.0;
         }
         return colPtr->valueAt(row);
     } else
@@ -5329,7 +5326,7 @@ double Table::exactCellValue(int row, int col)
         return noValue;
     const QString txt = colPtr->textAt(row).trimmed();
     double v = 0.0;
-    return readTextNumber(txt, v) && std::isfinite(v) ? v : noValue;
+    return numberInText(txt, v) && std::isfinite(v) ? v : noValue;
 }
 
 void Table::setCell(int row, int col, double val)

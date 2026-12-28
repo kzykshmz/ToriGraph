@@ -10,6 +10,7 @@
 #include "OriginStyleSideRail.h"
 
 #include "ApplicationWindow.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "ArrowMarker.h"
 #include "CanvasInlineTextEditor.h"
 #include "ColorHistory.h"
@@ -122,7 +123,7 @@ void registerOriginToolbarTranslations()
         reg("Underline", "下線");
         reg("Subscript", "下付き");
         reg("Superscript", "上付き");
-        reg("Greek && Symbol", "ギリシャ文字・記号");
+        reg("Greek & Symbol", "ギリシャ文字・記号");
         reg("Line / Stroke Color", "線色 / 文字色");
         reg("Fill Color", "塗りつぶし色");
         reg("Line Width", "線幅");
@@ -811,9 +812,8 @@ void OriginStyleUiManager::buildOriginToolbars()
         connect(d_fmt_size_combo->lineEdit(), &QLineEdit::editingFinished, this, [this]() {
             if (d_syncing_format || !d_fmt_size_combo)
                 return;
-            bool ok = false;
-            const double pt = d_fmt_size_combo->currentText().trimmed().toDouble(&ok);
-            if (ok)
+            double pt = 0.0;
+            if (AsciiTableImportFilter::parseCellNumber(d_fmt_size_combo->currentText().trimmed(), pt))
                 applyFormatFontSize(pt);
         });
     }
@@ -838,8 +838,8 @@ void OriginStyleUiManager::buildOriginToolbars()
 
     d_fmt_greek_btn = new QToolButton(d_tb_format);
     d_fmt_greek_btn->setObjectName(QStringLiteral("OriginTbFmt_GreekBtn"));
-    d_fmt_greek_btn->setAccessibleName(tr("Greek && Symbol"));
-    d_fmt_greek_btn->setToolTip(tr("Greek && Symbol"));
+    d_fmt_greek_btn->setAccessibleName(tr("Greek & Symbol"));
+    d_fmt_greek_btn->setToolTip(tr("Greek & Symbol"));
     d_fmt_greek_btn->setAutoRaise(true);
     d_fmt_greek_btn->setFocusPolicy(Qt::NoFocus);
     d_fmt_greek_btn->setIconSize(QSize(26, 26));
@@ -925,9 +925,9 @@ void OriginStyleUiManager::buildOriginToolbars()
         connect(d_fmt_line_width_combo->lineEdit(), &QLineEdit::editingFinished, this, [this]() {
             if (d_syncing_format || !d_fmt_line_width_combo)
                 return;
-            bool ok = false;
-            const double w = d_fmt_line_width_combo->currentText().trimmed().toDouble(&ok);
-            if (ok && w > 0.0)
+            double w = 0.0;
+            if (AsciiTableImportFilter::parseCellNumber(d_fmt_line_width_combo->currentText().trimmed(), w)
+                && w > 0.0)
                 applyFormatLineWidth(w);
         });
     }
@@ -1047,8 +1047,8 @@ void OriginStyleUiManager::buildOriginToolbars()
 
     d_fmt_preset_isij_btn = new QToolButton(d_tb_torigraph);
     d_fmt_preset_isij_btn->setObjectName(QStringLiteral("OriginTbFmt_PresetIsijBtn"));
-    d_fmt_preset_isij_btn->setAccessibleName(tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"));
-    d_fmt_preset_isij_btn->setToolTip(tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"));
+    d_fmt_preset_isij_btn->setAccessibleName(tr("ISIJ 85mm Preset (85mm, 11/10/9pt, 600 DPI)"));
+    d_fmt_preset_isij_btn->setToolTip(tr("ISIJ 85mm Preset (85mm, 11/10/9pt, 600 DPI)"));
     d_fmt_preset_isij_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     d_fmt_preset_isij_btn->setIconSize(QSize(26, 26));
     d_fmt_preset_isij_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("preset-isij"), 26, false));
@@ -1844,7 +1844,7 @@ void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
     }
     if (d_fmt_preset_isij_btn) {
         d_fmt_preset_isij_btn->setToolTip(formatOriginDisabledTip(
-                tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"), isGraph2D,
+                tr("ISIJ 85mm Preset (85mm, 11/10/9pt, 600 DPI)"), isGraph2D,
                 tr("Disabled: activate a 2D Graph")));
     }
     if (d_fmt_preset_slide_btn) {
@@ -1943,7 +1943,7 @@ void OriginStyleUiManager::retranslateOriginToolbars()
     retranslateBtn(d_fmt_underline_btn, tr("Underline"));
     retranslateBtn(d_fmt_sub_btn, tr("Subscript"));
     retranslateBtn(d_fmt_sup_btn, tr("Superscript"));
-    retranslateBtn(d_fmt_greek_btn, tr("Greek && Symbol"));
+    retranslateBtn(d_fmt_greek_btn, tr("Greek & Symbol"));
     retranslateBtn(d_fmt_line_color_btn, tr("Line / Stroke Color"));
     retranslateBtn(d_fmt_fill_color_btn, tr("Fill Color"));
     if (d_fmt_line_width_combo) {
@@ -1982,8 +1982,8 @@ void OriginStyleUiManager::retranslateOriginToolbars()
     }
     if (d_fmt_preset_isij_btn) {
         d_fmt_preset_isij_btn->setText(tr("ISIJ Style"));
-        d_fmt_preset_isij_btn->setAccessibleName(tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"));
-        d_fmt_preset_isij_btn->setToolTip(tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"));
+        d_fmt_preset_isij_btn->setAccessibleName(tr("ISIJ 85mm Preset (85mm, 11/10/9pt, 600 DPI)"));
+        d_fmt_preset_isij_btn->setToolTip(tr("ISIJ 85mm Preset (85mm, 11/10/9pt, 600 DPI)"));
     }
     if (d_fmt_preset_slide_btn) {
         d_fmt_preset_slide_btn->setText(tr("Slide Style"));

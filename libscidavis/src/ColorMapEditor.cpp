@@ -27,6 +27,7 @@
  ***************************************************************************/
 #include "ColorMapEditor.h"
 #include "ColorButton.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "SafeModalDialog.h"
 
 #include <QPointer>
@@ -94,6 +95,18 @@ ColorMapEditor::ColorMapEditor(QWidget *parent)
     setMaximumWidth(200);
 }
 
+//! Shows \a level in the cell and keeps all its digits there.
+static void setLevel(QTableWidgetItem *it, double level)
+{
+    it->setText(QString::number(level));
+    it->setData(Qt::UserRole, level);
+}
+
+static double levelOf(const QTableWidgetItem *it)
+{
+    return it->data(Qt::UserRole).toDouble();
+}
+
 void ColorMapEditor::updateColorMap()
 {
     const int rows = table->rowCount();
@@ -110,7 +123,7 @@ void ColorMapEditor::updateColorMap()
             QTableWidgetItem *colIt = table->item(i, 1);
             if (!lvlIt || !colIt)
                 continue;
-            const double val = qBound(0.0, (lvlIt->text().toDouble() - min_val) / span, 1.0);
+            const double val = qBound(0.0, (levelOf(lvlIt) - min_val) / span, 1.0);
             map.addColorStop(val, QColor(COLORVALUE(colIt->text())));
         }
     }
@@ -132,7 +145,8 @@ void ColorMapEditor::setColorMap(const QwtLinearColorMap &map)
         QwtDoubleInterval range = QwtDoubleInterval(min_val, max_val);
         double val = min_val + colors[i] * range.width();
 
-        QTableWidgetItem *it = new QTableWidgetItem(QString::number(val));
+        QTableWidgetItem *it = new QTableWidgetItem;
+        setLevel(it, val);
         table->setItem(i, 0, it);
 
         QColor c = QColor(map.rgb(QwtDoubleInterval(0, 1), colors[i]));
@@ -165,7 +179,7 @@ void ColorMapEditor::insertLevel()
 
     const QwtDoubleInterval range(min_val, max_val);
     const double span = range.width();
-    const double val = 0.5 * (curIt->text().toDouble() + prevIt->text().toDouble());
+    const double val = 0.5 * (levelOf(curIt) + levelOf(prevIt));
     const double mapped_val = (span > 0.0 && std::isfinite(span))
             ? qBound(0.0, (val - min_val) / span, 1.0)
             : 0.0;
@@ -174,7 +188,8 @@ void ColorMapEditor::insertLevel()
     table->blockSignals(true);
     table->insertRow(row);
 
-    QTableWidgetItem *it = new QTableWidgetItem(QString::number(val));
+    QTableWidgetItem *it = new QTableWidgetItem;
+    setLevel(it, val);
     table->setItem(row, 0, it);
 
     it = new QTableWidgetItem(c.name());
@@ -257,19 +272,17 @@ void ColorMapEditor::validateLevel(int row, int col)
             return;
         tbl->blockSignals(true);
         if (!row)
-            tbl->item(0, 0)->setText(QString::number(min_val));
+            setLevel(tbl->item(0, 0), min_val);
         else
-            tbl->item(row, 0)->setText(QString::number(max_val));
+            setLevel(tbl->item(row, 0), max_val);
         tbl->blockSignals(false);
         return;
     }
 
     const QString raw = table->item(row, 0)->text().trimmed();
-    bool ok = false;
-    double val = QLocale().toDouble(raw, &ok);
-    if (!ok)
-        val = QLocale::c().toDouble(QString(raw).replace(QLatin1Char(','), QLatin1Char('.')), &ok);
-    const bool user_input_error = (!ok || !std::isfinite(val));
+    double val = 0.0;
+    const bool user_input_error =
+            !AsciiTableImportFilter::parseCellNumber(raw, val) || !std::isfinite(val);
     if (user_input_error) {
         QPointer<ColorMapEditor> self(this);
         QPointer<QTableWidget> tbl(table);
@@ -285,13 +298,13 @@ void ColorMapEditor::validateLevel(int row, int col)
         const double stop = (row < int(colors.size())) ? colors[row] : 0.5;
         val = min_val + stop * range.width();
         table->blockSignals(true);
-        table->item(row, 0)->setText(QString::number(val));
+        setLevel(table->item(row, 0), val);
         table->blockSignals(false);
         return;
     }
 
     table->blockSignals(true);
-    table->item(row, 0)->setText(QString::number(val));
+    setLevel(table->item(row, 0), val);
     table->blockSignals(false);
     updateColorMap();
 }

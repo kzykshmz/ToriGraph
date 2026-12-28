@@ -4353,9 +4353,11 @@ QString AxesDialog::formatRefLineListLabel(const Graph::ReferenceLineSpec &sp) c
         dispStat = tr("Min");
     else if (dispStat == "Max")
         dispStat = tr("Max");
+    const Plot *plot = d_graph ? d_graph->plotWidget() : nullptr;
+    const int axis = (sp.orientation == 1) ? QwtPlot::xBottom : QwtPlot::yLeft;
     const QString modeText = sp.statMode.isEmpty()
-            ? QString::number(sp.value, 'g', 6)
-            : QString("%1 (%2)").arg(dispStat).arg(sp.value, 0, 'g', 5);
+            ? axisReadoutText(plot, axis, sp.value)
+            : QString("%1 (%2)").arg(dispStat, axisReadoutText(plot, axis, sp.value, 5));
     return sp.label.isEmpty() ? (orientTag + modeText)
                               : (orientTag + modeText + " - " + sp.label);
 }

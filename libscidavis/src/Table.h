@@ -270,6 +270,9 @@ public slots:
     //! The number of a cell with its full precision, not as it is displayed: NaN for an empty
     //! cell, a text that is no number, and date/time, month and day columns.
     double exactCellValue(int row, int col);
+    //! The number a text cell stands for, for tools that calculate with text columns; false if
+    //! it is none. "0,5" is a number only where ',' is the decimal mark (else a label "1,2").
+    static bool numberInText(const QString &text, double &out);
     void setCell(int row, int col, double val);
 
     QString text(int row, int col);

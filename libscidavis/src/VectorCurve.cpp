@@ -119,7 +119,7 @@ bool extractFiniteVectorValue(const Column *col, int row, double &outVal)
         if (txt.isEmpty())
             return false;
         double v = 0.0;
-        if (!AsciiTableImportFilter::parseCellNumber(txt, v) || !std::isfinite(v))
+        if (!Table::numberInText(txt, v) || !std::isfinite(v))
             return false;
         outVal = v;
         return true;

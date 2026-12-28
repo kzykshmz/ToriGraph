@@ -39,6 +39,8 @@
 
 #include <qwt_scale_draw.h>
 
+class QwtPlot;
+
 //! Extension to QwtScaleDraw
 class ScaleDraw : public QwtScaleDraw
 {
@@ -392,5 +394,11 @@ double tickLabelGapPx(double distPx, const QSizeF &a, const QSizeF &b, double ro
 //! The text of \a value on an axis as if there were room for every label: never left out or
 //! shortened. For trackers, and to measure whether an axis has too many ticks.
 QString axisValueText(const QwtScaleDraw *axis, double value);
+
+//! \a value of an axis for a readout: a date or time in the format of the axis, a number with
+//! enough digits (at least \a minDigits) to tell apart two places on the visible part of the axis.
+QString axisReadoutText(const QwtPlot *plot, int axis, double value, int minDigits = 6);
+//! The distance between two values of an axis; with its unit (days or ms) on a date or time axis.
+QString axisReadoutSpan(const QwtPlot *plot, int axis, double span);
 
 #endif

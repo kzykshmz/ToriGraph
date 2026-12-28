@@ -2771,12 +2771,12 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
 
     if (nearPtIdx >= 0 && clickedTableRow >= 0) {
         const int row1 = clickedTableRow + 1;
-        const QLocale loc;
         QAction *actOpenRow = curveMenu->addAction(
                 IconLoader::duotoneIcon(QStringLiteral("new-table"), 16),
                 tr("Open Worksheet Row %1 (X=%2, Y=%3)")
                         .arg(row1)
-                        .arg(loc.toString(nearX, 'g', 5), loc.toString(nearY, 'g', 5)));
+                        .arg(axisReadoutText(g->plotWidget(), dc->xAxis(), nearX, 5),
+                             axisReadoutText(g->plotWidget(), dc->yAxis(), nearY, 5)));
         connect(actOpenRow, &QAction::triggered, this, [this, curveKey, clickedTableRow]() {
             actionShowCurveWorksheet->setData(curveKey);
             actionShowCurveWorksheet->setProperty("_targetRow", clickedTableRow);
@@ -5243,7 +5243,7 @@ void ApplicationWindow::createActions()
             new QAction(IconLoader::duotoneIcon(QStringLiteral("work-hardening")),
                         tr("&Work Hardening && Considere Analysis..."), this);
     actionWorkHardeningDialog->setToolTip(
-            tr("True Stress-Strain, Hollomon n, Crussard-Jaoul & Considere Necking"));
+            tr("True Stress-Strain, Hollomon n, Kocks-Mecking & Considere Necking"));
     connect(actionWorkHardeningDialog, SIGNAL(triggered()), this, SLOT(showWorkHardeningDialog()));
 
     actionKissingerDialog =
@@ -5721,7 +5721,7 @@ void ApplicationWindow::translateActionsStrings()
     actionShowAllCurves->setText(tr("&Show All Curves"));
 
     actionNewProject->setText(tr("New &Project"));
-    actionNewProject->setToolTip(tr("Open a new project"));
+    actionNewProject->setToolTip(tr("Create a new project"));
     actionNewProject->setShortcut(tr("Ctrl+N"));
 
     actionNewGraph->setText(tr("New &Graph"));
@@ -6578,7 +6578,7 @@ void ApplicationWindow::translateActionsStrings()
     if (actionWorkHardeningDialog) {
         actionWorkHardeningDialog->setText(tr("&Work Hardening && Considere Analysis..."));
         actionWorkHardeningDialog->setToolTip(
-                tr("True Stress-Strain, Hollomon n, Crussard-Jaoul & Considere Necking"));
+                tr("True Stress-Strain, Hollomon n, Kocks-Mecking & Considere Necking"));
     }
     if (actionKissingerDialog) {
         actionKissingerDialog->setText(tr("&Kissinger / Thermal Desorption (TDS)..."));
@@ -6665,10 +6665,10 @@ void ApplicationWindow::translateActionsStrings()
     pointstyle->setIconText(tr("Dots"));
     pointstyle->setToolTip(tr("Dots"));
     pointstyle->setStatusTip(tr("Dots"));
-    barstyle->setText(tr("Bars"));
-    barstyle->setIconText(tr("Bars"));
-    barstyle->setToolTip(tr("Bars"));
-    barstyle->setStatusTip(tr("Bars"));
+    barstyle->setText(tr("3D Bars"));
+    barstyle->setIconText(tr("3D Bars"));
+    barstyle->setToolTip(tr("3D Bars"));
+    barstyle->setStatusTip(tr("3D Bars"));
     conestyle->setText(tr("Cones"));
     conestyle->setIconText(tr("Cones"));
     conestyle->setToolTip(tr("Cones"));

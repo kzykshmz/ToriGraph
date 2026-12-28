@@ -569,7 +569,8 @@ static QString computeActionDisabledReason(const QAction *act, ApplicationWindow
             return CommandPalettePopup::tr(
                     "Requires a graph window (click a graph or plot data first)");
         }
-        return CommandPalettePopup::tr("Copy a graph format first (Copy Format, Ctrl+Shift+C)");
+        return CommandPalettePopup::tr("Copy a graph format first (Copy Format, %1)")
+                .arg(app ? app->shortcutText("actionCopyGraphFormat") : QString());
     }
     if (obj == QLatin1String("actionclearallmasks")) {
         if (!activeMl) {
@@ -982,8 +983,9 @@ void CommandPalettePopup::refreshCommands()
             86);
 
     addQuickEntry(
-            QStringLiteral("quick.focus_hud"), tr("Toggle Focus HUD Mode (F11)"), catWorkspace,
-            QStringLiteral("F11"), QStringLiteral("focus hud canvas fullscreen f11"),
+            QStringLiteral("quick.focus_hud"), tr("Toggle Focus HUD Mode"), catWorkspace,
+            d_app ? d_app->shortcutText("actionToggleFocusHudMode") : QString(),
+            QStringLiteral("focus hud canvas fullscreen"),
             QStringLiteral("focus-hud"),
             [this]() {
                 if (d_ribbon)
@@ -1005,7 +1007,8 @@ void CommandPalettePopup::refreshCommands()
 
     addQuickEntry(
             QStringLiteral("quick.python_console"), tr("Open Python Console"), catTools,
-            QStringLiteral("F9"), QStringLiteral("python console repl script automation"),
+            d_app ? d_app->shortcutText("actionOpenPythonConsole") : QString(),
+            QStringLiteral("python console repl script automation"),
             QStringLiteral("python-console"),
             [this]() {
                 if (d_ribbon)

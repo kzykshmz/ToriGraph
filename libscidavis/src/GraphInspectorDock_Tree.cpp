@@ -30,6 +30,7 @@
 #include "GraphInspectorDock_Internal.h"
 
 #include "ApplicationWindow.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "ArrowMarker.h"
 #include "AxesDialog.h"
 #include "FunctionCurve.h"
@@ -243,12 +244,13 @@ QIcon buildReferenceLineSwatchIcon(const Graph::ReferenceLineSpec &spec)
     return QIcon(px);
 }
 
-QString formatReferenceLineTreeLabel(const Graph::ReferenceLineSpec &spec)
+QString formatReferenceLineTreeLabel(const Graph *g, const Graph::ReferenceLineSpec &spec)
 {
     const QString statMode = spec.statMode.trimmed();
     const QString lbl = stripHtmlToCleanUnicode(spec.label).trimmed();
     const QString axisVar = (spec.orientation == 1) ? QStringLiteral("x") : QStringLiteral("y");
-    const QString valTxt = QLocale::c().toString(spec.value, 'g', 5);
+    const QString valTxt = axisReadoutText(
+            g->plotWidget(), (spec.orientation == 1) ? QwtPlot::xBottom : QwtPlot::yLeft, spec.value, 5);
     QString base = QStringLiteral("%1 = %2").arg(axisVar, valTxt);
     if (!statMode.isEmpty() && statMode.compare(QLatin1String("Constant"), Qt::CaseInsensitive) != 0)
         base += QStringLiteral(" (%1)").arg(statMode);
@@ -462,11 +464,8 @@ void GraphInspectorDock::addReferenceLineInteractive(Graph *g, int defaultOrient
     const QString statMode = modeBox->currentData().toString();
     double val = 0.0;
     if (statMode.isEmpty()) {
-        bool ok = false;
-        val = QLocale::c().toDouble(valEdit->text().trimmed(), &ok);
-        if (!ok)
-            val = QLocale().toDouble(valEdit->text().trimmed(), &ok);
-        if (!ok || !std::isfinite(val))
+        if (!AsciiTableImportFilter::parseCellNumber(valEdit->text().trimmed(), val)
+            || !std::isfinite(val))
             return;
     }
 
@@ -899,7 +898,7 @@ void GraphInspectorDock::refreshObjectTree()
             for (int ri = 0; ri < refLines.size(); ++ri) {
                 const Graph::ReferenceLineSpec &rspec = refLines[ri];
                 QTreeWidgetItem *rItem = new QTreeWidgetItem(refGroup);
-                rItem->setText(0, formatReferenceLineTreeLabel(rspec));
+                rItem->setText(0, formatReferenceLineTreeLabel(g, rspec));
                 rItem->setIcon(0, buildReferenceLineSwatchIcon(rspec));
                 rItem->setFlags(rItem->flags() | Qt::ItemIsUserCheckable);
                 rItem->setCheckState(0, (rspec.visible && rspec.style != Qt::NoPen) ? Qt::Checked

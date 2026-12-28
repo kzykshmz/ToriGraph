@@ -1659,7 +1659,7 @@ void ModernRibbonBar::buildAllTabs()
                 gDomain, QStringLiteral("work-hardening"),
                 [this]() { return tr("Work Hardening"); },
                 [this]() {
-                    return tr("True Stress-Strain, Hollomon n, Crussard-Jaoul & Considere Necking");
+                    return tr("True Stress-Strain, Hollomon n, Kocks-Mecking & Considere Necking");
                 },
                 [this]() {
                     if (d_app)

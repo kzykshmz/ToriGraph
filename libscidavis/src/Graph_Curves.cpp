@@ -1003,7 +1003,7 @@ void Graph::plotPie(Table *w, const QString &name, int startRow, int endRow)
         if (!y_col_ptr->isInvalid(row) && !y_col_ptr->isMasked(row)) {
             double val = 0.0;
             if (yColType == SciDAVis::ColumnMode::Text) {
-                if (!AsciiTableImportFilter::parseCellNumber(y_col_ptr->textAt(row).trimmed(), val))
+                if (!Table::numberInText(y_col_ptr->textAt(row), val))
                     continue;
             } else {
                 val = y_col_ptr->valueAt(row);
