@@ -3174,7 +3174,8 @@ void Graph::updateSecondaryAxis(int axis)
 
         if (it->rtti() == QwtPlotItem::Rtti_PlotSpectrogram) {
             Spectrogram *sp = (Spectrogram *)it;
-            if (sp->colorScaleAxis() == axis)
+            // without a colour bar (contour lines) the axis is a frame line like any other
+            if (sp->hasColorScale() && sp->colorScaleAxis() == axis)
                 return;
         }
 

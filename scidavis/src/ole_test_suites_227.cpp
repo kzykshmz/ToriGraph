@@ -2129,6 +2129,12 @@ void testPresetOfMatrixGraph227(ApplicationWindow *mw)
     });
     check227(byUser && byUser->pageUnit() == MultiLayer::UnitMm && byUser->pageWidthPhysical() == 85.0,
              "227ah: the contour graph did not get the preset");
+    if (Plot *p = byUser ? byUser->activeGraph()->plotWidget() : nullptr) {
+        const QwtValueList left = p->axisScaleDiv(QwtPlot::yLeft)->ticks(QwtScaleDiv::MajorTick);
+        const QwtValueList right = p->axisScaleDiv(QwtPlot::yRight)->ticks(QwtScaleDiv::MajorTick);
+        check227(left.size() > 2 && left == right,
+                 "227ah: the right frame of the contour graph shows the ticks of the Z values");
+    }
     check227(byAnalysis && byAnalysis->pageUnit() == MultiLayer::UnitPx,
              "227ah: a graph laid out by an analysis got the preset");
     close227(byUser);
