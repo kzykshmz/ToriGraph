@@ -326,19 +326,15 @@ def test_pptx_pure_python_difat_limit_message():
     assert "DIFAT" in str(exc_info.value)
 
 
-def test_launch_cleans_temp_files_on_popen_value_error(tmp_path):
-    import glob
+def test_launch_cleans_temp_files_on_popen_value_error(tmp_path, monkeypatch):
     import sys
     import tempfile
 
-    before_dirs = set(glob.glob(os.path.join(tempfile.gettempdir(), "torigraph_rpc_port_*")))
-    before_logs = set(glob.glob(os.path.join(tempfile.gettempdir(), "torigraph_rpc_stderr_*.log")))
+    # A folder of its own: tests running in parallel add and remove such files in TEMP.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     with pytest.raises(ValueError):
         tg.launch(exe_path=sys.executable, extra_args=["bad\x00arg"], timeout=1.0)
-    after_dirs = set(glob.glob(os.path.join(tempfile.gettempdir(), "torigraph_rpc_port_*")))
-    after_logs = set(glob.glob(os.path.join(tempfile.gettempdir(), "torigraph_rpc_stderr_*.log")))
-    assert after_dirs == before_dirs
-    assert after_logs == before_logs
+    assert not list(tmp_path.glob("torigraph_rpc_*"))
 
 
 def test_tcp_transport_rejects_nonfinite_and_negative_timeout():
