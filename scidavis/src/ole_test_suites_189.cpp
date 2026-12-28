@@ -351,14 +351,16 @@ int runSuite189RenderSvgPdfAndQPointer(ApplicationWindow * /*mw*/)
                                    { QStringLiteral("scale"), QStringLiteral("log10") },
                                    { QStringLiteral("title"),
                                      QStringLiteral("|Z| / \u03A9\u00B7cm<sup>2</sup>") } });
-            rpc.call(QStringLiteral("graph.set_axis"),
-                     QJsonObject { { QStringLiteral("graph"), QStringLiteral("G189DoubleY") },
-                                   { QStringLiteral("layer"), 1 },
-                                   { QStringLiteral("axis"), QStringLiteral("right") },
-                                   { QStringLiteral("min"), -100.0 },
-                                   { QStringLiteral("max"), 0.0 },
-                                   { QStringLiteral("title"),
-                                     QString::fromUtf8("Phase Angle <i>\xCE\xB8</i> / deg (\xE4\xBD\x8D\xE7\x9B\xB8\xE8\xA7\x92)") } });
+            const QJsonObject rightDy = rpc.call(
+                    QStringLiteral("graph.set_axis"),
+                    QJsonObject { { QStringLiteral("graph"), QStringLiteral("G189DoubleY") },
+                                  { QStringLiteral("axis"), QStringLiteral("right") },
+                                  { QStringLiteral("min"), -100.0 },
+                                  { QStringLiteral("max"), 0.0 },
+                                  { QStringLiteral("title"),
+                                    QString::fromUtf8("Phase Angle <i>\xCE\xB8</i> / deg (\xE4\xBD\x8D\xE7\x9B\xB8\xE8\xA7\x92)") } });
+            CHECK189(!rightDy.contains(QStringLiteral("error")),
+                     "c: title of the right axis failed: " << compact189(rightDy));
 
             rpc.call(QStringLiteral("graph.apply_style_preset"),
                      QJsonObject { { QStringLiteral("graph"), QStringLiteral("G189DoubleY") },
@@ -424,7 +426,10 @@ int runSuite189RenderSvgPdfAndQPointer(ApplicationWindow * /*mw*/)
             pf.close();
             CHECK189(pdfBytes.startsWith("%PDF-"), "b: invalid PDF header");
 
-            if (pdfBytes.contains("BIZUDP")) {
+            const bool bizD = pdfBytes.contains("BIZUDP");
+            CHECK189(bizD != ModernUiTheme::japaneseUiFamily().isEmpty(),
+                     "b: Double-Y PDF without the Japanese font");
+            if (bizD) {
                 const QList<QByteArray> streams = pdfStreams189(pdfBytes);
                 bool sawToUnicode = false;
                 bool sawScaledTf = false;
@@ -480,7 +485,10 @@ int runSuite189RenderSvgPdfAndQPointer(ApplicationWindow * /*mw*/)
             CHECK189(cf.open(QIODevice::ReadOnly), "b: failed to open contour PDF");
             const QByteArray cPdfBytes = cf.readAll();
             cf.close();
-            if (cPdfBytes.contains("BIZUDP")) {
+            const bool bizC = cPdfBytes.contains("BIZUDP");
+            CHECK189(bizC != ModernUiTheme::japaneseUiFamily().isEmpty(),
+                     "b: contour PDF without the Japanese font");
+            if (bizC) {
                 const QList<QByteArray> streams = pdfStreams189(cPdfBytes);
                 bool sawCbToUnicode = false;
                 bool sawCbScaledTf = false;

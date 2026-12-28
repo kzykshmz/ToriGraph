@@ -312,19 +312,27 @@ int runSuite158Wave4SheetAndWindow(ApplicationWindow *mw)
         t->column(0)->setUnits(QStringLiteral("m/s"));
         auto *hdr = t->findChild<TableDoubleHeaderView *>();
         CHECK158(hdr != nullptr, "158b C-02: TableDoubleHeaderView missing");
-        const QPoint clickPos(hdr->sectionViewportPosition(0) + 12, hdr->height() - 8);
+        // the middle of the second line below the column name: Units
+        const QPoint clickPos(hdr->sectionViewportPosition(0) + 12,
+                              hdr->topHeaderHeight() + 2 + hdr->subRowLineHeight() * 3 / 2);
         QMouseEvent dbl(QEvent::MouseButtonDblClick, clickPos, Qt::LeftButton, Qt::LeftButton,
                         Qt::NoModifier);
+        // the editor only opens in an interactive session
+        qApp->setProperty("torigraph_noninteractive", false);
+        w->setHeadlessMode(false);
         QCoreApplication::sendEvent(hdr->viewport(), &dbl);
         pump158();
         QLineEdit *unitEd = hdr->findChild<QLineEdit *>();
+        const QString shownUnits = unitEd ? unitEd->text() : QString();
         if (unitEd) {
-            CHECK158(unitEd->text() == QStringLiteral("m/s"),
-                     "158b C-02: inline unit editor must show verbatim 'm/s' without brackets");
             QKeyEvent ret(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
             QCoreApplication::sendEvent(unitEd, &ret);
             pump158();
         }
+        w->setHeadlessMode(true);
+        qApp->setProperty("torigraph_noninteractive", true);
+        CHECK158(shownUnits == QStringLiteral("m/s"),
+                 "158b C-02: inline unit editor must show verbatim 'm/s' without brackets");
         CHECK158(t->column(0)->units() == QStringLiteral("m/s"),
                  "158b C-02: units must remain 'm/s'");
 

@@ -327,10 +327,10 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
     // 223f: the Exp/Lin plugin accepts values above 1e15 (1/y is then below 1e-15); only a zero
     //       denominator has no value.
     {
-        const QString path = QCoreApplication::applicationDirPath()
-                + QStringLiteral("/../fitPlugins/explin/explin");
-        QLibrary lib(path);
-        if (QFile::exists(path + QStringLiteral(".dll")) && lib.load()) {
+        // built with this program (scidavis/CMakeLists.txt)
+        QLibrary lib(QCoreApplication::applicationDirPath()
+                     + QStringLiteral("/../fitPlugins/explin/explin"));
+        if (lib.load()) {
             using EvalFn = double (*)(double, double *);
             auto eval = reinterpret_cast<EvalFn>(lib.resolve("function_eval"));
             check223(eval != nullptr, "223f: function_eval found");
@@ -341,7 +341,7 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
             double zero[3] = { 0.5, 0.0, 1.0 };
             check223(eval && std::isnan(eval(0.0, zero)), "223f: no value at the pole");
         } else {
-            std::cout << "[INFO] 223f: explin plugin not built, not checked\n";
+            check223(false, "223f: the explin plugin is missing");
         }
     }
 

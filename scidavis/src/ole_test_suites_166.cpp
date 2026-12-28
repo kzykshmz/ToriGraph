@@ -530,7 +530,9 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
         CHECK166(t && ml && mat, "d: created Table, Graph2D, Matrix");
 
         // A-02: ScriptEdit Ctrl+J + FolderListView F7 ShortcutOverride
-        if (ScriptEdit *se = w->consoleWindow.findChild<ScriptEdit *>()) {
+        ScriptEdit *se = t->findChild<ScriptEdit *>();
+        CHECK166(se != nullptr, "d: A-02 no formula editor in the table");
+        if (se) {
             QKeyEvent ovJ(QEvent::ShortcutOverride, Qt::Key_J, Qt::ControlModifier);
             QApplication::sendEvent(se, &ovJ);
             CHECK166(ovJ.isAccepted(), "d: A-02 ScriptEdit accepts Ctrl+J ShortcutOverride");
