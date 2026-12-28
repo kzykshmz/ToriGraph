@@ -63,7 +63,6 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QUndoStack>
-#include <QTemporaryFile>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QXmlStreamReader>
@@ -1492,61 +1491,15 @@ QByteArray buildOleCompound(const SciDAVisOle::OleGraphPayload &payload, QString
     return out;
 }
 
-bool has3DPptxFramebufferForeground(const QImage &im)
-{
-    if (im.isNull() || im.width() < 16 || im.height() < 16)
-        return false;
-    const QImage p = im.convertToFormat(QImage::Format_ARGB32);
-    const QRgb bg = p.pixel(0, 0);
-    const int bgR = qRed(bg), bgG = qGreen(bg), bgB = qBlue(bg);
-    const int sx = qMax(1, p.width() / 48);
-    const int sy = qMax(1, p.height() / 48);
-    int hits = 0;
-    for (int y = 0; y < p.height(); y += sy) {
-        const QRgb *ln = reinterpret_cast<const QRgb *>(p.constScanLine(y));
-        for (int x = 0; x < p.width(); x += sx) {
-            const QRgb px = ln[x];
-            if (qAlpha(px) > 16
-                && qMax(qAbs(qRed(px) - bgR), qMax(qAbs(qGreen(px) - bgG), qAbs(qBlue(px) - bgB)))
-                        > 8) {
-                if (++hits >= 12)
-                    return true;
-            }
-        }
-    }
-    return false;
-}
-
+//! The 3D graph as the PNG export draws it, not the pixels of its window.
 QImage captureGraph3D(Graph3D *g3d)
 {
-    QImage fb;
     QPointer<Graph3D> g3dGuard(g3d);
     if (!g3dGuard)
-        return fb;
+        return QImage();
     g3dGuard->update();
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    if (!g3dGuard)
-        return fb;
-    if (g3dGuard->sp) {
-        g3dGuard->sp->makeCurrent();
-        if (!g3dGuard)
-            return fb;
-        fb = g3dGuard->sp->grabFramebuffer();
-    }
-    if (!g3dGuard)
-        return QImage();
-    if (!has3DPptxFramebufferForeground(fb)) {
-        QTemporaryFile tmpPng(QDir::temp().filePath(QStringLiteral("torigraph_pptx3d_XXXXXX.png")));
-        if (tmpPng.open()) {
-            const QString tmpPath = tmpPng.fileName();
-            tmpPng.close();
-            if (g3dGuard)
-                g3dGuard->exportImage(tmpPath, 100, false);
-            fb.load(tmpPath);
-            QFile::remove(tmpPath);
-        }
-    }
-    return g3dGuard ? fb : QImage();
+    return g3dGuard ? g3dGuard->renderExportImage(300) : QImage();
 }
 
 } // namespace

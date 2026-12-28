@@ -6358,6 +6358,7 @@ Subtract Baseline	ベースラインを減算
 Switched language to English	表示言語を英語 (English) に切り替えました
 Switched language to Japanese	表示言語を日本語に切り替えました
 Template Error	テンプレートエラー
+The 3D picture gets %1 dpi instead of %2 (3D graphs: 72 to 600 dpi, at most 3200 pixels on the longer side).	3D グラフの画像は %2 dpi ではなく %1 dpi になります (3D グラフは 72〜600 dpi、長辺 3200 px まで)。
 The 3D plot is not initialized.	3D グラフが初期化されていません。
 The active worksheet does not have a recorded import source file.	選択中のワークシートには読み込み元ファイルの記録がありません。
 The fit/filter could not be computed for curve "%1" (not enough valid data or invalid settings).	曲線「%1」のフィットまたはフィルタ処理を計算できませんでした (有効なデータ点が不足しているか、設定が無効です)。

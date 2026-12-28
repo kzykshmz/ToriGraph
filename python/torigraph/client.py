@@ -3504,7 +3504,8 @@ class GraphProxy:
             dpi: resolution for raster formats (36-2400; at most 200 million pixels in the
                 image, otherwise the error names the highest dpi). When omitted ToriGraph uses the
                 graph's page dpi (e.g. 600 for the ``isij_85mm`` preset), the same as the GUI;
-                300 for a page without one.
+                300 for a page without one. A 3D graph gets 72 to 600 dpi and at most 3200 pixels
+                on the longer side; the result carries ``warning`` when that is not ``dpi``.
             transparent: transparent background for PNG/TIFF.
             format: force the format (e.g. ``"pdf"`` or ``"emf"``) regardless of the
                 extension; the file is checked to really be in that format. ``"eps"``/``"ps"``

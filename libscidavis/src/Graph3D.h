@@ -274,6 +274,13 @@ public slots:
     bool exportVectorChecked(const QString &fileName, const QString &fileType,
                              QString *errOut = nullptr);
     bool exportToFileChecked(const QString &fileName, QString *errOut = nullptr);
+    //! Resolution a picture really gets when \a dpi is asked for (0 = the default of the graph):
+    //! 72 to 600 dpi, and at most 3200 pixels on the longer side.
+    double exportDpi(int dpi = 0) const;
+    //! Tells the user that a picture cannot have \a dpi; empty if it can.
+    QString exportDpiNotice(int dpi) const;
+    //! The plot rendered offscreen at exportDpi(\a dpi), which the image carries.
+    QImage renderExportImage(int dpi = 0);
 
     QString saveToString(const QString &geometry);
     QString saveAsTemplate(const QString &geometryInfo);
