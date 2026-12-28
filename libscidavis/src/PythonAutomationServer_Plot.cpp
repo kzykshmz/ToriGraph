@@ -642,6 +642,15 @@ void warnAboutDatesStoredAsText(Table *t, int xIdx, QJsonObject &result)
 
 namespace rpc_internal {
 
+void warnAboutColumnsLeftOut(const Graph *g, Table *t, const QStringList &cols, QJsonObject &result)
+{
+    for (const QString &name : g ? g->columnsWithoutCurve(t, cols) : QStringList()) {
+        appendWarning(result, QStringLiteral("Column '%1' of table '%2' has no points to draw and "
+                                             "was left out.")
+                                      .arg(t->colLabel(t->colIndex(name)), t->name()));
+    }
+}
+
 void applyRequestedWindowName(ApplicationWindow *app, MyWidget *w, const QJsonObject &params,
                               const QString &explicitKey)
 {
@@ -3052,6 +3061,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         applyRequestedWindowName(d_app, ml, params);
 
         Graph *g = ml->activeGraph();
+        QStringList leftOut;
         if (g) {
             if (params.contains(QStringLiteral("bar_gap"))
                 || params.contains(QStringLiteral("bar_offset"))) {
@@ -3141,10 +3151,18 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     }
                 }
             }
+            // From here on only the columns that are drawn count.
+            if (style != Graph::Pie) {
+                leftOut = g->columnsWithoutCurve(t, yFullCols);
+                for (const QString &name : leftOut) {
+                    yIdxs.removeAt(yFullCols.indexOf(name));
+                    yFullCols.removeOne(name);
+                }
+            }
             if (params.contains(QStringLiteral("x_err_col"))
                 && !params.value(QStringLiteral("x_err_col")).isNull()) {
                 const int xeIdx = resolveErrorColumn(t, params.value(QStringLiteral("x_err_col")));
-                if (!xFull.isEmpty())
+                if (!xFull.isEmpty() && !yFullCols.isEmpty())
                     g->addErrorBars(xFull, yFullCols.first(), t, fullColumnName(t, xeIdx), 0);
             }
             g->refreshAutoAxisTitlesFromColumns();
@@ -3215,6 +3233,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         outResult = serializeGraphInfo(ml);
         if (style != Graph::VerticalBars && style != Graph::HorizontalBars)
             warnAboutDatesStoredAsText(t, xIdx, outResult);
+        warnAboutColumnsLeftOut(g, t, leftOut, outResult);
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -3672,6 +3691,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         mlGuard.committed = true;
         outResult = serializeGraphInfo(ml);
         warnAboutDatesStoredAsText(t, xIdx, outResult);
+        warnAboutColumnsLeftOut(g, t, yCols, outResult);
         outResult[QStringLiteral("ok")] = true;
         return true;
     }

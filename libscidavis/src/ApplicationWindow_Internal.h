@@ -64,6 +64,9 @@ int &renamedLookupSuppressionDepth();
 void applyWorksheetMetadataToGraph(Graph *ag, Table *fallbackTable = nullptr,
                                    const QStringList &fallbackCols = QStringList(),
                                    int style = -1);
+//! Message that names the columns \a cols of \a t that \a g could not draw because they have no
+//! valid point; empty if all are drawn.
+QString columnsLeftOutMessage(const Graph *g, Table *t, const QStringList &cols);
 
 class PeakAnchorEventFilter final : public QObject
 {

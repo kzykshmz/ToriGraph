@@ -1284,7 +1284,7 @@ bool Graph::insertCurvesList(Table *w, const QStringList &names, int style, int 
         }
         QStringList lst = otherCurves + errorCurves;
 
-        // Work out the auto axis titles once after all curves are in (also on early return).
+        // Work out the auto axis titles once after all curves are in.
         struct DeferAutoTitles
         {
             Graph *g;
@@ -1295,11 +1295,13 @@ bool Graph::insertCurvesList(Table *w, const QStringList &names, int style, int 
                     g->d_auto_title_refresh_pending = false;
                     if (!g->d_refreshing_auto_titles)
                         g->refreshAutoAxisTitlesFromColumns();
-                    g->updatePlot(); // also on the early "return false" paths
+                    g->updatePlot();
                 }
             }
         } deferAutoTitles(this);
 
+        // A column without a valid point is left out, the others are drawn.
+        const int prevCurves = n_curves;
         for (int i = 0; i < lst.size(); i++) {
             CurveType type_of_i;
             int j = w->colIndex(lst[i]);
@@ -1318,7 +1320,7 @@ bool Graph::insertCurvesList(Table *w, const QStringList &names, int style, int 
                 if (ycol < 0)
                     ycol = w->colY(w->colIndex(lst[i]));
                 if (ycol < 0)
-                    return false;
+                    continue;
 
                 if (w->colPlotDesignation(j) == SciDAVis::xErr)
                     ok = addErrorBars(w->colName(ycol), w, lst[i],
@@ -1343,12 +1345,28 @@ bool Graph::insertCurvesList(Table *w, const QStringList &names, int style, int 
                 cl.sSize = sSize;
                 cl.lWidth = lWidth;
                 updateCurveLayout(n_curves - 1, &cl);
-            } else
-                return false;
+            }
         }
+        if (n_curves <= prevCurves)
+            return false;
     }
     updatePlot();
     return true;
+}
+
+QStringList Graph::columnsWithoutCurve(Table *w, const QStringList &names) const
+{
+    QStringList left;
+    for (const QString &name : names) {
+        const int col = w ? w->colIndex(name) : -1;
+        if (col < 0 || w->colPlotDesignation(col) == SciDAVis::X
+            || w->colPlotDesignation(col) == SciDAVis::xErr
+            || w->colPlotDesignation(col) == SciDAVis::yErr)
+            continue;
+        if (curveIndex(w->colName(col)) < 0)
+            left << name;
+    }
+    return left;
 }
 
 bool Graph::insertCurve(Table *w, const QString &name, int style, int startRow, int endRow)

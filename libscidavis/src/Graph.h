@@ -265,6 +265,9 @@ public slots:
     bool insertCurvesList(Table *w, const QStringList &names, int style, int lWidth, int sSize,
                           int startRow = 0, int endRow = -1,
                           const QString &xColName = QString());
+    //! Those of the columns \a names (X and error columns excepted) that no curve
+    //! shows: insertCurvesList() leaves out a column without a valid point.
+    QStringList columnsWithoutCurve(Table *w, const QStringList &names) const;
     bool insertCurve(Table *w, const QString &name, int style, int startRow = 0, int endRow = -1);
     bool insertCurve(Table *w, int xcol, const QString &name, int style);
     //! A curve whose columns hold no valid point is not added (false), unless keepEmpty is set:

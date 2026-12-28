@@ -6206,13 +6206,15 @@ class Session:
         y_cols: Optional[Union[int, str, Sequence[Union[int, str]]]] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        return self.call(
+        res = self.call(
             "analysis.batch_peaks",
             table=_name_of(table),
             x_col=x_col,
             y_cols=_coerce_col_list(y_cols),
             **kwargs,
         )
+        _emit_warnings(res)
+        return res
 
     # ------------------------------------------------------------------
     # 7. Gadgets, Signal Processing, Curve Math, MatSci, Statistics & Digitizer

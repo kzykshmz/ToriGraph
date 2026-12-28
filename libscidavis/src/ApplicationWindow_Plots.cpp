@@ -2221,6 +2221,14 @@ void applyWorksheetMetadataToGraph(Graph *ag, Table *fallbackTable,
         ag->placeLegendAnchor(Graph::LegendAutoAvoidData);
     }
 }
+
+QString columnsLeftOutMessage(const Graph *g, Table *t, const QStringList &cols)
+{
+    const QStringList left = g ? g->columnsWithoutCurve(t, cols) : QStringList();
+    return left.isEmpty() ? QString()
+                          : ApplicationWindow::tr("Left out, because the column has no points to draw: %1")
+                                    .arg(left.join(QStringLiteral(", ")));
+}
 } // namespace ApplicationWindowInternal
 
 static void finalizePieGraphLegendAndLayout(Graph *ag, Table *w, const QStringList &colList,
@@ -2337,6 +2345,13 @@ MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colLi
     if (w)
         ToriUx::dismissPlotThisDataBar(w);
     customMenu(g);
+
+    const bool pointsPerColumn = style != Graph::Pie && style != Graph::Box
+            && style != Graph::Histogram && style != Graph::VectXYXY && style != Graph::VectXYAM;
+    const QString leftOut =
+            pointsPerColumn ? columnsLeftOutMessage(ag, w, colList) : QString();
+    if (!leftOut.isEmpty())
+        showUxHint(leftOut);
 
     emit modified();
     QApplication::restoreOverrideCursor();
@@ -6447,10 +6462,11 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
                                 inheritedSymSize);
 
     const int explicitSingleX = (selXCols.size() == 1) ? selXCols.first() : -1;
-    QStringList insertedFullCols;
+    QStringList insertedFullCols, askedCols;
     for (int yIdx : yColIndices) {
         if (yIdx < 0 || yIdx >= table->numCols())
             continue;
+        askedCols << table->colName(yIdx);
         int curXIdx = (explicitSingleX >= 0) ? explicitSingleX : table->colX(yIdx);
         if (curXIdx < 0 || curXIdx >= table->numCols())
             curXIdx = table->firstXCol();
@@ -6532,7 +6548,10 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
         d_graph_inspector_dock->setTargetMultiLayer(targetMl, true);
     activateSubWindow(targetMl);
     emit modified();
-    if (statusBar()) {
+    const QString leftOut = columnsLeftOutMessage(ag, table, askedCols);
+    if (!leftOut.isEmpty()) {
+        showUxHint(leftOut);
+    } else if (statusBar()) {
         statusBar()->showMessage(tr("Added %1 column(s) from %2 to %3.")
                                          .arg(insertedFullCols.size())
                                          .arg(table->name(), targetMl->name()),
@@ -7367,11 +7386,12 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
         inheritGraphCurveAppearance(targetGraph, hasExplicitStyle, style, inheritedLineWidth,
                                     inheritedSymSize);
 
-    QStringList insertedFullCols;
+    QStringList insertedFullCols, askedCols;
     for (int pos = 0; pos < yColIndices.size(); ++pos) {
         const int yIdx = yColIndices[pos];
         if (yIdx < 0 || yIdx >= tbl->numCols())
             continue;
+        askedCols << tbl->colName(yIdx);
         int curXIdx = xColIdx;
         if (curXIdx < 0 && pos < xColsArr.size()) {
             const QJsonValue &xv = xColsArr.at(pos);
@@ -7492,6 +7512,9 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
         d_graph_inspector_dock->setTargetMultiLayer(targetMl, true);
     updateGraphInspectorResponsiveness();
     updateUndoRedoActionsForActiveWindow();
+    const QString leftOut = columnsLeftOutMessage(targetGraph, tbl, askedCols);
+    if (!leftOut.isEmpty())
+        showUxHint(leftOut);
     emit modified();
     return true;
 }

@@ -568,6 +568,44 @@ void vaspDialog235()
                      && !g->plotWidget()->axisScaleDraw(QwtPlot::xBottom)->label(1.0).text().contains('X'),
              "235m: the example k points are drawn");
 }
+//! "title title ..." of the curves, error bars in brackets
+QString curves235(Graph *g)
+{
+    QStringList out;
+    for (int i = 0; g && i < g->curves(); ++i) {
+        const QString title = g->curve(i)->title().text().section(QLatin1Char('_'), 1);
+        out << (g->curveType(i) == Graph::ErrorBars ? QStringLiteral("(%1)").arg(title) : title);
+    }
+    return out.join(QLatin1Char(' '));
+}
+
+// 235n: a Y column without values is left out and named; the columns after it are drawn
+void emptyColumn235()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    App235 app;
+    Table *t = table235(app.w, "Empty235", { "x", "a", "none", "e:yErr", "b", "f:yErr", "c" },
+                        { { 1, 2, 3 }, { 1, 2, 3 }, { nan, nan, nan }, { 1, 1, 1 }, { 2, 4, 6 },
+                          { 1, 1, 1 }, { 3, 6, 9 } });
+    const QStringList cols = { t->colName(1), t->colName(2), t->colName(3), t->colName(4),
+                               t->colName(5), t->colName(6) };
+    for (int style : { int(Graph::Scatter), int(Graph::VerticalBars),
+                       int(Graph::HorizontalBars) }) {
+        const QString what = QStringLiteral("235n: style %1").arg(style);
+        MultiLayer *ml = app->multilayerPlot(t, cols, style);
+        same235(curves235(ml->activeGraph()), "a b c (f)", what);
+        check235(app->statusBar()->currentMessage().contains("none")
+                         && !app->statusBar()->currentMessage().contains("a, "),
+                 what + ": message '" + app->statusBar()->currentMessage() + "'");
+        app->statusBar()->clearMessage();
+        ml = app->multilayerPlot(t, { t->colName(2), t->colName(4) }, style);
+        same235(curves235(ml->activeGraph()), "b", what + ", first column empty");
+        app->statusBar()->clearMessage();
+        app->multilayerPlot(t, { t->colName(1), t->colName(4) }, style);
+        same235(app->statusBar()->currentMessage(), "", what + ": message without an empty column");
+    }
+}
+
 } // namespace
 
 int runSuite235ReviewMenuPlots(ApplicationWindow *mw)
@@ -589,6 +627,7 @@ int runSuite235ReviewMenuPlots(ApplicationWindow *mw)
     groupedBox235();
     regressionDialogs235();
     vaspDialog235();
+    emptyColumn235();
 
     if (g235Failures == 0)
         std::cout << "[PASS] Suite 235 passed.\n";
