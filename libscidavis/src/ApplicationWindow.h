@@ -2152,10 +2152,12 @@ private:
     void updateEmptyGraphPanePlaceholder();
     void rebuildStylePresetsMenu();
     MultiLayer *openMultiLayerFromTemplateFile(const QString &fn, QString *errOut = nullptr);
-    //! Draws the columns \a yCols of \a t in the active layer of \a ml, a window opened from a
-    //! .qpt (it has no curves, only their styles). Returns false if no curve could be drawn.
+    //! Draws the columns \a yCols of \a t in \a ml, a window opened from a .qpt (it has no curves,
+    //! only their styles). Every panel gets as many columns as it had curves, the last one also
+    //! the rest. \a notes gets a message for the columns and panels that stay without a curve.
+    //! Returns false if no curve could be drawn.
     bool plotTableOnTemplate(MultiLayer *ml, Table *t, const QStringList &yCols, int startRow,
-                             int endRow, bool autoScale);
+                             int endRow, bool autoScale, QStringList *notes);
 
 private slots:
     void removeDependentTableStatistics(const AbstractAspect *aspect);

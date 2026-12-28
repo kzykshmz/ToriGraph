@@ -7290,8 +7290,11 @@ void ApplicationWindow::applyTemplateToActiveTable()
     const int startRow = (t->selectedRowCount(false) >= 2) ? t->firstSelectedRow(false) : 0;
     const int endRow = (t->selectedRowCount(false) >= 2) ? t->lastSelectedRow(false)
                                                          : qMax(0, t->numRows() - 1);
-    plotTableOnTemplate(ml, t, yCols, startRow, endRow, true);
+    QStringList notes;
+    plotTableOnTemplate(ml, t, yCols, startRow, endRow, true, &notes);
     activateSubWindow(ml);
+    if (!notes.isEmpty())
+        showUxHint(notes.join(QLatin1Char('\n')));
     emit ml->modifiedPlot();
     if (d_graph_inspector_dock)
         d_graph_inspector_dock->setTargetMultiLayer(ml, true);
@@ -7300,7 +7303,8 @@ void ApplicationWindow::applyTemplateToActiveTable()
 }
 
 bool ApplicationWindow::plotTableOnTemplate(MultiLayer *ml, Table *t, const QStringList &yCols,
-                                            int startRow, int endRow, bool autoScale)
+                                            int startRow, int endRow, bool autoScale,
+                                            QStringList *notes)
 {
     Graph *ag = ml->activeGraph();
     if (!ag && !ml->layersList().isEmpty())
@@ -7308,25 +7312,80 @@ bool ApplicationWindow::plotTableOnTemplate(MultiLayer *ml, Table *t, const QStr
     if (!ag)
         ag = ml->addLayer();
 
-    const int curveStyle = (!ag->templateCurveStyles().isEmpty())
-            ? ag->templateCurveStyles().first().curveType
-            : defaultCurveStyle;
+    // Curves of data that the layer had; those of a formula need no column.
+    auto dataCurves = [](Graph *g) {
+        int n = 0;
+        for (const Graph::TemplateCurveStyle &st : g->templateCurveStyles()) {
+            n += st.curveType != Graph::Function && st.curveType != Graph::ColorMap
+                    && st.curveType != Graph::GrayMap && st.curveType != Graph::ContourMap;
+        }
+        return n;
+    };
+    const QList<Graph *> layers = ml->layersList();
+    QList<Graph *> panels;
+    for (Graph *g : layers) {
+        if (dataCurves(g) > 0 && !ml->isInsetLayer(g))
+            panels << g;
+    }
+    if (panels.isEmpty())
+        panels << ag;
+    QHash<Graph *, QStringList> columns;
+    int next = 0;
+    for (Graph *g : panels) {
+        const int n = (g == panels.last()) ? yCols.size() : dataCurves(g);
+        columns[g] = yCols.mid(next, n);
+        next = qMin(next + n, yCols.size());
+    }
+    for (Graph *g : layers) { // an inset shows the columns of its panel
+        if (ml->isInsetLayer(g) && dataCurves(g) > 0 && !panels.contains(g)
+            && columns.contains(ml->insetSourceLayer(g))) {
+            columns[g] = columns.value(ml->insetSourceLayer(g));
+            panels << g;
+        }
+    }
 
-    while (ag->curves() > 0)
-        ag->removeCurve(0);
-    ag->setDrawingOnTemplate(true);
-    ag->insertCurvesList(t, yCols, curveStyle, defaultCurveLineWidth, defaultSymbolSize, startRow,
-                         endRow);
-    ag->applyTemplateCurveStylesToAll();
-    ag->setDrawingOnTemplate(false);
-    if (!ag->hasLegend())
-        ag->newLegend();
-    else
-        ag->reconstructLegend();
-    applyWorksheetMetadataToGraph(ag, t, yCols, curveStyle);
-    if (autoScale)
-        ag->setAutoScale();
-    ag->replot();
+    bool drawn = false;
+    QStringList emptyPanels;
+    for (Graph *g : panels) {
+        const QStringList cols = columns.value(g);
+        while (g->curves() > 0)
+            g->removeCurve(0);
+        if (cols.isEmpty()) {
+            if (g->legend() && g->legend()->text().contains(QLatin1String("\\c{")))
+                g->removeLegend(); // names the curves of the template
+            g->replot();
+            if (!ml->isInsetLayer(g))
+                emptyPanels << QString::number(layers.indexOf(g) + 1);
+            continue;
+        }
+        const int curveStyle = (!g->templateCurveStyles().isEmpty())
+                ? g->templateCurveStyles().first().curveType
+                : defaultCurveStyle;
+        g->setDrawingOnTemplate(true);
+        g->insertCurvesList(t, cols, curveStyle, defaultCurveLineWidth, defaultSymbolSize,
+                            startRow, endRow);
+        g->applyTemplateCurveStylesToAll();
+        g->setDrawingOnTemplate(false);
+        if (!g->hasLegend())
+            g->newLegend();
+        else
+            g->reconstructLegend();
+        applyWorksheetMetadataToGraph(g, t, cols, curveStyle);
+        if (autoScale)
+            g->setAutoScale();
+        g->replot();
+        drawn = drawn || g->curves() > 0;
+        const QString leftOut = (curveStyle == Graph::Pie || curveStyle == Graph::Box
+                                 || curveStyle == Graph::Histogram || ml->isInsetLayer(g))
+                ? QString()
+                : columnsLeftOutMessage(g, t, cols);
+        if (notes && !leftOut.isEmpty())
+            *notes << leftOut;
+    }
+    if (notes && !emptyPanels.isEmpty()) {
+        *notes << tr("Panels left empty, because there are no more Y columns for them: %1")
+                          .arg(emptyPanels.join(QStringLiteral(", ")));
+    }
     if (ml->pageViewMode()) {
         ml->fitLayersToPage();
         ml->fitPageZoomToViewport();
@@ -7336,5 +7395,5 @@ bool ApplicationWindow::plotTableOnTemplate(MultiLayer *ml, Table *t, const QStr
     if (ml->undoStack())
         ml->undoStack()->clear();
     customMenu(ml);
-    return ag->curves() > 0;
+    return drawn;
 }

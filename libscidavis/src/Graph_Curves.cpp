@@ -926,6 +926,75 @@ bool Graph::addErrorBars(const QString &xColName, const QString &yColName, Table
     return true;
 }
 
+QVector<Graph::ErrorBarStyle> Graph::errorBarStyles(int curveIndex) const
+{
+    QVector<ErrorBarStyle> styles;
+    DataCurve *dc = dynamic_cast<DataCurve *>(curve(curveIndex));
+    if (!dc)
+        return styles;
+    for (DataCurve *eb : dc->errorBarsList()) {
+        auto *er = dynamic_cast<QwtErrorPlotCurve *>(eb);
+        if (!er)
+            continue;
+        ErrorBarStyle st;
+        st.horizontal = er->xErrors();
+        st.width = er->widthF();
+        st.cap = er->capLength();
+        st.color = er->color();
+        st.through = er->throughSymbol();
+        st.plus = er->plusSide();
+        st.minus = er->minusSide();
+        st.band = er->isBand();
+        st.bandAlpha = er->bandAlpha();
+        if (Table *t = er->table())
+            st.column = t->colLabel(t->colIndex(er->title().text()));
+        styles.append(st);
+    }
+    return styles;
+}
+
+void Graph::addErrorBarsLike(int curveIndex, const QVector<ErrorBarStyle> &styles)
+{
+    DataCurve *dc = dynamic_cast<DataCurve *>(curve(curveIndex));
+    Table *t = dc ? dc->table() : nullptr;
+    const int yCol = t ? t->colIndex(dc->yColumnName()) : -1;
+    if (yCol < 0)
+        return;
+    auto isFree = [&](int col, const ErrorBarStyle &st) {
+        if (t->colPlotDesignation(col) != (st.horizontal ? SciDAVis::xErr : SciDAVis::yErr))
+            return false;
+        for (int i = 0; i < n_curves; ++i) {
+            const auto *er = dynamic_cast<const QwtErrorPlotCurve *>(curve(i));
+            if (er && er->table() == t && er->title().text() == t->colName(col))
+                return false;
+        }
+        return true;
+    };
+    for (const ErrorBarStyle &st : styles) {
+        int errCol = -1;
+        for (int c = 0; errCol < 0 && !st.column.isEmpty() && c < t->numCols(); ++c) {
+            if (t->colLabel(c) == st.column && isFree(c, st))
+                errCol = c;
+        }
+        for (int c = yCol + 1; errCol < 0 && c < t->numCols()
+             && t->colPlotDesignation(c) != SciDAVis::Y; ++c) {
+            if (isFree(c, st))
+                errCol = c;
+        }
+        if (errCol < 0
+            || !addErrorBars(dc->xColumnName(), dc->title().text(), t, t->colName(errCol),
+                             st.horizontal ? int(QwtErrorPlotCurve::Horizontal)
+                                           : int(QwtErrorPlotCurve::Vertical),
+                             1, st.cap, st.color, st.through, st.minus, st.plus))
+            continue;
+        if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(curve(n_curves - 1))) {
+            er->setWidthF(st.width);
+            er->setBand(st.band);
+            er->setBandAlpha(st.bandAlpha);
+        }
+    }
+}
+
 void Graph::plotPie(Table *w, const QString &name, const QPen &pen, int brush, int size,
                     int firstColor, int startRow, int endRow, bool visible)
 {

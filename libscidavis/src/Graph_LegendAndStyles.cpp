@@ -3015,20 +3015,84 @@ void Graph::applyTemplateCurveStylesToAll()
 {
     if (d_template_curve_styles.isEmpty())
         return;
+    const int styles = d_template_curve_styles.size();
+    const int curves = n_curves; // error bars are added at the end
+    int series = 0;
+    for (int ci = 0; ci < curves; ++ci)
+        series += (curveType(ci) != ErrorBars);
+    // The styles repeat for more curves than the template had. Those get a colour of the palette
+    // that no other curve has and keep their own symbol shape, so that they can be told apart.
+    QSet<QRgb> used;
+    for (const TemplateCurveStyle &st : d_template_curve_styles) {
+        const bool filled = st.curveType == VerticalBars || st.curveType == HorizontalBars
+                || st.curveType == Histogram || st.curveType == Box;
+        used << (filled ? st.brushColor : st.curveType == Scatter ? st.symbolEdgeColor
+                                                                  : st.lineColor)
+                        .rgb();
+    }
+    const QList<QColor> palette = paletteColors(defaultCurvePaletteName());
+
     int seriesIdx = 0;
     bool anyApplied = false;
-    for (int ci = 0; ci < n_curves; ++ci) {
-        if (ci < c_type.size() && c_type[ci] == ErrorBars)
+    for (int ci = 0; ci < curves; ++ci) {
+        if (curveType(ci) == ErrorBars)
             continue;
-        if (applyTemplateCurveStyle(ci, seriesIdx++)) {
-            anyApplied = true;
-            // The template also says which axes the curve belongs to (double-Y graphs).
-            const TemplateCurveStyle &st =
-                    d_template_curve_styles[(seriesIdx - 1) % d_template_curve_styles.size()];
-            const QwtPlotCurve *cv = curve(ci);
-            if (cv && (cv->xAxis() != st.xAxis || cv->yAxis() != st.yAxis))
-                setCurveAxes(ci, st.xAxis, st.yAxis);
+        QwtPlotCurve *cv = curve(ci);
+        const QwtSymbol::Style ownShape = cv ? cv->symbol().style() : QwtSymbol::NoSymbol;
+        auto *bar = dynamic_cast<QwtBarCurve *>(cv);
+        const int ownGap = bar ? bar->gap() : 0, ownOffset = bar ? bar->offset() : 0;
+        const int idx = seriesIdx++;
+        if (!applyTemplateCurveStyle(ci, idx))
+            continue;
+        anyApplied = true;
+        const TemplateCurveStyle &st = d_template_curve_styles[idx % styles];
+        QVector<ErrorBarStyle> errorBars = st.errorBars;
+        if (bar && series > styles) { // the places in the template are for fewer bars
+            bar->setGap(ownGap);
+            bar->setOffset(ownOffset);
         }
+        if (idx >= styles && !palette.isEmpty()) {
+            QColor color = palette[idx % palette.size()];
+            for (const QColor &c : palette) {
+                if (!used.contains(c.rgb())) {
+                    color = c;
+                    break;
+                }
+            }
+            used << color.rgb();
+            const bool filled = cv->brush().style() != Qt::NoBrush;
+            const bool darkEdge = filled && (bar || curveType(ci) == Box);
+            QPen pen = cv->pen();
+            pen.setColor(darkEdge ? color.darker(140) : color);
+            cv->setPen(pen);
+            if (filled) {
+                QBrush fill = cv->brush();
+                QColor fillColor = color;
+                fillColor.setAlpha(fill.color().alpha());
+                fill.setColor(fillColor);
+                cv->setBrush(fill);
+            }
+            QwtSymbol sym = cv->symbol();
+            if (sym.style() != QwtSymbol::NoSymbol) {
+                if (ownShape != QwtSymbol::NoSymbol)
+                    sym.setStyle(ownShape);
+                QPen edge = sym.pen();
+                edge.setColor(color);
+                sym.setPen(edge);
+                if (!st.symbolHollow && sym.brush().style() != Qt::NoBrush)
+                    sym.setBrush(QBrush(color, sym.brush().style()));
+                cv->setSymbol(sym);
+            }
+            for (ErrorBarStyle &er : errorBars) {
+                er.column.clear(); // belongs to the curve that had the style
+                if (er.color == st.lineColor || er.color == st.symbolEdgeColor)
+                    er.color = color;
+            }
+        }
+        // The template also says which axes the curve belongs to (double-Y graphs).
+        if (cv->xAxis() != st.xAxis || cv->yAxis() != st.yAxis)
+            setCurveAxes(ci, st.xAxis, st.yAxis);
+        addErrorBarsLike(ci, errorBars);
     }
     if (anyApplied && d_plot) {
         d_plot->replot();

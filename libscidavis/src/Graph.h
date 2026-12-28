@@ -1366,6 +1366,25 @@ public:
         d_last_axis_dblclick_region = AxisDblClickRegion::DefaultScale;
     }
     void reinstallAxisEventFilters();
+    //! The look of one set of error bars, without its data.
+    struct ErrorBarStyle {
+        bool horizontal = false;
+        double width = 1.0;
+        int cap = 8;
+        QColor color = Qt::black;
+        bool through = true;
+        bool plus = true;
+        bool minus = true;
+        bool band = false;
+        int bandAlpha = 255;
+        QString column; //!< name of the error column, without that of the worksheet
+    };
+    QVector<ErrorBarStyle> errorBarStyles(int curveIndex) const;
+    //! Gives the curve error bars from error columns of its worksheet, one for each of \a styles:
+    //! from the column of the same name, otherwise from the next one of that direction that
+    //! follows the Y column. A column that other error bars show already is not used again.
+    void addErrorBarsLike(int curveIndex, const QVector<ErrorBarStyle> &styles);
+
     //! Data-independent curve series styling persisted in .qpt templates (B1-4).
     struct TemplateCurveStyle {
         int curveType = LineSymbols;
@@ -1385,6 +1404,7 @@ public:
         int barOffset = 0;
         int xAxis = QwtPlot::xBottom;
         int yAxis = QwtPlot::yLeft;
+        QVector<ErrorBarStyle> errorBars;
     };
 
     QVector<TemplateCurveStyle> templateCurveStyles() const { return d_template_curve_styles; }
