@@ -399,6 +399,7 @@ void FitDialog::initFitPage()
     lblFunction = new QLabel();
     gl1->addWidget(lblFunction, 1, 1);
     boxFunction = new QTextEdit();
+    boxFunction->setObjectName(QStringLiteral("fitFormulaView"));
     boxFunction->setReadOnly(true);
     QPalette palette = boxFunction->palette();
     palette.setColor(QPalette::Active, QPalette::Base, Qt::lightGray);
@@ -736,6 +737,7 @@ void FitDialog::initEditPage()
     refreshRecentModelsBox();
 
     categoryBox = new QListWidget();
+    categoryBox->setObjectName(QStringLiteral("fitCategoryList"));
     categoryBox->addItem(tr("User defined"));
     categoryBox->addItem(tr("Built-in"));
     categoryBox->addItem(tr("Basic"));
@@ -750,9 +752,11 @@ void FitDialog::initEditPage()
 
     gl1->addWidget(categoryBox, 1, 0);
     funcBox = new QListWidget();
+    funcBox->setObjectName(QStringLiteral("fitFunctionList"));
     funcBox->setMinimumHeight(105);
     gl1->addWidget(funcBox, 1, 1);
     explainBox = new QTextEdit();
+    explainBox->setObjectName(QStringLiteral("fitExpressionView"));
     explainBox->setReadOnly(true);
     explainBox->setMinimumHeight(105);
     gl1->addWidget(explainBox, 1, 2);
@@ -789,11 +793,13 @@ void FitDialog::initEditPage()
     QGridLayout *gl2 = new QGridLayout();
     gl2->addWidget(new QLabel(tr("Name")), 0, 0);
     boxName = new QLineEdit(tr("user1"));
+    boxName->setObjectName(QStringLiteral("fitUserNameEdit"));
     gl2->addWidget(boxName, 0, 1);
     btnAddFunc = new QPushButton(tr("&Save"));
     gl2->addWidget(btnAddFunc, 0, 2);
     gl2->addWidget(new QLabel(tr("Parameters")), 1, 0);
     boxParam = new QLineEdit("a, b");
+    boxParam->setObjectName(QStringLiteral("fitUserParametersEdit"));
     gl2->addWidget(boxParam, 1, 1);
     btnDelFunc = new QPushButton(tr("&Remove"));
     gl2->addWidget(btnDelFunc, 1, 2);
@@ -802,6 +808,7 @@ void FitDialog::initEditPage()
     gb->setLayout(gl2);
 
     editBox = new QTextEdit();
+    editBox->setObjectName(QStringLiteral("fitUserFormulaEdit"));
     editBox->setAcceptRichText(false);
     editBox->setMinimumHeight(64);
     editBox->setFocus();

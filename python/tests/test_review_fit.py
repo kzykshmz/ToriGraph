@@ -1661,3 +1661,111 @@ def test_lowess_applies_a_small_span(tg_app):
         tg_app.smooth(method="lowess", graph=g.name, curve=0, span=span)
         amplitude[span] = g.info()["layers"][0]["curves"][1]["y_max"]
     assert amplitude[0.01] > 0.94 > amplitude[0.02] + 0.05
+
+
+def _fit(app, y, formula, names, **kw):
+    """fit_nonlinear on x = 1..12."""
+    x = list(range(1, 13))
+    t = _table(app, X=x, Y=[y(v) for v in x])
+    return app.fit_nonlinear(
+        formula=formula, param_names=names, table=t, x_col="X", y_col="Y", plot_curve=False, **kw
+    )
+
+
+@pytest.mark.parametrize("names", [("E", "c"), ("e", "c"), ("E", "e")])
+def test_fit_parameter_named_like_the_constant_e(tg_app, names):
+    m, c = names
+    res = _fit(tg_app, lambda x: 70 * x + 3 + 0.1 * (-1) ** x, f"{m}*x+{c}", list(names))
+    assert res["converged"], res
+    assert res["params"][m] == pytest.approx(70, rel=1e-2)
+    assert res["params"][c] == pytest.approx(3, abs=0.2)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"constraints": "a/b=2"},
+        {"constraints": "a=wX"},
+        {"constraints": "a>b"},
+        {"constraints": ["a=2*b"]},
+        {"bounds": {"a": 2}},
+        {"bounds": {"a": [1]}},
+        {"bounds": {"a": ["0", 5]}},
+        {"bounds": [[0, 5], [0, 5]]},
+        {"init_params": {"a": "3.1"}},
+        {"init_params": ["1", 2]},
+        {"fixed": {"a": 2.5}},
+    ],
+)
+def test_fit_nonlinear_refuses_settings_it_cannot_read(tg_app, bad):
+    with pytest.raises(tg.RpcError) as err:
+        # client.call() directly: the SDK converts "fixed" to booleans
+        x = list(range(1, 13))
+        t = _table(tg_app, X=x, Y=[2 * v + 1 for v in x])
+        tg_app.call(
+            "analysis.fit_nonlinear",
+            formula="a*x+b",
+            param_names=["a", "b"],
+            table=t,
+            x_col="X",
+            y_col="Y",
+            plot_curve=False,
+            **bad,
+        )
+    assert err.value.code == -32602
+    assert next(iter(bad)) in str(err.value)
+
+
+def test_fit_nonlinear_settings_that_are_valid(tg_app):
+    kw = {"y": lambda x: 2.1 * x + 1 + 0.1 * (-1) ** x, "formula": "a*x+b", "names": ["a", "b"]}
+    res = _fit(tg_app, constraints="a=2*b", **kw)
+    assert res["converged"] and res["params"]["a"] == pytest.approx(2 * res["params"]["b"])
+    free = _fit(tg_app, **kw)["params"]
+    open_side = _fit(tg_app, bounds={"a": [None, 9], "b": None}, init_params={"a": 1, "b": None}, **kw)
+    assert open_side["params"] == pytest.approx(free, rel=1e-4)
+
+
+def test_failed_fit_names_the_reason(tg_app):
+    x = [0, 1, 2, 3, 4, 5]
+    t = _table(tg_app, X=x, Y=[1 + v for v in x])
+    res = tg_app.fit_nonlinear("Logarithm", table=t, x_col="X", y_col="Y", plot_curve=False)
+    assert not res["converged"] and not res["ok"]
+    assert res["convergence_message"]
+    assert any("x = 0" in note for note in res["notes"]), res
+
+
+@pytest.mark.parametrize("centre", [(3, -1), (-3, -1), (-3, 1)])
+def test_implicit_odr_custom_formula_keeps_the_sign_of_its_parameters(tg_app, centre):
+    rng = random.Random(8)
+    angle = [0.3 * i for i in range(21)]
+    t = _table(
+        tg_app,
+        X=[centre[0] + 5 * math.cos(v) + rng.gauss(0, 0.01) for v in angle],
+        Y=[centre[1] + 5 * math.sin(v) + rng.gauss(0, 0.01) for v in angle],
+    )
+    res = tg_app.fit_implicit_odr(
+        "custom",
+        table=t,
+        x_col="X",
+        y_col="Y",
+        formula="(x-a)^2+(y-b)^2-r^2",
+        param_names=["a", "b", "r"],
+        initial_values={"a": centre[0] + 0.5, "b": centre[1] - 0.5, "r": 4},
+    )
+    assert res["converged"], res
+    assert res["params"] == pytest.approx({"a": centre[0], "b": centre[1], "r": 5}, abs=0.02)
+
+
+def test_implicit_odr_line_with_negative_slope(tg_app):
+    x = list(range(10))
+    t = _table(tg_app, X=x, Y=[-2 * v + 5 + 0.01 * (-1) ** v for v in x])
+    res = tg_app.fit_implicit_odr(
+        "custom",
+        table=t,
+        x_col="X",
+        y_col="Y",
+        formula="y-a*x-b",
+        param_names=["a", "b"],
+        initial_values={"a": -1, "b": 1},
+    )
+    assert res["params"] == pytest.approx({"a": -2, "b": 5}, abs=0.02)
