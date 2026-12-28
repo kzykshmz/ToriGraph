@@ -609,10 +609,10 @@ int runSuite89CurveDataMapping(ApplicationWindow *mw)
                       << ", " << suite89Cell(t, 0, 1) << ", " << suite89Cell(t, 0, 2) << ", "
                       << suite89Cell(t, 0, 3) << ", " << suite89Cell(t, 0, 4) << "\n";
             CHECK89(ok && near89(suite89Cell(t, 0, 0), 2.0) && near89(suite89Cell(t, 0, 1), 3.0)
-                            && near89(suite89Cell(t, 0, 2), 3.0)
+                            && near89(suite89Cell(t, 0, 2), 4.0)
                             && near89(suite89Cell(t, 0, 3), 5.0)
                             && near89(suite89Cell(t, 0, 4), 6.0),
-                    "89i: horizontal translation must shift X of rows 1,2,4,5 by 1 (row 3 kept)");
+                    "89i: horizontal translation must shift the X column by 1, also in row 3 without Y");
         }
         suite89Close(ml);
 

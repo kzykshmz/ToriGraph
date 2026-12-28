@@ -11,6 +11,7 @@
 #include "ApplicationWindow.h"
 #include "ArrowMarker.h"
 #include "ColorMapEditor.h"
+#include "DataPickerTool.h"
 #include "DataValueSpinBox.h"
 #include "Filter.h"
 #include "GraphInspectorDock.h"
@@ -29,13 +30,17 @@
 #include "PxMmSpinBox.h"
 #include "RecalcEngine.h"
 #include "ScaleDraw.h"
+#include "ScreenPickerTool.h"
+#include "SelectionMoveResizer.h"
 #include "TeXTableSettings.h"
+#include "TranslateCurveTool.h"
 #include "future/core/column/Column.h"
 #include "future/matrix/future_Matrix.h"
 #include "future/table/AsciiTableImportFilter.h"
 #include "future/table/future_Table.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
@@ -46,6 +51,7 @@
 #include <QLocale>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPrinter>
 #include <QPushButton>
 #include <QTableView>
@@ -934,6 +940,215 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         RecalcManager::readTableXYData(t, t->colName(0), t->colName(1), 0, -1, -1e300, 1e300, false, xs, read, rows);
         check234(read == y, QStringLiteral("234r: recalculated fits read %1 values, the first is %2")
                                     .arg(read.size()).arg(read.empty() ? 0.0 : read[0]));
+    }
+
+    // 234s: a selected legend covers the canvas with its frame, which took the first drag of a tool
+    // away. The next drag then went on with the old point and overwrote the wrong table row.
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        const auto select = [&]() {
+            g->newLegend(QStringLiteral("frame"));
+            g->setSelectedMarker(g->textMarkerKeys().last(), false);
+            check234(g->markerSelected(), "234s: legend selected");
+        };
+        const auto free = [&](const char *what) {
+            check234(!g->markerSelected()
+                             && !g->plotWidget()->canvas()->findChild<SelectionMoveResizer *>(),
+                     QStringLiteral("234s: the frame stays in front of %1").arg(QLatin1String(what)));
+            g->disableTools();
+            g->deselectMarker();
+        };
+        select();
+        g->zoom(true);
+        free("Zoom In");
+        select();
+        g->enableRangeSelectors(nullptr, "");
+        free("Select Data Range");
+        select();
+        g->setActiveTool(new DataPickerTool(g, mw, DataPickerTool::Move));
+        free("Move Data Points");
+        select();
+        g->drawLine(true);
+        free("Draw Line");
+        select();
+        g->drawText(true);
+        free("Add Text");
+
+        g->setActiveTool(new DataPickerTool(g, mw, DataPickerTool::Move));
+        DataCurve *c = dynamic_cast<DataCurve *>(g->curve(0));
+        Table *t = c->table();
+        Plot *p = g->plotWidget();
+        const auto at = [&](int i) {
+            return QPoint(p->transform(QwtPlot::xBottom, c->x(i)), p->transform(QwtPlot::yLeft, c->y(i)));
+        };
+        const QPoint first = at(3), second = at(1);
+        mouse234(g, QEvent::MouseButtonPress, first, Qt::LeftButton, Qt::LeftButton); // no release
+        mouse234(g, QEvent::MouseButtonPress, second, Qt::LeftButton, Qt::LeftButton);
+        mouse234(g, QEvent::MouseMove, second + QPoint(9, 20), Qt::NoButton, Qt::LeftButton);
+        mouse234(g, QEvent::MouseButtonRelease, second + QPoint(9, 20), Qt::LeftButton, Qt::NoButton);
+        check234(t->cell(3, 0) == 4 && t->cell(3, 1) == 6, "234s: the point of the lost drag moved: " + cells234(t));
+        check234(t->cell(1, 0) > 2 && t->cell(1, 1) < 4, "234s: the dragged point stays: " + cells234(t));
+        g->disableTools();
+    }
+
+    // 234t: Translate moves the cells of rows without a point too; the X column stayed behind there
+    {
+        const auto moved = [&](TranslateCurveTool::Direction dir, int emptyCol, int lastRow) {
+            Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+            DataCurve *c = dynamic_cast<DataCurve *>(g->curve(0));
+            Table *t = c->table();
+            t->column(emptyCol)->setInvalid(2, true);
+            c->setRowRange(0, lastRow);
+            c->loadData();
+            TranslateCurveTool tool(g, mw, dir);
+            check234(tool.translateCurve(c, 1.5), "234t: translated");
+            return cells234(t);
+        };
+        const QString x = moved(TranslateCurveTool::Horizontal, 1, 4);
+        check234(x == QLatin1String("2.5 3.5 4.5 5.5 6.5|2 4 ? 6 5"), "234t: horizontal: " + x);
+        const QString y = moved(TranslateCurveTool::Vertical, 0, 4);
+        check234(y == QLatin1String("1 2 ? 4 5|3.5 5.5 4.5 7.5 6.5"), "234t: vertical: " + y);
+        const QString part = moved(TranslateCurveTool::Horizontal, 1, 3);
+        check234(part == QLatin1String("2.5 3.5 4.5 5.5 5|2 4 ? 6 5"), "234t: row range: " + part);
+    }
+
+    // 234u: Enter before a destination is chosen moved the curve to 0
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        Table *t = dynamic_cast<DataCurve *>(g->curve(0))->table();
+        const QString before = cells234(t);
+        const auto key = [&](int k) {
+            QKeyEvent e(QEvent::KeyPress, k, Qt::NoModifier);
+            QCoreApplication::sendEvent(g->plotWidget()->canvas(), &e);
+        };
+        g->setActiveTool(new TranslateCurveTool(g, mw, TranslateCurveTool::Vertical));
+        key(Qt::Key_Right); // the first point
+        key(Qt::Key_Return);
+        key(Qt::Key_Return);
+        check234(cells234(t) == before, "234u: moved without a destination: " + cells234(t));
+        check234(g->activeTool() != nullptr, "234u: the tool waits for the destination");
+        if (g->activeTool()) {
+            Plot *p = g->plotWidget();
+            const QPoint to(p->transform(QwtPlot::xBottom, 2.0), p->transform(QwtPlot::yLeft, 5.0));
+            mouse234(g, QEvent::MouseButtonPress, to, Qt::LeftButton, Qt::LeftButton);
+            mouse234(g, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+            key(Qt::Key_Return);
+            check234(std::fabs(t->cell(0, 1) - 5.0) < 0.1 && !g->activeTool(),
+                     "234u: the destination: " + cells234(t));
+        }
+    }
+
+    // 234v: Pointer and Esc end the tools of every panel; a gadget stays on the other panels
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        MultiLayer *ml = g->multiLayerParent();
+        Graph *other = ml->addLayer();
+        const auto prepare = [&]() {
+            g->setActiveTool(new DataPickerTool(g, mw, DataPickerTool::Mask));
+            other->zoom(true);
+            ml->setActiveGraph(other);
+        };
+        prepare();
+        mw->pickPointerCursor();
+        check234(!g->activeTool() && !other->zoomOn(), "234v: Pointer leaves Mask on in the other panel");
+        prepare();
+        other->handleEscapeKey();
+        check234(!g->activeTool() && !other->zoomOn(), "234v: Esc leaves Mask on in the other panel");
+        prepare();
+        other->zoom(false);
+        other->handleEscapeKey();
+        check234(!g->activeTool(), "234v: Esc in a panel without a tool");
+        g->disableTools();
+        RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::RegionStats);
+        g->zoom(true);
+        mw->pickPointerCursor();
+        check234(g->activeTool() && !g->zoomOn(), "234v: the ROI of the other panel is gone");
+        ml->setActiveGraph(g);
+        mw->pickPointerCursor();
+        check234(!g->activeTool(), "234v: Pointer ends the ROI of the active panel");
+    }
+
+    // 234w: the cross of the Screen Reader and the picked peaks are no part of an export
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        const auto picture = [&]() {
+            QImage img(600, 400, QImage::Format_RGB32);
+            img.fill(Qt::white);
+            QPainter painter(&img);
+            g->print(&painter, img.rect());
+            return img;
+        };
+        const QImage plain = picture();
+        g->setActiveTool(new ScreenPickerTool(g));
+        const QPoint mid = g->plotWidget()->canvas()->rect().center();
+        mouse234(g, QEvent::MouseButtonPress, mid, Qt::LeftButton, Qt::LeftButton);
+        mouse234(g, QEvent::MouseButtonRelease, mid, Qt::LeftButton, Qt::NoButton);
+        check234(picture() == plain, "234w: Screen Reader");
+        g->disableTools();
+        auto *peaks = new MultiPeakFitTool(g, mw, MultiPeakFit::Gauss, 2, nullptr, "");
+        g->setActiveTool(peaks);
+        check234(QMetaObject::invokeMethod(peaks, "selectPeak", Qt::DirectConnection,
+                                           Q_ARG(QwtPlotCurve *, g->curve(0)), Q_ARG(int, 1)),
+                 "234w: peak picked");
+        check234(picture() == plain, "234w: peaks picked for a fit");
+        g->disableTools();
+    }
+
+    // 234x: the badge and the checked action name Move / Remove, also after the pointer was checked
+    // while the question before them was open
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        const struct { DataPickerTool::Mode mode; const char *name, *action; } modes[] = {
+            { DataPickerTool::Move, "Move Data Points", "&Move Data Points..." },
+            { DataPickerTool::Remove, "Remove Data Points", "Remo&ve Bad Data Points..." },
+        };
+        for (const auto &m : modes) {
+            QAction *pointer = mw->findChild<QAction *>(QStringLiteral("btnPointer"));
+            pointer->setChecked(true);
+            g->setActiveTool(new DataPickerTool(g, mw, m.mode));
+            mw->refreshToolModeIndicator();
+            QAction *checked = pointer->actionGroup()->checkedAction();
+            check234(mw->currentToolModeName() == QCoreApplication::translate("ApplicationWindow", m.name),
+                     "234x: badge " + mw->currentToolModeName());
+            check234(checked && checked->text() == QCoreApplication::translate("ApplicationWindow", m.action),
+                     "234x: checked action " + (checked ? checked->text() : QString()));
+        }
+        g->disableTools();
+    }
+
+    // 234y: the popup of the Data Reader is hidden while another window is in front of the graph
+    {
+        const bool shown = mw->isVisible();
+        mw->show();
+        const auto style = mw->uiStyle();
+        mw->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        Table *t = dynamic_cast<DataCurve *>(g->curve(0))->table();
+        auto *reader = new DataPickerTool(g, mw, DataPickerTool::Display);
+        g->setActiveTool(reader);
+        reader->selectPoint(g->curve(0), 1);
+        QWidget *popup = reader->infoPopupWidget();
+        check234(popup && popup->isVisible(), "234y: popup of the point");
+        mw->activateSubWindow(t);
+        QCoreApplication::processEvents();
+        check234(popup && !popup->isVisible(), "234y: popup in front of the worksheet");
+        t->setCell(1, 1, 4.5);
+        mw->activateSubWindow(g->multiLayerParent());
+        QCoreApplication::processEvents();
+        check234(popup && popup->isVisible() && reader->dataInfoText().contains(QLatin1String("4.5")),
+                 "234y: popup after the return to the graph: " + reader->dataInfoText());
+        g->disableTools();
+        mw->setUiStyle(style, false);
+        mw->setVisible(shown);
+    }
+
+    // 234z: a tool from the menu ends Zoom In; every click for the tool could zoom the axes
+    {
+        Graph *g = graph234(mw, 1.0, 1.0, { 2, 4, 3, 6, 5 });
+        g->zoom(true);
+        g->setActiveTool(new TranslateCurveTool(g, mw, TranslateCurveTool::Horizontal));
+        check234(!g->zoomOn() && g->activeTool(), "234z: Zoom In stays on during Translate");
+        g->disableTools();
     }
 
     if (g234Failures == 0)

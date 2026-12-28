@@ -1388,9 +1388,10 @@ void Graph::reconstructLegend()
 void Graph::drawText(bool on)
 {
     QCursor c = QCursor(Qt::IBeamCursor);
-    if (on)
+    if (on) {
+        deselectMarker(); // its frame would swallow a click on it
         d_plot->canvas()->setCursor(c);
-    else
+    } else
         d_plot->canvas()->setCursor(Qt::ArrowCursor);
 
     drawTextOn = on;
@@ -1516,6 +1517,8 @@ void Graph::insertImageMarker(const QStringList &lst, int fileVersion)
 
 void Graph::drawLine(bool on, bool arrow)
 {
+    if (on)
+        deselectMarker(); // a line that starts on its frame would move the marker instead
     drawLineOn = on;
     drawArrowOn = arrow;
     if (!on)

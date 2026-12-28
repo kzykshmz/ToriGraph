@@ -85,6 +85,8 @@ public:
     MultiLayer(const QString &label, QWidget *parent = 0, const QString name = QString(),
                Qt::WindowFlags f = Qt::Widget);
     QWidgetList graphPtrs() { return graphsList; };
+    //! Ends the tools of all layers (a gadget only on  current); false when none was on.
+    bool disableTools(Graph *current);
     QList<Graph *> layersList() const;
     Graph *layer(int num);
     QWidgetList layerWidgets() const { return graphsList; }

@@ -1056,6 +1056,8 @@ void Graph::zoomed(const QwtDoubleRect &)
 
 void Graph::zoom(bool on)
 {
+    if (on)
+        deselectMarker(); // its frame would swallow the first drag
     d_zoomer[0]->setEnabled(on);
     d_zoomer[1]->setEnabled(on);
     for (int i = 0; i < n_curves; i++) {
@@ -1587,6 +1589,20 @@ void Graph::showGrid(int axis)
 
 void Graph::setActiveTool(PlotToolInterface *tool)
 {
+    if (tool) {
+        // One tool handles the mouse. The frame of a selected legend, text or arrow covers the
+        // canvas and would swallow the first drag; zooming and drawing end here as well (not with
+        // zoom(false) / drawText(false): they would replace the cursor that the tool has set).
+        deselectMarker();
+        d_zoomer[0]->setEnabled(false);
+        d_zoomer[1]->setEnabled(false);
+        if (drawLineActive())
+            drawLine(false);
+        if (drawTextActive()) {
+            drawTextOn = false;
+            emit drawTextOff();
+        }
+    }
     if (d_active_tool)
         delete d_active_tool;
     d_active_tool = tool;
@@ -1600,8 +1616,11 @@ void Graph::setActiveTool(PlotToolInterface *tool)
     }
 }
 
-void Graph::disableTools()
+bool Graph::disableTools(bool keepGadget)
 {
+    const bool endTool = d_active_tool && !(keepGadget && d_active_tool->isGadget());
+    const bool wasOn = endTool || zoomOn() || drawLineActive() || drawTextActive()
+            || rangeSelectorsEnabled();
     if (zoomOn())
         zoom(false);
     if (drawLineActive())
@@ -1610,15 +1629,18 @@ void Graph::disableTools()
         drawText(false);
         emit drawTextOff();
     }
-    setActiveTool(NULL);
+    if (endTool)
+        setActiveTool(NULL);
     if (d_range_selector)
         delete d_range_selector;
+    return wasOn;
 }
 
 bool Graph::enableRangeSelectors(const QObject *status_target, const char *status_slot)
 {
     // disable other tools, otherwise it's undefined what tool should handle mouse clicks
     disableTools();
+    deselectMarker(); // its frame would swallow the first drag
     d_range_selector = new RangeSelectorTool(this, status_target, status_slot);
     if (!d_range_selector->selectedCurve()) {
         delete d_range_selector;
@@ -3537,10 +3559,9 @@ bool Graph::handleEscapeKey()
     if (cp && cp->cancelActiveInteraction())
         return true;
 
-    if (zoomOn() || activeTool() || rangeSelectorsEnabled() || drawLineActive()
-        || drawTextActive()) {
-        disableTools();
-        if (MultiLayer *ml = multiLayerParent())
+    MultiLayer *ml = multiLayerParent();
+    if (ml ? ml->disableTools(this) : disableTools()) {
+        if (ml)
             emit ml->setPointerCursor();
         if (d_plot && d_plot->canvas())
             d_plot->canvas()->setCursor(Qt::ArrowCursor);

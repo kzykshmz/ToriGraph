@@ -4076,6 +4076,8 @@ void ApplicationWindow::maskDataPointsTool()
     if (!g)
         return;
 
+    if (MultiLayer *ml = g->multiLayerParent())
+        ml->disableTools(g);
     if (btnMaskPoints) {
         dataTools->blockSignals(true);
         btnMaskPoints->setChecked(true);
@@ -4091,6 +4093,8 @@ void ApplicationWindow::unmaskDataPointsTool()
     if (!g)
         return;
 
+    if (MultiLayer *ml = g->multiLayerParent())
+        ml->disableTools(g);
     if (btnUnmaskPoints) {
         dataTools->blockSignals(true);
         btnUnmaskPoints->setChecked(true);

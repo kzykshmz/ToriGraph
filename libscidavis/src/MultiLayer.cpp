@@ -1269,6 +1269,16 @@ void MultiLayer::activateGraph(LayerButton *button)
     setActiveGraph(target);
 }
 
+bool MultiLayer::disableTools(Graph *current)
+{
+    bool wasOn = false;
+    for (QWidget *w : graphPtrs()) {
+        Graph *g = static_cast<Graph *>(w);
+        wasOn = g->disableTools(g != current) || wasOn;
+    }
+    return wasOn;
+}
+
 void MultiLayer::setActiveGraph(Graph *g)
 {
     if (!g || !graphsList.contains(g))

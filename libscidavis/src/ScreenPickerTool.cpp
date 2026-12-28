@@ -42,6 +42,7 @@ ScreenPickerTool::ScreenPickerTool(Graph *graph, const QObject *status_target,
 {
     //	d_selection_marker.setSymbol(QwtSymbol(QwtSymbol::Cross, QBrush(Qt::NoBrush),
     // QPen(Qt::red,1), QSize(15,15)));
+    d_selection_marker.setTitle(QStringLiteral("__tg_transient_ui_marker__")); // not exported
     d_selection_marker.setLineStyle(QwtPlotMarker::Cross);
     d_selection_marker.setLinePen(QPen(Qt::red, 1));
     setTrackerMode(QwtPicker::AlwaysOn);
@@ -77,14 +78,16 @@ bool ScreenPickerTool::eventFilter(QObject *obj, QEvent *event)
 {
     switch (event->type()) {
     case QEvent::MouseButtonDblClick:
-        emit selected(d_selection_marker.value());
+        if (d_selection_marker.plot()) // a point has been chosen
+            emit selected(d_selection_marker.value());
         return true;
     case QEvent::KeyPress: {
         QKeyEvent *ke = (QKeyEvent *)event;
         switch (ke->key()) {
         case Qt::Key_Enter:
         case Qt::Key_Return:
-            emit selected(d_selection_marker.value());
+            if (d_selection_marker.plot())
+                emit selected(d_selection_marker.value());
             return true;
         default:
             break;
