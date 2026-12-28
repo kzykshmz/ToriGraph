@@ -2870,8 +2870,10 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
         s.gridMinorY = settings.value("/GridMinorY", false).toBool();
     }
     d_exit_graph_settings = d_restored_graph_settings;
-    d_config_plot_defaults_updated = false;
     settings.endGroup(); // LastGraphSettings
+    d_config_plot_defaults_updated = settings.value("/DefaultsSetInPreferences", false).toBool();
+    d_font_pt_before_config[0] = plotAxesFont.pointSizeF();
+    d_font_pt_before_config[1] = plotNumbersFont.pointSizeF();
     settings.endGroup();
     /* ----------------- end group 2D Plots --------------------------- */
 
@@ -2961,6 +2963,13 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     settings.endGroup(); // ExportImage
 }
 
+//! A graph of an opened file that nobody has edited says nothing about new graphs.
+static bool isOnlyOpened(MultiLayer *ml)
+{
+    return ml->property(ApplicationWindow::kOpenedFromFileProperty).toBool()
+            && (!ml->undoStack() || ml->undoStack()->count() == 0);
+}
+
 void ApplicationWindow::saveSettings()
 {
     // After Settings > Import/Reset the stored settings are newer than this window's state.
@@ -2987,6 +2996,10 @@ void ApplicationWindow::saveSettings()
         }
         if (bestMl) {
             captureLastGraphGeometry(bestMl, true);
+            for (int i = hist.size() - 1; i >= 0 && isOnlyOpened(bestMl); --i) {
+                if (MultiLayer *cand = qobject_cast<MultiLayer *>(hist.at(i)))
+                    bestMl = cand;
+            }
             captureLastGraphSettingsForExit(bestMl);
         }
         if (bestTbl)
@@ -3168,6 +3181,9 @@ void ApplicationWindow::saveSettings()
             useExitVisual ? d_exit_graph_settings.legendBackground : legendBackground;
 
     settings.beginGroup("/2DPlots");
+    // From then on the look of the last graph no longer replaces the defaults, in any session.
+    if (d_config_plot_defaults_updated)
+        settings.setValue("/DefaultsSetInPreferences", true);
     settings.beginGroup("/General");
     settings.setValue("/Title", titleOn);
     settings.setValue("/AllAxes", allAxesOn);
@@ -3644,7 +3660,7 @@ void ApplicationWindow::captureLastGraphGeometry(MultiLayer *ml, bool allowHidde
 
 void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
 {
-    if (!ml || d_ole_embedded || d_restoring_window_geometry)
+    if (!ml || d_ole_embedded || d_restoring_window_geometry || isOnlyOpened(ml))
         return;
 
     Graph *g = ml->activeGraph() ? ml->activeGraph() : ml->layer(1);

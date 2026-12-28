@@ -2202,6 +2202,147 @@ void axisTitleFamily228(ApplicationWindow *w)
     MultiLayer::setNewGraphStylePresetId(preset);
 }
 
+//! Settings as they are at the start of a block; put back at its end.
+struct SavedSettings228
+{
+    QMap<QString, QVariant> saved;
+    SavedSettings228()
+    {
+        QSettings &st = ApplicationWindow::getSettings();
+        for (const QString &k : st.allKeys())
+            saved.insert(k, st.value(k));
+    }
+    ~SavedSettings228()
+    {
+        QSettings &st = ApplicationWindow::getSettings();
+        st.clear();
+        for (auto it = saved.constBegin(); it != saved.constEnd(); ++it)
+            st.setValue(it.key(), it.value());
+        st.sync();
+    }
+};
+
+ApplicationWindow *session228()
+{
+    auto *a = new ApplicationWindow();
+    a->applyUserSettings();
+    a->confirmClosePlot2D = false;
+    a->confirmCloseTable = false;
+    return a;
+}
+
+QComboBox *comboWith228(QWidget *parent, const QString &item)
+{
+    for (QComboBox *box : parent->findChildren<QComboBox *>())
+        if (box->findText(item) >= 0)
+            return box;
+    return nullptr;
+}
+
+// 228ag: a project that was only opened does not change the defaults for new graphs, and defaults
+// chosen in Preferences stay until the user changes them there.
+void viewedProject228()
+{
+    SavedSettings228 restore;
+    QSettings &st = ApplicationWindow::getSettings();
+    MultiLayer::setNewGraphStylePresetId(QString());
+    st.setValue(QStringLiteral("/2DPlots/LastGraphSettings/HasSettings"), false);
+    st.sync();
+    auto look = [&st]() {
+        QStringList s;
+        for (const char *k : { "General/AxesLineWidth", "General/Fonts", "Ticks/MajTicksStyle",
+                               "Ticks/MinTicksStyle", "Ticks/MajTicksLength" })
+            s << st.value(QStringLiteral("/2DPlots/") + QLatin1String(k)).toStringList().join(' ')
+                            + st.value(QStringLiteral("/2DPlots/") + QLatin1String(k)).toString();
+        return s.join(QStringLiteral("; "));
+    };
+    auto lastPage = [&st]() {
+        return st.value(QStringLiteral("/2DPlots/LastGraphSettings/HasSettings")).toBool()
+                ? st.value(QStringLiteral("/2DPlots/LastGraphSettings/PageWidth")).toDouble()
+                : 0.0;
+    };
+    auto slideGraph = [](ApplicationWindow *a) {
+        Table *t = table228(a, QStringLiteral("Slide228"), { { 1, 2, 3 }, { 4, 5, 6 } });
+        MultiLayer *ml = a->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        pump228();
+        ml->applyStylePreset(MultiLayer::StylePresentationSlide28pt);
+        pump228();
+        return ml;
+    };
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("viewed228.sciprj"));
+    {
+        ApplicationWindow *a = session228();
+        a->saveSettings();
+        slideGraph(a);
+        a->projectname = path;
+        check228(a->saveProject(), "228ag: setup, save");
+        close228(a);
+    }
+    for (bool preferences : { false, true }) {
+        if (preferences) {
+            ApplicationWindow *a = session228();
+            {
+                ConfigDialog dlg(a);
+                dlg.findChild<QSpinBox *>(QStringLiteral("ConfigDefaultFrameLineWidth"))->setValue(3);
+                dlg.apply();
+            }
+            close228(a);
+        }
+        const QString before = look();
+        for (bool close : { false, true }) {
+            if (close && preferences)
+                continue;
+            ApplicationWindow *a = session228();
+            check228(a->loadProject(path), "228ag: open");
+            pump228();
+            const QList<MyWidget *> windows = a->windowsList();
+            for (MyWidget *win : windows) {
+                if (auto *ml = qobject_cast<MultiLayer *>(win)) {
+                    ml->askOnCloseEvent(false);
+                    a->activateSubWindow(ml);
+                    pump228();
+                    if (close)
+                        ml->close();
+                }
+            }
+            a->saveSettings();
+            close228(a);
+            check228(look() == before && lastPage() < 1.0,
+                     qPrintable(QStringLiteral("228ag: Preferences used %1, graph closed %2: the "
+                                               "defaults became %3, page %4; they were %5")
+                                        .arg(preferences).arg(close).arg(look()).arg(lastPage())
+                                        .arg(before)));
+        }
+        // The look of a graph made here is remembered, unless Preferences say otherwise.
+        ApplicationWindow *a = session228();
+        a->activateSubWindow(slideGraph(a));
+        pump228();
+        a->saveSettings();
+        close228(a);
+        check228((look() == before) == preferences,
+                 qPrintable(QStringLiteral("228ag: Preferences used %1, new slide graph: %2; before: %3")
+                                    .arg(preferences).arg(look(), before)));
+        if (!preferences) { // edited after opening: remembered as well
+            st.setValue(QStringLiteral("/2DPlots/LastGraphSettings/HasSettings"), false);
+            st.sync();
+            ApplicationWindow *b = session228();
+            check228(b->loadProject(path), "228ag: open");
+            for (MyWidget *win : b->windowsList())
+                if (auto *ml = qobject_cast<MultiLayer *>(win)) {
+                    b->activateSubWindow(ml);
+                    ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+                }
+            pump228();
+            b->saveSettings();
+            close228(b);
+            check228(qAbs(lastPage() - 85.0) < 0.5, "228ag: an edited graph is not remembered");
+            st.setValue(QStringLiteral("/2DPlots/LastGraphSettings/HasSettings"), false);
+            st.sync();
+        }
+    }
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -2272,12 +2413,15 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
 
 int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
 {
-    return run228(240, mw, [](ApplicationWindow *w, const QString &) {
+    return run228(240, mw, [](ApplicationWindow *w, const QString &lang) {
         expDecay228(w);
         globalFitFields228(w);
         resultSheetBehind228(w);
         tallDialogs228(w);
         unreadableNumbers228(w);
+        if (lang == QLatin1String("en")) { // sessions of their own
+            viewedProject228();
+        }
     });
 }
 

@@ -185,6 +185,8 @@ public:
     QToolBar *file_tools, *graph_tools, *table_tools, *plot_tools, *graph_3D_tools, *edit_tools,
             *matrix_plot_tools;
     FolderListView lv;
+    //! Marks the graphs that came with an opened project (see captureLastGraphSettingsForExit()).
+    static constexpr const char *kOpenedFromFileProperty = "_tg_opened_from_file";
     FolderListView folders;
     QToolButton *btnResults;
     QList<MyWidget *> hiddenWindows;
