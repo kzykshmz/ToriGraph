@@ -2678,6 +2678,54 @@ void testOwnScaleFollowsCanvas227(ApplicationWindow *mw)
     }
     close227(t);
 }
+
+// 227as: the gap limit of bars side by side holds for the middle one of an odd group too
+void testGapOfMiddleBar227(ApplicationWindow *mw)
+{
+    Table *t = columns227(mw, QStringLiteral("S227Bars"),
+                          { { 1, 2 }, { 3, 4 }, { 5, 4 }, { 2, 2 }, { 1, 3 }, { 4, 4 } },
+                          { "x", "a", "b", "c", "d", "e" });
+    auto gaps = [](Graph *g) {
+        QStringList found;
+        for (int i = 0; i < g->curves(); ++i)
+            found << QString::number(dynamic_cast<QwtBarCurve *>(g->curve(i))->gap());
+        return found.join(' ');
+    };
+    auto offset = [](Graph *g, int i) { return dynamic_cast<QwtBarCurve *>(g->curve(i))->offset(); };
+    for (Graph::CurveType type : { Graph::VerticalBars, Graph::HorizontalBars }) {
+        for (int n : { 3, 5 }) {
+            QStringList cols;
+            for (int i = 1; i <= n; ++i)
+                cols << t->colName(i);
+            MultiLayer *ml = mw->multilayerPlot(t, cols, type);
+            Graph *g = ml->activeGraph();
+            for (int wish : { 90, 60, 0 }) {
+                for (int i = 0; i < n; ++i)
+                    g->setBarsGap(i, wish, offset(g, i));
+                const QString limit = QString::number(qMax(wish, n == 3 ? 71 : 82));
+                check227(gaps(g).split(' ').count(limit) == n,
+                         QStringLiteral("227as: %1 bars, gap %2: %3").arg(n).arg(wish).arg(gaps(g)));
+            }
+            if (n == 3) {
+                // projects keep the look they were saved with
+                g->setBarsGap(1, 67, offset(g, 1), true);
+                check227(gaps(g) == QLatin1String("71 67 71"), "227as: read " + gaps(g));
+                // one over the other: not a group any more
+                for (int i = 0; i < n; ++i)
+                    g->setBarsGap(i, 10, 0);
+                check227(gaps(g) == QLatin1String("10 10 10"), "227as: overlaid " + gaps(g));
+                // a wide bar behind a pair
+                g->setBarsGap(0, 60, -53);
+                g->setBarsGap(2, 60, 53);
+                g->setBarsGap(1, 20, 0);
+                check227(gaps(g).section(' ', 1, 1) == QLatin1String("20"),
+                         "227as: behind a pair " + gaps(g));
+            }
+            close227(ml);
+        }
+    }
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -2735,6 +2783,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testNumbersTellTicksApart227(mw);
     testFormatStaysWithNewRange227(mw);
     testOwnScaleFollowsCanvas227(mw);
+    testGapOfMiddleBar227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

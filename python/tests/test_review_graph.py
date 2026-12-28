@@ -2030,6 +2030,25 @@ def test_smaller_gap_of_grouped_bars_gives_wider_bars(rt: RoundTrip, style: str)
     assert new[0] < new[25] < new[60]
 
 
+@pytest.mark.parametrize("n", [3, 5])
+def test_middle_bar_is_as_wide_as_the_others(rt: RoundTrip, n: int) -> None:
+    """R10-regr9-2: the middle bar of an odd group took any gap and covered its neighbours."""
+    app = rt.app
+    data = {"x": [1, 2, 3], **{f"y{i}": [i + 1, 3, 2] for i in range(n)}}
+    table = app.create_table(name="Bars", data=data)
+
+    def gaps(name: str) -> List[int]:
+        return [c["bar_gap"] for c in rt.layer(name)["curves"]]
+
+    app.plot_xy(table, "x", list(data)[1:], style="vertical_bars", graph_name="gb")
+    touching = {3: 71, 5: 82}[n]
+    for gap in (90, 60, 0):
+        for curve in range(n):
+            app.call("graph.set_curve_style", graph="gb", curve=curve, bar_gap=gap)
+        assert gaps("gb") == [max(gap, touching)] * n
+    _assert_all(rt.after_each_way("gb", gaps), [touching] * n)
+
+
 def _tick_texts(graph: Any, path: Path, wanted: List[str]) -> List[str]:
     """The numbers in the exported figure that are in ``wanted`` or repeat each other."""
     graph.export(str(path))
