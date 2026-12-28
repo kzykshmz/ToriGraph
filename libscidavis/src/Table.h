@@ -466,6 +466,9 @@ public slots:
     void setColWidths(const QStringList &widths);
 
     int numSelectedRows();
+    //! The rows with data between the selected rows that are not selected themselves, e.g.
+    //! "5-10, 13"; empty if the selection is one block of rows.
+    QString unselectedRowsBetween();
 
     SciDAVis::ColumnMode columnType(int col);
 

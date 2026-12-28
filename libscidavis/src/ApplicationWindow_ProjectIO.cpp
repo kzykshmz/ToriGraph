@@ -7291,6 +7291,7 @@ void ApplicationWindow::applyTemplateToActiveTable()
     const int endRow = (t->selectedRowCount(false) >= 2) ? t->lastSelectedRow(false)
                                                          : qMax(0, t->numRows() - 1);
     plotTableOnTemplate(ml, t, yCols, startRow, endRow, true);
+    hintUnselectedRowsInPlot(t);
     activateSubWindow(ml);
     emit ml->modifiedPlot();
     if (d_graph_inspector_dock)

@@ -3322,6 +3322,43 @@ int Table::numSelectedRows()
     return selectedRowCount();
 }
 
+QString Table::unselectedRowsBetween()
+{
+    // the selected data columns, or all of them: these are the ones an analysis or a plot takes
+    QList<Column *> cols, all;
+    for (int c = 0; c < numCols(); ++c) {
+        if (!column(c) || colPlotDesignation(c) == SciDAVis::X)
+            continue;
+        all << column(c);
+        if (isColumnSelected(c, false))
+            cols << column(c);
+    }
+    if (cols.isEmpty())
+        cols = all;
+    const auto left = [&](int row) {
+        return !isRowSelected(row, false)
+                && std::any_of(cols.cbegin(), cols.cend(), [row](const Column *col) {
+                       return row < col->rowCount() && !col->isInvalid(row) && !col->isMasked(row);
+                   });
+    };
+    QStringList gaps;
+    const int last = lastSelectedRow(false);
+    int start = -1;
+    for (int r = firstSelectedRow(false); r >= 0 && r <= last; ++r) {
+        if (left(r)) {
+            if (start < 0)
+                start = r;
+        } else if (start >= 0) {
+            gaps << (start == r - 1 ? QString::number(r)
+                                    : QStringLiteral("%1-%2").arg(start + 1).arg(r));
+            start = -1;
+        }
+    }
+    if (gaps.size() > 5)
+        gaps = gaps.mid(0, 3) << QStringLiteral("...") << gaps.last();
+    return gaps.join(QStringLiteral(", "));
+}
+
 int Table::selectedColsNumber()
 {
     return selectedColumnCount();
@@ -5897,6 +5934,8 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
         col_ptrs << column(c);
 
     for (int i = topRow; i <= bottomRow && i >= 0; i++) {
+        if (exportSelection && !isRowSelected(i))
+            continue; // between two selected blocks
         bool first = true;
         foreach (Column *col, col_ptrs) {
             if (first)

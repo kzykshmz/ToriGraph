@@ -3014,9 +3014,10 @@ bool Table::export_to_TeX(QString fileName, TeXTableSettings &tex_settings)
     int last_row_index = -1;
 
     // (the current cell alone is no selection: the whole table is written)
-    if (d_view && d_view->selectedColumnCount() != 0
-        && (d_view->selectedColumnCount() > 1
-            || d_view->firstSelectedRow() != d_view->lastSelectedRow())) {
+    const bool selection = d_view && d_view->selectedColumnCount() != 0
+            && (d_view->selectedColumnCount() > 1
+                || d_view->firstSelectedRow() != d_view->lastSelectedRow());
+    if (selection) {
         // Get selected columns
         for (int i = 0; i < columnCount(); i++) {
             if (d_view->isColumnSelected(i))
@@ -3085,6 +3086,8 @@ bool Table::export_to_TeX(QString fileName, TeXTableSettings &tex_settings)
     QStringList str_row;
     if (first_row_index >= 0 && last_row_index >= first_row_index) {
         for (int row_index = first_row_index; row_index <= last_row_index; row_index++) {
+            if (selection && !d_view->isRowSelected(row_index))
+                continue; // between two selected blocks
             str_row.clear();
             foreach (Column *col, columns_list) {
                 // a text left in a numeric column is shown in place of the missing number

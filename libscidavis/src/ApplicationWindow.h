@@ -2033,6 +2033,8 @@ public:
     QString plotBlockerForTable(Table *table, int curveType) const;
     //! Non-modal hint near the mouse pointer plus a status bar message
     void showUxHint(const QString &text, int timeoutMs = 8000);
+    //! Says so if a plot of the selected rows of \a t also shows rows that are not selected.
+    void hintUnselectedRowsInPlot(Table *t);
     //! Settings: show domain-specific features outside metallurgy (ROC, Kaplan-Meier, EIS, ...)
     bool showsAdvancedDomainFeatures() const { return d_show_advanced_domain_features; }
     void setShowAdvancedDomainFeatures(bool show);

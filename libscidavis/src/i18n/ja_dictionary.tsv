@@ -4032,6 +4032,9 @@ Row Statistics of %1	%1 の行統計量
 Row selection error	行選択エラー
 RowStats	行統計量
 Rows	行数
+Rows %1 are not selected but lie in this range and are included. Mask the rows to leave out.	%1 行目は選択されていませんが、この範囲にあるため計算に含まれます。除きたい行はマスクしてください。
+Rows %1 of "%2" are not selected but are plotted too: a curve shows one block of rows. Mask the rows to leave out.	「%2」の %1 行目は選択されていませんが、一緒に描画しました。1 本の曲線は連続した行を表示します。除きたい行はマスクしてください。
+Rows %1 of "%2" lie between the selected rows but are not selected. Select one block of rows to run %3, or mask the rows to leave out.	「%2」の %1 行目は選択した行の間にありますが、選択されていません。%3 を実行するには連続した行を選択するか、除きたい行をマスクしてください。
 Rows gap	行間隔
 Rows input error	行数入力エラー
 Run (Ctrl+Enter)	実行 (Ctrl+Enter)

@@ -4727,6 +4727,13 @@ void XFunctionDialogFrame::addToLayout(QVBoxLayout *parentLayout, QWidget *setti
     d_row_to->setMinimum(1);
     d_row_to->setMaximum(10000000);
     tblGrid->addWidget(d_row_to, 2, 3);
+
+    d_rows_note = new QLabel(d_table_rows_widget);
+    d_rows_note->setObjectName(QStringLiteral("xfRowsNote_") + d_tool_id);
+    d_rows_note->setWordWrap(true);
+    d_rows_note->setStyleSheet(QStringLiteral("color: #B45309;"));
+    d_rows_note->hide();
+    tblGrid->addWidget(d_rows_note, 3, 0, 1, 4);
     inLay->addWidget(d_table_rows_widget);
 
     if (d_show_range) {
@@ -4809,10 +4816,12 @@ void XFunctionDialogFrame::addToLayout(QVBoxLayout *parentLayout, QWidget *setti
                 updateRangeFromCurrentSelection();
                 emit inputSelectionChanged();
             });
-    connect(d_row_from, QOverload<int>::of(&QSpinBox::valueChanged), this,
-            [this](int) { updateRangeFromCurrentSelection(); });
-    connect(d_row_to, QOverload<int>::of(&QSpinBox::valueChanged), this,
-            [this](int) { updateRangeFromCurrentSelection(); });
+    for (QSpinBox *row : { d_row_from, d_row_to }) {
+        connect(row, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+            d_rows_note->hide(); // the user has chosen the rows
+            updateRangeFromCurrentSelection();
+        });
+    }
     connect(d_theme_combo, QOverload<int>::of(&QComboBox::activated), this,
             &XFunctionDialogFrame::onThemeActivated);
     connect(btnSaveTheme, &QPushButton::clicked, this,
@@ -4946,13 +4955,21 @@ void XFunctionDialogFrame::onTableChanged(int)
     const int maxRows = std::max(1, t->numRows());
     d_row_from->setRange(1, maxRows);
     d_row_to->setRange(1, maxRows);
+    QString unselected;
     if (t->selectedRowCount(false) >= 2) {
         d_row_from->setValue(t->firstSelectedRow(false) + 1);
         d_row_to->setValue(t->lastSelectedRow(false) + 1);
+        unselected = t->unselectedRowsBetween();
     } else {
         d_row_from->setValue(1);
         d_row_to->setValue(maxRows);
     }
+    d_rows_note->setText(unselected.isEmpty()
+                                 ? QString()
+                                 : tr("Rows %1 are not selected but lie in this range and are "
+                                      "included. Mask the rows to leave out.")
+                                           .arg(unselected));
+    d_rows_note->setVisible(!unselected.isEmpty());
     updateRangeFromCurrentSelection();
     emit inputSelectionChanged();
 }

@@ -28,6 +28,7 @@
 #include "SmoothCurveDialog.h"
 #include "SmoothFilter.h"
 #include "Table.h"
+#include "TeXTableSettings.h"
 #include "core/Project.h"
 #include "core/column/Column.h"
 
@@ -47,6 +48,8 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSpinBox>
+#include <QStatusBar>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTextEdit>
@@ -1695,6 +1698,107 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
                       << kissingerPeak223(p.first) << ")\n";
             check223(std::abs(p.second - kissingerPeak223(p.first)) < 1.5, "223ab: noisy peak");
         }
+    }
+
+    // 223ac: an analysis of selected rows does not take the rows between two selected blocks
+    //        without a word; a plot says that it shows them, and an export leaves them out.
+    {
+        Table *t = mw->newTable(QStringLiteral("T223ac"), 16, 2);
+        for (int i = 0; i < 16; ++i) {
+            t->setCell(i, 0, i + 1.0);
+            t->setCell(i, 1, i < 4 || i > 9 ? 2.0 * (i + 1) : -50.0 + i * i);
+        }
+        auto select = [&](bool gap) {
+            mw->activateSubWindow(t);
+            pump223();
+            t->deselectAll();
+            t->setCellsSelected(0, 0, 3, 1);
+            if (gap) {
+                auto *view = t->findChild<QTableView *>();
+                const QAbstractItemModel *m = view->model();
+                view->selectionModel()->select(
+                        QItemSelection(m->index(10, 0), m->index(13, 1)),
+                        QItemSelectionModel::Select);
+            }
+            mw->statusBar()->clearMessage();
+        };
+        auto hint = [&]() { return mw->statusBar()->currentMessage(); };
+        const QString rows = QStringLiteral("5-10");
+
+        select(true);
+        check223(t->selectedRowCount(false) == 8, "223ac: two blocks selected");
+        int windows = mw->windowsList().size();
+        mw->quickLinearFitSelection();
+        check223(mw->windowsList().size() == windows && hint().contains(rows),
+                 "223ac: Quick Linear Fit refuses two blocks");
+        select(true);
+        mw->showExpDecayDialog();
+        check223(mw->windowsList().size() == windows && hint().contains(rows),
+                 "223ac: a fit dialog refuses two blocks");
+        for (QWidget *w : QApplication::topLevelWidgets()) {
+            if (w->isVisible() && w->inherits("ExpDecayDialog"))
+                w->close();
+        }
+        select(true);
+        mw->showPeakAnalyzerDialog();
+        check223(mw->windowsList().size() == windows && hint().contains(rows),
+                 "223ac: the Peak Analyzer refuses two blocks");
+        for (bool gap : { false, true }) {
+            select(gap);
+            LinearFitXDialog dlg(mw, nullptr, t);
+            dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+            dlg.show();
+            auto *note = dlg.findChild<QLabel *>(QStringLiteral("xfRowsNote_LinearFit"));
+            check223(note && note->isVisible() == gap && note->text().contains(rows) == gap,
+                     "223ac: the dialog says which rows it adds");
+            auto *to = dlg.findChild<QSpinBox *>(QStringLiteral("xfRowToSpin_LinearFit"));
+            check223(to && to->value() == (gap ? 14 : 4), "223ac: rows of the dialog");
+            if (note && to)
+                to->setValue(3);
+            check223(note && !note->isVisible(), "223ac: no note for rows the user has chosen");
+        }
+        // the last analysis again, without its dialog
+        RecalcManager::recordLastAnalysisTool(QStringLiteral("LinearFit"), QVariantMap());
+        select(true);
+        windows = mw->windowsList().size();
+        mw->runLastAnalysisDialog();
+        check223(mw->windowsList().size() == windows && hint().contains(rows),
+                 "223ac: Repeat Last Analysis refuses two blocks");
+
+        select(false);
+        mw->quickLinearFitSelection();
+        MultiLayer *ml = qobject_cast<MultiLayer *>(mw->activeWindow());
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g && g->curves() >= 2 && g->curve(0)->dataSize() == 4
+                         && !hint().contains(rows),
+                 "223ac: one block is fitted");
+
+        select(true);
+        ml = mw->plotColumnsFromTable(t, Graph::Scatter);
+        check223(ml && ml->activeGraph() && ml->activeGraph()->curve(0)->dataSize() == 14
+                         && hint().contains(rows),
+                 "223ac: a plot says that it shows the rows between");
+
+        QTemporaryDir dir;
+        auto lines = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        };
+        select(true);
+        TeXTableSettings tex;
+        const QString texPath = dir.filePath(QStringLiteral("rows.tex"));
+        check223(t->d_future_table->export_to_TeX(texPath, tex)
+                         && lines(texPath).contains(QLatin1String("11 & 22"))
+                         && !lines(texPath).contains(QLatin1String("5 & -34")),
+                 "223ac: TeX export");
+        const QString csvPath = dir.filePath(QStringLiteral("rows.csv"));
+        check223(t->exportASCII(csvPath, QStringLiteral(","), false, true)
+                         && lines(csvPath).split(QLatin1Char('\n'), Qt::SkipEmptyParts).size() == 8
+                         && !lines(csvPath).contains(QLatin1String("5,-34")),
+                 "223ac: ASCII export");
+        check223(t->exportASCII(csvPath, QStringLiteral(","), false, false)
+                         && lines(csvPath).split(QLatin1Char('\n'), Qt::SkipEmptyParts).size() == 16,
+                 "223ac: ASCII export of the whole table");
     }
 
     if (g223Failures == 0)
