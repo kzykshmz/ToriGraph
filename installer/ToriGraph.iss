@@ -91,6 +91,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; Remove legacy scidavis.exe duplicate left by older installations.
 Type: files; Name: "{app}\scidavis.exe"
+; Remove the SDK wheels of other versions: install-python-sdk.ps1 takes the newest one it finds.
+Type: files; Name: "{app}\python\wheels\torigraph-*.whl"
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

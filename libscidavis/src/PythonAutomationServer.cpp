@@ -407,6 +407,10 @@ QString pyFormatNum(double v)
 
 } // namespace
 
+//! Regression-test hook (declared by the test program): when set, it receives the message about
+//! every parameter that was ignored, so that a test cannot pass on a setting it never made.
+QStringList *torigraphIgnoredParamsForTesting = nullptr;
+
 namespace rpc_internal {
 
 [[noreturn]] void throwInvalidParamsWithAvailable(const QString &msg,
@@ -1545,7 +1549,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "plot.stacked_bars", "plot",
       "Session.plot_stacked_bars(table=None, x_col=None, y_cols=None, *, horizontal=False, percent_100=False, legend=True)",
       "Create a stacked vertical or horizontal bar/column chart (supports text category X columns). percent_100=True draws the shares on an axis of exactly 0..100 % with the legend outside the frame; legend=False hides the legend.",
-      "table:str=''; x_col:int|str=null; y_cols:list=null; horizontal:bool=false; percent_100:bool=false; bar_gap:int=25; bar_offset:int=0; legend:bool=true; graph_name:str=''; y_err_col:int|str=null; y_err_cols:list=null; alpha:float=null; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; x_col:int|str=null; y_cols:list=null; horizontal:bool=false; percent_100:bool=false; bar_gap:int=25; bar_offset:int=0; legend:bool=true; graph_name:str=''; y_err_col:int|str=null; y_err_cols:list=null; alpha:float=null; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_stacked_bars(tbl, 'Sample', ['PhaseA', 'PhaseB'], percent_100=True)" },
     { "plot.add_curve", "plot",
       "GraphProxy.add_curve(table, y_col, *, x_col=None, style='line_symbol', layer=None, right_axis=False, color=None, lw=None, ls=None, marker=None, ms=None, symbol_skip=None)",
@@ -1563,45 +1567,45 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "plot.double_y", "plot",
       "Session.plot_double_y(table=None, x_col=None, y_left_col=None, y_right_col=None, *, graph_name=None)",
       "Create a dual-Y-axis plot with left and right Y curves.",
-      "table:str=''; x_col:int|str=null; y_left_col:int|str=null; y_right_col:int|str=null; graph_name:str=''; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; x_col:int|str=null; y_left_col:int|str=null; y_right_col:int|str=null; graph_name:str=''; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_double_y(tbl, 'Time', 'Temp', 'Load')" },
     { "plot.waterfall", "plot",
       "Session.plot_waterfall(table=None, *, x_col=None, y_cols=None, offset_x=0.0, offset_y=15.0)",
       "Create an offset waterfall multi-curve plot (e.g. XRD / Raman temperature series, top-to-bottom legend order).",
-      "table:str=''; x_col:int|str=null; y_cols:list=null; offset_x:float=0.0; offset_y:float=15.0; x_offset_pct:float=0.0; y_offset_pct:float=15.0; normalize:bool=false; graph_name:str=''; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; x_col:int|str=null; y_cols:list=null; offset_x:float=0.0; offset_y:float=15.0; x_offset_pct:float=0.0; y_offset_pct:float=15.0; normalize:bool=false; graph_name:str=''; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_waterfall(tbl, x_col='TwoTheta', y_cols=['300K', '500K', '700K'])" },
     { "plot.histogram", "plot",
       "Session.plot_histogram(table=None, col=None, *, bins=None, bin_size=None, stacked=False, overlay_pdf=False, graph_name=None)",
       "Plot a frequency histogram from one or more numeric columns with optional custom bins, stacked panels, and Normal PDF overlay.",
-      "table:str=''; col:int|str=null; cols:list=null; bins:int=null; bin_size:float=null; bin_min:float=null; bin_max:float=null; stacked:bool=false; overlay_pdf:bool|str=false; graph_name:str=''; legend:bool=null; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; col:int|str=null; cols:list=null; bins:int=null; bin_size:float=null; bin_min:float=null; bin_max:float=null; stacked:bool=false; overlay_pdf:bool|str=false; graph_name:str=''; legend:bool=null; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_histogram(tbl, 'GrainSize_um', bins=20, overlay_pdf=True)" },
     { "plot.box", "plot",
       "Session.plot_box(table=None, cols=None, *, notched=False, whisker_mode='1.5iqr', show_points=False, graph_name=None)",
       "Create a statistical box-and-whisker plot across one or more columns.",
-      "table:str=''; cols:list=null; notched:bool=false; whisker_mode:str='1.5iqr'[1.5iqr|sd|se|minmax|p5_95|p10_90|p1_99]; show_points:bool=false; graph_name:str=''; graph:str=''; layer:int=null; legend:bool=null; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; cols:list=null; notched:bool=false; whisker_mode:str='1.5iqr'[1.5iqr|sd|se|minmax|p5_95|p10_90|p1_99]; show_points:bool=false; graph_name:str=''; graph:str=''; layer:int=null; legend:bool=null; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_box(tbl, ['BatchA', 'BatchB'])" },
     { "plot.violin", "plot",
       "Session.plot_violin(table=None, cols=None, *, show_points=True, graph_name=None)",
       "Create a kernel-density violin plot across numeric columns.",
-      "table:str=''; cols:list=null; show_points:bool=true; graph_name:str=''; graph:str=''; layer:int=null; legend:bool=null; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; cols:list=null; show_points:bool=true; graph_name:str=''; graph:str=''; layer:int=null; legend:bool=null; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_violin(tbl, ['BatchA', 'BatchB'])" },
     { "plot.pareto", "plot",
       "Session.plot_pareto(table=None, category_col=None, value_col=None, *, graph_name=None)",
       "Create a sorted Pareto bar + cumulative percentage curve chart with category X labels.",
-      "table:str=''; category_col:int|str=null; value_col:int|str=null; graph_name:str=''; show_80_line:bool=true; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; category_col:int|str=null; value_col:int|str=null; graph_name:str=''; show_80_line:bool=true; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_pareto(tbl, 'DefectType', 'Count')" },
     { "plot.qq", "plot", "Session.plot_qq(table=None, col=None, *, graph_name=None)",
       "Create a Normal Q-Q probability plot for a numeric column.",
-      "table:str=''; col:int|str=null; graph_name:str=''; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; col:int|str=null; graph_name:str=''; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_qq(tbl, 'Strength')" },
     { "plot.pie", "plot", "Session.plot_pie(table=None, col=None, *, label_col=None, graph_name=None)",
       "Create a 2D pie chart from positive numeric values.",
-      "table:str=''; col:int|str=null; label_col:int|str=null; graph_name:str=''; legend:bool=null; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; col:int|str=null; label_col:int|str=null; graph_name:str=''; legend:bool=null; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_pie(tbl, 'Fraction')" },
     { "plot.vectors", "plot",
       "Session.plot_vectors(table=None, x_col=None, y_col=None, u_col=None, v_col=None, *, mode='xyxy')",
       "Create a 2D vector field plot ('xyxy' endpoints or 'xyam' angle/magnitude).",
-      "table:str=''; x_col:int|str=null; y_col:int|str=null; u_col:int|str=null; v_col:int|str=null; mode:str='xyxy'[xyxy|xyam]; color:str=''; lw:float=null; head_length:int=null; head_angle:int=null; graph_name:str=''; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; x_col:int|str=null; y_col:int|str=null; u_col:int|str=null; v_col:int|str=null; mode:str='xyxy'[xyxy|xyam]; color:str=''; lw:float=null; head_length:int=null; head_angle:int=null; graph_name:str=''; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_vectors(tbl, 'X', 'Y', 'X2', 'Y2', mode='xyxy')" },
     { "plot.ternary", "plot",
       "Session.plot_ternary(table, a_col=0, b_col=1, c_col=2, *, graph_name=None)",
@@ -1611,17 +1615,17 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "plot.polar", "plot",
       "Session.plot_polar(table=None, theta_col=0, r_cols=None, *, theta_in_radians=False, graph_name=None)",
       "Create a 2D polar coordinate plot (theta, r) with circular radial & angular grid rings.",
-      "table:str=''; theta_col:int|str=null; r_col:int|str=null; r_cols:list=null; theta:list[float]=null; r:list[float]=null; theta_in_radians:bool=false; radians:bool=false; style:str='line'[line|scatter|line_symbol]; color:str=''; lw:float=null; graph_name:str=''; ls:str|int=null; marker:str|int=null; ms:float=null; symbol_skip:int=null; symbol_hollow:bool=null; alpha:float=null; label:str=null; title:str=null; xlabel:str=null; ylabel:str=null",
+      "table:str=''; theta_col:int|str=null; r_col:int|str=null; r_cols:list=null; theta:list[float]=null; r:list[float]=null; theta_in_radians:bool=false; radians:bool=false; style:str='line'[line|scatter|line_symbol]; color:str=''; lw:float=null; graph_name:str=''; ls:str|int=null; marker:str|int=null; ms:float=null; symbol_skip:int=null; symbol_hollow:bool=null; alpha:float=null; label:str=null; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_polar(tbl, 'Angle_deg', 'Gain')" },
     { "plot.function", "plot",
       "Session.plot_function(formula, *, x_min=0.0, x_max=10.0, points=200, type='normal')",
       "Plot an analytical 2D function f(x), parametric [x(t), y(t)], or polar r(t).",
-      "formula:str|list*; x_min:float=0.0; x_max:float=10.0; points:int=200; type:str='normal'[normal|parametric|polar]; variable:str='x'; graph:str=''; graph_name:str=''; layer:int=null; color:str=null; lw:float=null; ls:str|int=null; marker:str|int=null; ms:float=null; symbol_skip:int=null; symbol_hollow:bool=null; alpha:float=null; label:str=null; title:str=null; xlabel:str=null; ylabel:str=null",
+      "formula:str|list*; x_min:float=0.0; x_max:float=10.0; points:int=200; type:str='normal'[normal|parametric|polar]; variable:str='x'; graph:str=''; graph_name:str=''; layer:int=null; color:str=null; lw:float=null; ls:str|int=null; marker:str|int=null; ms:float=null; symbol_skip:int=null; symbol_hollow:bool=null; alpha:float=null; label:str=null; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_function('sin(x)/x', x_min=0.1, x_max=20.0)" },
     { "plot.matrix", "plot",
       "Session.plot_matrix(matrix=None, *, style='colormap', palette='viridis', colormap=None, levels=None)",
       "Plot a 2D Matrix as a colormap heatmap, contour map, or grayscale image.",
-      "matrix:str=''; style:str='colormap'[colormap|contour|grayscale]; palette:str='viridis'; colormap:str=''; levels:int=null; use_colormap_pen:bool=null; show_colorbar:bool=true; colorbar_title:str=''; graph_name:str=''; reverse:bool=null; graph:str=''; layer:int=null; title:str=null; xlabel:str=null; ylabel:str=null",
+      "matrix:str=''; style:str='colormap'[colormap|contour|grayscale]; palette:str='viridis'; colormap:str=''; levels:int=null; use_colormap_pen:bool=null; show_colorbar:bool=true; colorbar_title:str=''; graph_name:str=''; reverse:bool=null; graph:str=''; layer:int=null; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_matrix(m, style='colormap', palette='viridis')" },
     { "plot.3d_matrix", "plot", "Session.plot_3d_matrix(matrix=None, *, style='surface')",
       "Create an interactive 3D surface/mesh/bars plot from a Matrix.",
@@ -2432,13 +2436,13 @@ RpcAnswer::RpcAnswer(ApplicationWindow *app, const QString &method, const QJsonO
     for (auto it = params.constBegin(); it != params.constEnd(); ++it) {
         if (it.value().isNull() || known.contains(it.key()) || aliases.contains(it.key()))
             continue;
-        d_param_warnings.append(
-                known.isEmpty()
-                        ? QStringLiteral("'%1' was ignored: %2 has no parameters.")
-                                  .arg(it.key(), method)
-                        : QStringLiteral("'%1' was ignored: it is not a parameter of %2 "
-                                         "(parameters: %3).")
-                                  .arg(it.key(), method, known.join(QStringLiteral(", "))));
+        const QString message = known.isEmpty()
+                ? QStringLiteral("'%1' was ignored: %2 has no parameters.").arg(it.key(), method)
+                : QStringLiteral("'%1' was ignored: it is not a parameter of %2 (parameters: %3).")
+                          .arg(it.key(), method, known.join(QStringLiteral(", ")));
+        d_param_warnings.append(message);
+        if (torigraphIgnoredParamsForTesting)
+            torigraphIgnoredParamsForTesting->append(message);
     }
 }
 

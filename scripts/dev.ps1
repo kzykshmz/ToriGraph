@@ -30,6 +30,7 @@ param(
     [int]$Jobs = 8,
     [switch]$TestOnly,
     [switch]$NoBuild,
+    [switch]$Slow,
     [switch]$Notify
 )
 
@@ -453,11 +454,14 @@ switch ($Action) {
     "py-test" {
         Set-QtRuntimeEnv
         $exePath = Join-Path $resolvedBuildDir "scidavis\ToriGraph.exe"
-        if (Test-Path $exePath) {
-            $env:TORIGRAPH_EXE = (Resolve-Path $exePath).Path
+        if (-not (Test-Path $exePath)) {
+            throw "ToriGraph.exe not found at $exePath (run 'dev.ps1 build' first)."
         }
+        $env:TORIGRAPH_EXE = (Resolve-Path $exePath).Path
+        # -Slow (used by gate) adds the long end-to-end tests; one of them opens a window.
+        $select = if ($Slow) { @() } else { @("-m", "not slow") }
         Invoke-Checked "Run Python SDK Tests (pytest -n auto)" {
-            python -m pytest python/tests -m "not slow" -n auto --dist loadfile
+            python -m pytest python/tests @select -n auto --dist loadfile
         }
     }
     "smoke" {
@@ -548,7 +552,7 @@ switch ($Action) {
         } else {
             & $PSCommandPath test -NoBuild -BuildDir $resolvedBuildDir
         }
-        & $PSCommandPath py-test -BuildDir $resolvedBuildDir
+        & $PSCommandPath py-test -BuildDir $resolvedBuildDir -Slow
     }
     "gate-parallel" {
         $swGate = [System.Diagnostics.Stopwatch]::StartNew()

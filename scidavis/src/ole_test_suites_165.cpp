@@ -982,8 +982,8 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
         req[QStringLiteral("method")] = QStringLiteral("plot.stacked_bars");
         req[QStringLiteral("params")] = QJsonObject {
             { QStringLiteral("table"), rpcTbl->name() },
-            { QStringLiteral("x"), QStringLiteral("Cat") },
-            { QStringLiteral("ys"), QJsonArray { QStringLiteral("A"), QStringLiteral("B") } },
+            { QStringLiteral("x_col"), QStringLiteral("Cat") },
+            { QStringLiteral("y_cols"), QJsonArray { QStringLiteral("A"), QStringLiteral("B") } },
             { QStringLiteral("percent_100"), true }
         };
         const QJsonObject resp = srv.handleRpcRequest(req);
@@ -1062,8 +1062,8 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
             const QJsonObject pResp = callRpc(
                     QStringLiteral("plot.xy"),
                     QJsonObject { { QStringLiteral("table"), t->name() },
-                                  { QStringLiteral("x"), QStringLiteral("X") },
-                                  { QStringLiteral("ys"),
+                                  { QStringLiteral("x_col"), QStringLiteral("X") },
+                                  { QStringLiteral("y_cols"),
                                     QJsonArray { QStringLiteral("Flow Stress - A") } } });
             CHECK165(pResp.contains(QStringLiteral("result")), "165n: plot.xy RPC failed");
             srcNames.append(pResp.value(QStringLiteral("result"))
@@ -1288,8 +1288,8 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
             const QJsonObject pResp = callRpc(
                     QStringLiteral("plot.xy"),
                     QJsonObject { { QStringLiteral("table"), t->name() },
-                                  { QStringLiteral("x"), QStringLiteral("X") },
-                                  { QStringLiteral("ys"),
+                                  { QStringLiteral("x_col"), QStringLiteral("X") },
+                                  { QStringLiteral("y_cols"),
                                     QJsonArray {
                                             QStringLiteral("DerivedProps_Stress_MPa_MeanCurve"),
                                             QStringLiteral(
@@ -1579,8 +1579,8 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
         const QJsonObject xyResp = callRpc(
                 QStringLiteral("plot.xy"),
                 QJsonObject { { QStringLiteral("table"), xyTbl->name() },
-                              { QStringLiteral("x"), QStringLiteral("Temp") },
-                              { QStringLiteral("ys"), QJsonArray { QStringLiteral("Yield") } } });
+                              { QStringLiteral("x_col"), QStringLiteral("Temp") },
+                              { QStringLiteral("y_cols"), QJsonArray { QStringLiteral("Yield") } } });
         const QString gXY = xyResp.value(QStringLiteral("result"))
                                     .toObject()
                                     .value(QStringLiteral("name"))
@@ -1608,8 +1608,8 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
         const QJsonObject stResp = callRpc(
                 QStringLiteral("plot.stacked_bars"),
                 QJsonObject { { QStringLiteral("table"), stTbl->name() },
-                              { QStringLiteral("x"), QStringLiteral("Batch") },
-                              { QStringLiteral("ys"),
+                              { QStringLiteral("x_col"), QStringLiteral("Batch") },
+                              { QStringLiteral("y_cols"),
                                 QJsonArray { QStringLiteral("Alpha"), QStringLiteral("Beta"),
                                              QStringLiteral("Gamma") } },
                               { QStringLiteral("percent_100"), true } });

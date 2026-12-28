@@ -300,23 +300,24 @@ int runSuite153PlotsLayoutAndOutput(ApplicationWindow * /*mw*/)
             distinctRgb = seenColors.size();
             CHECK153(distinctRgb >= 8, "153c: exported 3D PNG looks like flat/dummy grid");
             // Check colorbar gradient parity (top = high Z redder, bottom = low Z bluer, not solid blue)
-            if (!pngImg.isNull() && pngImg.width() >= 400 && pngImg.height() >= 300) {
-                const double rScale = double(pngImg.width()) / 600.0;
-                const int barW = qMax(14, qRound(16 * rScale));
+            {
                 const int barH = qMax(80, qRound(pngImg.height() * 0.44));
-                const int barX = pngImg.width() - barW - qRound(64 * rScale) + barW / 2;
                 const int barY = (pngImg.height() - barH) / 2;
-                if (barX >= 0 && barX < pngImg.width() && barY + barH - 8 < pngImg.height()) {
-                    const QColor topC = pngImg.pixelColor(barX, barY + barH / 8);
-                    const QColor botC = pngImg.pixelColor(barX, barY + (barH * 7) / 8);
-                    if (topC.isValid() && botC.isValid()
-                        && (topC != QColor(Qt::white) || botC != QColor(Qt::white))) {
-                        CHECK153(topC != botC,
-                                 "153c: colorbar rendered solid uniform color instead of gradient");
-                        CHECK153(topC.red() > topC.blue() && botC.blue() > botC.red(),
-                                 "153c: colorbar Z polarity inverted (expected top red, bottom blue)");
-                    }
+                // The bar is the rightmost coloured thing in the picture (its frame and the
+                // labels are black or grey).
+                QColor topC, botC;
+                int barX = pngImg.width() - 1;
+                for (; barX >= 0; --barX) {
+                    topC = pngImg.pixelColor(barX, barY + barH / 8);
+                    botC = pngImg.pixelColor(barX, barY + (barH * 7) / 8);
+                    if (topC.saturation() > 100 && botC.saturation() > 100)
+                        break;
                 }
+                CHECK153(barX > pngImg.width() * 3 / 4, "153c: no colorbar right of the surface");
+                CHECK153(topC != botC,
+                         "153c: colorbar rendered solid uniform color instead of gradient");
+                CHECK153(topC.red() > topC.blue() && botC.blue() > botC.red(),
+                         "153c: colorbar Z polarity inverted (expected top red, bottom blue)");
             }
             const QFileInfo pdfInfo(pdfPath);
             CHECK153(pdfInfo.exists() && pdfInfo.size() > 3000,

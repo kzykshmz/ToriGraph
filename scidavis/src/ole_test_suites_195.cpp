@@ -187,9 +187,7 @@ int runSuite195DateTimeAndZoomInsetAutoLayout(ApplicationWindow * /*mw*/)
                                QJsonObject { { QStringLiteral("table"), tDt->name() },
                                              { QStringLiteral("col"), QStringLiteral("Datetime") },
                                              { QStringLiteral("data"), times },
-                                             { QStringLiteral("mode"), QStringLiteral("datetime") },
-                                             { QStringLiteral("format"),
-                                               QStringLiteral("yyyy-MM-dd HH:mm") } })
+                                             { QStringLiteral("mode"), QStringLiteral("datetime") } })
                               .contains(QStringLiteral("error")),
                      "a: set_column_data Datetime failed");
             CHECK195(!rpc.call(QStringLiteral("table.set_column_data"),

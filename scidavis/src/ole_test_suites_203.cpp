@@ -569,8 +569,7 @@ void run203cLabSlideDateTimeAxisTitleClip()
              QJsonObject{ { QStringLiteral("table"), tblName },
                           { QStringLiteral("col"), QStringLiteral("Time") },
                           { QStringLiteral("data"), times },
-                          { QStringLiteral("mode"), QStringLiteral("datetime") },
-                          { QStringLiteral("format"), QStringLiteral("yyyy-MM-dd HH:mm") } });
+                          { QStringLiteral("mode"), QStringLiteral("datetime") } });
     rpc.call(QStringLiteral("table.set_column_data"),
              QJsonObject{ { QStringLiteral("table"), tblName },
                           { QStringLiteral("col"), QStringLiteral("Temp") },

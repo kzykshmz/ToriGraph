@@ -14,6 +14,12 @@
 #include <QSettings>
 #include <QTextBrowser>
 
+#include <clocale>
+
+#ifdef ORIGIN_IMPORT
+#include "importOPJ.h"
+#endif
+
 namespace {
 int g230Failures = 0;
 
@@ -62,6 +68,43 @@ void runManualOption230a()
     for (const char *scheme : { "file", "https" })
         QDesktopServices::unsetUrlHandler(QString::fromLatin1(scheme));
 }
+
+//! 230b: liborigin opens an .opj by its narrow name. A name outside the Windows code page was
+//! copied to %TEMP% for it, but the import failed when %TEMP% was outside the code page as well
+//! (a Japanese user name on an English Windows).
+void runOpjOutsideCodePage230b(ApplicationWindow *mw)
+{
+#ifdef ORIGIN_IMPORT
+    const QString source = QFileInfo(QString::fromLocal8Bit(__FILE__))
+                                   .dir()
+                                   .filePath(QStringLiteral("../../test/USstates.opj"));
+    QTemporaryDir dir;
+    // no Windows code page has all of these letters
+    const QString foreign = dir.path()
+            + QString::fromUtf8("/Zo\xC3\xAB \xED\x95\x9C\xEA\xB8\x80 \xE6\x97\xA5");
+    const QString copy = foreign + QStringLiteral("/US.opj");
+    check230(QDir().mkpath(foreign) && QFile::copy(source, copy), "b: test file");
+    const QVariant prevNonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", true);
+    const QByteArray prevCType = setlocale(LC_CTYPE, nullptr);
+    const std::wstring prevTemp = QDir::toNativeSeparators(QDir::tempPath()).toStdWString();
+    for (const bool foreignTemp : { false, true }) {
+        if (foreignTemp)
+            SetEnvironmentVariableW(L"TMP", QDir::toNativeSeparators(foreign).toStdWString().c_str());
+        for (const QString &path : { source, copy }) {
+            const int windows = mw->windowsList().size();
+            check230(ImportOPJ(mw, path, QString()).error() == 0
+                             && mw->windowsList().size() > windows,
+                     foreignTemp ? "b: .opj not imported with %TEMP% outside the code page"
+                                 : "b: .opj not imported");
+        }
+        if (foreignTemp)
+            SetEnvironmentVariableW(L"TMP", prevTemp.c_str());
+    }
+    qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
+    check230(prevCType == setlocale(LC_CTYPE, nullptr), "b: the import changed the locale");
+#endif
+}
 } // namespace
 
 int runSuite230ReviewAppStartup(ApplicationWindow *mw)
@@ -71,6 +114,7 @@ int runSuite230ReviewAppStartup(ApplicationWindow *mw)
         return 1;
 
     runManualOption230a();
+    runOpjOutsideCodePage230b(mw);
 
     if (g230Failures == 0)
         std::cout << "[PASS] Suite 230 passed.\n";

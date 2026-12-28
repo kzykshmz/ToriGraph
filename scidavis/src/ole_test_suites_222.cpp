@@ -749,23 +749,16 @@ int runSuite222SwarmDeepAuditRegressions(ApplicationWindow *mw)
 
     // 222ab: explin fit plugin accepts valid decaying tails (arg < -700)
     {
-#if defined(__SANITIZE_ADDRESS__)
-        const QString explinPath =
-                QStringLiteral("/home/antigravity/tg-build-asan/fitPlugins/explin/libexplin.so");
-#else
-        const QString explinPath =
-                QStringLiteral("/home/antigravity/tg-build-release/fitPlugins/explin/libexplin.so");
-#endif
-        if (QFile::exists(explinPath)) {
-            QLibrary lib(explinPath);
-            using EvalFn = double (*)(double, double *);
-            auto evalFn = reinterpret_cast<EvalFn>(lib.resolve("function_eval"));
-            CHECK222(evalFn != nullptr, "222ab: explin function_eval must resolve");
-            double params[3] = { 1.0, 1.0, 1.0 };
-            const double val = evalFn(800.0, params);
-            CHECK222(std::isfinite(val) && std::abs(val) < 1e-12,
-                     "222ab: explin at arg=-800 must return finite decaying tail ~0, not NaN");
-        }
+        // built with this program (scidavis/CMakeLists.txt)
+        QLibrary lib(QCoreApplication::applicationDirPath()
+                     + QStringLiteral("/../fitPlugins/explin/explin"));
+        using EvalFn = double (*)(double, double *);
+        auto evalFn = reinterpret_cast<EvalFn>(lib.resolve("function_eval"));
+        CHECK222(evalFn != nullptr, "222ab: explin function_eval must resolve");
+        double params[3] = { 1.0, 1.0, 1.0 };
+        const double val = evalFn(800.0, params);
+        CHECK222(std::isfinite(val) && std::abs(val) < 1e-12,
+                 "222ab: explin at arg=-800 must return finite decaying tail ~0, not NaN");
     }
 
     // 222ac: FFTFilter rejects NaN cutoff/band; boltzmann_df returns GSL_EDOM on overflow

@@ -171,8 +171,8 @@ def test_documented_defaults_are_what_the_server_does(tg_app: tg.Session) -> Non
     )
     for method in ("stats.anova_oneway", "stats.nonparametric"):
         key = "posthoc" if method.endswith("oneway") else "test"
-        omitted = tg_app.call(method, table=t.name, columns=["a", "b", "c"])
-        given = tg_app.call(method, table=t.name, columns=["a", "b", "c"], **{key: _documented(tg_app, method)[key]})
+        omitted = tg_app.call(method, table=t.name, cols=["a", "b", "c"])
+        given = tg_app.call(method, table=t.name, cols=["a", "b", "c"], **{key: _documented(tg_app, method)[key]})
         assert volatile(omitted) == volatile(given), method
 
     x, y = _signal()
@@ -238,7 +238,8 @@ def test_fft2d_axis_of_a_femtosecond_matrix(tg_app: tg.Session) -> None:
     data = [[math.sin(2 * math.pi * j / 4) for j in range(n)] for _ in range(n)]
     ends = []
     for step in (1.0, 1e-16):
-        name = tg_app.call("matrix.create", rows=n, cols=n, data=data)["name"]
+        name = tg_app.call("matrix.create", rows=n, cols=n)["name"]
+        tg_app.call("matrix.set_data", matrix=name, data=data)
         end = (n - 1) * step
         tg_app.call("matrix.set_coordinates", matrix=name, x_min=0, x_max=end, y_min=0, y_max=end)
         ends.append(tg_app.call("matrix.fft2d", matrix=name, shift_center=True)["x_max"] * step)
@@ -287,7 +288,7 @@ def test_gadget_numbers_do_not_depend_on_the_axes(tg_app: tg.Session) -> None:
         g = tg_app.plot_xy(t, x_col="x", y_cols=["y2" if axes == "right" else "y"])
         curve = 0
         if axes == "reversed":
-            g.set_axis("x", min=0, max=101, reversed=True)
+            g.set_axis("x", min=0, max=101, inverted=True)
         elif axes == "log":
             g.set_axis("x", scale="log10")
             g.set_axis("y", scale="log10")

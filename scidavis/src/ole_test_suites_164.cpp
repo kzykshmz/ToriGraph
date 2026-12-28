@@ -931,8 +931,8 @@ int runSuite164SpecDataRegressions(ApplicationWindow *)
         req[QStringLiteral("method")] = QStringLiteral("plot.xy");
         req[QStringLiteral("params")] = QJsonObject {
             { QStringLiteral("table"), QStringLiteral("Paste8Rows") },
-            { QStringLiteral("x"), t->colLabel(0) },
-            { QStringLiteral("ys"), QJsonArray { t->colLabel(1) } }
+            { QStringLiteral("x_col"), t->colLabel(0) },
+            { QStringLiteral("y_cols"), QJsonArray { t->colLabel(1) } }
         };
         const QJsonObject plotResp = srv.handleRpcRequest(req);
         CHECK164(plotResp.contains(QStringLiteral("result")),

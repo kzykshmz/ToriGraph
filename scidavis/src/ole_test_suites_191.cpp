@@ -548,7 +548,7 @@ int runSuite191RecalcChainAndProjectLoadFailure(ApplicationWindow *mw)
                 for (bool appendMode : { false, true }) {
                     QJsonObject params;
                     params[QStringLiteral("path")] = badPath;
-                    params[QStringLiteral("confirm")] = false;
+                    params[QStringLiteral("force")] = true;
                     params[QStringLiteral("append")] = appendMode;
 
                     QElapsedTimer tRpc;

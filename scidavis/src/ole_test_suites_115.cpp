@@ -1327,8 +1327,7 @@ int runSuite115Campaign2SwarmAuditRegressions(ApplicationWindow * /*mw*/)
                     QStringLiteral("curvemath.bragg_convert"),
                     QJsonObject{ { QStringLiteral("table"), QStringLiteral("Bragg115") },
                                  { QStringLiteral("col"), QStringLiteral("TwoTheta") },
-                                 { QStringLiteral("from"), QStringLiteral("2theta") },
-                                 { QStringLiteral("to"), QStringLiteral("d") },
+                                 { QStringLiteral("mode"), QStringLiteral("2theta_to_d") },
                                  { QStringLiteral("out_col"), QStringLiteral("DOut") } });
             CHECK115(Rpc115::ok(rBr)
                              && tbr->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric

@@ -359,6 +359,8 @@ if( WIN32 )
   )
   add_executable( scidavis_ole_test ${OLE_TEST_SRCS} "${RESOURCES}" )
   target_link_libraries( scidavis_ole_test libscidavis )
+  # Suites 222 and 223 load this fit plugin.
+  add_dependencies( scidavis_ole_test explin )
   target_include_directories( scidavis_ole_test PRIVATE "${CMAKE_BINARY_DIR}/libscidavis/libscidavis_autogen/include" "${CMAKE_SOURCE_DIR}/libscidavis/src" )
   if( TORIGRAPH_ENABLE_PCH )
     target_precompile_headers( scidavis_ole_test PRIVATE

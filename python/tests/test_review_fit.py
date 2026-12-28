@@ -662,7 +662,7 @@ UNIT_CASES = [
     _model("PseudoVoigt1", "peak", {"y0": Y, "A": XY, "xc": X, "w": X}),
     _model("LogNormal", "lognormal", {"y0": Y, "A": XY, "xc": X, "w": ONE}),
     _model("ExpDec1", "dec", {"y0": Y, "A": Y, "t": X}),
-    _model("ExpDec1", "dec", {"y0": Y, "A": Y, "t": X}, algorithm="simplex", max_iterations=2000),
+    _model("ExpDec1", "dec", {"y0": Y, "A": Y, "t": X}, algorithm="simplex", max_iter=2000),
     _model("ExpDec1", "dec", {"y0": Y, "A": Y, "t": X}, weighting="statistical"),
     _model("ExpDec2", "dec2", {"y0": Y, "A1": Y, "t1": X, "A2": Y, "t2": X}),
     _model("ExpGrow1", "grow", {"y0": Y, "A": Y, "t": X}),
@@ -976,7 +976,7 @@ def test_surface_fit_on_a_line_of_points_is_not_converged(tg_app):
     a = [0.5 * i for i in range(30)]
     t = _table(tg_app, X=a, Y=a, Z=[v + 0.1 * rng.gauss(0, 1) for v in a])
     kw = dict(table=t, x_col="X", y_col="Y", z_col="Z")
-    for model in ({"model": "plane"}, {"model": "custom", "formula": "z0+a*x+b*y", "param_names": ["z0", "a", "b"]}):
+    for model in ({"model": "plane"}, {"model": "custom", "formula": "z0+a*x+b*y"}):
         res = tg_app.fit_surface_3d(**model, **kw)
         assert not res["converged"], res
         assert res["errors"]["a"] is None and res["errors"]["b"] is None, res
@@ -1519,6 +1519,10 @@ def parameters_read_by_the_server():
     key = re.compile(
         r'\bparams\s*(?:,|\.(?:value|contains)\()\s*QStringLiteral\(\s*"(\w+)"\s*\)'
     )
+    # Local functions that read the parameter whose name they are given
+    by_name = re.compile(
+        r"\bauto (\w+) = \[[^\]]*\]\([^)]*\bconst QString &(\w+)\) \{(?=[^{}]*\bparams\.(?:value|contains)\(\2\))"
+    )
     # Functions that read parameters for several methods, and what they read
     helper = re.compile(r"\n[\w:<>&* ]*?\b(\w+)\([^;{}]*QJsonObject &params\b[^;{}]*\)\n\{\n.*?\n\}", re.S)
     bodies = {
@@ -1530,6 +1534,8 @@ def parameters_read_by_the_server():
 
     def keys(body, seen=()):
         found = set(key.findall(body))
+        for name, _ in by_name.findall(body):
+            found |= set(re.findall(rf'\b{name}\([^;]*?QStringLiteral\("(\w+)"\)\)', body))
         for name in set(bodies) - set(seen):
             if re.search(rf"\b{name}\([^;]*?\bparams\b", body):
                 found |= keys(bodies[name], (*seen, name))
