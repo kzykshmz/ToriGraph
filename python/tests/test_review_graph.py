@@ -1759,3 +1759,39 @@ def test_older_polar_graph_with_a_table_curve(rt: RoundTrip) -> None:
     _as_older_version(rt.path, (r'(<ToriPolarSeries[^>]*?) idx="\d+"', r"\1"))
     rt.app.open_project(str(rt.path), force=True)
     assert state() == before
+
+
+def test_page_size_leaves_the_final_layout(rt: RoundTrip, tmp_path: Path) -> None:
+    """R7-regrdraw-3: with a fixed value axis the names were turned only by the first export,
+    which made the frame smaller and the saved project modified."""
+    app = rt.app
+    app.create_table("Cn", data={"c": LONG_NAMES, "y": [1, 2, 3, 4, 55], "y2": [2, 3, 4, 3, 2]})
+    app.save_project(str(tmp_path / "table.sciprj"))
+
+    def stacked() -> tg.GraphProxy:
+        return app.plot_stacked_bars("Cn", "c", ["y", "y2"], graph_name="g")
+
+    def fixed_axis() -> tg.GraphProxy:
+        g = app.plot_bars("Cn", "c", ["y"], horizontal=False, graph_name="g")
+        g.set_axis("y", min=0, max=80)
+        return g
+
+    def state() -> Any:
+        layer = app.call("graph.inspect", graph="g")["layers"][0]
+        angle = layer["axes"]["x"]["label_rotation"]
+        return layer["layer_rect_px"], layer["canvas_rect_px"], angle
+
+    seen = set()
+    for plot in (stacked, fixed_axis):
+        for width in (60, 90, 140, 200, 320):
+            for frame in ({}, {"frame_width": 40, "frame_height": 30}):
+                g = plot()
+                g.set_page_size(width, 0.8 * width, **frame)
+                shown = state()
+                seen.add(shown[2])
+                app.save_project(str(rt.path))
+                g.export(tmp_path / "x.png", dpi=70)
+                assert state() == shown, (plot.__name__, width, frame)
+                # refused if the export had modified the project
+                app.open_project(str(tmp_path / "table.sciprj"))
+    assert seen >= {-35, -90}

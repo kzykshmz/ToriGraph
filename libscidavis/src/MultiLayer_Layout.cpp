@@ -955,10 +955,12 @@ void MultiLayer::arrangeLayers(bool fit, bool userSize)
             bool autoscaled = false;
             for (int a = 0; a < QwtPlot::axisCnt; ++a)
                 autoscaled = autoscaled || plot->axisAutoScale(a);
-            if (autoscaled) {
-                const CanvasPaintPause noPainting(plot);
+            // so do the angles of category names
+            const CanvasPaintPause noPainting(plot);
+            if (autoscaled)
                 plot->replot();
-            }
+            else
+                changed = g->fitCategoryLabels() || changed;
             changed = changed || plot->plotLayout()->canvasRect().size() != frame;
         }
         if (!changed)
