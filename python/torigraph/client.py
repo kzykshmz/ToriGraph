@@ -1888,6 +1888,11 @@ class TableProxy:
         start_row: Optional[int] = None,
         end_row: Optional[int] = None,
     ) -> List[Any]:
+        """Values of a column; an empty cell is ``None``.
+
+        With ``include_masked=False`` a masked cell is ``None`` as well, so that the rows stay
+        aligned with those of the other columns.
+        """
         eff_inc_mask: Optional[bool] = (
             False if not include_masked else (None if compact else True)
         )
@@ -2889,14 +2894,19 @@ class GraphProxy:
     def paste_format(
         self,
         layer: Optional[int] = None,
-        scopes: Optional[Sequence[str]] = None,
+        scopes: Optional[Union[str, Sequence[str]]] = None,
     ) -> Dict[str, Any]:
-        """Paste the copied format onto this graph; ``layer=N`` onto that layer only."""
+        """Paste the copied format onto this graph; ``layer=N`` onto that layer only.
+
+        ``scopes`` is one or more of ``"fonts"``, ``"colors"`` (curves and symbols), ``"frame"``
+        (frame and ticks), ``"dimensions"`` (page size), ``"scales"`` (axis ranges), ``"breaks"``
+        (axis breaks and reference lines) and ``"all"``. Without it, the first four are pasted.
+        """
         return self.session.call(
             "graph.paste_format",
             graph=self.name,
             layer=layer,
-            scopes=(list(scopes) if scopes is not None else None),
+            scopes=([scopes] if isinstance(scopes, str) else list(scopes) if scopes is not None else None),
         )
 
     def batch_clone(
@@ -4818,6 +4828,8 @@ class Session:
         **kwargs: Any,
     ) -> TableProxy:
         eff_col_names = col_names if col_names is not None else columns
+        if isinstance(eff_col_names, Mapping):
+            raise TypeError("'columns' takes column names; give the values as data={name: values}")
 
         rows_explicit = False
         if rows is None:
@@ -5565,11 +5577,20 @@ class Session:
 
     def plot_matrix(
         self,
-        matrix: Union[str, MatrixProxy],
+        matrix: Any,
         style: str = "colormap",
         graph_name: Optional[str] = None,
         **kwargs: Any,
     ) -> GraphProxy:
+        """Heat map, contour map or grayscale image of a matrix (RPC ``plot.matrix``).
+
+        ``matrix`` is a :class:`MatrixProxy`, a matrix name, or a 2D array / nested list /
+        DataFrame, which is first copied into a new matrix.
+        """
+        if not isinstance(matrix, (str, MatrixProxy, BatchStepRef)) and (
+            _is_ndarray_like(matrix) or _is_dataframe_like(matrix) or isinstance(matrix, (list, tuple))
+        ):
+            matrix = self.create_matrix(matrix)
         res = self.call(
             "plot.matrix",
             matrix=_name_of(matrix),
@@ -5581,7 +5602,7 @@ class Session:
 
     def plot_heatmap(
         self,
-        matrix: Union[str, MatrixProxy],
+        matrix: Any,
         style: str = "colormap",
         graph_name: Optional[str] = None,
         **kwargs: Any,
@@ -6010,7 +6031,8 @@ class Session:
             table, x_col, y_col: fit worksheet columns instead of a plotted curve.
             init_params: initial values ``{"a": 1.0, ...}``.
             bounds: ``{"a": [lower, upper], ...}`` (``None`` for an open side).
-            fixed: names of parameters held at their initial value.
+            fixed: names of parameters held at their initial value, or ``{name: True}``; the
+                value itself goes into ``init_params``.
             x_min, x_max: fit range in x; a side that is not given is the end of the data.
             max_iter: iteration limit (default 1000); tolerance: default 1e-7.
             points: number of points of the drawn fit curve (default 100); more are used where
@@ -6044,10 +6066,10 @@ class Session:
             when there is something to report (e.g. a parameter that ended on its bound). Unknown
             parameter names in ``init_params`` / ``bounds`` / ``fixed`` raise an invalid-params error.
         """
-        eff_fixed: Optional[Union[List[Any], Dict[str, bool]]] = None
+        eff_fixed: Optional[Union[List[Any], Dict[str, Any]]] = None
         if fixed is not None:
             if isinstance(fixed, Mapping):
-                eff_fixed = {str(k): bool(v) for k, v in fixed.items()}
+                eff_fixed = {str(k): v for k, v in fixed.items()}
             elif isinstance(fixed, str):
                 eff_fixed = [fixed]
             else:
@@ -6386,23 +6408,26 @@ class Session:
         op: Optional[str] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        # Support both curve_eval(op="-", graph=..., curve_a=..., curve_b=...)
-        # and curve_math(g, 'Sample', 'Blank', op='sub')
-        if curve_a is not None or curve_b is not None or isinstance(graph_or_op, GraphProxy):
-            eff_graph = graph if graph is not None else graph_or_op
-            eff_op = op if op is not None else "-"
-        elif isinstance(graph_or_op, str) and graph_or_op in ("+", "-", "*", "/", "add", "sub", "mul", "div", "subtract", "multiply", "divide"):
-            eff_graph = graph
-            eff_op = op if op is not None else graph_or_op
-        else:
-            eff_graph = graph if graph is not None else graph_or_op
-            eff_op = op if op is not None else "-"
+        # curve_eval(g, 'Sample', 'Blank', op='sub'), curve_eval('sub', 'Sample', 'Blank', graph=g)
+        # and curve_eval('sub') for the active graph
+        eff_graph, eff_op = graph, op
+        if graph is not None and isinstance(graph_or_op, str):
+            if op is not None:
+                raise TypeError("curve_eval(): the operation is given twice (first argument and op=)")
+            eff_op = graph_or_op
+        elif graph is None and op is None and isinstance(graph_or_op, str) and (
+            graph_or_op.strip().lower()
+            in ("+", "-", "*", "/", "add", "plus", "sub", "subtract", "minus", "mul", "multiply", "div", "divide")
+        ):
+            eff_op = graph_or_op
+        elif graph is None:
+            eff_graph = graph_or_op
         return self.call(
             "curvemath.eval",
             graph=_name_of(eff_graph),
             curve_a=curve_a,
             curve_b=curve_b,
-            op=eff_op,
+            op=(eff_op if eff_op is not None else "-"),
             **kwargs,
         )
 

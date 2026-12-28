@@ -893,3 +893,220 @@ def test_failed_export_tells_the_reason(tg_app: tg.Session, tmp_path: Path) -> N
     with pytest.raises(tg.RpcError, match="dpi (or less|以下)"):
         tg_app.call("graph.export", graph=g, path=str(tmp_path / "big.png"), dpi=2400)
     tg_app.call("app.new_project", force=True)
+
+
+# --------------------------------------------------------------------------- arguments that were dropped
+
+
+def test_curve_eval_takes_the_operator_first(tg_app: tg.Session) -> None:
+    """The documented call is curve_eval(graph_or_op, curve_a, curve_b, *, graph, op)."""
+    tg_app.call("app.new_project", force=True)
+    t = tg_app.create_table({"x": [1.0, 2.0, 3.0], "p": [6.0, 8.0, 10.0], "q": [2.0, 4.0, 5.0]})
+    g = tg_app.plot_xy(t, "x", ["p", "q"])
+
+    def values(*args: Any, **kwargs: Any) -> List[float]:
+        table, _, column = tg_app.curve_eval(*args, **kwargs)["output_curve"].rpartition("_")
+        out = tg_app.table(table).get_column(column)
+        return [round(out[0], 6), round(out[-1], 6)]
+
+    for op, want in {
+        "add": [8.0, 15.0], "+": [8.0, 15.0], "sub": [4.0, 5.0], "MUL": [12.0, 50.0], "/": [3.0, 2.0],
+    }.items():
+        assert values(op, 0, 1, graph=g) == want, op
+        assert values(op, 0, 1) == want, op  # active graph
+        assert values(g, 0, 1, op=op) == want, op
+        assert values(g.name, 0, 1, op=op) == want, op
+        assert values(op=op, graph=g, curve_a=0, curve_b=1) == want, op
+    assert values(g, 0, 1) == [4.0, 5.0]
+    with pytest.raises(tg.RpcError, match="Unsupported curve math op 'zz'"):
+        tg_app.curve_eval("zz", 0, 1, graph=g)
+    with pytest.raises(TypeError, match="op"):
+        tg_app.curve_eval("add", 0, 1, graph=g, op="mul")
+
+
+def test_curve_names_the_column_of_a_table(tg_app: tg.Session) -> None:
+    """table= with curve=: that Y column is analysed, or the call is refused."""
+    tg_app.call("app.new_project", force=True)
+    x = [float(i) for i in range(1, 11)]
+    data = {"x": x, "y": [2 * v for v in x], "y2": [5 - 3 * v for v in x]}
+
+    def graphs() -> int:
+        return len(tg_app.list_windows("MultiLayer"))
+
+    def slope(t: Any, **kw: Any) -> float:
+        return round(tg_app.fit_linear(table=t, plot_curve=False, **kw)["slope"], 6)
+
+    for plotted in (False, True):
+        t = tg_app.create_table(data, long_names={"y2": "second"})
+        if plotted:
+            g = tg_app.plot_xy(t, "x", ["y", "y2"])
+            g.set_curve_style(1, label="falling")
+        before = graphs()
+        for bad in ("nope", 2, -1):
+            with pytest.raises(tg.RpcError, match="(?i)curve"):
+                tg_app.fit_linear(table=t, curve=bad)
+        with pytest.raises(tg.RpcError, match="y_col"):
+            tg_app.fit_linear(table=t, y_col="y", curve="y2")
+        assert graphs() == before  # nothing was plotted for a refused call
+        assert slope(t) == 2.0
+        assert slope(t, curve="y") == slope(t, curve=0) == 2.0
+        for name in ("y2", f"{t.name}_y2", "Y2", "second", 1):
+            assert slope(t, curve=name) == -3.0, (plotted, name)
+        assert slope(t, curve="y2", x_col="x") == slope(t, curve="y2", y_col="y2") == -3.0
+        assert slope(t, curve=0, y_col="y2") == -3.0
+        if plotted:
+            assert slope(t, curve="falling") == -3.0
+
+
+def test_get_column_can_leave_masked_values_out(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    t = tg_app.create_table({"a": [10.0, 20.0, 30.0, 1000.0, 40.0], "s": list("vwxyz")})
+    t.mask_rows([3])
+    for compact in (False, True):
+        kw: Dict[str, Any] = {"compact": compact}
+        assert t.get_column("a", **kw) == [10.0, 20.0, 30.0, 1000.0, 40.0]
+        # None in its place: the rows stay aligned with the other columns
+        assert t.get_column("a", include_masked=False, **kw) == [10.0, 20.0, 30.0, None, 40.0]
+        assert t.get_column("s", include_masked=False, **kw) == ["v", "w", "x", None, "z"]
+    assert t.get_column("a", include_masked=False, start_row=2) == [30.0, None, 40.0]
+    raw = tg_app.call("table.get_column_data", table=t.name, col="a", include_masked=False)
+    assert raw["masked_rows"] == [3] and "masked" not in raw
+
+
+def test_plot_style_applies_to_every_curve(tg_app: tg.Session) -> None:
+    """color belongs to the same list as lw, ls, marker and ms."""
+    tg_app.call("app.new_project", force=True)
+    t = tg_app.create_table({"x": [10.0, 20.0, 30.0], "y": [1.0, 4.0, 9.0], "z": [3.0, 2.0, 1.0]})
+
+    def styles(g: Any) -> Set[Any]:
+        curves = g.info()["layers"][0]["curves"][:2]
+        assert len(curves) == 2
+        return {(str(c["color"]).lower(), c["line_width"]) for c in curves}
+
+    assert styles(tg_app.plot_xy(t, "x", ["y", "z"], color="#ff0000", lw=3)) == {("#ff0000", 3)}
+    assert styles(tg_app.plot_polar(t, "x", ["y", "z"], color="#ff0000", lw=3)) == {("#ff0000", 3)}
+    assert len(styles(tg_app.plot_xy(t, "x", ["y", "z"], lw=3))) == 2  # automatic colours
+
+
+def test_heatmap_of_a_2d_array(tg_app: tg.Session) -> None:
+    """API.md: "Heat map of a matrix or a 2D array"."""
+    np = pytest.importorskip("numpy")
+    tg_app.call("app.new_project", force=True)
+    want = [[1.0, 2.0, 3.0], [3.0, 4.0, 5.0]]
+    inputs: List[Any] = [np.array(want), want, tuple(tuple(r) for r in want)]
+    for i, data in enumerate(inputs):
+        before = {w["name"] for w in tg_app.list_windows("Matrix")}
+        plot = tg_app.plot_matrix if i % 2 else tg_app.plot_heatmap
+        plot(data, graph_name=f"H{i}")
+        (new,) = {w["name"] for w in tg_app.list_windows("Matrix")} - before
+        assert tg_app.matrix(new).get_data() == want
+    m = tg_app.create_matrix(want, name="Named")
+    count = len(tg_app.list_windows("Matrix"))
+    tg_app.plot_heatmap(m)
+    tg_app.plot_heatmap("Named")
+    assert len(tg_app.list_windows("Matrix")) == count
+    with pytest.raises(tg.RpcError, match="Matrix not found"):
+        tg_app.plot_heatmap("no such matrix")
+
+
+def _api_rows(name: str) -> Dict[str, str]:
+    text = (Path(tg.__file__).parents[1] / name).read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `(?:app|m)\.(\w+)\(.*?</sub> \| (.*) \|$", text, re.M)
+    return {method: description for method, description in rows}
+
+
+@pytest.mark.parametrize("doc", ["API.md", "API.ja.md"])
+def test_api_reference_says_what_these_methods_do(doc: str) -> None:
+    rows = _api_rows(doc)
+    assert "`auto`" in rows["nonparametric"] and "Welch" in rows["nonparametric"]
+    assert 'app.matrix(r["name"])' in rows["fft2d"]
+    assert "`sigma`" in rows["filter2d"]
+
+
+def test_reference_line_refuses_an_unknown_statistic(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    g = tg_app.plot_xy(x=[0.0, 1.0, 2.0, 3.0], y=[0.0, 1.0, 5.0, 10.0])
+    for bad in ("average", "std", "zz"):
+        with pytest.raises(tg.RpcError, match=r"stat_mode '%s' \(expected .*median" % bad):
+            g.add_reference_line(stat_mode=bad)
+    assert not g.info()["layers"][0].get("reference_lines")
+
+    spec = {p["name"]: p for p in tg_app.describe_api("graph.add_reference_line")["params"]}
+    assert spec["stat_mode"]["enum"] == ["constant", "mean", "median", "mean+sd", "mean-sd", "sd", "min", "max"]
+    for word, value in {
+        "constant": 7.0, "mean": 4.0, "Median": 3.0, "min": 0.0, "max": 10.0, "": 7.0,
+        "sd": 4.546061, "Mean+SD": 8.546061, "mean - sd": -0.546061,
+    }.items():
+        g.add_reference_line(7.0, stat_mode=word)
+        line = g.info()["layers"][0]["reference_lines"][-1]
+        assert line["value"] == pytest.approx(value, abs=1e-5), word
+
+
+def test_paste_format_scopes(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    t = tg_app.create_table({"x": [1.0, 2.0, 3.0], "y": [1.0, 4.0, 9.0]})
+    a = tg_app.plot_xy(t, "x", "y", color="#ff0000")
+    b = tg_app.plot_xy(t, "x", "y", color="#00ff00")
+    a.copy_format()
+
+    def color() -> str:
+        return str(b.info()["layers"][0]["curves"][0]["color"]).lower()
+
+    for bad in (["axes"], ["fonts", "colours"], "colours", [1]):
+        with pytest.raises(tg.RpcError, match="scope.*fonts.*breaks"):
+            tg_app.call("graph.paste_format", graph=b.name, scopes=bad)
+    with pytest.raises(tg.RpcError, match="'axes'"):
+        b.paste_format(scopes="axes")
+    for scopes in ("fonts", ["fonts"], ["frame", "scales"], "dimensions"):
+        b.paste_format(scopes=scopes)
+        assert color() == "#00ff00", scopes
+    b.paste_format(scopes="colors")
+    assert color() == "#ff0000"
+    b.set_curve_style(0, color="#00ff00")
+    b.paste_format()
+    assert color() == "#ff0000"
+
+
+def test_unknown_words_of_analysis_options_are_refused(tg_app: tg.Session) -> None:
+    tg_app.call("app.new_project", force=True)
+    x = [i * 0.25 for i in range(64)]
+    y = [2.0 + (v - 8.0) ** 2 * 0.1 + (i % 3) * 0.2 for i, v in enumerate(x)]
+    g = tg_app.plot_xy(x=x, y=[y, y])
+    calls: List[Tuple[str, Dict[str, Any], str, List[Any]]] = [
+        ("analysis.fit_nonlinear", {"model": "Gauss"}, "algorithm",
+         ["", "lm", "LM", "lm_unscaled", "simplex", "nelder_mead"]),
+        ("signal.envelope", {}, "method", ["", "hilbert", "Peak"]),
+        ("signal.wavelet_denoise", {}, "wavelet", ["", "db4", "haar", "Haar"]),
+        ("signal.fsd", {"gamma": 0.5}, "apodization", ["", "bessel", "Gaussian"]),
+        ("graph.set_stack_offsets", {}, "mode", [0, 1, "0", "1", "uniform", "waterfall", "none", ""]),
+    ]
+    for method, base, key, good in calls:
+        for word in good:
+            tg_app.call(method, graph=g.name, **base, **{key: word})
+        with pytest.raises(tg.RpcError, match="'zz' .expected"):
+            tg_app.call(method, graph=g.name, **base, **{key: "zz"})
+    with pytest.raises(tg.RpcError, match="mode"):
+        g.set_stack_offsets(mode=7)
+
+
+def test_fixed_parameters_of_a_fit_take_no_values(tg_app: tg.Session) -> None:
+    """fixed={'a': 0.9} was read as "fixed at the estimated start value"."""
+    tg_app.call("app.new_project", force=True)
+    x = [float(i) for i in range(10)]
+    t = tg_app.create_table({"x": x, "y": [1.0 + 2.0 * v for v in x]})
+    kw: Dict[str, Any] = dict(
+        formula="a+b*x", param_names=["a", "b"], table=t, x_col="x", y_col="y", plot_curve=False
+    )
+    for bad in ({"a": 0.9}, {"a": 0}, [0.9]):
+        with pytest.raises(tg.RpcError, match="'fixed' takes"):
+            tg_app.fit_nonlinear(fixed=bad, **kw)
+    r = tg_app.fit_nonlinear(fixed={"a": True, "b": False}, init_params={"a": 0.9, "b": 1.0}, **kw)
+    assert r["params"]["a"] == pytest.approx(0.9)
+    assert r["params"]["b"] != pytest.approx(1.0)
+
+
+def test_create_table_refuses_values_as_column_names(tg_app: tg.Session) -> None:
+    for key in ("columns", "col_names"):
+        with pytest.raises(TypeError, match="data="):
+            tg_app.create_table(**{key: {"a": [1, 2]}})
+    assert tg_app.create_table(columns=["a", "b"]).info()["cols"] == 2

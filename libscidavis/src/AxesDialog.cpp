@@ -3708,7 +3708,7 @@ void AxesDialog::showAxisFormula(int axis)
     if (!formula.isEmpty()) {
         boxShowFormula->setChecked(true);
         boxFormula->show();
-        boxFormula->setText(formula);
+        boxFormula->setPlainText(formula);
     } else {
         boxShowFormula->setChecked(false);
         boxFormula->clear();
@@ -4982,7 +4982,7 @@ void AxesDialog::onAxesTitlesRowChanged(int row)
         boxShowFormula->setChecked(st.showFormula);
         if (st.showFormula) {
             boxFormula->show();
-            boxFormula->setText(st.formula);
+            boxFormula->setPlainText(st.formula);
         } else {
             boxFormula->clear();
             boxFormula->hide();

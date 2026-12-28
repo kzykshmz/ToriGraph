@@ -95,7 +95,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 | Symbol Skip | draw every n-th symbol | `symbol_skip` | integer | `symbol_skip=10` |
 | Opacity | opacity of the curve | `alpha` | 0 to 1, or 0 to 255 | `alpha=0.5` |
 
-`color`, `lw`, `ls`, `marker`, `ms` and `symbol_skip` can also be given directly to `app.plot_xy(...)` and `g.add_curve(...)`.
+`color`, `lw`, `ls`, `marker`, `ms` and `symbol_skip` can also be given directly to `app.plot_xy(...)` and `g.add_curve(...)`. In `plot_xy` they apply to every curve of the call.
 
 | Change all curves at once | GUI | Python |
 |---|---|---|

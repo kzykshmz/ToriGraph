@@ -1084,6 +1084,20 @@ int resolveCurveIndex(Graph *g, const QJsonObject &params, const QString &key, b
 }
 
 namespace {
+// The option 'key' in lower case, the first of 'words' when it is not given. An unknown word is
+// refused: it used to stand for the default.
+QString optionWord(const QJsonObject &params, const QString &key, const QStringList &words)
+{
+    const QString word = optionalJsonString(params, key).trimmed().toLower();
+    if (word.isEmpty())
+        return words.first();
+    if (!words.contains(word)) {
+        throwInvalidParams(QStringLiteral("Unknown %1 '%2' (expected %3).")
+                                   .arg(key, word, words.join(QLatin1Char('|'))));
+    }
+    return word;
+}
+
 // Two curves of the same Y column that also show the same X column and rows.
 bool plotsSameData(const QwtPlotCurve *a, const QwtPlotCurve *b)
 {
@@ -1306,18 +1320,70 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
                 t->setColPlotDesignation(0, SciDAVis::X);
             }
         }
-        int yIdx = -1;
-        if (params.contains(QStringLiteral("y_col")) && !params.value(QStringLiteral("y_col")).isNull()) {
-            yIdx = resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true);
-        } else {
-            for (int c = 0; c < t->numCols(); ++c) {
-                if (c != xIdx && t->colPlotDesignation(c) == SciDAVis::Y) {
-                    yIdx = c;
-                    break;
+        QList<int> yColumns;
+        for (int c = 0; c < t->numCols(); ++c) {
+            if (c != xIdx && t->colPlotDesignation(c) == SciDAVis::Y)
+                yColumns << c;
+        }
+        if (yColumns.isEmpty())
+            yColumns << (t->numCols() >= 2 ? 1 : 0);
+        const bool newGraph = params.value(QStringLiteral("new_graph")).toBool(false);
+        // 表とともに指定した curve は、その表の Y 列（列の名前、または何番目の Y 列か）を指す。
+        // 以前は読まずに最初の Y 列を解析していた。描く前に確かめ、断るときに図を残さない。
+        const bool hasYCol = params.contains(QStringLiteral("y_col"))
+                && !params.value(QStringLiteral("y_col")).isNull();
+        int yIdx = hasYCol ? resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true)
+                           : yColumns.first();
+        QJsonValue curveSpec = params.value(QStringLiteral("curve"));
+        if (curveSpec.isUndefined() || curveSpec.isNull()
+            || (curveSpec.isString() && curveSpec.toString().trimmed().isEmpty()))
+            curveSpec = params.value(QStringLiteral("curve_index"));
+        if (!curveSpec.isUndefined() && !curveSpec.isNull()) {
+            int curveCol = -1;
+            if (curveSpec.isDouble()) {
+                const int n = parseStrictJsonInt(curveSpec, QStringLiteral("curve"));
+                // 0 is also the only curve of a graph made from y_col
+                curveCol = (n == 0) ? yIdx : yColumns.value(n, -1);
+            } else {
+                curveCol = resolveColumnIndex(t, curveSpec, false);
+            }
+            // the label of a curve that shows a column of this table
+            const QList<MyWidget *> windows =
+                    (curveCol < 0 && curveSpec.isString() && !newGraph) ? app->windowsList()
+                                                                       : QList<MyWidget *>();
+            for (MyWidget *mw : windows) {
+                auto *candMl = qobject_cast<MultiLayer *>(mw);
+                const QList<Graph *> layers = candMl ? candMl->layersList() : QList<Graph *>();
+                for (Graph *lg : layers) {
+                    const int ci = lg ? lg->curveIndexByCustomLabel(curveSpec.toString()) : -1;
+                    const auto *dc =
+                            ci >= 0 ? dynamic_cast<const DataCurve *>(lg->curve(ci)) : nullptr;
+                    if (!dc || dc->table() != t
+                        || (explicitX && dc->xColumnName() != fullColumnName(t, xIdx))
+                        || (hasYCol && dc->yColumnName() != fullColumnName(t, yIdx)))
+                        continue;
+                    outMl = candMl;
+                    outGraph = lg;
+                    outCurveTitle = resolveCurveTitle(lg, params, QStringLiteral("curve"), true);
+                    return;
                 }
             }
-            if (yIdx < 0)
-                yIdx = (t->numCols() >= 2) ? 1 : 0;
+            if (curveCol < 0) {
+                QStringList names;
+                for (int c : yColumns)
+                    names << t->colLabel(c);
+                throwInvalidParamsWithAvailable(
+                        QStringLiteral("Curve '%1' not found: with 'table', 'curve' is a Y column "
+                                       "of '%2' (its name, or its number among the Y columns).")
+                                .arg(curveSpec.toVariant().toString(), t->name()),
+                        names);
+            }
+            if (hasYCol && curveCol != yIdx) {
+                throwInvalidParams(QStringLiteral("'curve' (%1) and 'y_col' (%2) are different "
+                                                  "columns of '%3'; give one of them.")
+                                           .arg(t->colLabel(curveCol), t->colLabel(yIdx), t->name()));
+            }
+            yIdx = curveCol;
         }
         if (t->colPlotDesignation(yIdx) == SciDAVis::noDesignation)
             t->setColPlotDesignation(yIdx, SciDAVis::Y);
@@ -1333,7 +1399,7 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
             const auto *dc = dynamic_cast<const DataCurve *>(lg->curve(ci));
             return dc && dc->table() == t && dc->xColumnName() == wantXFull;
         };
-        if (!params.value(QStringLiteral("new_graph")).toBool(false)) {
+        if (!newGraph) {
             for (MyWidget *mw : app->windowsList()) {
                 if (mw && mw->inherits("MultiLayer")) {
                     auto *candMl = static_cast<MultiLayer *>(mw);
@@ -1357,7 +1423,7 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
             throwRpcRuntime(QStringLiteral("Failed to create plot from table '%1'.").arg(t->name()));
         outGraph = resolveGraphLayer(outMl, params, true);
         enforceArialGraphFonts(outGraph);
-        outCurveTitle = resolveCurveTitle(outGraph, params, QStringLiteral("curve"), true);
+        outCurveTitle = resolveCurveTitle(outGraph, QJsonObject(), QStringLiteral("curve"), true);
         return;
     }
 
@@ -1683,6 +1749,11 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("analysis.fit_nonlinear")) {
+        const QString algo =
+                optionWord(params, QStringLiteral("algorithm"),
+                           { QStringLiteral("lm"), QStringLiteral("lm_unscaled"),
+                             QStringLiteral("simplex"), QStringLiteral("nelder_mead"),
+                             QStringLiteral("levenberg_marquardt") });
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
@@ -1861,8 +1932,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (givenNumber(params, QStringLiteral("fixed"))) {
             const QJsonValue fv = params.value(QStringLiteral("fixed"));
             const QString fixedForm = QStringLiteral(
-                    "analysis.fit_nonlinear: 'fixed' must be an object {name: true/false} or an "
-                    "array of true/false or of parameter names.");
+                    "analysis.fit_nonlinear: 'fixed' takes an object {name: true/false} or an array of "
+                    "true/false or of parameter names; give the value to keep in 'init_params'.");
             if (fv.isArray()) {
                 const QJsonArray fa = fv.toArray();
                 QStringList names;
@@ -1956,7 +2027,6 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (params.value(QStringLiteral("pred_band")).toBool(false))
             nlf.enablePredictionBand(true, confLevel);
 
-        const QString algo = params.value(QStringLiteral("algorithm")).toString().toLower();
         if (algo == QStringLiteral("simplex") || algo == QStringLiteral("nelder_mead"))
             nlf.setAlgorithm(Fit::NelderMeadSimplex);
         else if (algo == QStringLiteral("lm_unscaled"))
@@ -4405,12 +4475,13 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("signal.envelope")) {
+        const QString mode = optionWord(params, QStringLiteral("method"),
+                                        { QStringLiteral("hilbert"), QStringLiteral("peak") });
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
         resolveGraphAndCurveOrAutoPlot(d_app, params, ml, g, curveTitle);
         requireCurveMinPoints(g, curveTitle, 4, QStringLiteral("signal.envelope"));
-        const QString mode = params.value(QStringLiteral("method")).toString().trimmed().toLower();
         if (mode == QStringLiteral("peak")) {
             ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Signal Envelope"));
             QwtPlotCurve *lo = nullptr;
@@ -4476,12 +4547,15 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("signal.wavelet_denoise")) {
+        const QString wt =
+                optionWord(params, QStringLiteral("wavelet"),
+                           { QStringLiteral("db4"), QStringLiteral("daubechies4"),
+                             QStringLiteral("haar") });
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
         resolveGraphAndCurveOrAutoPlot(d_app, params, ml, g, curveTitle);
         requireCurveMinPoints(g, curveTitle, 4, QStringLiteral("signal.wavelet_denoise"));
-        const QString wt = optionalJsonString(params, QStringLiteral("wavelet")).toLower();
         auto wtype = (wt == QStringLiteral("haar")) ? AdvancedSignalProc::Haar
                                                     : AdvancedSignalProc::Daubechies4;
         const int levels = parseBoundedInt(params, QStringLiteral("levels"), 4, 1, 16);
@@ -4619,6 +4693,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("signal.fsd")) {
+        const QString apodStr =
+                optionWord(params, QStringLiteral("apodization"),
+                           { QStringLiteral("bessel"), QStringLiteral("gaussian") });
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
@@ -4645,10 +4722,6 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             kSharp = (smVal > 0.0 && smVal < 1.0) ? std::clamp(1.0 / smVal, 1.05, 4.0)
                                                   : std::clamp(smVal, 1.01, 4.0);
         }
-        const QString apodStr =
-                optionalJsonString(params, QStringLiteral("apodization"), QStringLiteral("bessel"))
-                        .trimmed()
-                        .toLower();
         const int apod = (apodStr == QStringLiteral("gaussian")) ? 1 : 0;
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Fourier Self-Deconvolution"));
         QwtPlotCurve *outC = AdvancedSignalProc::fourierSelfDeconvolve(d_app, g, curveTitle, gamma,

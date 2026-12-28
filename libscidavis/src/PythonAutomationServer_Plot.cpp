@@ -3097,10 +3097,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     }
                 }
             }
-            const bool applySingleColor = (g->curves() == 1);
             for (int ci = 0; ci < g->curves(); ++ci) {
                 if (g->curveType(ci) != Graph::ErrorBars)
-                    applyInlineCurveStyleParams(g, ci, params, applySingleColor);
+                    applyInlineCurveStyleParams(g, ci, params, true);
             }
             const QString xFull = (xIdx >= 0) ? fullColumnName(t, xIdx) : QString();
             const int valErrDir = (style == Graph::HorizontalBars) ? 0 : 1;
@@ -4776,7 +4775,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                             if (polarStyle == Graph::Scatter)
                                 pc->setStyle(QwtPlotCurve::NoCurve);
                         }
-                        applyInlineCurveStyleParams(graphPtr, ci, params, rIdxs.size() == 1);
+                        applyInlineCurveStyleParams(graphPtr, ci, params, true);
                     }
                     ++validSeries;
                 } else {
@@ -4806,7 +4805,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     if (ci >= 0) {
                         const QColor sc = kPolarPalette.at(si % kPolarPalette.size());
                         graphPtr->setCurvePen(ci, QPen(sc, 2.0));
-                        applyInlineCurveStyleParams(graphPtr, ci, params, rIdxs.size() == 1);
+                        applyInlineCurveStyleParams(graphPtr, ci, params, true);
                     }
                     ++validSeries;
                 }
@@ -6688,9 +6687,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 ? resolveGraphLayer(ml, params, true)
                 : nullptr;
         int scopeFlags = ApplicationWindow::FormatDefaultSafe;
-        if (params.value(QStringLiteral("scopes")).isArray()) {
+        const QJsonValue scopesVal = params.value(QStringLiteral("scopes"));
+        if (!scopesVal.isUndefined() && !scopesVal.isNull()) {
             scopeFlags = 0;
-            for (const QJsonValue &sv : params.value(QStringLiteral("scopes")).toArray()) {
+            const QJsonArray scopes =
+                    scopesVal.isArray() ? scopesVal.toArray() : QJsonArray{ scopesVal };
+            for (const QJsonValue &sv : scopes) {
                 const QString s = sv.toString().trimmed().toLower();
                 if (s == QStringLiteral("fonts") || s == QStringLiteral("typography"))
                     scopeFlags |= ApplicationWindow::FormatFonts;
@@ -6711,6 +6713,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     scopeFlags |= (ApplicationWindow::FormatDefaultSafe
                                    | ApplicationWindow::FormatAxisScales
                                    | ApplicationWindow::FormatBreaksAndRefLines);
+                else if (!sv.isString() || !s.isEmpty())
+                    throwInvalidParams(
+                            QStringLiteral("Unknown format scope '%1' (expected 'fonts'|'colors'|"
+                                           "'frame'|'scales'|'dimensions'|'breaks'|'all').")
+                                    .arg(sv.toVariant().toString()));
             }
             if (scopeFlags == 0)
                 scopeFlags = ApplicationWindow::FormatDefaultSafe;

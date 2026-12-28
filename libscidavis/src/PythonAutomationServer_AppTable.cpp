@@ -6816,6 +6816,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const bool compact = optionalJsonBool(params, QStringLiteral("compact"), false);
         const bool includeMaskArray =
                 optionalJsonBool(params, QStringLiteral("include_masked"), !compact);
+        // include_masked=false: a masked cell is null, like an empty one (the rows stay aligned)
+        const bool hideMasked = !optionalJsonBool(params, QStringLiteral("include_masked"), true);
         const bool isNumericCol = col && col->columnMode() == SciDAVis::ColumnMode::Numeric;
         QJsonArray dataArr;
         QJsonArray maskArr;
@@ -6826,7 +6828,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 maskedRowsArr.append(r);
             if (includeMaskArray)
                 maskArr.append(isM);
-            if (!col || col->isInvalid(r)) {
+            if (!col || col->isInvalid(r) || (isM && hideMasked)) {
                 dataArr.append(QJsonValue::Null);
             } else if (isNumericCol) {
                 dataArr.append(safeJsonDouble(col->valueAt(r)));
