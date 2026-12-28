@@ -95,7 +95,7 @@ GUI はインスペクタの **曲線** タブ、Python は `g.set_curve_style(0
 | シンボルの間引き | 何点ごとに描くか | `symbol_skip` | 整数 | `symbol_skip=10` |
 | 不透明度 | 線の濃さ | `alpha` | 0〜1、または 0〜255 | `alpha=0.5` |
 
-`color`・`lw`・`ls`・`marker`・`ms`・`symbol_skip` は `app.plot_xy(...)` と `g.add_curve(...)` にもそのまま書けます。
+`color`・`lw`・`ls`・`marker`・`ms`・`symbol_skip` は `app.plot_xy(...)` と `g.add_curve(...)` にもそのまま書けます。`plot_xy` では、その呼び出しで描くすべての曲線に効きます。
 
 | まとめて変える | GUI | Python |
 |---|---|---|

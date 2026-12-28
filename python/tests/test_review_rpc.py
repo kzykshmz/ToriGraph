@@ -971,3 +971,18 @@ def test_get_column_can_leave_masked_values_out(tg_app: tg.Session) -> None:
     assert t.get_column("a", include_masked=False, start_row=2) == [30.0, None, 40.0]
     raw = tg_app.call("table.get_column_data", table=t.name, col="a", include_masked=False)
     assert raw["masked_rows"] == [3] and "masked" not in raw
+
+
+def test_plot_style_applies_to_every_curve(tg_app: tg.Session) -> None:
+    """color belongs to the same list as lw, ls, marker and ms."""
+    tg_app.call("app.new_project", force=True)
+    t = tg_app.create_table({"x": [10.0, 20.0, 30.0], "y": [1.0, 4.0, 9.0], "z": [3.0, 2.0, 1.0]})
+
+    def styles(g: Any) -> Set[Any]:
+        curves = g.info()["layers"][0]["curves"][:2]
+        assert len(curves) == 2
+        return {(str(c["color"]).lower(), c["line_width"]) for c in curves}
+
+    assert styles(tg_app.plot_xy(t, "x", ["y", "z"], color="#ff0000", lw=3)) == {("#ff0000", 3)}
+    assert styles(tg_app.plot_polar(t, "x", ["y", "z"], color="#ff0000", lw=3)) == {("#ff0000", 3)}
+    assert len(styles(tg_app.plot_xy(t, "x", ["y", "z"], lw=3))) == 2  # automatic colours
