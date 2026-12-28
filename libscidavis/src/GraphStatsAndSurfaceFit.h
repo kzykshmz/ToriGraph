@@ -198,7 +198,8 @@ public:
     static MultiLayer *plotKaplanMeier(ApplicationWindow *app, Table *srcTable,
                                        const QString &timeCol, const QString &eventCol,
                                        const QString &groupCol = QString(),
-                                       double *logRankPOut = nullptr);
+                                       double *logRankPOut = nullptr,
+                                       QString *noticeOut = nullptr);
     static MultiLayer *runPCAAndBiplot(ApplicationWindow *app, Table *srcTable,
                                        const QStringList &colNames,
                                        Table **scoresTableOut = nullptr,

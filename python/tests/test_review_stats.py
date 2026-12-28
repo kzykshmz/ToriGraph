@@ -634,3 +634,17 @@ def test_the_range_given_to_a_plot_method_is_the_range_shown(tg_app, name, xlim,
     axes = LIM_CASES[name](tg_app, t, xlim=xlim, ylim=ylim).info()["layers"][0]["axes"]
     shown = [(axes[a]["min"], axes[a]["max"]) for a in "xy"]
     assert shown == [pytest.approx(xlim), pytest.approx(ylim)]
+
+
+def test_kaplan_meier_leaves_out_rows_with_an_unknown_status(tg_app):
+    """A word that is not understood was counted as censored without a word."""
+    t = [float(i) for i in range(1, 11)]
+    g = ["a", "b"] * 5
+    words = ["failed"] * 3 + ["foo"] + ["failed"] * 6
+    got = tg_app.kaplan_meier(_table(tg_app, T=t, S=words, G=g), "T", "S", group_col="G")
+    keep = [i for i in range(10) if i != 3]
+    want = tg_app.kaplan_meier(
+        _table(tg_app, T=[t[i] for i in keep], S=["failed"] * 9, G=[g[i] for i in keep]), "T", "S", group_col="G"
+    )
+    assert got["log_rank_p"] == pytest.approx(want["log_rank_p"], rel=1e-9)
+    assert "1" in got["notice"] and "notice" not in want

@@ -155,7 +155,7 @@ r = app.weibull(t, "S", censor_col="status", mle=True)
 print(r["beta"], r["censored_count"])  # 4.11, 4
 ```
 
-Check `censored_count`. If you write the same data as 0 = failed and 1 = censored and leave out `censor_coding=1`, the count is 6 and the modulus becomes 13.7 instead of 4.1. Words are safer, but only the English ones above are read. The Weibull analysis leaves out a row with an empty or unknown status and says so.
+Check `censored_count`. If you write the same data as 0 = failed and 1 = censored and leave out `censor_coding=1`, the count is 6 and the modulus becomes 13.7 instead of 4.1. Words are safer, but only the English ones above are read. Both analyses leave out rows with an empty or unknown status, and tell you how many had an unknown word.
 
 ## 6. Signal processing and curve maths
 

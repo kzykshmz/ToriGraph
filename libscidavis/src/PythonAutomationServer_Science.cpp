@@ -4003,14 +4003,18 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                     resolveColumnIndex(t, params.value(QStringLiteral("group_col")), true));
         }
         double logRankP = 1.0;
+        QString notice;
         MultiLayer *ml =
-                GraphStatsAndSurfaceFit::plotKaplanMeier(d_app, t, timeCol, evCol, grpCol, &logRankP);
+                GraphStatsAndSurfaceFit::plotKaplanMeier(d_app, t, timeCol, evCol, grpCol, &logRankP,
+                                                         &notice);
         if (ml) {
             for (Graph *lg : ml->layersList())
                 enforceArialGraphFonts(lg);
         }
         outResult[QStringLiteral("ok")] = (ml != nullptr);
         outResult[QStringLiteral("log_rank_p")] = safeJsonDouble(logRankP);
+        if (!notice.isEmpty())
+            outResult[QStringLiteral("notice")] = notice;
         if (ml)
             outResult[QStringLiteral("graph")] = ml->name();
         return true;

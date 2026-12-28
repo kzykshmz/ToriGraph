@@ -2469,7 +2469,7 @@ void damagedSettings228()
                                     .absolutePath(),
                  qPrintable(QStringLiteral("228aj: usage log of a private profile: %1")
                                     .arg(log->filePath())));
-
+}
 
 Graph3D *surface241(ApplicationWindow *w)
 {

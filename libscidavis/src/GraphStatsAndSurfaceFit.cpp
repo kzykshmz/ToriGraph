@@ -3765,7 +3765,8 @@ MultiLayer *GraphStatsAndSurfaceFit::plotROCCurve(ApplicationWindow *app, Table 
 MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Table *srcTable,
                                                      const QString &timeCol,
                                                      const QString &eventCol,
-                                                     const QString &groupCol, double *logRankPOut)
+                                                     const QString &groupCol, double *logRankPOut,
+                                                     QString *noticeOut)
 {
     const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (logRankPOut)
@@ -3788,7 +3789,8 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
     };
     std::vector<SurvObs> obs;
     QStringList groupNames;
-    bool anyEvent = false, unknownStatus = false;
+    bool anyEvent = false;
+    int unknownStatus = 0;
 
     for (int r = 0; r < nRows; ++r) {
         if (cEvent->isInvalid(r) || cEvent->isMasked(r))
@@ -3800,19 +3802,22 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
             continue;
 
         int ev = 0;
-        if (cEvent->columnMode() == SciDAVis::ColumnMode::Numeric) {
-            double eVal = cEvent->valueAt(r);
-            if (!std::isfinite(eVal))
-                continue;
+        double eVal = 0.0;
+        if (readNumericColumnCell(cEvent, r, eVal)) {
             ev = (eVal > 0.5) ? 1 : 0;
+        } else if (cEvent->columnMode() == SciDAVis::ColumnMode::Numeric) {
+            continue;
         } else {
             const QString es = cEvent->asStringColumn()->textAt(r).trimmed().toLower();
             if (es.isEmpty())
                 continue;
             const int failed = failureStatusOfWord(es);
+            // A word that is not understood is neither a failure nor a censored row (as Weibull).
+            if (failed < 0 && !isYesWord(es) && !isNoWord(es)) {
+                ++unknownStatus;
+                continue;
+            }
             ev = (failed == 1 || (failed < 0 && isYesWord(es))) ? 1 : 0;
-            if (failed < 0 && !isYesWord(es) && !isNoWord(es))
-                unknownStatus = true;
         }
         anyEvent = anyEvent || ev == 1;
 
@@ -3834,15 +3839,24 @@ MultiLayer *GraphStatsAndSurfaceFit::plotKaplanMeier(ApplicationWindow *app, Tab
             groupNames.append(grp);
     }
 
-    if (obs.size() < 2 || groupNames.isEmpty())
-        return nullptr;
     // Words that are not understood and no event at all: S = 1 throughout would be made up.
-    if (!anyEvent && unknownStatus) {
+    if (!anyEvent && unknownStatus > 0) {
         const QString why = QObject::tr("Kaplan-Meier: no event was found in the event column. "
                                         "Use 1 = event and 0 = censored.");
         app->updateLog(why + QLatin1Char('\n'));
         app->showUxHint(why);
         return nullptr;
+    }
+    if (obs.size() < 2 || groupNames.isEmpty())
+        return nullptr;
+    if (unknownStatus > 0) {
+        const QString why = QObject::tr("Kaplan-Meier: %1 row(s) with an unknown status word were "
+                                        "left out.")
+                                    .arg(unknownStatus);
+        app->updateLog(why + QLatin1Char('\n'));
+        app->showUxHint(why);
+        if (noticeOut)
+            *noticeOut = why;
     }
     groupNames.sort();
     const int G = groupNames.size();
@@ -6334,6 +6348,8 @@ void registerPhase5StatsTranslationsOnce()
     reg("%1 non-numeric", "数値でない %1 行");
     reg("%1 with value <= 0 (ln undefined)", "値が 0 以下で対数を取れない %1 行");
     reg("%1 without failure/censoring status", "破壊・打切りの区分がない %1 行");
+    reg("Kaplan-Meier: %1 row(s) with an unknown status word were left out.",
+        "Kaplan-Meier: 状態の語を読み取れない %1 行を除きました。");
     reg("Kaplan-Meier: no event was found in the event column. Use 1 = event and 0 = censored.",
         "カプラン・マイヤー: イベント列にイベントが見つかりません。1 = イベント、0 = 打切り で入力してください。");
     reg("Weibull analysis: the source table or the data column was not found.",
