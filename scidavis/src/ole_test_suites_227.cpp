@@ -2554,6 +2554,61 @@ void testNumbersTellTicksApart227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227aq: the number format chosen for an axis stays when only its range changes
+void testFormatStaysWithNewRange227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Format"), { 1, 2, 3, 4 }, { 1, 20, 300, 4000 });
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    Graph *g = ml->activeGraph();
+    auto format = [&](Graph *graph) {
+        return QStringLiteral("%1/%2").arg(graph->plotWidget()->axisLabelFormat(QwtPlot::yLeft))
+                .arg(graph->plotWidget()->axisLabelPrecision(QwtPlot::yLeft));
+    };
+    auto expect = [&](Graph *graph, const char *text, const char *what) {
+        check227(format(graph) == QLatin1String(text),
+                 QStringLiteral("227aq: %1: %2").arg(QLatin1String(what), format(graph)));
+    };
+    auto scale = [&](Graph *graph, double hi, int type) {
+        graph->setScale(QwtPlot::yLeft, 1, hi, 0, 5, 5, type);
+    };
+    // without a choice the format follows the type of the scale
+    scale(g, 5000, 1);
+    expect(g, "3/0", "log axis");
+    scale(g, 9000, 1);
+    expect(g, "3/0", "log axis, new range");
+    scale(g, 5000, 0);
+    expect(g, "0/4", "linear again");
+
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Superscripts, 2);
+    scale(g, 6000, 0);
+    expect(g, "3/2", "linear, powers of ten chosen");
+    scale(g, 6000, 1);
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Automatic, 5);
+    scale(g, 7000, 1);
+    expect(g, "0/5", "log, automatic chosen");
+
+    MultiLayer *copy = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    Graph *c = copy->addLayer();
+    c->copy(mw, g);
+    scale(c, 8000, 1);
+    expect(c, "0/5", "log, automatic chosen, copy");
+    close227(copy);
+
+    scale(g, 7000, 0);
+    scale(g, 7000, 1);
+    expect(g, "3/0", "log again");
+
+    // an axis that became logarithmic by following the opposite one gets powers of ten as before
+    g->enableAxis(QwtPlot::yRight, true);
+    g->setTickLabelsOnAxis(QwtPlot::yRight, true);
+    scale(g, 5000, 1);
+    g->setScale(QwtPlot::yRight, 1, 100, 0, 5, 5, 1);
+    check227(g->plotWidget()->axisLabelFormat(QwtPlot::yRight) == Plot::Superscripts,
+             "227aq: right axis is not in powers of ten");
+    close227(ml);
+    close227(t);
+}
+
 // 227ar: a top / right axis with its own scale goes along when the canvas is zoomed or moved
 void testOwnScaleFollowsCanvas227(ApplicationWindow *mw)
 {
@@ -2678,6 +2733,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testOwnScaleOfRightAxis227(mw);
     testNumbersAtTheirTicks227(mw);
     testNumbersTellTicksApart227(mw);
+    testFormatStaysWithNewRange227(mw);
     testOwnScaleFollowsCanvas227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 

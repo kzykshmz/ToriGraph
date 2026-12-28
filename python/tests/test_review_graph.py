@@ -2056,6 +2056,31 @@ def test_tick_format_of_a_log_axis_tells_the_ticks_apart(
     assert sorted(_tick_texts(g, tmp_path / "log.svg", expected)) == expected
 
 
+def test_tick_format_stays_when_the_range_changes(rt: RoundTrip) -> None:
+    """R10-scales-6: a new range put 'auto' of a log axis back to powers of ten, and the reverse."""
+
+    def fmt(name: str) -> List[Tuple[str, str]]:
+        script = rt.app.graph(name).to_python_script(standalone=False)
+        lines = [line for line in script.splitlines() if re.search(r"set_axis\(['\"]y['\"]", line)]
+        assert lines, script
+        return re.findall(r"tick_format=['\"](\w+)['\"], precision=(\d+)", "\n".join(lines))
+
+    for i, (scale, chosen) in enumerate((("log10", "auto"), ("linear", "superscript"))):
+        g = rt.app.plot_xy(rt.table, "x", "y", graph_name=f"gf{i}")
+        g.set_axis("y", scale=scale, min=1, max=10)
+        g.set_axis("y", tick_format=chosen, precision=3)
+        before = [(chosen, "3")]
+        assert fmt(g.name) == before
+        g.set_axis("y", min=1, max=20)
+        assert fmt(g.name) == before
+
+        def after_new_range(name: str) -> List[Tuple[str, str]]:
+            rt.app.call("graph.set_axis", graph=name, axis="y", min=1, max=30)
+            return fmt(name)
+
+        _assert_all(rt.after_each_way(g.name, after_new_range), before)
+
+
 def test_pie_keeps_what_is_shown(rt: RoundTrip) -> None:
     """R9-inspector-9: the outline that was switched off and the axes that were switched on."""
     app = rt.app

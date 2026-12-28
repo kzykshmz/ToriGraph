@@ -1689,6 +1689,9 @@ private:
 
     //! Stores the step the user specified for the four scale. If step = 0.0, the step will be calculated automatically by the Qwt scale engine.
     QVector<double> d_user_step;
+    //! The type of scale the number format of an axis was set for: 1 = logarithmic, 0 = any other,
+    //! -1 = not known. setScale() replaces the format only when the type changes.
+    int d_format_scale_type[QwtPlot::axisCnt] = { -1, -1, -1, -1 };
     //! The program gave yLeft a range with room for the legend (see restoreLegendHeadroom).
     bool d_legend_headroom = false;
     //! Curve types
