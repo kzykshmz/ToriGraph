@@ -3660,6 +3660,10 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
     s.pageHeight = ml->pageHeightPhysical();
     s.pageDpi = qBound(72, ml->pageDpi(), 2400);
     s.pageZoom = qBound(0.25, ml->pageZoom(), 4.0);
+    // The zoom that a low window gave the graph is not a choice of the user.
+    const QVariant lowWindowZoom = ml->property("_tg_low_window_zoom");
+    if (lowWindowZoom.isValid() && qAbs(lowWindowZoom.toDouble() - s.pageZoom) < 1e-6)
+        s.pageZoom = 1.0;
     s.pageBg = ml->pageBackgroundColor().isValid() ? ml->pageBackgroundColor()
                                                    : QColor(255, 255, 255, 0);
     s.keepAspectRatio = ml->keepAspectRatio();

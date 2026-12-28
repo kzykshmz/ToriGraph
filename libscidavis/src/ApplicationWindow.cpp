@@ -7782,6 +7782,10 @@ void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool prefe
             mw->setProperty("_tg_normal_geo", QRect(x, y, targetW, targetH));
     }
     sub->show();
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(sub)) {
+        if (preferGraphSize && showIfHidden) // a new graph
+            ml->keepNewPageReadable();
+    }
 }
 
 void ApplicationWindow::setUiStyle(UiStyle style, bool persist)

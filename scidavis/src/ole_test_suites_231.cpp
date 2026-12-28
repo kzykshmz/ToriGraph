@@ -9,8 +9,10 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "FirstRunGuide.h"
 #include "Graph3D.h"
 #include "GraphInspectorDock.h"
+#include "LayoutLint.h"
 #include "Plot3DDialog.h"
 #include "Spectrogram.h"
 #include "SurfaceDialog.h"
@@ -522,6 +524,49 @@ void tangledLine231()
     }
 }
 
+// 231g: in a low window (1366x768 at 125 %) a new graph keeps a page on which its text fits, and
+// the buttons of the tips can be reached.
+void lowWorkspace231(ApplicationWindow *w)
+{
+    w->setUiStyleByName(QStringLiteral("origin"), false);
+    w->resize(1097, 569);
+    pump231(200);
+    MultiLayer *ml = CurveMathTools::loadSampleDataset(w, QStringLiteral("intro_simple_xy"), true);
+    pump231(300);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check231(g && g->legend(), "231g: setup");
+    if (!g || !g->legend())
+        return;
+    const QSizeF page = ml->currentPageSize();
+    const LayoutLint::Report rep = LayoutLint::check(ml);
+    std::cout << "[INFO] 231g: workspace " << w->d_workspace.viewport()->height() << " px, page "
+              << page.width() << " x " << page.height() << " zoom " << ml->pageZoom() << ", "
+              << rep.problems.size() << " problems\n";
+    for (const QString &line : rep.logLines())
+        std::cout << "[INFO] 231g: " << line.toStdString() << "\n";
+    for (const LayoutLint::Problem &p : rep.problems) {
+        check231(p.kind != LayoutLint::ProblemKind::OutsidePage
+                         && p.kind != LayoutLint::ProblemKind::Clipped,
+                 "231g: text of a new graph is cut off");
+    }
+    check231(ml->width() <= w->d_workspace.viewport()->width()
+                     && ml->height() <= w->d_workspace.viewport()->height(),
+             "231g: the graph window is larger than the workspace");
+
+    ToriFirstRunGuide::resetSessionState();
+    QWidget *card = ToriFirstRunGuide::showOn(ml);
+    pump231();
+    auto *close = card ? card->findChild<QPushButton *>(QStringLiteral("firstRunGuideClose")) : nullptr;
+    check231(close != nullptr, "231g: tips");
+    if (close) {
+        const QPoint corner = close->mapTo(ml, close->rect().bottomRight());
+        check231(ml->contentsRect().contains(corner), "231g: the Close button is out of reach");
+        close->click();
+        pump231();
+    }
+    w->resize(1280, 900);
+    pump231();
+}
 } // namespace
 
 int runSuite231ReviewColorMaps(ApplicationWindow *mw)
@@ -542,6 +587,7 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         graph3D231(w);
         autoscaleAfterChange231(w);
         autoscaleWithMask231(w);
+        lowWorkspace231(w);
         if (lang == QLatin1String("en"))
             legendOfManyCurves231(w);
         w->savedProject();

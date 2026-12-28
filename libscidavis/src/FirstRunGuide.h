@@ -21,6 +21,7 @@ class MultiLayer;
 class QCheckBox;
 class QLabel;
 class QPushButton;
+class QScrollArea;
 
 namespace ToriFirstRunGuide {
 
@@ -66,6 +67,7 @@ private:
     QPointer<MultiLayer> d_graph;
     QLabel *d_title = nullptr;
     QLabel *d_body = nullptr;
+    QScrollArea *d_body_area = nullptr;
     QCheckBox *d_dont_show = nullptr;
     QPushButton *d_btn_shortcuts = nullptr;
     QPushButton *d_btn_close = nullptr;
