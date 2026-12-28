@@ -3874,6 +3874,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 undoGuard.commit();
             outResult[QStringLiteral("ok")] = (g->curves() > curvesBefore);
             outResult[QStringLiteral("graph")] = ml->name();
+            CurveMathTools::markResultSheet(smTbl);
             outResult[QStringLiteral("table")] = smTbl->name();
             outResult[QStringLiteral("curve_count")] = g->curves();
             if (g->curves() > curvesBefore && g->curve(g->curves() - 1))

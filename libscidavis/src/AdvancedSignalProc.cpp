@@ -1754,6 +1754,7 @@ QwtPlotCurve *AdvancedSignalProc::iirFilter(ApplicationWindow *app, Graph *g,
     if (!tbl)
         return nullptr;
 
+    CurveMathTools::markResultSheet(tbl);
     if (!g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Line, 0, n - 1))
         return nullptr;
 
@@ -1921,6 +1922,7 @@ QwtPlotCurve *AdvancedSignalProc::hilbertEnvelope(ApplicationWindow *app, Graph 
         *outTable = tbl;
 
     const int nRows = static_cast<int>(n);
+    CurveMathTools::markResultSheet(tbl);
     if (!g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Line, 0, nRows - 1))
         return nullptr;
     QwtPlotCurve *upperCurve = g->curve(g->curves() - 1);
@@ -2090,6 +2092,7 @@ QwtPlotCurve *AdvancedSignalProc::waveletDenoiseDWT(ApplicationWindow *app, Grap
     if (!tbl)
         return nullptr;
 
+    CurveMathTools::markResultSheet(tbl);
     if (!g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Line, 0, n - 1))
         return nullptr;
 
@@ -3203,6 +3206,7 @@ QwtPlotCurve *AdvancedSignalProc::savitzkyGolayDerivative(ApplicationWindow *app
     if (!tbl)
         return nullptr;
 
+    CurveMathTools::markResultSheet(tbl);
     if (!g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Line, 0, n - 1))
         return nullptr;
 
@@ -3266,6 +3270,7 @@ QwtPlotCurve *AdvancedSignalProc::computePeakEnvelope(ApplicationWindow *app, Gr
                 { xs, upperEnv });
         if (!tbl)
             return nullptr;
+        CurveMathTools::markResultSheet(tbl);
         if (!g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Line, 0, n - 1))
             return nullptr;
         QwtPlotCurve *upperCurve = g->curve(g->curves() - 1);
@@ -3284,6 +3289,7 @@ QwtPlotCurve *AdvancedSignalProc::computePeakEnvelope(ApplicationWindow *app, Gr
                 { xs, lowerEnv });
         if (!tbl)
             return nullptr;
+        CurveMathTools::markResultSheet(tbl);
         if (!g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Line, 0, n - 1))
             return nullptr;
         QwtPlotCurve *lowCurve = g->curve(g->curves() - 1);
@@ -3308,6 +3314,7 @@ QwtPlotCurve *AdvancedSignalProc::computePeakEnvelope(ApplicationWindow *app, Gr
 
     QwtPlotCurve *upperCurve = nullptr;
     QwtPlotCurve *lowCurve = nullptr;
+    CurveMathTools::markResultSheet(tbl);
     if (g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Line, 0, n - 1)) {
         upperCurve = g->curve(g->curves() - 1);
         if (upperCurve)
@@ -3346,6 +3353,7 @@ QwtPlotCurve *AdvancedSignalProc::decimateCurve(ApplicationWindow *app, Graph *g
     if (!tbl)
         return nullptr;
 
+    CurveMathTools::markResultSheet(tbl);
     if (!g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Line, 0, nOut - 1))
         return nullptr;
 
@@ -4173,6 +4181,7 @@ QwtPlotCurve *AdvancedSignalProc::fourierSelfDeconvolve(
     if (!tbl)
         return nullptr;
 
+    CurveMathTools::markResultSheet(tbl);
     if (!g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Line, 0, n - 1))
         return nullptr;
 

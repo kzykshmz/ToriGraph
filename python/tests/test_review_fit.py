@@ -1591,3 +1591,43 @@ def test_drawn_fit_reaches_the_height_of_narrow_peaks(tg_app):
         g = tg_app.plot_xy(t, "X", ["One"], style="line")
         assert tg_app.fit_nonlinear(graph=g, points=50, **kw)["converged"]
         assert g.info()["layers"][0]["curves"][1]["y_max"] == pytest.approx(2500, rel=0.015)
+
+
+RESULT_CURVES = {
+    "average": lambda app, g: app.average_curves(g),
+    "a_minus_b": lambda app, g: app.curve_eval(graph=g.name, curve_a=0, curve_b=1, op="subtract"),
+    "normalize": lambda app, g: app.normalize_curve(graph=g.name, curve=0),
+    "gaussian": lambda app, g: app.smooth(graph=g.name, curve=0, method="gaussian"),
+    "derivative": lambda app, g: app.savgol_derivative(graph=g.name, curve=0),
+    "iir": lambda app, g: app.iir_filter(graph=g.name, curve=0, cutoff=2),
+    "hilbert": lambda app, g: app.envelope(graph=g.name, curve=0),
+    "peak_envelope": lambda app, g: app.envelope(graph=g.name, curve=0, method="peak", plot_lower=True),
+    "wavelet": lambda app, g: app.wavelet_denoise(graph=g.name, curve=0),
+    "decimate": lambda app, g: app.decimate(graph=g.name, curve=0),
+    "fsd": lambda app, g: app.fsd(graph=g.name, curve=0),
+}
+
+
+@pytest.mark.parametrize("name", RESULT_CURVES)
+def test_result_curve_leaves_the_axis_titles(tg_app, name):
+    x = [0.1 * i for i in range(101)]
+    tables = [
+        tg_app.create_table(
+            {"ひずみ": x, "応力": [100 * math.sqrt(v) + k + math.sin(v) for v in x]},
+            units={"ひずみ": "%", "応力": "MPa"},
+            designations={"ひずみ": "X", "応力": "Y"},
+        )
+        for k in range(3)
+    ]
+    g = tg_app.plot_xy(tables[0], "ひずみ", ["応力"], style="line")
+    for t in tables[1:]:
+        g.add_curve(t, "応力", "ひずみ", style="line")
+
+    def titles():
+        axes = g.info()["layers"][0]["axes"]
+        return axes["x"]["title"], axes["y"]["title"]
+
+    assert titles() == ("ひずみ / %", "応力 / MPa")
+    RESULT_CURVES[name](tg_app, g)
+    assert len(g.info()["layers"][0]["curves"]) > 3
+    assert titles() == ("ひずみ / %", "応力 / MPa")
