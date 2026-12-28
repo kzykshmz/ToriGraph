@@ -91,6 +91,9 @@
 
 namespace {
 
+//! Property of a worksheet: RecalcManager::dataSequence() of its last change.
+const char kDataSeqProperty[] = "torigraph_data_sequence";
+
 // Strict lookup: returns the title of the curve that curveTitle refers to, or an empty string if
 // there is none. It never re-binds to an unrelated curve (selected / first curve), because a link
 // that silently switched its source would overwrite the output with the wrong data.
@@ -907,24 +910,50 @@ void RecalcManager::endDeferAutoRecalc()
     --d_defer_auto_depth;
     if (d_defer_auto_depth == 0 && d_has_deferred_dirty) {
         d_has_deferred_dirty = false;
-        if (!Table::isUndoRedoReplaying()) {
-            ScopedPendingModDrain drainGuard(this);
-            QVector<int> autoDirtyIds;
-            for (const RecalcLink &lnk : d_links) {
-                if (isLinkAlive(lnk) && lnk.dirty && effectiveMode(lnk) == Auto)
-                    autoDirtyIds.append(lnk.id);
-            }
-            for (int id : autoDirtyIds)
-                executeLinkById(id);
-            QList<Graph *> graphs;
-            for (const RecalcLink &lnk : d_links) {
-                if (lnk.graph && !graphs.contains(lnk.graph.data()))
-                    graphs.append(lnk.graph.data());
-            }
-            for (Graph *g : graphs)
-                updateLockBadge(g);
+        recalculatePending();
+    }
+}
+
+void RecalcManager::recalculatePending()
+{
+    if (d_recalculating || Table::isUndoRedoReplaying())
+        return;
+    if (d_defer_auto_depth > 0) {
+        d_has_deferred_dirty = true;
+        return;
+    }
+    ScopedPendingModDrain drainGuard(this);
+    QVector<int> autoDirtyIds;
+    for (const RecalcLink &lnk : d_links) {
+        if (isLinkAlive(lnk) && lnk.dirty && effectiveMode(lnk) == Auto)
+            autoDirtyIds.append(lnk.id);
+    }
+    for (int id : autoDirtyIds)
+        executeLinkById(id);
+
+    QList<Graph *> graphs;
+    for (const RecalcLink &lnk : d_links) {
+        if (lnk.graph && !graphs.contains(lnk.graph.data()))
+            graphs.append(lnk.graph.data());
+    }
+    for (Graph *g : graphs)
+        updateLockBadge(g);
+}
+
+bool RecalcManager::markLinksOlderThanData(Graph *g, quint64 since)
+{
+    bool marked = false;
+    for (RecalcLink &lnk : d_links) {
+        if (lnk.graph != g || !isLinkAlive(lnk) || effectiveMode(lnk) == Disabled)
+            continue;
+        for (const Table *t : { lnk.srcTable.data(), lnk.weightTable.data() }) {
+            if (t && t->property(kDataSeqProperty).toULongLong() > since)
+                lnk.dirty = marked = true;
         }
     }
+    if (marked)
+        updateLockBadge(g);
+    return marked;
 }
 
 bool RecalcManager::isLinkAlive(const RecalcLink &lnk) const
@@ -952,23 +981,7 @@ void RecalcManager::setRecalcMode(RecalcMode mode)
     // switching it back restores every link to the mode chosen for it (N1-01).
     d_mode = mode;
     pruneDeadLinks();
-    ScopedPendingModDrain drainGuard(this);
-
-    QVector<int> autoDirtyIds;
-    for (const RecalcLink &lnk : d_links) {
-        if (isLinkAlive(lnk) && lnk.dirty && effectiveMode(lnk) == Auto)
-            autoDirtyIds.append(lnk.id);
-    }
-    for (int id : autoDirtyIds)
-        executeLinkById(id);
-
-    QList<Graph *> graphs;
-    for (const RecalcLink &lnk : d_links) {
-        if (lnk.graph && !graphs.contains(lnk.graph.data()))
-            graphs.append(lnk.graph.data());
-    }
-    for (Graph *g : graphs)
-        updateLockBadge(g);
+    recalculatePending();
 }
 
 RecalcManager::RecalcMode RecalcManager::linkRecalcMode(int linkId) const
@@ -1568,6 +1581,7 @@ void RecalcManager::onTableDataModified(Table *t, const QString &colName)
 {
     if (!t)
         return;
+    t->setProperty(kDataSeqProperty, ++d_event_seq);
 
     // Cross-table formulas (e.g. evaluateCrossTableDag triggered when executeLink writes a
     // result sheet) mutate downstream tables while d_recalculating == true. Queue those
@@ -1658,6 +1672,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
     QVector<long> oldExtraKeys;
     QStringList oldExtraBandBases;
     bool outDeleted = false; // the user removed the curve of the previous result from the graph
+    QString oldDataTable; // the worksheet the previous curves are drawn from
     bool hasUserSummaryOrigin = false;
     QPoint userSummaryOrigin;
 
@@ -1740,6 +1755,8 @@ bool RecalcManager::executeLink(RecalcLink &link)
                 oldOutKey = g->curveKey(oldIdx);
             if (auto *oldDc = dynamic_cast<DataCurve *>(oldOutCurve))
                 oldOutTable = oldDc->table();
+            if (oldOutTable)
+                oldDataTable = oldOutTable->name();
             savedPen = oldOutCurve->pen();
             hasSavedPen = true;
             oldLegendLabel = legendLabelOf(oldIdx);
@@ -1752,6 +1769,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
                 const int eIdx = indexOfCurvePtr(g, ec);
                 if (eIdx >= 0) {
                     const long eKey = g->curveKey(eIdx);
+                    const auto *eDc = dynamic_cast<DataCurve *>(ec);
+                    if (oldDataTable.isEmpty() && eDc && eDc->table())
+                        oldDataTable = eDc->table()->name();
                     if (!oldExtraKeys.contains(eKey)) {
                         oldExtraKeys.append(eKey);
                         oldExtras.append({ extraTitle, ec->pen(), legendLabelOf(eIdx), false });
@@ -2730,6 +2750,16 @@ bool RecalcManager::executeLink(RecalcLink &link)
             g->removeShadedBandByTitle(oldBase + QStringLiteral("_ConfBand"));
         }
     }
+    // The new worksheet of the curves takes the name of the one that was closed above: the Undo
+    // steps of the graph know the curves by it.
+    if (newTables.size() == 1 && !oldDataTable.isEmpty() && !app->alreadyUsedName(oldDataTable)
+        && !app->workbookHasName(oldDataTable)) {
+        app->renameWindow(newTables.first(), oldDataTable);
+        if (newPrimary)
+            primaryTitle = newPrimary->title().text();
+    }
+    for (Table *t : newTables)
+        t->setProperty(kDataSeqProperty, ++d_event_seq);
 
     link.outCurveTitle = primaryTitle;
     link.drawn = true;

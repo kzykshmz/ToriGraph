@@ -18,6 +18,9 @@
                                  fit of several peaks.
                            237f: worksheets a recalculation does not update are marked.
                            237g: a filtered signal stays in its worksheet.
+                           237h: Undo and Redo of a graph keep the curves of an analysis whose
+                                 data were edited in between.
+                           237i: they show the analysis of the data as they are now.
  ***************************************************************************/
 
 #include "ole_test_common.h"
@@ -32,6 +35,7 @@
 #include "MultiLayer.h"
 #include "MultiPeakFit.h"
 #include "PolynomFitDialog.h"
+#include "PythonAutomationServer.h"
 #include "RangeSelectorTool.h"
 #include "RecalcEngine.h"
 #include "SmoothCurveDialog.h"
@@ -1033,6 +1037,240 @@ void run237g(const QString &lang)
     }
 }
 
+//! A change of the title: one step in the history of the graph.
+void titleStep237(Graph *g, const QString &title)
+{
+    MultiLayer *ml = g->multiLayerParent();
+    const QString before = ml->captureUndoSnapshot();
+    g->setTitle(title);
+    ml->pushUndoSnapshot("Title", before);
+}
+
+void undo237(ApplicationWindow *w, MultiLayer *ml, bool redo = false)
+{
+    w->activateSubWindow(ml);
+    if (redo)
+        w->redo();
+    else
+        w->undo();
+    pump237();
+}
+
+//! The number of curves after the first \a from that show column \a col normalised to 0..1.
+int normalised237(Graph *g, int from, Table *t, int col)
+{
+    double lo = t->cell(0, col), hi = lo;
+    for (int r = 0; r < t->numRows(); ++r) {
+        lo = std::min(lo, t->cell(r, col));
+        hi = std::max(hi, t->cell(r, col));
+    }
+    int n = 0;
+    for (int i = from; i < g->curves(); ++i) {
+        QwtPlotCurve *c = g->curve(i);
+        bool same = c->dataSize() == t->numRows();
+        for (int r = 0; same && r < t->numRows(); ++r)
+            same = std::fabs(c->y(r) - (t->cell(r, col) - lo) / (hi - lo)) < 1e-9;
+        n += same;
+    }
+    return n;
+}
+
+//! Undo and Redo of a graph keep the curves of its analyses.
+void run237h(const QString &lang)
+{
+    Win237 win(lang);
+    ApplicationWindow *w = win.w;
+    for (int edits = 1; edits <= 4; ++edits) {
+        const QString what = QString("h: %1 edits: ").arg(edits);
+        Table *t = data237(w, QString("N%1x").arg(edits), TwoPeaks);
+        MultiLayer *ml = w->multilayerPlot(t, { t->name() + "_Y", t->name() + "_S" }, Graph::Scatter);
+        RecalcManager::repeatForAllCurves(w, ml->activeGraph(), RecalcManager::OpNormalize);
+        const QString blue = QColor(10, 20, 230).name();
+        ml->activeGraph()->curve(2)->setPen(QPen(QColor(10, 20, 230), 3));
+        auto check = [&](const QString &when) {
+            Graph *g = ml->activeGraph();
+            QStringList titles;
+            for (int i = 0; i < g->curves(); ++i)
+                titles << g->curve(i)->title().text();
+            check237(g->curves() == 4, what + when + ": curves " + titles.join(", "));
+            check237(normalised237(g, 2, t, 1) == 1 && normalised237(g, 2, t, 2) == 1,
+                     what + when + ": normalised data");
+            check237(g->curves() == 4 && g->curve(2)->pen().color().name() == blue,
+                     what + when + ": colour of the normalised curve");
+        };
+        check("made");
+        titleStep237(ml->activeGraph(), "Title");
+        for (int k = 0; k < edits; ++k) {
+            t->setCell(k, 1, 20.0 + k);
+            t->setCell(k, 2, 7.0 + k);
+        }
+        pump237();
+        check("edited");
+        undo237(w, ml);
+        check237(ml->activeGraph()->plotWidget()->title().text() != "Title", what + "title not undone");
+        check("undo");
+        undo237(w, ml, true);
+        check237(ml->activeGraph()->plotWidget()->title().text() == "Title", what + "title not redone");
+        check("redo");
+        t->setCell(9, 1, -3.0);
+        pump237();
+        check("edited again");
+    }
+
+    // the same with a copy of the graph, which is not touched
+    Table *t = data237(w, "Dup", TwoPeaks);
+    Graph *g = plot237(w, t);
+    MultiLayer *ml = g->multiLayerParent();
+    RecalcManager::repeatForAllCurves(w, g, RecalcManager::OpNormalize);
+    titleStep237(g, "Title");
+    auto *copy = qobject_cast<MultiLayer *>(w->clone(ml));
+    t->setCell(0, 1, 20.0);
+    t->setCell(1, 1, 25.0);
+    pump237();
+    undo237(w, ml);
+    for (MultiLayer *m : { ml, copy })
+        check237(m && m->activeGraph()->curves() == 2 && normalised237(m->activeGraph(), 1, t, 1) == 1,
+                 QString("h: graph and copy: ") + (m == ml ? "graph" : "copy"));
+    // a copy that is not recalculated keeps its curve
+    RecalcManager::instance(w)->setGraphRecalcMode(copy->activeGraph(), RecalcManager::Disabled);
+    const double kept = copy->activeGraph()->curve(1)->y(5);
+    t->setCell(2, 1, 40.0);
+    pump237();
+    check237(normalised237(ml->activeGraph(), 1, t, 1) == 1 && copy->activeGraph()->curve(1)->y(5) == kept,
+             "h: copy with the recalculation switched off");
+
+    // peaks drawn at the X of the data, and one peak more than in the snapshot
+    w->generateUniformFitPoints = false;
+    Table *p = data237(w, "Peaks", TwoPeaks);
+    ml = plot237(w, p)->multiLayerParent();
+    w->d_workspace.setActiveSubWindow(ml);
+    w->runAutoPeakFit(int(MultiPeakFit::Gauss));
+    check237(ml->activeGraph()->curves() == 4, "h: two peaks");
+    titleStep237(ml->activeGraph(), "Title");
+    {
+        RecalcManager::ScopedDeferAutoRecalc defer(RecalcManager::instance(w));
+        for (int r = 0; r < p->numRows(); ++r)
+            p->setCell(r, 1, p->cell(r, 1) + gauss237(p->cell(r, 0), 6, 13, 0.4));
+    }
+    pump237();
+    check237(ml->activeGraph()->curves() == 5, "h: three peaks");
+    for (const bool redo : { false, true }) {
+        undo237(w, ml, redo);
+        Graph *now = ml->activeGraph();
+        QStringList titles;
+        double sum = 0.0;
+        for (int i = 0; i < now->curves(); ++i)
+            titles << now->curve(i)->title().text();
+        if (now->curves() > 1)
+            sum = now->curve(1)->y(52); // x = 13
+        check237(now->curves() == 5 && std::fabs(sum - 7) < 0.5,
+                 QString("h: three peaks, %1: ").arg(redo ? "redo" : "undo") + titles.join(", "));
+    }
+}
+
+//! Undo and Redo of a graph show the fit of the data as they are now.
+void run237i(const QString &lang)
+{
+    Win237 win(lang);
+    ApplicationWindow *w = win.w;
+    RecalcManager *rm = RecalcManager::instance(w);
+    w->pasteFitResultsToPlot = true;
+    auto scale = [&](Table *t, double factor) {
+        RecalcManager::ScopedDeferAutoRecalc defer(rm);
+        for (int r = 0; r < t->numRows(); ++r)
+            t->setCell(r, 1, factor * t->cell(r, 0) + 3);
+    };
+    // slope of the line on the graph and in the text beside it
+    auto slope = [](Graph *g) {
+        QwtPlotCurve *c = g->curves() == 2 ? g->curve(1) : nullptr;
+        return c ? (c->y(c->dataSize() - 1) - c->y(0)) / (c->x(c->dataSize() - 1) - c->x(0)) : qQNaN();
+    };
+    auto text = [](Graph *g) {
+        QString all;
+        for (int key : g->textMarkerKeys())
+            all += g->textMarker(key)->text() + "\n";
+        return all;
+    };
+    Table *t = data237(w, "Fit", Line);
+    MultiLayer *ml = plot237(w, t)->multiLayerParent();
+    w->analyzeCurve(ml->activeGraph(), "fitLinear", "Fit_Y");
+    ml->undoStack()->clear();
+    titleStep237(ml->activeGraph(), "Title");
+    scale(t, 5.0);
+    pump237();
+    check237(std::fabs(slope(ml->activeGraph()) - 5) < 1e-9, "i: fit after the edit");
+    auto check = [&](const QString &when, double expected) {
+        Graph *g = ml->activeGraph();
+        const QString box = text(g);
+        const QString number = QString("= %1").arg(expected);
+        check237(std::fabs(slope(g) - expected) < 1e-9, QString("i: %1: slope %2").arg(when).arg(slope(g)));
+        check237(box.contains(number), "i: " + when + ": text " + box);
+        check237(!rm->hasDirtyLinks(g), "i: " + when + ": marked as out of date");
+    };
+    undo237(w, ml);
+    check("undo", 5);
+    check237(ml->undoStack()->count() == 1 && ml->undoStack()->canRedo(), "i: steps after undo");
+    undo237(w, ml, true);
+    check("redo", 5);
+    scale(t, 7.0);
+    pump237();
+    ml->undoStack()->undo(); // without the menu command
+    pump237();
+    check("undo of the step itself", 7);
+
+    // nothing is calculated when the data are the ones of the snapshot
+    Table *sheet = rm->linkResultTable(rm->linkIds(ml->activeGraph()).value(0));
+    if (sheet) {
+        sheet->setCell(0, 1, 123.0);
+        titleStep237(ml->activeGraph(), "Other");
+        undo237(w, ml);
+        check237(sheet->cell(0, 1) == 123.0, "i: calculated again without a change of the data");
+        rm->recalculateAll(ml->activeGraph());
+    }
+
+    // Undo and Redo of a script
+    PythonAutomationServer server(w);
+    auto rpc = [&](const QString &method, const QJsonObject &params) {
+        server.handleRpcRequest({ { "jsonrpc", "2.0" }, { "id", 1 }, { "method", method },
+                                  { "params", params } });
+    };
+    ml->undoStack()->clear();
+    titleStep237(ml->activeGraph(), "Title 2");
+    double factor = 8.0;
+    for (const QJsonObject &target : { QJsonObject{ { "graph", ml->name() } },
+                                       QJsonObject{ { "window", ml->name() } }, QJsonObject() }) {
+        for (const char *method : { "app.undo", "app.redo" }) {
+            scale(t, ++factor);
+            pump237();
+            if (target.isEmpty())
+                w->activateSubWindow(ml);
+            rpc(method, target);
+            check(method + target.keys().join(' '), factor);
+        }
+    }
+
+    // a link set to Manual is marked, and Undo does not calculate it
+    Table *m = data237(w, "Man", Line);
+    ml = plot237(w, m)->multiLayerParent();
+    w->analyzeCurve(ml->activeGraph(), "fitLinear", "Man_Y");
+    const double first = slope(ml->activeGraph());
+    rm->setGraphRecalcMode(ml->activeGraph(), RecalcManager::Manual);
+    titleStep237(ml->activeGraph(), "Title");
+    scale(m, 5.0);
+    pump237();
+    for (const bool redo : { false, true }) {
+        undo237(w, ml, redo);
+        check237(std::fabs(slope(ml->activeGraph()) - first) < 1e-9 && rm->hasDirtyLinks(ml->activeGraph()),
+                 QString("i: Manual, %1").arg(redo ? "redo" : "undo"));
+    }
+    rm->recalculateAll(ml->activeGraph());
+    titleStep237(ml->activeGraph(), "Title 2");
+    scale(m, 6.0);
+    rm->recalculateAll(ml->activeGraph());
+    undo237(w, ml);
+    check237(rm->hasDirtyLinks(ml->activeGraph()), "i: Manual: the old fit is not marked");
+}
+
 void run237c(const QString &lang)
 {
     Win237 win(lang);
@@ -1187,6 +1425,8 @@ int runSuite237ReviewRecalcLinks(ApplicationWindow *mw)
         run237a("en", cases.mid(8, 7));
         run237c("en");
         run237d("en");
+        run237h("en");
+        run237i("en");
     });
 }
 
@@ -1218,5 +1458,7 @@ int runSuite242ReviewRecalcSheets(ApplicationWindow *mw)
         run237f("en");
         run237f("ja");
         run237g("en");
+        run237h("ja");
+        run237i("ja");
     });
 }
