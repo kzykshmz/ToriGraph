@@ -82,6 +82,7 @@
 #include <memory>
 #include <numeric>
 #include <tuple>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -9234,18 +9235,25 @@ GraphStatsAndSurfaceFit::KMeansResult GraphStatsAndSurfaceFit::runKMeansClusteri
     for (int cid : bestAssign)
         cSizes[static_cast<size_t>(cid)]++;
 
-    for (int i = 0; i < N; ++i) {
+    // Every pair of rows (N^2 distances): the rows are shared out among the processors.
+    std::vector<double> flatZ(static_cast<size_t>(N) * static_cast<size_t>(D));
+    for (int i = 0; i < N; ++i)
+        std::copy(Z[static_cast<size_t>(i)].begin(), Z[static_cast<size_t>(i)].end(),
+                  flatZ.begin() + static_cast<std::ptrdiff_t>(i) * D);
+    auto silhouetteOfRow = [&](int i, std::vector<double> &sumDistToC) -> double {
         const int ci = bestAssign[static_cast<size_t>(i)];
-        if (cSizes[static_cast<size_t>(ci)] <= 1) {
-            silPoint[static_cast<size_t>(i)] = 0.0;
-            continue;
-        }
-        std::vector<double> sumDistToC(static_cast<size_t>(K), 0.0);
-        for (int j = 0; j < N; ++j) {
-            if (i == j)
-                continue;
-            const double d = std::sqrt(distSq(Z[static_cast<size_t>(i)], Z[static_cast<size_t>(j)]));
-            sumDistToC[static_cast<size_t>(bestAssign[static_cast<size_t>(j)])] += d;
+        if (cSizes[static_cast<size_t>(ci)] <= 1)
+            return 0.0;
+        std::fill(sumDistToC.begin(), sumDistToC.end(), 0.0);
+        const double *zi = flatZ.data() + static_cast<size_t>(i) * static_cast<size_t>(D);
+        const double *zj = flatZ.data();
+        for (int j = 0; j < N; ++j, zj += D) {
+            double acc = 0.0; // 0 for the row itself
+            for (int d = 0; d < D; ++d) {
+                const double diff = zi[d] - zj[d];
+                acc += diff * diff;
+            }
+            sumDistToC[static_cast<size_t>(bestAssign[static_cast<size_t>(j)])] += std::sqrt(acc);
         }
         const double ai = sumDistToC[static_cast<size_t>(ci)]
                 / static_cast<double>(cSizes[static_cast<size_t>(ci)] - 1);
@@ -9257,13 +9265,24 @@ GraphStatsAndSurfaceFit::KMeansResult GraphStatsAndSurfaceFit::runKMeansClusteri
                                       / static_cast<double>(cSizes[static_cast<size_t>(c)]));
             }
         }
-        if (bi == std::numeric_limits<double>::max()) {
-            silPoint[static_cast<size_t>(i)] = 0.0;
-        } else {
-            const double denom = std::max(ai, bi);
-            silPoint[static_cast<size_t>(i)] = (denom > 1e-30) ? ((bi - ai) / denom) : 0.0;
-        }
-    }
+        if (bi == std::numeric_limits<double>::max())
+            return 0.0;
+        const double denom = std::max(ai, bi);
+        return (denom > 1e-30) ? ((bi - ai) / denom) : 0.0;
+    };
+    const int nThreads =
+            (N < 2000) ? 1 : qBound(1, static_cast<int>(std::thread::hardware_concurrency()), 32);
+    auto silhouetteOfShare = [&](int t) {
+        std::vector<double> sumDistToC(static_cast<size_t>(K), 0.0);
+        for (int i = t; i < N; i += nThreads)
+            silPoint[static_cast<size_t>(i)] = silhouetteOfRow(i, sumDistToC);
+    };
+    std::vector<std::thread> workers;
+    for (int t = 1; t < nThreads; ++t)
+        workers.emplace_back(silhouetteOfShare, t);
+    silhouetteOfShare(0);
+    for (std::thread &w : workers)
+        w.join();
 
     res.valid = true;
     res.silhouetteScore = std::accumulate(silPoint.begin(), silPoint.end(), 0.0)
