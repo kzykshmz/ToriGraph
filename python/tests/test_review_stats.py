@@ -336,3 +336,37 @@ def test_passing_bablok_decimals_equal_integers(tg_app):
             if r2[key] != pytest.approx(r1[key], rel=1e-9):
                 bad.append((len(a), key, r2[key], r1[key]))
     assert not bad
+# --------------------------------------------------------------------------------------------------
+# FFT
+# --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("language", ["en", "ja"])
+@pytest.mark.parametrize("inverse", [False, True])
+def test_fft_axis_title_keeps_its_unit(tg_app, tmp_path, language, inverse):
+    """'Frequency (Hz)' became 'Frequency' with the next refresh of the automatic titles."""
+    tg_app.set_language(language)
+    try:
+        tg_app.new_project(force=True)
+        ts = [0.01 * i for i in range(128)]
+        t = _table(tg_app, "Wave", t=ts, y=[math.sin(2 * math.pi * 5 * v) for v in ts])
+        src = tg_app.plot_xy(t, "t", ["y"], style="line")
+        tg_app.call("signal.fft", graph=src.name, curve=0, inverse=inverse)
+        g = [w["name"] for w in tg_app.list_windows() if w["type"] == "MultiLayer"][-1]
+        assert g != src.name
+
+        def title():
+            return tg_app.graph(g).info()["layers"][0]["axes"]["x"]["title"]
+
+        first = title()
+        assert first.endswith("(s)" if inverse else "(Hz)")
+        tg_app.table(t).set_meta("y", long_name="Signal")
+        assert title() == first
+        path = tmp_path / "fft.sciprj"
+        tg_app.save_project(str(path))
+        tg_app.open_project(str(path), force=True)
+        assert title() == first
+    finally:
+        tg_app.set_language("ja")
+
+
