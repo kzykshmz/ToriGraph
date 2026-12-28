@@ -601,3 +601,36 @@ def test_kaplan_meier_of_one_group_has_no_log_rank_p(tg_app):
     assert tg_app.kaplan_meier(t, "T", "E")["log_rank_p"] is None
     assert tg_app.kaplan_meier(t, "T", "E", group_col="One")["log_rank_p"] is None
     assert 0.0 < tg_app.kaplan_meier(t, "T", "E", group_col="G")["log_rank_p"] < 1.0
+
+
+# --------------------------------------------------------------------------------------------------
+# xlim and ylim of the plot methods (python/API.md, "Axis ranges")
+# --------------------------------------------------------------------------------------------------
+
+LIM_CASES = {
+    "xy": lambda app, t, **k: app.plot_xy(t, "X", ["a", "b"], **k),
+    "stacked_bars": lambda app, t, **k: app.plot_stacked_bars(t, "X", ["a", "b"], **k),
+    "double_y": lambda app, t, **k: app.plot_double_y(t, "X", "a", "b", **k),
+    "waterfall": lambda app, t, **k: app.plot_waterfall(t, "X", ["a", "b"], **k),
+    "waterfall_xrd": lambda app, t, **k: app.plot_waterfall(t, "X", ["p", "q", "r"], y_offset_pct=30, **k),
+    "histogram": lambda app, t, **k: app.plot_histogram(t, ["a"], **k),
+    "box": lambda app, t, **k: app.plot_box(t, ["a", "b"], **k),
+    "violin": lambda app, t, **k: app.plot_violin(t, ["a", "b"], **k),
+    "pareto": lambda app, t, **k: app.plot_pareto(t, "a", **k),
+    "qq": lambda app, t, **k: app.plot_qq(t, "a", **k),
+    "vectors": lambda app, t, **k: app.plot_vectors(t, ["X", "b", "a", "u"], **k),
+    "function": lambda app, t, **k: app.plot_function("x^2", **k),
+    "matrix": lambda app, t, **k: app.plot_matrix(app.create_matrix([[i * j for i in range(10)] for j in range(10)]), **k),
+}
+
+
+@pytest.mark.parametrize("xlim, ylim", [((2, 5), (1, 3)), ((4, 16), (0, 60)), ((3, 30), (-5, 900))])
+@pytest.mark.parametrize("name", LIM_CASES)
+def test_the_range_given_to_a_plot_method_is_the_range_shown(tg_app, name, xlim, ylim):
+    tg_app.new_project(force=True)
+    x = [float(i) for i in range(1, 21)]
+    peaks = {c: [5 + 90 * math.exp(-((v - m) ** 2)) for v in x] for c, m in (("p", 6), ("q", 10), ("r", 14))}
+    t = _table(tg_app, X=x, a=[v * v for v in x], b=[v * 3 for v in x], u=[1.0] * 20, **peaks)
+    axes = LIM_CASES[name](tg_app, t, xlim=xlim, ylim=ylim).info()["layers"][0]["axes"]
+    shown = [(axes[a]["min"], axes[a]["max"]) for a in "xy"]
+    assert shown == [pytest.approx(xlim), pytest.approx(ylim)]
