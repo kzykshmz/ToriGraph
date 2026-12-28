@@ -137,3 +137,122 @@ def test_3d_postscript_becomes_pdf(app: tg.Session, tmp_path: Path, ext: str) ->
     assert "PDF" in res["warning"] and res["format"] == "pdf"
     assert pdf.read_bytes().startswith(b"%PDF")
     assert [p.name for p in tmp_path.iterdir()] == [pdf.name]
+
+
+# -- R7-officeout-1: placeholders of a template -----------------------------------------------------
+
+
+def _template(path: Path, layout: int) -> None:
+    from pptx import Presentation
+
+    prs = Presentation()
+    prs.slides.add_slide(prs.slide_layouts[layout]).shapes.title.text = "Title"
+    prs.save(str(path))
+
+
+def _boxes(path: Path) -> Dict[str, Tuple[int, int, int, int]]:
+    from pptx import Presentation
+
+    return {
+        s.name: (s.left, s.top, s.width, s.height) for s in Presentation(str(path)).slides[0].shapes
+    }
+
+
+@pytest.mark.parametrize("scale", [None, 0.5])
+@pytest.mark.parametrize(
+    "layout, names",
+    [
+        (8, ["Picture Placeholder 2"]),
+        (1, ["Content Placeholder 2"]),
+        (3, ["Content Placeholder 2", "Content Placeholder 3"]),
+    ],
+)
+def test_replace_uses_the_place_of_an_untouched_placeholder(
+    app: tg.Session, tmp_path: Path, layout: int, names: List[str], scale: Any
+) -> None:
+    """A placeholder without a position of its own stands where its layout puts it.
+
+    The graph was given the whole slide instead, over the title, and two graphs the same place.
+    """
+    pytest.importorskip("pptx")
+    g = _curve(app)
+    _template(tmp_path / "t.pptx", layout)
+    before = _boxes(tmp_path / "t.pptx")
+    out = tmp_path / "o.pptx"
+    app.to_pptx(
+        out, [g] * len(names), deck=tmp_path / "t.pptx", replace=[(1, n) for n in names], scale=scale
+    )
+    after = _boxes(out)
+    assert after["Title 1"] == before["Title 1"]
+    for name in names:
+        left, top, width, height = before[name]
+        x, y, w, h = after[name]
+        if scale is None:  # fitted into the placeholder, centred
+            assert w == pytest.approx(width, abs=2) or h == pytest.approx(height, abs=2)
+            assert x + w / 2 == pytest.approx(left + width / 2, abs=2)
+            assert y + h / 2 == pytest.approx(top + height / 2, abs=2)
+        else:  # its own size, at the top left corner
+            assert (x, y) == (left, top)
+
+
+def test_replace_of_a_placeholder_placed_by_the_master(app: tg.Session, tmp_path: Path) -> None:
+    """The layout may leave the position to the master."""
+    pytest.importorskip("pptx")
+    from pptx import Presentation
+
+    g = _curve(app)
+    prs = Presentation()
+    layout = prs.slide_layouts[1]
+    body = layout.placeholders.get(idx=1)._element
+    xfrm = body.spPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}xfrm")
+    if xfrm is not None:
+        body.spPr.remove(xfrm)
+    slide = prs.slides.add_slide(layout)
+    place = slide.placeholders[1]
+    want = (place.left, place.top, place.width, place.height)
+    assert None not in want
+    prs.save(str(tmp_path / "t.pptx"))
+    app.to_pptx(tmp_path / "o.pptx", [g], deck=tmp_path / "t.pptx", replace=[(1, place.name)])
+    x, y, w, h = _boxes(tmp_path / "o.pptx")[place.name]
+    assert h == pytest.approx(want[3], abs=2)
+    assert x + w / 2 == pytest.approx(want[0] + want[2] / 2, abs=2)
+
+
+# -- lead: the same graph on several slides ----------------------------------------------------------
+
+
+def _graph_data(path: Path) -> List[bytes]:
+    """The embedded project of every slide, in order."""
+    import olefile
+    from pptx import Presentation
+
+    out = []
+    for slide in Presentation(str(path)).slides:
+        for shape in slide.shapes:
+            with olefile.OleFileIO(io.BytesIO(shape.ole_format.blob)) as ole:
+                out.append(b"".join(ole.openstream(s).read() for s in ole.listdir()))
+    return out
+
+
+def test_replace_true_with_the_same_graph_on_two_slides(app: tg.Session, tmp_path: Path) -> None:
+    """The graph given twice went twice into its first copy; the second stayed as it was."""
+    pytest.importorskip("pptx")
+    pytest.importorskip("olefile")
+    g = _curve(app)
+    deck = tmp_path / "d.pptx"
+    app.to_pptx(deck, [g, g])
+    old = _graph_data(deck)
+    g.set_title("new")
+    res = app.to_pptx(deck, [g, g], replace=True, overwrite=True)
+    assert [p["slide"] for p in res["placements"]] == [1, 2] and res["warnings"] == []
+    new = _graph_data(deck)
+    assert len(new) == 2 and new[0] != old[0] and new[1] != old[1]
+
+    # Given once, the first copy is replaced and the reply names the other one.
+    with pytest.warns(UserWarning, match="slide 2"):
+        res = app.to_pptx(deck, [g], replace=True, overwrite=True)
+    assert [p["slide"] for p in res["placements"]] == [1]
+    assert len(res["warnings"]) == 1 and g.name in res["warnings"][0]
+    # The way the message names works, and is complete for that slide.
+    res = app.to_pptx(deck, [g], replace=True, slide=2, overwrite=True)
+    assert [p["slide"] for p in res["placements"]] == [2] and res["warnings"] == []
