@@ -67,7 +67,6 @@
 #include "MultiLayer.h"
 #include "EmfPaintDevice.h"
 #include "MyParser.h"
-#include "table/AsciiTableImportFilter.h"
 #include <algorithm>
 #include <limits>
 #include <mutex>

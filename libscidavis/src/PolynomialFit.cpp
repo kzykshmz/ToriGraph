@@ -32,7 +32,6 @@
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
 #include "Table.h"
-#include "table/AsciiTableImportFilter.h"
 #include "future/core/column/Column.h"
 
 #include <qwt_plot.h>

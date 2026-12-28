@@ -29,7 +29,6 @@
 #include "VectorCurve.h"
 #include "Plot.h"
 #include "core/column/Column.h"
-#include "table/AsciiTableImportFilter.h"
 
 #include <qwt_painter.h>
 #include <qwt_double_rect.h>

@@ -36,7 +36,6 @@
 #include "QwtHistogram.h"
 #include "CurveMathTools.h"
 #include "future/core/column/Column.h"
-#include "future/table/AsciiTableImportFilter.h"
 
 #include <QApplication>
 #include "SafeModalDialog.h"

@@ -19,7 +19,6 @@
 #include "Plot.h"
 #include "PlotCurve.h"
 #include "Table.h"
-#include "table/AsciiTableImportFilter.h"
 #include "core/column/Column.h"
 
 #include <qwt_plot.h>
