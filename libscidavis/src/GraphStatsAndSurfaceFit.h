@@ -60,8 +60,8 @@ public:
         double sd = 0.0;
         double min = 0.0;
         double max = 0.0;
-        double shapiroWilkW = 0.0;
-        double shapiroWilkP = 1.0;
+        double shapiroWilkW = 0.0; // 0 for equal values: no test, the other statistics are NaN
+        double shapiroWilkP = 1.0; // approximate for n > 5000, where isNormalAt005 takes the AD p
         double ksD = 0.0;
         double ksP = 1.0; // NaN for n < 5 (Lilliefors p not defined)
         double andersonDarlingA2 = 0.0;
@@ -130,7 +130,9 @@ public:
         double demingSlope = 0.0, demingSlopeSE = 0.0, demingIntercept = 0.0, demingInterceptSE = 0.0;
         Table *summaryTable = nullptr;
         MultiLayer *comparisonPlot = nullptr;
+        QString message; // why there is no result (more rows than kMaxPassingBablokRows)
     };
+    static constexpr int kMaxPassingBablokRows = 10000;
     enum NonparamMethod { TestMannWhitneyU = 0, TestWilcoxonSignedRank = 1,
                           TestKruskalWallisDunn = 2, TestAutoSmartSwitch = 3 };
     struct NonparamResult {
@@ -166,9 +168,30 @@ public:
                                               const QString &curveTitle,
                                               double confLevel = 0.95,
                                               bool predictionEllipse = false);
+    //! The numbers of the one-way ANOVA sheet. A statistic is infinite when its groups have no
+    //! variation; the sheet leaves that cell empty.
+    struct GroupComparisonResult
+    {
+        double fStatistic = 0.0;
+        double pValue = 1.0;
+        int dfBetween = 0;
+        int dfWithin = 0;
+        struct Pair
+        {
+            QString groupA, groupB;
+            double meanDiff = 0.0;
+            double se = 0.0;
+            double statistic = 0.0;
+            double df = 0.0;
+            double pRaw = 1.0;
+            double pAdj = 1.0;
+        };
+        QVector<Pair> pairs;
+    };
     static Table *runGroupComparisonAndAnnotate(ApplicationWindow *app, Table *srcTable,
                                                 const QStringList &colNames,
-                                                Graph *annotateGraph = nullptr);
+                                                Graph *annotateGraph = nullptr,
+                                                GroupComparisonResult *resultOut = nullptr);
     static MultiLayer *plotROCCurve(ApplicationWindow *app, Table *srcTable,
                                     const QString &stateCol, const QString &scoreCol,
                                     double *aucOut = nullptr);

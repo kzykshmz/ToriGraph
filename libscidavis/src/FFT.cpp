@@ -392,10 +392,12 @@ void FFT::output(QList<Column *> columns)
 
         Plot *plot = g->plotWidget();
         plot->setTitle(QString());
+        // Through Graph, which keeps it as a given title: set on the plot, it was still marked
+        // automatic and the next refresh took the column name, without the unit.
         if (!d_inverse)
-            plot->setAxisTitle(QwtPlot::xBottom, tr("Frequency") + " (" + tr("Hz") + ")");
+            g->setAxisTitle(QwtPlot::xBottom, tr("Frequency") + " (" + tr("Hz") + ")");
         else
-            plot->setAxisTitle(QwtPlot::xBottom, tr("Time") + +" (" + tr("s") + ")");
+            g->setAxisTitle(QwtPlot::xBottom, tr("Time") + " (" + tr("s") + ")");
 
         plot->setAxisTitle(QwtPlot::yLeft, tr("Amplitude"));
         plot->replot();

@@ -82,6 +82,7 @@
 #include <memory>
 #include <numeric>
 #include <tuple>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -183,6 +184,24 @@ double sumOfSquares(const std::vector<double> &v)
     for (double x : v)
         s += x * x;
     return s;
+}
+// A test statistic in a result sheet. Without any variation t and F are infinite: the cell stays
+// empty and noVariationNote() says why (a made-up 1e6 was taken for a measured value).
+void setStatisticAt(Column *col, int row, double v)
+{
+    if (std::isfinite(v))
+        col->setValueAt(row, v);
+    else
+        col->setInvalid(row, true);
+}
+QString noVariationNote()
+{
+    return QObject::tr("Note: an empty statistic is infinite (no variation within the groups).");
+}
+// +inf or -inf, by the sign of the difference of means.
+double infiniteStatistic(double diff)
+{
+    return std::copysign(std::numeric_limits<double>::infinity(), diff);
 }
 // True when sorted data are constant up to rounding (range within rounding of their magnitude).
 bool isEffectivelyConstantSorted(const std::vector<double> &sorted)
@@ -1860,51 +1879,24 @@ QString starRatingForP(double p)
     return QStringLiteral("ns");
 }
 
+constexpr int kShapiroMaxExactN = 5000;
+
 void computeShapiroWilkRoyston(const std::vector<double> &sortedX, double ss,
                                double &wOut, double &pOut)
 {
-    const int nFull = static_cast<int>(sortedX.size());
-    if (nFull < 3 || !(ss > 0.0) || isEffectivelyConstantSorted(sortedX)) {
+    // Royston's p (AS R94) is fitted up to n = kShapiroMaxExactN; above it p is approximate.
+    const std::vector<double> &x = sortedX;
+    const int n = static_cast<int>(x.size());
+    if (n < 3 || !(ss > 0.0) || isEffectivelyConstantSorted(x)) {
         wOut = 0.0;
         pOut = 0.0;
         return;
     }
 
-    // Subsample evenly if n > 5000 (AS R94 domain is 3 <= n <= 5000)
-    std::vector<double> xSub;
-    const std::vector<double> *xPtr = &sortedX;
-    if (nFull > 5000) {
-        xSub.resize(5000);
-        for (int i = 0; i < 5000; ++i) {
-            const size_t idx = static_cast<size_t>(
-                    std::round(static_cast<double>(i) * static_cast<double>(nFull - 1) / 4999.0));
-            xSub[static_cast<size_t>(i)] = sortedX[std::min(sortedX.size() - 1, idx)];
-        }
-        xPtr = &xSub;
-    }
-
-    const std::vector<double> &x = *xPtr;
-    const int n = static_cast<int>(x.size());
-
-    double ssUse = ss;
-    if (n != nFull) {
-        const double mSub = std::accumulate(x.begin(), x.end(), 0.0) / static_cast<double>(n);
-        ssUse = 0.0;
-        for (double v : x) {
-            const double d = v - mSub;
-            ssUse += d * d;
-        }
-        if (!(ssUse > 0.0) || isEffectivelyConstantSorted(x)) {
-            wOut = 0.0;
-            pOut = 0.0;
-            return;
-        }
-    }
-
     if (n == 3) {
         const double a1 = 0.70710678118654752440;
         const double num = a1 * (x[2] - x[0]);
-        double w = (num * num) / ssUse;
+        double w = (num * num) / ss;
         w = std::clamp(w, 0.75, 1.0);
         wOut = w;
         const double p = (6.0 / kPi) * (std::asin(std::sqrt(w)) - std::asin(std::sqrt(0.75)));
@@ -1967,7 +1959,7 @@ void computeShapiroWilkRoyston(const std::vector<double> &sortedX, double ss,
     for (int i = 0; i < n; ++i)
         linComb += a[static_cast<size_t>(i)] * x[static_cast<size_t>(i)];
 
-    double w = (linComb * linComb) / ssUse;
+    double w = (linComb * linComb) / ss;
     w = std::clamp(w, 1e-15, 1.0);
     wOut = w;
 
@@ -2971,7 +2963,8 @@ double GraphStatsAndSurfaceFit::dunnettTwoSidedSurvival(double absT, double df,
 Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow *app,
                                                               Table *srcTable,
                                                               const QStringList &colNames,
-                                                              Graph *annotateGraph)
+                                                              Graph *annotateGraph,
+                                                              GroupComparisonResult *resultOut)
 {
     const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || !srcTable || colNames.size() < 2)
@@ -3087,7 +3080,7 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
         fStat = msBetween / msWithin;
         pAnova = (fStat > 0.0 && df2 > 0.0) ? gsl_cdf_fdist_Q(fStat, df1, df2) : 1.0;
     } else if (ssBetween > ssZero) {
-        fStat = 1e12;
+        fStat = std::numeric_limits<double>::infinity();
         pAnova = 0.0;
     }
     const double etaSq =
@@ -3110,6 +3103,7 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
         double pRaw = 1.0;
         double pAdj = 1.0;
         double meanDiff = 0.0;
+        double se = 0.0;
     };
     std::vector<PairResult> pairs;
 
@@ -3182,11 +3176,12 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
             pr.dfNum = static_cast<double>(K - 1);
             pr.dfDen = df2;
             if (sePooled > 0.0 && msWithin > varZero && df2 > 0.0) {
+                pr.se = sePooled;
                 pr.statVal = pr.meanDiff / sePooled;
                 pr.pRaw = std::clamp(2.0 * gsl_cdf_tdist_Q(std::abs(pr.statVal), df2), 0.0, 1.0);
                 pr.pAdj = dunnettTwoSidedUpperP(std::abs(pr.statVal), df2, treatSizes, nCtrl);
             } else if (std::abs(pr.meanDiff) > meanZero) {
-                pr.statVal = (pr.meanDiff > 0.0) ? 1e6 : -1e6;
+                pr.statVal = infiniteStatistic(pr.meanDiff);
                 pr.pRaw = 0.0;
                 pr.pAdj = 0.0;
             }
@@ -3227,12 +3222,13 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
                     pr.dfNum = static_cast<double>(K);
                     pr.dfDen = df2;
                     if (seQ > 0.0 && msWithin > varZero && df2 > 0.0) {
+                        pr.se = seQ;
                         pr.statVal = std::abs(pr.meanDiff) / seQ;
                         const double tPooled = pr.statVal / std::sqrt(2.0);
                         pr.pRaw = std::clamp(2.0 * gsl_cdf_tdist_Q(tPooled, df2), 0.0, 1.0);
                         pr.pAdj = studentizedRangeUpperP(pr.statVal, K, df2);
                     } else if (std::abs(pr.meanDiff) > meanZero) {
-                        pr.statVal = 1e6;
+                        pr.statVal = std::numeric_limits<double>::infinity();
                         pr.pRaw = 0.0;
                         pr.pAdj = 0.0;
                     }
@@ -3244,26 +3240,29 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
                     pr.dfDen = dfWelch;
                     if (vSum > varZero * (1.0 / ni + 1.0 / nj) && dfWelch > 0.0) {
                         const double seQ = std::sqrt(0.5 * vSum);
+                        pr.se = seQ;
                         pr.statVal = std::abs(pr.meanDiff) / seQ;
                         const double tWelch = std::abs(pr.meanDiff) / std::sqrt(vSum);
                         pr.pRaw = std::clamp(2.0 * gsl_cdf_tdist_Q(tWelch, dfWelch), 0.0, 1.0);
                         pr.pAdj = studentizedRangeUpperP(pr.statVal, K, dfWelch);
                     } else if (std::abs(pr.meanDiff) > meanZero) {
-                        pr.statVal = 1e6;
+                        pr.statVal = std::numeric_limits<double>::infinity();
                         pr.pRaw = 0.0;
                         pr.pAdj = 0.0;
                     }
                 } else {
-                    // Default: Welch t-test + Holm-Bonferroni step-down adjustment
-                    pr.dfDen = df2;
+                    // Default: Welch t-test + Holm-Bonferroni step-down adjustment. A t test has
+                    // one number of degrees of freedom (df1); the second cell stays empty.
+                    pr.dfDen = std::numeric_limits<double>::quiet_NaN();
                     if (vSum > varZero * (1.0 / ni + 1.0 / nj)) {
-                        pr.statVal = pr.meanDiff / std::sqrt(vSum);
+                        pr.se = std::sqrt(vSum);
+                        pr.statVal = pr.meanDiff / pr.se;
                         const double denom = welchDenom;
                         pr.dfNum = (denom > 0.0) ? ((vSum * vSum) / denom) : (ni + nj - 2.0);
                         pr.pRaw = std::clamp(2.0 * gsl_cdf_tdist_Q(std::abs(pr.statVal), pr.dfNum),
                                              0.0, 1.0);
                     } else if (std::abs(pr.meanDiff) > meanZero) {
-                        pr.statVal = (pr.meanDiff > 0.0) ? 1e6 : -1e6;
+                        pr.statVal = infiniteStatistic(pr.meanDiff);
                         pr.dfNum = ni + nj - 2.0;
                         pr.pRaw = 0.0;
                     } else {
@@ -3292,8 +3291,26 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
         }
     }
 
+    if (resultOut) {
+        resultOut->fStatistic = fStat;
+        resultOut->pValue = pAnova;
+        resultOut->dfBetween = static_cast<int>(df1);
+        resultOut->dfWithin = static_cast<int>(df2);
+        resultOut->pairs.clear();
+        for (const PairResult &pr : pairs) {
+            resultOut->pairs.push_back({ groups[static_cast<size_t>(pr.i)].label,
+                                         groups[static_cast<size_t>(pr.j)].label, pr.meanDiff, pr.se,
+                                         pr.statVal,
+                                         posthocMode == PostHocMode::HolmWelch ? pr.dfNum : pr.dfDen,
+                                         pr.pRaw, pr.pAdj });
+        }
+    }
+
     const size_t M = pairs.size();
-    const int nRows = 1 + static_cast<int>(M);
+    const bool noVariation = !std::isfinite(fStat)
+            || std::any_of(pairs.begin(), pairs.end(),
+                           [](const PairResult &pr) { return !std::isfinite(pr.statVal); });
+    const int nRows = 1 + static_cast<int>(M) + (noVariation ? 1 : 0);
     QString tblName =
             app->generateUniqueName(srcTable->name() + QStringLiteral("_GroupStats"), false);
     QString posthocTitle;
@@ -3335,7 +3352,7 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
 
     // Row 0: Omnibus One-Way ANOVA
     resTbl->column(0)->setTextAt(0, QStringLiteral("One-Way ANOVA"));
-    resTbl->column(1)->setValueAt(0, fStat);
+    setStatisticAt(resTbl->column(1), 0, fStat);
     resTbl->column(2)->setValueAt(0, df1);
     resTbl->column(3)->setValueAt(0, df2);
     resTbl->column(4)->setValueAt(0, pAnova);
@@ -3375,8 +3392,11 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
         statsSheet->column(1)->setValueAt(rModel, df1);
         statsSheet->column(2)->setValueAt(rModel, ssBetween);
         statsSheet->column(3)->setValueAt(rModel, msBetween);
-        statsSheet->column(4)->setValueAt(rModel, fStat);
+        setStatisticAt(statsSheet->column(4), rModel, fStat);
         statsSheet->column(5)->setTextAt(rModel, QString::number(pAnova, 'g', 5));
+
+        if (!std::isfinite(fStat))
+            statsSheet->column(0)->setTextAt(K, noVariationNote());
 
         const int rErr = K + 2;
         statsSheet->column(0)->setTextAt(rErr, QObject::tr("ANOVA: Error (Within)"));
@@ -3419,14 +3439,16 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
         const int r = static_cast<int>(m) + 1;
         const PairResult &pr = pairs[m];
         resTbl->column(0)->setTextAt(r, pr.label);
-        resTbl->column(1)->setValueAt(r, pr.statVal);
+        setStatisticAt(resTbl->column(1), r, pr.statVal);
         resTbl->column(2)->setValueAt(r, pr.dfNum);
-        resTbl->column(3)->setValueAt(r, pr.dfDen);
+        setStatisticAt(resTbl->column(3), r, pr.dfDen);
         resTbl->column(4)->setValueAt(r, pr.pRaw);
         resTbl->column(5)->setValueAt(r, pr.pAdj);
         resTbl->column(6)->setValueAt(r, pr.meanDiff);
         resTbl->column(7)->setTextAt(r, starRatingForP(pr.pAdj));
     }
+    if (noVariation)
+        resTbl->column(0)->setTextAt(nRows - 1, noVariationNote());
 
     // Annotate significance brackets on annotateGraph if provided
     if (annotateGraph && !pairs.empty()) {
@@ -5207,7 +5229,8 @@ QString normalityCallout(const QString &colName, const GraphStatsAndSurfaceFit::
             .arg(res.mean, 0, 'g', 5)
             .arg(res.sd, 0, 'g', 5)
             .arg(res.shapiroWilkW, 0, 'f', 4)
-            .arg(res.shapiroWilkP, 0, 'g', 4)
+            .arg((res.n > kShapiroMaxExactN ? QStringLiteral("~") : QString())
+                 + QString::number(res.shapiroWilkP, 'g', 4))
             .arg(res.ksD, 0, 'f', 4)
             .arg(res.andersonDarlingA2, 0, 'f', 4);
 }
@@ -5272,12 +5295,9 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
     // Constant data (up to rounding of their magnitude): the sd of exactly-constant data comes
     // out as rounding residue (~1e-14 * |x|), not 0, and used to slip past `sd <= 1e-30`.
     if (!(sd > 0.0) || isEffectivelyConstantSorted(vals)) {
-        res.shapiroWilkW = 0.0;
-        res.shapiroWilkP = 0.0;
-        res.ksD = 1.0;
-        res.ksP = 0.0;
-        res.andersonDarlingA2 = 1e6;
-        res.andersonDarlingP = 0.0;
+        res.shapiroWilkW = 0.0; // no test: see the callers
+        res.shapiroWilkP = res.ksD = res.ksP = res.andersonDarlingA2 = res.andersonDarlingP =
+                std::numeric_limits<double>::quiet_NaN();
         res.isNormalAt005 = false;
         return res;
     }
@@ -5286,7 +5306,9 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
     computeLillieforsKS(vals, mean, sd, res.ksD, res.ksP);
     computeAndersonDarlingStephens(vals, mean, sd, res.andersonDarlingA2, res.andersonDarlingP);
     const double adP = res.andersonDarlingP;
-    res.isNormalAt005 = (res.shapiroWilkP >= 0.05);
+    // The approximate Shapiro-Wilk p of a large sample rejects too few normal samples (3 in 1000
+    // at the 5 % level for N = 100,000); the Anderson-Darling p holds for any size.
+    res.isNormalAt005 = ((n > kShapiroMaxExactN ? adP : res.shapiroWilkP) >= 0.05);
 
     if (!app)
         return res;
@@ -5312,14 +5334,17 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
         const QString normalYes = QObject::tr("Normal (p >= 0.05)");
         const QString normalNo = QObject::tr("Reject Normality (p < 0.05)");
 
-        repTbl->column(0)->setTextAt(0, QObject::tr("Sample Summary (N=%1, SD=%2)")
+        // The mean and the SD stand in the text: the columns hold test statistics and p only.
+        repTbl->column(0)->setTextAt(0, QObject::tr("Sample Summary (N=%1, Mean=%2, SD=%3)")
                                                 .arg(n)
+                                                .arg(mean, 0, 'g', 6)
                                                 .arg(sd, 0, 'g', 5));
-        repTbl->column(1)->setValueAt(0, mean);
-        repTbl->column(2)->setValueAt(0, sd);
-        repTbl->column(3)->setTextAt(0, res.isNormalAt005 ? normalYes : normalNo);
+        repTbl->column(1)->setInvalid(0, true);
+        repTbl->column(2)->setInvalid(0, true);
 
-        repTbl->column(0)->setTextAt(1, QObject::tr("Shapiro-Wilk W"));
+        repTbl->column(0)->setTextAt(
+                1, n > kShapiroMaxExactN ? QObject::tr("Shapiro-Wilk W (N > 5000: p approximate)")
+                                         : QObject::tr("Shapiro-Wilk W"));
         repTbl->column(1)->setValueAt(1, res.shapiroWilkW);
         repTbl->column(2)->setValueAt(1, res.shapiroWilkP);
         repTbl->column(3)->setTextAt(1, (res.shapiroWilkP >= 0.05) ? normalYes : normalNo);
@@ -5749,7 +5774,7 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
             fOut = msEff / msE;
             pOut = (fOut > 0.0) ? std::clamp(gsl_cdf_fdist_Q(fOut, dfEff, dfE), 0.0, 1.0) : 1.0;
         } else if (msEff * dfEff > ssZero) {
-            fOut = 1e12;
+            fOut = std::numeric_limits<double>::infinity();
             pOut = 0.0;
         } else {
             fOut = 0.0;
@@ -5765,7 +5790,9 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
     // Build Two-Way ANOVA Summary Table
     QString repName =
             app->generateUniqueName(srcTable->name() + QStringLiteral("_TwoWayANOVA"), false);
-    Table *repTbl = app->newTable(5, 7, repName,
+    const bool noVariation = std::isinf(res.fFactorA) || std::isinf(res.fFactorB)
+            || std::isinf(res.fInteraction);
+    Table *repTbl = app->newTable(noVariation ? 6 : 5, 7, repName,
                                   typeII ? QObject::tr("Two-Way ANOVA Summary (empty cells: Type II SS)")
                                          : QObject::tr("Two-Way ANOVA Summary"));
     if (repTbl) {
@@ -5794,8 +5821,8 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
                 repTbl->column(3)->setValueAt(r, msVal);
             else
                 repTbl->column(3)->setInvalid(r, true);
-            if (hasF && std::isfinite(fVal)) {
-                repTbl->column(4)->setValueAt(r, fVal);
+            if (hasF && !std::isnan(fVal)) {
+                setStatisticAt(repTbl->column(4), r, fVal);
                 repTbl->column(5)->setValueAt(r, pVal);
                 repTbl->column(6)->setTextAt(r, starRatingForP(pVal));
             } else {
@@ -5812,6 +5839,8 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
         setRow(3, QObject::tr("Error (Within)"), rssFull, dfE, msE, 0.0, 1.0, false);
         setRow(4, QObject::tr("Total"), ssTotal, static_cast<double>(N - 1),
                std::numeric_limits<double>::quiet_NaN(), 0.0, 1.0, false);
+        if (noVariation)
+            repTbl->column(0)->setTextAt(5, noVariationNote());
         res.reportTable = repTbl;
     }
 
@@ -6010,8 +6039,13 @@ void GraphStatsAndSurfaceFit::showNormalityDialog(ApplicationWindow *app, Graph 
     const int ti = tableCombo->currentIndex();
     if (ti < 0 || ti >= tables.size() || !tables[ti])
         return;
-    runNormalityTest(appGuard.data(), tables[ti].data(), colCombo->currentText(),
-                     overlayCheck->isChecked() ? safeG.data() : nullptr);
+    const NormalityResult res =
+            runNormalityTest(appGuard.data(), tables[ti].data(), colCombo->currentText(),
+                             overlayCheck->isChecked() ? safeG.data() : nullptr);
+    if (!res.reportTable && appGuard) {
+        appGuard->showUxHint(
+                QObject::tr("A normality test needs at least 3 values that are not all equal."));
+    }
 }
 
 void GraphStatsAndSurfaceFit::showBlandAltmanDialog(ApplicationWindow *app)
@@ -7709,6 +7743,11 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
                                      ? QStringLiteral(", cens = %1").arg(res.censoredCount)
                                      : QString());
             }
+            if (!res.usedMle && std::isfinite(res.modulusMSE)) {
+                // It is several times smaller than the sampling error of m (the MLE error).
+                summary += QStringLiteral("\n")
+                        + QObject::tr("\u00B1: error of the regression line only");
+            }
             if (Legend *callout = addFramedBoxOnGraph(
                         g, xLo + 0.05 * (xHi - xLo), wHi - 0.12 * (wHi - wLo), summary)) {
                 attachStatsCalloutAutoAvoid(g, callout, 14);
@@ -8151,7 +8190,7 @@ GraphStatsAndSurfaceFit::NonparamResult GraphStatsAndSurfaceFit::runNonparametri
         bool allNormal = true;
         for (const GroupSample &gs : groups) {
             const NormalityResult nr = runNormalityTest(nullptr, srcTable, gs.name, nullptr);
-            if (nr.n < 3 || nr.shapiroWilkP < 0.05) {
+            if (!nr.isNormalAt005) {
                 allNormal = false;
                 break;
             }
@@ -8196,7 +8235,7 @@ GraphStatsAndSurfaceFit::NonparamResult GraphStatsAndSurfaceFit::runNonparametri
                     dfW = (den > 0.0) ? ((vSum * vSum) / den) : (n0 + n1 - 2.0);
                     pWelch = std::clamp(2.0 * gsl_cdf_tdist_Q(std::fabs(tStat), dfW), 0.0, 1.0);
                 } else if (std::fabs(groups[0].mean - groups[1].mean) > std::sqrt(varZero)) {
-                    tStat = (groups[0].mean > groups[1].mean) ? 1e6 : -1e6;
+                    tStat = infiniteStatistic(groups[0].mean - groups[1].mean);
                     pWelch = 0.0;
                 }
                 res.valid = true;
@@ -8225,7 +8264,7 @@ GraphStatsAndSurfaceFit::NonparamResult GraphStatsAndSurfaceFit::runNonparametri
                         rep->column(0)->setTextAt(0, QStringLiteral("%1 vs %2")
                                                              .arg(groups[0].name, groups[1].name));
                         rep->column(1)->setTextAt(0, QStringLiteral("Welch t-Test"));
-                        rep->column(2)->setValueAt(0, tStat);
+                        setStatisticAt(rep->column(2), 0, tStat);
                         rep->column(3)->setValueAt(0, dfW);
                         rep->column(4)->setValueAt(0, pWelch);
                         rep->column(5)->setValueAt(0, groups[0].mean - groups[1].mean);
@@ -8251,7 +8290,7 @@ GraphStatsAndSurfaceFit::NonparamResult GraphStatsAndSurfaceFit::runNonparametri
                     fStat = msBetween / msWithin;
                     pAnova = (fStat > 0.0 && df2 > 0.0) ? gsl_cdf_fdist_Q(fStat, df1, df2) : 1.0;
                 } else if (ssBetween > ssZero) {
-                    fStat = 1e12;
+                    fStat = std::numeric_limits<double>::infinity();
                     pAnova = 0.0;
                 }
                 res.valid = true;
@@ -8572,12 +8611,13 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
             ssD += (d - meanD) * (d - meanD);
         const double sdD = std::sqrt(ssD / static_cast<double>(m - 1));
         const double seD = sdD / std::sqrt(static_cast<double>(m));
-        if (seD > 0.0) {
+        // Equal differences up to the rounding of the data have no variation (a t of 1e15).
+        if (ssD > ssRoundoffFloor(sumOfSquares(bef) + sumOfSquares(aft))) {
             testStat = meanD / seD;
             pVal = std::clamp(2.0 * gsl_cdf_tdist_Q(std::fabs(testStat), static_cast<double>(m - 1)),
                               0.0, 1.0);
-        } else if (std::fabs(meanD) > 0.0) {
-            testStat = (meanD > 0.0) ? 1e6 : -1e6;
+        } else if (std::fabs(meanD) > relTol(std::max(maxAbsOf(bef), maxAbsOf(aft)))) {
+            testStat = infiniteStatistic(meanD);
             pVal = 0.0;
         }
     }
@@ -8650,10 +8690,6 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
         return nullptr;
 
     if (Graph *g = ml->activeGraph()) {
-        for (int i = 0; i < m; ++i) {
-            addLineSegmentOnGraph(g, 1.0, bef[static_cast<size_t>(i)], 2.0,
-                                  aft[static_cast<size_t>(i)], QColor(125, 140, 165, 165), 1);
-        }
         if (g->insertCurve(tbl, tbl->colName(0), tbl->colName(1), Graph::Scatter, 0, m - 1)) {
             const int idx = g->curves() - 1;
             g->setCurveSymbol(idx,
@@ -8674,6 +8710,33 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
                                         QPen(QColor(20, 25, 35), 1), QSize(10, 10)));
             g->addErrorBars(tbl->colName(4), tbl->colName(5), tbl, tbl->colName(6), 1, 2, 7,
                             QColor(20, 25, 35), true, true, true);
+        }
+        // The lines of all pairs are one curve with a gap between the pairs: an arrow marker per
+        // pair took minutes at some 10,000 pairs. A gap is NaN and not an empty cell, because the
+        // list of empty cells is searched for every row.
+        QVector<double> pairX, pairY;
+        pairX.reserve(3 * m);
+        pairY.reserve(3 * m);
+        for (int i = 0; i < m; ++i) {
+            pairX << 1.0 << 2.0 << std::numeric_limits<double>::quiet_NaN();
+            pairY << bef[static_cast<size_t>(i)] << aft[static_cast<size_t>(i)]
+                  << std::numeric_limits<double>::quiet_NaN();
+        }
+        Column *colPairX = new Column(QStringLiteral("PairX"), pairX);
+        Column *colPairY = new Column(QStringLiteral("PairY"), pairY);
+        colPairX->setPlotDesignation(SciDAVis::X);
+        colPairY->setPlotDesignation(SciDAVis::Y);
+        Table *lineTbl = app->newHiddenTable(
+                app->generateUniqueName(tblName + QStringLiteral("_Lines"), false),
+                QObject::tr("Paired Comparison Plot (Before-After)"),
+                QList<Column *>() << colPairX << colPairY);
+        if (lineTbl
+            && g->insertCurve(lineTbl, lineTbl->colName(0), lineTbl->colName(1), Graph::Line, 0,
+                              3 * m - 1)) {
+            const int idx = g->curves() - 1;
+            g->setCurveSymbol(idx, QwtSymbol());
+            g->setCurvePen(idx, QPen(QColor(125, 140, 165, 165), 1));
+            g->curve(idx)->setItemAttribute(QwtPlotItem::Legend, false);
         }
 
         const double ySpan = axisSpan(yMin, yMax, std::max(std::fabs(yMin), std::fabs(yMax)));
@@ -9174,18 +9237,25 @@ GraphStatsAndSurfaceFit::KMeansResult GraphStatsAndSurfaceFit::runKMeansClusteri
     for (int cid : bestAssign)
         cSizes[static_cast<size_t>(cid)]++;
 
-    for (int i = 0; i < N; ++i) {
+    // Every pair of rows (N^2 distances): the rows are shared out among the processors.
+    std::vector<double> flatZ(static_cast<size_t>(N) * static_cast<size_t>(D));
+    for (int i = 0; i < N; ++i)
+        std::copy(Z[static_cast<size_t>(i)].begin(), Z[static_cast<size_t>(i)].end(),
+                  flatZ.begin() + static_cast<std::ptrdiff_t>(i) * D);
+    auto silhouetteOfRow = [&](int i, std::vector<double> &sumDistToC) -> double {
         const int ci = bestAssign[static_cast<size_t>(i)];
-        if (cSizes[static_cast<size_t>(ci)] <= 1) {
-            silPoint[static_cast<size_t>(i)] = 0.0;
-            continue;
-        }
-        std::vector<double> sumDistToC(static_cast<size_t>(K), 0.0);
-        for (int j = 0; j < N; ++j) {
-            if (i == j)
-                continue;
-            const double d = std::sqrt(distSq(Z[static_cast<size_t>(i)], Z[static_cast<size_t>(j)]));
-            sumDistToC[static_cast<size_t>(bestAssign[static_cast<size_t>(j)])] += d;
+        if (cSizes[static_cast<size_t>(ci)] <= 1)
+            return 0.0;
+        std::fill(sumDistToC.begin(), sumDistToC.end(), 0.0);
+        const double *zi = flatZ.data() + static_cast<size_t>(i) * static_cast<size_t>(D);
+        const double *zj = flatZ.data();
+        for (int j = 0; j < N; ++j, zj += D) {
+            double acc = 0.0; // 0 for the row itself
+            for (int d = 0; d < D; ++d) {
+                const double diff = zi[d] - zj[d];
+                acc += diff * diff;
+            }
+            sumDistToC[static_cast<size_t>(bestAssign[static_cast<size_t>(j)])] += std::sqrt(acc);
         }
         const double ai = sumDistToC[static_cast<size_t>(ci)]
                 / static_cast<double>(cSizes[static_cast<size_t>(ci)] - 1);
@@ -9197,13 +9267,24 @@ GraphStatsAndSurfaceFit::KMeansResult GraphStatsAndSurfaceFit::runKMeansClusteri
                                       / static_cast<double>(cSizes[static_cast<size_t>(c)]));
             }
         }
-        if (bi == std::numeric_limits<double>::max()) {
-            silPoint[static_cast<size_t>(i)] = 0.0;
-        } else {
-            const double denom = std::max(ai, bi);
-            silPoint[static_cast<size_t>(i)] = (denom > 1e-30) ? ((bi - ai) / denom) : 0.0;
-        }
-    }
+        if (bi == std::numeric_limits<double>::max())
+            return 0.0;
+        const double denom = std::max(ai, bi);
+        return (denom > 1e-30) ? ((bi - ai) / denom) : 0.0;
+    };
+    const int nThreads =
+            (N < 2000) ? 1 : qBound(1, static_cast<int>(std::thread::hardware_concurrency()), 32);
+    auto silhouetteOfShare = [&](int t) {
+        std::vector<double> sumDistToC(static_cast<size_t>(K), 0.0);
+        for (int i = t; i < N; i += nThreads)
+            silPoint[static_cast<size_t>(i)] = silhouetteOfRow(i, sumDistToC);
+    };
+    std::vector<std::thread> workers;
+    for (int t = 1; t < nThreads; ++t)
+        workers.emplace_back(silhouetteOfShare, t);
+    silhouetteOfShare(0);
+    for (std::thread &w : workers)
+        w.join();
 
     res.valid = true;
     res.silhouetteScore = std::accumulate(silPoint.begin(), silPoint.end(), 0.0)
@@ -9758,6 +9839,15 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
     const int n = static_cast<int>(pts.size());
     if (n < 3)
         return res;
+    // All pairs of points are stored and sorted: 100,000 rows took 38 GB.
+    if (n > kMaxPassingBablokRows) {
+        res.n = n;
+        res.message = QObject::tr("Passing-Bablok regression uses every pair of points and supports "
+                                  "at most %1 rows (%2 found). Use a part of the rows.")
+                              .arg(int(kMaxPassingBablokRows))
+                              .arg(n);
+        return res;
+    }
 
     std::stable_sort(pts.begin(), pts.end(),
                      [](const std::pair<double, double> &a, const std::pair<double, double> &b) {
@@ -9791,7 +9881,7 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
     const double pbTolY = relTol(pbMaxAbsY);
     std::vector<double> slopes;
     slopes.reserve(static_cast<size_t>(n) * static_cast<size_t>(n - 1) / 2);
-    int kLessMinusOne = 0;
+    long long kLessMinusOne = 0;
     for (int i = 0; i < n; ++i) {
         for (int j = i + 1; j < n; ++j) {
             const double dx = pts[static_cast<size_t>(j)].first - pts[static_cast<size_t>(i)].first;
@@ -9816,13 +9906,13 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
         }
     }
 
-    const int M = static_cast<int>(slopes.size());
+    const long long M = static_cast<long long>(slopes.size());
     if (M < 1)
         return res;
 
     std::sort(slopes.begin(), slopes.end());
     auto slopeAtOrNan = [&](long long idx0) -> double {
-        if (idx0 < 0 || idx0 >= static_cast<long long>(M))
+        if (idx0 < 0 || idx0 >= M)
             return nanVal;
         const double rawS = slopes[static_cast<size_t>(idx0)];
         return isVerticalSlope(rawS) ? nanVal : rawS;
@@ -9830,17 +9920,17 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
 
     double pbSlope = nanVal;
     if (M % 2 == 1) {
-        pbSlope = slopeAtOrNan(static_cast<long long>((M - 1) / 2) + kLessMinusOne);
+        pbSlope = slopeAtOrNan((M - 1) / 2 + kLessMinusOne);
     } else {
-        const double s1 = slopeAtOrNan(static_cast<long long>(M / 2 - 1) + kLessMinusOne);
-        const double s2 = slopeAtOrNan(static_cast<long long>(M / 2) + kLessMinusOne);
+        const double s1 = slopeAtOrNan(M / 2 - 1 + kLessMinusOne);
+        const double s2 = slopeAtOrNan(M / 2 + kLessMinusOne);
         pbSlope = (std::isfinite(s1) && std::isfinite(s2)) ? (0.5 * (s1 + s2)) : nanVal;
     }
 
     const double dn = static_cast<double>(n);
     const double cGamma = 1.959963984540054 * std::sqrt(dn * (dn - 1.0) * (2.0 * dn + 5.0) / 18.0);
     const long long m1Rank = std::llround(0.5 * (static_cast<double>(M) - cGamma));
-    const long long m2Rank = static_cast<long long>(M) - m1Rank + 1;
+    const long long m2Rank = M - m1Rank + 1;
     const long long loSlopeIdx = m1Rank + kLessMinusOne - 1;
     const long long hiSlopeIdx = m2Rank + kLessMinusOne - 1;
     const double pbSlopeLo = slopeAtOrNan(loSlopeIdx);
@@ -10532,8 +10622,12 @@ void GraphStatsAndSurfaceFit::showPassingBablokDemingDialog(ApplicationWindow *a
         const int ti = cbTable->currentIndex();
         if (ti < 0 || ti >= tables.size() || !tables[ti])
             return;
-        runPassingBablokDeming(appGuard.data(), tables[ti].data(), cbColX->currentText(),
-                               cbColY->currentText(), sbLambda->value(), chkPlot->isChecked());
+        const PassingBablokDemingResult res = runPassingBablokDeming(
+                appGuard.data(), tables[ti].data(), cbColX->currentText(), cbColY->currentText(),
+                sbLambda->value(), chkPlot->isChecked());
+        if (!res.message.isEmpty())
+            execSafeMessageBox(QMessageBox::Warning, appGuard.data(),
+                               QObject::tr("Passing-Bablok & Deming Regression"), res.message);
     }
 }
 
@@ -11076,8 +11170,13 @@ namespace {
 
 double computeTTestTailP(double tStat, double df, GraphStatsAndSurfaceFit::TTestTail tail)
 {
-    if (!std::isfinite(tStat) || df <= 0.0)
+    if (std::isnan(tStat) || df <= 0.0)
         return 1.0;
+    if (std::isinf(tStat)) {
+        const bool asExpected = tail == GraphStatsAndSurfaceFit::TailTwoSided
+                || (tail == GraphStatsAndSurfaceFit::TailUpper) == (tStat > 0.0);
+        return asExpected ? 0.0 : 1.0;
+    }
     const double absT = std::abs(tStat);
     double p = 1.0;
     if (tail == GraphStatsAndSurfaceFit::TailTwoSided) {
@@ -11104,7 +11203,9 @@ void computeMeanAndSD(const std::vector<double> &vals, double &outMean, double &
         const double d = v - outMean;
         ss += d * d;
     }
-    outSD = std::sqrt(ss / double(vals.size() - 1));
+    // Equal values have no SD; the rounding of their mean gave them one of 1e-16 of their size.
+    if (ss > ssRoundoffFloor(sumOfSquares(vals)))
+        outSD = std::sqrt(ss / double(vals.size() - 1));
 }
 
 } // namespace
@@ -11149,16 +11250,20 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
             diffs[i] = v1[i] - v2[i];
         double diffMean = 0.0, diffSD = 0.0;
         computeMeanAndSD(diffs, diffMean, diffSD);
+        // The differences carry the rounding of the values, not of their own size.
+        if (diffSD * diffSD * double(diffs.size() - 1)
+            <= ssRoundoffFloor(sumOfSquares(v1) + sumOfSquares(v2)))
+            diffSD = 0.0;
         res.meanDiff = diffMean - testMean;
         res.dfStudent = double(diffs.size() - 1);
         const double se = diffSD / std::sqrt(double(diffs.size()));
         const double tCand = (se > 0.0) ? (res.meanDiff / se) : 0.0;
         const double zeroTol =
-                1e-15 * std::max({ std::abs(res.mean1), std::abs(res.mean2), std::abs(testMean) });
+                relTol(std::max({ std::abs(res.mean1), std::abs(res.mean2), std::abs(testMean) }));
         res.tStudent = (se > 0.0 && std::isfinite(tCand))
                 ? tCand
                 : ((std::abs(res.meanDiff) <= zeroTol) ? 0.0
-                                                       : (res.meanDiff > 0.0 ? 1e6 : -1e6));
+                                                       : infiniteStatistic(res.meanDiff));
         res.pStudent = computeTTestTailP(res.tStudent, res.dfStudent, tail);
         res.tWelch = res.tStudent;
         res.dfWelch = res.dfStudent;
@@ -11180,11 +11285,11 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
         res.dfStudent = double(v1.size() - 1);
         const double se = res.sd1 / std::sqrt(double(v1.size()));
         const double tCand = (se > 0.0) ? (res.meanDiff / se) : 0.0;
-        const double zeroTol = 1e-15 * std::max(std::abs(res.mean1), std::abs(testMean));
+        const double zeroTol = relTol(std::max(std::abs(res.mean1), std::abs(testMean)));
         res.tStudent = (se > 0.0 && std::isfinite(tCand))
                 ? tCand
                 : ((std::abs(res.meanDiff) <= zeroTol) ? 0.0
-                                                       : (res.meanDiff > 0.0 ? 1e6 : -1e6));
+                                                       : infiniteStatistic(res.meanDiff));
         res.pStudent = computeTTestTailP(res.tStudent, res.dfStudent, tail);
         res.tWelch = res.tStudent;
         res.dfWelch = res.dfStudent;
@@ -11236,11 +11341,11 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
         }
         const double diffAdj = res.meanDiff;
         const double zeroTol =
-                1e-15 * std::max({ std::abs(res.mean1), std::abs(res.mean2), std::abs(testMean) });
+                relTol(std::max({ std::abs(res.mean1), std::abs(res.mean2), std::abs(testMean) }));
         const double tPoolCand = (sePool > 0.0) ? (diffAdj / sePool) : 0.0;
         res.tStudent = (sePool > 0.0 && std::isfinite(tPoolCand))
                 ? tPoolCand
-                : ((std::abs(diffAdj) <= zeroTol) ? 0.0 : (diffAdj > 0.0 ? 1e6 : -1e6));
+                : ((std::abs(diffAdj) <= zeroTol) ? 0.0 : infiniteStatistic(diffAdj));
         res.pStudent = computeTTestTailP(res.tStudent, res.dfStudent, tail);
 
         const double tWelchCand = (seWelch > 0.0) ? (diffAdj / seWelch) : 0.0;
@@ -11326,7 +11431,7 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
                                       mode == TTestTwoSample ? QObject::tr("Student's t-Test")
                                                              : QObject::tr("t-Test"));
             tbl->column(1)->setValueAt(r, res.dfStudent);
-            tbl->column(2)->setValueAt(r, res.tStudent);
+            setStatisticAt(tbl->column(2), r, res.tStudent);
             tbl->column(3)->setValueAt(r, res.pStudent);
             tbl->column(4)->setTextAt(
                     r, rejectStudent ? QObject::tr("Reject H0 (alpha=%1)").arg(res.alpha)
@@ -11336,7 +11441,7 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
             if (mode == TTestTwoSample) {
                 tbl->column(0)->setTextAt(r, QObject::tr("Welch's t-Test"));
                 tbl->column(1)->setValueAt(r, res.dfWelch);
-                tbl->column(2)->setValueAt(r, res.tWelch);
+                setStatisticAt(tbl->column(2), r, res.tWelch);
                 tbl->column(3)->setValueAt(r, res.pWelch);
                 tbl->column(4)->setTextAt(
                         r, (res.pWelch < res.alpha) ? QObject::tr("Reject H0")
@@ -11345,7 +11450,7 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
 
                 tbl->column(0)->setTextAt(r, QObject::tr("F-Test (Variance Ratio)"));
                 tbl->column(1)->setValueAt(r, double(res.n1 - 1));
-                tbl->column(2)->setValueAt(r, res.fVariance);
+                setStatisticAt(tbl->column(2), r, res.fVariance);
                 tbl->column(3)->setValueAt(r, res.pVariance);
                 tbl->column(4)->setTextAt(r, starRatingForP(res.pVariance));
                 ++r;
@@ -11353,6 +11458,9 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
             tbl->column(0)->setTextAt(r, QObject::tr("Significance"));
             tbl->column(3)->setValueAt(r, res.pStudent);
             tbl->column(4)->setTextAt(r, starRatingForP(res.pStudent));
+            if (!std::isfinite(res.tStudent) || !std::isfinite(res.tWelch)
+                || (mode == TTestTwoSample && !std::isfinite(res.fVariance)))
+                tbl->column(0)->setTextAt(r + 1, noVariationNote());
             res.resultTable = tbl;
             RecalcManager::instance(app)->markStaticResultTable(srcTable, tbl, title);
         }

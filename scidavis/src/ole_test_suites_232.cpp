@@ -1220,6 +1220,90 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         }
     }
 
+    // --- 232aa: t tests without variation have no invented t = 1e6 (R6-numbers-9) ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Const232"), 6, 4);
+        for (int r = 0; r < 6; ++r) {
+            t->setCell(r, 0, 5.1); // the mean of six 5.1 is not 5.1: an SD of 1e-15 was left
+            t->setCell(r, 1, 5.3);
+            t->setCell(r, 2, 0.1 * r + 0.3); // paired with column 3: 0.1 apart up to rounding
+            t->setCell(r, 3, 0.1 * r + 0.2);
+        }
+        using GS = GraphStatsAndSurfaceFit;
+        const struct
+        {
+            GS::TTestMode mode;
+            int col1, col2;
+            const char *name;
+        } cases[] = { { GS::TTestOneSample, 0, -1, "one sample" },
+                      { GS::TTestTwoSample, 0, 1, "two samples" },
+                      { GS::TTestPaired, 2, 3, "paired" } };
+        for (const auto &c : cases) {
+            const QByteArray what = c.name;
+            const QString name2 = c.col2 < 0 ? QString() : t->colName(c.col2);
+            const auto res = GS::runTTest(mw, t, t->colName(c.col1), name2, c.mode, 5.0);
+            check232(std::isinf(res.tStudent) && res.pStudent == 0.0,
+                     "aa: t not infinite or p not 0, " + what);
+            bool invented = false, note = false;
+            if (Table *rep = res.resultTable) {
+                for (int r = 0; r < rep->numRows(); ++r) {
+                    for (int col = 1; col < rep->numCols(); ++col) {
+                        Column *cc = rep->column(col);
+                        if (cc->columnMode() == SciDAVis::ColumnMode::Numeric && !cc->isInvalid(r)
+                            && std::fabs(cc->valueAt(r)) > 1e5)
+                            invented = true;
+                    }
+                    note = note
+                            || rep->column(0)->textAt(r)
+                                    == QObject::tr("Note: an empty statistic is infinite (no "
+                                                   "variation within the groups).");
+                }
+            }
+            check232(res.resultTable && !invented && note, "aa: made-up t or no note, " + what);
+            const auto up = GS::runTTest(mw, t, t->colName(c.col1), name2, c.mode, 5.0,
+                                         GS::TailUpper, 0.05, false);
+            const auto low = GS::runTTest(mw, t, t->colName(c.col1), name2, c.mode, 5.0,
+                                          GS::TailLower, 0.05, false);
+            check232(up.pStudent == (up.meanDiff > 0 ? 0.0 : 1.0)
+                             && low.pStudent == 1.0 - up.pStudent,
+                     "aa: one-sided p, " + what);
+        }
+    }
+
+    // --- 232ab: the pairs of a paired plot are separate lines of one curve (R6-bigdata-10) ---
+    {
+        Table *t = mw->newTable(QStringLiteral("Pairs232"), 3, 2);
+        for (int r = 0; r < 3; ++r) {
+            t->setCell(r, 0, 100.0 * r);
+            t->setCell(r, 1, 100.0 * r + 10.0);
+        }
+        MultiLayer *ml = GraphStatsAndSurfaceFit::plotPairedComparison(mw, t, t->colName(0),
+                                                                       t->colName(1));
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check232(g && g->lineMarkerKeys().size() == 3, "ab: a line object per pair");
+        const auto isDrawn = [](Graph *graph, double x, double y) {
+            graph->replot();
+            Plot *p = graph->plotWidget();
+            const QImage img = p->canvas()->grab().toImage();
+            const double dpr = img.devicePixelRatio();
+            const int px = qRound(dpr * p->canvasMap(QwtPlot::xBottom).xTransform(x));
+            const int py = qRound(dpr * p->canvasMap(QwtPlot::yLeft).xTransform(y));
+            for (int d = -2; d <= 2; ++d) {
+                if (img.valid(px, py + d) && qAlpha(img.pixel(px, py + d)) > 0
+                    && qGray(img.pixel(px, py + d)) < 235)
+                    return true;
+            }
+            return false;
+        };
+        if (g) {
+            for (int r = 0; r < 3; ++r)
+                check232(isDrawn(g, 1.5, 100.0 * r + 5.0), "ab: the line of a pair is missing");
+            // a line from the end of one pair to the start of the next one crosses here
+            check232(!isDrawn(g, 1.5, 55.0) && !isDrawn(g, 1.5, 155.0),
+                     "ab: the pairs are joined to one line");
+        }
+    }
+
     if (g232Failures == 0)
         std::cout << "[PASS] Suite 232 passed.\n";
     return g232Failures == 0 ? 0 : 1;

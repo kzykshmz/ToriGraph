@@ -199,6 +199,9 @@ CurveMathTools::EISResult analyzeEISWithOptions(
 
 namespace {
 
+const QString kNoVariationNotice = QStringLiteral(
+        "There is no variation within the groups: a null statistic is infinite.");
+
 class RpcIntegration : public Integration
 {
 public:
@@ -2782,6 +2785,16 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         // Stephens / nortest::ad.test p as in the GUI report; null below 8 values.
         outResult[QStringLiteral("anderson_darling_p")] = safeJsonDouble(nr.andersonDarlingP);
         outResult[QStringLiteral("is_normal")] = nr.isNormalAt005;
+        if (!std::isfinite(nr.shapiroWilkP)) {
+            outResult[QStringLiteral("shapiro_wilk_w")] = QJsonValue::Null;
+            outResult[QStringLiteral("notice")] = QStringLiteral(
+                    "All values are equal: there is no distribution to test, so the statistics are "
+                    "null and no report table was made.");
+        } else if (nr.n > 5000) {
+            outResult[QStringLiteral("notice")] = QStringLiteral(
+                    "n > 5000: shapiro_wilk_p is approximate; is_normal is decided by "
+                    "anderson_darling_p.");
+        }
         if (nr.reportTable)
             outResult[QStringLiteral("table")] = nr.reportTable->name();
         return true;
@@ -2883,33 +2896,16 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         struct AnovaGroupData
         {
             QString label;
-            std::vector<double> vals;
-            double mean = 0.0;
-            double var = 0.0;
+            int n = 0;
         };
         std::vector<AnovaGroupData> groups;
         int N = 0;
-        double grandSum = 0.0;
         for (const QString &cn : colNames) {
             const int ci = resolveColumnIndex(t, cn, true);
-            std::vector<double> gv;
-            for (int r = 0; r < t->numRows(); ++r) {
-                if (t->column(ci) && !t->column(ci)->isInvalid(r) && !t->column(ci)->isMasked(r)) {
-                    const double v = t->cell(r, ci);
-                    if (std::isfinite(v))
-                        gv.push_back(v);
-                }
-            }
-            if (!gv.empty()) {
-                const double m = std::accumulate(gv.begin(), gv.end(), 0.0) / double(gv.size());
-                double ss = 0.0;
-                for (double v : gv)
-                    ss += (v - m) * (v - m);
-                const double s2 = (gv.size() > 1) ? ss / double(gv.size() - 1) : 0.0;
-                for (double v : gv)
-                    grandSum += v;
-                N += static_cast<int>(gv.size());
-                groups.push_back({ cn, std::move(gv), m, s2 });
+            const int nValues = countFiniteUnmaskedInTableColumn(t, ci);
+            if (nValues > 0) {
+                N += nValues;
+                groups.push_back({ cn, nValues });
             }
         }
         if (groups.size() < 2) {
@@ -2925,7 +2921,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         }
         QStringList singletonGroups;
         for (const auto &gItem : groups) {
-            if (gItem.vals.size() == 1)
+            if (gItem.n == 1)
                 singletonGroups << gItem.label;
         }
 
@@ -2993,188 +2989,28 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         QStringList validGroupLabels;
         for (const auto &gItem : groups)
             validGroupLabels << gItem.label;
+        GraphStatsAndSurfaceFit::GroupComparisonResult cmp;
         Table *repTbl = GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(
-                d_app, t, validGroupLabels, annG);
+                d_app, t, validGroupLabels, annG, &cmp);
         if (!repTbl)
             throwRpcRuntime(QStringLiteral("One-way ANOVA / group comparison failed."));
 
-        const int kGroups = static_cast<int>(groups.size());
-        const int df1 = kGroups - 1;
-        const int df2 = N - kGroups;
-        const double grandMean = grandSum / double(N);
-        double ssb = 0.0, ssw = 0.0;
-        for (const auto &gv : groups) {
-            ssb += double(gv.vals.size()) * (gv.mean - grandMean) * (gv.mean - grandMean);
-            for (double v : gv.vals)
-                ssw += (v - gv.mean) * (v - gv.mean);
-        }
-        const double msw = (df2 > 0) ? (ssw / double(df2)) : 0.0;
-        double fStat = 0.0, pVal = 1.0;
-        if (df1 > 0 && df2 > 0) {
-            if (ssw > 0.0) {
-                fStat = (ssb / double(df1)) / msw;
-                pVal = gsl_cdf_fdist_Q(fStat, double(df1), double(df2));
-            } else if (ssb > 0.0) {
-                fStat = std::numeric_limits<double>::infinity();
-                pVal = 0.0;
-            } else {
-                fStat = 0.0;
-                pVal = 1.0;
-            }
-        }
-
-        // Satterthwaite denominator sum(v^2 / df) of the Welch / Games-Howell variance va + vb.
-        // A group of one value has no variance of its own and takes the pooled within-group
-        // variance (N - k degrees of freedom). When both groups have one value they share that
-        // one estimate, so its two parts are a single term with N - k degrees of freedom: as two
-        // independent terms they gave 2 (N - k) and too small a p (A = [10], B = [13],
-        // C = [1..5]: df 8, p 0.217 instead of the pooled t with df 4, p 0.251; at t = 4,
-        // p 0.0039 instead of 0.016).
-        auto welchSatterthwaiteDenom = [](double va, double na, double vb, double nb,
-                                          double dfPool) -> double {
-            const double vOwnA = (na > 1.0) ? va : 0.0;
-            const double vOwnB = (nb > 1.0) ? vb : 0.0;
-            const double vPool = va + vb - vOwnA - vOwnB;
-            return ((na > 1.0) ? vOwnA * vOwnA / (na - 1.0) : 0.0)
-                    + ((nb > 1.0) ? vOwnB * vOwnB / (nb - 1.0) : 0.0)
-                    + ((vPool > 0.0 && dfPool > 0.0) ? vPool * vPool / dfPool : 0.0);
-        };
-
-        // Tukey HSD / Games-Howell and Dunnett adjusted p come from the same functions as the
-        // GUI report (GraphStatsAndSurfaceFit): the integrals over the chi scale are Simpson in
-        // u = ln s there. The ones this method used to carry missed the mass near s = 0 at
-        // df < 2 (k = 3, df = 1.08: 0.0514 instead of 0.0500, scipy studentized_range.sf).
-
-        struct PairwiseCompRow
-        {
-            QString a;
-            QString b;
-            double meanDiff = 0.0;
-            double se = 0.0;
-            double stat = 0.0;
-            double df = 1.0;
-            double pRaw = 1.0;
-            double pAdj = 1.0;
-        };
-        std::vector<PairwiseCompRow> comps;
-
-        if (canonicalPosthoc == QStringLiteral("dunnett")) {
-            QVector<double> trtSizes;
-            for (int gi = 0; gi < kGroups; ++gi) {
-                if (gi != controlIdx)
-                    trtSizes.push_back(double(groups[size_t(gi)].vals.size()));
-            }
-            const auto &ctrlG = groups[size_t(controlIdx)];
-            const int n0 = static_cast<int>(ctrlG.vals.size());
-            for (int gi = 0; gi < kGroups; ++gi) {
-                if (gi == controlIdx)
-                    continue;
-                const auto &trtG = groups[size_t(gi)];
-                const int ni = static_cast<int>(trtG.vals.size());
-                const double diff = trtG.mean - ctrlG.mean;
-                const double se = (msw > 0.0)
-                        ? std::sqrt(msw * (1.0 / double(ni) + 1.0 / double(n0)))
-                        : 0.0;
-                const double tStat = (se > 0.0) ? (std::abs(diff) / se) : 0.0;
-                const double pRaw = (se > 0.0 && df2 > 0)
-                        ? (2.0 * gsl_cdf_tdist_Q(tStat, double(df2)))
-                        : ((diff == 0.0) ? 1.0 : 0.0);
-                const double pAdj = (se > 0.0 && df2 > 0)
-                        ? GraphStatsAndSurfaceFit::dunnettTwoSidedSurvival(
-                                  tStat, double(df2), trtSizes, double(n0))
-                        : pRaw;
-                comps.push_back({ trtG.label, ctrlG.label, diff, se, tStat, double(df2), pRaw,
-                                  pAdj });
-            }
-        } else {
-            for (int i = 0; i < kGroups; ++i) {
-                for (int j = i + 1; j < kGroups; ++j) {
-                    const auto &ga = groups[size_t(i)];
-                    const auto &gb = groups[size_t(j)];
-                    const double na = double(ga.vals.size());
-                    const double nb = double(gb.vals.size());
-                    const double diff = ga.mean - gb.mean;
-                    if (canonicalPosthoc == QStringLiteral("tukey")) {
-                        const double seQ = (msw > 0.0)
-                                ? std::sqrt(0.5 * msw * (1.0 / na + 1.0 / nb))
-                                : 0.0;
-                        const double qStat = (seQ > 0.0) ? (std::abs(diff) / seQ) : 0.0;
-                        const double tStat = qStat / std::sqrt(2.0);
-                        const double pRaw = (seQ > 0.0 && df2 > 0)
-                                ? (2.0 * gsl_cdf_tdist_Q(tStat, double(df2)))
-                                : ((diff == 0.0) ? 1.0 : 0.0);
-                        const double pAdj = (seQ > 0.0 && df2 > 0)
-                                ? GraphStatsAndSurfaceFit::studentizedRangeSurvival(
-                                          qStat, kGroups, double(df2))
-                                : pRaw;
-                        comps.push_back({ ga.label, gb.label, diff, seQ, qStat, double(df2), pRaw,
-                                          pAdj });
-                    } else if (canonicalPosthoc == QStringLiteral("games_howell")) {
-                        // A group of one value: pooled within-group variance (see
-                        // welchSatterthwaiteDenom for its degrees of freedom).
-                        const double va = ((na > 1.0) ? ga.var : msw) / na;
-                        const double vb = ((nb > 1.0) ? gb.var : msw) / nb;
-                        const double vSum = va + vb;
-                        const double denom = welchSatterthwaiteDenom(va, na, vb, nb, double(df2));
-                        const double seQ = (vSum > 0.0) ? std::sqrt(0.5 * vSum) : 0.0;
-                        const double dfW = (denom > 0.0) ? ((vSum * vSum) / denom) : (na + nb - 2.0);
-                        const double qStat = (seQ > 0.0) ? (std::abs(diff) / seQ) : 0.0;
-                        const double tStat = qStat / std::sqrt(2.0);
-                        const double pRaw = (seQ > 0.0 && dfW > 0.0)
-                                ? (2.0 * gsl_cdf_tdist_Q(tStat, dfW))
-                                : ((diff == 0.0) ? 1.0 : 0.0);
-                        const double pAdj = (seQ > 0.0 && dfW > 0.0)
-                                ? GraphStatsAndSurfaceFit::studentizedRangeSurvival(
-                                          qStat, kGroups, dfW)
-                                : pRaw;
-                        comps.push_back({ ga.label, gb.label, diff, seQ, qStat, dfW, pRaw, pAdj });
-                    } else {
-                        // Welch t-test + Holm-Bonferroni step-down adjustment (a group of one
-                        // value: pooled within-group variance, N - k degrees of freedom)
-                        const double va = ((na > 1.0) ? ga.var : msw) / na;
-                        const double vb = ((nb > 1.0) ? gb.var : msw) / nb;
-                        const double vSum = va + vb;
-                        const double denom = welchSatterthwaiteDenom(va, na, vb, nb, double(df2));
-                        const double seW = (vSum > 0.0) ? std::sqrt(vSum) : 0.0;
-                        const double dfW = (denom > 0.0) ? ((vSum * vSum) / denom) : (na + nb - 2.0);
-                        const double tStat = (seW > 0.0) ? (std::abs(diff) / seW) : 0.0;
-                        const double pRaw = (seW > 0.0 && dfW > 0.0)
-                                ? (2.0 * gsl_cdf_tdist_Q(tStat, dfW))
-                                : ((diff == 0.0) ? 1.0 : 0.0);
-                        comps.push_back({ ga.label, gb.label, diff, seW, tStat, dfW, pRaw, pRaw });
-                    }
-                }
-            }
-            if (canonicalPosthoc == QStringLiteral("holm") && !comps.empty()) {
-                std::vector<size_t> order(comps.size());
-                std::iota(order.begin(), order.end(), 0);
-                std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-                    return comps[a].pRaw < comps[b].pRaw;
-                });
-                const size_t m = comps.size();
-                double runningMax = 0.0;
-                for (size_t rank = 0; rank < m; ++rank) {
-                    const size_t idx = order[rank];
-                    runningMax = std::max(runningMax,
-                                          std::min(1.0, comps[idx].pRaw * double(m - rank)));
-                    comps[idx].pAdj = runningMax;
-                }
-            }
-        }
-
+        // The reply gives the numbers of the report sheet (statistic: |t| or q).
+        bool noVariation = !std::isfinite(cmp.fStatistic);
         QJsonArray compArr;
-        for (const auto &cRow : comps) {
+        for (const auto &pr : cmp.pairs) {
+            noVariation = noVariation || !std::isfinite(pr.statistic);
             QJsonObject cObj;
-            cObj[QStringLiteral("group_a")] = cRow.a;
-            cObj[QStringLiteral("group_b")] = cRow.b;
-            cObj[QStringLiteral("mean_diff")] = safeJsonDouble(cRow.meanDiff);
-            cObj[QStringLiteral("se")] = safeJsonDouble(cRow.se);
-            cObj[QStringLiteral("statistic")] = safeJsonDouble(cRow.stat);
-            cObj[QStringLiteral("df")] = safeJsonDouble(cRow.df);
-            cObj[QStringLiteral("p_raw")] = safeJsonDouble(cRow.pRaw);
-            cObj[QStringLiteral("p_adj")] = safeJsonDouble(cRow.pAdj);
-            cObj[QStringLiteral("p_value")] = safeJsonDouble(cRow.pAdj);
-            cObj[QStringLiteral("significant")] = (cRow.pAdj < 0.05);
+            cObj[QStringLiteral("group_a")] = pr.groupA;
+            cObj[QStringLiteral("group_b")] = pr.groupB;
+            cObj[QStringLiteral("mean_diff")] = safeJsonDouble(pr.meanDiff);
+            cObj[QStringLiteral("se")] = safeJsonDouble(pr.se);
+            cObj[QStringLiteral("statistic")] = safeJsonDouble(std::abs(pr.statistic));
+            cObj[QStringLiteral("df")] = safeJsonDouble(pr.df);
+            cObj[QStringLiteral("p_raw")] = safeJsonDouble(pr.pRaw);
+            cObj[QStringLiteral("p_adj")] = safeJsonDouble(pr.pAdj);
+            cObj[QStringLiteral("p_value")] = safeJsonDouble(pr.pAdj);
+            cObj[QStringLiteral("significant")] = (pr.pAdj < 0.05);
             compArr.append(cObj);
         }
 
@@ -3182,12 +3018,15 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("posthoc")] = canonicalPosthoc;
         if (canonicalPosthoc == QStringLiteral("dunnett"))
             outResult[QStringLiteral("control")] = controlLabel;
-        outResult[QStringLiteral("f_statistic")] = safeJsonDouble(fStat);
-        outResult[QStringLiteral("p_value")] = safeJsonDouble(pVal);
-        outResult[QStringLiteral("df_between")] = df1;
-        outResult[QStringLiteral("df_within")] = df2;
+        outResult[QStringLiteral("f_statistic")] = safeJsonDouble(cmp.fStatistic);
+        outResult[QStringLiteral("p_value")] = safeJsonDouble(cmp.pValue);
+        outResult[QStringLiteral("df_between")] = cmp.dfBetween;
+        outResult[QStringLiteral("df_within")] = cmp.dfWithin;
+        QStringList notices;
+        if (noVariation)
+            notices << kNoVariationNotice;
         if (!singletonGroups.isEmpty()) {
-            outResult[QStringLiteral("notice")] =
+            notices <<
                     QStringLiteral("Group(s) %1 have a single value: they enter the ANOVA (N - k) "
                                    "but not the within-group variance%2.")
                             .arg(singletonGroups.join(QStringLiteral(", ")))
@@ -3198,6 +3037,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                                                           "pooled within-group variance")
                                          : QString());
         }
+        if (!notices.isEmpty())
+            outResult[QStringLiteral("notice")] = notices.join(QLatin1Char(' '));
         outResult[QStringLiteral("comparisons")] = compArr;
         outResult[QStringLiteral("table")] = repTbl->name();
         outResult[QStringLiteral("report")] = extractTableAsJson(repTbl);
@@ -3239,6 +3080,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("p_factor_b")] = safeJsonDouble(tw.pFactorB);
         outResult[QStringLiteral("f_interaction")] = safeJsonDouble(tw.fInteraction);
         outResult[QStringLiteral("p_interaction")] = safeJsonDouble(tw.pInteraction);
+        if (std::isinf(tw.fFactorA) || std::isinf(tw.fFactorB) || std::isinf(tw.fInteraction))
+            outResult[QStringLiteral("notice")] = kNoVariationNotice;
         if (tw.reportTable)
             outResult[QStringLiteral("table")] = tw.reportTable->name();
         if (tw.interactionGraph)
@@ -3391,6 +3234,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         }
         outResult[QStringLiteral("statistic")] = safeJsonDouble(np.statistic);
         outResult[QStringLiteral("p_value")] = safeJsonDouble(np.pValue);
+        if (np.valid && std::isinf(np.statistic))
+            outResult[QStringLiteral("notice")] = kNoVariationNotice;
         if (annMl && annG)
             outResult[QStringLiteral("annotated_graph")] = annMl->name();
         if (np.reportTable) {
@@ -3477,6 +3322,12 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         const bool createPlot = optionalJsonBool(params, QStringLiteral("plot"), true);
         const auto pb = GraphStatsAndSurfaceFit::runPassingBablokDeming(d_app, t, xCol, yCol, lam,
                                                                         createPlot);
+        if (!pb.message.isEmpty())
+            throwInvalidParams(
+                    QStringLiteral("Passing-Bablok regression uses every pair of points and supports "
+                                   "at most %1 rows (%2 found). Use a part of the rows.")
+                            .arg(int(GraphStatsAndSurfaceFit::kMaxPassingBablokRows))
+                            .arg(pb.n));
         if (pb.comparisonPlot) {
             for (Graph *lg : pb.comparisonPlot->layersList())
                 enforceArialGraphFonts(lg);
