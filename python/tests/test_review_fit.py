@@ -1453,6 +1453,40 @@ def test_global_fit_without_a_model_value_is_not_converged(tg_app, formula):
     assert res["ok"] and res["converged"], res
 
 
+def _kinked(n, knots, slopes, noise=0.2):
+    rng = random.Random(1)
+    x = [0.001 * i for i in range(n)]
+    xs = x[-1]
+    y = []
+    for v in x:
+        s = slopes[0] * v
+        for k, a, b in zip(knots, slopes, slopes[1:]):
+            s += (b - a) * max(0.0, v - k * xs)
+        y.append(10 * s / xs + noise * rng.gauss(0, 1))
+    return x, y
+
+
+@pytest.mark.parametrize("n", [1500, 20000])
+@pytest.mark.parametrize("knots", [(0.4,), (0.3, 0.7)])
+def test_piecewise_fit_of_a_long_record(tg_app, n, knots):
+    x, y = _kinked(n, knots, (2, 0.5, 3))
+    t = _table(tg_app, X=x, Y=y)
+    start = time.perf_counter()
+    res = tg_app.fit_piecewise(segments=len(knots) + 1, table=t, x_col="X", y_col="Y", annotate=False)
+    took = time.perf_counter() - start
+    assert res["converged"], res
+    for got, want, se in zip(res["breakpoints_x"], knots, res["breakpoints_x_se"]):
+        assert 0 < se < 0.01 * x[-1]
+        assert abs(got - want * x[-1]) < 5 * se, res
+    assert took < 6 or len(knots) == 2 and took < 20, took
+
+
+def test_piecewise_fit_of_a_long_exact_record(tg_app):
+    x, y = _kinked(5000, (0.41234,), (2, 0.5), noise=0)
+    res = tg_app.fit_piecewise(table=_table(tg_app, X=x, Y=[1e6 + v for v in y]), x_col="X", y_col="Y")
+    assert res["breakpoint"] == pytest.approx(0.41234 * x[-1], rel=1e-7), res
+
+
 def parameters_read_by_the_server():
     """The parameter names that the handler of each RPC method reads, from the C++ sources."""
     sources = [
