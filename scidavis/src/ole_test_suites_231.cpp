@@ -567,6 +567,14 @@ void lowWorkspace231(ApplicationWindow *w)
     w->resize(1280, 900);
     pump231();
 }
+//! Gives the test access to the contour lines that Spectrogram draws.
+class SpectrogramProbe231 : public Spectrogram
+{
+public:
+    explicit SpectrogramProbe231(Matrix *m) : Spectrogram(m) { }
+    using Spectrogram::renderContourLines;
+};
+
 bool descending231(Graph *g, int axis)
 {
     const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(axis);
@@ -612,6 +620,29 @@ void descendingMatrix231(ApplicationWindow *w)
     ml->askOnCloseEvent(false);
     ml->close();
 }
+
+// 231i: contour lines reach the last row and column of the matrix.
+void contourLinesToTheEdge231(ApplicationWindow *w)
+{
+    for (int n : { 5, 10 }) {
+        Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("Mat231")), n, n);
+        m->setCoordinates(0, 1, 0, 1);
+        for (int r = 0; r < n; ++r)
+            for (int c = 0; c < n; ++c)
+                m->setCell(r, c, double(r + c) / (n - 1)); // z = x + y
+        SpectrogramProbe231 sp(m);
+        sp.setLevelsNumber(4); // 0.5, 1, 1.5
+        for (const QSize &raster : { QSize(4 * n, 4 * n), QSize(1, 1) }) {
+            const QPolygonF line =
+                    sp.renderContourLines(QwtDoubleRect(0, 0, 1, 1), raster).value(1.5);
+            const QRectF box = line.boundingRect();
+            check231(std::fabs(box.left() - 0.5) < 1e-9 && std::fabs(box.top() - 0.5) < 1e-9
+                             && std::fabs(box.right() - 1) < 1e-9
+                             && std::fabs(box.bottom() - 1) < 1e-9,
+                     "231i: a contour line stops before the edge of the data");
+        }
+    }
+}
 } // namespace
 
 int runSuite231ReviewColorMaps(ApplicationWindow *mw)
@@ -633,6 +664,7 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         autoscaleAfterChange231(w);
         autoscaleWithMask231(w);
         descendingMatrix231(w);
+        contourLinesToTheEdge231(w);
         lowWorkspace231(w);
         if (lang == QLatin1String("en"))
             legendOfManyCurves231(w);

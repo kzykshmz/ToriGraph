@@ -1267,14 +1267,20 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
 QwtRasterData::ContourLines Spectrogram::renderContourLines(const QwtDoubleRect &rect,
                                                             const QSize &canvasRaster) const
 {
-    const auto linesOn = [&](const QSize &raster) {
+    const auto linesOn = [&](const QSize &size) {
+        // Qwt leaves out the last row and column of the raster: one more of each, with the same
+        // steps, takes the lines to the edge of the data.
+        const QSize raster = size + QSize(1, 1);
+        const QwtDoubleRect area(rect.x(), rect.y(),
+                                 rect.width() * raster.width() / qMax(1, size.width()),
+                                 rect.height() * raster.height() / qMax(1, size.height()));
         if (!drawsMissingCellsTransparent())
-            return QwtPlotSpectrogram::renderContourLines(rect, raster);
+            return QwtPlotSpectrogram::renderContourLines(area, raster);
         int flags = QwtRasterData::IgnoreOutOfRange;
         if (testConrecAttribute(QwtRasterData::IgnoreAllVerticesOnLevel))
             flags |= QwtRasterData::IgnoreAllVerticesOnLevel;
         MaskedContourData masked(data());
-        return masked.contourLines(rect, raster, contourLevels(), flags);
+        return masked.contourLines(area, raster, contourLevels(), flags);
     };
 
     QSize raster = canvasRaster;
