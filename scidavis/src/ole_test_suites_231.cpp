@@ -303,6 +303,59 @@ double random231()
     return double(state >> 8) / double(1u << 24);
 }
 
+// 231e: the search for a free place for the legend stays quick with very many points, and does
+// not overlook a narrow peak.
+void legendOfManyCurves231(ApplicationWindow *w)
+{
+    const int rows = 5000, curves = 240;
+    Table *t = w->newTable(w->generateUniqueName(QStringLiteral("Data231")), 3, 2);
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check231(g != nullptr, "231e: setup");
+    if (!g)
+        return;
+    QVector<double> x(rows), y(rows);
+    const auto addCurves = [&](bool noise) {
+        while (g->curves() > 1)
+            g->removeCurve(1);
+        for (int c = 0; c < curves; ++c) {
+            for (int r = 0; r < rows; ++r) {
+                x[r] = r;
+                // peaks of one point in the right half, at the height of the legend
+                y[r] = noise ? random231() : ((r > 2600 && r % 501 == c) ? 0.95 : 0.1);
+            }
+            auto *pc = new PlotCurve(QStringLiteral("c%1").arg(c));
+            pc->setData(x.constData(), y.constData(), rows);
+            pc->setStyle(QwtPlotCurve::Lines);
+            g->insertPlotItem(pc, Graph::Line);
+        }
+        g->setScale(QwtPlot::xBottom, 0, rows);
+        g->setScale(QwtPlot::yLeft, 0, 1);
+        if (!g->legend())
+            g->newLegend();
+        g->legend()->setText(QStringLiteral("\\c{2}one line"));
+    };
+    addCurves(true);
+    QElapsedTimer timer;
+    timer.start();
+    g->placeLegendAnchor(Graph::LegendAutoAvoidData);
+    const qint64 ms = timer.elapsed();
+    std::cout << "[INFO] 231e: legend placed in " << ms << " ms\n";
+    check231(ms < 4000, "231e: placing the legend takes seconds");
+
+    addCurves(false);
+    g->placeLegendAnchor(Graph::LegendAutoAvoidData);
+    const QRect leg = g->legend()->rect();
+    const double half = g->plotWidget()->canvasMap(QwtPlot::xBottom).xTransform(2600.0);
+    const double base = g->plotWidget()->canvasMap(QwtPlot::yLeft).xTransform(0.1);
+    if (leg.right() > half && leg.top() < base)
+        std::cerr << "  legend " << leg.left() << ".." << leg.right() << ", peaks from " << half
+                  << std::endl;
+    check231(leg.right() <= half || leg.top() >= base, "231e: the legend lies on the peaks");
+    ml->askOnCloseEvent(false);
+    ml->close();
+}
+
 // 231f: a line through many unsorted points is drawn in a moment, and looks as before.
 void tangledLine231()
 {
@@ -388,6 +441,8 @@ int runSuite231ReviewColorMaps(ApplicationWindow *mw)
         curveToColorBarAxis231(w);
         colorBarOnCurveAxis231(w);
         graph3D231(w);
+        if (lang == QLatin1String("en"))
+            legendOfManyCurves231(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

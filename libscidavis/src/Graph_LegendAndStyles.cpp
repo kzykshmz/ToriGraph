@@ -3478,6 +3478,16 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
         stdGeom.outside.clear();
         stdGeom.otherCurves = QVector<QVector<int>>(layersToScore.size());
         stdGeom.textRects = QVector<QVector<QRectF>>(layersToScore.size());
+        // With very many points altogether (100 curves of 10,000) every curve is thinned further.
+        double allPoints = 0.0;
+        for (Graph *lg : layersToScore) {
+            for (int i = 0; lg && i < lg->n_curves; ++i) {
+                const QwtPlotCurve *c = lg->isCurveVisible(i) ? lg->curve(i) : nullptr;
+                const int n = c ? c->dataSize() : 0;
+                allPoints += (n > 6000) ? n / qMax(1, n / 3000) : n;
+            }
+        }
+        const int thin = allPoints > 70000.0 ? int(std::ceil(allPoints / 20000.0)) : 1;
         double maxW = 1.0, maxH = 1.0;
         for (int li = 0; li < layersToScore.size(); ++li) {
             Graph *lg = layersToScore[li];
@@ -3544,15 +3554,42 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
                                0.5 * qMax(c->symbol().size().width(), c->symbol().size().height()))
                         : 0.0;
                 const double penWeight = 1.4 + 0.35 * qMax(1, c->pen().width());
-                const int stride = (nPts > 6000) ? qMax(1, nPts / 3000) : 1;
+                const int stride = thin * ((nPts > 6000) ? qMax(1, nPts / 3000) : 1);
                 Column *dcXCol = nullptr;
                 Column *dcYCol = nullptr;
                 const bool dcHasMasks = dc && dc->hasAnyMaskedPoints();
                 if (dcHasMasks)
                     dc->resolveColumns(dcXCol, dcYCol);
+                // A thinned line keeps the lowest and the highest point of every stretch, so that
+                // no peak is missed; a stretch with a gap keeps the gap as well.
+                QVector<int> picks;
+                if (thin > 1 && hasLines) {
+                    for (int first = 0; first < nPts; first += 2 * stride) {
+                        int lo = -1, hi = -1, gap = -1;
+                        for (int p = first; p < qMin(nPts, first + 2 * stride); ++p) {
+                            if (!std::isfinite(c->x(p)) || !std::isfinite(c->y(p))
+                                || (dcHasMasks && dc->isPointMaskedFast(p, dcXCol, dcYCol))) {
+                                gap = p;
+                                continue;
+                            }
+                            if (lo < 0 || c->y(p) < c->y(lo))
+                                lo = p;
+                            if (hi < 0 || c->y(p) > c->y(hi))
+                                hi = p;
+                        }
+                        QVector<int> kept { lo, hi, gap };
+                        std::sort(kept.begin(), kept.end());
+                        for (int p : kept) {
+                            if (p >= 0 && (picks.isEmpty() || picks.last() != p))
+                                picks.append(p);
+                        }
+                    }
+                }
                 bool hasPrev = false;
                 double prevPx = 0.0, prevPy = 0.0;
-                for (int p = 0; p < nPts; p += stride) {
+                const int nPicks = picks.isEmpty() ? (nPts - 1) / stride + 1 : picks.size();
+                for (int k = 0; k < nPicks; ++k) {
+                    const int p = picks.isEmpty() ? k * stride : picks[k];
                     if (dcHasMasks && dc->isPointMaskedFast(p, dcXCol, dcYCol)) {
                         hasPrev = false;
                         continue;
