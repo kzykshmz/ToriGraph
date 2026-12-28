@@ -30,6 +30,7 @@
 
 #include <QColor>
 #include <QDockWidget>
+#include <QHash>
 #include <QIcon>
 #include <QPointer>
 #include <QVector>
@@ -591,6 +592,14 @@ private:
     QComboBox *d_combo_line_pen = nullptr;
     QLabel *d_lbl_curve_opacity = nullptr;
     QSpinBox *d_spin_curve_opacity = nullptr;
+    //! The alpha values the opacity box wrote last and the fill's share of the line's alpha, which
+    //! rounding (or 0 %) in between must not change.
+    struct FillShare {
+        int line = -1;
+        int fill = -1;
+        double share = 1.0;
+    };
+    QHash<const QwtPlotCurve *, FillShare> d_fill_shares;
 
     QLabel *d_sec_symbol_style_lbl = nullptr;
     QLabel *d_lbl_sym_shape = nullptr;

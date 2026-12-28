@@ -1826,6 +1826,61 @@ void imageGeometry236(ApplicationWindow *w)
     }
 }
 
+// 236aa: the fill of a curve keeps its share of the opacity, whatever is typed on the way.
+void opacityKeepsFill236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 1, 2, 3, 4 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    QwtPlotCurve *c = g->curve(0);
+    c->setPen(QPen(QColor(200, 0, 0), 2.0));
+    c->setBrush(QBrush(QColor(200, 0, 0, 65)));
+    Graph::GraphSelection sel;
+    sel.kind = Graph::GraphSelection::Curve;
+    sel.primaryId = 0;
+    g->setCurrentSelection(sel, false);
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabCurve);
+    QSpinBox *box = field236<QSpinBox>(dock, "InspectorCurveOpacity");
+    if (!box)
+        return;
+    const auto typed = [&](const QString &digits) {
+        QLineEdit *ed = box->findChild<QLineEdit *>();
+        const int steps = ml->undoStack()->count();
+        ed->selectAll();
+        for (const QChar &ch : digits) {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_0 + ch.digitValue(), Qt::NoModifier, QString(ch));
+            QApplication::sendEvent(box, &press);
+            pump236(10);
+        }
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
+        QApplication::sendEvent(box, &enter);
+        pump236();
+        check236(ml->undoStack()->count() <= steps + 1, QStringLiteral("236aa: more than one step"));
+    };
+    const auto check = [&](const QString &what, int line, int fill) {
+        const QwtPlotCurve *now = g->curve(0);
+        check236(now->pen().color().alpha() == line && now->brush().color().alpha() == fill,
+                 QStringLiteral("236aa: %1: line %2, fill %3").arg(what)
+                         .arg(now->pen().color().alpha()).arg(now->brush().color().alpha()));
+    };
+    typed(QStringLiteral("50"));
+    check(QStringLiteral("50"), 127, 32);
+    typed(QStringLiteral("100"));
+    check(QStringLiteral("50, 100"), 255, 65);
+    typed(QStringLiteral("0"));
+    check(QStringLiteral("0"), 0, 0);
+    typed(QStringLiteral("100"));
+    check(QStringLiteral("0, 100"), 255, 65);
+    for (int v : { 5, 1, 0, 1, 5, 100 }) // the arrows of the box
+        box->setValue(v);
+    check(QStringLiteral("steps to 0 and back"), 255, 65);
+    // A fill changed in between is the new one.
+    typed(QStringLiteral("50"));
+    g->curve(0)->setBrush(QBrush(QColor(200, 0, 0, 128)));
+    typed(QStringLiteral("100"));
+    check(QStringLiteral("another fill at 50"), 255, 255);
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1869,6 +1924,7 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
             pasteAtOtherZoom236(w);
         }
         imageGeometry236(w);
+        opacityKeepsFill236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;
