@@ -4289,6 +4289,7 @@ struct CopiedLayerFormatSpec
     int axisTitleAlignments[4] = { Qt::AlignHCenter, Qt::AlignHCenter, Qt::AlignHCenter,
                                    Qt::AlignHCenter };
     int labelRotations[4] = { 0, 0, 0, 0 };
+    Graph::LabelAngle labelAngles[4] = {};
     QStringList axesColors;
     QStringList axesNumColors;
     QStringList enabledTickLabels;
@@ -4445,6 +4446,7 @@ static CopiedLayerFormatSpec captureLayerFormat(Graph *g)
         spec.axisColorFixed[a] = g->plotWidget()->axisEnabled(a) && !g->isAxisColorAuto(a);
         spec.axisTitleAlignments[a] = g->axisTitleAlignment(a);
         spec.labelRotations[a] = g->labelsRotation(a);
+        spec.labelAngles[a] = g->labelAngle(a);
         spec.tickDivideFactors[a] = g->tickDivideFactor(a);
         spec.tickPrefixes[a] = g->tickPrefix(a);
         spec.tickSuffixes[a] = g->tickSuffix(a);
@@ -4625,8 +4627,10 @@ static void applyLayerFormatNonDestructive(
             if (doFonts) {
                 dstG->setAxisTitleFont(a, spec.axisTitleFonts[a]);
                 dstG->setAxisFont(a, spec.axisTickFonts[a]);
-                if (a == QwtPlot::xBottom || a == QwtPlot::xTop)
+                if (a == QwtPlot::xBottom || a == QwtPlot::xTop) {
                     dstG->setAxisLabelRotation(a, spec.labelRotations[a]);
+                    dstG->setLabelAngle(a, spec.labelAngles[a]);
+                }
             }
             if (doFrame && !linkedOverlay)
                 dstG->setAxisBackboneVisible(a, spec.axisBackboneVisible[a]);

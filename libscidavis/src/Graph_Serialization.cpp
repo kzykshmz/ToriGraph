@@ -1212,6 +1212,11 @@ QString Graph::saveToString(bool saveAsTemplate)
             }
         }
 
+        // Who chose the angles in the LabelsRotation line.
+        s += QStringLiteral("<ToriLabelAngles");
+        for (int a = 0; a < QwtPlot::axisCnt; ++a)
+            s += QStringLiteral(" a%1=\"%2\"").arg(a).arg(int(d_label_angle[a]));
+        s += QStringLiteral("/>\n");
         s += QString("<ToriAutoscaleFonts val=\"%1\"/>\n").arg(autoScaleFonts ? 1 : 0);
         s += QString("<ToriDataInFront val=\"%1\"/>\n").arg(dataInFront() ? 1 : 0);
 
@@ -2148,10 +2153,8 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
         if (g->d_weibull_prob_axis[a])
             setWeibullProbabilityAxis(a, true);
     }
-    for (int a = 0; a < 4; ++a) {
-        d_label_rotation_set[a] = g->d_label_rotation_set[a];
-        d_min_category_tilt[a] = g->d_min_category_tilt[a];
-    }
+    for (int a = 0; a < 4; ++a)
+        d_label_angle[a] = g->d_label_angle[a];
     setEnabledTickLabels(g->enabledTickLabels()); // setting category labels shows them
 
     if (g->d_is_polar) {
@@ -2844,6 +2847,15 @@ bool Graph::restorePhase5Tag(const QString &line)
             lbl.offsetY = qBound(-200, attrs.value("oy", "0").toInt(), 200);
             lbl.labelColumn = attrs.value("col");
             d_curve_label_specs.insert(key, lbl);
+        }
+        return true;
+    }
+
+    if (s.startsWith("<ToriLabelAngles")) {
+        for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+            const int angle = attrs.value(QStringLiteral("a%1").arg(a), "0").toInt();
+            if (angle >= int(LabelAngle::Unknown) && angle <= int(LabelAngle::Tilted))
+                d_label_angle[a] = LabelAngle(angle);
         }
         return true;
     }

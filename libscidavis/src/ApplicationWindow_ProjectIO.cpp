@@ -5275,6 +5275,8 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                 ag->setAxisLabelRotation(QwtPlot::yLeft, fList[3].toInt());
                 ag->setAxisLabelRotation(QwtPlot::yRight, fList[4].toInt());
             }
+            for (int a = 0; a < QwtPlot::axisCnt; ++a) // <ToriLabelAngles> may tell more
+                ag->setLabelAngle(a, Graph::LabelAngle::Unknown);
         } else if (s.startsWith(QLatin1String("DrawAxesBackbone\t"))) {
             QStringList fList = s.split("\t");
             if (fList.size() >= 2)

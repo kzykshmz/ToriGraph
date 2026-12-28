@@ -1566,7 +1566,7 @@ void Graph::setLabelsDateTimeFormat(int axis, AxisType type, const QString &form
 void Graph::setAxisLabelRotation(int axis, int rotation)
 {
     if (axis >= 0 && axis < QwtPlot::axisCnt)
-        d_label_rotation_set[axis] = true;
+        d_label_angle[axis] = LabelAngle::User;
     applyAxisLabelRotation(axis, rotation);
 }
 
@@ -1583,8 +1583,7 @@ void Graph::tiltCategoryLabels(int axis)
         setAxisLabelRotation(axis, -35);
         return;
     }
-    d_label_rotation_set[axis] = false;
-    d_min_category_tilt[axis] = -35;
+    d_label_angle[axis] = LabelAngle::Tilted;
     fitCategoryLabels();
 }
 
@@ -1592,7 +1591,7 @@ bool Graph::fitCategoryLabels()
 {
     bool changed = false;
     for (int axis : { int(QwtPlot::xBottom), int(QwtPlot::xTop) }) {
-        if (d_label_rotation_set[axis])
+        if (d_label_angle[axis] == LabelAngle::User || d_label_angle[axis] == LabelAngle::Unknown)
             continue;
         const auto *sd = dynamic_cast<const QwtTextScaleDraw *>(d_plot->axisScaleDraw(axis));
         const QwtScaleWidget *sw = d_plot->axisWidget(axis);
@@ -1605,7 +1604,7 @@ bool Graph::fitCategoryLabels()
             const auto fits = [&](int angle) {
                 return sd->tickLabelsFit(angle, sw->font(), angle > shown ? 0.9 * length : length);
             };
-            tilt = d_min_category_tilt[axis];
+            tilt = d_label_angle[axis] == LabelAngle::Tilted ? -35 : 0;
             if (multiLayerParent() && multiLayerParent()->keepsLabelAngles()) {
                 tilt = qMin(tilt, shown);
             } else {

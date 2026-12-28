@@ -306,6 +306,15 @@ bool isUnitExpression(const QString &content)
     }
     return hasUnit;
 }
+
+//! Whether a preset may turn the names below the x axis. 0 degrees set by the user stay; those
+//! read from an older project may be the angle nobody has chosen.
+bool mayTiltLabels(Graph *g)
+{
+    return g->labelsRotation(QwtPlot::xBottom) == 0
+            && g->labelAngle(QwtPlot::xBottom) != Graph::LabelAngle::User;
+}
+
 } // namespace
 
 void MultiLayer::applyStylePreset(StylePreset preset)
@@ -970,7 +979,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 if (const QwtTextScaleDraw *tsd =
                             dynamic_cast<const QwtTextScaleDraw *>(plot->axisScaleDraw(a))) {
                     const QMap<int, QString> catMap = tsd->labelsMap();
-                    if (!tickPresetWideScope && a == QwtPlot::xBottom && gr->labelsRotation(a) == 0
+                    if (!tickPresetWideScope && a == QwtPlot::xBottom && mayTiltLabels(gr)
                         && catMap.size() >= 3) {
                         const QFontMetrics cfm(gr->axisFont(a));
                         int sumCatW = 0;
@@ -1303,7 +1312,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             if (const QwtTextScaleDraw *xCatSd = dynamic_cast<const QwtTextScaleDraw *>(
                         pl->axisScaleDraw(QwtPlot::xBottom))) {
                 const QMap<int, QString> cMap = xCatSd->labelsMap();
-                if (cMap.size() >= 2 && gr->labelsRotation(QwtPlot::xBottom) == 0) {
+                if (cMap.size() >= 2 && mayTiltLabels(gr)) {
                     const QFontMetrics xfm(gr->axisFont(QwtPlot::xBottom));
                     const int minGapPx = qMax(10, xfm.height() / 2);
                     int sumW = 0;
