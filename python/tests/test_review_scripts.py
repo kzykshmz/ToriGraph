@@ -289,3 +289,37 @@ def test_row_range_of_a_curve_is_noted(app: tg.Session, tmp_path: Path) -> None:
     app.open_project(prj, force=True)
     before, after, notes = _replay(app, app.graph("G"), tmp_path)
     assert len(notes) == 1 and "row" in notes[0]
+
+
+# --- precision (R8-links-12) ----------------------------------------------------------------------
+
+
+def test_numbers_keep_all_their_digits(app: tg.Session, tmp_path: Path) -> None:
+    ms = [1735689600 + i * 0.001 for i in range(1, 11)]
+    t = app.create_table(
+        {"t": ms, "y": [math.pi * 1e-19 * v for v in X], "u": [0.1 * v for v in X]}, name="C"
+    )
+    g = app.plot_xy(t, "t", ["y", "u"])
+    g.set_axis("x", min=1735689600.0005, max=1735689600.0105)
+    before, after, _ = _replay(app, g, tmp_path)
+    assert before["tables"]["C"]["t"] == ms
+    assert before["layers"][0][1]["x"][5][0] == "1735689600.002"
+    assert after["tables"] == before["tables"]
+    assert after["layers"] == before["layers"]
+
+
+def test_matrix_keeps_all_digits(app: tg.Session, tmp_path: Path) -> None:
+    m = app.create_matrix(name="M", data=[[1 / 3 + i * 1e-14, 1e9 + j / 7] for i in range(3) for j in (1,)])
+    m.set_coordinates(1735689600.001, 1735689600.002, 1 / 3, 2 / 3)
+    before, after, _ = _replay(app, m.plot_heatmap(), tmp_path)
+    assert after["matrices"] == before["matrices"]
+    assert after["layers"] == before["layers"]
+    info = app.matrix("M").info()
+    assert (info["x_min"], info["x_max"], info["y_min"]) == (1735689600.001, 1735689600.002, 1 / 3)
+
+
+def test_short_numbers_stay_short(app: tg.Session) -> None:
+    t = app.create_table({"x": [0.1, 0.2, 100000000.0], "y": [1e-19, 1602.0, 10.0]}, name="C")
+    code = app.plot_xy(t, "x", ["y"]).to_python_script()
+    assert "'x': [0.1, 0.2, 100000000]" in code
+    assert "'y': [1e-19, 1602, 10]" in code

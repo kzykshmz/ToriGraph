@@ -402,7 +402,16 @@ QString pyFormatNum(double v)
         return QStringLiteral("None");
     if (v == 0.0)
         return QStringLiteral("0.0");
-    return QString::number(v, 'g', 12);
+    // 12 digits where they are the number; time stamps, 1/3 ... need all that tell it from others
+    const QString text = QString::number(v, 'g', 12);
+    return text.toDouble() == v ? text
+                                : QString::number(v, 'g', QLocale::FloatingPointShortest);
+}
+
+//! A number that was calculated here: without the rounding noise of the last digits.
+QString pyFormatCalculated(double v)
+{
+    return pyFormatNum(QString::number(v, 'g', 12).toDouble());
 }
 
 } // namespace
@@ -3795,9 +3804,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 const double cn = yv * invH;
                 const double bn = xv - 0.5 * cn;
                 const double an = 1.0 - bn - cn;
-                aVals << pyFormatNum(100.0 * an);
-                bVals << pyFormatNum(100.0 * bn);
-                cVals << pyFormatNum(100.0 * cn);
+                aVals << pyFormatCalculated(100.0 * an);
+                bVals << pyFormatCalculated(100.0 * bn);
+                cVals << pyFormatCalculated(100.0 * cn);
             }
             break;
         }
@@ -3846,8 +3855,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     double deg = std::atan2(yv, xv) * kRadToDeg;
                     if (deg < -1e-9)
                         deg += 360.0;
-                    curTh << pyFormatNum(deg);
-                    curR << pyFormatNum(rv);
+                    curTh << pyFormatCalculated(deg);
+                    curR << pyFormatCalculated(rv);
                 }
                 if (curR.isEmpty())
                     continue;
@@ -4849,8 +4858,18 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                         if (std::abs(di - d0) > 1e-4 * std::max(1.0, d0))
                             uniform = false;
                     }
-                    if (uniform)
-                        effStep = d0;
+                    // The difference carries the rounding error of the ticks (0.0499999998 between
+                    // dates): the shortest number within that error. Where the error counts, as
+                    // between milliseconds of a time stamp, a given step would leave out the first
+                    // or last tick; the automatic one is right there.
+                    const double err = 4.0 * std::numeric_limits<double>::epsilon()
+                            * std::max(std::abs(lo), std::abs(hi));
+                    uniform = uniform && err < 1e-6 * d0;
+                    for (int digits = 1; uniform && digits <= 12; ++digits) {
+                        effStep = QString::number(d0, 'g', digits).toDouble();
+                        if (std::abs(effStep - d0) <= err)
+                            break;
+                    }
                 }
             }
             if (effStep > 0.0)
@@ -4969,7 +4988,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                  "g.set_axis_break(%1, enabled=True, start=%2, end=%3, position_pct=%4, log_before=%5, log_after=%6%7)")
                                  .arg(pyEscapeStr(QLatin1String(kAxNames[ai])),
                                       pyFormatNum(brk.breakFrom), pyFormatNum(brk.breakTo),
-                                      pyFormatNum(brk.positionPct * 100.0),
+                                      pyFormatCalculated(brk.positionPct * 100.0),
                                       brk.log10Before ? QStringLiteral("True")
                                                       : QStringLiteral("False"),
                                       brk.log10After ? QStringLiteral("True")
