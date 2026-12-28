@@ -3767,6 +3767,46 @@ static QString remapToriTagColumnRefs(ApplicationWindow *app, const QStringList 
     return line;
 }
 
+// Version 1.1.0 did not save the place of a polar series among the other curves, so that a table
+// curve added to a polar graph came back before the series, under the legend entry of the other.
+// The titles in curveWidths="number:width,width,title;..." of <ToriBackbones> tell the places:
+// returns \a tags with the missing idx attributes, the series in the order of their places. A
+// title that is not there exactly once tells nothing: then the tags stay as they are.
+static QStringList earlyTagsInPlace(const QStringList &tags)
+{
+    static const QRegularExpression widths(QStringLiteral(" curveWidths=\"([^\"]*)\""));
+    static const QRegularExpression labelOf(QStringLiteral(" label=\"([^\"]*)\""));
+    static const QRegularExpression idxOf(QStringLiteral(" idx=\"\\d+\""));
+    QMultiHash<QString, int> places;
+    for (const QString &tag : tags.filter(QRegularExpression(QStringLiteral("^<ToriBackbones")))) {
+        for (const QString &entry : widths.match(tag).captured(1).split(QLatin1Char(';'))) {
+            const QString title = entry.section(QLatin1Char(','), 2);
+            places.insert(QString::fromUtf8(QByteArray::fromBase64(title.toLatin1())),
+                          entry.section(QLatin1Char(':'), 0, 0).toInt());
+        }
+    }
+    QStringList out;
+    QMap<int, QString> series;
+    for (const QString &tag : tags) {
+        if (!tag.startsWith(QLatin1String("<ToriPolarSeries"))) {
+            out << tag;
+            continue;
+        }
+        const QString title = unescapeToriTagAttr(labelOf.match(tag).captured(1));
+        if (idxOf.match(tag).hasMatch() || places.count(title) != 1
+            || series.contains(places.value(title)))
+            return tags;
+        const int place = places.value(title);
+        series.insert(place, QString(tag).insert(int(qstrlen("<ToriPolarSeries")),
+                                                 QStringLiteral(" idx=\"%1\"").arg(place)));
+    }
+    const int at = tags.indexOf(QRegularExpression(QStringLiteral("^<ToriPolarSeries.*")));
+    int next = at;
+    for (const QString &tag : series)
+        out.insert(next++, tag);
+    return out;
+}
+
 static QString remapSurfacePlotSource(ApplicationWindow *app, const QStringList &renamedTables,
                                       const QString &src)
 {
@@ -4546,7 +4586,8 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                 earlyTagsRead = true;
                 const Legend *leg = ag->legend();
                 const QPointF legendPos = leg ? QPointF(leg->xValue(), leg->yValue()) : QPointF();
-                for (const QString &line : list)
+                for (const QString &line : earlyTagsInPlace(list.filter(QRegularExpression(
+                             QStringLiteral("^<Tori(Polar|PlainCurve|Backbones)")))))
                     if (isEarlyTag(line))
                         ag->restorePhase5Tag(line);
                 // the series put the legend at the top right

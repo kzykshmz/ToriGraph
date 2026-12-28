@@ -5677,6 +5677,24 @@ bool Graph::moveCurve(int fromIndex, int toIndex)
     }
     if (newKeys == c_keys)
         return false;
+
+    // The data of a polar series are saved with the polar curve at the same place.
+    QVector<int> polar;
+    for (int i = 0; d_is_polar && i < n_curves; ++i) {
+        const auto *pc = dynamic_cast<const PlotCurve *>(plotItem(i));
+        if (pc && pc->type() == Function && !dynamic_cast<const FunctionCurve *>(pc)
+            && !dynamic_cast<const DataCurve *>(pc))
+            polar.append(i);
+    }
+    if (polar.size() == d_polar_series.size()) {
+        QVector<PolarSeriesSpec> series;
+        for (int oldIdx : order) {
+            if (polar.contains(oldIdx))
+                series.append(d_polar_series[polar.indexOf(oldIdx)]);
+        }
+        d_polar_series = series;
+    }
+
     c_keys = newKeys;
     c_type = newTypes;
 
