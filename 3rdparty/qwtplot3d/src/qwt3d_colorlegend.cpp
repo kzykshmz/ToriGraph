@@ -47,6 +47,12 @@ void ColorLegend::setNumberFont(QFont const &font)
     axis_.setNumberFont(font);
 }
 
+void ColorLegend::setLineWidth(double val)
+{
+    linewidth_ = val;
+    axis_.setLineWidth(val);
+}
+
 void ColorLegend::setLimits(double start, double stop)
 {
     axis_.setLimits(start, stop);
@@ -183,7 +189,7 @@ void ColorLegend::draw()
 
     // Not what the previous picture has left over.
     glDisable(GL_LINE_SMOOTH);
-    setDeviceLineWidth(1);
+    setDeviceLineWidth(linewidth_);
     glColor4d(0, 0, 0, 1);
     glBegin(GL_LINE_LOOP);
     glVertex3d(one.x, one.y, one.z);

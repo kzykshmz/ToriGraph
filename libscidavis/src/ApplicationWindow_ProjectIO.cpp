@@ -5700,6 +5700,11 @@ Graph3D *ApplicationWindow::openSurfacePlot(ApplicationWindow *app, const QStrin
         fList = splitNonEmptyTabs(21);
         if (fList.size() > 1)
             plot->setOrtho(fList.value(1).toInt());
+        // Up to ToriGraph 1.1 the box was drawn 1.4 times larger than in perspective, too large for
+        // the window: a zoom that was set by hand for that keeps its picture.
+        const double zoom = plot->zoom();
+        if (plot->isOrthogonal() && fList.size() == 2 && std::fabs(zoom - 1.0) > 1e-4)
+            plot->setRelativeZoom(1.4 * zoom);
     }
 
     for (int i = 22; i < lst.size(); ++i) {
@@ -5710,6 +5715,8 @@ Graph3D *ApplicationWindow::openSurfacePlot(ApplicationWindow *app, const QStrin
             plot->setUserRanges(fList);
         else if (fList.size() >= 2 && fList.first() == QLatin1String("SmoothMesh"))
             plot->setSmoothMesh(fList.value(1).toInt() != 0);
+        else if (fList.size() >= 3 && fList.first() == QLatin1String("ViewportShift"))
+            plot->sp->setViewportShift(fList.value(1).toDouble(), fList.value(2).toDouble());
     }
 
     if (xl == xr || yl == yr || zl == zr) {

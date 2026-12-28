@@ -3715,6 +3715,7 @@ class GraphProxy:
         ``x_range``, ``y_range`` and ``z_range`` take ``[min, max]``, which stays when the data
         change, or ``"auto"``: the range of the data, which follows them. The box keeps its
         shape when a range changes; ``scale`` is applied after the ranges.
+        ``reverse_colormap`` alone turns the named colormap that the graph has.
         """
 
         def limits(value: Optional[Union[Sequence[float], str]]) -> Any:

@@ -31,6 +31,7 @@
 #include "Table.h"
 
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QDropEvent>
@@ -39,6 +40,8 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
+#include <QSpinBox>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWheelEvent>
@@ -210,6 +213,50 @@ Graph3D *graph3D232(ApplicationWindow *mw, const QString &name)
         if (w->name() == name)
             return qobject_cast<Graph3D *>(w);
     return nullptr;
+}
+//! Opens the 3D dialog of  g and lets  act work in it; closes it when it is still open after that.
+void in3DDialog232(ApplicationWindow *mw, Graph3D *g, const std::function<void(Plot3DDialog *)> &act)
+{
+    mw->activateSubWindow(g);
+    const QVariant before = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    bool done = false;
+    QTimer timer;
+    timer.setInterval(30);
+    QObject::connect(&timer, &QTimer::timeout, [&]() {
+        QPointer<Plot3DDialog> dlg = qobject_cast<Plot3DDialog *>(QApplication::activeModalWidget());
+        if (!dlg || done)
+            return;
+        done = true;
+        act(dlg);
+        if (dlg && dlg->isVisible()) {
+            check232(false, "the 3D dialog does not close");
+            dlg->reject();
+        }
+    });
+    timer.start();
+    mw->showPlot3dDialog();
+    timer.stop();
+    qApp->setProperty("torigraph_noninteractive", before);
+    check232(done, "the 3D dialog does not open");
+}
+
+//! Chooses  colour in the colour dialog that  show opens.
+bool pickColor232(const std::function<void()> &show, const QColor &colour)
+{
+    bool seen = false;
+    QTimer timer;
+    timer.setInterval(30);
+    QObject::connect(&timer, &QTimer::timeout, [&]() {
+        if (auto *dlg = qobject_cast<QColorDialog *>(QApplication::activeModalWidget())) {
+            seen = true;
+            dlg->setCurrentColor(colour);
+            dlg->accept();
+        }
+    });
+    timer.start();
+    show();
+    return seen;
 }
 } // namespace
 
@@ -1395,6 +1442,177 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         // a file that only has the name is read as text
         check232(plotted(drop(QStringLiteral("DOSCAR.notes"), "a b\n1 2\n"), &source, &data) == nullptr && !data,
                  "ad: a text file was drawn as a DOS");
+    }
+
+
+    // --- 232ae: the 3D dialog shows and changes the opacity of the graph (R9-threed-1) ---
+    // --- 232af: OK on its Colors page keeps the colour map (R9-threed-2) ---
+    // --- 232ag: Cancel takes back what the dialog changed at once (R9-threed-7) ---
+    {
+        Graph3D *g = surface232(mw, matrix3D232(mw));
+        const QString map = QStringLiteral("preset:viridis:rev");
+        g->setDataColorMap(map);
+        g->changeTransparency(0.29);
+        const auto page = [](Plot3DDialog *d, const QString &tab) -> QWidget * {
+            auto *tabs = d->findChild<QTabWidget *>();
+            for (int i = 0; tabs && i < tabs->count(); ++i) {
+                if (tabs->tabText(i) == Plot3DDialog::tr(tab.toUtf8())) {
+                    tabs->setCurrentIndex(i);
+                    return tabs->widget(i);
+                }
+            }
+            return nullptr;
+        };
+        const auto opacity = [&](Plot3DDialog *d) {
+            QWidget *w = page(d, QStringLiteral("&Colors"));
+            return w ? w->findChild<QSpinBox *>() : nullptr;
+        };
+        const auto press = [](Plot3DDialog *d, const char *text) {
+            for (QPushButton *b : d->findChildren<QPushButton *>()) {
+                if (b->text() == Plot3DDialog::tr(text)) {
+                    b->click();
+                    return;
+                }
+            }
+            check232(false, "ae: no such button in the 3D dialog");
+        };
+
+        in3DDialog232(mw, g, [&](Plot3DDialog *d) {
+            QSpinBox *box = opacity(d);
+            check232(box && box->value() == 29, "ae: the box does not show the opacity of the graph");
+            for (QSpinBox *b : d->findChildren<QSpinBox *>())
+                check232(mw->appLanguage != QLatin1String("ja")
+                                 || !b->specialValueText().contains(QLatin1String("data")),
+                         "ae: English text in the Resolution box");
+            press(d, "&Apply");
+            check232(g->transparency() == 0.29 && g->colorMap() == map,
+                     "af: Apply without a change changes the opacity or the colour map");
+            if (box)
+                box->setValue(80);
+            check232(g->transparency() == 0.8, "ae: the box does not change the opacity");
+            press(d, "&OK");
+        });
+        check232(g->transparency() == 0.8 && g->colorMap() == map, "ae: opacity or colour map after OK");
+
+        in3DDialog232(mw, g, [&](Plot3DDialog *d) {
+            page(d, QStringLiteral("&Colors"));
+            check232(pickColor232([d]() { d->pickFromColor(); }, Qt::green), "af: no colour dialog");
+            check232(g->colorMap() == map, "af: a colour is applied before OK");
+            page(d, QStringLiteral("&General")); // the page left with a change is applied as well
+            press(d, "&OK");
+        });
+        check232(g->colorMap().isEmpty() && g->minDataColor() == QColor(Qt::green),
+                 "af: a new Max colour does not replace the colour map");
+
+        const auto state = [g]() {
+            return QStringList{ g->colorMap(), g->minDataColor().name(), g->maxDataColor().name(),
+                                QString::number(g->transparency()), QString::number(g->isLegendOn()),
+                                QString::number(g->isOrthogonal()), QString::number(g->meshLineWidth()),
+                                QString::number(g->resolution()), QString::number(g->labelsDistance()),
+                                QString::number(g->zoom(), 'g', 15), QString::number(g->xScale(), 'g', 15),
+                                QString::number(g->yScale(), 'g', 15), QString::number(g->zScale(), 'g', 15) };
+        };
+        const auto edit = [&](Plot3DDialog *d, double zoom) {
+            opacity(d)->setValue(50);
+            QWidget *w = page(d, QStringLiteral("&General"));
+            for (QCheckBox *b : w->findChildren<QCheckBox *>())
+                b->toggle();
+            const QList<QSpinBox *> ints = w->findChildren<QSpinBox *>();
+            check232(ints.size() == 3, "ag: boxes of the General page");
+            for (QSpinBox *b : ints)
+                b->setValue(b->value() + 2);
+            for (QDoubleSpinBox *b : w->findChildren<QDoubleSpinBox *>())
+                b->setValue(zoom);
+        };
+        g->updateZoom(1.234567891);
+        for (const QString &colours : { QString(), map }) {
+            if (!colours.isEmpty())
+                g->setDataColorMap(colours);
+            const QStringList before = state();
+            QStringList applied;
+            in3DDialog232(mw, g, [&](Plot3DDialog *d) {
+                edit(d, 150.0);
+                g->setDataColorMap(QStringLiteral("preset:plasma")); // as the button "Color Map" does
+                check232(state() != before, "ag: the dialog changes nothing");
+                press(d, "&Cancel");
+            });
+            check232(state() == before, "ag: Cancel keeps the changes");
+            in3DDialog232(mw, g, [&](Plot3DDialog *d) {
+                edit(d, 150.0);
+                press(d, "&Apply");
+                applied = state();
+                edit(d, 80.0);
+                check232(state() != applied, "ag: the dialog changes nothing after Apply");
+                d->reject(); // Escape
+            });
+            check232(applied != before && state() == applied, "ag: Escape after Apply");
+        }
+        g->askOnCloseEvent(false);
+        g->close();
+    }
+
+    // --- 232ah: the place of a 3D box moved with the mouse is saved and copied (R9-threed-6) ---
+    // --- 232ai: orthogonal 3D graphs of older projects keep the size set by hand (R9-threed-4) ---
+    // --- 232aj: the axes of a matrix with descending coordinates go up (R9-threed-3) ---
+    {
+        Matrix *m = matrix3D232(mw);
+        m->setCoordinates(4.0, 0.0, 9.0, 5.0);
+        Graph3D *moved = surface232(mw, m), *plain = surface232(mw, matrix3D232(mw));
+        check232(moved->xStart() == 0.0 && moved->xStop() == 4.0 && moved->yStart() == 5.0
+                         && moved->yStop() == 9.0,
+                 "aj: the axes go from the larger to the smaller value");
+        const auto mouse = [&](QEvent::Type type, const QPoint &at) {
+            QMouseEvent e(type, at, type == QEvent::MouseMove ? Qt::NoButton : Qt::RightButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::RightButton, Qt::NoModifier);
+            QApplication::sendEvent(moved->sp, &e);
+        };
+        mouse(QEvent::MouseButtonPress, QPoint(100, 100));
+        mouse(QEvent::MouseMove, QPoint(140, 70));
+        mouse(QEvent::MouseButtonRelease, QPoint(140, 70));
+        const double dx = moved->sp->xViewportShift(), dy = moved->sp->yViewportShift();
+        check232(dx > 0.0 && dy > 0.0, "ah: the right mouse button does not move the box");
+        const auto same = [&](Graph3D *g) {
+            return g && std::fabs(g->sp->xViewportShift() - dx) < 1e-5
+                    && std::fabs(g->sp->yViewportShift() - dy) < 1e-5;
+        };
+        auto *copy = qobject_cast<Graph3D *>(mw->clone(moved));
+        check232(same(copy), "ah: the duplicate is at another place");
+        moved->setOrtho(true);
+        moved->setRelativeZoom(0.7);
+        plain->setOrtho(true);
+
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("moved.sciprj"));
+        const auto open = [&](const char *what, double zoom) {
+            ApplicationWindow *back = mw->openProject(path);
+            check232(back != nullptr, QByteArray("ah: the project does not open, ") + what);
+            if (!back)
+                return;
+            Graph3D *g = graph3D232(back, moved->name()), *p = graph3D232(back, plain->name());
+            check232(same(g), QByteArray("ah: the box is at another place, ") + what);
+            check232(g && std::fabs(g->zoom() - zoom) < 1e-5 && p && std::fabs(p->zoom() - 1.0) < 1e-5,
+                     QByteArray("ai: zoom of the orthogonal graph, ") + what);
+            back->savedProject();
+            back->setOleEmbeddedMode(true);
+            delete back;
+        };
+        mw->writeProjectFile(mw->projectFolder(), path);
+        open("new project", 0.7);
+        QFile file(path);
+        check232(file.open(QIODevice::ReadOnly), "ai: project file");
+        QByteArray text = file.readAll();
+        file.close();
+        check232(text.contains("Orthogonal\t1\t"), "ai: the project does not say how the zoom is meant");
+        text.replace("Orthogonal\t1\t1", "Orthogonal\t1"); // as ToriGraph 1.1 wrote it
+        check232(file.open(QIODevice::WriteOnly) && file.write(text) == text.size(), "ai: project file");
+        file.close();
+        open("project of 1.1", 0.98); // 1.4 times larger for the same picture
+        for (Graph3D *w : { moved, plain, copy }) {
+            if (w) {
+                w->askOnCloseEvent(false);
+                w->close();
+            }
+        }
     }
 
     if (g232Failures == 0)

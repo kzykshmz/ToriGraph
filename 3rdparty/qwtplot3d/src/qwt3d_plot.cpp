@@ -203,7 +203,8 @@ void Plot3D::paintGL()
 
     if (beg != end) {
         if (ortho_) {
-            glOrtho(-1.0, 1.0, -1.0, 1.0, 0.0, 40.0);
+            // as large as in perspective at the centre of the box: 7 away, with the near plane at 5
+            glOrtho(-1.4, 1.4, -1.4, 1.4, 0.0, 40.0);
         } else {
             glFrustum(-1.0, 1.0, -1.0, 1.0, 5.0, 400.0);
         }
@@ -266,6 +267,13 @@ void Plot3D::createCoordinateSystem(Triple beg, Triple end)
     widenFlatRange(beg.x, end.x);
     widenFlatRange(beg.y, end.y);
     widenFlatRange(beg.z, end.z);
+    // The tics point away from a box that goes up; the data keep their own places in it.
+    if (beg.x > end.x)
+        std::swap(beg.x, end.x);
+    if (beg.y > end.y)
+        std::swap(beg.y, end.y);
+    if (beg.z > end.z)
+        std::swap(beg.z, end.z);
     if (beg != coordinates_p.first() || end != coordinates_p.second()) {
         coordinates_p.init(beg, end);
         datadirty_ = true; // the colours, the marks and the origin of the data depend on the box

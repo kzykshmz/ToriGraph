@@ -358,7 +358,7 @@ void Plot3DDialog::initGeneralPage()
     gl1->addWidget(new QLabel(tr("Resolution")), 2, 0);
     boxResolution = new QSpinBox();
     boxResolution->setRange(1, 100);
-    boxResolution->setSpecialValueText("1 (all data)");
+    boxResolution->setSpecialValueText("1 " + tr("(all data shown)"));
     gl1->addWidget(boxResolution, 2, 1);
 
     gl1->addWidget(new QLabel(tr("Numbers Font")), 3, 0);
@@ -532,6 +532,7 @@ void Plot3DDialog::addSymbol(const QString &letter)
 
 void Plot3DDialog::worksheet()
 {
+    rememberPlot(); // closing the dialog does not take the changes back here
     emit showWorksheet();
     close();
 }
@@ -624,8 +625,10 @@ void Plot3DDialog::pickDataColorMap()
                                             tr("Colormap files") + " (*.map *.MAP)");
     if (!self)
         return;
-    if (!fn.isEmpty())
+    if (!fn.isEmpty()) {
+        d_dataColorsPicked = false; // the map takes the place of the two colors
         emit setDataColorMap(fn);
+    }
 }
 
 QColor Plot3DDialog::pickFromColor()
@@ -640,6 +643,7 @@ QColor Plot3DDialog::pickFromColor()
         return prev;
 
     fromColor = c;
+    d_dataColorsPicked = true;
     return fromColor;
 }
 
@@ -655,6 +659,7 @@ QColor Plot3DDialog::pickToColor()
         return prev;
 
     toColor = c;
+    d_dataColorsPicked = true;
     return toColor;
 }
 
@@ -896,6 +901,54 @@ void Plot3DDialog::accept()
         close();
 }
 
+void Plot3DDialog::reject()
+{
+    // The General page, the opacity and the color map change the plot at once.
+    if (d_plot) {
+        const PlotState was = d_plotState;
+        if (d_plot->colorMap() != was.colorMap) {
+            if (was.colorMap.isEmpty())
+                emit updateDataColors(d_plot->minDataColor(), d_plot->maxDataColor());
+            else
+                emit setDataColorMap(was.colorMap);
+        }
+        if (d_plot->transparency() != was.transparency)
+            emit updateTransparency(was.transparency);
+        if (d_plot->isLegendOn() != was.legend)
+            emit showColorLegend(was.legend);
+        if (d_plot->isOrthogonal() != was.orthogonal)
+            emit setOrtho(was.orthogonal);
+        if (d_plot->meshLineWidth() != was.meshLineWidth)
+            emit updateMeshLineWidth(int(was.meshLineWidth));
+        if (d_plot->resolution() != was.resolution)
+            emit updateResolution(was.resolution);
+        if (d_plot->labelsDistance() != was.labelsDistance)
+            emit adjustLabels(was.labelsDistance);
+        if (d_plot->zoom() != was.zoom)
+            emit updateZoom(was.zoom);
+        if (d_plot->xScale() != was.scale[0] || d_plot->yScale() != was.scale[1]
+            || d_plot->zScale() != was.scale[2])
+            emit updateScaling(was.scale[0], was.scale[1], was.scale[2]);
+    }
+    QDialog::reject();
+}
+
+void Plot3DDialog::setPlot(Graph3D *plot)
+{
+    d_plot = plot;
+    rememberPlot();
+}
+
+void Plot3DDialog::rememberPlot()
+{
+    if (!d_plot)
+        return;
+    d_plotState = { d_plot->colorMap(),      d_plot->transparency(), d_plot->isLegendOn(),
+                    d_plot->isOrthogonal(),  d_plot->meshLineWidth(), d_plot->resolution(),
+                    d_plot->labelsDistance(), d_plot->zoom(),
+                    { d_plot->xScale(), d_plot->yScale(), d_plot->zScale() } };
+}
+
 void Plot3DDialog::setDataColors(const QColor &minColor, const QColor &maxColor)
 {
     fromColor = minColor;
@@ -990,10 +1043,10 @@ bool Plot3DDialog::updatePlot()
         emit updateTitle(boxTitle->text(), titleColor, titleFont);
     }
 
-    if (wanted(colors)) {
-        if (current == colors)
-            emit updateTransparency(boxTransparency->value() * 0.01);
-        emit updateDataColors(fromColor, toColor);
+    if (wanted(colors) || d_dataColorsPicked) {
+        if (d_dataColorsPicked) // they replace a color map
+            emit updateDataColors(fromColor, toColor);
+        d_dataColorsPicked = false;
         emit updateColors(meshColor, axesColor, numColor, labelColor, bgColor, gridColor);
     }
 
@@ -1022,6 +1075,7 @@ bool Plot3DDialog::updatePlot()
 
     d_editedPages.clear();
     d_pageBefore = pageEntries(d_page);
+    rememberPlot();
     return true;
 }
 
@@ -1180,7 +1234,8 @@ QFont Plot3DDialog::axisFont(int axis)
 
 void Plot3DDialog::setTransparency(double t)
 {
-    boxTransparency->setValue(int(100 * t));
+    const QSignalBlocker blocker(boxTransparency); // shows the plot's value, does not change it
+    boxTransparency->setValue(qRound(100 * t));
 }
 
 void Plot3DDialog::setResolution(int r)
