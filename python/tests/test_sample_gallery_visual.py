@@ -97,8 +97,10 @@ SAMPLE_IDS = (
 
 # Graphs whose Japanese text is drawn with BIZ UDPGothic: ToriGraph registers it as the
 # substitute for Arial/Times etc. (ModernUiTheme installJapaneseGraphFontSubstitutes) only
-# when the font is installed.  Windows images without the Japanese supplemental fonts
-# (the GitHub runner) fall back to another face, so these baselines cannot match there.
+# when the font is installed.  The baselines were drawn with the font of Japanese Windows
+# (BIZ-UDGothicR.ttc, version 2.02).  Without it another face is used; the GitHub runner has
+# another release (BIZUDPGothic-Regular.ttf, scripts/ci-install-biz-udpgothic.ps1).  There these
+# graphs are not compared, and the test says so by skipping.
 JA_FONT_GOLDEN_KEYS = frozenset(
     {
         "weibull_ceramics__WeibullPlot-Si3N4Weibull11",
@@ -108,7 +110,7 @@ JA_FONT_GOLDEN_KEYS = frozenset(
 )
 
 
-def _biz_udpgothic_installed() -> bool:
+def _biz_udpgothic_of_windows() -> bool:
     dirs = [Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"]
     local = os.environ.get("LOCALAPPDATA")
     if local:
@@ -175,7 +177,7 @@ def test_sample_gallery_matches_golden(gallery_app: tg.Session, sample_id: str) 
     no_ja_font: List[str] = []
     for graph in graphs:
         key = _file_key(sample_id, graph)
-        if key in JA_FONT_GOLDEN_KEYS and not _biz_udpgothic_installed() and not _updating():
+        if key in JA_FONT_GOLDEN_KEYS and not _biz_udpgothic_of_windows() and not _updating():
             no_ja_font.append(key)
             continue
         actual_path = OUTPUT_DIR / "actual" / f"{key}.png"
@@ -224,8 +226,14 @@ def test_sample_gallery_matches_golden(gallery_app: tg.Session, sample_id: str) 
             f"{GOLDEN_DIR}\n" + "\n".join(failures) + extra,
             pytrace=False,
         )
-    if no_ja_font and len(no_ja_font) == len(graphs):
-        pytest.skip(f"BIZ UDPGothic is not installed; not compared: {', '.join(no_ja_font)}")
+    notes: List[str] = []
+    if no_ja_font:
+        notes.append(
+            f"{len(no_ja_font)} of {len(graphs)} graph(s) not compared, "
+            f"no BIZ-UDGothicR.ttc of Windows: {', '.join(no_ja_font)}"
+        )
     if created:
         why = "TORIGRAPH_UPDATE_GOLDENS=1" if _updating() else "baseline missing"
-        pytest.skip(f"{why}: wrote {len(created)} baseline(s) to {GOLDEN_DIR}: {', '.join(created)}")
+        notes.append(f"{why}: wrote {len(created)} baseline(s) to {GOLDEN_DIR}: {', '.join(created)}")
+    if notes:
+        pytest.skip("; ".join(notes))
