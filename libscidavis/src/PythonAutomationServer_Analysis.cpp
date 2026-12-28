@@ -2614,6 +2614,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("wald_z")] = toJsonArray(lr.waldZ);
         outResult[QStringLiteral("p_values")] = toJsonArray(lr.pValues);
         outResult[QStringLiteral("odds_ratios")] = toJsonArray(lr.oddsRatios);
+        if (!lr.notes.isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(lr.notes);
         outResult[QStringLiteral("auc")] = safeJsonDouble(roc.auc);
         outResult[QStringLiteral("log_likelihood")] = safeJsonDouble(lr.logLikelihood);
         outResult[QStringLiteral("lr_chi2")] = safeJsonDouble(lr.lrChi2);

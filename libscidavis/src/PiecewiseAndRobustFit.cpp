@@ -313,6 +313,14 @@ static QwtPlotCurve *addFittedLineToGraph(ApplicationWindow *app, Graph *g, cons
     return fc;
 }
 
+// exp(v), or NaN where the result is not a normal number (an odds ratio per metre of a crack
+// measured in millimetres can be exp(3600)).
+static double expInRange(double v)
+{
+    const double r = std::exp(v);
+    return std::isnormal(r) ? r : std::numeric_limits<double>::quiet_NaN();
+}
+
 // Normalized Hinge OLS Evaluator on u_i in [0, 1]:
 // y(u) = alpha0 + gamma1 * u + sum_{j=1}^{K} dGamma_j * max(0, u - tau_j)
 struct HingeContext
@@ -2717,7 +2725,12 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
         const double bj = gamma[size_t(j + 1)] / xScale[size_t(j)];
         res.betas[j + 1] = bj;
         res.betas[0] -= bj * xMean[size_t(j)];
-        res.oddsRatios[j] = std::exp(std::clamp(bj, -500.0, 500.0));
+        res.oddsRatios[j] = expInRange(bj);
+        if (std::isfinite(bj) && std::isnan(res.oddsRatios[j])) {
+            res.notes << QObject::tr("The odds ratio per unit of %1 is beyond the range of numbers "
+                                     "(ln OR = %2). Give %1 in a smaller unit.")
+                                 .arg(xLabels[j], QLocale().toString(bj, 'g', 6));
+        }
     }
 
     const double nanSE = std::numeric_limits<double>::quiet_NaN();
@@ -2757,6 +2770,8 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
     for (int j = 1; j < p && fisherInvertible; ++j)
         ridgeDecides = ridgeDecides || covGamma[size_t(j)][size_t(j)] * ridgeLambda > 1e-2;
     res.separated = allOnTheirSide || ridgeDecides;
+    if (res.separated)
+        res.notes.clear(); // a smaller unit does not help there
     res.converged = mleConverged && fisherInvertible && !res.separated;
 
     // Create Report Worksheet
@@ -2812,10 +2827,8 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                     const double se = res.stdErrors[r];
                     setNumOrInvalid(r, 5, res.oddsRatios[r - 1]);
                     if (fisherInvertible && std::isfinite(b) && std::isfinite(se)) {
-                        tbl->column(6)->setValueAt(
-                                r, std::exp(std::clamp(b - z95 * se, -500.0, 500.0)));
-                        tbl->column(7)->setValueAt(
-                                r, std::exp(std::clamp(b + z95 * se, -500.0, 500.0)));
+                        setNumOrInvalid(r, 6, expInRange(b - z95 * se));
+                        setNumOrInvalid(r, 7, expInRange(b + z95 * se));
                     } else {
                         tbl->column(6)->setInvalid(r, true);
                         tbl->column(7)->setInvalid(r, true);
@@ -3045,7 +3058,11 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
                     summaryLines << QObject::tr("McFadden R² = %1, AIC = %2")
                                             .arg(res.mcFaddenR2, 0, 'f', 4)
                                             .arg(res.aic, 0, 'g', 6);
-                    if (k == 1) {
+                    if (k == 1 && std::isnan(res.oddsRatios[0])) {
+                        summaryLines << QObject::tr("ln OR(%1) = %2")
+                                                .arg(xLabels[0])
+                                                .arg(res.betas[1], 0, 'g', 5);
+                    } else if (k == 1) {
                         summaryLines << QObject::tr("OR(%1) = %2")
                                                 .arg(xLabels[0])
                                                 .arg(res.oddsRatios[0], 0, 'g', 5);

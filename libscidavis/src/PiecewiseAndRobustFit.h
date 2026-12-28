@@ -85,7 +85,8 @@ public:
         QVector<double> stdErrors;
         QVector<double> waldZ;
         QVector<double> pValues;
-        QVector<double> oddsRatios; // exp(beta_j) for j >= 1
+        QVector<double> oddsRatios; // exp(beta_j) for j >= 1, NaN beyond the range of numbers
+        QStringList notes;
         double logLikelihood = 0.0;
         double lrChi2 = 0.0;
         double lrPValue = 1.0;

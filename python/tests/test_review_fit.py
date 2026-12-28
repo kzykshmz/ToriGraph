@@ -1395,6 +1395,33 @@ def test_printed_fit_results_have_the_digits_their_errors_need(torigraph_exe, tm
             assert worst < 0.01 * (max(y) - min(y)), text
 
 
+@pytest.mark.parametrize("flip", [False, True])
+def test_logistic_odds_ratio_is_never_made_up(tg_app, flip):
+    rng = random.Random(5)
+    crack = [(0.2 + 2.0 * i / 59) * 1e-3 for i in range(60)]
+    hit = [float(rng.random() < 1 / (1 + math.exp(-(v - 1.1e-3) / 0.25e-3))) for v in crack]
+    if flip:
+        hit = [1 - v for v in hit]
+    fits = [
+        tg_app.fit_logistic(_table(tg_app, a=[k * v for v in crack], hit=hit), "a", "hit") for k in (1, 1e3)
+    ]
+    beta = fits[1]["betas"][1]
+    assert fits[0]["betas"][1] == pytest.approx(1e3 * beta, rel=1e-6)
+    assert abs(fits[0]["betas"][1]) > 1000
+    assert fits[1]["odds_ratios"] == [pytest.approx(math.exp(beta))]
+    assert fits[0]["odds_ratios"] == [None], fits[0]
+    assert "a" in " ".join(fits[0]["notes"]) and not fits[1].get("notes")
+    big, small = (tg_app.table(f["table"]).get_data_dict() for f in fits)
+    for name in ("Odds_Ratio", "OR_95CI_Low", "OR_95CI_High"):
+        assert big[name][1] is None or math.isnan(big[name][1]), big
+        assert small[name][1] > 0
+    text = tg_app.call("graph.inspect", graph=fits[0]["graph"])["layers"][0]["text_markers"][-1]["text"]
+    assert "e+217" not in text and "e-218" not in text and "ln OR(a)" in text, text
+    # groups that the predictor separates have no odds ratio in any unit
+    res = tg_app.fit_logistic(_table(tg_app, a=crack, hit=[(i > 29) != flip for i in range(60)]), "a", "hit")
+    assert res["convergence_message"] and not res.get("notes"), res
+
+
 def parameters_read_by_the_server():
     """The parameter names that the handler of each RPC method reads, from the C++ sources."""
     sources = [
