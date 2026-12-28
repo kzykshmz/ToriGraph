@@ -2079,6 +2079,41 @@ void testLegendOfFinishedGraph227(ApplicationWindow *mw)
     close227(dy);
     close227(wf);
 }
+
+// 227ag: an inset that grows for its tick labels stays clear of the legend
+void testInsetBesideLegend227(ApplicationWindow *mw)
+{
+    QVector<double> e, y[3];
+    for (int i = 0; i < 240; ++i) {
+        const double x = 12.0 * i / 239;
+        e << x;
+        const double sy[3] = { 150, 450, 380 }, kk[3] = { 500, 300, 350 }, n[3] = { .4, .4, .45 };
+        for (int c = 0; c < 3; ++c)
+            y[c] << std::min(70000 * x / 100, sy[c] + kk[c] * std::pow(std::max(x / 100 - sy[c] / 70000, 0.0), n[c]));
+    }
+    Table *t = columns227(mw, QStringLiteral("S227Inset"), { e, y[0], y[1], y[2] },
+                          { "Strain", "UA", "PA", "OA" });
+    for (int c = 0; c < 4; ++c) { // the axes get titles
+        t->column(c)->setLongName(t->colLabel(c));
+        t->column(c)->setUnits(c == 0 ? QStringLiteral("%") : QStringLiteral("MPa"));
+    }
+    MultiLayer *ml = nullptr;
+    byHand227([&] {
+        ml = mw->multilayerPlot(t, QStringList() << t->colName(1) << t->colName(2) << t->colName(3), Graph::Line);
+    });
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    Graph *inset = g ? ml->addInsetLayer(g) : nullptr;
+    check227(inset && g->legend(), "227ag: inset on a graph with a legend");
+    if (inset && g->legend()) {
+        const QPoint canvasPos = g->plotWidget()->canvas()->mapTo(g, QPoint(0, 0)) + g->pos();
+        const QRect legend = g->legend()->rect().translated(canvasPos);
+        const QRect common = legend.intersected(MultiLayer::layerFrameRect(inset));
+        check227(common.isEmpty(), QStringLiteral("227ag: the inset covers %1 x %2 px of the legend")
+                                           .arg(common.width()).arg(common.height()));
+    }
+    close227(ml);
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -2124,6 +2159,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testFillsAfterBackdrop227(mw);
     testPanelsOfPreset227(mw);
     testLegendOfFinishedGraph227(mw);
+    testInsetBesideLegend227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)
