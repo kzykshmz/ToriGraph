@@ -78,6 +78,7 @@ private:
     QString d_nameBeforeFormatChange;
     bool d_hasNameBeforeFormatChange = false;
     bool d_syncingFormat = false;
+    QSizeF d_layer_mm;
 
 public:
     //! Constructor
@@ -95,6 +96,8 @@ public:
     //! For raster formats: returns whether transparent background is enabled.
     bool transparency() const { return d_transparency ? d_transparency->isChecked() : false; }
     void setTransparency(bool on);
+    //! The dialog is about one layer of the graph with this size, not about the whole page.
+    void setLayerSizeMm(const QSizeF &size);
     //! For vector formats: returns whether colors should be enabled for ouput (default: true).
     bool color() const { return d_color->isChecked(); }
     //! For vector formats: returns whether the output should preserve aspect ratio of the plot (default: true).

@@ -449,6 +449,12 @@ void ImageExportDialog::setTransparency(bool on)
         d_transparency->setChecked(on);
 }
 
+void ImageExportDialog::setLayerSizeMm(const QSizeF &size)
+{
+    d_layer_mm = size;
+    updateInfoLabel();
+}
+
 void ImageExportDialog::updateInfoLabel()
 {
     if (!d_info_label)
@@ -472,6 +478,10 @@ void ImageExportDialog::updateInfoLabel()
                     text += QStringLiteral("\n") + notice;
             }
         } else if (graphPageSizeMm(activeGraphWindow(parent()), &wMm, &hMm, &physical)) {
+            if (!d_layer_mm.isEmpty()) {
+                wMm = d_layer_mm.width();
+                hMm = d_layer_mm.height();
+            }
             text += QStringLiteral("\n") + sizeSummary(wMm, hMm, resolution(), raster);
             if (!physical)
                 text += QStringLiteral("\n")

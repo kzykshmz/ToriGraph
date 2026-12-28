@@ -2241,6 +2241,10 @@ void ApplicationWindow::exportLayer()
             new ImageExportDialog(this, g != nullptr, d_extended_export_dialog)) };
     if (!ied.ptr)
         return;
+    if (g->plotWidget()) {
+        ScopedUnzoomForExport unzoomGuard(ml); // written as at 100 %, 96 px per inch
+        ied.ptr->setLayerSizeMm(QSizeF(g->plotWidget()->size()) * 25.4 / 96.0);
+    }
     ied.ptr->setDirectory(workingDir);
     ied.ptr->selectFile(sanitizeExportStem(
             QString("%1_L%2").arg(ml->name()).arg(ml->layersList().indexOf(g) + 1)));

@@ -20,6 +20,7 @@
 #include "GraphInspectorDock.h"
 #include "GraphMiniToolbar.h"
 #include "GraphStatsAndSurfaceFit.h"
+#include "ImageExportDialog.h"
 #include "IntDialog.h"
 #include "LayoutLint.h"
 #include "PlotDialog.h"
@@ -2313,6 +2314,53 @@ void testGapOfGroupedBars227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227am: "Export Active Layer..." states the size of the layer that it writes, at any zoom
+void testSizeOfExportedLayer227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Layer"), { 1, 2, 3 }, { 1, 3, 2 });
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    ml->addLayer();
+    ml->setPageSizePhysical(170, 85, MultiLayer::UnitMm, 600);
+    ml->arrangeLayers(true, false);
+    QTemporaryDir dir;
+    const QVariant prev = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    const bool wasVisible = mw->isVisible(); // a hidden main window has no active window
+    mw->show();
+    mw->activateSubWindow(ml);
+    QApplication::processEvents();
+    for (double zoom : { 1.0, 1.5 }) {
+        ml->setPageZoom(zoom);
+        const QString path = dir.filePath(QStringLiteral("layer%1.png").arg(zoom));
+        QString info;
+        QTimer accept;
+        QObject::connect(&accept, &QTimer::timeout, &accept, [&] {
+            auto *dlg = qobject_cast<ImageExportDialog *>(QApplication::activeModalWidget());
+            if (!dlg)
+                return;
+            accept.stop();
+            dlg->selectFilter(QStringLiteral("*.png"));
+            dlg->setResolution(600);
+            info = dlg->infoText();
+            dlg->setDirectory(dir.path());
+            dlg->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))->setText(QFileInfo(path).fileName());
+            static_cast<QDialog *>(dlg)->accept();
+        });
+        accept.start(20);
+        mw->exportLayer();
+        const QSize px = QImage(path).size();
+        const QString expected = ImageExportDialog::sizeSummary(px.width() * 25.4 / 600,
+                                                                px.height() * 25.4 / 600, 600, true);
+        check227(!px.isEmpty() && info.contains(expected),
+                 QStringLiteral("227am: zoom %1: the dialog says \"%2\", written: \"%3\"")
+                         .arg(zoom).arg(info, expected));
+    }
+    qApp->setProperty("torigraph_noninteractive", prev);
+    close227(ml);
+    close227(t);
+    mw->setVisible(wasVisible);
+}
+
 // 227an: a right axis without curves keeps the scale the user gave it, and is a frame line that
 // follows the left axis otherwise
 void testOwnScaleOfRightAxis227(ApplicationWindow *mw)
@@ -2414,6 +2462,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testOpacityKeepsPattern227(mw);
     testControlsOfPie227(mw);
     testGapOfGroupedBars227(mw);
+    testSizeOfExportedLayer227(mw);
     testOwnScaleOfRightAxis227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
