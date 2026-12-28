@@ -2259,6 +2259,17 @@ bool Graph::isAuxiliaryOrFitCurve(const QwtPlotCurve *pc, SkippedSheets skipped)
             || (skipped == SkipHiddenSheets && dc->table()->status() == MyWidget::Hidden);
 }
 
+bool Graph::isAnalysisCurve(int index, bool resultSheets) const
+{
+    if (index < 0 || index >= n_curves)
+        return false;
+    for (const DerivedCurve &d : d_derived_curves) {
+        if (curveIndex(long(d.curve)) == index)
+            return true;
+    }
+    return isAuxiliaryOrFitCurve(curve(index), resultSheets ? SkipResultSheets : SkipNoSheets);
+}
+
 Graph::SkippedSheets Graph::sheetsWithoutAxisTitles() const
 {
     SkippedSheets skipped = SkipNoSheets;
@@ -2473,7 +2484,8 @@ QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt, bool *kep
         return formatAxisBaseAndUnits(base, col->units(), fmt);
     };
 
-    auto resolveMultiCol = [&](const QList<Column *> &cols) -> QString {
+    bool kept = false;
+    auto titleOfCols = [&](const QList<Column *> &cols) -> QString {
         if (cols.isEmpty())
             return QString();
         if (cols.size() == 1)
@@ -2576,14 +2588,22 @@ QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt, bool *kep
             && curPlain != genericParen && curPlain != genericSlash
             && curPlain != genericBracket
             && (curPlain != d_last_auto_axis_title[axis] || skipped != SkipHiddenSheets)) {
-            if (keptCurrent)
-                *keptCurrent = true;
+            kept = true;
             return curPlain;
         }
 
         if (!unitsConflict && !sharedUnits.isEmpty())
             return formatAxisBaseAndUnits(axisSym, sharedUnits, fmt);
         return QString();
+    };
+
+    auto resolveMultiCol = [&](const QList<Column *> &cols) -> QString {
+        const QString title = titleOfCols(cols);
+        if (keptCurrent)
+            *keptCurrent = kept;
+        return (d_slash_units_in_names && fmt == Column::UnitFormat::ISIJSlash && !kept)
+                ? slashUnitInTitle(formatScientificMarkupTokens(title))
+                : title;
     };
 
     auto isSelfLabeledCategoryCols = [&](int catAxis, const QList<Column *> &cols) -> bool {
@@ -2697,6 +2717,13 @@ void Graph::setAxisTitleAuto(int axis, bool autoSync)
 {
     if (axis >= 0 && axis < 4)
         d_axis_title_auto[axis] = autoSync;
+}
+
+bool Graph::axisTitleNamesColumn(int axis) const
+{
+    bool kept = false;
+    const QString title = resolvedAutoAxisTitle(axis, d_axis_unit_format, &kept);
+    return !kept && !title.isEmpty() && axisTitle(axis) == formatScientificMarkupTokens(title);
 }
 
 bool Graph::isAxisTitleAuto(int axis) const

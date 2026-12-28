@@ -275,6 +275,16 @@ public:
     //! Paste the copied format onto dstMl; with onlyLayer, onto that layer only.
     void pasteGraphFormatTo(MultiLayer *dstMl, int scopeFlags, Graph *onlyLayer = nullptr);
 
+    //! What batchCloneGraphToTable() draws and what it had to leave out.
+    struct BatchCloneColumns
+    {
+        int xCol = -1; //!< column for the X values of all curves; -1: found by name and place
+        QVector<int> yCols; //!< for the Y columns of the source in turn; empty: found by name and place
+        int sourceYCols = 0; //!< out: number of Y columns the source shows; more yCols are not drawn
+        QStringList missing; //!< out: curves and error bars whose column the target does not have
+        QStringList analysis; //!< out: fits and other results of the source data, not drawn for other data
+    };
+
 public slots:
     void selectPlotType(int type);
     MultiLayer *addTableSelectionToActiveOrRecentGraph(Table *srcTable = nullptr, int style = -1);
@@ -978,7 +988,9 @@ public slots:
     //! pastes it onto the next click (see FormatPainter).
     void formatPainterFromActiveGraph();
     void mergeOpenGraphsDialog();
-    MultiLayer *batchCloneGraphToTable(MultiLayer *srcMl, Table *targetTable);
+    //! nullptr if the target has no column for any of the curves.
+    MultiLayer *batchCloneGraphToTable(MultiLayer *srcMl, Table *targetTable,
+                                       BatchCloneColumns *columns = nullptr);
     void showBatchPlotDialog();
     void applyStyleISIJJournal();
     void applyStylePresentationSlide();

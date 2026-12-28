@@ -6872,13 +6872,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
 
     if (method == QStringLiteral("graph.batch_clone")) {
         MultiLayer *srcMl = resolveMultiLayer(d_app, params, QStringLiteral("graph"), true);
-        const bool hasXCol = params.contains(QStringLiteral("x_col"))
-                && !params.value(QStringLiteral("x_col")).isNull();
-        const QJsonValue xColVal = params.value(QStringLiteral("x_col"));
-        const QJsonArray yColsArr = params.value(QStringLiteral("y_cols")).isArray()
-                ? params.value(QStringLiteral("y_cols")).toArray()
-                : QJsonArray();
-        if (params.contains(QStringLiteral("tables"))) {
+        const bool isList = params.contains(QStringLiteral("tables"));
+        QVector<Table *> targets;
+        if (isList) {
             if (!params.value(QStringLiteral("tables")).isArray())
                 throwInvalidParams(QStringLiteral("Parameter 'tables' must be a list of table names."));
             const QJsonArray tArr = params.value(QStringLiteral("tables")).toArray();
@@ -6886,33 +6882,73 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 throwInvalidParams(QStringLiteral("Parameter 'tables' must be a non-empty list."));
             if (tArr.size() > 128)
                 throwInvalidParams(QStringLiteral("Parameter 'tables' supports at most 128 tables per call."));
-            QJsonArray clonedArr;
-            for (const QJsonValue &tv : tArr) {
-                QJsonObject subP;
-                subP[QStringLiteral("table")] = tv;
-                Table *dstT = resolveTable(d_app, subP, QStringLiteral("table"), true);
-                if (hasXCol)
-                    dstT->setColPlotDesignation(resolveColumnIndex(dstT, xColVal, true), SciDAVis::X);
-                for (const QJsonValue &yv : yColsArr)
-                    dstT->setColPlotDesignation(resolveColumnIndex(dstT, yv, true), SciDAVis::Y);
-                if (MultiLayer *cl = d_app->batchCloneGraphToTable(srcMl, dstT))
-                    clonedArr.append(cl->name());
-            }
-            outResult[QStringLiteral("ok")] = true;
-            outResult[QStringLiteral("cloned_graphs")] = clonedArr;
-            return true;
+            for (const QJsonValue &tv : tArr)
+                targets << resolveTable(d_app, QJsonObject{ { QStringLiteral("table"), tv } },
+                                        QStringLiteral("table"), true);
+        } else {
+            targets << resolveTable(d_app, params, QStringLiteral("table"), true);
         }
-        Table *dstT = resolveTable(d_app, params, QStringLiteral("table"), true);
-        if (hasXCol)
-            dstT->setColPlotDesignation(resolveColumnIndex(dstT, xColVal, true), SciDAVis::X);
-        for (const QJsonValue &yv : yColsArr)
-            dstT->setColPlotDesignation(resolveColumnIndex(dstT, yv, true), SciDAVis::Y);
-        MultiLayer *cloned = d_app->batchCloneGraphToTable(srcMl, dstT);
-        if (!cloned)
-            throwRpcRuntime(QStringLiteral("Failed to batch-clone graph '%1' to table '%2'.")
-                                    .arg(srcMl->name(), dstT->name()));
-        outResult = serializeGraphInfo(cloned);
+
+        // All columns are looked up before the first graph is made.
+        const QJsonValue xColVal = params.value(QStringLiteral("x_col"));
+        const QJsonValue yColsVal = params.value(QStringLiteral("y_cols"));
+        const QJsonArray yColsArr = (yColsVal.isString() || yColsVal.isDouble())
+                ? QJsonArray{ yColsVal }
+                : yColsVal.toArray();
+        QVector<ApplicationWindow::BatchCloneColumns> columns;
+        for (Table *t : qAsConst(targets)) {
+            ApplicationWindow::BatchCloneColumns c;
+            if (!xColVal.isUndefined() && !xColVal.isNull())
+                c.xCol = resolveColumnIndex(t, xColVal, true);
+            for (const QJsonValue &yv : yColsArr)
+                c.yCols << resolveColumnIndex(t, yv, true);
+            columns << c;
+        }
+
+        QJsonObject notes; // holds the warnings
+        QJsonArray clonedArr;
+        MultiLayer *cloned = nullptr;
+        for (int i = 0; i < targets.size(); ++i) {
+            const QString name = targets[i]->name();
+            cloned = d_app->batchCloneGraphToTable(srcMl, targets[i], &columns[i]);
+            if (!cloned) {
+                const QString message =
+                        QStringLiteral("Table '%1' has no column for any curve of graph '%2': no "
+                                       "graph was made.")
+                                .arg(name, srcMl->name());
+                if (!isList)
+                    throwRpcRuntime(message);
+                appendWarning(notes, message);
+                continue;
+            }
+            clonedArr.append(cloned->name());
+            if (columns[i].yCols.size() > columns[i].sourceYCols)
+                appendWarning(notes, QStringLiteral("Graph '%1': y_cols has %2 columns, but graph "
+                                                    "'%3' shows only %4; the others were left out.")
+                                             .arg(cloned->name())
+                                             .arg(columns[i].yCols.size())
+                                             .arg(srcMl->name())
+                                             .arg(columns[i].sourceYCols));
+            if (!columns[i].missing.isEmpty())
+                appendWarning(notes, QStringLiteral("Graph '%1': table '%2' has no column for %3, "
+                                                    "which was left out.")
+                                             .arg(cloned->name(), name,
+                                                  columns[i].missing.join(QStringLiteral(", "))));
+            if (!columns[i].analysis.isEmpty())
+                appendWarning(notes, QStringLiteral("Graph '%1': %2 was left out, because it was "
+                                                    "calculated from the data of graph '%3'. Run "
+                                                    "the analysis again for table '%4'.")
+                                             .arg(cloned->name(),
+                                                  columns[i].analysis.join(QStringLiteral(", ")),
+                                                  srcMl->name(), name));
+        }
+        if (isList)
+            outResult[QStringLiteral("cloned_graphs")] = clonedArr;
+        else
+            outResult = serializeGraphInfo(cloned);
         outResult[QStringLiteral("ok")] = true;
+        if (!notes.isEmpty())
+            outResult[QStringLiteral("warnings")] = notes.value(QStringLiteral("warnings"));
         return true;
     }
 

@@ -2902,10 +2902,19 @@ class GraphProxy:
     def batch_clone(
         self, tables: Sequence[Union[str, TableProxy]], **kwargs: Any
     ) -> Dict[str, Any]:
+        """Make the same graph from other tables.
+
+        A curve is drawn from the column with the same name, long name or place in the new table,
+        or from ``x_col`` and ``y_cols`` (one column for each Y column of this graph, in order).
+        Curves and error bars without such a column, and fits and other results calculated from
+        the data of this graph, are left out and named in a ``UserWarning``.
+        """
         t_names = [_name_of(t) for t in tables if t is not None]
-        return self.session.call(
+        res = self.session.call(
             "graph.batch_clone", graph=self.name, tables=t_names, **kwargs
         )
+        _emit_warnings(res)
+        return res
 
     def set_axis(
         self,

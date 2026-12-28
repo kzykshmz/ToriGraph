@@ -1225,12 +1225,13 @@ QString Graph::saveToString(bool saveAsTemplate)
                 ? QStringLiteral("ISIJSlash")
                 : ((d_axis_unit_format == kUnitFormatBracket) ? QStringLiteral("Bracket")
                                                               : QStringLiteral("Paren"));
-        s += QString("<ToriAutoAxisTitles unitFormat=\"%1\" a0=\"%2\" a1=\"%3\" a2=\"%4\" a3=\"%5\"/>\n")
+        s += QString("<ToriAutoAxisTitles unitFormat=\"%1\" a0=\"%2\" a1=\"%3\" a2=\"%4\" a3=\"%5\"%6/>\n")
                      .arg(unitFmtStr)
                      .arg(d_axis_title_auto[0] ? 1 : 0)
                      .arg(d_axis_title_auto[1] ? 1 : 0)
                      .arg(d_axis_title_auto[2] ? 1 : 0)
-                     .arg(d_axis_title_auto[3] ? 1 : 0);
+                     .arg(d_axis_title_auto[3] ? 1 : 0)
+                     .arg(d_slash_units_in_names ? QStringLiteral(" slashNames=\"1\"") : QString());
         s += QString("<ToriAxisColorAuto c0=\"%1\" c1=\"%2\" c2=\"%3\" c3=\"%4\" "
                      "m0=\"%5\" m1=\"%6\" m2=\"%7\" m3=\"%8\"/>\n")
                      .arg(d_axis_color_auto[0] ? 1 : 0)
@@ -2197,6 +2198,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     }
 
     d_axis_unit_format = g->axisUnitFormat();
+    d_slash_units_in_names = g->slashUnitsInNames();
     for (int a = 0; a < 4; ++a) {
         d_axis_title_auto[a] = g->isAxisTitleAuto(a);
         d_last_auto_axis_title[a] = g->d_last_auto_axis_title[a];
@@ -2781,6 +2783,22 @@ bool Graph::restorePhase5Tag(const QString &line)
             const QString key = QString("a%1").arg(a);
             if (attrs.contains(key))
                 d_axis_title_auto[a] = (attrs.value(key).toInt() != 0);
+        }
+        d_slash_units_in_names = attrs.value("slashNames").toInt() != 0;
+        // Files of 1.1.0 and older do not say so: there a preset wrote "Strain / %" for the column
+        // "Strain (%)", which the title still shows.
+        if (!d_slash_units_in_names && d_axis_unit_format == Column::UnitFormat::ISIJSlash) {
+            bool slashed = false;
+            for (int a = 0; a < 4 && !slashed; ++a) {
+                const QString shown = axisTitle(a).trimmed();
+                if (!d_axis_title_auto[a] || shown.isEmpty()
+                    || resolvedAutoAxisTitle(a, d_axis_unit_format) == shown)
+                    continue;
+                d_slash_units_in_names = true;
+                slashed = resolvedAutoAxisTitle(a, d_axis_unit_format) == shown;
+                d_slash_units_in_names = false;
+            }
+            d_slash_units_in_names = slashed;
         }
         if (curves() > 0)
             refreshAutoAxisTitlesFromColumns();

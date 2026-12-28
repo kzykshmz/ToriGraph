@@ -1726,7 +1726,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graph:str=''; layer:int=null; scopes:list=null",
       "g2.paste_format()" },
     { "graph.batch_clone", "graph", "GraphProxy.batch_clone(tables, *, x_col=None, y_cols=None)",
-      "Clone a formatted template graph across multiple data tables.",
+      "Clone a formatted template graph across multiple data tables. A curve takes the column with the same name, long name or place, or those given as x_col and y_cols (in the order of the Y columns of the graph). Curves without a column, and fits and other results of the original data, are left out and named in 'warnings'.",
       "graph:str=''; tables:list[str]*; x_col:int|str=null; y_cols:list=null",
       "g.batch_clone(['Tbl2', 'Tbl3'])" },
     { "graph.set_title", "graph", "GraphProxy.set_title(title='', *, font_size=None, color=None, layer=None)",

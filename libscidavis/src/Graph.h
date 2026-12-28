@@ -754,8 +754,16 @@ public slots:
     bool isAxisTitleAuto(int axis) const;
     //! Title the axis would get from its data columns ("列名から自動"), empty if none.
     QString columnAxisTitle(int axis) const { return resolvedAutoAxisTitle(axis, d_axis_unit_format); }
+    //! Whether the axis shows columnAxisTitle(), also where the title is not automatic.
+    bool axisTitleNamesColumn(int axis) const;
     void setAxisUnitFormat(Column::UnitFormat fmt);
     Column::UnitFormat axisUnitFormat() const { return d_axis_unit_format; }
+    //! Whether the automatic titles also write a unit that is part of the column name as "Name / Unit"
+    //! ("Strain (%)" -> "Strain / %") in the ISIJSlash format. A style preset with that format sets it.
+    void setSlashUnitsInNames(bool on) { d_slash_units_in_names = on; }
+    bool slashUnitsInNames() const { return d_slash_units_in_names; }
+    //! "Name (Unit)" as "Name / Unit" if the parentheses hold a unit; other text comes back unchanged.
+    static QString slashUnitInTitle(const QString &title);
     //! A typed title "Name (Unit)", "Name / Unit" or "Name [Unit]" written in the unit format
     //! fmt; any other text comes back unchanged. Shared by the inspector and the axis dialog.
     static QString rewriteTitleUnitFormat(const QString &title, Column::UnitFormat fmt);
@@ -948,6 +956,9 @@ public slots:
     //@}
 
     void addFitCurve(QwtPlotCurve *c);
+    //! A fit or another curve the program calculated from the data of this graph. \a resultSheets:
+    //! curves of the sheets that hold the result of an analysis count too.
+    bool isAnalysisCurve(int index, bool resultSheets) const;
     void deleteFitCurves();
     QList<QwtPlotCurve *> fitCurvesList() { return d_fit_curves; };
     /*! Set start and end to to the curve's minimum and maximum.
@@ -1792,6 +1803,7 @@ private:
     GroupPlotSpec d_group_spec;
     QMap<long, CurveLabelSpec> d_curve_label_specs;
     Column::UnitFormat d_axis_unit_format = Column::UnitFormat::Paren;
+    bool d_slash_units_in_names = false;
     bool d_refreshing_auto_titles = false;
     //! >0 while insertCurvesList() adds many curves: the auto axis titles and updatePlot() are
     //! worked out once at the end instead of after every curve (each refresh resolves every

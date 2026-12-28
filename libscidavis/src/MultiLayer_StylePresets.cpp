@@ -317,6 +317,35 @@ bool mayTiltLabels(Graph *g)
 
 } // namespace
 
+QString Graph::slashUnitInTitle(const QString &title)
+{
+    const QString tr = title.trimmed();
+    if (!tr.endsWith(QLatin1Char(')')) || tr.contains(QLatin1String(" / ")))
+        return title;
+    int depth = 0;
+    int openIdx = -1;
+    for (int idx = tr.size() - 1; idx >= 0; --idx) {
+        const QChar c = tr.at(idx);
+        if (c == QLatin1Char(')')) {
+            ++depth;
+        } else if (c == QLatin1Char('(')) {
+            --depth;
+            if (depth == 0) {
+                openIdx = idx;
+                break;
+            }
+        }
+    }
+    if (openIdx < 2 || !tr.at(openIdx - 1).isSpace())
+        return title;
+    const QString base = tr.left(openIdx).trimmed();
+    const QString unit = tr.mid(openIdx + 1, tr.size() - openIdx - 2).trimmed();
+    static const QRegularExpression kTemperCodeRx(QStringLiteral("^(?:T\\d+|O|F|H\\d+|RRA)$"));
+    const bool keepParen =
+            base.isEmpty() || !isUnitExpression(unit) || kTemperCodeRx.match(unit).hasMatch();
+    return keepParen ? title : base + QStringLiteral(" / ") + unit;
+}
+
 void MultiLayer::applyStylePreset(StylePreset preset)
 {
     QString id = QStringLiteral("isij_85mm");
@@ -661,6 +690,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         plot->setTitle(pTitle);
 
         if (isIsijFormat && !isInset) {
+            gr->setSlashUnitsInNames(true);
             gr->setAxisUnitFormat(Column::UnitFormat::ISIJSlash);
             gr->refreshAutoAxisTitlesFromColumns();
         }
@@ -735,35 +765,8 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 s = rebuilt;
             }
 
-            if (toISIJSlash) {
-                const QString tr = s.trimmed();
-                if (tr.endsWith(QLatin1Char(')')) && !tr.contains(QLatin1String(" / "))) {
-                    int depth = 0;
-                    int openIdx = -1;
-                    for (int idx = tr.size() - 1; idx >= 0; --idx) {
-                        const QChar c = tr.at(idx);
-                        if (c == QLatin1Char(')')) {
-                            ++depth;
-                        } else if (c == QLatin1Char('(')) {
-                            --depth;
-                            if (depth == 0) {
-                                openIdx = idx;
-                                break;
-                            }
-                        }
-                    }
-                    if (openIdx >= 2 && tr.at(openIdx - 1).isSpace()) {
-                        const QString base = tr.left(openIdx).trimmed();
-                        const QString unit = tr.mid(openIdx + 1, tr.size() - openIdx - 2).trimmed();
-                        static const QRegularExpression kTemperCodeRx(
-                                QStringLiteral("^(?:T\\d+|O|F|H\\d+|RRA)$"));
-                        const bool keepParen = base.isEmpty() || !isUnitExpression(unit)
-                                || kTemperCodeRx.match(unit).hasMatch();
-                        if (!keepParen)
-                            s = base + QStringLiteral(" / ") + unit;
-                    }
-                }
-            }
+            if (toISIJSlash)
+                s = Graph::slashUnitInTitle(s);
             return s;
         };
 

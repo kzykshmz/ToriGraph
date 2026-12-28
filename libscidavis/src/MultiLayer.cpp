@@ -1075,6 +1075,7 @@ Graph *MultiLayer::addLayer(int x, int y, int width, int height)
             g->setAxisTitleFont(a, styleTemplate->axisTitleFont(a));
         }
         g->setTitleFont(p0->title().font());
+        g->setSlashUnitsInNames(styleTemplate->slashUnitsInNames());
         g->setAxisUnitFormat(styleTemplate->axisUnitFormat());
         g->setTextMarkerDefaults(styleTemplate->textMarkerDefaultFrame(),
                                  styleTemplate->defaultTextMarkerFont(),
