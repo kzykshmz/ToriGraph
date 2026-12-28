@@ -755,7 +755,7 @@ void finalizeRecalcGraphLayout(Graph *g, Legend *sumMrk, bool hasUserSummaryOrig
             }
             if (allowInitialExpand && hasCurveOverlap()) {
                 CurveMathTools::placeCalloutAutoAvoid(g, box, 6, true, true,
-                                                      yLoPre + 3.0 * ySpanPre);
+                                                      yLoPre + 3.25 * ySpanPre);
                 g->replot();
             }
             if (!needsFrameOrLegendFix() && hasCurveOverlap()) {

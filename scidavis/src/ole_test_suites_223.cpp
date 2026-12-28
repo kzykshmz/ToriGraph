@@ -1149,7 +1149,7 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
             mw->analyzeCurve(g, QStringLiteral("fitGauss"), g->curve(0)->title().text());
             pump223();
             const double after = upperY223(g);
-                check223(g->curves() == 2 && after <= 3.0 * before, "223r: Y range after the fit");
+            check223(g->curves() == 2 && after <= 3.25 * before, "223r: Y range after the fit");
             Legend *box = g->textMarkerKeys().isEmpty() ? nullptr
                                                         : g->textMarker(g->textMarkerKeys().last());
             check223(box && g->countRectCurveOverlapSamples(box->rect(), 2) == 0,

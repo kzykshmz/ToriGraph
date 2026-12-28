@@ -6568,7 +6568,7 @@ Legend *Fit::insertFitSummaryBoxOnGraph()
         const double ySpan = yd ? yd->upperBound() - yLow : std::numeric_limits<double>::infinity();
         const double maxYHigh = yLow + 2.6 * ySpan;
         CurveMathTools::placeCalloutAutoAvoid(d_graph, mrk, 14, true, true, maxYHigh);
-        ensureFitSummaryBoxFits(d_graph, mrk, maxYHigh, yLow + 3.0 * ySpan);
+        ensureFitSummaryBoxFits(d_graph, mrk, maxYHigh, yLow + 3.25 * ySpan);
     }
     d_graph->replot();
     return mrk;
