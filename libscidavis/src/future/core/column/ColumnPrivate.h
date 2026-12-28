@@ -163,6 +163,12 @@ public:
                          IntervalAttribute<bool> validity);
     //! Replace data pointer and validity
     void replaceData(void *data, IntervalAttribute<bool> validity);
+    //! Swap data and validity with a column of the same data type
+    /**
+     * Each column keeps its container: ColumnSetModeCmd and ColumnClearCmd own the containers
+     * they have replaced and would delete one that has moved to another column a second time.
+     */
+    void swapData(Private *other);
     //! Return the validity interval attribute
     IntervalAttribute<bool> validityAttribute() { return d_validity; }
     //! Return the masking interval attribute

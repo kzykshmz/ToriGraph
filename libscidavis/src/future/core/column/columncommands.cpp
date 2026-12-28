@@ -133,21 +133,13 @@ void ColumnFullCopyCmd::redo()
         d_backup->copy(d_col);
         d_col->copy(d_src);
     } else {
-        // swap data + validity of orig. column and backup
-        IntervalAttribute<bool> val_temp = d_col->invalidIntervals();
-        void *data_temp = d_col->dataPointer();
-        d_col->replaceData(d_backup->dataPointer(), d_backup->validityAttribute());
-        d_backup->replaceData(data_temp, val_temp);
+        d_col->swapData(d_backup);
     }
 }
 
 void ColumnFullCopyCmd::undo()
 {
-    // swap data + validity of orig. column and backup
-    IntervalAttribute<bool> val_temp = d_col->validityAttribute();
-    void *data_temp = d_col->dataPointer();
-    d_col->replaceData(d_backup->dataPointer(), d_backup->validityAttribute());
-    d_backup->replaceData(data_temp, val_temp);
+    d_col->swapData(d_backup);
 }
 
 ///////////////////////////////////////////////////////////////////////////

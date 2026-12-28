@@ -517,6 +517,27 @@ void Column::Private::replaceData(void *data, IntervalAttribute<bool> validity)
     emit d_owner->dataChanged(d_owner);
 }
 
+void Column::Private::swapData(Private *other)
+{
+    if (other->dataType() != dataType())
+        return;
+    emit d_owner->dataAboutToChange(d_owner);
+    switch (d_data_type) {
+    case SciDAVis::TypeDouble:
+        static_cast<QVector<double> *>(d_data)->swap(*static_cast<QVector<double> *>(other->d_data));
+        break;
+    case SciDAVis::TypeQString:
+        static_cast<QStringList *>(d_data)->swap(*static_cast<QStringList *>(other->d_data));
+        break;
+    case SciDAVis::TypeQDateTime:
+        static_cast<QList<QDateTime> *>(d_data)->swap(
+                *static_cast<QList<QDateTime> *>(other->d_data));
+        break;
+    }
+    std::swap(d_validity, other->d_validity);
+    emit d_owner->dataChanged(d_owner);
+}
+
 bool Column::Private::copy(const AbstractColumn *other)
 {
     if (!other || other->dataType() != dataType())
