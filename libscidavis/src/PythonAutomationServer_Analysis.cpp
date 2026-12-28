@@ -1841,20 +1841,28 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 const QJsonArray ia = initGuessVal.toArray();
                 requireAtMostParams(ia.size(), initKey);
                 for (int i = 0; i < std::min(pNames.size(), ia.size()); ++i)
-                    nlf.setInitialGuess(i, ia[i].toDouble());
+                    if (!ia[i].isNull())
+                        nlf.setInitialGuess(i, parseFiniteCoordDouble(ia[i], initKey));
             } else if (initGuessVal.isObject()) {
                 const QJsonObject io = initGuessVal.toObject();
                 requireKnownNames(io.keys(), initKey);
                 for (int i = 0; i < pNames.size(); ++i) {
-                    if (io.contains(pNames[i]))
-                        nlf.setInitialGuess(i, io.value(pNames[i]).toDouble());
+                    if (givenNumber(io, pNames[i]))
+                        nlf.setInitialGuess(i, parseFiniteCoordDouble(io.value(pNames[i]), initKey));
                 }
+            } else {
+                throwInvalidParams(QStringLiteral("analysis.fit_nonlinear: '%1' must be an object "
+                                                  "{name: number} or an array of numbers.")
+                                           .arg(initKey));
             }
         }
 
         // Fixed parameter flags
-        if (params.contains(QStringLiteral("fixed"))) {
+        if (givenNumber(params, QStringLiteral("fixed"))) {
             const QJsonValue fv = params.value(QStringLiteral("fixed"));
+            const QString fixedForm = QStringLiteral(
+                    "analysis.fit_nonlinear: 'fixed' must be an object {name: true/false} or an "
+                    "array of true/false or of parameter names.");
             if (fv.isArray()) {
                 const QJsonArray fa = fv.toArray();
                 QStringList names;
@@ -1864,6 +1872,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                         names << v.toString();
                     else if (v.isBool())
                         ++boolCount;
+                    else if (!v.isNull())
+                        throwInvalidParams(fixedForm);
                 }
                 requireKnownNames(names, QStringLiteral("fixed"));
                 if (names.isEmpty())
@@ -1881,50 +1891,61 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 const QJsonObject fo = fv.toObject();
                 requireKnownNames(fo.keys(), QStringLiteral("fixed"));
                 for (int i = 0; i < pNames.size(); ++i) {
-                    if (fo.contains(pNames[i]))
-                        nlf.setParameterFixed(i, fo.value(pNames[i]).toBool());
+                    const QJsonValue v = fo.value(pNames[i]);
+                    if (v.isBool())
+                        nlf.setParameterFixed(i, v.toBool());
+                    else if (!v.isUndefined() && !v.isNull())
+                        throwInvalidParams(fixedForm);
                 }
+            } else {
+                throwInvalidParams(fixedForm);
             }
         }
 
         // Box bounds
-        if (params.contains(QStringLiteral("bounds"))
-            && params.value(QStringLiteral("bounds")).isObject()) {
+        if (givenNumber(params, QStringLiteral("bounds"))) {
+            const QString boundsForm = QStringLiteral(
+                    "analysis.fit_nonlinear: 'bounds' must be an object {name: [lower, upper]} "
+                    "(null for an open side).");
+            if (!params.value(QStringLiteral("bounds")).isObject())
+                throwInvalidParams(boundsForm);
             const QJsonObject bo = params.value(QStringLiteral("bounds")).toObject();
             requireKnownNames(bo.keys(), QStringLiteral("bounds"));
             for (int i = 0; i < pNames.size(); ++i) {
-                if (bo.contains(pNames[i]) && bo.value(pNames[i]).isArray()) {
+                if (givenNumber(bo, pNames[i])) {
                     const QJsonArray ba = bo.value(pNames[i]).toArray();
-                    if (ba.size() >= 2) {
-                        // An open side is infinite (as in the fit dialog): a finite stand-in
-                        // such as 1e30 made a two-sided box whose start point was clamped to
-                        // lo + 1e-4 * 1e30, far from the initial value (t = 1e26 "converged").
-                        const double lo = ba[0].isNull() ? -std::numeric_limits<double>::infinity()
-                                                         : ba[0].toDouble();
-                        const double hi = ba[1].isNull() ? std::numeric_limits<double>::infinity()
-                                                         : ba[1].toDouble();
-                        // Swapping a reversed pair silently would fit a box the caller did
-                        // not mean (often a typo in one of the two numbers).
-                        if (lo > hi) {
-                            throwInvalidParams(
-                                    QStringLiteral("analysis.fit_nonlinear: bounds for '%1' have "
-                                                   "lower %2 > upper %3; give [lower, upper].")
-                                            .arg(pNames[i])
-                                            .arg(lo, 0, 'g', 10)
-                                            .arg(hi, 0, 'g', 10));
-                        }
-                        nlf.setParameterBounds(i, lo, hi);
+                    if (ba.size() != 2 || !(ba[0].isNull() || ba[0].isDouble())
+                        || !(ba[1].isNull() || ba[1].isDouble()))
+                        throwInvalidParams(boundsForm);
+                    // An open side is infinite (as in the fit dialog): a finite stand-in
+                    // such as 1e30 made a two-sided box whose start point was clamped to
+                    // lo + 1e-4 * 1e30, far from the initial value (t = 1e26 "converged").
+                    const double lo = ba[0].isNull() ? -std::numeric_limits<double>::infinity()
+                                                     : ba[0].toDouble();
+                    const double hi = ba[1].isNull() ? std::numeric_limits<double>::infinity()
+                                                     : ba[1].toDouble();
+                    // Swapping a reversed pair silently would fit a box the caller did
+                    // not mean (often a typo in one of the two numbers).
+                    if (lo > hi) {
+                        throwInvalidParams(
+                                QStringLiteral("analysis.fit_nonlinear: bounds for '%1' have "
+                                               "lower %2 > upper %3; give [lower, upper].")
+                                        .arg(pNames[i])
+                                        .arg(lo, 0, 'g', 10)
+                                        .arg(hi, 0, 'g', 10));
                     }
+                    nlf.setParameterBounds(i, lo, hi);
                 }
             }
         }
 
         // Linear equality/inequality constraints
-        if (params.contains(QStringLiteral("constraints"))) {
-            const QString cExpr = params.value(QStringLiteral("constraints")).toString().trimmed();
-            if (!cExpr.isEmpty())
-                nlf.setLinearConstraintExpr(cExpr);
-        }
+        const QString cExpr = optionalJsonString(params, QStringLiteral("constraints")).trimmed();
+        if (!nlf.setLinearConstraintExpr(cExpr))
+            throwInvalidParams(
+                    QStringLiteral("analysis.fit_nonlinear: 'constraints' is not a consistent set of "
+                                   "linear equations of the parameters (\"a = 2*b; c + d = 1\"): %1")
+                            .arg(cExpr));
 
         applyRpcFitWeighting(d_app, params, g, curveTitle, nlf,
                              QStringLiteral("analysis.fit_nonlinear"));
@@ -2813,18 +2834,25 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             if (iv.isArray()) {
                 const QJsonArray ia = iv.toArray();
                 for (int i = 0; i < std::min(initVals.size(), ia.size()); ++i)
-                    initVals[i] = ia[i].toDouble();
+                    if (!ia[i].isNull())
+                        initVals[i] =
+                                parseFiniteCoordDouble(ia[i], QStringLiteral("initial_values"));
                 otherStarts.clear();
             } else if (iv.isObject()) {
                 const QJsonObject io = iv.toObject();
                 requireKnownParamNames(io.keys(), pNames, method, QStringLiteral("initial_values"));
                 for (int i = 0; i < pNames.size(); ++i) {
-                    if (!io.contains(pNames[i]))
+                    if (!givenNumber(io, pNames[i]))
                         continue;
-                    initVals[i] = io.value(pNames[i]).toDouble();
+                    initVals[i] = parseFiniteCoordDouble(io.value(pNames[i]),
+                                                         QStringLiteral("initial_values"));
                     for (QVector<double> &start : otherStarts)
                         start[i] = initVals[i];
                 }
+            } else if (!iv.isNull()) {
+                throwInvalidParams(QStringLiteral("analysis.fit_implicit_odr: 'initial_values' must "
+                                                  "be an object {name: number} or an array of "
+                                                  "numbers."));
             }
         }
 
