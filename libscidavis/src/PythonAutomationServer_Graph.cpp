@@ -8514,6 +8514,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         const QString cmapStr = params.contains(QStringLiteral("colormap"))
                 ? params.value(QStringLiteral("colormap")).toString().trimmed()
                 : params.value(QStringLiteral("palette")).toString().trimmed();
+        const QString needsMap = QStringLiteral(
+                "'reverse_colormap' turns a named color map: this graph has none, pass 'colormap' as well.");
         if (!cmapStr.isEmpty() && g3d->sp) {
             bool isGray = false;
             (void)parseColorMapPreset(cmapStr, &isGray, true);
@@ -8526,6 +8528,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             }
         } else if (params.contains(QStringLiteral("from_color"))
                    || params.contains(QStringLiteral("to_color"))) {
+            if (optionalJsonBool(params, QStringLiteral("reverse_colormap"), false))
+                throwInvalidParams(needsMap);
             const QColor cMin = params.contains(QStringLiteral("from_color"))
                     ? parseColorValue(params.value(QStringLiteral("from_color")), g3d->minDataColor())
                     : g3d->minDataColor();
@@ -8535,6 +8539,18 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             g3d->setDataColors(cMin, cMax);
             if (g3d->sp)
                 g3d->sp->updateData();
+        } else if (params.contains(QStringLiteral("reverse_colormap"))
+                   && !params.value(QStringLiteral("reverse_colormap")).isNull()) {
+            const bool rev = optionalJsonBool(params, QStringLiteral("reverse_colormap"), false);
+            QString map = g3d->colorMap();
+            if (map.startsWith(QLatin1String("preset:"))) {
+                map = map.mid(7);
+                if (map.endsWith(QLatin1String(":rev")))
+                    map.chop(4);
+                g3d->setDataColorMapPreset(map, rev);
+            } else if (rev) {
+                throwInvalidParams(needsMap);
+            }
         }
 
         if (params.contains(QStringLiteral("resolution"))

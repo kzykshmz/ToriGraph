@@ -1890,7 +1890,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "GraphProxy.set_3d_options(*, title=None, x_rotation=None, y_rotation=None, z_rotation=None, zoom=None, orthogonal=None)",
       "Configure 3D Graph camera angles, zoom, projection, resolution, and axes labels. "
       "x_range, y_range and z_range: [min, max] stays when the data change, 'auto' follows them.",
-      "graph:str=''; title:str=null; x_rotation:float=null; y_rotation:float=null; z_rotation:float=null; zoom:float=null; orthogonal:bool=null; resolution:int=null; title_color:str=null; title_font_size:int=null; style:str=null; coord_style:str=null; axes_labels:list=null; colormap:str=''; reverse_colormap:bool=false; from_color:str=null; to_color:str=null; scale:list=null; x_scale:float=null; y_scale:float=null; z_scale:float=null; x_range:list|str=null; y_range:list|str=null; z_range:list|str=null; legend:bool=null; transparency:float=null; mesh_line_width:int=null; smooth_mesh:bool=null",
+      "graph:str=''; title:str=null; x_rotation:float=null; y_rotation:float=null; z_rotation:float=null; zoom:float=null; orthogonal:bool=null; resolution:int=null; title_color:str=null; title_font_size:int=null; style:str=null; coord_style:str=null; axes_labels:list=null; colormap:str=''; reverse_colormap:bool=null; from_color:str=null; to_color:str=null; scale:list=null; x_scale:float=null; y_scale:float=null; z_scale:float=null; x_range:list|str=null; y_range:list|str=null; z_range:list|str=null; legend:bool=null; transparency:float=null; mesh_line_width:int=null; smooth_mesh:bool=null",
       "g3.set_3d_options(x_rotation=30, z_rotation=45)" },
 
     // 6. Curve Fitting & Peak Analysis (analysis.*)
