@@ -829,6 +829,16 @@ QString sanitizeShortColumnIdentifier(const QString &baseName)
     return out;
 }
 
+//! The name in front of a bracketed unit: "DSC" for the "DSC/" of "DSC/(mW/mg)". A bare number
+//! keeps its slash ("1/(K)").
+QString nameBeforeUnit(const QString &lhs)
+{
+    if (!lhs.endsWith(QLatin1Char('/')) && !lhs.endsWith(QChar(0xFF0F)))
+        return lhs;
+    const QString name = lhs.left(lhs.size() - 1).trimmed();
+    return name.isEmpty() || isPureNumberString(name) ? lhs : name;
+}
+
 QString cleanPromotedUnitCell(const QString &rawCell)
 {
     QString u = rawCell.trimmed();
@@ -5215,7 +5225,9 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
         QString units;
 
         if (effectiveFirstRowNames && !headerRow.isEmpty()) {
-            const QString rawHdr = (c < headerRow.size()) ? headerRow[c].value : QString();
+            QString rawHdr = (c < headerRow.size()) ? headerRow[c].value : QString();
+            if (c == 0 && !headerRow[0].quoted)
+                rawHdr = AsciiTableImportFilter::withoutCommentSign(rawHdr);
             AsciiTableImportFilter::splitHeaderNameAndUnits(rawHdr, shortName, longName, units);
             if (keepOriginShortNamesEffective) {
                 if (longName.isEmpty())
@@ -5979,6 +5991,15 @@ future::Table *AsciiTableImportFilter::importSpecTextData(const QString &decoded
                                     firstRowNamesColumns);
 }
 
+QString AsciiTableImportFilter::withoutCommentSign(const QString &firstHeaderCell)
+{
+    const QString cell = firstHeaderCell.trimmed();
+    if (!cell.startsWith(QLatin1Char(';')) && !cell.startsWith(QLatin1Char('!')))
+        return firstHeaderCell;
+    const QString name = cell.mid(1).trimmed();
+    return name.isEmpty() ? firstHeaderCell : name;
+}
+
 void AsciiTableImportFilter::splitHeaderNameAndUnits(const QString &rawHeader,
                                                      QString &outShortName,
                                                      QString &outLongName,
@@ -6011,7 +6032,7 @@ void AsciiTableImportFilter::splitHeaderNameAndUnits(const QString &rawHeader,
             }
         }
         if (openIdx > 0) {
-            const QString lhs = trimmed.left(openIdx).trimmed();
+            const QString lhs = nameBeforeUnit(trimmed.left(openIdx).trimmed());
             const QString cand = trimmed.mid(openIdx + 1, trimmed.size() - openIdx - 2).trimmed();
             if (!lhs.isEmpty() && !cand.isEmpty() && cand.size() <= 32
                 && !isPureDigitsString(cand)) {
@@ -6037,7 +6058,7 @@ void AsciiTableImportFilter::splitHeaderNameAndUnits(const QString &rawHeader,
             }
         }
         if (openIdx > 0) {
-            const QString lhs = trimmed.left(openIdx).trimmed();
+            const QString lhs = nameBeforeUnit(trimmed.left(openIdx).trimmed());
             const QString cand = trimmed.mid(openIdx + 1, trimmed.size() - openIdx - 2).trimmed();
             if (!lhs.isEmpty() && isLikelyScientificUnit(cand)) {
                 base = lhs;

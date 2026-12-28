@@ -11,17 +11,20 @@
 #include "ApplicationWindow.h"
 #include "Legend.h"
 #include "Matrix.h"
+#include "ModernRibbonAndHud.h"
 #include "MultiLayer.h"
 #include "Note.h"
 #include "SettingsTransfer.h"
 #include "future/core/datatypes/DateTime2StringFilter.h"
 #include "future/core/datatypes/Double2StringFilter.h"
 #include "future/lib/IntervalAttribute.h"
+#include "future/table/AsciiTableImportFilter.h"
 
 #include <QFileDialog>
 #include <QJsonObject>
 #include <QListWidget>
 #include <QSettings>
+#include <QTimer>
 
 #include <functional>
 
@@ -1199,6 +1202,170 @@ void printPageColor226(ApplicationWindow *mw)
     close226(t);
 }
 
+//! Maps from XYZ columns: points on a grid keep their values and are not smoothed.
+void xyzGrid226(ApplicationWindow *mw)
+{
+    // plane HV = 120 + 8 X; the rows are not in order, the x values carry rounding errors
+    auto fill = [mw](const QVector<double> &ys, int skip) {
+        Table *t = mw->newTable(mw->generateUniqueName(QStringLiteral("T226grid")),
+                                10 * ys.size() - (skip >= 0), 3);
+        t->setColPlotDesignation(2, SciDAVis::Z);
+        for (int i = 0, row = 0; i < 10 * ys.size(); ++i) {
+            const int k = (i * 7) % (10 * ys.size());
+            if (k == skip)
+                continue;
+            t->setCell(row, 0, (k % 10) * 0.1 * 10.0 + (i % 2) * 1e-14);
+            t->setCell(row, 1, ys.at(k / 10));
+            t->setCell(row, 2, 120.0 + 8.0 * (k % 10));
+            ++row;
+        }
+        return t;
+    };
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    //! The largest difference from the plane; a hole counts as one if it is not expected.
+    auto worst = [nan](Matrix *m, int holeRow, int holeCol) {
+        double d = 0.0;
+        for (int r = 0; m && r < m->numRows(); ++r)
+            for (int c = 0; c < m->numCols(); ++c) {
+                const double x = m->xStart() + c * (m->xEnd() - m->xStart()) / (m->numCols() - 1);
+                const double z = m->cell(r, c);
+                if (r == holeRow && c == holeCol)
+                    d = std::isnan(z) ? d : 1e9;
+                else
+                    d = std::isnan(z) ? 1e9 : qMax(d, std::fabs(z - (120.0 + 8.0 * x)));
+            }
+        return m ? d : nan;
+    };
+    auto grid = [mw](Table *t, bool keep) {
+        return mw->gridXyzColumns(t, 0, 1, 2, 31, 3, QStringLiteral("M226grid"), keep);
+    };
+    auto say = [](const char *what, Matrix *m, double d) {
+        std::cerr << "226y: " << what << ": " << (m ? m->numRows() : 0) << "x"
+                  << (m ? m->numCols() : 0) << ", largest error " << d << "\n";
+    };
+    const QVector<double> even = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    QList<MyWidget *> made;
+
+    Table *t = fill(even, -1);
+    Matrix *m = grid(t, true);
+    double d = worst(m, -1, -1);
+    say("even grid", m, d);
+    check226(m && m->numRows() == 8 && m->numCols() == 10 && d < 1e-9 && m->yEnd() == 7.0,
+             "226y: values of an even grid");
+    made << t << m;
+    m = grid(t, false); // the size is asked for: interpolated between the points
+    d = worst(m, -1, -1);
+    say("31 x 31 asked for", m, d);
+    check226(m && m->numRows() == 31 && m->numCols() == 31 && d < 1e-9, "226y: given size");
+    made << m;
+
+    t = fill(even, 34); // no point at x = 4, y = 3
+    m = grid(t, true);
+    d = worst(m, 3, 4);
+    say("one point missing", m, d);
+    check226(m && m->numRows() == 8 && d < 1e-9, "226y: grid with a missing point");
+    made << t << m;
+
+    t = fill({ 0, 1, 2, 5, 10 }, -1);
+    m = grid(t, true);
+    d = worst(m, -1, -1);
+    say("uneven rows", m, d);
+    check226(m && m->numRows() == 31 && m->numCols() == 10 && d < 1e-9, "226y: uneven grid");
+    made << t << m;
+
+    // points on no grid are averaged as before
+    t = mw->newTable(QStringLiteral("T226scatter"), 40, 3);
+    for (int i = 0; i < 40; ++i) {
+        t->setCell(i, 0, std::fmod(i * 0.618, 1.0));
+        t->setCell(i, 1, i / 39.0);
+        t->setCell(i, 2, 5.0);
+    }
+    m = grid(t, true);
+    check226(m && m->numRows() == 31 && m->numCols() == 31 && std::fabs(m->cell(11, 17) - 5) < 1e-9,
+             "226y: scattered points");
+    made << t << m;
+
+    // the button of the ribbon: its dialog proposes the size of the data
+    t = fill(even, -1);
+    mw->activateSubWindow(t);
+    auto *ribbon = mw->findChild<ModernRibbonBar *>();
+    const QList<MyWidget *> before = mw->windowsList();
+    QTimer answer;
+    QObject::connect(&answer, &QTimer::timeout, [&answer]() {
+        if (auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+            answer.stop();
+            dlg->accept();
+        }
+    });
+    answer.start(20);
+    if (ribbon)
+        ribbon->triggerMatrixOrXyzPlot(0);
+    answer.stop();
+    m = nullptr;
+    for (MyWidget *w : mw->windowsList()) {
+        if (before.contains(w))
+            continue;
+        if (auto *mat = qobject_cast<Matrix *>(w))
+            m = mat;
+        else
+            made << w;
+    }
+    d = worst(m, -1, -1);
+    say("ribbon", m, d);
+    check226(m && m->numRows() == 8 && d < 1e-9, "226y: heat map from the ribbon");
+    made << m << t;
+    for (MyWidget *w : made)
+        close226(w);
+}
+
+//! "DSC/(mW/mg)": the slash in front of the bracket belongs to the unit, not to the name.
+void slashUnits226()
+{
+    const struct
+    {
+        const char *header, *name, *longName, *unit;
+    } cases[] = {
+        { "DSC/(mW/mg)", "DSC", "DSC", "mW/mg" },
+        { "Sensit./(uV/mW)", "Sensit.", "Sensit.", "uV/mW" }, // as "Sensit. (uV/mW)"
+        { "K/(MPa·m^0.5)", "K", "K", "MPa·m^0.5" },
+        { "Stress / (MPa)", "Stress", "Stress", "MPa" },
+        { "応力／[MPa]", "応力", "応力", "MPa" },
+        { "dM/dT (%/K)", "dM_dT", "dM/dT", "%/K" },
+        { "Rate (1/s)", "Rate", "Rate", "1/s" },
+        { "1/(K)", "1", "1/", "K" }, // no name without the slash
+    };
+    for (const auto &c : cases) {
+        QString name, longName, unit;
+        AsciiTableImportFilter::splitHeaderNameAndUnits(QString::fromUtf8(c.header), name, longName,
+                                                        unit);
+        if (name != QString::fromUtf8(c.name) || longName != QString::fromUtf8(c.longName)
+            || unit != QString::fromUtf8(c.unit)) {
+            std::cerr << "226z: " << c.header << " -> " << name.toStdString() << " | "
+                      << longName.toStdString() << " | " << unit.toStdString() << "\n";
+            check226(false, "226z: name and unit of a header");
+        }
+    }
+}
+
+//! A header row written as a comment line (";2θ") names the column without the sign.
+void commentedHeader226()
+{
+    const QByteArray rows = "30.00\t100\n30.02\t101\n30.04\t102\n30.06\t103\n";
+    const char *files[] = { ";2θ\t強度\n", ";試料 Al\n;2θ\t強度\n", "! 2θ\t強度\n" };
+    for (const char *head : files) {
+        std::unique_ptr<future::Table> t(AsciiTableImportFilter::importLabTextData(
+                head + rows, QStringLiteral("T226head"), QStringLiteral("scan.txt"), QString(),
+                QString(), -1, 0 /*header names, not A, B...*/));
+        const Column *c = t && t->columnCount() == 2 ? t->column(0) : nullptr;
+        if (!c || c->name() != QString::fromUtf8("2θ")
+            || (!c->longName().isEmpty() && c->longName() != QString::fromUtf8("2θ"))) {
+            std::cerr << "226za: " << head << " -> "
+                      << (c ? c->name() + " | " + c->longName() : QString()).toStdString() << "\n";
+            check226(false, "226za: comment sign in a column name");
+        }
+    }
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -1231,6 +1398,9 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     timeStampLog226();
     sheetPdf226(mw);
     printPageColor226(mw);
+    xyzGrid226(mw);
+    slashUnits226();
+    commentedHeader226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;
