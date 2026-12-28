@@ -986,3 +986,38 @@ def test_plot_style_applies_to_every_curve(tg_app: tg.Session) -> None:
     assert styles(tg_app.plot_xy(t, "x", ["y", "z"], color="#ff0000", lw=3)) == {("#ff0000", 3)}
     assert styles(tg_app.plot_polar(t, "x", ["y", "z"], color="#ff0000", lw=3)) == {("#ff0000", 3)}
     assert len(styles(tg_app.plot_xy(t, "x", ["y", "z"], lw=3))) == 2  # automatic colours
+
+
+def test_heatmap_of_a_2d_array(tg_app: tg.Session) -> None:
+    """API.md: "Heat map of a matrix or a 2D array"."""
+    np = pytest.importorskip("numpy")
+    tg_app.call("app.new_project", force=True)
+    want = [[1.0, 2.0, 3.0], [3.0, 4.0, 5.0]]
+    inputs: List[Any] = [np.array(want), want, tuple(tuple(r) for r in want)]
+    for i, data in enumerate(inputs):
+        before = {w["name"] for w in tg_app.list_windows("Matrix")}
+        plot = tg_app.plot_matrix if i % 2 else tg_app.plot_heatmap
+        plot(data, graph_name=f"H{i}")
+        (new,) = {w["name"] for w in tg_app.list_windows("Matrix")} - before
+        assert tg_app.matrix(new).get_data() == want
+    m = tg_app.create_matrix(want, name="Named")
+    count = len(tg_app.list_windows("Matrix"))
+    tg_app.plot_heatmap(m)
+    tg_app.plot_heatmap("Named")
+    assert len(tg_app.list_windows("Matrix")) == count
+    with pytest.raises(tg.RpcError, match="Matrix not found"):
+        tg_app.plot_heatmap("no such matrix")
+
+
+def _api_rows(name: str) -> Dict[str, str]:
+    text = (Path(tg.__file__).parents[1] / name).read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `(?:app|m)\.(\w+)\(.*?</sub> \| (.*) \|$", text, re.M)
+    return {method: description for method, description in rows}
+
+
+@pytest.mark.parametrize("doc", ["API.md", "API.ja.md"])
+def test_api_reference_says_what_these_methods_do(doc: str) -> None:
+    rows = _api_rows(doc)
+    assert "`auto`" in rows["nonparametric"] and "Welch" in rows["nonparametric"]
+    assert 'app.matrix(r["name"])' in rows["fft2d"]
+    assert "`sigma`" in rows["filter2d"]

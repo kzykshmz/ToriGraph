@@ -5569,11 +5569,20 @@ class Session:
 
     def plot_matrix(
         self,
-        matrix: Union[str, MatrixProxy],
+        matrix: Any,
         style: str = "colormap",
         graph_name: Optional[str] = None,
         **kwargs: Any,
     ) -> GraphProxy:
+        """Heat map, contour map or grayscale image of a matrix (RPC ``plot.matrix``).
+
+        ``matrix`` is a :class:`MatrixProxy`, a matrix name, or a 2D array / nested list /
+        DataFrame, which is first copied into a new matrix.
+        """
+        if not isinstance(matrix, (str, MatrixProxy, BatchStepRef)) and (
+            _is_ndarray_like(matrix) or _is_dataframe_like(matrix) or isinstance(matrix, (list, tuple))
+        ):
+            matrix = self.create_matrix(matrix)
         res = self.call(
             "plot.matrix",
             matrix=_name_of(matrix),
@@ -5585,7 +5594,7 @@ class Session:
 
     def plot_heatmap(
         self,
-        matrix: Union[str, MatrixProxy],
+        matrix: Any,
         style: str = "colormap",
         graph_name: Optional[str] = None,
         **kwargs: Any,
