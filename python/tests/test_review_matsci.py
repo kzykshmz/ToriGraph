@@ -206,3 +206,59 @@ def test_xrd_says_why_a_value_is_missing(tg_app):
     assert r["wh_size_nm"] is None and r["scherrer_size_nm"] is None
     assert any("Williamson-Hall" in n for n in r["notes"])
     assert any("0.2" in n for n in r["notes"])
+
+
+# --- tensile test ----------------------------------------------------------------------------------
+
+
+def _tensile(app, name, per_mpa, unit=None, axis=None):
+    strain = [0.1 * i / 100 for i in range(101)]
+    stress = [71000 * e if e <= 0.004 else 284 + 310 * (1 - math.exp(-18 * (e - 0.004))) for e in strain]
+    t = app.create_table({"Strain (%)": [100 * e for e in strain], name: [s * per_mpa for s in stress]})
+    if unit:
+        t.set_meta(1, units=unit)
+    if axis:
+        return app.plot_xy(t, 0, [1], xlabel="Strain (%)", ylabel=axis).analyze_tensile()
+    return app.analyze_tensile(table=t, x_col=0, y_col=1)
+
+
+PASCAL = ["N/m^2", "N/m2", "N/m²", "N/m<sup>2</sup>", "N m^-2", "N m<sup>-2</sup>", "Pa"]
+
+
+@pytest.mark.parametrize("where", ["name", "slash", "unit", "axis"])
+@pytest.mark.parametrize("unit", PASCAL)
+def test_tensile_pascal_in_every_place(tg_app, unit, where):
+    args = {
+        "name": ("Stress (%s)" % unit,),
+        "slash": ("Stress / %s" % unit,),
+        "unit": ("Stress", 1e6, unit),
+        "axis": ("s", 1e6, None, "Stress (%s)" % unit),
+    }[where]
+    r = _tensile(tg_app, *((args + (1e6,)) if len(args) == 1 else args))
+    assert r["youngs_modulus_gpa"] == pytest.approx(71, rel=0.02)
+    assert r["warnings"] == []
+
+
+@pytest.mark.parametrize("where", ["name", "bracket", "slash", "unit", "axis"])
+@pytest.mark.parametrize("unit,per_mpa", [("kpsi", 0.145038), ("tsi", 0.0647), ("kgf/cm²", 10.19716), ("bar", 10.0)])
+def test_tensile_unknown_unit_gives_the_warning(tg_app, unit, per_mpa, where):
+    # in the column name or the axis title it was taken for MPa without a word
+    args = {
+        "name": ("Stress (%s)" % unit, per_mpa),
+        "bracket": ("Stress [%s]" % unit, per_mpa),
+        "slash": ("Stress / %s" % unit, per_mpa),
+        "unit": ("Stress", per_mpa, unit),
+        "axis": ("s", per_mpa, None, "Stress (%s)" % unit),
+    }[where]
+    r = _tensile(tg_app, *args)
+    assert r["stress_unit"] == unit
+    assert len([w for w in r["warnings"] if "'%s'" % unit in w or "「%s」" % unit in w]) == 1
+
+
+@pytest.mark.parametrize(
+    "name", ["Stress", "Stress (engineering)", "Stress (true)", "Stress [A]", "Stress (sample 2)", "Stress (T6)"]
+)
+def test_tensile_remark_in_the_name_is_no_unit(tg_app, name):
+    r = _tensile(tg_app, name, 1.0)
+    assert r["stress_unit"] == "MPa" and r["warnings"] == []
+    assert r["youngs_modulus_gpa"] == pytest.approx(71, rel=0.02)

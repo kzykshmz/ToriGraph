@@ -5516,6 +5516,18 @@ std::vector<bool> tensileUnloadRows(const std::vector<double> &x, const std::vec
     return drop;
 }
 
+// "N m<sup>-2</sup>", "N\u00B7m^-2" -> "Nm-2"; "N/m\u00B2" -> "N/m2"
+QString plainStressUnit(const QString &unit)
+{
+    static const QRegularExpression reTags(QStringLiteral("<[^>]*>|[\\s^\u00B7\u22C5]"));
+    QString u = unit;
+    u.remove(reTags);
+    u.replace(QChar(0x00B2), QLatin1Char('2'));
+    u.replace(QChar(0x207B), QLatin1Char('-'));
+    u.replace(QChar(0x2212), QLatin1Char('-'));
+    return u;
+}
+
 // Stress unit -> factor that converts a modulus in that unit to GPa.
 double tensileStressUnitToGPa(const QString &unitIn, bool *known = nullptr)
 {
@@ -5543,14 +5555,89 @@ double tensileStressUnitToGPa(const QString &unitIn, bool *known = nullptr)
                                           QRegularExpression::CaseInsensitiveOption);
     if (u.contains(rePsi))
         return 6.894757e-6;
-    if (u.compare(QLatin1String("Pa"), Qt::CaseInsensitive) == 0
-        || u.compare(QLatin1String("N/m^2"), Qt::CaseInsensitive) == 0
-        || u.compare(QLatin1String("N/m2"), Qt::CaseInsensitive) == 0
-        || u.compare(QStringLiteral("N/m²"), Qt::CaseInsensitive) == 0)
+    const QString plain = plainStressUnit(u).toLower();
+    if (plain == QLatin1String("pa") || plain == QLatin1String("n/m2")
+        || plain == QLatin1String("nm-2"))
         return 1.0e-9;
+    if (plain == QLatin1String("nmm-2") || plain == QLatin1String("mn/m2")
+        || plain == QLatin1String("mnm-2"))
+        return 1.0e-3;
     if (known)
         *known = u.isEmpty();
     return 1.0e-3; // unlabelled stress is assumed to be MPa
+}
+
+// The part of a column name or an axis title that is written like a stress unit: in brackets,
+// after a slash or after a comma ("Stress (kpsi)", "Stress / N m^-2"). A remark such as
+// "(engineering)" is none.
+QString stressUnitLikeText(const QString &txt)
+{
+    static const QRegularExpression reParts[] = {
+        QRegularExpression(QStringLiteral("[(\\[]([^()\\[\\]]+)[)\\]]")),
+        QRegularExpression(QStringLiteral("(?<!<)/\\s*(.+)$")),
+        QRegularExpression(QStringLiteral(",\\s*([^,]+)$"))
+    };
+    static const QRegularExpression reUnit(
+            QStringLiteral("^(?:[hkmgt\u00B5\u03BC]?pa|[km\u00B5\u03BC]?bar|m?atm|m?torr|[kmt]?psi|[kmto]si"
+                           "|[a-z\u00B5\u03BC]{1,4}(?:/(?:[cdkmn\u00B5\u03BC]?m|in|inch|ft)2"
+                           "|(?:[cdkmn\u00B5\u03BC]?m|in|inch|ft)-2))$"),
+            QRegularExpression::CaseInsensitiveOption);
+    for (const QRegularExpression &re : reParts) {
+        auto it = re.globalMatch(txt);
+        while (it.hasNext()) {
+            const QString part = it.next().captured(1).trimmed();
+            if (reUnit.match(plainStressUnit(part)).hasMatch())
+                return part.compare(QLatin1String("MPa"), Qt::CaseInsensitive) == 0
+                        ? QStringLiteral("MPa")
+                        : part;
+        }
+    }
+    return QString();
+}
+
+// The stress unit written in a column name or an axis title; empty when there is none.
+QString parseStressUnitText(const QString &txt)
+{
+    if (txt.isEmpty())
+        return QString();
+    if (txt.contains(QLatin1String("kgf/mm"), Qt::CaseInsensitive)
+        || txt.contains(QLatin1String("kg/mm"), Qt::CaseInsensitive))
+        return QStringLiteral("kgf/mm²");
+    if (txt.contains(QLatin1String("kN/mm"), Qt::CaseInsensitive))
+        return QStringLiteral("kN/mm²");
+    if (txt.contains(QLatin1String("GPa")))
+        return QStringLiteral("GPa");
+    if (txt.contains(QLatin1String("kPa")))
+        return QStringLiteral("kPa");
+    if (txt.contains(QLatin1String("MPa")))
+        return QStringLiteral("MPa");
+    if (txt.contains(QStringLiteral("N/mm²"), Qt::CaseInsensitive)
+        || txt.contains(QLatin1String("N/mm^2"), Qt::CaseInsensitive)
+        || txt.contains(QLatin1String("N/mm2"), Qt::CaseInsensitive)
+        || txt.contains(QLatin1String("N/mm<sup>2</sup>"), Qt::CaseInsensitive))
+        return QStringLiteral("N/mm²");
+    static const QRegularExpression reKsi(QStringLiteral("(?:^|[^a-zA-Z])ksi\\b"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    if (txt.contains(reKsi))
+        return QStringLiteral("ksi");
+    static const QRegularExpression rePsi(QStringLiteral("(?:^|[^a-zA-Z])psi\\b"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    if (txt.contains(rePsi))
+        return QStringLiteral("psi");
+    if (txt.contains(QLatin1String("(Pa)")) || txt.contains(QLatin1String("[Pa]"))
+        || txt.endsWith(QLatin1String("/ Pa")))
+        return QStringLiteral("Pa");
+    return stressUnitLikeText(txt);
+}
+
+QString stressUnitOfColumn(const Column *col)
+{
+    if (!col)
+        return QString();
+    if (!col->units().trimmed().isEmpty())
+        return col->units().trimmed();
+    const QString unit = parseStressUnitText(col->longName() + QLatin1Char(' ') + col->name());
+    return unit.isEmpty() ? stressUnitLikeText(col->longName()) : unit;
 }
 
 // Classify a strain unit or label text: 1 = percent, 0 = dimensionless fraction, -1 = unknown.
@@ -5833,41 +5920,7 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
     res.fractureY = pts[fracIdx].y;
 
     // Detect stress unit (default MPa)
-    QString stressUnit = yCol ? yCol->units().trimmed() : QString();
-    auto parseStressUnitText = [](const QString &txt) -> QString {
-        if (txt.isEmpty())
-            return QString();
-        if (txt.contains(QLatin1String("kgf/mm"), Qt::CaseInsensitive)
-            || txt.contains(QLatin1String("kg/mm"), Qt::CaseInsensitive))
-            return QStringLiteral("kgf/mm²");
-        if (txt.contains(QLatin1String("kN/mm"), Qt::CaseInsensitive))
-            return QStringLiteral("kN/mm²");
-        if (txt.contains(QLatin1String("GPa")))
-            return QStringLiteral("GPa");
-        if (txt.contains(QLatin1String("kPa")))
-            return QStringLiteral("kPa");
-        if (txt.contains(QLatin1String("MPa")))
-            return QStringLiteral("MPa");
-        if (txt.contains(QStringLiteral("N/mm²"), Qt::CaseInsensitive)
-            || txt.contains(QLatin1String("N/mm^2"), Qt::CaseInsensitive)
-            || txt.contains(QLatin1String("N/mm2"), Qt::CaseInsensitive)
-            || txt.contains(QLatin1String("N/mm<sup>2</sup>"), Qt::CaseInsensitive))
-            return QStringLiteral("N/mm²");
-        static const QRegularExpression reKsi(QStringLiteral("(?:^|[^a-zA-Z])ksi\\b"),
-                                              QRegularExpression::CaseInsensitiveOption);
-        if (txt.contains(reKsi))
-            return QStringLiteral("ksi");
-        static const QRegularExpression rePsi(QStringLiteral("(?:^|[^a-zA-Z])psi\\b"),
-                                              QRegularExpression::CaseInsensitiveOption);
-        if (txt.contains(rePsi))
-            return QStringLiteral("psi");
-        if (txt.contains(QLatin1String("(Pa)")) || txt.contains(QLatin1String("[Pa]"))
-            || txt.endsWith(QLatin1String("/ Pa")))
-            return QStringLiteral("Pa");
-        return QString();
-    };
-    if (stressUnit.isEmpty() && yCol)
-        stressUnit = parseStressUnitText(yCol->longName() + QLatin1Char(' ') + yCol->name());
+    QString stressUnit = stressUnitOfColumn(yCol);
     if (stressUnit.isEmpty() && targetGraph->plotWidget()) {
         stressUnit = parseStressUnitText(
                 targetGraph->plotWidget()->axisTitle(srcCurve->yAxis()).text());
@@ -6732,9 +6785,7 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
             if (vote >= 0)
                 return (vote == 1);
             if (cY && std::isfinite(slopeEst) && slopeEst > 0.0) {
-                const QString yUnit = cY->units().trimmed().isEmpty() ? QStringLiteral("MPa")
-                                                                      : cY->units().trimmed();
-                const double toGPa = tensileStressUnitToGPa(yUnit);
+                const double toGPa = tensileStressUnitToGPa(stressUnitOfColumn(cY));
                 const double ePct = slopeEst * 100.0 * toGPa;
                 const double eFrac = slopeEst * toGPa;
                 const bool pctOk = (ePct >= 5.0 && ePct <= 1000.0);
