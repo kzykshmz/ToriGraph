@@ -559,7 +559,7 @@ void DataPickerTool::removePoint()
         QUndoStack *undoStack = resolveProjectUndoStack(d_app, t);
         if (undoStack)
             undoStack->beginMacro(tr("Remove Data Point"));
-        t->column(col)->setValueAt(row, 0.0);
+        t->column(col)->enterValues({ { row, 0.0 } }); // a formula would bring the point back
         t->column(col)->setInvalid(row, true);
         if (undoStack)
             undoStack->endMacro();
@@ -726,8 +726,10 @@ bool DataPickerTool::movePointTo(double new_x_val, double new_y_val)
         QUndoStack *undoStack = resolveProjectUndoStack(d_app, t);
         if (undoStack)
             undoStack->beginMacro(tr("Move Data Point"));
-        t->column(xcol)->setValueAt(row, xColValue);
-        t->column(ycol)->setValueAt(row, yColValue);
+        if (t->column(xcol)->valueAt(row) != xColValue)
+            t->column(xcol)->enterValues({ { row, xColValue } });
+        if (t->column(ycol)->valueAt(row) != yColValue)
+            t->column(ycol)->enterValues({ { row, yColValue } });
         if (undoStack)
             undoStack->endMacro();
         if (d_app) {

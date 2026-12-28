@@ -648,6 +648,37 @@ void ColumnSetFormulaCmd::undo()
 ///////////////////////////////////////////////////////////////////////////
 
 ///////////////////////////////////////////////////////////////////////////
+// class ColumnReplaceFormulasCmd
+///////////////////////////////////////////////////////////////////////////
+ColumnReplaceFormulasCmd::ColumnReplaceFormulasCmd(Column::Private *col,
+                                                   const IntervalAttribute<QString> &formulas,
+                                                   QUndoCommand *parent)
+    : QUndoCommand(parent), d_col(col), d_new_formulas(formulas), d_copied(false)
+{
+    setText(QObject::tr("%1: set cell formula").arg(col->name()));
+}
+
+ColumnReplaceFormulasCmd::~ColumnReplaceFormulasCmd() { }
+
+void ColumnReplaceFormulasCmd::redo()
+{
+    if (!d_copied) {
+        d_old_formulas = d_col->formulaAttribute();
+        d_copied = true;
+    }
+    d_col->replaceFormulas(d_new_formulas);
+}
+
+void ColumnReplaceFormulasCmd::undo()
+{
+    d_col->replaceFormulas(d_old_formulas);
+}
+
+///////////////////////////////////////////////////////////////////////////
+// end of class ColumnReplaceFormulasCmd
+///////////////////////////////////////////////////////////////////////////
+
+///////////////////////////////////////////////////////////////////////////
 // class ColumnClearFormulasCmd
 ///////////////////////////////////////////////////////////////////////////
 ColumnClearFormulasCmd::ColumnClearFormulasCmd(Column::Private *col, QUndoCommand *parent)

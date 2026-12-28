@@ -1774,7 +1774,8 @@ void Table::recalculateSelectedCells()
 namespace {
 // Values written into cells replace the formulas of these cells, as typing a value does
 // (TableModel::setData); otherwise the next recalculation of the column brings the old
-// formula results back.
+// formula results back. Call it before the values are written: a column that reads its own rows
+// (a running sum) is recalculated with each write.
 void clearFormulasInRows(Column *col, int first, int last)
 {
     if (!col->formulaIntervals().isEmpty())
@@ -1801,10 +1802,10 @@ void Table::fillSelectedCellsWithRowNumbers()
             QVector<qreal> run;
             auto flushRun = [&]() {
                 if (runStart >= 0 && !run.isEmpty()) {
+                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
                     col_ptr->replaceValues(runStart, run);
                     // the rows written hold a value now: a text left there before goes (R2A-02)
                     dropMixedCellTextsInRows(col_ptr, runStart, runStart + run.size() - 1);
-                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
                 }
                 runStart = -1;
                 run.clear();
@@ -1825,8 +1826,8 @@ void Table::fillSelectedCellsWithRowNumbers()
             QStringList run;
             auto flushRun = [&]() {
                 if (runStart >= 0 && !run.isEmpty()) {
-                    col_ptr->replaceTexts(runStart, run);
                     clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
+                    col_ptr->replaceTexts(runStart, run);
                 }
                 runStart = -1;
                 run.clear();
@@ -1875,10 +1876,10 @@ void Table::fillSelectedCellsWithRandomNumbers()
             QVector<qreal> run;
             auto flushRun = [&]() {
                 if (runStart >= 0 && !run.isEmpty()) {
+                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
                     col_ptr->replaceValues(runStart, run);
                     // the rows written hold a value now: a text left there before goes (R2A-02)
                     dropMixedCellTextsInRows(col_ptr, runStart, runStart + run.size() - 1);
-                    clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
                 }
                 runStart = -1;
                 run.clear();
@@ -1905,8 +1906,8 @@ void Table::fillSelectedCellsWithRandomNumbers()
             QStringList run;
             auto flushRun = [&]() {
                 if (runStart >= 0 && !run.isEmpty()) {
-                    col_ptr->replaceTexts(runStart, run);
                     clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
+                    col_ptr->replaceTexts(runStart, run);
                 }
                 runStart = -1;
                 run.clear();
@@ -1934,8 +1935,8 @@ void Table::fillSelectedCellsWithRandomNumbers()
             QList<QDateTime> run;
             auto flushRun = [&]() {
                 if (runStart >= 0 && !run.isEmpty()) {
-                    col_ptr->replaceDateTimes(runStart, run);
                     clearFormulasInRows(col_ptr, runStart, runStart + run.size() - 1);
+                    col_ptr->replaceDateTimes(runStart, run);
                 }
                 runStart = -1;
                 run.clear();
@@ -2118,8 +2119,8 @@ void normalizeReplaceRowRuns(Column *col, const QVector<qreal> &values, const QV
         int last = row;
         while (last + 1 < n && write.at(last + 1))
             ++last;
-        col->replaceValues(row, values.mid(row, last - row + 1));
         clearFormulasInRows(col, row, last);
+        col->replaceValues(row, values.mid(row, last - row + 1));
         row = last + 1;
     }
 }
@@ -2330,9 +2331,15 @@ void Table::clearSelectedCells()
         // bottom-up so that removing a trailing run cannot shift the remaining ones
         for (int k = runs.size() - 1; k >= 0; --k) {
             const Interval<int> i = runs.at(k);
-            if (formulaMode)
+            if (formulaMode) {
                 col_ptr->setFormula(i, QString());
-            else if (i.end() == rows - 1) {
+                continue;
+            }
+            // A column with formulas keeps its length: a formula that reached the end of a
+            // shortened column would fill the cleared cells again.
+            const bool shorten = i.end() == rows - 1 && col_ptr->formulaIntervals().isEmpty();
+            clearFormulasInRows(col_ptr, i.start(), i.end());
+            if (shorten) {
                 for (int r = i.start(); r <= i.end(); ++r)
                     setMixedCellTextWithUndo(col_ptr, r, QString());
                 col_ptr->removeRows(i.start(), i.size());
@@ -2341,12 +2348,10 @@ void Table::clearSelectedCells()
                 for (int j = 0; j < i.size(); j++)
                     empties << QString();
                 col_ptr->replaceTexts(i.start(), empties);
-                clearFormulasInRows(col_ptr, i.start(), i.end());
             } else {
                 for (int r = i.start(); r <= i.end(); ++r)
                     setMixedCellTextWithUndo(col_ptr, r, QString());
                 col_ptr->setInvalid(i, true);
-                clearFormulasInRows(col_ptr, i.start(), i.end());
             }
         }
         if (!formulaMode) {
@@ -4294,6 +4299,42 @@ QVector<int> buildSortPermutation(const Column *keyCol, int rows, bool ascending
     }
 }
 
+//! The formula of a cell moves with its row, and so does a cell without one: a value entered in a
+//! formula column would otherwise land on a row with a formula, which overwrites it.
+void sortFormulas(Column *col, const QVector<int> &perm)
+{
+    const int n = perm.size();
+    const QList<Interval<int>> oldIntervals = col->formulaIntervals();
+    QVector<QString> oldFormulas(n);
+    QList<Interval<int>> intervals;
+    QStringList formulas;
+    for (const Interval<int> &iv : oldIntervals) {
+        const QString formula = col->formula(iv.start());
+        for (int r = qMax(0, iv.start()); r <= iv.end() && r < n; ++r)
+            oldFormulas[r] = formula;
+    }
+    bool changed = false;
+    for (int k = 0; k < n; ++k) {
+        const QString &formula = oldFormulas.at(perm.at(k));
+        changed = changed || formula != oldFormulas.at(k);
+        if (k > 0 && formula == formulas.last()) {
+            intervals.last().setEnd(k);
+        } else {
+            intervals << Interval<int>(k, k);
+            formulas << formula;
+        }
+    }
+    if (!changed)
+        return;
+    for (const Interval<int> &iv : oldIntervals) { // rows the sort does not reach
+        if (iv.end() >= n) {
+            intervals << Interval<int>(qMax(n, iv.start()), iv.end());
+            formulas << col->formula(iv.end());
+        }
+    }
+    col->replaceFormulas(intervals, formulas);
+}
+
 void applySortPermutation(Column *col, const QVector<int> &perm)
 {
     if (!col || perm.isEmpty())
@@ -4402,6 +4443,7 @@ void applySortPermutation(Column *col, const QVector<int> &perm)
     if (!oldMasks.isEmpty() || anyNewMasked)
         col->replaceMaskedIntervals(
                 intervalsAfterSort(newMasked, oldMasks, qMax(oldRows, outRows)));
+    sortFormulas(col, perm);
 }
 
 } // namespace

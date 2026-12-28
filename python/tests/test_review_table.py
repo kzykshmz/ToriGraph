@@ -521,3 +521,57 @@ def test_rejected_plot_leaves_the_designations(tg_app, method, params):
     assert [t.get_meta(c)["plot_designation"] for c in "ABE"] == before
     tg_app.call("plot.xy", table=t.name, x_col="B", y_cols=["A"])  # an accepted one sets them
     assert [t.get_meta(c)["plot_designation"] for c in "AB"] == ["Y", "X"]
+
+
+def _sum_table(app):
+    t = app.create_table({"A": [1, 2, 3, 4, 5], "Sum": [0] * 5, "E": [0] * 5})
+    t.set_formula("Sum", 'if(i==1, col("A"), cell("Sum", i-1) + col("A"))')
+    t.set_formula("E", 'col("Sum")*10')
+    return t
+
+
+def test_value_in_a_running_sum_reaches_the_rows_below(tg_app):
+    t = _sum_table(tg_app)
+    t.set_cell(1, "Sum", 100)
+    assert t.get_column("Sum") == [1, 100, 103, 107, 112]
+    assert t.get_column("E") == [10, 1000, 1030, 1070, 1120]
+    t = _sum_table(tg_app)
+    tg_app.call(
+        "table.paste_tsv", table=t.name, text="100\n200", start_row=1, start_col=1, header=False
+    )
+    assert t.get_column("Sum") == [1, 100, 200, 204, 209]
+    assert t.get_column("E") == [10, 1000, 2000, 2040, 2090]
+
+
+def test_failing_formula_leaves_the_entered_values(tg_app):
+    t = tg_app.create_table({"A": [1, 2, 3], "B": [4, 5, 6], "C": [0, 0, 0]})
+    t.set_formula("C", 'col("A")+col("B")')
+    t.set_cell(1, "C", -1)
+    tg_app.call("table.remove_column", table=t.name, col="A")
+    assert t.get_column("C") == [None, -1, None]
+    t.set_cell(0, "B", 9)
+    assert t.get_column("C") == [None, -1, None]
+
+
+def test_converted_column_loses_its_formula(tg_app):
+    t = tg_app.create_table({"tt": [20, 30, 40], "d": [0, 0, 0]})
+    t.set_formula("d", 'col("tt")*2')
+    tg_app.call("curvemath.bragg_convert", table=t.name, col="tt", out_col="d", mode="2theta_to_d")
+    spacing = t.get_column("d")
+    t.set_cell(2, "tt", 50)
+    assert t.get_column("d") == spacing
+
+
+def test_pasted_ras_data_replace_a_formula(tg_app):
+    ras = (
+        "*RAS_DATA_START\n*RAS_INT_START\n10.0 100.0 1.0\n10.1 110.0 1.0\n10.2 120.0 1.0\n"
+        "*RAS_INT_END\n*RAS_DATA_END\n"
+    )
+    t = tg_app.create_table({"A": [1, 2, 3], "B": [0, 0, 0], "C": [7, 8, 9]})
+    t.set_formula("B", 'col("C")*2')
+    tg_app.call("table.paste_tsv", table=t.name, text=ras)
+    names = _names(t)
+    pasted = t.get_column(names[1])
+    assert pasted[0] == 100
+    tg_app.call("table.recalculate", table=t.name)
+    assert t.get_column(names[1]) == pasted

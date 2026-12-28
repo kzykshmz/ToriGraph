@@ -41,6 +41,11 @@ class IntervalAttribute
 {
 public:
     IntervalAttribute<T>() { }
+    //! values.at(k) for the rows intervals.at(k); the intervals must not overlap
+    IntervalAttribute<T>(const QList<Interval<int>> &intervals, const QList<T> &values)
+        : d_values(values), d_intervals(intervals)
+    {
+    }
     IntervalAttribute<T>(const IntervalAttribute<T> &other)
     {
         d_intervals.clear();

@@ -560,7 +560,8 @@ private:
     void scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount);
     void autoRecalculateDependentColumns(int changedFirstCol, int changedCount);
     bool recalculateColumnInternal(int col, bool only_selected_rows, bool silentErrors,
-                                   QString *errorOut = nullptr);
+                                   QString *errorOut = nullptr,
+                                   QList<Interval<int>> *failedRows = nullptr);
     //! Evaluate the formula columns `fCols` in dependency order, marking failed and circular
     //! columns. Returns true if any value changed.
     bool recalculateFormulaColumnsOrdered(const QVector<int> &fCols);

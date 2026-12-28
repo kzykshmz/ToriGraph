@@ -636,10 +636,7 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
             future::Table *ft = tbl->d_future_table;
             if (ft)
                 ft->beginMacro(trMath("Subtract Straight Line"));
-            ScopedColumnFill fill({ yCol });
-            for (const QPair<int, double> &w : writes)
-                yCol->setValueAt(w.first, w.second);
-            fill.finish();
+            yCol->enterValues(writes);
             if (ft)
                 ft->endMacro();
             dc->loadData();

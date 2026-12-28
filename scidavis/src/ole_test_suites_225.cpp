@@ -22,6 +22,10 @@
 #include "MyParser.h"
 #include "PythonAutomationServer.h"
 #include "QwtErrorPlotCurve.h"
+#include "CurveMathTools.h"
+#include "DataPickerTool.h"
+#include "TranslateCurveTool.h"
+#include "future/table/TableModel.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -116,6 +120,34 @@ QString dumpCols225(const QList<Column *> &cols)
         out << s;
     }
     return out.join(QStringLiteral("; "));
+}
+
+//! The cells of one column, "v v -; formula rows: 1 3" ('-' = empty cell).
+QString cells225(Table *t, int col)
+{
+    QString s = dumpCols225({ t->column(col) }).section(QLatin1String(": "), 1);
+    QStringList rows;
+    for (int r = 0; r < t->numRows(); ++r) {
+        if (!t->column(col)->formula(r).isEmpty())
+            rows << QString::number(r + 1);
+    }
+    return s + QStringLiteral("; f ") + rows.join(QLatin1Char(' '));
+}
+
+void is225(Table *t, int col, const char *want, const char *what)
+{
+    const QString got = cells225(t, col);
+    if (got != QLatin1String(want))
+        std::cerr << "  [225] got \"" << got.toStdString() << "\" want \"" << want << '"'
+                  << std::endl;
+    check225(got == QLatin1String(want), what);
+}
+
+//! Types a text into a cell, as the cell editor does.
+void type225(Table *t, int row, int col, const QString &text)
+{
+    TableModel m(t->d_future_table);
+    m.setData(m.index(row, col), text, Qt::EditRole);
 }
 
 //! Keeps the dialog of a test off the desktop and answers it with OK.
@@ -2110,6 +2142,300 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         // the plot follows its data again
         t->setCell(4, 2, 50.0);
         check225(shown("S3") != before.at(0), "225x: an edit after Undo reaches the 3D plot");
+        app.saved = true;
+    }
+
+    // 225y: a date, a month or a text typed into a cell of a formula column replaces its formula
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Typed", { "A", "D", "W", "M" }, { 1, 2, 3 });
+        t->setColumnType(1, SciDAVis::ColumnMode::DateTime);
+        t->setColumnType(2, SciDAVis::ColumnMode::Text);
+        t->setColumnType(3, SciDAVis::ColumnMode::Month);
+        setFormula225(t, 1, QStringLiteral("A+20000"));
+        setFormula225(t, 2, QStringLiteral("A*2"));
+        setFormula225(t, 3, QStringLiteral("A"));
+        const QString month = t->column(3)->asStringColumn()->textAt(2);
+        const QString date = t->column(1)->asStringColumn()->textAt(0);
+        type225(t, 1, 1, date);
+        type225(t, 1, 2, QStringLiteral("x"));
+        type225(t, 1, 3, month);
+        t->setCell(0, 0, 5);
+        t->setCell(1, 0, 6);
+        is225(t, 1, "2024-10-09T00:00:00 2024-10-05T00:00:00 2024-10-07T00:00:00; f 1 3",
+              "225y: the typed date stays");
+        is225(t, 2, "10 x 6; f 1 3", "225y: the typed text stays");
+        check225(t->column(3)->asStringColumn()->textAt(1) == month && t->column(3)->formula(1).isEmpty(),
+                 "225y: the typed month stays");
+        // leaving the cell editor without a change is no typed value
+        {
+            TableModel m(t->d_future_table);
+            for (int c : { 1, 2, 3 })
+                m.setData(m.index(2, c), m.data(m.index(2, c), Qt::EditRole), Qt::EditRole);
+        }
+        check225(!t->column(1)->formula(2).isEmpty() && !t->column(2)->formula(2).isEmpty()
+                         && !t->column(3)->formula(2).isEmpty(),
+                 "225y: an unchanged cell keeps its formula");
+        QUndoStack *us = t->d_future_table->undoStack();
+        for (int k = 0; k < 3; ++k) // A2, A1, month
+            us->undo();
+        us->undo();
+        is225(t, 2, "2 4 6; f 1 2 3", "225y: Undo brings the formula back");
+        app.saved = true;
+    }
+
+    // 225z: a formula that fails empties its own rows only
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Fail", { "A", "B", "C", "W", "D" }, { 1, 2, 3, 4, 5, 6 });
+        for (int r = 0; r < 6; ++r)
+            t->setCell(r, 1, 6 - r);
+        t->setColumnType(3, SciDAVis::ColumnMode::Text);
+        t->setColumnType(4, SciDAVis::ColumnMode::DateTime);
+        t->setCommand(2, QStringLiteral("A+B"));
+        t->setCommand(3, QStringLiteral("A*2"));
+        t->setCommand(4, QStringLiteral("A+20000"));
+        type225(t, 2, 2, QStringLiteral("-1"));
+        type225(t, 2, 3, QStringLiteral("x"));
+        type225(t, 2, 4, QStringLiteral("2024-05-06 00:00:00"));
+        t->column(2)->setFormula(4, QStringLiteral("B*10"));
+        t->recalculate(2, false);
+        is225(t, 2, "7 7 -1 7 20 7; f 1 2 4 5 6", "225z: before");
+        const QString date = t->column(4)->asStringColumn()->textAt(2);
+        t->d_future_table->removeColumn(t->column(0)); // B C W D
+        is225(t, 1, "- - -1 - 20 -; f 1 2 4 5 6", "225z: the entered number stays");
+        check225(!t->column(1)->formulaError().isEmpty(), "225z: the failure is reported");
+        is225(t, 2, "- - x - - -; f 1 2 4 5 6", "225z: the entered text stays");
+        check225(t->column(3)->asStringColumn()->textAt(2) == date && t->column(3)->isInvalid(1),
+                 "225z: the entered date stays");
+        t->setCell(4, 0, 7);
+        is225(t, 1, "- - -1 - 70 -; f 1 2 4 5 6",
+              "225z: the other formula of the column is calculated");
+        t->d_future_table->undoStack()->undo();
+        t->d_future_table->undoStack()->undo();
+        is225(t, 2, "7 7 -1 7 20 7; f 1 2 4 5 6", "225z: Undo");
+
+        // the worksheet the formula reads is closed
+        Table *src = table225(app, "FailSrc", { "X" }, { 1, 2, 3, 4 });
+        Table *u = table225(app, "FailDst", { "P", "Q" }, { 1, 2, 3, 4 });
+        u->setCommand(1, QStringLiteral("tablecol(\"%1\",\"X\")*P").arg(src->name()));
+        type225(u, 3, 1, QStringLiteral("77"));
+        app.closeWindow(src);
+        u->setCell(0, 0, 5);
+        is225(u, 1, "- - - 77; f 1 2 3", "225z: closed worksheet");
+
+        // Fill Down of a formula that works, in a column with one that does not
+        Table *f = table225(app, "FailFill", { "A", "C" }, { 1, 2, 3, 4 });
+        f->column(1)->setFormula(0, QStringLiteral("col(\"Gone\")"));
+        f->column(1)->setFormula(1, QStringLiteral("A*2"));
+        f->deselectAll();
+        for (int r = 1; r < 4; ++r)
+            f->setCellSelected(r, 1, true);
+        f->fillSelectionDown();
+        is225(f, 1, "- 4 6 8; f 1 2 3 4", "225z: Fill Down of a working formula");
+        app.saved = true;
+    }
+
+    // 225aa: a value entered into a running sum goes on into the rows below and the other columns
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const auto make = [&]() {
+            Table *t = table225(app, "Run", { "A", "Sum", "E" }, { 1, 2, 3, 4, 5 });
+            t->setCommand(1, QStringLiteral("if(i==1, col(\"A\"), cell(\"Sum\", i-1) + col(\"A\"))"));
+            t->setCommand(2, QStringLiteral("Sum*10"));
+            is225(t, 1, "1 3 6 10 15; f 1 2 3 4 5", "225aa: running sum");
+            t->deselectAll();
+            return t;
+        };
+        const auto after = [](Table *t, const char *sum, const char *e, const char *what) {
+            is225(t, 1, sum, what);
+            is225(t, 2, e, what);
+        };
+        Table *t = make();
+        type225(t, 1, 1, QStringLiteral("100"));
+        after(t, "1 100 103 107 112; f 1 3 4 5", "10 1000 1030 1070 1120; f 1 2 3 4 5", "225aa: typed");
+        t->d_future_table->undoStack()->undo();
+        after(t, "1 3 6 10 15; f 1 2 3 4 5", "10 30 60 100 150; f 1 2 3 4 5", "225aa: Undo");
+        t->d_future_table->undoStack()->redo();
+        after(t, "1 100 103 107 112; f 1 3 4 5", "10 1000 1030 1070 1120; f 1 2 3 4 5", "225aa: Redo");
+
+        t = make();
+        t->goToCell(1, 1);
+        t->pasteText(QStringLiteral("100\n200"));
+        after(t, "1 100 200 204 209; f 1 4 5", "10 1000 2000 2040 2090; f 1 2 3 4 5", "225aa: pasted");
+
+        t = make();
+        for (int r : { 1, 3 })
+            t->setCellSelected(r, 1, true);
+        t->pasteText(QStringLiteral("100"));
+        after(t, "1 100 103 100 105; f 1 3 5", "10 1000 1030 1000 1050; f 1 2 3 4 5",
+              "225aa: pasted into the selection");
+
+        // two columns at once: the rows below read both
+        t = make();
+        t->goToCell(1, 0);
+        t->pasteText(QStringLiteral("20\t100"));
+        after(t, "1 100 103 107 112; f 1 3 4 5", "10 1000 1030 1070 1120; f 1 2 3 4 5",
+              "225aa: pasted over two columns");
+
+        t = make();
+        check225(t->replaceAllCells(QStringLiteral("3"), QStringLiteral("50"), true, true, false) == 2,
+                 "225aa: replaced cells");
+        after(t, "1 50 100 104 109; f 1 3 4 5", "10 500 1000 1040 1090; f 1 2 3 4 5",
+              "225aa: replaced");
+
+        // an empty cell ends the sum
+        for (int k = 0; k < 3; ++k) {
+            t = make();
+            t->setCellSelected(1, 1, true);
+            if (k == 0)
+                t->clearSelection();
+            else if (k == 1)
+                t->d_future_table->clearSelectedCells();
+            else
+                t->clearCell(1, 1);
+            after(t, "1 - - - -; f 1 3 4 5", "10 - - - -; f 1 2 3 4 5", "225aa: cleared");
+        }
+
+        t = make();
+        t->setCellSelected(1, 1, true);
+        t->setCellSelected(2, 1, true);
+        t->d_future_table->fillSelectedCellsWithRowNumbers();
+        after(t, "1 2 3 7 12; f 1 4 5", "10 20 30 70 120; f 1 2 3 4 5", "225aa: row numbers");
+
+        t = make();
+        t->setCellSelected(1, 1, true);
+        t->setCellSelected(2, 1, true);
+        t->d_future_table->fillSelectedCellsWithRandomNumbers();
+        check225(t->cell(1, 1) < 1 && t->cell(2, 1) < 1 && t->column(1)->formula(2).isEmpty()
+                         && std::abs(t->cell(4, 1) - t->cell(2, 1) - 9) < 1e-12,
+                 "225aa: random numbers");
+
+        t = make();
+        type225(t, 4, 1, QString());
+        t->d_future_table->normalizeColumns({ t->column(1) });
+        after(t, "0.1 0.3 0.6 1 -; f ", "1 3 6 10 -; f 1 2 3 4 5", "225aa: normalized");
+
+        // from Python
+        PythonAutomationServer *srv = app.pythonAutomationServer();
+        t = make();
+        srv->handleRpcRequest(QJsonObject{ { "jsonrpc", "2.0" }, { "id", 22700 },
+                                           { "method", "table.set_cell" },
+                                           { "params", QJsonObject{ { "table", t->name() }, { "row", 1 },
+                                                                    { "col", "Sum" }, { "value", 100 } } } });
+        after(t, "1 100 103 107 112; f 1 3 4 5", "10 1000 1030 1070 1120; f 1 2 3 4 5", "225aa: set_cell");
+        app.saved = true;
+    }
+
+    // 225ab: cells cut at the end of a formula column stay empty
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Cut", { "A", "C", "W" }, { 1, 2, 3, 4, 5 });
+        t->setColumnType(2, SciDAVis::ColumnMode::Text);
+        t->setCommand(1, QStringLiteral("A*2"));
+        t->setCommand(2, QStringLiteral("A*3"));
+        t->deselectAll();
+        for (int c : { 0, 1, 2 }) {
+            t->setCellSelected(3, c, true);
+            t->setCellSelected(4, c, true);
+        }
+        t->d_future_table->clearSelectedCells();
+        t->setCell(0, 0, 7);
+        t->setCell(4, 0, 9);
+        is225(t, 1, "14 4 6 - -; f 1 2 3", "225ab: cut numbers");
+        is225(t, 2, "21 6 9 - -; f 1 2 3", "225ab: cut texts");
+        app.saved = true;
+    }
+
+    // 225ac: a value written from a graph or a tool replaces the formula of its cell, too
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const auto make = [&](const char *name, Graph **g) {
+            Table *t = table225(app, name, { "A", "Y" }, { 1, 2, 3, 4 });
+            t->setColPlotDesignation(0, SciDAVis::X);
+            t->setColPlotDesignation(1, SciDAVis::Y);
+            t->setCommand(1, QStringLiteral("A*10"));
+            MultiLayer *ml = app.multilayerPlot(t, QStringList() << t->colName(1), Graph::LineSymbols);
+            *g = ml ? ml->activeGraph() : nullptr;
+            check225(*g && (*g)->curve(0), "225ac: graph");
+            return t;
+        };
+        const auto recalc = [](Table *t) {
+            t->setCell(3, 0, 5);
+            t->recalculate(1, false);
+        };
+        Graph *g = nullptr;
+        Table *t = make("PickMove", &g);
+        {
+            DataPickerTool tool(g, &app, DataPickerTool::Move);
+            tool.selectPoint(g->curve(0), 1);
+            check225(tool.movePointTo(2.0, 33.0), "225ac: point moved");
+        }
+        recalc(t);
+        is225(t, 1, "10 33 30 50; f 1 3 4", "225ac: the moved point stays");
+
+        t = make("PickRemove", &g);
+        {
+            struct RemoveTool : DataPickerTool
+            {
+                using DataPickerTool::DataPickerTool;
+                using DataPickerTool::removePoint;
+            } tool(g, &app, DataPickerTool::Remove);
+            tool.selectPoint(g->curve(0), 1);
+            tool.removePoint();
+        }
+        recalc(t);
+        is225(t, 1, "10 - 30 50; f 1 3 4", "225ac: the removed point stays away");
+
+        t = make("Shift", &g);
+        {
+            TranslateCurveTool tool(g, &app, TranslateCurveTool::Vertical);
+            check225(tool.translateCurve(g->curve(0), 1.0), "225ac: curve moved");
+        }
+        recalc(t);
+        is225(t, 1, "11 21 31 41; f ", "225ac: the moved curve stays");
+
+        t = make("Line", &g);
+        check225(CurveMathTools::subtractStraightLine(&app, g, g->curve(0)->title().text(), QPointF(0, 5),
+                                                      QPointF(1, 5), true)
+                         != nullptr,
+                 "225ac: line subtracted");
+        recalc(t);
+        is225(t, 1, "5 15 25 35; f ", "225ac: the subtracted line stays");
+        app.saved = true;
+    }
+
+    // 225ad: a sort takes an entered value and a formula of a single cell along with its row
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Sort", { "A", "C", "D" }, { 3, 1, 4, 2 });
+        t->setCommand(1, QStringLiteral("A*2"));
+        t->setCommand(2, QStringLiteral("A*3"));
+        type225(t, 0, 1, QStringLiteral("100"));
+        t->column(1)->setFormula(1, QStringLiteral("A*7"));
+        t->recalculate(1, false);
+        is225(t, 1, "100 7 8 4; f 2 3 4", "225ad: before");
+        t->d_future_table->sortColumns(t->column(0), { t->column(0), t->column(1), t->column(2) }, true);
+        is225(t, 0, "1 2 3 4; f ", "225ad: sorted");
+        is225(t, 1, "7 4 100 8; f 1 2 4", "225ad: the entered value stays in its row");
+        is225(t, 2, "3 6 9 12; f 1 2 3 4", "225ad: plain formula");
+        t->setCell(0, 0, 10);
+        is225(t, 1, "70 4 100 8; f 1 2 4", "225ad: the formula of a single cell stays in its row");
+        t->d_future_table->undoStack()->undo();
+        t->d_future_table->undoStack()->undo();
+        is225(t, 1, "100 7 8 4; f 2 3 4", "225ad: Undo");
         app.saved = true;
     }
 
