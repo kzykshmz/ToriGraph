@@ -235,6 +235,8 @@ public slots:
     void updateLabelsFormat(int);
     void insertColList(const QStringList &cols);
     void showAxisFormatOptions(int format);
+    //! Shows the column that gives the labels of a text axis; none if they come from no column.
+    void showLabelColumn(int axis, const QString &colName);
     void setBaselineDist(int);
     void changeBaselineDist(int baseline);
     void changeMinorTicksLength(int minLength);

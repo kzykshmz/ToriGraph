@@ -2869,6 +2869,392 @@ void fileDropped228(ApplicationWindow *w)
     check228(w->project()->undoStack()->count() == undoSteps + 1, "228ar: more than one Undo step");
 }
 
+//! Shows the page with the given (translated) title.
+QWidget *showTab240(QWidget *dialog, const QString &title)
+{
+    for (QTabWidget *tabs : dialog->findChildren<QTabWidget *>())
+        for (int i = 0; i < tabs->count(); ++i)
+            if (tabs->tabText(i) == title) {
+                tabs->setCurrentIndex(i);
+                return tabs->widget(i);
+            }
+    return nullptr;
+}
+
+// 240a: labels of a text axis that no column gives (group names of a box plot, typed categories)
+// stay when something else is changed in the Axes dialog.
+void axisNamesStay240(ApplicationWindow *w)
+{
+    table228(w, QStringLiteral("Aaa240"), { { 1, 2, 3 }, { 4, 5, 6 } }); // first in the column list
+    Table *t = table228(w, QStringLiteral("Heat240"),
+                        { { 5, 6, 7, 5, 4, 6 }, { 8, 9, 7, 8, 10, 9 } });
+    t->setColName(0, QStringLiteral("asRolled"));
+    t->setColName(1, QStringLiteral("T6"));
+    for (int c = 0; c < 2; ++c)
+        t->setColPlotDesignation(c, SciDAVis::Y);
+    Table *words = w->newTable(QStringLiteral("Words240"), 2, 1);
+    words->setColumnType(0, SciDAVis::ColumnMode::Text);
+    words->setText(0, 0, QStringLiteral("one"));
+    words->setText(1, 0, QStringLiteral("two"));
+    const QString wordColumn = words->colName(0);
+    const int bottom = QwtPlot::xBottom;
+    auto ticks = [](Graph *g, int axis) {
+        const auto *sd = dynamic_cast<const QwtTextScaleDraw *>(g->plotWidget()->axisScaleDraw(axis));
+        return sd ? sd->labelsList().join(QLatin1Char('|')) : QString();
+    };
+    auto shown = [&](Graph *g) { return ticks(g, bottom); };
+    auto box = [&](const QString &name) {
+        MultiLayer *ml = w->newGraph(name);
+        ml->askOnCloseEvent(false);
+        ml->activeGraph()->plotBoxDiagram(
+                t, { QStringLiteral("Heat240_asRolled"), QStringLiteral("Heat240_T6") });
+        w->activateSubWindow(ml);
+        pump228();
+        return ml->activeGraph();
+    };
+    auto typed = [&](const QString &) {
+        Graph *g = plot228(w, table228(w, QStringLiteral("Typed240"), { { 1, 2 }, { 4, 5 } }));
+        g->setCategoryLabels(bottom, { QStringLiteral("asRolled"), QStringLiteral("T6") });
+        return g;
+    };
+    const QString names = QStringLiteral("asRolled|T6");
+    int n = 0;
+    for (const std::function<Graph *(const QString &)> &make :
+         { std::function<Graph *(const QString &)>(box), std::function<Graph *(const QString &)>(typed) }) {
+        Graph *g = make(QStringLiteral("Box240"));
+        const QString source = g->axisFormatInfo(bottom);
+        check228(shown(g) == names,
+                 qPrintable(QStringLiteral("240a: setup, labels %1").arg(shown(g))));
+        const char *steps[] = { "OK on Title", "OK on Tick Labels", "axis title", "axis colour",
+                                "labels off", "labels on" };
+        for (int step = 0; step < 6; ++step) {
+            AxesDialog d;
+            d.setParent(w, Qt::Dialog);
+            d.setGraph(g);
+            d.show();
+            showTab240(&d, step == 0 || step == 2 ? AxesDialog::tr("Title")
+                                                  : AxesDialog::tr("Tick Labels"));
+            if (step == 2)
+                for (QTextEdit *e : d.findChildren<QTextEdit *>())
+                    if (e->isVisible())
+                        e->setPlainText(QStringLiteral("Heat treatment"));
+            if (step == 3)
+                d.findChild<ColorButton *>(QStringLiteral("AxesDialogAxisColor"))
+                        ->setColor(QColor(200, 0, 0));
+            if (step >= 4)
+                for (QGroupBox *b : d.findChildren<QGroupBox *>())
+                    if (b->title() == AxesDialog::tr("Show Labels"))
+                        b->setChecked(step == 5);
+            const QStringList messages = runDialog228([&]() { d.updatePlot(); });
+            pump228(20);
+            const bool on = g->hasTickLabelsOnAxis(bottom);
+            check228(messages.isEmpty() && shown(g) == names && g->axisFormatInfo(bottom) == source
+                             && on == (step != 4),
+                     qPrintable(QStringLiteral("240a: graph %1, %2: labels %3 (%4) from '%5', "
+                                               "messages: %6")
+                                        .arg(n).arg(QLatin1String(steps[step]), shown(g))
+                                        .arg(on ? "on" : "off")
+                                        .arg(g->axisFormatInfo(bottom), joined228(messages))));
+        }
+        check228(g->axisTitle(bottom).contains(QLatin1String("Heat treatment")),
+                 "240a: the axis title was not set");
+        check228(g->axisColor(bottom) == QColor(200, 0, 0), "240a: the axis colour was not set");
+
+        // Choosing a column still works, also on an axis that shows numbers.
+        for (int qwtAxis : { int(QwtPlot::yLeft), bottom }) {
+            AxesDialog d;
+            d.setParent(w, Qt::Dialog);
+            d.setGraph(g);
+            d.show();
+            showTab240(&d, AxesDialog::tr("Tick Labels"));
+            QComboBox *column = comboWith228(&d, wordColumn);
+            check228(column && column->currentIndex() == -1,
+                     "240a: the dialog shows a column that does not give the labels");
+            if (!column)
+                break;
+            if (qwtAxis == QwtPlot::yLeft) {
+                d.findChild<QListWidget *>(QStringLiteral("AxesDialogAxisTitlesList"))
+                        ->setCurrentRow(1);
+                QComboBox *type = comboWith228(&d, AxesDialog::tr("Text from table"));
+                type->setCurrentIndex(type->findText(AxesDialog::tr("Text from table")));
+                emit type->activated(type->currentIndex());
+                check228(column->currentIndex() == 0, "240a: no column is offered");
+            }
+            column->setCurrentIndex(column->findText(wordColumn));
+            const QStringList messages = runDialog228([&]() { d.updatePlot(); });
+            check228(messages.isEmpty()
+                             && g->axisFormatInfo(qwtAxis) == wordColumn
+                             && ticks(g, qwtAxis) == QLatin1String("one|two"),
+                     qPrintable(QStringLiteral("240a: column on axis %1: '%2' from '%3', messages: %4")
+                                        .arg(qwtAxis)
+                                        .arg(ticks(g, qwtAxis), g->axisFormatInfo(qwtAxis),
+                                             joined228(messages))));
+        }
+        ++n;
+    }
+}
+
+// 240b: a click in the object list on an object of another layer highlights that object, and
+// Delete removes it.
+void objectListOtherLayer240(ApplicationWindow *w)
+{
+    Table *t = table228(w, QStringLiteral("Tree240"), { { 1, 2, 3 }, { 2, 4, 3 }, { 9, 7, 8 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::LineSymbols);
+    ml->askOnCloseEvent(false);
+    w->activateSubWindow(ml);
+    pump228();
+    ml->addInsetLayer(ml->activeGraph());
+    pump228();
+    GraphInspectorDock *dock = w->graphInspectorDock();
+    dock->show();
+    dock->setCollapsedRail(false);
+    dock->setTargetMultiLayer(ml, true);
+    pump228();
+    QTreeWidget *tree = dock->objectTree();
+    // layer (1, 2), text of the row
+    auto find = [tree](int layer, const QString &text) {
+        QTreeWidgetItem *found = nullptr;
+        QTreeWidgetItem *top = tree->topLevelItem(0)->child(layer - 1);
+        for (QTreeWidgetItemIterator it(top); *it; ++it) {
+            if (*it == tree->topLevelItem(0)->child(layer))
+                break;
+            if ((*it)->text(0) == text) {
+                found = *it;
+                break;
+            }
+        }
+        return found;
+    };
+    auto click = [&](int layer, const QString &text) {
+        QTreeWidgetItem *item = find(layer, text);
+        check228(item, qPrintable(QStringLiteral("240b: no row '%1' in layer %2").arg(text).arg(layer)));
+        if (!item)
+            return;
+        tree->scrollToItem(item);
+        const QPoint p = tree->visualItemRect(item).center();
+        for (QEvent::Type type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) {
+            QMouseEvent e(type, p, tree->viewport()->mapToGlobal(p), Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                          Qt::NoModifier);
+            QApplication::sendEvent(tree->viewport(), &e);
+        }
+        pump228(150);
+        QTreeWidgetItem *now = tree->currentItem();
+        check228(now && now == find(layer, text) && tree->selectedItems().size() == 1,
+                 qPrintable(QStringLiteral("240b: click on '%1' of layer %2 highlights '%3'")
+                                    .arg(text).arg(layer).arg(now ? now->text(0) : QString())));
+    };
+    auto state = [ml]() {
+        QStringList s;
+        for (Graph *g : ml->layersList())
+            s << QStringLiteral("%1%2").arg(g->curves()).arg(g->hasLegend() ? "L" : "-");
+        return s.join(QLatin1Char(' '));
+    };
+    QStringList curves;
+    for (QTreeWidgetItemIterator it(tree->topLevelItem(0)->child(0)); *it; ++it)
+        if ((*it)->parent() && (*it)->parent()->text(0).startsWith(
+                    GraphInspectorDock::tr("Curves (%1)").arg(2)))
+            curves << (*it)->text(0);
+    curves = curves.mid(0, 2);
+    check228(curves.size() == 2, "240b: setup, curves");
+    if (curves.size() < 2)
+        return;
+    const QString legend = GraphInspectorDock::tr("Legend");
+    const QString header = GraphInspectorDock::tr("Curves (%1)").arg(2);
+    ml->layer(1)->newLegend();
+    ml->layer(2)->newLegend();
+    dock->refreshAll();
+    pump228();
+    const QString before = state();
+    auto pressDelete = [&]() {
+        QKeyEvent e(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+        QApplication::sendEvent(tree, &e);
+        pump228(150);
+    };
+    // A group row stands for no object: Delete does nothing.
+    click(1, legend);
+    click(2, curves[0]);
+    click(1, header);
+    pressDelete();
+    check228(state() == before, qPrintable(QStringLiteral("240b: Delete on a group row: %1 -> %2")
+                                                   .arg(before, state())));
+    click(2, legend);
+    click(1, curves[1]);
+    click(2, curves[0]);
+    click(1, curves[0]);
+    pressDelete();
+    Graph *g = ml->layer(1);
+    check228(g->curves() == 1 && g->hasLegend() && ml->layer(2)->curves() == 2
+                     && g->curve(0)->title().text().contains(curves[1]),
+             qPrintable(QStringLiteral("240b: Delete removed another object: %1 -> %2")
+                                .arg(before, state())));
+}
+
+PlotDialog *plotDetails240(ApplicationWindow *w, MultiLayer *ml)
+{
+    w->activateSubWindow(ml);
+    auto *pd = new PlotDialog(true, w);
+    pd->setAttribute(Qt::WA_DeleteOnClose);
+    pd->setMultiLayer(ml);
+    pd->selectCurve(0);
+    pd->show();
+    pump228();
+    return pd;
+}
+
+// 240c: Plot Details, Symbol: white is a fill colour like any other.
+void whiteFill240(ApplicationWindow *w)
+{
+    Graph *g = plot228(w, table228(w, QStringLiteral("White240"), { { 1, 2, 3 }, { 4, 6, 5 } }));
+    const QColor edge(200, 0, 0);
+    QwtSymbol s(QwtSymbol::Ellipse, QBrush(edge), QPen(edge), QSize(9, 9));
+    g->curve(0)->setSymbol(s);
+    QPointer<PlotDialog> pd = plotDetails240(w, g->multiLayerParent());
+    showTab240(pd, PlotDialog::tr("Symbol"));
+    auto *fill = pd->findChild<ColorButton *>(QStringLiteral("PlotDialogSymbolFillColor"));
+    check228(fill && fill->isVisible() && fill->isEnabled(), "240c: setup");
+    for (const QColor &c : { QColor(255, 255, 0), QColor(Qt::white), QColor(254, 254, 254) }) {
+        fill->setColor(c);
+        emit fill->changed(c);
+        QMetaObject::invokeMethod(pd, "acceptParams", Qt::DirectConnection);
+        const QwtSymbol now = g->curve(0)->symbol();
+        check228(now.brush().color().rgb() == c.rgb() && now.pen().color().rgb() == edge.rgb(),
+                 qPrintable(QStringLiteral("240c: fill %1 gives %2, edge %3")
+                                    .arg(c.name(), now.brush().color().name(),
+                                         now.pen().color().name())));
+    }
+    pd->close();
+    pump228();
+}
+
+// 240d: OK on the Break tab without a break leaves the axis on autoscale; a break that is there
+// is still removed.
+void breakTabKeepsAutoscale240(ApplicationWindow *w)
+{
+    Table *t = table228(w, QStringLiteral("Break240"), { { 1, 2, 3 }, { 2, 9, 5 } });
+    Graph *g = plot228(w, t);
+    const int left = QwtPlot::yLeft;
+    auto breakTab = [&](bool touch) {
+        AxesDialog d;
+        d.setParent(w, Qt::Dialog);
+        d.setGraph(g);
+        d.show();
+        showTab240(&d, AxesDialog::tr("Break"));
+        for (QListWidget *l : d.findChildren<QListWidget *>())
+            if (l->isVisible())
+                l->setCurrentRow(1);
+        if (touch)
+            for (QCheckBox *b : d.findChildren<QCheckBox *>())
+                if (b->text() == AxesDialog::tr("Enable Axis Break"))
+                    b->setChecked(!b->isChecked());
+        d.updatePlot();
+        pump228(20);
+    };
+    auto top = [&]() { return g->plotWidget()->axisScaleDiv(left)->upperBound(); };
+    auto put = [&](double v) {
+        t->column(1)->setValueAt(0, v);
+        emit t->modifiedData(t, t->colName(1));
+        pump228(200);
+    };
+    breakTab(false);
+    put(50.0);
+    check228(top() >= 50.0,
+             qPrintable(QStringLiteral("240d: after OK on Break the axis ends at %1, data at 50")
+                                .arg(top())));
+    breakTab(true);
+    check228(g->axisBreak(left).enabled, "240d: setup, break");
+    breakTab(true);
+    check228(!g->axisBreak(left).enabled && !g->axisBreakSuspended(left),
+             "240d: the break was not removed");
+    Graph::AxisBreakSpec outside; // kept until the range contains it
+    outside.enabled = true;
+    outside.breakFrom = 200.0;
+    outside.breakTo = 300.0;
+    g->setAxisBreak(left, outside);
+    check228(g->axisBreakSuspended(left), "240d: setup, waiting break");
+    breakTab(false);
+    check228(g->axisBreakSuspended(left), "240d: OK on Break dropped a waiting break");
+}
+
+// 240e: Arrange Layers: an inset follows its layer at once, as it does when the graph is opened
+// again; the size of the inset itself can be typed too.
+void insetFollowsLayer240(ApplicationWindow *w)
+{
+    Graph *g = plot228(w, table228(w, QStringLiteral("Inset240"), { { 1, 2, 3, 4 }, { 4, 6, 5, 7 } }));
+    MultiLayer *ml = g->multiLayerParent();
+    Graph *inset = ml->addInsetLayer(g);
+    pump228();
+    auto text = [](const QRect &r) {
+        return QStringLiteral("%1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+    };
+    for (int layer = 1; layer <= 2; ++layer) {
+        const QRect start = ml->layer(layer)->geometry();
+        ml->setActiveGraph(ml->layer(layer));
+        LayerDialog d(w);
+        d.setMultiLayer(ml);
+        d.show();
+        auto *width = d.findChild<QSpinBox *>(QStringLiteral("LayerDialogLayerGeoW"));
+        auto *height = d.findChild<QSpinBox *>(QStringLiteral("LayerDialogLayerGeoH"));
+        width->setValue(start.width() * 7 / 10);
+        height->setValue(start.height() * 6 / 10);
+        QMetaObject::invokeMethod(&d, "accept", Qt::DirectConnection);
+        pump228();
+        const QRect host = ml->layer(1)->geometry(), child = ml->layer(2)->geometry();
+        check228(ml->layer(layer)->width() == start.width() * 7 / 10
+                         && ml->layer(layer)->height() == start.height() * 6 / 10,
+                 qPrintable(QStringLiteral("240e: layer %1 is %2").arg(layer)
+                                    .arg(text(ml->layer(layer)->geometry()))));
+        check228(host.contains(child), qPrintable(QStringLiteral("240e: inset %1 outside its layer %2")
+                                                          .arg(text(child), text(host))));
+        const QString saved = ml->captureUndoSnapshot();
+        ml->restoreSnapshotInPlace(w, saved);
+        pump228();
+        check228(ml->layer(1)->geometry() == host && ml->layer(2)->geometry() == child,
+                 qPrintable(QStringLiteral("240e: layer %1: %2 and inset %3 come back as %4 and %5")
+                                    .arg(layer).arg(text(host), text(child),
+                                                    text(ml->layer(1)->geometry()),
+                                                    text(ml->layer(2)->geometry()))));
+    }
+    Q_UNUSED(inset);
+}
+
+// 240f: Plot Details, Box/Whiskers: a typed coefficient counts also when another tab is in front
+// at the moment it is applied.
+void boxCoefficient240(ApplicationWindow *w)
+{
+    Table *t = table228(w, QStringLiteral("Coef240"), { { 5, 6, 7, 5, 4, 6 } });
+    t->setColPlotDesignation(0, SciDAVis::Y);
+    MultiLayer *ml = w->newGraph(QStringLiteral("CoefBox240"));
+    ml->askOnCloseEvent(false);
+    ml->activeGraph()->plotBoxDiagram(t, { t->colName(0) });
+    auto curve = [ml]() { return dynamic_cast<BoxCurve *>(ml->activeGraph()->curve(0)); };
+    check228(curve(), "240f: setup");
+    if (!curve())
+        return;
+    curve()->setBoxRange(BoxCurve::SD, 1.0);
+    curve()->setWhiskersRange(BoxCurve::SE, 1.0);
+    QPointer<PlotDialog> pd = plotDetails240(w, ml);
+    QWidget *page = showTab240(pd, PlotDialog::tr("Box/Whiskers"));
+    QList<QDoubleSpinBox *> boxes;
+    for (QDoubleSpinBox *b : page->findChildren<QDoubleSpinBox *>())
+        if (b->isVisible() && b->value() == 1.0)
+            boxes << b;
+    check228(boxes.size() == 2, "240f: setup, two coefficients");
+    if (boxes.size() == 2) {
+        boxes[0]->setValue(2.5);
+        boxes[1]->setValue(1.5);
+        showTab240(pd, PlotDialog::tr("Percentile"));
+        pump228(400);
+        check228(curve()->boxRange() == 2.5 && curve()->whiskersRange() == 1.5
+                         && curve()->boxRangeType() == BoxCurve::SD
+                         && curve()->whiskersRangeType() == BoxCurve::SE,
+                 qPrintable(QStringLiteral("240f: typed 2.5 and 1.5, got %1 and %2")
+                                    .arg(curve()->boxRange()).arg(curve()->whiskersRange())));
+    }
+    pd->close();
+    pump228();
+}
+
 //! Runs the blocks of one suite in a window of each language.
 int run228(int suite, ApplicationWindow *mw,
            const std::function<void(ApplicationWindow *, const QString &)> &blocks)
@@ -2952,6 +3338,12 @@ int runSuite240ReviewGuiDialogs(ApplicationWindow *mw)
         tallDialogs228(w);
         unreadableNumbers228(w);
         plot3DOptions228(w);
+        axisNamesStay240(w);
+        objectListOtherLayer240(w);
+        whiteFill240(w);
+        breakTabKeepsAutoscale240(w);
+        insetFollowsLayer240(w);
+        boxCoefficient240(w);
         if (lang == QLatin1String("en")) { // sessions of their own
             viewedProject228();
             languageKeepsChoices228();

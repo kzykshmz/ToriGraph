@@ -1038,10 +1038,13 @@ void GraphInspectorDock::onTreeItemClicked(QTreeWidgetItem *item, int)
     if (GraphMiniToolbar *mt = GraphMiniToolbar::instance())
         mt->cancelScheduledAndHide();
 
+    bool rebuilt = flushedAnnot;
     if (layerOneBased >= 1) {
         if (Graph *targetG = d_target_ml->layer(layerOneBased)) {
-            if (d_target_ml->activeGraph() != targetG)
+            if (d_target_ml->activeGraph() != targetG) {
                 d_target_ml->setActiveGraph(targetG);
+                rebuilt = true;
+            }
         }
     }
 
@@ -1062,8 +1065,23 @@ void GraphInspectorDock::onTreeItemClicked(QTreeWidgetItem *item, int)
         releaseCurveApplyAllIfMoved(d_target_ml, g, sel);
     }
 
-    if (flushedAnnot && !isGroupHeader)
+    // The rebuilt tree highlights what was selected in the layer before; removeSelectedObject()
+    // works on the highlighted row.
+    if (rebuilt && !isGroupHeader) {
         refreshObjectTree();
+    } else if (rebuilt) {
+        const bool prevSync = d_syncing_tree;
+        d_syncing_tree = true;
+        for (QTreeWidgetItemIterator it(d_object_tree); *it; ++it) {
+            if ((*it)->data(0, RoleIsGroupHeader).toBool()
+                && (*it)->data(0, RoleLayerIndex).toInt() == layerOneBased
+                && (*it)->data(0, RoleSelKind).toInt() == int(kind)) {
+                d_object_tree->setCurrentItem(*it);
+                break;
+            }
+        }
+        d_syncing_tree = prevSync;
+    }
 
     switch (kind) {
     case Graph::GraphSelection::Page:

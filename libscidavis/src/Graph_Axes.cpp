@@ -1367,7 +1367,13 @@ void Graph::showAxis(int axis, AxisType type, const QString &formatInfo, Table *
             setLabelsDateTimeFormat(axis, type, formatInfo);
             break;
         case AxisType::Txt:
-            setLabelsTextFormat(axis, table, formatInfo);
+            // Names that no column gives (groups of a box plot, typed categories) stay as they are.
+            if (axisType[axis] == type && axesFormatInfo[axis] == formatInfo
+                && (!d_custom_category_labels[axis].isEmpty() || !table
+                    || !table->column(formatInfo)))
+                sclDraw->enableComponent(QwtAbstractScaleDraw::Labels, true);
+            else
+                setLabelsTextFormat(axis, table, formatInfo);
             break;
         case AxisType::ColHeader:
             setLabelsColHeaderFormat(axis, table);
@@ -5270,6 +5276,8 @@ void Graph::clearAxisBreak(int axis)
     const AxisBreakSpec prevBrk =
             d_axis_breaks[axis].enabled ? d_axis_breaks[axis] : d_suspended_axis_breaks[axis];
     const bool prevWasBreak = d_axis_breaks[axis].enabled || d_suspended_axis_breaks[axis].enabled;
+    if (!prevWasBreak) // nothing to clear: setScale() below would end autoscaling
+        return;
     d_axis_breaks[axis].enabled = false;
     d_suspended_axis_breaks[axis] = AxisBreakSpec();
     if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(axis)))
@@ -5280,8 +5288,7 @@ void Graph::clearAxisBreak(int axis)
     const double lo = oldDiv ? qMin(oldDiv->lowerBound(), oldDiv->upperBound()) : 0.0;
     const double hi = oldDiv ? qMax(oldDiv->lowerBound(), oldDiv->upperBound()) : 100.0;
     const bool inv = oldEng ? oldEng->testAttribute(QwtScaleEngine::Inverted) : false;
-    bool wasLog = prevWasBreak ? (prevBrk.log10Before && prevBrk.log10After)
-                               : (oldEng && Plot::isLog10ScaleEngine(oldEng));
+    bool wasLog = prevBrk.log10Before && prevBrk.log10After;
     if (wasLog && !(lo > 0.0 && hi > 0.0))
         wasLog = false;
 

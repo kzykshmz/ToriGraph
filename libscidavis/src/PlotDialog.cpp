@@ -4395,7 +4395,7 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
                     br = QBrush(QColor(255, 255, 255, 255), Qt::SolidPattern);
                 } else if (boxFillSymbol->isChecked()) {
                     QColor fillCol = boxFillColor->color();
-                    if (!fillCol.isValid() || fillCol == QColor(Qt::white))
+                    if (!fillCol.isValid())
                         fillCol = symEdgeCol;
                     fillCol.setAlpha(symAlpha);
                     br = QBrush(fillCol, Qt::SolidPattern);
@@ -4665,14 +4665,18 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
             if (b) {
                 b->setBoxWidth(boxWidth->value());
                 b->setBoxStyle(boxType->currentIndex());
-                if (boxCnt->isVisible())
+                // The type says which box counts; none of them is visible behind another tab.
+                auto isCount = [](int range) {
+                    return range == BoxCurve::SD || range == BoxCurve::SE;
+                };
+                if (isCount(boxRange->currentIndex() + 1))
                     b->setBoxRange(boxRange->currentIndex() + 1, boxCnt->value());
                 else
                     b->setBoxRange(boxRange->currentIndex() + 1, (double)boxCoef->value());
 
                 if (boxWhiskersRange->currentIndex() == BoxCurve::Tukey15IQR)
                     b->setWhiskersRange(BoxCurve::Tukey15IQR, kTukeyWhiskerCoefficient);
-                else if (whiskerCnt->isVisible())
+                else if (isCount(boxWhiskersRange->currentIndex()))
                     b->setWhiskersRange(boxWhiskersRange->currentIndex(), whiskerCnt->value());
                 else
                     b->setWhiskersRange(boxWhiskersRange->currentIndex(),

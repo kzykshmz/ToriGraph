@@ -946,6 +946,7 @@ void LayerDialog::update()
                     targetG->plotWidget()->updateLayout();
                     targetG->plotWidget()->replot();
                 }
+                multi_layer->syncChildOverlayAndInsetGeometries(); // insets follow their layer
             }
         }
         userEditedGeo = false;
