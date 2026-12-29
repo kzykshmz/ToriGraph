@@ -117,6 +117,9 @@ private:
     void plot3DRibbon(const QStringList &lst);
     //! Display a warning that a new curve must be added first before the selection of the columns
     bool noCurves();
+    //! Display a warning when the current curve takes its columns from another worksheet than the
+    //! one now chosen
+    bool otherWorksheet();
     QSize sizeHint() const;
 
 signals:
