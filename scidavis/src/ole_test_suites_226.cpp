@@ -1534,9 +1534,10 @@ void fullDiskMenus226()
     const QByteArray old = "the earlier file";
     for (MyWidget *w : { static_cast<MyWidget *>(t), static_cast<MyWidget *>(n) }) {
         const QString pdf = out + w->name() + ".pdf";
-        host.w->activateSubWindow(w);
         qint64 size = 0;
         for (int quota = 0; quota < 2; ++quota) {
+            // Each time: without the focus of the desktop the file dialog takes the activation away.
+            host.w->activateSubWindow(w);
             QScopedPointer<FullDisk226> full;
             if (quota) {
                 writeAll226(pdf, old);
