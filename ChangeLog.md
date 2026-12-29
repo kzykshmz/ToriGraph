@@ -177,6 +177,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Errors of horizontal bars** were drawn vertically.
 - **Several result boxes in one small graph**: a style preset, `auto_layout()` or `to_pptx()` could widen the Y axis until the curves were a flat line. The range now grows to at most 3.25 times that of the data. If there is no room, the boxes overlap and `diagnose_layout()` says so.
 - **Date axes** could have a single label after a preset. **Minor ticks** of a preset vanished when a cell was edited, and were missing on some axes.
+- **Axes with weekdays or months** showed each name twice, also halfway to the next one. With English names, only the one at the wrong place could be left.
 
 #### Import and decimal commas
 
@@ -494,6 +495,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **横棒グラフの誤差棒** が、縦に描かれていました。
 - **小さい図に結果の枠が 2 つ以上あるとき**、体裁のプリセット、`auto_layout()`、`to_pptx()` が縦軸の範囲を広げすぎ、曲線が平らな線になることがありました。範囲はデータの 3.25 倍までになります。空きがなければ枠は重なり、`diagnose_layout()` が知らせます。
 - **日付の軸** で、プリセットを当てるとラベルが 1 つだけになることがありました。プリセットの **補助目盛り** が、セルを直すと消え、一部の軸では初めから出ていませんでした。
+- **曜日や月の軸** で、同じ名前が次の曜日や月との中間にも出て、2 回ずつ並んでいました。英語の名前では、誤った位置のほうだけが残ることがありました。
 
 #### 読み込みと小数点のカンマ
 

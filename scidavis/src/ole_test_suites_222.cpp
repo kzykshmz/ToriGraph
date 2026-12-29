@@ -1133,6 +1133,7 @@ int runSuite222SwarmDeepAuditRegressions(ApplicationWindow *mw)
             QFile bf(presetPath);
             if (bf.open(QIODevice::ReadOnly))
                 backupPreset = bf.readAll();
+            bf.close(); // Windows does not remove an open file
             QFile::remove(presetPath);
         }
         const bool createdBlockerDir = QDir().mkpath(presetPath);
@@ -1269,6 +1270,7 @@ int runSuite222SwarmDeepAuditRegressions(ApplicationWindow *mw)
             QFile bf(presetPath);
             if (bf.open(QIODevice::ReadOnly))
                 backupPreset = bf.readAll();
+            bf.close(); // Windows does not remove an open file
             QFile::remove(presetPath);
         }
         CHECK222(QDir().mkpath(presetPath) && QFileInfo(presetPath).isDir(),

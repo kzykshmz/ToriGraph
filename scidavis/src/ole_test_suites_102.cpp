@@ -405,8 +405,15 @@ int runSuite102PlotRound2(ApplicationWindow *mw)
                 const char *table, *xcol, *graph;
                 Graph::AxisType type;
             } kinds[] = { { "T102M", "M", "G102MO", Graph::AxisType::Month },
-                          { "T102W", "W", "G102WD", Graph::AxisType::Day } };
+                          { "T102W", "W", "G102WD", Graph::AxisType::Day },
+                          { "T102M", "M", "G102MOen", Graph::AxisType::Month },
+                          { "T102W", "W", "G102WDen", Graph::AxisType::Day } };
+            const QLocale systemLocale;
             for (const auto &k : kinds) {
+                // English names are longer: not every tick has room for one
+                QLocale::setDefault(QByteArray(k.graph).endsWith("en")
+                                            ? QLocale(QLocale::English, QLocale::UnitedStates)
+                                            : systemLocale);
                 CHECK102(Rpc102::ok(rpc.call(QStringLiteral("plot.xy"),
                                              QJsonObject{ { "table", k.table },
                                                           { "x_col", k.xcol },
@@ -433,7 +440,10 @@ int runSuite102PlotRound2(ApplicationWindow *mw)
                          "102a: " << k.graph << " label of 1 is '"
                                   << tickLabel102(gm, QwtPlot::xBottom, 1.0).toStdString()
                                   << "', expected '" << want.toStdString() << "'");
+                CHECK102(tickLabel102(gm, QwtPlot::xBottom, 1.5).isEmpty(),
+                         "102a: " << k.graph << " has a name between two days or months");
             }
+            QLocale::setDefault(systemLocale);
         }
 
         // ---- 102b: preset tick density -------------------------------------------------------

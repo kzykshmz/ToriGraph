@@ -1382,11 +1382,20 @@ QString DateTimeScaleDraw::shortFormat(const QVector<double> &ticks) const
  *
  *****************************************************************************/
 
+//! Weekdays and months are whole numbers. A tick at 1.5 has no name: it showed the name of 1 a second
+//! time, and where the names are too long for every tick only the one at the wrong place was left.
+static bool isBetweenNames(double value)
+{
+    return !std::isfinite(value) || std::fabs(value - std::round(value)) > 1e-6;
+}
+
 WeekDayScaleDraw::WeekDayScaleDraw(NameFormat format) : d_format(format) { }
 
 QwtText WeekDayScaleDraw::tickText(double value) const
 {
-    int val = int(transformValue(value)) % 7;
+    if (isBetweenNames(transformValue(value)))
+        return QwtText();
+    int val = int(std::round(transformValue(value))) % 7;
 
     if (val < 0)
         val = 7 - abs(val);
@@ -1420,7 +1429,9 @@ MonthScaleDraw::MonthScaleDraw(NameFormat format) : d_format(format) { }
 
 QwtText MonthScaleDraw::tickText(double value) const
 {
-    int val = int(transformValue(value)) % 12;
+    if (isBetweenNames(transformValue(value)))
+        return QwtText();
+    int val = int(std::round(transformValue(value))) % 12;
 
     if (val < 0)
         val = 12 - abs(val);
