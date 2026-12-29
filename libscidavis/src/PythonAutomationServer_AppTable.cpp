@@ -7965,7 +7965,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             QStringList hdrFields;
             hdrFields.reserve(cols);
             for (int c = 0; c < cols; ++c)
-                hdrFields << quoteField(t->colLabel(c));
+                hdrFields << quoteField(hdrFields, t->colLabel(c));
             writeUtf8Line(hdrFields.join(sep));
         }
 
@@ -7973,7 +7973,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             QStringList cmtFields;
             cmtFields.reserve(cols);
             for (int c = 0; c < cols; ++c)
-                cmtFields << quoteField(t->colComment(c));
+                cmtFields << quoteField(cmtFields, t->colComment(c));
             writeUtf8Line(cmtFields.join(sep));
         }
 
@@ -7983,12 +7983,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             for (int c = 0; c < cols; ++c) {
                 Column *col = t->column(c);
                 if (!col) {
-                    rowFields << quoteField(QString());
+                    rowFields << quoteField(rowFields, QString());
                 } else if (col->isInvalid(r)) {
                     const bool numeric = col->columnMode() == SciDAVis::ColumnMode::Numeric;
                     const QString mixed =
                             numeric ? future::Table::mixedCellText(col, r) : QString();
-                    rowFields << (numeric && mixed.isEmpty() ? noNumber : quoteField(mixed));
+                    rowFields << (numeric && mixed.isEmpty() ? noNumber
+                                                           : quoteField(rowFields, mixed));
                 } else if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
                     const double v = col->valueAt(r);
                     // shortest text that reads back as exactly the same double, as the GUI
@@ -7997,9 +7998,9 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                                           ? cLoc.toString(v, 'g', QLocale::FloatingPointShortest)
                                           : noNumber);
                 } else if (col->columnMode() == SciDAVis::ColumnMode::Text) {
-                    rowFields << quoteField(col->textAt(r));
+                    rowFields << quoteField(rowFields, col->textAt(r));
                 } else {
-                    rowFields << quoteField(col->asStringColumn()->textAt(r));
+                    rowFields << quoteField(rowFields, col->asStringColumn()->textAt(r));
                 }
             }
             writeUtf8Line(rowFields.join(sep));

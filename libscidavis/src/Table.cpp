@@ -5837,6 +5837,16 @@ QString Table::quoteCsvField(const QString &raw, const QString &separator)
     return QLatin1Char('"') + escaped + QLatin1Char('"');
 }
 
+QString Table::quoteFirstCsvField(const QString &raw, const QString &separator)
+{
+    const QString field = quoteCsvField(raw, separator);
+    const QString text = raw.trimmed();
+    const bool comment = text.startsWith(QLatin1Char('#'))
+            || (isBlankSeparator(separator)
+                && (text.startsWith(QLatin1Char(';')) || text.startsWith(QLatin1Char('!'))));
+    return comment && field == raw ? QLatin1Char('"') + raw + QLatin1Char('"') : field;
+}
+
 bool Table::exportASCII(const QString &fname, const QString &separator, bool withLabels,
                         bool exportSelection)
 {
@@ -5869,8 +5879,9 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
     out.setCodec("UTF-8");
     out.setGenerateByteOrderMark(options.utf8Bom);
 
-    auto quoteField = [&separator](const QString &raw) -> QString {
-        return quoteCsvField(raw, separator);
+    bool lineStart = true;
+    auto quoteField = [&separator, &lineStart](const QString &raw) -> QString {
+        return lineStart ? quoteFirstCsvField(raw, separator) : quoteCsvField(raw, separator);
     };
 
     auto quoteText = [&](const QString &raw) -> QString {
@@ -5918,6 +5929,7 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
             QString label = anyNonDigitName ? header[c] : QStringLiteral("C") + header[c];
             if (options.longNameAndUnits && col && !col->longName().trimmed().isEmpty())
                 label = col->longName().trimmed();
+            lineStart = nameRow.isEmpty();
             nameRow << quoteText(label);
             const QString unit = col ? col->units().trimmed() : QString();
             if (!unit.isEmpty())
@@ -5938,6 +5950,7 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
             continue; // between two selected blocks
         bool first = true;
         foreach (Column *col, col_ptrs) {
+            lineStart = first;
             if (first)
                 first = false;
             else

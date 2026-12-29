@@ -28,6 +28,23 @@ CURVE = "".join(f"{k * 0.1:.1f},{k * 0.01:.2f},{k * 3.5:.1f}\n" for k in range(6
 FORCE = [k * 3.5 for k in range(60)]
 
 
+# --- '#' ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("sep", [",", "\t"])
+@pytest.mark.parametrize(
+    "labels", [["#A", "#B", "#C"], ["# 1", "# 2", "# 3"], ["#A-1", "T6", "#C-2"], ["#1", "#2", "#3"]]
+)
+def test_names_with_a_hash_survive_the_export(
+    tg_app: tg.Session, tmp_path: Path, sep: str, labels: List[str]
+) -> None:
+    source = tg_app.create_table(data={"Sample": labels, "YS": [1.5, 2.5, 3.5]})
+    path = tmp_path / "out.csv"
+    source.export_csv(path, separator=sep)
+    back = tg_app.import_csv(path)
+    assert (back.get_column(0), back.get_column(1)) == (labels, [1.5, 2.5, 3.5])
+
+
 # --- Excel sheets without names -------------------------------------------------------------------
 
 
