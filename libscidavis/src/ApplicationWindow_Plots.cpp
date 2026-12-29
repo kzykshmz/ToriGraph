@@ -5958,7 +5958,11 @@ void ApplicationWindow::toggle3DAnimation(bool on)
 void ApplicationWindow::togglePerspective(bool on)
 {
     if (d_workspace.activeSubWindow() && d_workspace.activeSubWindow()->inherits("Graph3D")) {
-        ((Graph3D *)d_workspace.activeSubWindow())->setOrtho(!on);
+        Graph3D *g = (Graph3D *)d_workspace.activeSubWindow();
+        if (g->isOrthogonal() == !on)
+            return;
+        g->setOrtho(!on);
+        emit modified();
     }
 }
 
