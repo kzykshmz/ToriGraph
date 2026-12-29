@@ -8,10 +8,11 @@ import os
 from pathlib import Path
 from typing import Any, Callable, List
 
-import numpy as np
 import pytest
 
 import torigraph as tg
+
+np = pytest.importorskip("numpy")
 
 
 def _frequencies(app: tg.Session, **kw: Any) -> List[float]:

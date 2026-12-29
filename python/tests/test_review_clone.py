@@ -6,10 +6,11 @@ import json
 import warnings
 from typing import Any, Dict, List, Tuple
 
-import numpy as np
 import pytest
 
 import torigraph as tg
+
+np = pytest.importorskip("numpy")
 
 XY = {"x": "X", "a": "Y", "b": "Y", "c": "Y"}
 
