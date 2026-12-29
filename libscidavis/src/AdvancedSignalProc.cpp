@@ -1396,10 +1396,15 @@ bool computeHilbertAnalyticVectors(Graph *g, const QString &curveTitle,
     if (!extractUniformSignal(g, curveTitle, tOut, y, fsOut) || y.size() < 2)
         return false;
 
+    // The envelope is that of the oscillation about the mean: |z(t)| of a signal with an offset
+    // (a cyclic load between 30 and 300 MPa) oscillates itself and runs below the peaks.
     const size_t n = y.size();
+    double mean = 0.0;
+    for (double v : y)
+        mean += v / double(n);
     std::vector<double> z(2 * n, 0.0);
     for (size_t i = 0; i < n; ++i)
-        z[2 * i] = y[i];
+        z[2 * i] = y[i] - mean;
 
     // Forward FFT -> X[k]
     runComplexFft1D(z, n, false);
@@ -1434,8 +1439,8 @@ bool computeHilbertAnalyticVectors(Graph *g, const QString &curveTitle,
         const double re = z[2 * i];
         const double im = z[2 * i + 1];
         const double env = std::hypot(re, im);
-        upperEnvOut[i] = env;
-        lowerEnvOut[i] = -env;
+        upperEnvOut[i] = mean + env;
+        lowerEnvOut[i] = mean - env;
         if (imagOut)
             (*imagOut)[i] = im;
         if (phaseVec)
@@ -2910,7 +2915,7 @@ void AdvancedSignalProc::showHilbertDialog(ApplicationWindow *app, Graph *g)
     QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItems(curves);
     QCheckBox *chkLower =
-            new QCheckBox(trSig("Also Plot Lower Envelope (-|z(t)|)"), dlgGuard.ptr.data());
+            new QCheckBox(trSig("Also Plot Lower Envelope (mean - |z(t)|)"), dlgGuard.ptr.data());
     chkLower->setChecked(true);
     QCheckBox *chkPreview = new QCheckBox(QObject::tr("Live Preview"), dlgGuard.ptr.data());
     chkPreview->setChecked(true);

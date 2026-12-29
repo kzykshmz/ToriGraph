@@ -48,3 +48,22 @@ def test_interpolation_next_to_a_repeated_x_makes_no_plateau(tg_app, method):
     xs, _ = _curve(tg_app, res["output_curve"])
     assert (xs[0], xs[-1]) == pytest.approx((1.5, 5.5))
     assert not res.get("warnings")
+
+
+@pytest.mark.parametrize("offset", [0, 165])
+def test_hilbert_envelope_of_a_signal_with_an_offset(tg_app, offset):
+    x = [0.01 * i for i in range(2000)]
+    amp = [135 * (1 + 0.3 * math.sin(math.pi * v / 10)) for v in x]
+    t = _table(tg_app, X=x, Y=[offset + a * math.sin(2 * math.pi * v) for a, v in zip(amp, x)])
+    g = tg_app.plot_xy(t, "X", ["Y"], style="line")
+    before = {w["name"] for w in tg_app.list_windows()}
+    tg_app.envelope(graph=g, curve=0, plot_lower=True)
+    (name,) = [w["name"] for w in tg_app.list_windows() if w["name"] not in before]
+    sheet = tg_app.table(name)
+    names = [c["name"] for c in sheet.info()["columns"]]
+    assert names[1:] == ["UpperEnvelope", "LowerEnvelope", "HilbertImag", "InstPhaseRad", "InstFreqHz"]
+    upper, lower, freq = sheet.get_column(1), sheet.get_column(2), sheet.get_column(5)
+    for i in range(200, 1800):
+        assert upper[i] == pytest.approx(offset + amp[i], abs=1.5)
+        assert lower[i] == pytest.approx(offset - amp[i], abs=1.5)
+        assert freq[i] == pytest.approx(1, abs=0.05)

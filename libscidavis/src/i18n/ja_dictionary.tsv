@@ -868,7 +868,7 @@ Allow negative peaks (troughs)	負のピーク (吸収トラフ・谷) を検出
 Alpha channel	アルファ値
 Alpha channel:	アルファ値:
 Also Plot Graph	同時にグラフを作成
-Also Plot Lower Envelope (-|z(t)|)	下側包絡線 (-|z(t)|) もプロット
+Also Plot Lower Envelope (mean - |z(t)|)	下側包絡線 (平均 - |z(t)|) もプロット
 Amplitude	振幅
 An error occurred during fit!	フィット中にエラーが発生しました。
 Anal&yze	解析(&Y)
