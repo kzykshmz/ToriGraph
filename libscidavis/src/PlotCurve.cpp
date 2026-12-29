@@ -1444,7 +1444,13 @@ void fillCurvePolygonF(QPainter *painter, const PlotCurve *curve, const QwtScale
     painter->restore();
 }
 
-void drawSymbolShapeF(QPainter *painter, QwtSymbol::Style style, double cx, double cy, double w,
+PlotCurve::EdgeSymbolPass s_edgeSymbolPass = PlotCurve::EdgeSymbolPass::Off;
+QRectF s_edgeSymbolInner;
+bool s_edgeKeepPainterClip = false;
+PlotCurve::EdgeSymbolArea *s_edgeSymbolArea = nullptr;
+
+template <class Painter>
+void paintSymbolShape(Painter *painter, QwtSymbol::Style style, double cx, double cy, double w,
                       double h)
 {
     const double hw = 0.5 * w;
@@ -1566,6 +1572,32 @@ void drawSymbolShapeF(QPainter *painter, QwtSymbol::Style style, double cx, doub
         break;
     }
 }
+
+void drawSymbolShapeF(QPainter *painter, QwtSymbol::Style style, double cx, double cy, double w,
+                      double h)
+{
+    paintSymbolShape(painter, style, cx, cy, w, h);
+    if (s_edgeSymbolArea && s_edgeSymbolPass == PlotCurve::EdgeSymbolPass::OnlyEdge)
+        s_edgeSymbolArea->add(painter, style, cx, cy, w, h);
+}
+
+//! Takes the outline of a symbol from paintSymbolShape().
+struct SymbolOutline
+{
+    QPainterPath path;
+    void drawEllipse(const QRectF &r) { path.addEllipse(r); }
+    void drawRect(const QRectF &r) { path.addRect(r); }
+    void drawPolygon(const QPolygonF &p)
+    {
+        path.addPolygon(p);
+        path.closeSubpath();
+    }
+    void drawLine(const QPointF &a, const QPointF &b)
+    {
+        path.moveTo(a);
+        path.lineTo(b);
+    }
+};
 
 } // namespace
 
@@ -1835,19 +1867,17 @@ void PlotCurve::draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleM
     d_canvas_rect = prev;
 }
 
-namespace {
-PlotCurve::EdgeSymbolPass s_edgeSymbolPass = PlotCurve::EdgeSymbolPass::Off;
-QRectF s_edgeSymbolInner;
-bool s_edgeKeepPainterClip = false;
-} // namespace
-
 PlotCurve::EdgeSymbolPassScope::EdgeSymbolPassScope(EdgeSymbolPass pass, const QRectF &innerRect,
-                                                    bool keepPainterClip)
-    : prevPass(s_edgeSymbolPass), prevInner(s_edgeSymbolInner), prevKeepClip(s_edgeKeepPainterClip)
+                                                    bool keepPainterClip, EdgeSymbolArea *area)
+    : prevPass(s_edgeSymbolPass),
+      prevInner(s_edgeSymbolInner),
+      prevKeepClip(s_edgeKeepPainterClip),
+      prevArea(s_edgeSymbolArea)
 {
     s_edgeSymbolPass = pass;
     s_edgeSymbolInner = innerRect;
     s_edgeKeepPainterClip = keepPainterClip;
+    s_edgeSymbolArea = area;
 }
 
 PlotCurve::EdgeSymbolPassScope::~EdgeSymbolPassScope()
@@ -1855,11 +1885,178 @@ PlotCurve::EdgeSymbolPassScope::~EdgeSymbolPassScope()
     s_edgeSymbolPass = prevPass;
     s_edgeSymbolInner = prevInner;
     s_edgeKeepPainterClip = prevKeepClip;
+    s_edgeSymbolArea = prevArea;
 }
 
 PlotCurve::EdgeSymbolPass PlotCurve::edgeSymbolPass()
 {
     return s_edgeSymbolPass;
+}
+
+bool PlotCurve::isRedrawing()
+{
+    return s_edgeSymbolArea && s_edgeSymbolPass == EdgeSymbolPass::SkipEdge;
+}
+
+void PlotCurve::EdgeSymbolArea::add(const QPainter *painter, int style, double cx, double cy,
+                                    double w, double h)
+{
+    const QPen &pen = painter->pen();
+    const double penWidth = pen.style() == Qt::NoPen ? 0.0 : qMax(1.0, pen.widthF());
+    const bool filled = painter->brush().style() != Qt::NoBrush;
+    if (style != shapeStyle || shapeSize != QSizeF(w, h) || shapePenWidth != penWidth
+        || shapeFilled != filled) {
+        shapeStyle = style;
+        shapeSize = QSizeF(w, h);
+        shapePenWidth = penWidth;
+        shapeFilled = filled;
+        SymbolOutline outline;
+        paintSymbolShape(&outline, QwtSymbol::Style(style), 0.0, 0.0, w, h);
+        QPainterPathStroker stroker;
+        stroker.setWidth(penWidth + 1.0); // with the antialiased edge
+        stroker.setCapStyle(pen.capStyle());
+        stroker.setJoinStyle(pen.joinStyle());
+        QPainterPath path = stroker.createStroke(outline.path);
+        if (filled)
+            path = path.united(outline.path);
+        // Symbols that overlap add up under Qt::WindingFill only if all of them turn the same way.
+        double area = 0.0;
+        for (const QPolygonF &p : path.toSubpathPolygons()) {
+            for (int i = 0; i < p.size(); ++i) {
+                const QPointF &a = p[i], &b = p[(i + 1) % p.size()];
+                area += a.x() * b.y() - b.x() * a.y();
+            }
+        }
+        shape = (area < 0.0 ? path.toReversed() : path).toSubpathPolygons().toVector();
+    }
+    QPainterPath symbol;
+    symbol.setFillRule(Qt::WindingFill);
+    for (const QPolygonF &p : shape) {
+        QPolygonF part = p.translated(cx, cy);
+        if (!canvas.contains(part.boundingRect())) {
+            part = clipPolygonHalfPlane(part, true, canvas.right(), true);
+            part = clipPolygonHalfPlane(part, true, canvas.left(), false);
+            part = clipPolygonHalfPlane(part, false, canvas.bottom(), true);
+            part = clipPolygonHalfPlane(part, false, canvas.top(), false);
+        }
+        if (part.size() < 3)
+            continue;
+        symbol.addPolygon(part);
+        symbol.closeSubpath();
+    }
+    if (symbol.isEmpty())
+        return;
+    const QRectF box = symbol.controlPointRect();
+    if (shapes.isEmpty())
+        cellSize = qMax(16.0, qMax(w, h));
+    const int index = shapes.size();
+    shapes.append(symbol);
+    boxes.append(box);
+    for (int i = int(std::floor(box.left() / cellSize)); i <= box.right() / cellSize; ++i)
+        for (int j = int(std::floor(box.top() / cellSize)); j <= box.bottom() / cellSize; ++j)
+            cells[qMakePair(i, j)].append(index);
+}
+
+template <class Visit>
+void PlotCurve::EdgeSymbolArea::visit(const QRectF &rect, Visit found) const
+{
+    const QRectF r = rect.intersected(canvas);
+    if (r.isEmpty())
+        return;
+    const int i0 = int(std::floor(r.left() / cellSize)), i1 = int(r.right() / cellSize);
+    const int j0 = int(std::floor(r.top() / cellSize)), j1 = int(r.bottom() / cellSize);
+    if ((i1 - i0 + 1.0) * (j1 - j0 + 1.0) > shapes.size()) {
+        for (int k = 0; k < shapes.size(); ++k)
+            if (boxes[k].intersects(r))
+                found(k);
+        return;
+    }
+    for (int i = i0; i <= i1; ++i)
+        for (int j = j0; j <= j1; ++j)
+            for (int k : cells.value(qMakePair(i, j)))
+                if (boxes[k].intersects(r))
+                    found(k);
+}
+
+bool PlotCurve::EdgeSymbolArea::touches(const QRectF &r) const
+{
+    bool any = false;
+    visit(r, [&any](int) { any = true; });
+    return any;
+}
+
+QPainterPath PlotCurve::EdgeSymbolArea::symbolsIn(const QRectF &r) const
+{
+    QPainterPath path;
+    path.setFillRule(Qt::WindingFill);
+    QVector<bool> used(shapes.size(), false);
+    visit(r, [&](int k) {
+        if (!used[k])
+            path.addPath(shapes[k]);
+        used[k] = true;
+    });
+    return path;
+}
+
+QPainterPath PlotCurve::EdgeSymbolArea::symbolsIn(const PlotCurve *curve, const QwtScaleMap &xMap,
+                                                  const QwtScaleMap &yMap,
+                                                  const QRectF &inner) const
+{
+    const double scale = qMax(1.0, curve->renderPenScale());
+    const QwtSymbol &sym = curve->symbol();
+    double half = 0.0;
+    if (sym.style() != QwtSymbol::NoSymbol) {
+        half = 0.5 * double(qMax(sym.size().width(), sym.size().height()));
+        const DataCurve *dc = dynamic_cast<const DataCurve *>(curve);
+        if (dc && dc->hasPointColorMap())
+            half = qMax(half, 0.5 * dc->pointColorMap().sizeMaxPx);
+        half = (half + qMax(1.0, sym.pen().widthF())) * scale;
+    }
+    const bool line = curve->style() != QwtPlotCurve::NoCurve;
+    const double halfLine = 0.5 * qMax(1.0, curve->pen().widthF()) * scale + 1.0;
+
+    QPainterPath path;
+    path.setFillRule(Qt::WindingFill);
+    QVector<bool> used(shapes.size(), false);
+    const auto take = [&](int k) {
+        if (!used[k])
+            path.addPath(shapes[k]);
+        used[k] = true;
+    };
+    QPointF last;
+    bool haveLast = false;
+    const int n = curve->dataSize();
+    for (int i = 0; i < n; ++i) {
+        const QPointF p(xMap.xTransform(curve->x(i)), yMap.xTransform(curve->y(i)));
+        if (!std::isfinite(p.x()) || !std::isfinite(p.y())) {
+            haveLast = false;
+            continue;
+        }
+        if (half > 0.0
+            && inner.contains(QRectF(p.x() - half + 3.0 * scale, p.y() - half + 3.0 * scale,
+                                     2.0 * qMax(0.5, half - 3.0 * scale),
+                                     2.0 * qMax(0.5, half - 3.0 * scale)))) {
+            visit(QRectF(p.x() - half - 1.0, p.y() - half - 1.0, 2.0 * half + 2.0,
+                         2.0 * half + 2.0),
+                  take);
+        }
+        if (line && haveLast) {
+            const QPointF d = p - last;
+            const double reach = halfLine * std::hypot(d.x(), d.y());
+            visit(QRectF(last, p).normalized().adjusted(-halfLine, -halfLine, halfLine, halfLine),
+                  [&](int k) { // the box must also lie on the line itself
+                      const QPointF c = boxes[k].center() - last;
+                      if (std::fabs(d.x() * c.y() - d.y() * c.x())
+                          <= 0.5 * (boxes[k].width() * std::fabs(d.y())
+                                    + boxes[k].height() * std::fabs(d.x()))
+                                  + reach)
+                          take(k);
+                  });
+        }
+        last = p;
+        haveLast = true;
+    }
+    return path;
 }
 
 bool PlotCurve::takesPartInEdgeSymbolPass() const
@@ -1892,6 +2089,7 @@ PlotCurve::EdgeSymbolFilter PlotCurve::edgeSymbolFilter(double symbolPenWidth) c
     f.mode = (s_edgeSymbolPass == EdgeSymbolPass::SkipEdge) ? 1 : 2;
     f.inner = s_edgeSymbolInner;
     f.pad = 0.5 * qMax(1.0, symbolPenWidth);
+    f.redrawn = isRedrawing() ? s_edgeSymbolArea : nullptr;
     return f;
 }
 

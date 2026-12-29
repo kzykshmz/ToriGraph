@@ -1107,7 +1107,7 @@ public:
                                    QPoint(std::max(px1, px2), std::max(py1, py2)));
 
         painter->save();
-        painter->setClipRect(canvasRect);
+        painter->setClipRect(canvasRect, Qt::IntersectClip);
         painter->setRenderHint(QPainter::Antialiasing, true);
 
         const bool exporting = isExportingOrPrinting(d_owner->d_graph_guard, painter);
@@ -4641,7 +4641,7 @@ public:
         const int px = primXMap.transform(cx);
         const bool exporting = isExportingOrPrinting(d_layer_graph, painter);
         painter->save();
-        painter->setClipRect(canvasRect);
+        painter->setClipRect(canvasRect, Qt::IntersectClip);
         painter->setRenderHint(QPainter::Antialiasing, true);
 
         // Crisp OriginPro vertical red cursor line
@@ -5295,7 +5295,7 @@ public:
         const bool exporting = isExportingOrPrinting(d_owner->d_graph_guard, painter);
 
         painter->save();
-        painter->setClipRect(canvasRect);
+        painter->setClipRect(canvasRect, Qt::IntersectClip);
         painter->setRenderHint(QPainter::Antialiasing, true);
 
         // 1. Shaded span between C1 and C2
@@ -6473,7 +6473,7 @@ public:
         const bool exporting = isExportingOrPrinting(d_owner->d_graph_guard, painter);
 
         painter->save();
-        painter->setClipRect(canvasRect);
+        painter->setClipRect(canvasRect, Qt::IntersectClip);
         painter->setRenderHint(QPainter::Antialiasing, true);
 
         const QColor colHoriz(0, 114, 178);  // Okabe-Ito Blue for Horizontal X-slice (y = y0)

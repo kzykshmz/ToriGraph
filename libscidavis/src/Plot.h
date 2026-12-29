@@ -224,6 +224,7 @@ public:
     QRectF edgeSymbolInnerRect(const QPainter *painter, const QRect &rect) const;
     //! Second pass of drawItems: draws only the symbols sticking out of  inner. On screen an
     //! overlay widget also draws their parts outside the canvas widget, which cuts at its border.
+    //! The items in front of these symbols are drawn once more where the symbols covered them.
     void drawEdgeDataSymbols(QPainter *painter, const QRect &rect,
                              const QwtScaleMap map[axisCnt], const QRectF &inner,
                              bool keepPainterClip = false) const;

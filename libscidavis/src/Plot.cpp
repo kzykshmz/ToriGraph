@@ -1988,17 +1988,87 @@ QRectF Plot::edgeSymbolInnerRect(const QPainter *painter, const QRect &rect) con
     return inner;
 }
 
+namespace {
+//! Marks for Plot::injectSvgClipPaths(): what follows is clipped to \a clip / the end of that.
+void openSvgClip(QPainter *painter, const QPainterPath &clip)
+{
+    painter->save();
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor(0x01, 0x02, 0x03, 0));
+    painter->drawPath(clip);
+    painter->restore();
+}
+
+void closeSvgClip(QPainter *painter)
+{
+    painter->save();
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor(0x01, 0x02, 0x04, 0));
+    painter->drawRect(QRectF(0.0, 0.0, 1.0, 1.0));
+    painter->restore();
+}
+
+//! Draws \a item, which was drawn before, once more where it lies over the symbols in \a area.
+void redrawInFront(QPainter *painter, const QwtPlotItem *item,
+                   const QwtScaleMap map[QwtPlot::axisCnt], const QRect &rect, const QRectF &inner,
+                   PlotCurve::EdgeSymbolArea *area)
+{
+    const QwtScaleMap &xMap = map[item->xAxis()];
+    const QwtScaleMap &yMap = map[item->yAxis()];
+    const PlotCurve *pc = dynamic_cast<const PlotCurve *>(item);
+    QPainterPath clip;
+    if (item->rtti() == QwtPlotItem::Rtti_PlotGrid)
+        return;
+    if (const Legend *legend = dynamic_cast<const Legend *>(item))
+        clip = area->symbolsIn(legend->paintedRect(painter, xMap, yMap, rect));
+    else if (pc && pc->takesPartInEdgeSymbolPass() && pc->brush().style() == Qt::NoBrush
+             && (pc->style() == QwtPlotCurve::Lines || pc->style() == QwtPlotCurve::NoCurve)
+             && !pc->testCurveAttribute(QwtPlotCurve::Fitted)
+             && pc->dropLineFlags() == PlotCurve::DropLineNone)
+        clip = area->symbolsIn(pc, xMap, yMap, inner);
+    else
+        clip = area->symbolsIn(rect);
+    if (clip.isEmpty())
+        return;
+
+    PlotCurve::EdgeSymbolPassScope scope(PlotCurve::EdgeSymbolPass::SkipEdge, inner, true, area);
+    const bool svg = painter->paintEngine() && painter->paintEngine()->type() == QPaintEngine::SVG;
+    if (svg)
+        openSvgClip(painter, clip); // QSvgGenerator knows no clipping
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing,
+                           item->testRenderHint(QwtPlotItem::RenderAntialiased));
+    painter->setClipPath(clip);
+    item->draw(painter, xMap, yMap, rect);
+    painter->restore();
+    if (svg)
+        closeSvgClip(painter);
+}
+} // namespace
+
 void Plot::drawEdgeDataSymbols(QPainter *painter, const QRect &rect,
                                const QwtScaleMap map[axisCnt], const QRectF &inner,
                                bool keepPainterClip) const
 {
     if (!painter)
         return;
+    // What stands in front of these symbols (a fit curve, a later series, the legend ...) must stay
+    // there: it is drawn again, only where the symbols are, and not over the frame line, which it
+    // lies under everywhere else. The overlay has nothing to restore.
+    Graph *g = qobject_cast<Graph *>(parent());
+    const double frameW = g && g->axesBackbones()
+            ? qMax(1.0, double(axesLinewidth()) * axisDecorationScale(painter))
+            : 0.0;
+    PlotCurve::EdgeSymbolArea area(QRectF(rect).adjusted(frameW, frameW, -frameW, -frameW));
     PlotCurve::EdgeSymbolPassScope edgeScope(PlotCurve::EdgeSymbolPass::OnlyEdge, inner,
-                                             keepPainterClip);
+                                             keepPainterClip, keepPainterClip ? nullptr : &area);
     const QwtPlotItemList &items = itemList();
     for (QwtPlotItem *item : items) {
-        if (!item || !item->isVisible() || item->rtti() != QwtPlotItem::Rtti_PlotCurve)
+        if (!item || !item->isVisible())
+            continue;
+        if (!area.isEmpty())
+            redrawInFront(painter, item, map, rect, inner, &area);
+        if (item->rtti() != QwtPlotItem::Rtti_PlotCurve)
             continue;
         const PlotCurve *pc = dynamic_cast<const PlotCurve *>(item);
         if (!pc || pc->symbol().style() == QwtSymbol::NoSymbol
@@ -4905,7 +4975,8 @@ void Plot::injectSvgClipPaths(QByteArray &svg)
     nameSvgFallbackFonts(xml);
 
     static const QRegularExpression kSentinelRx(QStringLiteral(
-            "<g\\b([^>]*)fill=\"#(010203|010204)\"([^>]*)>\\s*<rect\\b([^>]*)/>\\s*</g>"));
+            "<g\\b([^>]*)fill=\"#(010203|010204)\"([^>]*)>\\s*<(rect|path)\\b([^>]*)/>\\s*</g>"));
+    static const QRegularExpression kPathRx(QStringLiteral("\\bd=\"([^\"]+)\""));
     static const QRegularExpression kXAttrRx(QStringLiteral("\\bx=\"([^\"]+)\""));
     static const QRegularExpression kYAttrRx(QStringLiteral("\\by=\"([^\"]+)\""));
     static const QRegularExpression kWAttrRx(QStringLiteral("\\bwidth=\"([^\"]+)\""));
@@ -4914,6 +4985,8 @@ void Plot::injectSvgClipPaths(QByteArray &svg)
             "transform=\"matrix\\(([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^\\)]+)\\)\""));
 
     QVector<QRectF> clipRects;
+    QString clipPaths; // of the other clips (see redrawInFront())
+    int clipPathCount = 0;
     QString out;
     out.reserve(xml.size() + 512);
     int lastPos = 0;
@@ -4931,7 +5004,7 @@ void Plot::injectSvgClipPaths(QByteArray &svg)
         lastPos = m.capturedEnd();
 
         if (m.captured(2) == QLatin1String("010203")) {
-            const QString rectAttrs = m.captured(4);
+            const QString rectAttrs = m.captured(5);
             const auto mx = kXAttrRx.match(rectAttrs);
             const auto my = kYAttrRx.match(rectAttrs);
             const auto mw = kWAttrRx.match(rectAttrs);
@@ -4954,7 +5027,15 @@ void Plot::injectSvgClipPaths(QByteArray &svg)
                 if (o1 && o2 && o3 && o4 && o5 && o6)
                     xf = QTransform(a, b, c, d, e, f);
             }
-            if (okX && okY && okW && okH && rw > 0.0 && rh > 0.0) {
+            if (m.captured(4) == QLatin1String("path")) {
+                clipPaths += QStringLiteral("<clipPath id=\"tg_plot_clip_p%1\"><path "
+                                            "clip-rule=\"nonzero\" %2 d=\"%3\"/></clipPath>\n")
+                                     .arg(QString::number(clipPathCount), mm.captured(0),
+                                          kPathRx.match(rectAttrs).captured(1));
+                out += QStringLiteral("<g clip-path=\"url(#tg_plot_clip_p%1)\">")
+                               .arg(clipPathCount++);
+                ++openDepth;
+            } else if (okX && okY && okW && okH && rw > 0.0 && rh > 0.0) {
                 const QRectF mapped = xf.mapRect(QRectF(rx, ry, rw, rh));
                 int clipIdx = -1;
                 for (int ci = 0; ci < clipRects.size(); ++ci) {
@@ -4983,7 +5064,7 @@ void Plot::injectSvgClipPaths(QByteArray &svg)
     }
     out += xml.midRef(lastPos);
 
-    if (clipRects.isEmpty()) {
+    if (clipRects.isEmpty() && clipPathCount == 0) {
         svg = out.toUtf8();
         return;
     }
@@ -5008,6 +5089,8 @@ void Plot::injectSvgClipPaths(QByteArray &svg)
                              .arg(r.width(), 0, 'f', 3)
                              .arg(r.height(), 0, 'f', 3);
     }
+
+    defsBlock += clipPaths;
 
     const int defsOpen = out.indexOf(QStringLiteral("<defs>"));
     if (defsOpen >= 0) {

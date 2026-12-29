@@ -481,6 +481,19 @@ QTransform Legend::rotation(const QPointF &centre) const
     return t;
 }
 
+QRect Legend::paintedRect(const QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
+                          const QRect &canvasRect) const
+{
+    if (!d_text)
+        return QRect();
+    const QwtMetricsMap saved = QwtPainter::metricsMap();
+    QwtPainter::setMetricsMap(d_angle % 360 != 0 ? p->device() : plot(), p->device());
+    const DrawGeometry geo = drawGeometry(xMap, yMap, canvasRect);
+    const QRect r = QwtPainter::metricsMap().layoutToDevice(geo.layoutRect);
+    QwtPainter::setMetricsMap(saved);
+    return geo.valid ? r : QRect();
+}
+
 void Legend::draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                   const QRect &canvasRect) const
 {
@@ -514,7 +527,7 @@ void Legend::draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
         return;
     }
 
-    if (p->hasClipping() && geo.intentionallyOutside)
+    if (p->hasClipping() && geo.intentionallyOutside && !PlotCurve::isRedrawing())
         p->setClipping(false);
 
     drawFrame(p, d_frame, geo.textRect);
