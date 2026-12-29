@@ -11835,6 +11835,64 @@ bool CurveMathTools::matchXRayAnode(double wavelengthAngstrom, XRayAnodeLines *o
     return true;
 }
 
+namespace {
+
+//! Child object of a graph that keeps the (hkl) labels of one pattern at their peaks.
+constexpr const char kHklPins[] = "_tg_hkl_pins";
+//! Set on the graph while one of them works: placing the labels emits modifiedGraph() again, and
+//! with a guard for each pattern they called one another over and over.
+constexpr const char kHklPinsBusy[] = "_tg_hkl_pins_busy";
+
+//! Takes away the (hkl) labels an earlier analysis put on the pattern \a curve. Those of this
+//! session are known by their ids; after an undo or in a reopened project the labels that still
+//! stand at a point of the pattern are its own.
+void removeHklLabels(Graph *g, const QwtPlotCurve *curve)
+{
+    QVariantList known;
+    for (QObject *pins : g->findChildren<QObject *>(QLatin1String(kHklPins),
+                                                    Qt::FindDirectChildrenOnly)) {
+        if (pins->property("pattern").toString() == curve->title().text()) {
+            known += pins->property("markers").toList();
+            delete pins;
+        }
+    }
+    Plot *pw = g->plotWidget();
+    const auto distance = [pw](const QwtPlotCurve *c, const QPointF &p) {
+        const QwtScaleMap xMap = pw->canvasMap(c->xAxis());
+        const QwtScaleMap yMap = pw->canvasMap(c->yAxis());
+        double best = std::numeric_limits<double>::infinity();
+        for (int i = 0; i < c->dataSize(); ++i) {
+            const double d = std::hypot(xMap.xTransform(c->x(i)) - p.x(),
+                                        yMap.xTransform(c->y(i)) - p.y());
+            if (d < best)
+                best = d;
+        }
+        return best;
+    };
+    static const QRegularExpression hkl(QStringLiteral("^\\([0-9]{3}\\)$"));
+    for (int id : g->textMarkerKeys()) {
+        Legend *label = g->textMarker(id);
+        if (!label || label == g->legend() || !hkl.match(label->text()).hasMatch())
+            continue;
+        bool own = known.contains(id);
+        if (!own && label->isAnchored()
+            && label->objectAnchor().kind == Legend::ObjectAnchor::Point) {
+            const QPointF at(pw->canvasMap(label->xAxis()).xTransform(label->xValue()),
+                             pw->canvasMap(label->yAxis()).xTransform(label->yValue()));
+            const double here = distance(curve, at);
+            own = here < 0.1 * pw->canvas()->height();
+            for (int i = 0; own && i < g->curves(); ++i) {
+                const QwtPlotCurve *other = g->curve(i);
+                own = !other || other == curve || distance(other, at) >= here;
+            }
+        }
+        if (own)
+            g->removeMarkerByKey(id);
+    }
+}
+
+} // namespace
+
 CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
         ApplicationWindow *app, Graph *g, const QString &curveTitle, double wavelengthAngstrom,
         double instrFwhmDeg, double scherrerK, const QString &crystalSystem, bool stripKAlpha2,
@@ -13224,6 +13282,8 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
     const int patternYAxis = (targetGraph->curveIndex(srcCurve) >= 0) ? srcCurve->yAxis()
                                                                        : int(QwtPlot::yLeft);
     if (Plot *pw = targetGraph->plotWidget()) {
+        if (!sysKey.isEmpty() && sysKey != QLatin1String("none"))
+            removeHklLabels(targetGraph, srcCurve);
         double maxApexRaw = *std::max_element(yRaw.begin(), yRaw.end());
         for (const InternalPeak &ipk : pks)
             maxApexRaw = std::max(maxApexRaw, ipk.rawApexY);
@@ -13348,19 +13408,25 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                 targetGraph->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
 
             if (!pins.isEmpty()) {
-                auto guard = std::make_shared<bool>(false);
+                QVariantList ids;
+                for (const HklPin &pin : pins)
+                    ids << pin.markerId;
+                auto *keeper = new QObject(targetGraph); // gone with the next run on this pattern
+                keeper->setObjectName(QLatin1String(kHklPins));
+                keeper->setProperty("pattern", srcCurve->title().text());
+                keeper->setProperty("markers", ids);
                 // The legend is re-placed only as long as nobody moved it or chose a corner.
                 const QVariant autoAnchor = targetGraph->plotWidget()->property("_toriLegendAnchor");
-                QObject::connect(targetGraph, &Graph::modifiedGraph, targetGraph,
-                                 [gPtr = QPointer<Graph>(targetGraph), syncHklPins, autoAnchor, guard]() {
-                                     if (*guard || !gPtr)
+                QObject::connect(targetGraph, &Graph::modifiedGraph, keeper,
+                                 [gPtr = QPointer<Graph>(targetGraph), syncHklPins, autoAnchor]() {
+                                     if (!gPtr || gPtr->property(kHklPinsBusy).toBool())
                                          return;
-                                     *guard = true;
+                                     gPtr->setProperty(kHklPinsBusy, true);
                                      syncHklPins();
                                      if (gPtr->isLegendVisible() && gPtr->legend() && autoAnchor.isValid()
                                          && gPtr->plotWidget()->property("_toriLegendAnchor") == autoAnchor)
                                          gPtr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
-                                     *guard = false;
+                                     gPtr->setProperty(kHklPinsBusy, false);
                                  });
             }
         }

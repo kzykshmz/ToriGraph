@@ -11,6 +11,7 @@
 #include "ApplicationWindow.h"
 #include "AutoUpdater.h"
 #include "ConfigDialog.h"
+#include "CurveMathTools.h"
 #include "Fit.h"
 #include "Legend.h"
 #include "PolynomialFit.h"
@@ -459,6 +460,97 @@ void runUpdateCheckCancelled230i()
                  "i: the check boxes of a cancelled dialog were stored");
     });
 }
+
+QString hklLabels230(Graph *g)
+{
+    QStringList texts;
+    for (int id : g->textMarkerKeys()) {
+        Legend *l = g->textMarker(id);
+        if (l && l != g->legend() && l->text().startsWith(QLatin1Char('(')))
+            texts << l->text();
+    }
+    texts.sort();
+    return texts.join(QString());
+}
+
+//! 230j: every run of the XRD analysis on a graph added a handler that placed the hkl labels. The
+//! handlers called one another: the sixth run took a minute. The labels of the earlier runs, with
+//! perhaps the wrong indices, stayed on the peaks.
+void runRepeatedXrd230j(ApplicationWindow *mw)
+{
+    Table *t = mw->newTable(QStringLiteral("Xrd230"), 601, 4);
+    for (int r = 0; r < 601; ++r) {
+        const double x = 30.0 + 0.1 * r;
+        double y = 10.0;
+        for (double c : { 38.47, 44.72, 65.10, 78.23 })
+            y += 500.0 * std::exp(-0.5 * std::pow((x - c) / 0.2, 2));
+        t->setCell(r, 0, x);
+        for (int c = 1; c < 4; ++c)
+            t->setCell(r, c, y + 700.0 * (c - 1));
+    }
+    MultiLayer *ml = mw->multilayerPlot(
+            t, QStringList({ t->colName(1), t->colName(2), t->colName(3) }), Graph::Line);
+    ml->askOnCloseEvent(false);
+    Graph *g = ml->activeGraph();
+    const auto analyze = [&](int column, const char *system) {
+        return CurveMathTools::analyzeXRD(mw, g, t->colName(column), 1.540598, 0.05, 0.9,
+                                          QString::fromLatin1(system), false, false, false)
+                .valid;
+    };
+    const QString fcc = QStringLiteral("(111)(200)(220)(311)");
+    // how often one change of the graph is announced while the labels are placed anew
+    const auto announcements = [&]() {
+        int n = 0;
+        const auto counter = QObject::connect(g, &Graph::modifiedGraph, [&n]() { ++n; });
+        emit g->modifiedGraph();
+        QObject::disconnect(counter);
+        return n;
+    };
+    check230(analyze(1, "bcc") && hklLabels230(g) != fcc, "j: setup");
+    const int once = announcements();
+    bool ok = true;
+    for (int run = 0; run < 3; ++run)
+        ok = ok && analyze(1, "fcc");
+    check230(ok && hklLabels230(g) == fcc, "j: hkl labels of an earlier run stayed on the peaks");
+    check230(announcements() == once, "j: the handlers of earlier runs are still at work");
+    check230(analyze(1, "none") && hklLabels230(g) == fcc,
+             "j: a run without indexing took the labels away");
+    for (int run = 0; run < 3; ++run)
+        ok = ok && analyze(2, "fcc") && analyze(3, "fcc");
+    const QString three = QStringLiteral("(111)(111)(111)(200)(200)(200)(220)(220)(220)"
+                                         "(311)(311)(311)");
+    check230(ok && hklLabels230(g) == three, "j: each pattern keeps its own hkl labels");
+    check230(announcements() <= 3 * once, "j: the handlers of the patterns call one another");
+
+    // One label dragged by the user, one with a text of the user's.
+    Legend *dragged = nullptr, *renamed = nullptr;
+    for (int id : g->textMarkerKeys()) {
+        Legend *l = g->textMarker(id);
+        if (l->text() == QLatin1String("(111)") && l->yValue() < 700.0)
+            dragged = l;
+        else if (l->text() == QLatin1String("(200)") && l->yValue() < 700.0)
+            renamed = l;
+    }
+    check230(dragged && renamed, "j: labels of the first pattern");
+    if (dragged && renamed) {
+        dragged->setOriginCoord(50.0, 300.0);
+        renamed->setText(QStringLiteral("(200) Al"));
+        check230(analyze(1, "fcc")
+                         && hklLabels230(g)
+                                 == QStringLiteral("(111)(111)(111)(200)(200)(200)(200) Al"
+                                                   "(220)(220)(220)(311)(311)(311)"),
+                 "j: a moved label is replaced, a text of the user's is not");
+    }
+
+    // A copy (as after an undo or in a reopened project) knows the labels by their place only.
+    MultiLayer *copy = qobject_cast<MultiLayer *>(mw->clone(ml));
+    if (copy)
+        copy->askOnCloseEvent(false);
+    g = copy ? copy->activeGraph() : nullptr;
+    const QString before = g ? hklLabels230(g) : QString();
+    check230(g && before.size() > fcc.size() && analyze(2, "fcc") && hklLabels230(g) == before,
+             "j: hkl labels of a copied graph were doubled");
+}
 } // namespace
 
 int runSuite230ReviewAppStartup(ApplicationWindow *mw)
@@ -476,6 +568,7 @@ int runSuite230ReviewAppStartup(ApplicationWindow *mw)
     runPresetNotes230g(mw);
     runOldTranslations230h(mw);
     runUpdateCheckCancelled230i();
+    runRepeatedXrd230j(mw);
 
     if (g230Failures == 0)
         std::cout << "[PASS] Suite 230 passed.\n";
