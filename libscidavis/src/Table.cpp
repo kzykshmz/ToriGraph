@@ -4235,6 +4235,8 @@ bool Table::pasteGrid(QList<QStringList> grid, bool transposed, const CopiedCell
 
     int pastedRows = grid.size();
     int pastedCols = maxCols;
+    const QVector<bool> pointGroups =
+            AsciiTableImportFilter::pointGroupedColumns(grid, pastedCols);
     const QVector<bool> decimalComma =
             AsciiTableImportFilter::decimalCommaColumns(grid, pastedCols);
     if (pastedRows <= 0 || pastedCols <= 0)
@@ -4856,6 +4858,7 @@ bool Table::pasteGrid(QList<QStringList> grid, bool transposed, const CopiedCell
             textCells = 0;
             for (int r = 0; r < dataRowCount; ++r) {
                 const QString &cellStr = cells.at(r);
+                const QString trimmed = cellStr.trimmed();
                 double val = 0.0;
                 if (copied && copiedCell(dataStartRow + r, c).kind == CopiedCells::Number
                     && std::isfinite(copiedCell(dataStartRow + r, c).value)) {
@@ -4863,7 +4866,10 @@ bool Table::pasteGrid(QList<QStringList> grid, bool transposed, const CopiedCell
                     ++numCells;
                 } else if (isMissingToken(cellStr)) {
                     invalid[r] = true;
-                } else if (parseTableDoubleToken(cellStr, val, decimalComma.value(c))
+                } else if (((pointGroups.value(c)
+                             && AsciiTableImportFilter::parseGroupedNumber(
+                                     trimmed.constData(), trimmed.size(), true, val))
+                            || parseTableDoubleToken(trimmed, val, decimalComma.value(c)))
                            && !std::isnan(val) && std::isfinite(val)) {
                     values[r] = val;
                     ++numCells;

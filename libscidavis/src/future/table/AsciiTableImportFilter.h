@@ -221,6 +221,7 @@ public:
         double largestSmall = 0.0; //!< largest size of the whole numbers below 1000
         double smallestGrouped = std::numeric_limits<double>::infinity();
         bool point = false; //!< a number with a decimal point (not with `decimalComma`)
+        int refusedCells = 0; //!< cells with the group separator as the decimal mark
     };
     //! Are the "1,010" cells of each column grouped numbers? They are if a cell of the column
     //! shows the other mark as the decimal mark. Otherwise a cell with the group separator as the
@@ -230,6 +231,13 @@ public:
     //! "850" beside "1,010", but not "1" beside "2,345".
     static QVector<bool> groupedColumns(const QVector<GroupedNumbers> &found, bool decimalComma,
                                         bool semicolons);
+    //! Columns whose "1.096" cells are 1096 although the numbers are read with decimal points:
+    //! at least two cells of the file are decimal commas, and the column shows it as above.
+    //! `found` was filled without `decimalComma`, `foundPoint` with it.
+    static QVector<bool> pointGroupedColumns(const QVector<GroupedNumbers> &found,
+                                             const QVector<GroupedNumbers> &foundPoint);
+    //! The same for pasted cells.
+    static QVector<bool> pointGroupedColumns(const QList<QStringList> &rows, int cols);
     //! What a script is told about "1,010" cells left empty because their meaning is not clear.
     static QString undecidedGroupsNotice(const QString &column, int cells, const QString &example);
     //! True for a plain number that overflows a double ("1e400"): the import reads it as a

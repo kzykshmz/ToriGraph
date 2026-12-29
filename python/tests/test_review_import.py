@@ -87,6 +87,68 @@ def test_other_commas_are_not_taken_for_thousands(
         assert got == want
 
 
+def _de(v: float, digits: int) -> str:
+    return f"{v:,.{digits}f}".translate({44: 46, 46: 44})
+
+
+@pytest.mark.parametrize("how", ["file", "paste"])
+@pytest.mark.parametrize("sep", [";", "\t"])
+@pytest.mark.parametrize("time", [False, True])
+def test_point_groups_beside_decimal_commas(
+    tg_app: tg.Session, tmp_path: Path, how: str, sep: str, time: bool
+) -> None:
+    """R14-regr13-1: 959, 1.096 fell to 1.096, or the file was cut at the decimal commas."""
+    rows = [["Zeit (s)", "Kraft (N)", "Weg (mm)"]]
+    rows += [[_de(0.1 * k, 1), _de(137 * k, 0), _de(0.02 * k, 2)] for k in range(60)]
+    text = "".join(sep.join(r if time else r[1:]) + "\n" for r in rows)
+    if how == "file":
+        path = tmp_path / ("a.csv" if sep == ";" else "a.txt")
+        path.write_text(text, encoding="utf-8")
+        table = tg_app.import_csv(path)
+    else:
+        table = tg_app.paste_tsv(text, name="PointGroups")
+    data = table.get_data_dict()
+    assert list(data) == (["Zeit", "Kraft", "Weg"] if time else ["Kraft", "Weg"])
+    assert data["Kraft"] == [137 * k for k in range(60)]
+    if sep == ";":
+        assert data["Weg"] == pytest.approx([0.02 * k for k in range(60)])
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        # nothing tells whether 1.234 is 1.234 or 1234: the texts stay
+        ("a;b\n0,5;1.234\n0,6;1.345\n0,7;1.456\n", ["1.234", "1.345", "1.456"]),
+        # ',' groups and decimal points
+        ("a;b\n1,250;1.500\n1,350;1.600\n1,450;1.700\n", [1.5, 1.6, 1.7]),
+        ("a;b\n0,5;0.950\n0,6;1.050\n0,7;1.150\n", [0.95, 1.05, 1.15]),
+        # a single mistyped comma
+        ("a\tb\n1\t100\n1,5\t200\n2\t1.345\n", [100, 200, 1.345]),
+    ],
+)
+@pytest.mark.parametrize("how", ["file", "paste"])
+def test_other_points_are_not_taken_for_thousands(
+    tg_app: tg.Session, tmp_path: Path, text: str, want: Any, how: str
+) -> None:
+    if how == "file":
+        assert _csv(tg_app, tmp_path / "a.csv", text)[1][2] == want
+    else:
+        assert tg_app.paste_tsv(text, name="Points").get_column(1) == want
+
+
+@pytest.mark.parametrize("how", ["file", "paste"])
+def test_cells_left_empty_for_an_unclear_point_are_reported(
+    tg_app: tg.Session, tmp_path: Path, how: str
+) -> None:
+    text = "t;n\n" + "".join(f"{k},5;{1500 + k}\n" for k in range(20)) + "20,5;1.520\n"
+    with pytest.warns(UserWarning, match=r"Column 'n': 1 cell\(s\) such as '1\.520'"):
+        if how == "file":
+            got = _csv(tg_app, tmp_path / "a.csv", text)[1][2]
+        else:
+            got = tg_app.paste_tsv(text, name="Unclear").get_column(1)
+    assert got == [1500 + k for k in range(20)] + [None]
+
+
 def test_cells_left_empty_for_an_unclear_comma_are_reported(
     tg_app: tg.Session, tmp_path: Path
 ) -> None:

@@ -2531,38 +2531,60 @@ bool firstRecordIsData(const QVector<QVector<ParsedCsvCell>> &records, bool deci
     return false;
 }
 
-//! Per column: the number of cells that may hold thousands separators ("1,010") and whether they
-//! are read as such numbers (AsciiTableImportFilter::groupedColumns()).
-QVector<QPair<int, bool>> groupedNumberColumns(const QVector<QVector<ParsedCsvCell>> &records,
-                                               int firstRow, int cols, bool decimalComma,
-                                               bool semicolons)
+//! How the cells of a column that may hold thousands separators ("1,010") are read
+//! (AsciiTableImportFilter::groupedColumns(), pointGroupedColumns()).
+struct GroupedColumn
 {
-    QVector<QPair<int, bool>> out(cols, { 0, false });
+    int cells = 0;
+    bool grouped = false; //!< they are such numbers
+    bool point = false; //!< '.' is the separator
+    bool unclearPoints = false; //!< "1.234" in a ';' file with decimal commas: no number
+};
+
+QVector<GroupedColumn> groupedNumberColumns(const QVector<QVector<ParsedCsvCell>> &records,
+                                            int firstRow, int cols, bool decimalComma,
+                                            bool semicolons)
+{
+    QVector<GroupedColumn> out(cols);
     auto trimmedCell = [](const ParsedCsvCell &cell) { return cell.value.trimmed(); };
     double v = 0.0;
-    bool any = false;
+    bool any = false, anyComma = false, anyPoint = false;
     for (int r = firstRow; r < records.size() && !any; ++r) {
         for (const ParsedCsvCell &cell : records.at(r)) {
             const QString text = trimmedCell(cell);
             any = any
                     || AsciiTableImportFilter::parseGroupedNumber(text.constData(), text.size(),
                                                                   decimalComma, v);
+            anyComma = anyComma || text.contains(QLatin1Char(','));
+            anyPoint = anyPoint
+                    || AsciiTableImportFilter::parseGroupedNumber(text.constData(), text.size(),
+                                                                  true, v);
+            any = any || (anyComma && anyPoint);
         }
     }
     if (!any)
         return out;
-    QVector<AsciiTableImportFilter::GroupedNumbers> found(cols);
+    QVector<AsciiTableImportFilter::GroupedNumbers> found(cols), foundPoint(cols);
     for (int r = firstRow; r < records.size(); ++r) {
         const QVector<ParsedCsvCell> &rec = records.at(r);
         for (int c = 0; c < rec.size() && c < cols; ++c) {
             const QString text = trimmedCell(rec.at(c));
             found[c].add(text.constData(), text.size(), decimalComma);
+            if (!decimalComma)
+                foundPoint[c].add(text.constData(), text.size(), true);
         }
     }
     const QVector<bool> grouped =
             AsciiTableImportFilter::groupedColumns(found, decimalComma, semicolons);
-    for (int c = 0; c < cols; ++c)
-        out[c] = { found.at(c).cells, grouped.at(c) };
+    const QVector<bool> pointGrouped =
+            AsciiTableImportFilter::pointGroupedColumns(found, foundPoint);
+    for (int c = 0; c < cols; ++c) {
+        out[c].cells = found.at(c).cells;
+        out[c].grouped = grouped.at(c) || pointGrouped.at(c);
+        out[c].point = decimalComma || pointGrouped.at(c);
+        out[c].unclearPoints = decimalComma && semicolons && found.at(c).cells > 0
+                && !grouped.at(c) && !found.at(c).refused;
+    }
     return out;
 }
 
@@ -2627,14 +2649,16 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
     }
 
     // "1,010.5": which columns hold numbers with thousands separators (as in the GUI import)
-    const QVector<QPair<int, bool>> grouped = convertNumeric
+    const QVector<GroupedColumn> grouped = convertNumeric
             ? groupedNumberColumns(records, dataStartIdx, maxCols, decimalComma, semicolons)
-            : QVector<QPair<int, bool>>(maxCols);
+            : QVector<GroupedColumn>(maxCols);
     auto parseCell = [&](int c, const QString &trimmed, double &out) {
-        return (grouped.at(c).second
-                && AsciiTableImportFilter::parseGroupedNumber(trimmed.constData(), trimmed.size(),
-                                                              decimalComma, out))
-                || parseImportNumber(trimmed, decimalComma, out);
+        const GroupedColumn &g = grouped.at(c);
+        if ((g.grouped || g.unclearPoints)
+            && AsciiTableImportFilter::parseGroupedNumber(trimmed.constData(), trimmed.size(),
+                                                          g.point, out))
+            return g.grouped;
+        return parseImportNumber(trimmed, decimalComma, out);
     };
 
     for (int c = 0; c < maxCols; ++c) {
@@ -2944,15 +2968,15 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                 }
             }
         }
-        if (warnings && !decimalComma && grouped.at(c).first > 0 && !grouped.at(c).second
-            && col->columnMode() == SciDAVis::ColumnMode::Numeric) {
+        if (warnings && (!decimalComma || grouped.at(c).unclearPoints) && grouped.at(c).cells > 0
+            && !grouped.at(c).grouped && col->columnMode() == SciDAVis::ColumnMode::Numeric) {
             for (int r = 0; r < dataRowCount; ++r) {
                 const QString text = records.at(dataStartIdx + r).value(c).value.trimmed();
                 double v = 0.0;
-                if (AsciiTableImportFilter::parseGroupedNumber(text.constData(), text.size(), false,
-                                                               v)) {
+                if (AsciiTableImportFilter::parseGroupedNumber(text.constData(), text.size(),
+                                                               decimalComma, v)) {
                     *warnings << AsciiTableImportFilter::undecidedGroupsNotice(
-                            t->colLabel(dstCol), grouped.at(c).first, text);
+                            t->colLabel(dstCol), grouped.at(c).cells, text);
                     break;
                 }
             }
@@ -7493,7 +7517,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             populateDelimitedRecordsIntoTable(
                     t, records, maxCols, hasHeader, false, unitsRowHint, convertNumeric, startRow,
                     startCol, assignDesigs,
-                    decimalComma, /*keepExistingColumnTypes=*/true, &pasteWarnings);
+                    decimalComma, /*keepExistingColumnTypes=*/true, &pasteWarnings,
+                    sep == QStringLiteral(";"));
         }
         for (int c = startCol; c < std::min(t->numCols(), startCol + maxCols); ++c)
             d_app->updateCurves(t, fullColumnName(t, c));
