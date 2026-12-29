@@ -134,7 +134,8 @@ public:
     //! Remembered in the same way: the fill (Window) of a layer or its canvas.
     static void setFillColor(QWidget *w, const QColor &c);
     void setCanvasBackground(const QColor &c);
-    //! True if any line of \a text has markup. Qt::mightBeRichText() reads the first line only.
+    //! True if \a text has markup anywhere. Qt::mightBeRichText() looks at the first "<" only,
+    //! which can be a character of the text ("0.1 < <i>x</i>").
     static bool hasRichText(const QString &text);
     //! \a text with its line breaks as "<br>", as the titles are drawn.
     static QString richTextHtml(const QString &text);

@@ -849,6 +849,8 @@ public slots:
     QStringList enabledTickLabels();
     void setEnabledTickLabels(const QStringList &list);
     void setTickLabelsOnAxis(int axis, bool on);
+    //! Keeps the legend inside the frame, or in the room beside it, after an entry was renamed.
+    void fitLegendAfterRename();
     //! Keep the title of the colour bar on \a axis in step with a title typed on the axis.
     void storeColorBarTitle(int axis, const QString &title);
     bool hasTickLabelsOnAxis(int axis) const;

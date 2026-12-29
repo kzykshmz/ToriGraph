@@ -874,7 +874,7 @@ bool hasSameAxisTickCollision(Graph *g, Plot *plt, int ax)
             continue;
         const double px = double(plt->transform(ax, tv));
         const QSizeF lsz = qtLbl.textSize(axFont);
-        const bool isRichLbl = Qt::mightBeRichText(qtLbl.text());
+        const bool isRichLbl = Plot::hasRichText(qtLbl.text());
         const double tw = (isRichLbl && rotDeg == 0)
                 ? std::max(1.0, lsz.width() - 8.0)
                 : lsz.width();
@@ -1292,7 +1292,7 @@ QString wrapTitleTextBalanced(const QString &rawTitle, const QFont &font, int ma
         || clean.contains(QLatin1String("<br"), Qt::CaseInsensitive)) {
         return rawTitle;
     }
-    const bool isRich = Qt::mightBeRichText(clean);
+    const bool isRich = Plot::hasRichText(clean);
     if (measureTitleSingleLineWidth(clean, font, isRich) <= maxWidthPx)
         return rawTitle;
 
@@ -2345,7 +2345,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             plainTxt = plainTxt.trimmed();
                             maxChars = std::max(maxChars, plainTxt.size());
                             const QSizeF lsz = qtLbl.textSize(axFont);
-                            const bool isRichLbl = Qt::mightBeRichText(qtLbl.text());
+                            const bool isRichLbl = Plot::hasRichText(qtLbl.text());
                             const double effW = (isRichLbl && g->labelsRotation(ax) == 0)
                                     ? std::max(1.0, lsz.width() - 8.0)
                                     : lsz.width();
@@ -5100,6 +5100,10 @@ void harmonizeFitCurveLabelsOnGraph(Graph *g, int curvesBefore, bool hadJapanese
                         : yFull;
                 if (Column *colY = dc->table()->column(colShort)) {
                     colY->setComment(explicitLabel);
+                    // The long name goes before the comment when the legend is written anew
+                    // (undo, redo, reopening): the column of a peak fit has one.
+                    if (!colY->longName().trimmed().isEmpty())
+                        colY->setLongName(explicitLabel);
                     QString safeCol = explicitLabel;
                     safeCol.replace(QRegularExpression(QStringLiteral("[\\s,;()\\[\\]/\\\\]+")),
                                     QStringLiteral("_"));

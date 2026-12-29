@@ -646,22 +646,64 @@ void restoreInkColors(QWidget *w)
 }
 } // namespace
 
+namespace {
+//! The markup in a text: a tag of HTML (group 1: "/" of an end tag, group 2: its name), a comment
+//! or a declaration. Every other "<" is a character of the text: "p < 0.05", "<111>", "<c+a>",
+//! and also "<a>" (a crystal direction), which means nothing in HTML without an attribute.
+const QRegularExpression &markupRx()
+{
+    static const QRegularExpression rx(
+            QStringLiteral("<(/?)(a(?!\\s*/?>)|(?<=/)a|address|b|big|blockquote|body|br|caption|center|"
+                           "cite|code|dd|del|dfn|div|dl|dt|em|font|h[1-6]|head|hr|html|i|img|ins|kbd|"
+                           "li|link|mark|meta|nobr|ol|p|pre|qt|s|samp|script|small|span|strike|"
+                           "strong|style|sub|sup|table|tbody|td|tfoot|th|thead|title|tr|tt|u|ul|var)"
+                           "(?:/|\\s(?=\\s*/?>|[^<>]*=|\\s*nowrap)"
+                           "(?:[^<>\"']|\"[^\"]*\"|'[^']*')*+)?>"
+                           "|<!--.*?-->|<!doctype[^>]*>|<\\?xml[^>]*>"),
+            QRegularExpression::CaseInsensitiveOption
+                    | QRegularExpression::DotMatchesEverythingOption);
+    return rx;
+}
+} // namespace
+
 bool Plot::hasRichText(const QString &text)
 {
-    if (Qt::mightBeRichText(text))
-        return true;
-    if (!text.contains(QLatin1Char('<')))
+    if (text.contains(QLatin1Char('<'))) {
+        QRegularExpressionMatchIterator it = markupRx().globalMatch(text);
+        while (it.hasNext()) {
+            const QRegularExpressionMatch m = it.next();
+            if (m.capturedLength(2) > 0 && m.capturedLength(1) == 0)
+                return true;
+        }
+    }
+    // "&lt;" before any "<" of its line also makes a text rich, see Qt::mightBeRichText().
+    if (!text.contains(QLatin1String("&lt;")))
         return false;
     const QStringList lines = text.split(QLatin1Char('\n'));
-    return std::any_of(lines.cbegin(), lines.cend(),
-                       [](const QString &line) { return Qt::mightBeRichText(line); });
+    return std::any_of(lines.cbegin(), lines.cend(), [](const QString &line) {
+        const int entity = line.indexOf(QLatin1String("&lt;"));
+        return entity >= 0 && !line.leftRef(entity).contains(QLatin1Char('<'));
+    });
 }
 
 QString Plot::richTextHtml(const QString &text)
 {
-    if (!text.contains(QLatin1Char('\n')))
-        return text;
     QString html = text;
+    if (text.contains(QLatin1Char('<'))) {
+        html.clear();
+        const auto addText = [&](int from, int to) {
+            html += text.mid(from, to - from).replace(QLatin1Char('<'), QLatin1String("&lt;"));
+        };
+        int pos = 0;
+        QRegularExpressionMatchIterator it = markupRx().globalMatch(text);
+        while (it.hasNext()) {
+            const QRegularExpressionMatch m = it.next();
+            addText(pos, m.capturedStart());
+            html += m.captured();
+            pos = m.capturedEnd();
+        }
+        addText(pos, text.size());
+    }
     html.replace(QLatin1Char('\n'), QLatin1String("<br>"));
     return html;
 }

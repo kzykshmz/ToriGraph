@@ -1102,7 +1102,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             const QSizeF lsz = qtLbl.textSize(axFont);
                             // QwtRichTextEngine wraps HTML tick labels (e.g. "10<sup>-3</sup>")
                             // in a QTextDocument whose default 4 px documentMargin is blank space.
-                            const bool isRichLbl = Qt::mightBeRichText(qtLbl.text());
+                            const bool isRichLbl = Plot::hasRichText(qtLbl.text());
                             const double tw = (isRichLbl && std::abs(rotDeg) == 0)
                                     ? std::max(1.0, lsz.width() - 8.0)
                                     : lsz.width();

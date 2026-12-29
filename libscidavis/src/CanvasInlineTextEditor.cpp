@@ -357,24 +357,31 @@ QString CanvasInlineTextEditor::htmlToOriginRichText(const QString &html)
         return html;
 
     QString out = html;
-    auto replaceTagPair = [&out](const QString &tag, const QString &escPrefix) {
-        const QRegularExpression rx(
-                QStringLiteral("<%1>(.*?)</%1>").arg(tag),
-                QRegularExpression::CaseInsensitiveOption
-                        | QRegularExpression::DotMatchesEverythingOption);
+    // "\\b(a))" would end at the first ")": a tag around a single parenthesis, as in "<b>a)</b>",
+    // stays as it is (normalizeOriginRichText() passes tags through).
+    const auto fitsInParens = [](const QString &content) {
+        return findMatchingParen(QLatin1Char('(') + content + QLatin1Char(')'), 0)
+                == content.size() + 1;
+    };
+    auto replaceTagPair = [&](const QString &tag, const QString &escPrefix) {
         // Repeat from innermost outward to handle nested formatting tags cleanly.
         const QRegularExpression innerRx(
                 QStringLiteral("<%1>((?:(?!</?%1>).)*)</%1>").arg(tag),
                 QRegularExpression::CaseInsensitiveOption
                         | QRegularExpression::DotMatchesEverythingOption);
+        int pos = 0;
         while (true) {
-            const QRegularExpressionMatch m = innerRx.match(out);
+            const QRegularExpressionMatch m = innerRx.match(out, pos);
             if (!m.hasMatch())
                 break;
+            if (!fitsInParens(m.captured(1))) {
+                pos = m.capturedEnd(0);
+                continue;
+            }
             out.replace(m.capturedStart(0), m.capturedLength(0),
                         escPrefix + QLatin1Char('(') + m.captured(1) + QLatin1Char(')'));
+            pos = 0; // the tag around this one
         }
-        Q_UNUSED(rx);
     };
 
     replaceTagPair(QStringLiteral("sup"), QStringLiteral("\\+"));
@@ -393,11 +400,18 @@ QString CanvasInlineTextEditor::htmlToOriginRichText(const QString &html)
     static const QRegularExpression colorAttrRx(
             QStringLiteral("color\\s*=\\s*[\"']([^\"']+)[\"']"),
             QRegularExpression::CaseInsensitiveOption);
+    int fontPos = 0;
     while (true) {
-        const QRegularExpressionMatch m = fontRx.match(out);
+        const QRegularExpressionMatch m = fontRx.match(out, fontPos);
         if (!m.hasMatch())
             break;
         const QString attrs = m.captured(1);
+        // "size" and other attributes have no escape: such a tag stays, too
+        if (!fitsInParens(m.captured(2))
+            || !QString(attrs).remove(faceAttrRx).remove(colorAttrRx).trimmed().isEmpty()) {
+            fontPos = m.capturedEnd(0);
+            continue;
+        }
         QString repl = m.captured(2);
         const QRegularExpressionMatch fm = faceAttrRx.match(attrs);
         const QRegularExpressionMatch cm = colorAttrRx.match(attrs);
@@ -406,6 +420,7 @@ QString CanvasInlineTextEditor::htmlToOriginRichText(const QString &html)
         if (fm.hasMatch())
             repl = QStringLiteral("\\f:%1(%2)").arg(fm.captured(1), repl);
         out.replace(m.capturedStart(0), m.capturedLength(0), repl);
+        fontPos = 0;
     }
 
     return out;

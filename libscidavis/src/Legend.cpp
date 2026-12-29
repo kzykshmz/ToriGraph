@@ -273,8 +273,6 @@ int safeLegendTransform(const QwtScaleMap &map, double val, int fallback)
 QwtText Legend::cellLabelText(const QwtScaleMap &xMap, const QwtScaleMap &yMap) const
 {
     auto makeText = [this](QString s, const QFont &f) {
-        if (Qt::mightBeRichText(s))
-            s.replace(QLatin1Char('\n'), QLatin1String("<br>"));
         QwtText t(s);
         t.setFont(f);
         t.setColor(d_text->color());

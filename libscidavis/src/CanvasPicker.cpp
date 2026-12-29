@@ -308,7 +308,7 @@ bool looksLikeHtmlLabel(const QString &s)
 {
     static const QRegularExpression entityRe(
             QStringLiteral("&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);"));
-    return Qt::mightBeRichText(s) || s.contains(entityRe);
+    return Plot::hasRichText(s) || s.contains(entityRe);
 }
 
 // Status-bar text is plain: strip tags and decode entities instead of showing raw HTML.
@@ -316,14 +316,14 @@ QString toPlainStatusText(const QString &s)
 {
     if (!looksLikeHtmlLabel(s))
         return s;
-    return QTextDocumentFragment::fromHtml(s).toPlainText().simplified();
+    return QTextDocumentFragment::fromHtml(Plot::richTextHtml(s)).toPlainText().simplified();
 }
 
 // Rich-text tooltip fragment: keep markup that is already HTML (no double escaping),
 // escape plain text so "<" / "&" in ordinary names render literally.
 QString toTooltipHtmlFragment(const QString &s)
 {
-    return looksLikeHtmlLabel(s) ? s : s.toHtmlEscaped();
+    return looksLikeHtmlLabel(s) ? Plot::richTextHtml(s) : s.toHtmlEscaped();
 }
 } // namespace
 

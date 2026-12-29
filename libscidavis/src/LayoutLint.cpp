@@ -602,7 +602,7 @@ QVector<TextElement> collectElements(MultiLayer *ml, QRect *pageOut)
                     continue;
                 // QwtRichTextEngine wraps HTML tick labels (e.g. "10<sup>-3</sup>") in a
                 // QTextDocument whose default 4 px documentMargin is blank whitespace on all sides.
-                const bool isRichLbl = Qt::mightBeRichText(lbl.text());
+                const bool isRichLbl = Plot::hasRichText(lbl.text());
                 if (isRichLbl) {
                     const int maxInset = (std::abs(sd->labelRotation()) < 1e-3) ? 4 : 2;
                     const int insetX = qMin(maxInset, qMax(0, (br.width() - 4) / 2));
@@ -1700,7 +1700,7 @@ void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml)
                     continue;
                 const double px = double(plt->transform(ax, v));
                 const QSizeF lsz = lbl.textSize(axFont);
-                const bool isRich = Qt::mightBeRichText(lbl.text());
+                const bool isRich = Plot::hasRichText(lbl.text());
                 const double w = isRich ? qMax(1.0, lsz.width() - 8.0) : lsz.width();
                 cands.append({ v, px, 0.5 * w, linkedTickRoundnessRank(v, span), ti });
             }
