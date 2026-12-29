@@ -1239,6 +1239,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
     pruneDeadLinks();
 
     QString resolvedSrc = srcCurveTitle;
+    resolvedSrc.remove(rowIndexColumn()); // "X:Y" of worksheet input: an empty X
     Table *effSrcTable = srcTable;
     if (g) {
         // A source curve that cannot be found is an error; never fall back to another curve.
@@ -3634,9 +3635,10 @@ void RecalcManager::notifyColumnRenamed(const QString &tblName, const QString &o
             }
         }
         if (changed)
-            lnk.srcCurveTitle = QStringLiteral("%1:%2").arg(
-                    lnk.params.value(QStringLiteral("xCol")).toString(),
-                    lnk.params.value(QStringLiteral("yCol")).toString());
+            lnk.srcCurveTitle = QStringLiteral("%1:%2")
+                                        .arg(lnk.params.value(QStringLiteral("xCol")).toString(),
+                                             lnk.params.value(QStringLiteral("yCol")).toString())
+                                        .remove(rowIndexColumn());
     }
 }
 
@@ -4338,7 +4340,7 @@ bool RecalcManager::readTableXYData(Table *t, const QString &xColName, const QSt
         const int xi = t->colIndex(xColName);
         xCol = (xi >= 0) ? t->column(xi) : t->column(xColName);
     }
-    if (!xCol) {
+    if (!xCol && xColName != rowIndexColumn()) {
         const int yIdx = (yi >= 0) ? yi : t->colIndex(yCol->name());
         const int autoXi = (yIdx >= 0) ? t->colX(yIdx) : -1;
         if (autoXi >= 0)
@@ -4832,6 +4834,7 @@ void XFunctionDialogFrame::addToLayout(QVBoxLayout *parentLayout, QWidget *setti
             &XFunctionDialogFrame::onTableChanged);
     connect(d_xcol_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) {
+                updatePlotResultCheck();
                 updateRangeFromCurrentSelection();
                 emit inputSelectionChanged();
             });
@@ -4880,6 +4883,7 @@ void XFunctionDialogFrame::initializeInput(Graph *g, Table *activeTbl)
         populateTablesAndCols(activeTbl);
         updateRangeFromCurrentSelection();
     }
+    updatePlotResultCheck();
 }
 
 void XFunctionDialogFrame::setActiveCurveName(const QString &curveName)
@@ -4932,7 +4936,7 @@ void XFunctionDialogFrame::onTableChanged(int)
     if (!t)
         return;
 
-    d_xcol_combo->addItem(tr("(Row Index)"), QString());
+    d_xcol_combo->addItem(tr("(Row Index)"), RecalcManager::rowIndexColumn());
     int defaultXIdx = 0;
     int defaultYIdx = -1;
     const QStringList selY = t->selectedYColumns();
@@ -4975,6 +4979,7 @@ void XFunctionDialogFrame::onTableChanged(int)
         }
     }
     d_xcol_combo->setCurrentIndex(defaultXIdx);
+    updatePlotResultCheck();
 
     const int maxRows = std::max(1, t->numRows());
     d_row_from->setRange(1, maxRows);
@@ -5221,7 +5226,25 @@ void XFunctionDialogFrame::setOutputDestination(OutputDestination dest)
 
 bool XFunctionDialogFrame::plotResultToGraph() const
 {
-    return d_plot_result_check ? d_plot_result_check->isChecked() : d_default_plot_result;
+    if (!d_plot_result_check)
+        return d_default_plot_result;
+    return d_plot_result_check->isChecked()
+            && d_plot_result_check->isEnabledTo(d_plot_result_check->parentWidget());
+}
+
+void XFunctionDialogFrame::setPlotsWorksheetInput(bool on)
+{
+    d_plots_worksheet = on;
+    updatePlotResultCheck();
+}
+
+void XFunctionDialogFrame::updatePlotResultCheck()
+{
+    // A curve has an X column: a result over the row numbers cannot be drawn either.
+    if (d_plot_result_check)
+        d_plot_result_check->setEnabled(
+                d_graph
+                || (d_plots_worksheet && selectedXColumnName() != RecalcManager::rowIndexColumn()));
 }
 
 void XFunctionDialogFrame::setPlotResultToGraph(bool on)
@@ -5245,7 +5268,8 @@ void XFunctionDialogFrame::writeCommonTheme(QVariantMap &map) const
 {
     map.insert(QStringLiteral("recalcMode"), int(selectedRecalcMode()));
     map.insert(QStringLiteral("outputDestination"), int(outputDestination()));
-    map.insert(QStringLiteral("plotResult"), plotResultToGraph());
+    map.insert(QStringLiteral("plotResult"),
+               d_plot_result_check ? d_plot_result_check->isChecked() : d_default_plot_result);
     map.insert(QStringLiteral("writeToLog"), writeToLog());
 }
 
@@ -5352,6 +5376,7 @@ LinearFitXDialog::LinearFitXDialog(ApplicationWindow *app, Graph *g, Table *t, Q
     setLay->addWidget(d_summary_box_check);
 
     d_frame->addToLayout(mainLay, gbSet);
+    d_frame->setPlotsWorksheetInput(true);
     d_frame->initializeInput(g, t);
 
     QDialogButtonBox *btns =
@@ -5417,9 +5442,11 @@ void LinearFitXDialog::accept()
     if (!g && wantPlot && srcTbl) {
         const QString yCol = d_frame->selectedYColumnName();
         if (!yCol.isEmpty()) {
+            const QString prefix = srcTbl->name() + QLatin1Char('_');
             MultiLayer *ml = d_app->multilayerPlot(
-                    srcTbl, QStringList() << (srcTbl->name() + QLatin1Char('_') + yCol),
-                    Graph::Scatter, d_frame->selectedStartRow(), d_frame->selectedEndRow());
+                    srcTbl, QStringList() << (prefix + yCol), Graph::Scatter,
+                    d_frame->selectedStartRow(), d_frame->selectedEndRow(),
+                    prefix + d_frame->selectedXColumnName());
             if (ml)
                 g = ml->activeGraph();
             newGraphStep.reset(new ScopedMultiLayerUndoStep(ml, tr("Fit Curve")));

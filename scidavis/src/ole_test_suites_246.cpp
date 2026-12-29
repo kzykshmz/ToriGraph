@@ -9,15 +9,20 @@
 
 #include "ApplicationWindow.h"
 #include "Graph.h"
+#include "InterpolationDialog.h"
 #include "MultiLayer.h"
 #include "PlotCurve.h"
+#include "PolynomFitDialog.h"
 #include "RecalcEngine.h"
+#include "SmoothCurveDialog.h"
 #include "Table.h"
 #include "TableStatistics.h"
 #include "future/core/Project.h"
 #include "future/core/column/Column.h"
 #include "future/table/future_Table.h"
 
+#include <QCheckBox>
+#include <QComboBox>
 #include <QElapsedTimer>
 #include <QSpinBox>
 #include <QTemporaryDir>
@@ -389,6 +394,97 @@ void rowStatistics246(ApplicationWindow *w)
     pump246(20);
     check246(sums() == "5:5 6:6 10:10", "246e: both undone: " + sums());
 }
+
+// 246f: the Linear Fit dialog uses the X column that was chosen, with and without a graph
+void fitColumns246(ApplicationWindow *w)
+{
+    Table *t = w->newTable(w->generateUniqueName(QStringLiteral("F246")), 12, 3);
+    for (int r = 0; r < 12; ++r) {
+        t->setCell(r, 0, 2.0 * (r + 1));
+        t->setCell(r, 1, 10 * (r + 1) + r % 2);
+        t->setCell(r, 2, 3 * (r + 1));
+    }
+    t->setColName(0, "X");
+    t->setColName(1, "X2");
+    t->setColName(2, "Y");
+    RecalcManager *rm = RecalcManager::instance(w);
+    const auto fit = [&](const QString &x, bool plot) {
+        const QList<MyWidget *> before = w->windowsList();
+        auto *dlg = new LinearFitXDialog(w, nullptr, t, w);
+        auto *xCol = dlg->findChild<QComboBox *>(QStringLiteral("xfXColCombo_LinearFit"));
+        auto *yCol = dlg->findChild<QComboBox *>(QStringLiteral("xfYColCombo_LinearFit"));
+        auto *box = dlg->findChild<QCheckBox *>(QStringLiteral("xfPlotResultCheck_LinearFit"));
+        yCol->setCurrentIndex(yCol->findText(QStringLiteral("Y")));
+        xCol->setCurrentIndex(x.isEmpty() ? 0 : xCol->findText(x));
+        check246(box->isEnabled() == !x.isEmpty(), "246f: 'Plot Result Curve on Graph' for X = '" + x + "'");
+        if (plot)
+            box->click();
+        dlg->accept();
+        delete dlg;
+        pump246(20);
+        QString sheets, graphs;
+        for (MyWidget *win : w->windowsList()) {
+            if (before.contains(win))
+                continue;
+            if (auto *sheet = qobject_cast<Table *>(win))
+                sheets += values246(sheet);
+            if (auto *ml = qobject_cast<MultiLayer *>(win))
+                graphs += " graph " + xs246(ml->activeGraph()->curve(0));
+        }
+        return sheets + graphs;
+    };
+    const QString x2 = fit("X2", false);
+    check246(x2.contains(QLatin1String("0.29931")), "246f: X2: " + x2);
+    check246(!x2.contains("graph"), "246f: a graph without the tick");
+    const QString x2Graph = fit("X2", true);
+    check246(x2Graph == x2 + " graph 10 21 30 41 50 61 70 81 90 101 110 121", "246f: X2 with a graph: " + x2Graph);
+    const QString row = fit(QString(), false);
+    check246(fit("X", false).contains(QLatin1String("1.5")) && row.contains(QLatin1String("3 "))
+                     && !row.contains(QLatin1String("1.5")),
+             "246f: row index: " + row);
+    // the row index is kept by the recalculation
+    Table *sheet = rm->linkResultTable(rm->linkIds().at(rm->linkIds().size() - 2));
+    t->setCell(0, 0, 2.5);
+    pump246(20);
+    rm->recalculateAll();
+    pump246(20);
+    check246(values246(sheet) == row, "246f: row index, recalculated: " + values246(sheet));
+}
+
+// 246g: 'Plot Result Curve on Graph' is not offered where a worksheet result has no graph
+void plotBox246(ApplicationWindow *w)
+{
+    Table *t = table246(w, 20);
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    for (bool graph : { false, true }) {
+        Graph *g = graph ? ml->activeGraph() : nullptr;
+        Table *src = graph ? nullptr : t;
+        PolynomFitDialog poly(w);
+        SmoothCurveDialog smooth(SmoothFilter::Average, w);
+        InterpolationDialog interp(w);
+        if (graph) {
+            poly.setGraph(g);
+            smooth.setGraph(g);
+            interp.setGraph(g);
+        } else {
+            poly.setSourceTable(t);
+            smooth.setSourceTable(t);
+            interp.setSourceTable(t);
+        }
+        IntegrationXDialog integ(w, g, src, w);
+        DifferentiationXDialog diff(w, g, src, w);
+        LinearFitXDialog line(w, g, src, w);
+        for (QDialog *d : std::initializer_list<QDialog *>{ &poly, &smooth, &interp, &integ, &diff, &line }) {
+            QCheckBox *box = nullptr;
+            for (QCheckBox *c : d->findChildren<QCheckBox *>()) {
+                if (c->objectName().startsWith(QLatin1String("xfPlotResultCheck_")))
+                    box = c;
+            }
+            check246(box && box->isEnabled() == (graph || d == &line),
+                     QStringLiteral("246g: %1, %2").arg(d->windowTitle(), graph ? "graph" : "worksheet"));
+        }
+    }
+}
 } // namespace
 
 int runSuite246ReviewAnalyses(ApplicationWindow *mw)
@@ -405,6 +501,8 @@ int runSuite246ReviewAnalyses(ApplicationWindow *mw)
             rowStatistics246(win.w);
         }
         worksheetLink246(win.w);
+        fitColumns246(win.w);
+        plotBox246(win.w);
     }
     if (g246Failures == 0)
         std::cout << "[PASS] Suite 246 passed.\n";

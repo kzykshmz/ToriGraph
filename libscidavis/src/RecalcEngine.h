@@ -182,6 +182,9 @@ public:
     //! Store the part of the curve chosen with the graph's data selectors as the X range of a
     //! link; without such a selection the range stays automatic.
     static void storeSelectedRange(Graph *g, const QString &curveTitle, QVariantMap &params);
+    //! X column name that stands for the row numbers (never the name of a column). An empty name
+    //! means the X column of the Y column, as in links saved for "(Row Index)" before.
+    static QString rowIndexColumn() { return QStringLiteral("\001rows"); }
     //! Shared helper to read numeric/DateTime X,Y pairs from a Table without creating a Graph.
     static bool readTableXYData(Table *t, const QString &xColName, const QString &yColName,
                                 int startRow, int endRow, double xFrom, double xTo, bool sortByX,
@@ -364,6 +367,7 @@ public:
     //! False (with a message) when the graph or worksheet of the dialog no longer exists.
     bool checkInput();
     QString selectedCurveName() const;
+    //! The short name, or RecalcManager::rowIndexColumn() for "(Row Index)".
     QString selectedXColumnName() const;
     QString selectedYColumnName() const;
     int selectedStartRow() const;
@@ -390,6 +394,9 @@ public:
     void setOutputDestination(OutputDestination dest);
     bool plotResultToGraph() const;
     void setPlotResultToGraph(bool on);
+    //! The dialog can draw the result of worksheet input on a new graph; without this the
+    //! check box is only offered for a curve of a graph.
+    void setPlotsWorksheetInput(bool on);
     bool writeToLog() const;
     void setWriteToLog(bool on);
 
@@ -423,6 +430,7 @@ private slots:
 private:
     void refreshThemeCombo();
     void populateTablesAndCols(Table *preferredTbl);
+    void updatePlotResultCheck();
     void applyRangeDisplay(double lo, double hi);
 
     QString d_tool_id;
@@ -432,6 +440,7 @@ private:
     bool d_show_range = true;
     bool d_show_plot_check = true;
     bool d_default_plot_result = true;
+    bool d_plots_worksheet = false;
 
     QComboBox *d_theme_combo = nullptr;
     QComboBox *d_recalc_combo = nullptr;

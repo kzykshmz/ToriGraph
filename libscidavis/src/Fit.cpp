@@ -41,6 +41,7 @@
 #include "Script.h"
 #include "NonLinearFit.h"
 #include "PolynomialFit.h"
+#include "RecalcEngine.h"
 #include "MultiPeakFit.h"
 #include "ExponentialFit.h"
 #include "SigmoidalFit.h"
@@ -3180,7 +3181,7 @@ bool Fit::setDataFromTable(Table *t, const QString &xColName, const QString &yCo
     if (!xColName.isEmpty()) {
         const int xi = t->colIndex(xColName);
         xCol = (xi >= 0) ? t->column(xi) : t->column(xColName);
-        if (!xCol) {
+        if (!xCol && xColName != RecalcManager::rowIndexColumn()) {
             const int autoXi = t->colX(yi >= 0 ? yi : t->colIndex(yCol->name()));
             if (autoXi >= 0)
                 xCol = t->column(autoXi);
