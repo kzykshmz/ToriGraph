@@ -1442,6 +1442,58 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
         check224(lo && lo->text() != "-4", "224s: the entry went to another axis");
     }
 
+    // 224t: edits of a script while graphs are sent to PowerPoint with the preset for slides are
+    // refused, not accepted and undone with the preset.
+    {
+        Win224 win;
+        QTemporaryDir dir;
+        Table *t = table224(win.w, "S224Send", { "X", "Y" }, 4, { { 1, 2, 3, 4 }, { 1, 4, 2, 5 } });
+        MultiLayer *ml = plot224(win.w, t, "Y")->multiLayerParent();
+        pump224(40);
+        win.w->markProjectSaved();
+        QStringList accepted;
+        int refused = 0, calls = 0;
+        bool sending = false;
+        QTimer script;
+        QObject::connect(&script, &QTimer::timeout, win.w, [&]() {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                sending = false;
+                box->reject(); // never "Open"
+            } else if (QDialog *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                dlg->findChild<QLineEdit *>("pptxPath")->setText(dir.filePath("deck.pptx"));
+                dlg->findChild<QCheckBox *>("pptxApplyPreset")->setChecked(true);
+                sending = true;
+                dlg->accept();
+            } else if (sending && calls < 20) {
+                const QString note = QString("note%1").arg(calls++);
+                const QJsonObject r = win.rpc("graph.add_text",
+                                              { { "graph", ml->name() }, { "text", note },
+                                                { "x", 2 }, { "y", 3 } });
+                if (r.contains("result"))
+                    accepted << note;
+                else if (r["error"].toObject()["code"].toInt() == -32003)
+                    ++refused;
+            }
+        });
+        script.start(0);
+        win.w->setHeadlessMode(false);
+        qApp->setProperty("torigraph_noninteractive", false);
+        ToriGraphPptx::sendGraphsToPowerPoint(win.w);
+        qApp->setProperty("torigraph_noninteractive", true);
+        win.w->setHeadlessMode(true);
+        script.stop();
+        const QString now = ml->saveToString(QString());
+        for (const QString &note : accepted)
+            check224(now.contains(note), qPrintable("224t: accepted and undone: " + note));
+        check224(refused > 0 && refused + accepted.size() == calls,
+                 qPrintable(QString("224t: %1 calls, %2 refused").arg(calls).arg(refused)));
+        const QJsonObject after = win.rpc("graph.add_text", { { "graph", ml->name() },
+                                                              { "text", "later" }, { "x", 2 },
+                                                              { "y", 3 } });
+        check224(after.contains("result") && win.w->isWindowModified(),
+                 "224t: calls are served again after the export");
+    }
+
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
     if (g224Failures == 0)
         std::cout << "[PASS] Suite 224 passed.\n";

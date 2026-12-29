@@ -6752,6 +6752,13 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
                 QStringLiteral("Server busy (re-entrant RPC): another RPC request is still being "
                                "processed. Retry after the previous call completes."));
     }
+    if (d_app && d_app->isRpcHeld()) {
+        throw RpcDispatchException(
+                -32003,
+                QStringLiteral("Server busy: ToriGraph is sending graphs to PowerPoint. Retry '%1' "
+                               "when the export has finished.")
+                        .arg(method));
+    }
     // A dialog or context menu the user has open waits in the middle of a command that goes on
     // with its window afterwards; so does an import that shows its progress.
     if (rpcDeletesExistingObjects(method, params)) {
