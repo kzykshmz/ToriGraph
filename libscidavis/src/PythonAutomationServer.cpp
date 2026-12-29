@@ -5230,7 +5230,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                              "g.add_arrow(%1, %2, %3, %4, color=%5, width=%6, end_arrow=%7, start_arrow=%8, style=%9, head_length=%10, head_angle=%11, filled=%12%13)")
                              .arg(pyFormatNum(p1.x()), pyFormatNum(p1.y()), pyFormatNum(p2.x()),
                                   pyFormatNum(p2.y()), pyColor(am->color()))
-                             .arg(std::max(1, am->width()))
+                             .arg(pyFormatNum(am->widthF()))
                              .arg(pyBool(am->hasEndArrow()), pyBool(am->hasStartArrow()),
                                   pyEscapeStr(penStyleStr(am->style())))
                              .arg(am->headLength())

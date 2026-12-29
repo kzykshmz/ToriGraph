@@ -1385,6 +1385,14 @@ void Graph::showAxis(int axis, AxisType type, const QString &formatInfo, Table *
     if (!labelsOn)
         sclDraw->enableComponent(QwtAbstractScaleDraw::Labels, false);
     else {
+        // Names that no column gives (groups of a box plot, typed categories) stay as they are.
+        const bool keepNames = type == AxisType::Txt && axisType[axis] == type
+                && axesFormatInfo[axis] == formatInfo
+                && (!d_custom_category_labels[axis].isEmpty() || !table || !table->column(formatInfo));
+        if (!keepNames) { // or Undo and the project file would bring them back
+            d_custom_category_labels[axis].clear();
+            d_category_column_texts[axis].clear();
+        }
         switch (type) {
         case AxisType::Numeric:
             setLabelsNumericFormat(axis, format, prec, formula);
@@ -1401,10 +1409,7 @@ void Graph::showAxis(int axis, AxisType type, const QString &formatInfo, Table *
             setLabelsDateTimeFormat(axis, type, formatInfo);
             break;
         case AxisType::Txt:
-            // Names that no column gives (groups of a box plot, typed categories) stay as they are.
-            if (axisType[axis] == type && axesFormatInfo[axis] == formatInfo
-                && (!d_custom_category_labels[axis].isEmpty() || !table
-                    || !table->column(formatInfo)))
+            if (keepNames)
                 sclDraw->enableComponent(QwtAbstractScaleDraw::Labels, true);
             else
                 setLabelsTextFormat(axis, table, formatInfo);

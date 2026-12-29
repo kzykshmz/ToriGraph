@@ -9,10 +9,13 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "ArrowMarker.h"
 #include "AxesDialog.h"
 #include "FormatPainter.h"
 #include "Graph3D.h"
 #include "GraphInspectorDock.h"
+#include "ImageDialog.h"
+#include "ImageMarker.h"
 #include "Matrix.h"
 #include "Plot3DDialog.h"
 #include "PlotDialog.h"
@@ -1576,6 +1579,410 @@ void journalPageAndFonts236()
     }
 }
 
+//! The ink on the canvas of \a g in parts of its area (\a red: only the red ink), and the box of the
+//! ink darker than pure red, i.e. of the label of a red reference line, in parts of the canvas.
+struct Ink236
+{
+    double amount = 0.0;
+    QRectF label;
+};
+
+Ink236 ink236(Graph *g, bool red)
+{
+    QWidget *canvas = g->plotWidget()->canvas();
+    QImage img(canvas->size(), QImage::Format_RGB32);
+    img.fill(Qt::white); // seen where the canvas is transparent
+    canvas->render(&img);
+    QRect box;
+    double sum = 0.0;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            const QRgb p = img.pixel(x, y);
+            const int redness = qMax(0, qRed(p) - qGreen(p));
+            sum += (red ? redness : 255 - qGray(p)) / 255.0;
+            if (redness > 76 && qRed(p) <= 245)
+                box |= QRect(x, y, 1, 1);
+        }
+    }
+    Ink236 ink;
+    ink.amount = sum / qMax(1, img.width() * img.height());
+    ink.label = QRectF(double(box.x()) / img.width(), double(box.y()) / img.height(),
+                       double(box.width()) / img.width(), double(box.height()) / img.height());
+    return ink;
+}
+
+// 236x: reference lines, histograms and the frames of polar and ternary plots grow with the page
+// zoom like the rest of the graph.
+void pageZoom236(ApplicationWindow *w)
+{
+    const auto page = [&](MultiLayer *ml) {
+        ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+        if (Legend *leg = ml->activeGraph()->legend())
+            leg->setVisible(false);
+        w->activateSubWindow(ml);
+        pump236();
+        return ml;
+    };
+    const auto zoomed = [](MultiLayer *ml, double zoom) {
+        ml->setPageZoom(zoom);
+        pump236();
+        check236(qAbs(ml->activeGraph()->plotWidget()->displayFontScale() - zoom) < 1e-6,
+                 QStringLiteral("236x: the page zoom is not %1").arg(zoom));
+    };
+    const auto compare = [&](const QString &what, MultiLayer *ml, bool red, bool place) {
+        Graph *g = ml->activeGraph();
+        zoomed(ml, 1.0);
+        const Ink236 one = ink236(g, red);
+        check236(one.amount > 0.0, QStringLiteral("236x: no %1").arg(what));
+        for (double zoom : { 1.6, 3.0 }) {
+            zoomed(ml, zoom);
+            const Ink236 big = ink236(g, red);
+            const double ratio = big.amount / one.amount;
+            check236(ratio > 0.85 && ratio < 1.18,
+                     QStringLiteral("236x: %1: at %2 there is %3 times the ink").arg(what).arg(zoom).arg(ratio));
+            if (place)
+                check236(qAbs(big.label.left() - one.label.left()) < 0.03
+                                 && qAbs(big.label.top() - one.label.top()) < 0.03
+                                 && qAbs(big.label.width() - one.label.width()) < 0.04
+                                 && qAbs(big.label.height() - one.label.height()) < 0.03,
+                         QStringLiteral("236x: %1: at %2 it is at %3 %4, %5 x %6, not at %7 %8, %9 x %10")
+                                 .arg(what).arg(zoom).arg(big.label.x()).arg(big.label.y())
+                                 .arg(big.label.width()).arg(big.label.height()).arg(one.label.x())
+                                 .arg(one.label.y()).arg(one.label.width()).arg(one.label.height()));
+        }
+    };
+
+    QVector<double> ys;
+    for (int i = 1; i <= 21; ++i)
+        ys << i * i / 4.0;
+    Table *t = table236(w, { ys });
+    for (int orientation : { 0, 1 }) {
+        for (bool label : { false, true }) {
+            MultiLayer *ml = page(w->multilayerPlot(t, { t->colName(1) }, Graph::Line));
+            ml->activeGraph()->curve(0)->setPen(QPen(Qt::black, 1.0));
+            Graph::ReferenceLineSpec line;
+            line.orientation = orientation;
+            line.value = orientation == 0 ? 75.0 : 8.0;
+            line.color = QColor(255, 0, 0);
+            line.style = Qt::SolidLine;
+            line.width = 8.0; // one pixel more or less does not matter
+            if (label)
+                line.label = QStringLiteral("Yield 75 MPa");
+            ml->activeGraph()->addReferenceLine(line);
+            compare(QStringLiteral("reference line %1, label %2").arg(orientation).arg(label), ml,
+                    true, label);
+        }
+    }
+
+    MultiLayer *bars = page(w->multilayerPlot(t, { t->colName(1) }, Graph::Histogram));
+    if (QwtPlotCurve *c = bars->activeGraph()->curve(0)) {
+        c->setBrush(Qt::NoBrush);
+        c->setPen(QPen(QColor(255, 0, 0), 6.0));
+    }
+    compare(QStringLiteral("histogram"), bars, true, false);
+
+    MultiLayer *polar = page(w->multilayerPlot(t, { t->colName(1) }, Graph::Line));
+    polar->activeGraph()->setupPolarPlot({ 0, 60, 120, 180 }, { 1, 2, 3, 4 }, QStringLiteral("P"), false);
+    MultiLayer *ternary = page(w->multilayerPlot(t, { t->colName(1) }, Graph::Line));
+    ternary->activeGraph()->setupTernaryPlot(QStringLiteral("Al"), QStringLiteral("Zn"), QStringLiteral("Mg"));
+    for (MultiLayer *ml : { polar, ternary }) {
+        for (int i = 0; i < ml->activeGraph()->curves(); ++i)
+            ml->activeGraph()->curve(i)->setVisible(false);
+        compare(ml == polar ? QStringLiteral("polar plot") : QStringLiteral("ternary plot"), ml, false, false);
+    }
+}
+
+// 236y: a copied arrow, image or text has the same size on the page in the graph it is pasted
+// into, also when that one is shown at another zoom, and an arrow keeps its whole line style.
+void pasteAtOtherZoom236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 0, 20, 40, 60, 80, 100 } });
+    const auto graph = [&](double zoom) {
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+        w->activateSubWindow(ml);
+        ml->setPageZoom(zoom);
+        pump236();
+        return ml->activeGraph();
+    };
+    Graph *from = graph(1.6);
+    ArrowMarker arrow;
+    arrow.setStartPoint(2, 30);
+    arrow.setEndPoint(4, 50);
+    QPen pen(QColor(200, 0, 0), 1.5, Qt::CustomDashLine, Qt::SquareCap, Qt::RoundJoin);
+    pen.setDashPattern({ 5, 2, 1, 2 });
+    pen.setCosmetic(false);
+    arrow.setLinePen(pen);
+    from->addArrow(&arrow);
+    QImage img(60, 40, QImage::Format_ARGB32);
+    img.fill(Qt::blue);
+    ImageMarker *im = from->addImage(img);
+    im->setRect(100, 80, 96, 64);
+    Legend text(from->plotWidget());
+    text.setText(QStringLiteral("note"));
+    text.setOrigin(QPoint(160, 200));
+    const long textId = from->insertTextMarker(&text);
+
+    for (double zoom : { 1.0, 1.6, 2.5 }) {
+        Graph *to = graph(zoom);
+        const double k = zoom / 1.6;
+        const QString what = QStringLiteral("236y: at %1: ").arg(zoom);
+        const auto paste = [&](long key) {
+            from->setSelectedMarker(key);
+            const QList<long> keys = to->pasteCopiedMarkers(from->captureSelectedMarkers());
+            check236(keys.size() == 1, what + QStringLiteral("nothing pasted"));
+            return keys.value(0, -1);
+        };
+        const auto closeTo = [](const QPoint &a, const QPointF &b) {
+            return qAbs(a.x() - b.x()) <= 1.01 && qAbs(a.y() - b.y()) <= 1.01;
+        };
+        ArrowMarker *a = from->arrow(from->lineMarkerKeys().first());
+        ArrowMarker *b = to->arrow(paste(from->lineMarkerKeys().first()));
+        const QPoint d0 = a->endPoint() - a->startPoint(), d1 = b->endPoint() - b->startPoint();
+        check236(closeTo(d1, QPointF(d0) * k), what + QStringLiteral("arrow of %1 x %2 px became %3 x %4 px")
+                                                           .arg(d0.x()).arg(d0.y()).arg(d1.x()).arg(d1.y()));
+        check236(closeTo(b->startPoint(), QPointF(a->startPoint()) * k + QPointF(15, 15)),
+                 what + QStringLiteral("the arrow is at another place"));
+        check236(b->linePen() == a->linePen(), what + QStringLiteral("the line of the arrow changed"));
+
+        ImageMarker *c = from->imageMarker(from->imageMarkerKeys().first());
+        ImageMarker *d = to->imageMarker(paste(from->imageMarkerKeys().first()));
+        const QSize s0 = c->rect().size(), s1 = d->rect().size();
+        check236(closeTo(QPoint(s1.width(), s1.height()), QPointF(s0.width(), s0.height()) * k),
+                 what + QStringLiteral("image of %1 x %2 px became %3 x %4 px")
+                                .arg(s0.width()).arg(s0.height()).arg(s1.width()).arg(s1.height()));
+
+        Legend *e = from->textMarker(textId);
+        Legend *f = to->textMarker(paste(textId));
+        check236(closeTo(f->rect().topLeft(), QPointF(e->rect().topLeft()) * k + QPointF(15, 15)),
+                 what + QStringLiteral("the text is at another place"));
+
+        // "Copy format" of an arrow
+        to->addArrow(&arrow);
+        ArrowMarker *plain = to->arrow(to->lineMarkerKeys().last());
+        plain->setLinePen(QPen(Qt::black, 1.0));
+        Graph::GraphSelection sel;
+        sel.kind = Graph::GraphSelection::ArrowAnnotation;
+        sel.primaryId = from->lineMarkerKeys().first();
+        FormatPainter *painter = FormatPainter::instance();
+        check236(painter->pickUp(from, sel), what + QStringLiteral("no arrow format"));
+        sel.primaryId = to->lineMarkerKeys().last();
+        check236(painter->applyTo(to, sel), what + QStringLiteral("the arrow format does not fit"));
+        check236(plain->linePen() == a->linePen(), what + QStringLiteral("the pasted arrow format differs"));
+    }
+}
+
+// 236z: OK in the geometry dialog, with nothing changed, gives back the geometry it was opened
+// with, also outside the page and larger than 2000 px.
+void imageGeometry236(ApplicationWindow *w)
+{
+    for (const QRect &r : { QRect(20, 30, 200, 100), QRect(-120, -45, 300, 90), QRect(-5000, 6000, 5200, 2600) }) {
+        ImageDialog d(w);
+        QRect got;
+        QObject::connect(&d, &ImageDialog::setGeometry,
+                         [&](int x, int y, int width, int height) { got = QRect(x, y, width, height); });
+        d.setOrigin(r.topLeft());
+        d.setSize(r.size());
+        QMetaObject::invokeMethod(&d, "accept");
+        check236(got == r, QStringLiteral("236z: %1 %2, %3 x %4 became %5 %6, %7 x %8")
+                                   .arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())
+                                   .arg(got.x()).arg(got.y()).arg(got.width()).arg(got.height()));
+    }
+    ImageDialog d(w);
+    d.setOrigin(QPoint(10, 10));
+    d.setSize(QSize(100, 100));
+    int negative = 0;
+    for (QSpinBox *b : d.findChildren<QSpinBox *>())
+        negative += b->minimum() < 0;
+    check236(negative == 2, QStringLiteral("236z: a negative position cannot be typed"));
+
+    // The fields of the inspector do not change an image that is larger than their usual range.
+    Table *t = table236(w, { { 1, 2, 3, 4 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    QImage img(60, 40, QImage::Format_ARGB32);
+    img.fill(Qt::blue);
+    ImageMarker *im = g->addImage(img);
+    im->setRect(-2500, -2600, 6000, 5000);
+    Graph::GraphSelection sel;
+    sel.kind = Graph::GraphSelection::ImageAnnotation;
+    sel.primaryId = g->imageMarkerKeys().first();
+    g->setCurrentSelection(sel, false);
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabLegend);
+    QVector<QSpinBox *> boxes;
+    for (QSpinBox *b : dock->findChildren<QSpinBox *>())
+        if (b->suffix() == QLatin1String(" px") && b->isVisible())
+            boxes << b;
+    const QRect before = im->rect();
+    check236(boxes.size() == 4, QStringLiteral("236z: %1 fields for the image").arg(boxes.size()));
+    if (boxes.size() == 4) {
+        boxes.at(0)->setValue(boxes.at(0)->value() + 7);
+        pump236();
+        const QRect after = im->rect();
+        check236(after == before.translated(7, 0),
+                 QStringLiteral("236z: inspector, X + 7: %1 %2, %3 x %4 became %5 %6, %7 x %8")
+                         .arg(before.x()).arg(before.y()).arg(before.width()).arg(before.height())
+                         .arg(after.x()).arg(after.y()).arg(after.width()).arg(after.height()));
+    }
+}
+
+// 236aa: the fill of a curve keeps its share of the opacity, whatever is typed on the way.
+void opacityKeepsFill236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 1, 2, 3, 4 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    QwtPlotCurve *c = g->curve(0);
+    c->setPen(QPen(QColor(200, 0, 0), 2.0));
+    c->setBrush(QBrush(QColor(200, 0, 0, 65)));
+    Graph::GraphSelection sel;
+    sel.kind = Graph::GraphSelection::Curve;
+    sel.primaryId = 0;
+    g->setCurrentSelection(sel, false);
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabCurve);
+    QSpinBox *box = field236<QSpinBox>(dock, "InspectorCurveOpacity");
+    if (!box)
+        return;
+    const auto typed = [&](const QString &digits) {
+        QLineEdit *ed = box->findChild<QLineEdit *>();
+        const int steps = ml->undoStack()->count();
+        ed->selectAll();
+        for (const QChar &ch : digits) {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_0 + ch.digitValue(), Qt::NoModifier, QString(ch));
+            QApplication::sendEvent(box, &press);
+            pump236(10);
+        }
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
+        QApplication::sendEvent(box, &enter);
+        pump236();
+        check236(ml->undoStack()->count() <= steps + 1, QStringLiteral("236aa: more than one step"));
+    };
+    const auto check = [&](const QString &what, int line, int fill) {
+        const QwtPlotCurve *now = g->curve(0);
+        check236(now->pen().color().alpha() == line && now->brush().color().alpha() == fill,
+                 QStringLiteral("236aa: %1: line %2, fill %3").arg(what)
+                         .arg(now->pen().color().alpha()).arg(now->brush().color().alpha()));
+    };
+    typed(QStringLiteral("50"));
+    check(QStringLiteral("50"), 127, 32);
+    typed(QStringLiteral("100"));
+    check(QStringLiteral("50, 100"), 255, 65);
+    typed(QStringLiteral("0"));
+    check(QStringLiteral("0"), 0, 0);
+    typed(QStringLiteral("100"));
+    check(QStringLiteral("0, 100"), 255, 65);
+    for (int v : { 5, 1, 0, 1, 5, 100 }) // the arrows of the box
+        box->setValue(v);
+    check(QStringLiteral("steps to 0 and back"), 255, 65);
+    // A fill changed in between is the new one.
+    typed(QStringLiteral("50"));
+    g->curve(0)->setBrush(QBrush(QColor(200, 0, 0, 128)));
+    typed(QStringLiteral("100"));
+    check(QStringLiteral("another fill at 50"), 255, 255);
+}
+
+// 236ab: the texts of the boxes to tick on the Curve page fit into the panel as it opens.
+void curvePageTexts236(ApplicationWindow *w)
+{
+    Table *t = table236(w, { { 1, 2, 3, 4 } });
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::LineSymbols);
+    Graph::GraphSelection sel;
+    sel.kind = Graph::GraphSelection::Curve;
+    sel.primaryId = 0;
+    ml->activeGraph()->setCurrentSelection(sel, false);
+    GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabCurve);
+    // as the program shows it: below the object manager, which is narrower
+    const bool managerMode = dock->isOriginProObjectManagerMode();
+    dock->setOriginProObjectManagerMode(true);
+    dock->switchToInspectorPage(GraphInspectorDock::PageTabCurve);
+    pump236();
+    // the part of the box inside all the widgets around it
+    const auto shown = [](QWidget *b) {
+        QRect r = b->rect();
+        for (QWidget *p = b->parentWidget(); p && !p->isWindow(); p = p->parentWidget()) {
+            const QPoint at = b->mapTo(p, QPoint(0, 0));
+            const QRect seen = r.translated(at) & p->rect().adjusted(0, -100000, 0, 100000);
+            r = seen.translated(-at);
+        }
+        return r.width();
+    };
+    int seen = 0;
+    for (QCheckBox *b : dock->findChildren<QCheckBox *>()) {
+        if (!b->isVisible() || b->text().isEmpty())
+            continue;
+        ++seen;
+        check236(qMin(b->width(), shown(b)) >= b->sizeHint().width(),
+                 QStringLiteral("236ab: '%1' needs %2 px and has %3").arg(b->text())
+                         .arg(b->sizeHint().width()).arg(shown(b)));
+    }
+    check236(seen > 0, QStringLiteral("236ab: no boxes"));
+    dock->setOriginProObjectManagerMode(managerMode);
+}
+
+// 236ac: names given to an axis do not come back after another source of the labels was chosen.
+void oldNamesGone236(ApplicationWindow *w)
+{
+    Table *words = w->newTable(w->generateUniqueName(QStringLiteral("Words236")), 3, 2);
+    words->setColumnType(0, SciDAVis::ColumnMode::Text);
+    words->setText(0, 0, QStringLiteral("one"));
+    words->setText(1, 0, QStringLiteral("two"));
+    words->setText(2, 0, QStringLiteral("three"));
+    const int x = QwtPlot::xBottom;
+    enum { Column, Numeric, Header, Inspector, Cases };
+    for (int bars : { 0, 1 }) {
+        for (int c = 0; c < Cases; ++c) {
+            Table *t = table236(w, { { 5, 6, 7 } });
+            MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, bars ? Graph::VerticalBars : Graph::Line);
+            Graph *g = ml->activeGraph();
+            g->setCategoryLabels(x, { QStringLiteral("asRolled"), QStringLiteral("T6"), QStringLiteral("T7") });
+            Plot *p = g->plotWidget();
+            const auto show = [&](Graph::AxisType type, const QString &info, Table *source) {
+                g->showAxis(x, type, info, source, true, p->getMajorTicksType()[x], p->getMinorTicksType()[x],
+                            true, g->axisColor(x), p->axisLabelFormat(x), p->axisLabelPrecision(x),
+                            g->labelsRotation(x), 0, QString(), g->axisNumbersColor(x));
+            };
+            const auto shown = [&](Graph *of) {
+                QStringList l;
+                for (int i = 1; i <= 3; ++i)
+                    l << label236(of, x, i);
+                return l.join(QLatin1Char('|'));
+            };
+            const QString before = ml->captureUndoSnapshot();
+            if (c == Column)
+                show(Graph::AxisType::Txt, words->colName(0), words);
+            else if (c == Numeric)
+                show(Graph::AxisType::Numeric, QString(), nullptr);
+            else if (c == Header)
+                show(Graph::AxisType::ColHeader, words->name(), words);
+            else {
+                GraphInspectorDock *dock = dock236(w, ml, GraphInspectorDock::PageTabAxis);
+                selectAxis236(dock, x);
+                for (QComboBox *cb : dock->findChildren<QComboBox *>()) {
+                    const int at = cb->findData(words->colName(0));
+                    if (at >= 0 && cb->findData(QStringLiteral("__custom__")) >= 0) {
+                        cb->setCurrentIndex(at);
+                        emit cb->activated(at);
+                    }
+                }
+            }
+            pump236();
+            const QString chosen = shown(ml->activeGraph());
+            const QString what = QStringLiteral("236ac: bars %1, case %2: ").arg(bars).arg(c);
+            check236(!chosen.contains(QLatin1String("T6")), what + QStringLiteral("the names stay: ") + chosen);
+            if (c != Inspector)
+                ml->pushUndoSnapshot(QStringLiteral("labels"), before);
+            ml->undoStack()->undo();
+            pump236();
+            g = ml->activeGraph();
+            check236(shown(g).contains(QLatin1String("T6")), what + QStringLiteral("Undo: ") + shown(g));
+            ml->undoStack()->redo();
+            pump236();
+            g = ml->activeGraph();
+            check236(shown(g) == chosen, what + QStringLiteral("%1 is %2 after Undo and Redo").arg(chosen, shown(g)));
+        }
+    }
+}
+
 } // namespace
 
 int runSuite236ReviewInspector(ApplicationWindow *mw)
@@ -1614,6 +2021,14 @@ int runSuite236ReviewInspector(ApplicationWindow *mw)
         logBreak236(w);
         pastedAxisColour236(w);
         titlesOfHiddenSheets236(w);
+        if (lang == QLatin1String("en")) { // no texts of the language in these two
+            pageZoom236(w);
+            pasteAtOtherZoom236(w);
+        }
+        imageGeometry236(w);
+        opacityKeepsFill236(w);
+        curvePageTexts236(w);
+        oldNamesGone236(w);
         w->savedProject();
         w->setOleEmbeddedMode(true);
         delete w;

@@ -2333,9 +2333,12 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                     if (cv->brush().style() != Qt::NoBrush) {
                         // A fill that is more transparent than the line stays so.
                         QColor bc = cv->brush().color();
-                        bc.setAlpha(prevAlpha > 0
-                                            ? qBound(0, qRound(double(bc.alpha()) * alpha / prevAlpha), 255)
-                                            : alpha);
+                        FillShare &kept = d_fill_shares[cv];
+                        if (kept.line != prevAlpha || kept.fill != bc.alpha())
+                            kept.share = prevAlpha > 0 ? double(bc.alpha()) / prevAlpha : 1.0;
+                        bc.setAlpha(qBound(0, qRound(alpha * kept.share), 255));
+                        kept.line = alpha;
+                        kept.fill = bc.alpha();
                         QBrush b = cv->brush(); // keeps the pattern
                         b.setColor(bc);
                         cv->setBrush(b);

@@ -1812,7 +1812,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
             aObj[QStringLiteral("start_arrow")] = am->hasStartArrow();
             aObj[QStringLiteral("end_arrow")] = am->hasEndArrow();
             aObj[QStringLiteral("color")] = am->color().name(QColor::HexRgb);
-            aObj[QStringLiteral("width")] = am->width();
+            aObj[QStringLiteral("width")] = am->widthF();
             aObj[QStringLiteral("style")] = int(am->style());
             arrowsArr.append(aObj);
         }

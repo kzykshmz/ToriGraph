@@ -1699,10 +1699,15 @@ void GraphInspectorDock::syncLegendControls()
             QSignalBlocker by(d_spin_img_y);
             QSignalBlocker bw(d_spin_img_w);
             QSignalBlocker bh(d_spin_img_h);
-            d_spin_img_x->setValue(r.x());
-            d_spin_img_y->setValue(r.y());
-            d_spin_img_w->setValue(qMax(4, r.width()));
-            d_spin_img_h->setValue(qMax(4, r.height()));
+            // Any image is shown as it is: a change of one field writes all four.
+            const auto show = [](QSpinBox *box, int v) {
+                box->setRange(qMin(box->minimum(), v), qMax(box->maximum(), v));
+                box->setValue(v);
+            };
+            show(d_spin_img_x, r.x());
+            show(d_spin_img_y, r.y());
+            show(d_spin_img_w, qMax(4, r.width()));
+            show(d_spin_img_h, qMax(4, r.height()));
         } else if (d_lbl_img_filename) {
             d_lbl_img_filename->setText(tr("File: (none)"));
             d_lbl_img_filename->setToolTip(QString());

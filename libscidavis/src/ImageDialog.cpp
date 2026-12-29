@@ -38,11 +38,11 @@ ImageDialog::ImageDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, 
 
     QGroupBox *gb1 = new QGroupBox(tr("Origin"));
     boxX = new QSpinBox();
-    boxX->setRange(0, 2000);
+    boxX->setRange(-2000, 4000);
     boxX->setSuffix(tr(" pixels"));
 
     boxY = new QSpinBox();
-    boxY->setRange(0, 2000);
+    boxY->setRange(-2000, 4000);
     boxY->setSuffix(tr(" pixels"));
 
     QGridLayout *gl1 = new QGridLayout(gb1);
@@ -54,11 +54,11 @@ ImageDialog::ImageDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, 
 
     QGroupBox *gb2 = new QGroupBox(tr("Size"));
     boxWidth = new QSpinBox();
-    boxWidth->setRange(1, 2000);
+    boxWidth->setRange(1, 4000);
     boxWidth->setSuffix(tr(" pixels"));
 
     boxHeight = new QSpinBox();
-    boxHeight->setRange(1, 2000);
+    boxHeight->setRange(1, 4000);
     boxHeight->setSuffix(tr(" pixels"));
 
     QGridLayout *gl2 = new QGridLayout(gb2);
@@ -97,18 +97,27 @@ ImageDialog::ImageDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, 
     connect(buttonCancel, SIGNAL(clicked()), this, SLOT(reject()));
 }
 
+namespace {
+//! Shows \a v as it is, also outside the usual range: OK would write the limit otherwise.
+void showExactly(QSpinBox *box, int v)
+{
+    box->setRange(qMin(box->minimum(), v), qMax(box->maximum(), v));
+    box->setValue(v);
+}
+} // namespace
+
 void ImageDialog::setOrigin(const QPoint &o)
 {
-    boxX->setValue(o.x());
-    boxY->setValue(o.y());
+    showExactly(boxX, o.x());
+    showExactly(boxY, o.y());
 }
 
 void ImageDialog::setSize(const QSize &size)
 {
     const int w = qMax(1, size.width());
     const int h = qMax(1, size.height());
-    boxWidth->setValue(w);
-    boxHeight->setValue(h);
+    showExactly(boxWidth, w);
+    showExactly(boxHeight, h);
     aspect_ratio = double(w) / double(h);
 
     connect(boxWidth, SIGNAL(valueChanged(int)), this, SLOT(adjustHeight(int)));

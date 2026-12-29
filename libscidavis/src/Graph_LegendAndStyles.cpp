@@ -432,9 +432,7 @@ QVector<Graph::MarkerCopySpec> Graph::captureSelectedMarkers() const
                 spec.type = Arrow;
                 spec.start = mrkL->startPoint();
                 spec.end = mrkL->endPoint();
-                spec.width = mrkL->widthF();
-                spec.color = mrkL->color();
-                spec.style = mrkL->style();
+                spec.pen = mrkL->linePen();
                 spec.startArrow = mrkL->hasStartArrow();
                 spec.endArrow = mrkL->hasEndArrow();
                 spec.headLength = mrkL->headLength();
@@ -469,6 +467,8 @@ QVector<Graph::MarkerCopySpec> Graph::captureSelectedMarkers() const
             }
         }
     }
+    for (MarkerCopySpec &spec : specs)
+        spec.zoom = d_plot->displayFontScale();
     return specs;
 }
 
@@ -480,6 +480,9 @@ QList<long> Graph::pasteCopiedMarkers(const QVector<MarkerCopySpec> &specs, cons
 
     deselectMarker();
     for (const MarkerCopySpec &spec : specs) {
+        // The same place and size on the page, whatever the zoom of the two graphs.
+        const double k = d_plot->displayFontScale() / spec.zoom;
+        const QPoint start = spec.start * k + offset;
         if (spec.type == Arrow) {
             ArrowMarker *mrkL = new ArrowMarker();
             const long key = d_plot->insertMarker(mrkL);
@@ -487,11 +490,9 @@ QList<long> Graph::pasteCopiedMarkers(const QVector<MarkerCopySpec> &specs, cons
             d_lines.resize(linesOnPlot + 1);
             d_lines[linesOnPlot] = key;
 
-            mrkL->setColor(spec.color);
-            mrkL->setWidthF(spec.width);
-            mrkL->setStyle(spec.style);
-            mrkL->setStartPoint(spec.start + offset);
-            mrkL->setEndPoint(spec.end + offset);
+            mrkL->setLinePen(spec.pen);
+            mrkL->setStartPoint(start);
+            mrkL->setEndPoint(spec.end * k + offset);
             mrkL->drawStartArrow(spec.startArrow);
             mrkL->drawEndArrow(spec.endArrow);
             mrkL->setHeadLength(spec.headLength);
@@ -506,8 +507,8 @@ QList<long> Graph::pasteCopiedMarkers(const QVector<MarkerCopySpec> &specs, cons
             d_images.resize(imagesOnPlot + 1);
             d_images[imagesOnPlot] = key;
 
-            mrk->setOrigin(spec.start + offset);
-            mrk->setSize(QRect(spec.start, spec.end).size());
+            mrk->setOrigin(start);
+            mrk->setSize(QRect(spec.start, spec.end).size() * k);
             pastedKeys.append(key);
         } else if (spec.type == Text) {
             Legend *mrk = new Legend(d_plot);
@@ -516,7 +517,7 @@ QList<long> Graph::pasteCopiedMarkers(const QVector<MarkerCopySpec> &specs, cons
             d_texts.resize(texts + 1);
             d_texts[texts] = key;
 
-            mrk->setOrigin(spec.start + offset);
+            mrk->setOrigin(start);
             mrk->setAngle(spec.angle);
             mrk->setNumColumns(spec.numColumns);
             mrk->setFrameStyle(spec.bkgFrame);

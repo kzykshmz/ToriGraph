@@ -481,7 +481,7 @@ int runSuite128InspectorEditing(ApplicationWindow *)
         pump128();
         CHECK128(clickCurve128(dock, 1, 1), "could not click the curve with error bars");
         CHECK128(linkColor->isChecked(), "series colour link must be on by default");
-        CHECK128(linkColor->text() == tr128("One Series Color for Line, Symbol and Error Bars"),
+        CHECK128(linkColor->text() == tr128("One Color for Line, Symbol, Error Bars"),
                  "series colour link label mismatch");
         QPushButton *colorBtn = nullptr;
         for (QPushButton *b : dock->findChildren<QPushButton *>())

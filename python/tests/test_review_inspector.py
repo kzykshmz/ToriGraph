@@ -434,3 +434,67 @@ def test_legend_labels_stay_when_another_sheet_is_shown(app: tg.Session, tmp_pat
     assert _layer(g)["legend_text"] == label
     g = _reopen(app, g, tmp_path / "labels.sciprj")
     assert _layer(g)["legend_text"] == label
+
+
+# -- R10-annot-5 --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("width", [0.3, 1.5, 2.4, 3])
+def test_arrow_width_is_not_rounded(app: tg.Session, tmp_path: Path, width: float) -> None:
+    """R10-annot-5: add_arrow(width=1.5) drew a line of 2, 0.3 one of 1; the script wrote 2."""
+    _table(app)
+    g = app.plot_xy("T", "x", ["y"])
+    g.add_arrow(1, 2, 4, 4, width=width)
+
+    def widths(gr: tg.GraphProxy, name: str) -> Tuple[float, float]:
+        path = tmp_path / name
+        app.save_project(str(path))
+        line = next(s for s in path.read_text("utf-8").splitlines() if s.startswith("<line>"))
+        return gr.inspect()["layers"][0]["arrows"][0]["width"], float(line.split("\t")[5])
+
+    assert widths(g, "first.sciprj") == (width, width)
+    code = g.to_python_script()
+    assert f"width={width}," in next(s for s in code.splitlines() if ".add_arrow(" in s)
+
+
+# -- R10 leads ----------------------------------------------------------------------------------
+
+
+def test_numeric_entity_in_a_text_survives(app: tg.Session, tmp_path: Path) -> None:
+    """R10 lead: "a&#60;b" was stored as "a<b"; "<b" was then read as a tag and disappeared."""
+    _table(app)
+    g = app.plot_xy("T", "x", ["y"])
+    g.add_text("a&#60;b &lt;c&gt; &amp; x<sup>2</sup>", x=1.5, y=4)
+
+    def draw(gr: tg.GraphProxy, name: str) -> bytes:
+        gr.export(str(tmp_path / name), dpi=100)
+        return (tmp_path / name).read_bytes()
+
+    first = draw(g, "first.png")
+    g.undo()
+    assert draw(g, "undone.png") != first
+    g.redo()
+    assert draw(g, "redone.png") == first
+    g = _reopen(app, g, tmp_path / "entity.sciprj")
+    assert draw(g, "opened.png") == first
+
+
+def test_tick_format_replaces_category_names_for_good(app: tg.Session, tmp_path: Path) -> None:
+    """R10 lead: names replaced by numbers came back when the project was opened again."""
+    app.create_table(name="C", data={"asRolled": [1, 2, 3, 4], "T6": [2, 4, 5, 7]})
+    g = app.plot_box("C", ["asRolled", "T6"])
+
+    def draw(gr: tg.GraphProxy, name: str) -> bytes:
+        gr.export(str(tmp_path / name), dpi=100)
+        return (tmp_path / name).read_bytes()
+
+    names = draw(g, "names.png")
+    g.set_axis("x", tick_format="f", precision=1)
+    numbers = draw(g, "numbers.png")
+    assert numbers != names
+    g.undo()
+    assert draw(g, "undone.png") == names
+    g.redo()
+    assert draw(g, "redone.png") == numbers
+    g = _reopen(app, g, tmp_path / "numbers.sciprj")
+    assert draw(g, "opened.png") == numbers

@@ -32,6 +32,7 @@
 #include <QPainter>
 #include <cmath>
 #include <limits>
+#include <qwt_painter.h>
 #include <qwt_scale_map.h>
 
 #include <gsl/gsl_errno.h>
@@ -255,7 +256,9 @@ void QwtHistogram::draw(QPainter *painter, const QwtScaleMap &xMap, const QwtSca
         return;
 
     painter->save();
-    const double sc = Plot::printDeviceScale();
+    // renderPenScale() adds the page zoom on screen
+    const double sc = QwtPainter::metricsMap().isIdentity() ? renderPenScale()
+                                                            : Plot::printDeviceScale();
     QPen hPen = QwtPlotCurve::pen();
     if (hPen.style() != Qt::NoPen) {
         hPen.setCosmetic(false);

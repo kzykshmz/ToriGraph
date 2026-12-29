@@ -84,6 +84,7 @@ private:
         QColor color = Qt::black;
         double widthF = 1.0;
         Qt::PenStyle style = Qt::SolidLine;
+        QVector<qreal> dashPattern; //!< of a custom dash
         Qt::PenCapStyle capStyle = Qt::FlatCap;
         Qt::PenJoinStyle joinStyle = Qt::MiterJoin;
         bool startArrow = false;

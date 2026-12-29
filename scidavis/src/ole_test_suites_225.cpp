@@ -2792,6 +2792,20 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         activate(dst);
         app.pasteSelection();
         check225(dst->layers() == 6, "225ah: a layer copied after the image");
+        // the layer has the same size on the page when that page is shown at another zoom
+        activate(src);
+        src->setPageZoom(1.0);
+        app.copyActiveLayer();
+        const QSize copied = src->activeGraph()->size();
+        activate(dst);
+        dst->setPageZoom(2.0);
+        app.pasteSelection();
+        const QSize pasted = dst->activeGraph()->size();
+        check225(dst->layers() == 7 && qAbs(pasted.width() - 2 * copied.width()) <= 2
+                         && qAbs(pasted.height() - 2 * copied.height()) <= 2,
+                 qPrintable(QStringLiteral("225ah: a layer of %1 x %2 px at 100 % has %3 x %4 px at 200 %")
+                         .arg(copied.width()).arg(copied.height()).arg(pasted.width())
+                         .arg(pasted.height())));
         // a text of the graph
         Graph *g = dst->activeGraph();
         g->setSelectedMarker(g->textMarkerKeys().value(0), false);

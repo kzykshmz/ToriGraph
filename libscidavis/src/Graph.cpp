@@ -2189,6 +2189,8 @@ public:
         if (lines.isEmpty())
             return;
 
+        const Plot *pl = d_graph->plotWidget();
+        const double devSc = pl ? pl->axisDecorationScale(painter) : Plot::printDeviceScale();
         const QwtMetricsMap savedMetricsMap = QwtPainter::metricsMap();
         struct ScopedResetMetricsMap {
             QwtMetricsMap prev;
@@ -2210,17 +2212,22 @@ public:
         labelFont.setWeight(QFont::Normal);
         labelFont.setBold(false);
         labelFont.setHintingPreference(QFont::PreferNoHinting);
+        if (pl)
+            labelFont = pl->displayFont(labelFont);
         const QFontMetricsF fm(labelFont, painter->device());
 
-        const Plot *pl = d_graph->plotWidget();
         const int cw = (pl && pl->canvas() && pl->canvas()->width() > 0)
                 ? pl->canvas()->width()
                 : qMax(1, canvasRect.width());
         const int ch = (pl && pl->canvas() && pl->canvas()->height() > 0)
                 ? pl->canvas()->height()
                 : qMax(1, canvasRect.height());
-        const double sx = double(qMax(1, canvasRect.width())) / double(qMax(1, cw));
-        const double sy = double(qMax(1, canvasRect.height())) / double(qMax(1, ch));
+        const double mapX = double(qMax(1, canvasRect.width())) / double(qMax(1, cw));
+        const double mapY = double(qMax(1, canvasRect.height())) / double(qMax(1, ch));
+        // Distances grow with the page zoom, which the size of the canvas already contains.
+        const double zoom = pl ? pl->displayFontScale() : 1.0;
+        const double sx = mapX * zoom;
+        const double sy = mapY * zoom;
 
         double richScaleX = 1.0;
         double richScaleY = 1.0;
@@ -2242,9 +2249,9 @@ public:
         auto mapWidgetCanvasRect = [&](const QRect &wr) -> QRectF {
             if (wr.isEmpty())
                 return QRectF();
-            return QRectF(double(canvasRect.left()) + double(wr.left()) * sx,
-                          double(canvasRect.top()) + double(wr.top()) * sy,
-                          double(wr.width()) * sx, double(wr.height()) * sy);
+            return QRectF(double(canvasRect.left()) + double(wr.left()) * mapX,
+                          double(canvasRect.top()) + double(wr.top()) * mapY,
+                          double(wr.width()) * mapX, double(wr.height()) * mapY);
         };
 
         QVector<QPointF> curvePts;
@@ -2273,9 +2280,9 @@ public:
                     if (!std::isfinite(rawPx) || !std::isfinite(rawPy))
                         continue;
                     const double px = useDirectX ? rawPx
-                                                 : (double(canvasRect.left()) + rawPx * sx);
+                                                 : (double(canvasRect.left()) + rawPx * mapX);
                     const double py = useDirectY ? rawPy
-                                                 : (double(canvasRect.top()) + rawPy * sy);
+                                                 : (double(canvasRect.top()) + rawPy * mapY);
                     if (std::isfinite(px) && std::isfinite(py))
                         curvePts.append(QPointF(px, py));
                 }
@@ -2403,7 +2410,6 @@ public:
             const double offY = 4.0 * sy;
             const double offX = 6.0 * sx;
 
-            const double devSc = Plot::printDeviceScale();
             auto drawMaskedHLine = [&](double yPx) {
                 QVector<QPair<double, double>> spans;
                 spans.append(qMakePair(double(canvasRect.left()), double(canvasRect.right())));

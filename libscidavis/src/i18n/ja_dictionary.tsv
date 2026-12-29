@@ -7758,7 +7758,7 @@ Dash-Dot-Dot	二点鎖線	GraphInspectorDock
 Dot	点線	GraphInspectorDock
 Edit All Curves Together	全曲線をまとめて編集	GraphInspectorDock
 Color, line width, line style and symbol shape / size go to every curve of this layer (one Undo step). Ctrl / Shift in the object list picks several curves instead.	色・線の太さ・線種・シンボルの形と大きさを、このレイヤのすべての曲線に適用します (元に戻すは 1 回)。一部の曲線だけなら、オブジェクト一覧で Ctrl / Shift を押して複数選択します。	GraphInspectorDock
-One Series Color for Line, Symbol and Error Bars	線・シンボル・エラーバーを同じ色にする	GraphInspectorDock
+One Color for Line, Symbol, Error Bars	線・シンボル・エラーバーを同じ色にする	GraphInspectorDock
 On: the color button colors the line, the symbol and the error bars together. Off: the symbol keeps its own outline and fill colors.	オン: 色ボタンで線・シンボル・エラーバーをまとめて同じ色にします。オフ: シンボルの輪郭の色と塗りの色は個別に保ちます。	GraphInspectorDock
 Cycle Line Styles (for black-and-white print)	線種も順に変える (白黒印刷向け)	GraphInspectorDock
 Legend / Note Size:	凡例・注記 pt:	GraphInspectorDock
