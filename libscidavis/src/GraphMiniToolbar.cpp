@@ -4537,8 +4537,9 @@ void GraphMiniToolbar::onCurveToggleErrorBars()
             if (explicitYErrIdx >= 0) {
                 const QString errFull =
                         QString(tbl->name()) + QStringLiteral("_") + tbl->colLabel(explicitYErrIdx);
-                changed = d_graph->addErrorBars(dc->xColumnName(), dc->title().text(), tbl, errFull,
-                                                QwtErrorPlotCurve::Vertical);
+                changed = d_graph->addErrorBars(
+                        dc->xColumnName(), dc->title().text(), tbl, errFull,
+                        d_graph->errorBarsDirection(dc->title().text(), false));
             } else {
                 // P0 (A3-1): Never silently mutate the source Table or invent fake constant-SD
                 // error bars without user choice. Offer explicit Error Bars / Error Band dialogs.

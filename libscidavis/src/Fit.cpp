@@ -6384,7 +6384,8 @@ QStringList wrapSummaryLine(const QString &line, const QFontMetricsF &fm, double
 
 //! The Y axis is not widened beyond maxYHigh to make room for the box, or lastYHigh when even the
 //! smallest font does not keep the data clear.
-void ensureFitSummaryBoxFits(Graph *g, Legend *mrk, double maxYHigh, double lastYHigh)
+void ensureFitSummaryBoxFits(Graph *g, Legend *mrk, double maxYHigh, double lastYHigh,
+                             bool keepAxes)
 {
     if (!g || !mrk || !g->plotWidget() || !g->plotWidget()->canvas())
         return;
@@ -6415,7 +6416,7 @@ void ensureFitSummaryBoxFits(Graph *g, Legend *mrk, double maxYHigh, double last
         const double savedX = mrk->xValue();
         const double savedY = mrk->yValue();
 
-        CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true, maxYHigh);
+        CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, !keepAxes, true, maxYHigh);
         g->replot();
 
         QFont fnt = mrk->font();
@@ -6426,10 +6427,10 @@ void ensureFitSummaryBoxFits(Graph *g, Legend *mrk, double maxYHigh, double last
             fnt.setPointSizeF(curPt);
             fnt.setHintingPreference(QFont::PreferNoHinting);
             mrk->setFont(fnt);
-            CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true, maxYHigh);
+            CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, !keepAxes, true, maxYHigh);
             g->replot();
         }
-        if (hasCurveOverlap()) {
+        if (!keepAxes && hasCurveOverlap()) {
             CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true, lastYHigh);
             g->replot();
         }
@@ -6444,7 +6445,7 @@ void ensureFitSummaryBoxFits(Graph *g, Legend *mrk, double maxYHigh, double last
             if (needsFrameOrLegendFix()
                 || g->countRectCurveOverlapSamples(mrk->rect(), 2) > shrunkHits) {
                 mrk->setFont(fnt);
-                CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true, lastYHigh);
+                CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, !keepAxes, true, lastYHigh);
                 g->replot();
             }
         }
@@ -6561,12 +6562,12 @@ QString Fit::formatFitSummaryBoxText() const
     return lines.join(QLatin1Char('\n'));
 }
 
-Legend *Fit::insertFitSummaryBoxOnGraph()
+Legend *Fit::insertFitSummaryBoxOnGraph(const QString &ownText, bool keepAxes)
 {
     if (!d_graph)
         return nullptr;
 
-    const QString text = formatFitSummaryBoxText();
+    const QString text = ownText.isEmpty() ? formatFitSummaryBoxText() : ownText;
 
     Legend *mrk = d_graph->newLegend(text);
     if (mrk) {
@@ -6583,8 +6584,8 @@ Legend *Fit::insertFitSummaryBoxOnGraph()
         const double yLow = yd ? yd->lowerBound() : 0.0;
         const double ySpan = yd ? yd->upperBound() - yLow : std::numeric_limits<double>::infinity();
         const double maxYHigh = yLow + 2.6 * ySpan;
-        CurveMathTools::placeCalloutAutoAvoid(d_graph, mrk, 14, true, true, maxYHigh);
-        ensureFitSummaryBoxFits(d_graph, mrk, maxYHigh, yLow + 3.25 * ySpan);
+        CurveMathTools::placeCalloutAutoAvoid(d_graph, mrk, 14, !keepAxes, true, maxYHigh);
+        ensureFitSummaryBoxFits(d_graph, mrk, maxYHigh, yLow + 3.25 * ySpan, keepAxes);
     }
     d_graph->replot();
     return mrk;

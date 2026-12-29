@@ -747,7 +747,8 @@ Table *ApplicationWindow::newTable(const QString &name, const QString &legend,
 
 namespace {
 //! QMdiArea puts a new window first in its activation order, a hidden one as well, and activates
-//! it when the application gets the focus back. Give the place back to the window before it.
+//! it when the application gets the focus back. Give the place back to the window before it: the
+//! currentSubWindow(), because no window is active yet just after a modal dialog.
 void keepActivationOrder(QMdiArea &area, QMdiSubWindow *before)
 {
     if (!before || !area.subWindowList().contains(before))
@@ -766,7 +767,7 @@ Table *ApplicationWindow::newHiddenTable(const QString &name, const QString &lab
         ScopedCreatingHidden() : prev(creatingHiddenTableFlag()) { creatingHiddenTableFlag() = true; }
         ~ScopedCreatingHidden() { creatingHiddenTableFlag() = prev; }
     } guard;
-    QMdiSubWindow *before = d_workspace.activeSubWindow();
+    QMdiSubWindow *before = d_workspace.currentSubWindow();
     auto w = newTable(name, label, columns);
     w->d_future_table->setProperty("_tg_result_sheet", true);
     hideWindow(w);
@@ -781,7 +782,7 @@ Table *ApplicationWindow::newHiddenTable(int r, int c, const QString &name, cons
         ScopedCreatingHidden() : prev(creatingHiddenTableFlag()) { creatingHiddenTableFlag() = true; }
         ~ScopedCreatingHidden() { creatingHiddenTableFlag() = prev; }
     } guard;
-    QMdiSubWindow *before = d_workspace.activeSubWindow();
+    QMdiSubWindow *before = d_workspace.currentSubWindow();
     Table *w = newTable(r, c, name, legend);
     hideWindow(w);
     keepActivationOrder(d_workspace, before);
@@ -790,7 +791,7 @@ Table *ApplicationWindow::newHiddenTable(int r, int c, const QString &name, cons
 
 void ApplicationWindow::initTable(Table *w)
 {
-    QMdiSubWindow *activeBefore = d_workspace.activeSubWindow();
+    QMdiSubWindow *before = d_workspace.currentSubWindow();
     d_workspace.addSubWindow(w);
     w->setWindowIcon(IconLoader::load("new-table"));
     Folder *targetFolder = current_folder;
@@ -851,7 +852,7 @@ void ApplicationWindow::initTable(Table *w)
     customTable(w);
     if (restoreHidden) {
         hideWindow(w);
-        keepActivationOrder(d_workspace, activeBefore);
+        keepActivationOrder(d_workspace, before);
     }
 
     w->d_future_table->setPlotMenu(plot2D);

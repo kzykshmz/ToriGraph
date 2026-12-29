@@ -775,6 +775,10 @@ QString WorkbookManager::createBookFromTables(const QString &name, const QList<T
         const bool max = firstShown->isMaximized();
         showInPlaceOf(nb.current, g, max);
     }
+    // Hiding the active sheet would activate any other window of the folder.
+    Table *active = qobject_cast<Table *>(d_app->activeWindow());
+    if (active != nb.current && nb.sheets.contains(active) && isShown(nb.current))
+        d_app->activateSubWindow(nb.current);
     for (Table *t : nb.sheets)
         if (t != nb.current && !d_app->hidden(t)) {
             d_app->hideWindow(t);

@@ -158,6 +158,11 @@ public:
 
     void guessInitialValues() override;
 
+    //! The result for the graph. Several peaks: function, number of peaks and R² only, their
+    //! parameters (in the result sheet and in the results log) do not fit into a graph.
+    QString peakSummaryBoxText() const;
+    void showLegend() override;
+
 protected:
     //! Each peak by itself: a small one next to a large one is to be drawn as well.
     bool evaluateModelParts(const std::vector<double> &solverPar, const std::vector<double> &x,

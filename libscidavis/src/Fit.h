@@ -165,7 +165,8 @@ public:
     double anovaPValue() const;
 
     QString formatFitSummaryBoxText() const;
-    Legend *insertFitSummaryBoxOnGraph();
+    //! Without a text: formatFitSummaryBoxText(). keepAxes: the Y axis is not widened for the box.
+    Legend *insertFitSummaryBoxOnGraph(const QString &ownText = QString(), bool keepAxes = false);
     MultiLayer *createResidualPlotWindow();
     //! Fits every model and ranks the converged fits by AIC. Non-converged fits are listed after
     //! them with no ΔAIC / weight / rank and a note in the "Convergence" column.

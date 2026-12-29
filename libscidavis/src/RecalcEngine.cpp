@@ -2004,12 +2004,15 @@ bool RecalcManager::executeLink(RecalcLink &link)
             if (auto *peakFit = dynamic_cast<MultiPeakFit *>(linkFit.get()))
                 peakFit->insertBaselineCurve();
         }
-        if (link.params.contains(QStringLiteral("legendText"))) {
+        const QString legendText = link.params.value(QStringLiteral("legendText")).toString();
+        const auto *peakFit = dynamic_cast<MultiPeakFit *>(linkFit.get());
+        if (peakFit && legendText == QLatin1String("peaks")) {
+            summaryBoxText = peakFit->peakSummaryBoxText();
+        } else if (link.params.contains(QStringLiteral("legendText"))) {
             // PolynomialFit writes the details of the fit too when results go to the graph
             QScopedValueRollback<bool> details(
                     app->pasteFitResultsToPlot,
-                    link.params.value(QStringLiteral("legendText")).toString()
-                            == QLatin1String("details"));
+                    legendText == QLatin1String("details"));
             summaryBoxText = linkFit->legendInfo();
         } else {
             summaryBoxText = linkFit->formatFitSummaryBoxText();
