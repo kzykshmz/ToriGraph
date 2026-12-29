@@ -3193,6 +3193,42 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225an: an edit of a Y value does not lay out the names of the X axis again
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const int n = 3000;
+        Table *t = app.newTable(QStringLiteral("Names225"), n, 2);
+        t->setColName(0, QStringLiteral("x"));
+        t->setColName(1, QStringLiteral("y"));
+        QStringList names;
+        for (int r = 0; r < n; ++r) {
+            names << QStringLiteral("%1:%2").arg(r / 60, 2, 10, QLatin1Char('0')).arg(
+                    r % 60, 2, 10, QLatin1Char('0'));
+            t->setCell(r, 1, r % 7);
+        }
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        t->column(0)->replaceTexts(0, names);
+        MultiLayer *ml = app.multilayerPlot(t, QStringList() << QStringLiteral("Names225_y"),
+                                            Graph::Line);
+        Graph *g = ml->activeGraph();
+        g->setCategoryLabels(QwtPlot::xBottom, names);
+        const QwtScaleDraw *before = g->plotWidget()->axisScaleDraw(QwtPlot::xBottom);
+        t->setCell(1, 1, 50.0);
+        app.updateCurves(t, QStringLiteral("Names225_y"));
+        const auto *draw = dynamic_cast<const QwtTextScaleDraw *>(
+                g->plotWidget()->axisScaleDraw(QwtPlot::xBottom));
+        check225(draw && draw == before, "225an: the labels stay as they are");
+        t->column(0)->setTextAt(2, QStringLiteral("new"));
+        app.updateCurves(t, QStringLiteral("Names225_x"));
+        draw = dynamic_cast<const QwtTextScaleDraw *>(
+                g->plotWidget()->axisScaleDraw(QwtPlot::xBottom));
+        check225(draw && draw->labelsMap().value(3) == QLatin1String("new"),
+                 "225an: a new name is shown");
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;
