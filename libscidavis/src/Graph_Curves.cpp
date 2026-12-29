@@ -465,6 +465,14 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
             d_plot->replot();
             if (d_legend_headroom)
                 restoreLegendHeadroom(yBefore);
+            // An axis whose step was set (by auto_layout, say) is left out by replot(). It follows
+            // the opposite one all the same, unless it has curves or a range of its own.
+            if (!d_linked_parent
+                && (isAxisUserLocked(QwtPlot::xTop) || isAxisUserLocked(QwtPlot::yRight))) {
+                updateSecondaryAxis(QwtPlot::xTop);
+                updateSecondaryAxis(QwtPlot::yRight);
+                d_plot->replot();
+            }
             syncChildLinkedLayers();
         }
     }
