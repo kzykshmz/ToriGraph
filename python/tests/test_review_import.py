@@ -28,6 +28,32 @@ CURVE = "".join(f"{k * 0.1:.1f},{k * 0.01:.2f},{k * 3.5:.1f}\n" for k in range(6
 FORCE = [k * 3.5 for k in range(60)]
 
 
+# --- Excel sheets without names -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["Control", 1.2, 3.4], ["10 ppm H", 1.0, 2.5], ["50 ppm H", 0.8, 1.9]],
+        [["As-quenched", 120, 130, 145], ["T6", 150, 152, 160], ["T73 (over-aged)", 140, 143, 150]],
+        [["ref", 1000], ["s1", 3], ["s2", 4]],
+        [["ID1", 10, 20, 30], ["B-7", 11, 21, 31], ["c", 12, 22, 32]],
+    ],
+)
+def test_first_record_of_an_excel_sheet_is_kept(
+    tg_app: tg.Session, tmp_path: Path, rows: Sequence[Sequence[Any]]
+) -> None:
+    (table,) = tg_app.import_xlsx(_book(tmp_path / "a.xlsx", rows))
+    assert [table.get_column(c) for c in range(len(rows[0]))] == [list(c) for c in zip(*rows)]
+
+
+def test_excel_names_with_numbers_are_reported(tg_app: tg.Session, tmp_path: Path) -> None:
+    rows = [["Alloy", 2020, 2021], ["Al", 3, 4], ["Cu", 5, 6]]
+    with pytest.warns(UserWarning, match="a row with numbers was taken as the column names"):
+        (table,) = tg_app.import_xlsx(_book(tmp_path / "a.xlsx", rows))
+    assert table.get_column(1) == [3, 5]
+
+
 # --- dates ----------------------------------------------------------------------------------------
 
 

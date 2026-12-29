@@ -1315,7 +1315,7 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
             return out;
         };
         QVector<double> numbers;
-        bool anyText = false, likeText = false, far = true;
+        bool anyText = false, likeText = false, far = true, alike = true;
         for (int c : targetCols) {
             const Cell &cell = cellAt(sheet, row, c);
             const bool numbersBelow = columnMostlyNumericFrom(c, row + 1);
@@ -1325,11 +1325,16 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
                     || (v != std::floor(v) && QString::number(v, 'g', 2).toDouble() != v))
                     return false;
                 numbers << v;
-                for (int r = row + 1; r <= lastRow && far; ++r) {
+                bool nearOne = false;
+                for (int r = row + 1; r <= lastRow && (far || !nearOne); ++r) {
                     double below = 0.0;
-                    if (numericValue(cellAt(sheet, r, c), below))
-                        far = std::fabs(v) > 10.0 * std::fabs(below);
+                    if (!numericValue(cellAt(sheet, r, c), below))
+                        continue;
+                    far = far && std::fabs(v) > 10.0 * std::fabs(below);
+                    nearOne = nearOne || (v * below > 0.0 && std::fabs(v) <= 2.0 * std::fabs(below)
+                                          && std::fabs(below) <= 2.0 * std::fabs(v));
                 }
+                alike = alike && nearOne;
                 continue;
             }
             if (isMissingOrErrorCell(cell))
@@ -1350,6 +1355,19 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
                 likeText = likeText || letters(label) == letters(name);
         }
         if (!anyText || numbers.isEmpty() || (!far && (likeText || numbers.size() < 2)))
+            return false;
+        // Years, or three evenly spaced numbers or more that are unlike the values below:
+        // "Control | 1.2 | 3.4", "As-quenched | 120 | 130 | 145" and "ID1 | 10 | 20 | 30" above
+        // "B-7 | 11 | 21 | 31" are records of a sheet without names.
+        const bool years = std::all_of(numbers.cbegin(), numbers.cend(), [](double v) {
+            return v >= 1900.0 && v <= 2100.0 && v == std::floor(v);
+        });
+        bool even = numbers.size() >= 3 && !alike;
+        for (int i = 2; i < numbers.size() && even; ++i) {
+            const double step = numbers.at(1) - numbers.at(0);
+            even = std::fabs(numbers.at(i) - numbers.at(i - 1) - step) <= 1e-9 * std::fabs(step);
+        }
+        if (!years && !even)
             return false;
         bool rising = true, falling = numbers.size() >= 3;
         for (int i = 1; i < numbers.size(); ++i) {
@@ -1711,6 +1729,7 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
     layout.dataRows = nRows;
     for (int r : numberRowsAbove)
         layout.skippedRows += (r < dataStart && r != headerRowIdx) ? 1 : 0;
+    layout.numbersAsNames = hasHeader && namesWithNumbers == headerRowIdx;
 
     if (qint64(nRows) * qint64(targetCols.size()) > kMaxTotalCells) {
         layout.dataRows = -1;
@@ -2038,6 +2057,12 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
                                               "names of the table were left out.")
                                        .arg(sh.name, QString::number(layout.skippedRows));
         }
+        if (layout.numbersAsNames) {
+            part += trX(", a row with numbers was taken as the column names");
+            result.warnings << QStringLiteral("Sheet '%1': a row with numbers was taken as the "
+                                              "column names, not as data.")
+                                       .arg(sh.name);
+        }
         if (sh.uncachedFormulas > 0)
             part += trX(", %1 uncached formula(s)").arg(sh.uncachedFormulas);
         if (sh.trimmedStrayCells > 0)
@@ -2265,6 +2290,7 @@ void registerTranslations()
     reg(", %1 non-numeric cell(s) marked invalid", "、非数値セル %1 個を無効値化");
     reg(", %1 row(s) of numbers above the table left out",
         "、表より上の数値の行 %1 行は読み込んでいません");
+    reg(", a row with numbers was taken as the column names", "、数値を含む行を列名にしました");
     reg(", %1 uncached formula(s)", "、未計算の数式 %1 個");
     reg(", %1 stray cell(s) trimmed", "、離れた孤立セル %1 個を除外");
     reg("%1: %2 sheet(s) imported - %3", "%1: %2 シートを読み込みました - %3");
