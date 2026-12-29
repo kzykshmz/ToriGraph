@@ -32,6 +32,7 @@
 #include <QPrintDialog>
 #include <QDateTime>
 #include <QApplication>
+#include <QScreen>
 #include <QMessageBox>
 #include "SafeModalDialog.h"
 #include <QBitmap>
@@ -3220,7 +3221,6 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     QDialog *dlg = dlgGuard.ptr.data();
     dlg->setWindowTitle(QObject::tr("Graph Style Preset Manager"));
     dlg->setMinimumSize(680, 410);
-    dlg->resize(750, 480);
 
     QVBoxLayout *rootLay = new QVBoxLayout(dlg);
     rootLay->setContentsMargins(8, 8, 8, 8);
@@ -4011,6 +4011,17 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
             dlgGuard.ptr->accept();
     });
     QObject::connect(btnCancel, &QPushButton::clicked, dlg, &QDialog::reject);
+
+    // Wide enough for the whole form where the screen has the room; it scrolls elsewhere.
+    dlg->ensurePolished();
+    rightColLay->activate();
+    const QSize formSize = rightScrollContent->sizeHint();
+    QSize wanted = rootLay->totalSizeHint() - rightScroll->sizeHint()
+            + QSize(formSize.width() + dlg->style()->pixelMetric(QStyle::PM_ScrollBarExtent) + 4,
+                    qMax(formSize.height(), rightScroll->sizeHint().height()));
+    if (const QScreen *screen = appGuard ? appGuard->screen() : QGuiApplication::primaryScreen())
+        wanted = wanted.boundedTo(screen->availableGeometry().size() * 9 / 10);
+    dlg->resize(wanted.expandedTo(QSize(750, 480)));
 
     dlgGuard.ptr->exec();
     if (appGuard) {
