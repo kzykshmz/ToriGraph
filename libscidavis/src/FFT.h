@@ -30,6 +30,7 @@
 #define FFT_H
 
 #include "Filter.h"
+#include "CurveMathTools.h"
 
 class FFT : public Filter
 {
@@ -50,8 +51,10 @@ public:
     //! Whether the X column of a worksheet is taken when none is named: numbers, dates, or a text
     //! column with a number in every row that has a sample. Otherwise (names) the row index is X.
     static bool isAutomaticX(Table *t, int xCol, int realCol);
-    //! Mean interval between neighbouring source points of a curve as setSampling() takes it
-    //! (rows of the X column whose Y is blank count as points); 0 when it is not defined.
+    //! The grid for samples at \a x (any order; values that are no numbers are left out).
+    static CurveMathTools::SamplingGrid gridOf(std::vector<double> x);
+    //! Interval between neighbouring source points of a curve as setSampling() takes it: the mean
+    //! one, or the usual one of data with gaps (rows of the X column whose Y is blank count as points); 0 when it is not defined.
     static double sourceInterval(const QwtPlotCurve *c);
     void normalizeAmplitudes(bool norm = true) { d_normalize = norm; };
     void shiftFrequencies(bool shift = true) { d_shift_order = shift; };
@@ -68,6 +71,7 @@ private:
                           const QString &xColName = QString());
 
     double d_sampling;
+    CurveMathTools::SamplingGrid d_grid;
     //! Step of the grid the transform works on / interval between neighbouring source points.
     //! Differs from 1 when blank or masked points between the samples were left out.
     double d_grid_ratio;

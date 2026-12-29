@@ -493,7 +493,8 @@ def test_fft_of_a_curve_with_blank_rows_and_explicit_interval(tg_app, descending
 
     by_table = freqs(tg_app.fft(table=t, real_col="Y", sampling=0.01, normalize=False, shift=False))
     by_curve = freqs(tg_app.fft(graph=g, curve=0, sampling=0.01, normalize=False, shift=False))
-    assert len(by_table) == 57
+    # the blank rows are interpolated: the step of the data is kept
+    assert len(by_table) == 60 and by_table[1] == pytest.approx(1 / 0.6)
     assert by_curve == pytest.approx(by_table, rel=1e-9)
 
 

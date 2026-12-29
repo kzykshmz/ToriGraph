@@ -415,7 +415,8 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
     }
 
     // 224b: the FFT dialog's default interval counts all rows, FFT only those with a sample: the
-    // frequency axis must be that of FFT's own grid, and the masked row must not take part.
+    // frequency axis must be that of FFT's own grid, and the masked row must not take part. The grid
+    // keeps the step of the data (0.1) across the two missing rows.
     {
         std::vector<double> x, y;
         for (int i = 0; i < 64; ++i) {
@@ -426,7 +427,7 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
         Graph *g = plot224(mw, t, "Y");
         t->column(1)->setMasked(20);
         t->column(1)->setInvalid(30, true);
-        const double expected = 1.0 / (62.0 * (6.3 / 61.0));
+        const double expected = 1.0 / (64.0 * 0.1);
         for (const bool onGraph : { false, true }) {
             FFTDialog dlg(onGraph ? FFTDialog::onGraph : FFTDialog::onTable, mw);
             if (onGraph)
@@ -437,7 +438,7 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
                                              : new FFT(mw, t, t->name() + "_Y"));
             fft->setSampling(dlg.boxSampling->text().toDouble());
             const std::pair<double, int> s = spectrum224(mw, *fft);
-            check224(s.second == 62,
+            check224(s.second == 64,
                      onGraph ? "224b: rows of the FFT of a curve with a gap"
                              : "224b: rows of the FFT of a table with a gap");
             check224(std::fabs(s.first - expected) < 1e-9 * expected,

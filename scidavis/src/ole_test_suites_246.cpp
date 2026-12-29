@@ -34,6 +34,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QSpinBox>
+#include <QStatusBar>
 #include <QTemporaryDir>
 #include <QUndoStack>
 #include <cmath>
@@ -786,6 +787,63 @@ void fftNames246(ApplicationWindow *w)
         check246(shown == QStringList(names ? "1" : "10"), "246m: interval " + shown.join('|'));
     }
 }
+
+// 246o: X with a gap: the FFT dialog proposes the step of the data, the peak stays at its frequency
+// and the user is told; evenly spaced data and irregular X as before
+void fftGap246(ApplicationWindow *w)
+{
+    const auto peak = [&](const std::vector<double> &x, double f, QString *interval, int *rows) {
+        Table *t = w->newTable(w->generateUniqueName(QStringLiteral("G246")), int(x.size()), 2);
+        for (size_t i = 0; i < x.size(); ++i) {
+            t->setCell(int(i), 0, x[i]);
+            t->setCell(int(i), 1, std::sin(2 * M_PI * f * x[i]));
+        }
+        Graph *g = w->multilayerPlot(t, { t->colName(1) }, Graph::Line)->activeGraph();
+        FFTDialog dlg(FFTDialog::onGraph, w);
+        dlg.setGraph(g);
+        *interval = dlg.boxSampling->text();
+        const int before = w->windowsList().size();
+        dlg.accept();
+        double best = -1, at = 0;
+        for (int i = before; i < w->windowsList().size(); ++i) {
+            Table *r = qobject_cast<Table *>(w->windowsList().at(i));
+            if (!r || r->numCols() != 5)
+                continue;
+            *rows = r->numRows();
+            for (int k = 0; k < r->numRows(); ++k) {
+                if (r->cell(k, 0) > 0.05 && r->cell(k, 3) > best) {
+                    best = r->cell(k, 3);
+                    at = r->cell(k, 0);
+                }
+            }
+        }
+        return at;
+    };
+    std::vector<double> even, paused, log;
+    for (int i = 0; i < 200; ++i) {
+        even.push_back(0.5 * i);
+        paused.push_back(i < 80 ? 0.5 * i : 0.5 * (i + 150));
+        log.push_back(std::pow(10.0, i / 100.0));
+    }
+    QString interval;
+    int rows = 0;
+    w->statusBar()->clearMessage();
+    double f = peak(even, 0.8, &interval, &rows);
+    check246(interval == "0.5" && rows == 200 && qAbs(f - 0.8) < 1e-9
+                     && w->statusBar()->currentMessage().isEmpty(),
+             QStringLiteral("246o: even: %1, %2 rows, %3").arg(interval).arg(rows).arg(f));
+    f = peak(paused, 0.8, &interval, &rows);
+    check246(interval == "0.5" && rows == 350 && qAbs(f - 0.8) < 0.01,
+             QStringLiteral("246o: pause: %1, %2 rows, %3").arg(interval).arg(rows).arg(f));
+    const QString said = w->statusBar()->currentMessage();
+    const QString wanted = QObject::tr("\"%1\": %2 gap(s) in X were filled by linear interpolation at "
+                                       "the usual step %3.").section(QStringLiteral("%2"), 1)
+                                   .replace(QStringLiteral("%3"), QStringLiteral("0.5"));
+    check246(said.contains(wanted), "246o: message: " + said);
+    peak(log, 0.1, &interval, &rows);
+    check246(rows == 200 && qAbs(interval.toDouble() - (log.back() - log.front()) / 199) < 1e-9,
+             QStringLiteral("246o: logarithmic X: %1, %2 rows").arg(interval).arg(rows));
+}
 } // namespace
 
 int runSuite246ReviewAnalyses(ApplicationWindow *mw)
@@ -805,6 +863,7 @@ int runSuite246ReviewAnalyses(ApplicationWindow *mw)
             fftNames246(win.w);
             linkToEnd246(win.w);
         }
+        fftGap246(win.w);
         decimalComma246(win.w);
         worksheetLink246(win.w);
         fitColumns246(win.w);

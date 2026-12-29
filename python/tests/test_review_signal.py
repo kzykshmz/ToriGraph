@@ -97,8 +97,8 @@ def test_fft_table_leaves_out_masked_and_blank_rows(tg_app: tg.Session) -> None:
     t, g = _plot(tg_app, x, bad)
     t.mask_rows([20])
     freq, amp = _spectrum(tg_app, table=t, real_col="y")
-    assert len(amp) == 63
-    assert amp[0] == pytest.approx(630, abs=1) and max(amp[1:4]) < 0.5
+    assert len(amp) == 64  # the step of the data is kept, the masked row interpolated
+    assert amp[0] == pytest.approx(640, abs=1) and max(amp[1:4]) < 0.5
     ref_freq, ref_amp = _spectrum(tg_app, graph=g, curve=0)
     assert amp == pytest.approx(ref_amp, abs=1e-6) and freq == pytest.approx(ref_freq)
 

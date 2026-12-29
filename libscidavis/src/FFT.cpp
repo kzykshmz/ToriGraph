@@ -52,16 +52,18 @@ namespace {
 
 // Brings the samples onto the uniform grid FFT works on and sets the sampling interval.
 // Rows whose X or Y is not finite (e.g. empty rows below the data, or invalid cells) are
-// dropped, and the grid has one point per remaining sample: dt = (xmax - xmin)/(m - 1) with
-// m = number of finite samples. FFTDialog's default sampling interval uses the same formula,
-// so the value it hands to FFT::setSampling() describes this grid. x and yInterleaved are
-// shrunk to m points when samples were dropped.
-void ensureUniformGridAndSampling(std::vector<double> &x, std::vector<double> &yInterleaved,
-                                  double &samplingOut)
+// dropped; the grid of the remaining m samples is that of CurveMathTools::samplingGrid(): m points
+// with dt = (xmax - xmin)/(m - 1), or more when the samples have gaps. FFTDialog's default
+// sampling interval comes from the same function, so the value it hands to FFT::setSampling()
+// describes this grid. x and yInterleaved get the size of the grid.
+CurveMathTools::SamplingGrid ensureUniformGridAndSampling(std::vector<double> &x,
+                                                          std::vector<double> &yInterleaved,
+                                                          double &samplingOut)
 {
+    CurveMathTools::SamplingGrid grid;
     const size_t n = x.size();
     if (n < 2 || yInterleaved.size() < 2 * n)
-        return;
+        return grid;
 
     struct Sample {
         double x;
@@ -78,7 +80,7 @@ void ensureUniformGridAndSampling(std::vector<double> &x, std::vector<double> &y
     }
     const size_t m = pts.size();
     if (m < 2)
-        return;
+        return grid;
 
     // Ascending X: the frequencies are listed for a positive sampling interval.
     const bool descending = pts.back().x < pts.front().x;
@@ -101,13 +103,17 @@ void ensureUniformGridAndSampling(std::vector<double> &x, std::vector<double> &y
     const double xMax = pts.back().x;
     const double span = xMax - xMin;
     if (!std::isfinite(span) || span <= 0.0)
-        return;
+        return grid;
 
-    const double uniformDt = span / static_cast<double>(m - 1);
+    std::vector<double> xs(m);
+    for (size_t i = 0; i < m; ++i)
+        xs[i] = pts[i].x;
+    grid = CurveMathTools::samplingGrid(xs);
+    const double uniformDt = grid.step;
     if (!std::isfinite(uniformDt) || uniformDt <= 0.0)
-        return;
+        return grid;
 
-    bool isUniform = sorted;
+    bool isUniform = sorted && grid.points == m;
     if (isUniform) {
         for (size_t i = 1; i < m; ++i) {
             const double step = pts[i].x - pts[i - 1].x;
@@ -121,7 +127,7 @@ void ensureUniformGridAndSampling(std::vector<double> &x, std::vector<double> &y
     samplingOut = uniformDt;
     if (isUniform) {
         if (m == n && !descending)
-            return; // nothing dropped: keep the data untouched
+            return grid; // nothing dropped: keep the data untouched
         std::vector<double> newX(m);
         std::vector<double> newY(2 * m);
         for (size_t i = 0; i < m; ++i) {
@@ -131,15 +137,15 @@ void ensureUniformGridAndSampling(std::vector<double> &x, std::vector<double> &y
         }
         x = std::move(newX);
         yInterleaved = std::move(newY);
-        return;
+        return grid;
     }
 
-    // Resample onto a uniform grid of m points over [xMin, xMax] via linear interpolation
-    std::vector<double> newX(m);
-    std::vector<double> newY(2 * m, 0.0);
+    // Resample onto the uniform grid over [xMin, xMax] via linear interpolation
+    std::vector<double> newX(grid.points);
+    std::vector<double> newY(2 * grid.points, 0.0);
     size_t j = 0;
-    for (size_t i = 0; i < m; ++i) {
-        const double gx = (i + 1 == m) ? xMax : (xMin + static_cast<double>(i) * uniformDt);
+    for (size_t i = 0; i < grid.points; ++i) {
+        const double gx = (i + 1 == grid.points) ? xMax : (xMin + static_cast<double>(i) * uniformDt);
         newX[i] = gx;
         while (j + 2 < m && pts[j + 1].x < gx)
             ++j;
@@ -162,22 +168,7 @@ void ensureUniformGridAndSampling(std::vector<double> &x, std::vector<double> &y
     }
     x = std::move(newX);
     yInterleaved = std::move(newY);
-}
-
-// Mean spacing of the finite values of x (0 when there is none): FFTDialog's default interval.
-double meanSpacing(const std::vector<double> &x)
-{
-    size_t n = 0;
-    double lo = std::numeric_limits<double>::infinity();
-    double hi = -std::numeric_limits<double>::infinity();
-    for (double v : x) {
-        if (!std::isfinite(v))
-            continue;
-        ++n;
-        lo = std::min(lo, v);
-        hi = std::max(hi, v);
-    }
-    return (n >= 2) ? (hi - lo) / static_cast<double>(n - 1) : 0.0;
+    return grid;
 }
 
 // How much wider the grid is than the spacing of the source points it was made from.
@@ -207,7 +198,7 @@ FFT::FFT(ApplicationWindow *parent, Graph *g, const QString &curveTitle) : Filte
         tmp[2 * i] = d_y[i];
     d_y = std::move(tmp);
     const double sourceStep = sourceInterval(d_curve); // d_x lacks the masked points
-    ensureUniformGridAndSampling(d_x, d_y, d_sampling);
+    d_grid = ensureUniformGridAndSampling(d_x, d_y, d_sampling);
     if (sourceStep > 0.0)
         d_grid_ratio = gridRatio(d_sampling, sourceStep);
     d_data_sampling = d_sampling;
@@ -255,6 +246,13 @@ bool FFT::isAutomaticX(Table *t, int xCol, int realCol)
     return numbers >= 2;
 }
 
+CurveMathTools::SamplingGrid FFT::gridOf(std::vector<double> x)
+{
+    x.erase(std::remove_if(x.begin(), x.end(), [](double v) { return !std::isfinite(v); }), x.end());
+    std::sort(x.begin(), x.end());
+    return CurveMathTools::samplingGrid(x);
+}
+
 double FFT::sourceInterval(const QwtPlotCurve *c)
 {
     if (!c)
@@ -264,7 +262,10 @@ double FFT::sourceInterval(const QwtPlotCurve *c)
         if (std::isfinite(c->y(i))) // FFT drops points with a non-finite Y as well
             xs.push_back(PlotCurve::dataPoint(c, i).x());
     }
-    const double step = meanSpacing(xs);
+    const CurveMathTools::SamplingGrid grid = gridOf(xs);
+    const double step = grid.step;
+    if (grid.points > xs.size())
+        return step; // the blank rows are among the filled gaps
 
     // The curve has no point for a row with a blank Y: count the rows of its X column instead.
     const DataCurve *dc = dynamic_cast<const DataCurve *>(c);
@@ -429,6 +430,9 @@ void FFT::output(QList<Column *> columns)
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
     const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
+    const QString source = d_curve ? d_curve->title().text()
+                                   : (d_table ? d_table->colName(d_real_col) : QString());
+    CurveMathTools::reportSamplingGaps(app, d_grid, source, CurveMathTools::reciprocalUnit(d_x_unit));
     QString tableName = app->generateUniqueName(objectName());
     Table *t = app->newHiddenTable(tableName, d_explanation, columns);
     MultiLayer *ml = app->multilayerPlot(t, QStringList() << tableName + "_" + tr("Amplitude"), 0);
@@ -534,8 +538,8 @@ void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &
         d_y[i2 + 1] = hasImag ? tableSample(d_table, static_cast<int>(i), d_imag_col) : 0.0;
     }
 
-    const double sourceStep = meanSpacing(d_x);
-    ensureUniformGridAndSampling(d_x, d_y, d_sampling);
+    const double sourceStep = gridOf(d_x).step;
+    d_grid = ensureUniformGridAndSampling(d_x, d_y, d_sampling);
     if (sourceStep > 0.0)
         d_grid_ratio = gridRatio(d_sampling, sourceStep);
     d_data_sampling = d_sampling;
