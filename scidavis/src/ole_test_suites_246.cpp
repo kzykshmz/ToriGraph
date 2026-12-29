@@ -8,6 +8,7 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "FFTDialog.h"
 #include "Graph.h"
 #include "InterpolationDialog.h"
 #include "MultiLayer.h"
@@ -26,6 +27,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QSpinBox>
 #include <QTemporaryDir>
@@ -658,6 +660,28 @@ void linkToEnd246(ApplicationWindow *w)
                  "246j: whole worksheet: " + tool.name);
     }
 }
+
+// 246m: the FFT dialog proposes the interval of the X that the transform takes: the row index for
+// a column of names with a few numbers
+void fftNames246(ApplicationWindow *w)
+{
+    for (bool names : { true, false }) {
+        Table *t = table246(w, 6);
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        for (int r = 0; r < 6; ++r)
+            t->setText(r, 0, names && r > 1 ? QStringLiteral("s%1").arg(r) : QString::number(10 * r));
+        FFTDialog dlg(FFTDialog::onTable, w);
+        dlg.setTable(t);
+        dlg.activateRealColumn(1);
+        const QList<QLineEdit *> edits = dlg.findChildren<QLineEdit *>();
+        QStringList shown;
+        for (QLineEdit *e : edits) {
+            if (!qobject_cast<QComboBox *>(e->parentWidget()))
+                shown << e->text();
+        }
+        check246(shown == QStringList(names ? "1" : "10"), "246m: interval " + shown.join('|'));
+    }
+}
 } // namespace
 
 int runSuite246ReviewAnalyses(ApplicationWindow *mw)
@@ -673,6 +697,7 @@ int runSuite246ReviewAnalyses(ApplicationWindow *mw)
             rowRangeGraphUndo246(win.w);
             rowStatistics246(win.w);
             fallingSigmoid246(win.w);
+            fftNames246(win.w);
             linkToEnd246(win.w);
         }
         worksheetLink246(win.w);

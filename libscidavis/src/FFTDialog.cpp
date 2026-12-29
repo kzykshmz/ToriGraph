@@ -298,5 +298,7 @@ void FFTDialog::activateRealColumn(int index)
     if (xcol < 0 || xcol == realCol)
         return;
     boxName->setCurrentIndex(xcol);
-    boxSampling->setText(defaultSamplingText(d_table, xcol));
+    boxSampling->setText(FFT::isAutomaticX(d_table, xcol, realCol)
+                                 ? defaultSamplingText(d_table, xcol)
+                                 : QStringLiteral("1"));
 }

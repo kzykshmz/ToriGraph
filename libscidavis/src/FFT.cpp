@@ -34,6 +34,7 @@
 #include "ColorButton.h"
 #include "PlotCurve.h"
 #include "core/column/Column.h"
+#include "core/datatypes/NumericDateTimeBaseFilter.h"
 
 #include <QApplication>
 #include "SafeModalDialog.h"
@@ -232,8 +233,26 @@ QString FFT::frequencyUnit() const
 double FFT::xValue(const Column *x, int row)
 {
     if (x->columnMode() == SciDAVis::ColumnMode::DateTime)
-        return x->dateTimeAt(row).toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+        return NumericDateTimeBaseFilter::axisValue(x->dateTimeAt(row));
     return x->valueAt(row);
+}
+
+bool FFT::isAutomaticX(Table *t, int xCol, int realCol)
+{
+    const Column *x = t ? t->column(xCol) : nullptr;
+    if (!x)
+        return false;
+    if (x->columnMode() != SciDAVis::ColumnMode::Text)
+        return x->columnMode() == SciDAVis::ColumnMode::Numeric
+                || x->columnMode() == SciDAVis::ColumnMode::DateTime;
+    int numbers = 0;
+    for (int r = 0; r < t->numRows(); ++r) {
+        if (std::isfinite(tableSample(t, r, xCol)))
+            ++numbers;
+        else if (!x->isMasked(r) && std::isfinite(tableSample(t, r, realCol)))
+            return false;
+    }
+    return numbers >= 2;
 }
 
 double FFT::sourceInterval(const QwtPlotCurve *c)
@@ -462,12 +481,11 @@ void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &
         if (xcol >= 0 && xcol != d_real_col && xcol != d_imag_col) {
             if (Column *cand = d_table->column(xcol)) {
                 int numbers = 0; // of a text column: names give no X
-                if (cand->columnMode() == SciDAVis::ColumnMode::Text) {
+                if (!xColName.isEmpty() && cand->columnMode() == SciDAVis::ColumnMode::Text) {
                     for (int r = 0; r < static_cast<int>(rows) && numbers < 2; ++r)
                         numbers += std::isfinite(tableSample(d_table, r, xcol)) ? 1 : 0;
                 }
-                if (cand->columnMode() == SciDAVis::ColumnMode::Numeric
-                    || cand->columnMode() == SciDAVis::ColumnMode::DateTime || numbers >= 2)
+                if (numbers >= 2 || isAutomaticX(d_table, xcol, d_real_col))
                     xc = cand;
             }
         }
