@@ -162,3 +162,30 @@ def test_drawn_baseline_is_the_fitted_one(tg_app: tg.Session, baseline: str, sub
         at = min(range(len(x)), key=lambda i: abs(x[i] - p["center"]))
         assert drawn[at] == pytest.approx(p["baseline"], abs=0.1)
         assert baseline == "linear" or drawn[at] == pytest.approx(100, abs=4)
+
+
+# ------------------------------------------------------------------ fit_label (R14-regr13-2)
+
+
+@pytest.mark.parametrize("language", ["en", "ja"])
+def test_fit_label_is_not_given_to_the_baseline(torigraph_exe: Any, language: str) -> None:
+    word = {"en": "Baseline", "ja": "ベースライン"}[language]
+    x = _grid(0, 20, 0.1)
+    y = [1 + _gauss(v, 5, 7, 2) + _gauss(v, 4, 14, 2) for v in x]
+    with tg.launch(exe_path=str(torigraph_exe), headless=True, language=language) as app:
+        for count in (1, 2):
+            g = _plot(app, x, y)
+            for label in ("First sum", "Second sum"):
+                app.analyze_peaks(graph=g, curve=0, peak_count=count, plot_baseline=True, fit_label=label)
+                layer = g.info()["layers"][0]
+                titles = [c["title"] for c in layer["curves"]]
+                lines = dict(s.split("}", 1) for s in layer["legend_text"].split("\n") if "}" in s)
+                named = [int(k[3:]) for k, v in lines.items() if v.strip() == label]
+                base = [i + 1 for i, s in enumerate(titles) if "_" + word in s]
+                assert len(named) == 1 and base and named[0] not in base, (count, lines, titles)
+                fitted = titles[named[0] - 1]
+                table, _, column = fitted.partition("_")
+                # the curve named by the caller has the height of the data, the baseline has not
+                assert max(app.table(table).get_column(column)) > 4, (count, fitted)
+                # a figure without Japanese text gets English names, whatever the language
+                assert lines["\\c{%d" % base[-1]].strip().startswith((word, "Baseline")), lines

@@ -5070,11 +5070,17 @@ bool isSideCurveOfFit(const QwtPlotCurve *c)
 {
     static const QRegularExpression band(QStringLiteral("_(Pred|Conf)(Upper|Lower)$"));
     static const QRegularExpression peakColumn(QStringLiteral("_peak\\d+$"));
-    const QString title = c->title().text();
+    QString title = c->title().text();
     if (band.match(title).hasMatch())
         return true;
-    if (const auto *dc = dynamic_cast<const DataCurve *>(c))
-        return dc->table() && peakColumn.match(title).hasMatch();
+    if (const auto *dc = dynamic_cast<const DataCurve *>(c)) {
+        if (dc->table() && peakColumn.match(title).hasMatch())
+            return true;
+        // sanitizeGraphFunctionCurves() has put the baseline into a table of its own
+        if (!dc->table() || !dc->table()->name().startsWith(QLatin1String("RpcFitCurve")))
+            return false;
+        title.remove(0, dc->table()->name().size() + 1);
+    }
     for (const QString &word : { MultiPeakFit::tr("Peak"), MultiPeakFit::tr("Baseline") }) {
         bool number = false;
         title.mid(word.size()).toInt(&number);
