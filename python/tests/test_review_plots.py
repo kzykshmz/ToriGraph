@@ -615,7 +615,8 @@ def test_valid_option_values_and_missing_file(torigraph_exe: Path, tmp_path: Pat
     res = _run(torigraph_exe, "--lang=en_US", "--ui-style=ribbon", "--run-python", str(script), "--lang=fr")
     assert res.returncode == 0 and "ran ['--lang=fr']" in res.stdout
     res = _run(torigraph_exe, str(tmp_path / "無い file.sciprj"), "--run-python", str(script))
-    assert res.returncode == 0 and "無い file.sciprj" in res.stderr
+    # a file that cannot be opened ends the start; the script must not run on an empty project
+    assert res.returncode == 2 and "無い file.sciprj" in res.stderr and "ran" not in res.stdout
 
 
 def test_help_lists_the_existing_languages(torigraph_exe: Path) -> None:

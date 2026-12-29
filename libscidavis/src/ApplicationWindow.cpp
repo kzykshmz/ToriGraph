@@ -4407,11 +4407,11 @@ void ApplicationWindow::showBugTracker()
     QDesktopServices::openUrl(QUrl(BUGREPORT_URI));
 }
 
-void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
+bool ApplicationWindow::parseCommandLineArguments(const QStringList &args)
 {
     int num_args = args.count();
     if (num_args == 0)
-        return;
+        return true;
 
     QPointer<ApplicationWindow> self(this);
     QString str;
@@ -4427,7 +4427,7 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                                        "other arguments!")
                                             .arg(str));
                 if (!self)
-                    return;
+                    return true;
             }
         } else if (str == "-v" || str == "--version") {
             QString s = SciDAVis::versionString() + SciDAVis::extraVersion() + "\n";
@@ -4499,7 +4499,7 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                         tr("<b> %1 </b>: Wrong locale option or no translation available!")
                                 .arg(locale));
                 if (!self)
-                    return;
+                    return true;
             }
         } else if (str.startsWith("--execute") || str.startsWith("-x"))
             exec = true;
@@ -4517,7 +4517,7 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                                             + tr("Type %1 to see the list of the valid options.")
                                                       .arg("'ToriGraph -h'"));
                 if (!self)
-                    return;
+                    return true;
             }
         }
         if (str.startsWith("-"))
@@ -4533,7 +4533,7 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
         scriptArgs << args[i];
 
     if (file_name.startsWith("-"))
-        return; // no file name given
+        return true; // no file name given
 
     if (!file_name.isEmpty()) {
         QFileInfo fi(file_name);
@@ -4546,7 +4546,7 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                 std::cerr << "ToriGraph: '" << file_name.toStdString()
                           << "' is a directory, not a file" << std::endl;
             }
-            return;
+            return false;
         } else if (!fi.isReadable()) {
             if (!isNonInteractiveContext(this)) {
                 SafeModal::critical(this, tr("File opening error"),
@@ -4556,13 +4556,13 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                 std::cerr << "ToriGraph: cannot read the file '" << file_name.toStdString() << "'"
                           << std::endl;
             }
-            return;
+            return false;
         } else if (!fi.exists()) {
             if (!isNonInteractiveContext(this)) {
                 SafeModal::critical(this, tr("File opening error"),
                                     tr("The file: <b>%1</b> doesn't exist!").arg(file_name));
             }
-            return;
+            return false;
         }
 
         workingDir = fi.absolutePath();
@@ -4574,11 +4574,24 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
         else
             a = open(file_name, scriptArgs);
 
-        if (a && a != this) {
+        if (!a) {
+            if (self && isNonInteractiveContext(this)) {
+                QString reason = property("torigraph_last_import_error").toString();
+                if (reason.isEmpty())
+                    reason = property("torigraph_last_xlsx_import_error").toString();
+                if (reason.isEmpty())
+                    reason = QStringLiteral("it is damaged, or not a type of file ToriGraph reads");
+                std::cerr << "ToriGraph: cannot open the file '" << file_name.toStdString()
+                          << "': " << reason.simplified().toStdString() << std::endl;
+            }
+            return false;
+        }
+        if (a != this) {
             a->workingDir = workingDir;
             close();
         }
     }
+    return true;
 }
 
 QStringList ApplicationWindow::matrixNames()

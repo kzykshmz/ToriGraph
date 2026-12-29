@@ -36,6 +36,8 @@
 #include "OleServer.h"
 #include <windows.h>
 #include <shellapi.h>
+#include <fcntl.h>
+#include <io.h>
 #endif
 
 #include <QAction>
@@ -186,6 +188,24 @@ struct Application : public QApplication
         return false;
     }
 };
+
+//! Passes the output of a script on as it is: in text mode "\r\n" would become "\r\r\n".
+static void writeScriptOutput(const QByteArray &bytes, FILE *to)
+{
+#ifdef Q_OS_WIN
+    const int fd = _fileno(to); // negative without a console or a redirection
+    if (fd < 0)
+        return;
+    std::fflush(to);
+    const int mode = _setmode(fd, _O_BINARY);
+#endif
+    std::fwrite(bytes.constData(), 1, static_cast<size_t>(bytes.size()), to);
+    std::fflush(to);
+#ifdef Q_OS_WIN
+    if (mode != -1)
+        _setmode(fd, mode);
+#endif
+}
 
 int main(int argc, char **argv)
 {
@@ -375,6 +395,15 @@ int main(int argc, char **argv)
             // With a window, parseCommandLineArguments() reports it.
             if (!val.startsWith(QLatin1String("ja")) && !val.startsWith(QLatin1String("en")))
                 cmdLineError = QStringLiteral("invalid --lang value '%1' (ja or en)").arg(val);
+        } else if (headlessMode && arg.startsWith(QLatin1Char('-'))
+                   && !arg.startsWith(QLatin1String("-x"))
+                   && !arg.startsWith(QLatin1String("--execute"))
+                   && !QStringList({ QStringLiteral("-a"), QStringLiteral("--about"),
+                                     QStringLiteral("-h"), QStringLiteral("--help"),
+                                     QStringLiteral("-m"), QStringLiteral("--manual"),
+                                     QStringLiteral("-v"), QStringLiteral("--version") })
+                               .contains(arg)) {
+            cmdLineError = QStringLiteral("unknown option '%1'").arg(arg);
         }
     }
 
@@ -610,7 +639,13 @@ int main(int argc, char **argv)
         if (initTable)
             mw->activateSubWindow(initTable);
         mw->savedProject();
-        mw->parseCommandLineArguments(filteredArgs);
+        if (!mw->parseCommandLineArguments(filteredArgs) && headlessMode) {
+            // The reason is on stderr. A script must not run on an empty project instead.
+#ifdef Q_OS_WIN
+            SciDAVisOle::shutdownOleServer();
+#endif
+            return 2;
+        }
         // open() may hand back another ApplicationWindow (a project, or a file of an unknown
         // type read by plotFile) and close() this one: WA_DeleteOnClose only schedules its
         // deletion. Run it now, so that the replacement window found below gets the RPC server
@@ -726,20 +761,15 @@ int main(int argc, char **argv)
                     if (pyProc) {
                         auto flushOut = [pyProc]() {
                             const QByteArray outBytes = pyProc->readAllStandardOutput();
-                            if (!outBytes.isEmpty()) {
-                                std::fwrite(outBytes.constData(), 1,
-                                            static_cast<size_t>(outBytes.size()), stdout);
-                                std::fflush(stdout);
-                            }
+                            if (!outBytes.isEmpty())
+                                writeScriptOutput(outBytes, stdout);
                         };
                         auto flushErr = [pyProc, capturedErr]() {
                             const QByteArray errBytes = pyProc->readAllStandardError();
                             if (!errBytes.isEmpty()) {
                                 if (capturedErr->size() < 4096)
                                     capturedErr->append(errBytes.left(4096 - capturedErr->size()));
-                                std::fwrite(errBytes.constData(), 1,
-                                            static_cast<size_t>(errBytes.size()), stderr);
-                                std::fflush(stderr);
+                                writeScriptOutput(errBytes, stderr);
                             }
                         };
                         QObject::connect(pyProc, &QProcess::readyReadStandardOutput, pyProc,
@@ -775,6 +805,12 @@ int main(int argc, char **argv)
                             if (pyProc->state() == QProcess::NotRunning) {
                                 flushOut();
                                 flushErr();
+                                // On Windows start() reports this before anything is connected.
+                                if (pyProc->error() == QProcess::FailedToStart) {
+                                    std::fprintf(stderr, "Failed to start Python interpreter for "
+                                                         "--run-python\n");
+                                    std::fflush(stderr);
+                                }
                                 const int rc = (pyProc->exitStatus() == QProcess::NormalExit
                                                 && pyProc->error() != QProcess::FailedToStart)
                                         ? pyProc->exitCode()
@@ -782,24 +818,16 @@ int main(int argc, char **argv)
                                 QTimer::singleShot(0, &app, [&app, rc]() { app.exit(rc); });
                             }
                         } else {
-                            QObject::connect(
-                                    pyProc, &QProcess::errorOccurred, &app,
-                                    [mwGuard, absScript, flushErr](QProcess::ProcessError err) {
-                                        if (err == QProcess::FailedToStart) {
-                                            flushErr();
-                                            const QString msg = QObject::tr(
-                                                    "Failed to start Python interpreter for:\n%1")
-                                                                        .arg(absScript);
-                                            std::fprintf(stderr, "%s\n", msg.toUtf8().constData());
-                                            std::fflush(stderr);
-                                            if (mwGuard && !QCoreApplication::closingDown()) {
-                                                SafeModal::warning(
-                                                        mwGuard,
-                                                        QObject::tr("ToriGraph - Python Script Error"),
-                                                        msg);
-                                            }
-                                        }
-                                    });
+                            const auto reportNotStarted = [reportGuiPyError, absScript]() {
+                                reportGuiPyError(
+                                        QObject::tr("Failed to start Python interpreter for:\n%1")
+                                                .arg(absScript));
+                            };
+                            QObject::connect(pyProc, &QProcess::errorOccurred, &app,
+                                             [reportNotStarted](QProcess::ProcessError err) {
+                                                 if (err == QProcess::FailedToStart)
+                                                     reportNotStarted();
+                                             });
                             QObject::connect(
                                     pyProc,
                                     QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
@@ -822,6 +850,10 @@ int main(int argc, char **argv)
                                                     msg);
                                         }
                                     });
+                            // On Windows start() reports this before anything is connected.
+                            if (pyProc->state() == QProcess::NotRunning
+                                && pyProc->error() == QProcess::FailedToStart)
+                                reportNotStarted();
                         }
                     } else if (headlessMode) {
                         std::fprintf(stderr, "Failed to launch --run-python script: %s\n",

@@ -1247,7 +1247,9 @@ public slots:
     void downloadManual();
 #endif
 
-    void parseCommandLineArguments(const QStringList &args);
+    //! Returns false when the file named in \a args could not be opened; without a window the
+    //! reason goes to stderr.
+    bool parseCommandLineArguments(const QStringList &args);
     void createLanguagesList();
     void switchToLanguage(int param);
     void switchToLanguage(const QString &locale);

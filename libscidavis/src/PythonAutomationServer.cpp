@@ -6609,7 +6609,20 @@ QProcess *PythonAutomationServer::startPythonScriptProcess(const QString &script
                                                            QObject *parent,
                                                            const QString &workingDir)
 {
-    return startPythonScriptProcessImpl(this, scriptPath, extraArgs, parent, workingDir, {});
+    return startPythonScriptProcessImpl(
+            this, scriptPath, extraArgs, parent, workingDir, [](QProcess *proc) {
+                // input() reads what ToriGraph itself was given. Through the pipe that QProcess
+                // makes otherwise, it waits for ever.
+                bool hasInput = true;
+#ifdef Q_OS_WIN
+                const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+                hasInput = in && in != INVALID_HANDLE_VALUE && GetFileType(in) != FILE_TYPE_UNKNOWN;
+#endif
+                if (hasInput)
+                    proc->setInputChannelMode(QProcess::ForwardedInputChannel);
+                else
+                    proc->setStandardInputFile(QProcess::nullDevice());
+            });
 }
 
 QStringList PythonAutomationServer::supportedMethods()
@@ -7434,6 +7447,7 @@ void PythonConsoleDialog::runCurrentScript()
             d_server.data(), d_temp_script_path, QStringList(), this, scriptDir,
             [this](QProcess *proc) {
                 d_process = proc;
+                proc->setStandardInputFile(QProcess::nullDevice()); // input() ends, not waits
                 connect(proc, &QProcess::readyReadStandardOutput, this,
                         &PythonConsoleDialog::onProcessReadyReadStdout);
                 connect(proc, &QProcess::readyReadStandardError, this,
