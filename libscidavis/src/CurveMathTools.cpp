@@ -9777,6 +9777,57 @@ int CurveMathTools::temperatureUnitOf(const Column *col)
     return celsius ? 1 : -1;
 }
 
+QString CurveMathTools::xUnitOf(const Column *x)
+{
+    if (!x)
+        return QString();
+    return x->columnMode() == SciDAVis::ColumnMode::DateTime ? QStringLiteral("d")
+                                                             : x->units().trimmed();
+}
+
+QString CurveMathTools::xUnitOf(const QwtPlotCurve *c)
+{
+    const auto *dc = dynamic_cast<const DataCurve *>(c);
+    if (!dc || !dc->table())
+        return QString();
+    return xUnitOf(dc->table()->column(dc->type() == Graph::HorizontalBars ? dc->yColumnName()
+                                                                           : dc->xColumnName()));
+}
+
+QString CurveMathTools::reciprocalUnit(const QString &unit)
+{
+    const QString u = unit.trimmed();
+    const QString low = u.toLower();
+    if (u.isEmpty() || u == QLatin1String("-") || u == QLatin1String("s")
+        || low == QLatin1String("sec") || low == QLatin1String("second")
+        || low == QLatin1String("seconds") || u == QString::fromUtf8("秒"))
+        return QStringLiteral("Hz");
+    const QString us = QString::fromUtf8("\xCE\xBCs"); // Greek mu; the micro sign is U+00B5
+    if (u == QLatin1String("ms") || low == QLatin1String("msec"))
+        return QStringLiteral("kHz");
+    if (u == us || u == QString::fromUtf8("\xC2\xB5s") || u == QLatin1String("us")
+        || low == QLatin1String("usec"))
+        return QStringLiteral("MHz");
+    if (u == QLatin1String("ns"))
+        return QStringLiteral("GHz");
+    if (u == QLatin1String("Hz"))
+        return QStringLiteral("s");
+    if (u == QLatin1String("kHz"))
+        return QStringLiteral("ms");
+    if (u == QLatin1String("MHz"))
+        return us;
+    if (u == QLatin1String("GHz"))
+        return QStringLiteral("ns");
+    if (u.startsWith(QLatin1String("1/(")) && u.endsWith(QLatin1Char(')')))
+        return u.mid(3, u.size() - 4);
+    if (u.startsWith(QLatin1String("1/")))
+        return u.mid(2);
+    const bool compound = std::any_of(u.cbegin(), u.cend(), [](QChar ch) {
+        return !ch.isLetter() && ch != QChar(0x00B0) && ch != QLatin1Char('%');
+    });
+    return (compound ? QStringLiteral("1/(%1)") : QStringLiteral("1/%1")).arg(u);
+}
+
 bool CurveMathTools::isPeakFitResultTable(Table *t)
 {
     return findColumnByHeader(t, "Center", "MultiPeakFit") >= 0

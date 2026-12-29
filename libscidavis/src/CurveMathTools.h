@@ -283,6 +283,13 @@ public:
     //! What the unit or the name of a temperature column says: 1 = degrees Celsius, 0 = kelvin,
     //! -1 = nothing.
     static int temperatureUnitOf(const Column *col);
+    //! Unit of the numbers an X column / a curve's abscissa gives an analysis: the unit of the
+    //! column, "d" for dates (they are counted in days); empty when nothing is known.
+    static QString xUnitOf(const Column *x);
+    static QString xUnitOf(const QwtPlotCurve *c);
+    //! Unit of 1 / x, i.e. of a frequency: Hz for seconds or no unit, kHz for ms, 1/nm for nm,
+    //! 1/d for d ... and back (s for Hz, nm for 1/nm).
+    static QString reciprocalUnit(const QString &unit);
     static KissingerResult analyzeKissinger(ApplicationWindow *app,
                                             const QVector<double> &heatingRates,
                                             const QVector<double> &peakTemps,

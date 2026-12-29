@@ -91,7 +91,8 @@ QString defaultSamplingText(Table *t, int col)
         const int rows = t->numRows();
         for (int r = 0; r < rows; ++r)
             if (!c->isInvalid(r))
-                xs.push_back(t->cell(r, col));
+                xs.push_back(c->columnMode() == SciDAVis::ColumnMode::DateTime ? FFT::xValue(c, r)
+                                                                               : t->cell(r, col));
     }
     return defaultSamplingText(xs);
 }

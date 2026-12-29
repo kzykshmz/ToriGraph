@@ -50,6 +50,9 @@ public:
     //! Cutoff frequencies iirFilter() accepts for this curve (1e-6 of the sampling rate up to just
     //! below Nyquist); iirFilter() returns nullptr outside. False: no usable sampling rate.
     static bool iirCutoffRange(Graph *g, const QString &curveTitle, double &minHz, double &maxHz);
+    //! Unit of the frequencies of this curve, 1 / (unit of X): Hz for X in s, 1/d for dates. All
+    //! frequencies ("Hz") given to and returned by this class are in it.
+    static QString frequencyUnit(Graph *g, const QString &curveTitle);
     static Matrix *computeSTFT(ApplicationWindow *app, Graph *g, const QString &curveTitle,
                                int windowSize = 64, int hopSize = 16,
                                bool plotSpectrogram = true);

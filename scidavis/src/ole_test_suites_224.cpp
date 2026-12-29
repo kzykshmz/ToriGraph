@@ -13,20 +13,25 @@
 #include "Convolution.h"
 #include "Correlation.h"
 #include "CurveMathTools.h"
+#include "Differentiation.h"
 #include "ExtraPlotTypes.h"
 #include "FFT.h"
 #include "FFTDialog.h"
+#include "FFTFilter.h"
+#include "FilterDialog.h"
 #include "Graph.h"
 #include "FunctionCurve.h"
 #include "GraphStatsAndSurfaceFit.h"
 #include "Legend.h"
 #include "Matrix.h"
 #include "MultiLayer.h"
+#include "OriginGadgets.h"
 #include "Plot.h"
 #include "Table.h"
 #include "TranslateCurveTool.h"
 #include "core/Project.h"
 #include "core/column/Column.h"
+#include "core/datatypes/DateTime2StringFilter.h"
 #include "lib/XmlStreamReader.h"
 #include "matrix/future_Matrix.h"
 
@@ -36,6 +41,7 @@
 #include <QDialog>
 #include <QDoubleSpinBox>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
@@ -244,6 +250,44 @@ PeakDialog224 peakDialog224(ApplicationWindow *mw, const QString &name, double x
     QApplication::processEvents();
     qApp->setProperty("torigraph_noninteractive", true);
     return out;
+}
+// The window of type W that run() adds (the newest one), or null.
+template<class W, class Run>
+W *made224(ApplicationWindow *mw, const Run &run)
+{
+    const QList<MyWidget *> before = mw->windowsList();
+    run();
+    W *found = nullptr;
+    for (MyWidget *w : mw->windowsList())
+        if (W *is = before.contains(w) ? nullptr : qobject_cast<W *>(w))
+            found = is;
+    return found;
+}
+
+QString axisTitle224(MultiLayer *ml, int axis)
+{
+    return ml && ml->activeGraph() ? ml->activeGraph()->axisTitle(axis) : QString();
+}
+
+QString labels224(const QWidget *w)
+{
+    QStringList all;
+    for (const QLabel *l : w->findChildren<QLabel *>())
+        all << l->text();
+    return all.join(QLatin1Char('|'));
+}
+
+// Rows of the summary sheet of a gadget: "name=value", "name=" for an empty cell.
+QStringList gadgetSheet224(RoiGadgetTool *roi)
+{
+    QStringList rows;
+    Table *t = roi->createOutputTable();
+    for (int r = 0; t && r < t->numRows(); ++r)
+        rows << t->text(r, 0) + QLatin1Char('=')
+                        + (t->column(1)->isInvalid(r)
+                                   ? QString()
+                                   : QString::number(t->column(1)->valueAt(r), 'g', 6));
+    return rows;
 }
 } // namespace
 
@@ -833,6 +877,371 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
         stack->undo();
         stack->clear();
         check224(u->valueAt(4) == 1.0, "224l: the cells without the undo history");
+    }
+
+    // 224m: a frequency is 1 / (unit of X): 'Hz' only for X in seconds or without a unit.
+    {
+        const int n = 128;
+        std::vector<double> x, y;
+        for (int i = 0; i < n; ++i) {
+            x.push_back(0.5 * i);
+            y.push_back(std::sin(2.0 * M_PI * 0.1 * x.back()));
+        }
+        const struct { const char *unit, *freq; } units[] = {
+            { "", "Hz" }, { "s", "Hz" }, { "ms", "kHz" }, { "\xC2\xB5s", "MHz" }, { "min", "1/min" },
+            { "nm", "1/nm" }, { "mm/s", "1/(mm/s)" }, { "date", "1/d" }
+        };
+        using Signal = AdvancedSignalProc;
+        Graph *twoUnits = nullptr;
+        for (const auto &u : units) {
+            const QString unit = QString::fromUtf8(u.unit), freq = QString::fromUtf8(u.freq);
+            const bool hz = freq == "Hz";
+            const auto check = [&](bool ok, const char *what, const QString &got) {
+                check224(ok, qPrintable(QString("224m: %1 with X in '%2': '%3'")
+                                                .arg(what, unit, got)));
+            };
+            Table *t = table224(mw, QString("S224Unit%1").arg(&u - units), { "X", "Y", "Z" }, n,
+                                { x, y, y });
+            if (unit == "date") {
+                t->column(0)->setColumnMode(SciDAVis::ColumnMode::DateTime);
+                const QDateTime t0(QDate(2026, 12, 21), QTime(9, 0));
+                for (int i = 0; i < n; ++i)
+                    t->column(0)->setDateTimeAt(i, t0.addSecs(43200 * i));
+            } else {
+                t->column(0)->setUnits(unit);
+            }
+            Graph *g = plot224(mw, t, "Y");
+            const QString curve = t->name() + "_Y";
+            g->insertCurve(t, t->name() + "_Z", Graph::Line);
+            if (unit == "ms")
+                twoUnits = g;
+            const QString inTitle = "(" + freq + ")";
+
+            Table *spectrum = nullptr;
+            MultiLayer *ml = made224<MultiLayer>(mw, [&]() {
+                spectrum = made224<Table>(mw, [&]() {
+                    FFT fft(mw, g, curve);
+                    fft.setSilent(true);
+                    fft.run();
+                });
+            });
+            check(axisTitle224(ml, QwtPlot::xBottom).endsWith(inTitle), "FFT axis",
+                  axisTitle224(ml, QwtPlot::xBottom));
+            check(spectrum && std::fabs(spectrum->cell(65, 0) - 1.0 / 64.0) < 1e-6,
+                  "FFT frequency step", QString::number(spectrum ? spectrum->cell(65, 0) : 0.0));
+            // back again: the unit of time that belongs to the frequency
+            ml = made224<MultiLayer>(mw, [&]() {
+                FFT fft(mw, spectrum, spectrum->name() + "_" + spectrum->colLabel(1),
+                        spectrum->name() + "_" + spectrum->colLabel(2));
+                fft.setSilent(true);
+                fft.setInverseFFT(true);
+                fft.run();
+            });
+            const QString back = hz ? QString("(s)") : unit == "date" ? QString("(d)")
+                    : freq == "MHz" ? QString::fromUtf8("(\xCE\xBCs)") : "(" + unit + ")";
+            check(axisTitle224(ml, QwtPlot::xBottom).endsWith(back), "inverse FFT axis",
+                  axisTitle224(ml, QwtPlot::xBottom));
+
+            // from the table, with the interval the dialog proposes
+            ml = made224<MultiLayer>(mw, [&]() {
+                FFTDialog dlg(FFTDialog::onTable, mw);
+                dlg.setTable(t);
+                FFT fft(mw, t, t->name() + "_Y");
+                fft.setSampling(dlg.boxSampling->text().toDouble());
+                spectrum = made224<Table>(mw, [&]() {
+                    fft.setSilent(true);
+                    fft.run();
+                });
+            });
+            check(axisTitle224(ml, QwtPlot::xBottom).endsWith(inTitle), "FFT axis from the table",
+                  axisTitle224(ml, QwtPlot::xBottom));
+            check(spectrum && std::fabs(spectrum->cell(65, 0) - 1.0 / 64.0) < 1e-6,
+                  "FFT frequency step from the table",
+                  QString::number(spectrum ? spectrum->cell(65, 0) : 0.0));
+
+            for (const bool coherence : { false, true }) {
+                Table *sheet = nullptr;
+                ml = made224<MultiLayer>(mw, [&]() {
+                    sheet = coherence ? Signal::crossCoherence(mw, g, curve, t->name() + "_Z", 32)
+                                      : Signal::welchPSD(mw, g, curve, 32);
+                });
+                check(axisTitle224(ml, QwtPlot::xBottom).endsWith(inTitle), "PSD / coherence axis",
+                      axisTitle224(ml, QwtPlot::xBottom));
+                const Column *c = sheet ? sheet->column(0) : nullptr;
+                check(c && c->name() == (hz ? "FrequencyHz" : "Frequency")
+                              && c->units() == (hz ? QString() : freq),
+                      "PSD / coherence sheet", c ? c->name() + " " + c->units() : QString());
+            }
+            for (const bool cwt : { false, true }) {
+                ml = made224<MultiLayer>(mw, [&]() {
+                    if (cwt)
+                        Signal::waveletCWT(mw, g, curve, 8, Signal::Morlet, true);
+                    else
+                        Signal::computeSTFT(mw, g, curve, 32, 8, true);
+                });
+                check(cwt || axisTitle224(ml, QwtPlot::yLeft).endsWith(inTitle), "STFT axis",
+                      axisTitle224(ml, QwtPlot::yLeft));
+                Graph *map = ml ? ml->activeGraph() : nullptr;
+                const int xb = QwtPlot::xBottom;
+                check(map && map->axesType()[xb] == g->axesType()[xb]
+                              && map->axisFormatInfo(xb) == g->axisFormatInfo(xb)
+                              && (unit != "date"
+                                  || map->axesType()[xb] == Graph::AxisType::DateTime),
+                      "time axis of the STFT / CWT",
+                      map ? map->axisFormatInfo(xb) : QString("no graph"));
+            }
+
+            Table *env = nullptr;
+            Signal::hilbertEnvelope(mw, g, curve, false, &env);
+            const Column *inst = env ? env->column(5) : nullptr;
+            check(inst && inst->name() == (hz ? "InstFreqHz" : "InstFreq")
+                          && inst->units() == (hz ? QString() : freq),
+                  "envelope sheet", inst ? inst->name() + " " + inst->units() : QString());
+
+            const int logged = mw->logInfo.size();
+            Signal::iirFilter(mw, g, curve, Signal::Butterworth, Signal::LowPass, 2, 0.2, 0.0);
+            const QString added = mw->logInfo.mid(logged);
+            check(added.contains("fs=2 " + freq), "IIR log", added);
+
+            RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::FFT);
+            check224(roi != nullptr, "224m: FFT gadget");
+            if (roi) {
+                roi->setTargetCurve(curve);
+                roi->setRoiRect(QRectF(g->curve(0)->x(0), -2.0,
+                                       g->curve(0)->x(n - 1) - g->curve(0)->x(0), 4.0));
+                check(roi->summaryText().section('\n', 1, 1).endsWith(" " + freq), "FFT gadget",
+                      roi->summaryText());
+                Table *sheet = roi->createOutputTable();
+                check(sheet && sheet->column(0)->units() == (hz ? QString() : freq),
+                      "FFT gadget sheet", sheet ? sheet->column(0)->units() : QString());
+                RoiGadgetTool::clearGadget(g);
+            }
+        }
+
+        // The filter dialogs name the unit of the chosen curve.
+        Table *other = table224(mw, "S224UnitS", { "X", "Y" }, n, { x, y });
+        other->column(0)->setUnits("min");
+        twoUnits->insertCurve(other, "S224UnitS_Y", Graph::Line);
+        const auto names = [](const QString &labels, const char *unit) {
+            const QString all = QString(labels).remove("1/min").remove("kHz");
+            return labels.count(unit) >= 2 && !all.contains("Hz");
+        };
+        QString first, second;
+        QTimer::singleShot(50, mw, [&]() {
+            QDialog *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dlg)
+                return;
+            first = labels224(dlg);
+            for (QComboBox *box : dlg->findChildren<QComboBox *>())
+                if (box->findText("S224UnitS_Y") >= 0)
+                    box->setCurrentIndex(box->findText("S224UnitS_Y"));
+            second = labels224(dlg);
+            dlg->reject();
+        });
+        Signal::showIirFilterDialog(mw, twoUnits);
+        check224(first.count("kHz") == 4 && names(first, "kHz"),
+                 qPrintable("224m: IIR dialog, X in ms: " + first));
+        check224(second.count("1/min") == 4 && names(second, "1/min"),
+                 qPrintable("224m: IIR dialog, X in min: " + second));
+        FilterDialog dlg(FFTFilter::BandPass, mw);
+        dlg.setGraph(twoUnits);
+        first = labels224(&dlg);
+        dlg.boxName->setCurrentIndex(dlg.boxName->findText("S224UnitS_Y"));
+        second = labels224(&dlg);
+        check224(names(first, "kHz"), qPrintable("224m: FFT filter dialog, X in ms: " + first));
+        check224(names(second, "1/min"),
+                 qPrintable("224m: FFT filter dialog, X in min: " + second));
+
+        // An interval in seconds given for data in ms makes the frequencies Hz.
+        MultiLayer *ml = made224<MultiLayer>(mw, [&]() {
+            FFT fft(mw, twoUnits, twoUnits->curve(0)->title().text());
+            fft.setSilent(true);
+            fft.setSampling(0.0005);
+            fft.run();
+        });
+        check224(axisTitle224(ml, QwtPlot::xBottom).endsWith("(Hz)"),
+                 "224m: own sampling interval in seconds");
+    }
+
+    // 224n: the derivative of a curve over dates keeps the dates, and its unit names the day.
+    {
+        const int n = 60;
+        Table *t = table224(mw, "S224Date", { "X", "Y" }, n, { {}, {} });
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::DateTime);
+        static_cast<DateTime2StringFilter *>(t->column(0)->outputFilter())
+                ->setFormat("yyyy/MM/dd hh:mm");
+        t->column(0)->setLongName("Time");
+        t->column(1)->setUnits(QString::fromUtf8("\xC2\xB0" "C"));
+        const QDateTime t0(QDate(2026, 12, 21), QTime(9, 0));
+        for (int i = 0; i < n; ++i) {
+            t->column(0)->setDateTimeAt(i, t0.addSecs(60 * i));
+            t->column(1)->setValueAt(i, 25.0 + 5.0 * i); // 5 K/min = 7200 K/d
+        }
+        const auto derivative = [&](Graph *g, Graph **out) {
+            Table *res = nullptr;
+            MultiLayer *ml = made224<MultiLayer>(mw, [&]() {
+                res = made224<Table>(mw, [&]() {
+                    Differentiation diff(mw, g, t->name() + "_Y");
+                    diff.setSilent(true);
+                    diff.run();
+                });
+            });
+            *out = ml ? ml->activeGraph() : nullptr;
+            return res;
+        };
+        Graph *g = plot224(mw, t, "Y"), *dg = nullptr;
+        Table *res = derivative(g, &dg);
+        check224(res && res->column(0)->columnMode() == SciDAVis::ColumnMode::DateTime
+                         && res->column(0)->dateTimeAt(7) == t->column(0)->dateTimeAt(7)
+                         && res->text(7, 0) == t->text(7, 0),
+                 "224n: dates in the result table");
+        check224(res && std::fabs(res->cell(30, 1) - 7200.0) < 1e-2, "224n: slope per day");
+        check224(res && res->column(1)->units() == QString::fromUtf8("\xC2\xB0" "C / d"),
+                 "224n: unit of the slope");
+        check224(dg && dg->axesType()[QwtPlot::xBottom] == Graph::AxisType::DateTime
+                         && dg->axisFormatInfo(QwtPlot::xBottom)
+                                 == g->axisFormatInfo(QwtPlot::xBottom),
+                 "224n: date axis of the derivative");
+        t->column(1)->setUnits(QString());
+        res = derivative(g, &dg);
+        check224(res && res->column(1)->units() == "1/d", "224n: unit without a unit of Y");
+
+        // Horizontal bars: the abscissa of the curve is the value column, not the dates.
+        t->setColPlotDesignation(0, SciDAVis::X);
+        MultiLayer *bars = mw->multilayerPlot(t, QStringList() << (t->name() + "_Y"),
+                                              Graph::HorizontalBars);
+        res = bars ? derivative(bars->activeGraph(), &dg) : nullptr;
+        check224(res && res->column(0)->columnMode() == SciDAVis::ColumnMode::Numeric
+                         && res->cell(7, 0) == 60.0,
+                 "224n: derivative of horizontal bars");
+    }
+
+    // 224o: A of the Quick Fit ExpDec1 is the amplitude at x = 0, as in the fit dialog's ExpDec1.
+    {
+        std::vector<double> x, y;
+        for (int i = 0; i <= 100; ++i) {
+            x.push_back(0.1 * i);
+            y.push_back(100.0 * std::exp(-0.5 * x.back()) + 3.0 + 0.01 * std::sin(37.0 * i));
+        }
+        const auto sheet = [&](const char *name, double x0) {
+            std::vector<double> xs = x;
+            for (double &v : xs)
+                v += x0;
+            Graph *g = plot224(mw, table224(mw, name, { "X", "Y" }, 101, { xs, y }), "Y");
+            RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::QuickFit);
+            QStringList rows;
+            if (roi) {
+                roi->setQuickFitModel(RoiGadgetTool::FitExpDec1);
+                roi->setRoiRect(QRectF(x0 + 4.0, -10.0, 5.0, 200.0));
+                rows = gadgetSheet224(roi);
+                rows << roi->summaryText();
+                RoiGadgetTool::clearGadget(g);
+            }
+            return rows;
+        };
+        const auto value = [](const QStringList &rows, const char *name) {
+            for (const QString &r : rows)
+                if (r.startsWith(QString(name) + "="))
+                    return r.section('=', 1).isEmpty() ? std::nan("") : r.section('=', 1).toDouble();
+            return -1.0;
+        };
+        const QStringList rows = sheet("S224Decay", 0.0);
+        const double a = value(rows, "A"), se = value(rows, "A_SE");
+        check224(std::fabs(a - 100.0) < 0.5 && std::fabs(value(rows, "t1") - 2.0) < 1e-2,
+                 qPrintable("224o: A at x = 0: " + rows.join(", ")));
+        // The normal fit of the same points: y0 + A exp(-x / t), standard error of A.
+        std::vector<double> J(9, 0.0);
+        double rss = 0.0;
+        int count = 0;
+        const double t1 = value(rows, "t1"), y0 = value(rows, "y0");
+        for (int i = 40; i <= 90; ++i, ++count) {
+            const double e = std::exp(-x[size_t(i)] / t1);
+            const double d[3] = { 1.0, e, a * e * x[size_t(i)] / (t1 * t1) };
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c)
+                    J[size_t(3 * r + c)] += d[r] * d[c];
+            rss += std::pow(y[size_t(i)] - y0 - a * e, 2);
+        }
+        const double det = J[0] * (J[4] * J[8] - J[5] * J[7]) - J[1] * (J[3] * J[8] - J[5] * J[6])
+                + J[2] * (J[3] * J[7] - J[4] * J[6]);
+        const double expected =
+                std::sqrt((J[0] * J[8] - J[2] * J[6]) / det * rss / double(count - 3));
+        check224(std::fabs(se / expected - 1.0) < 0.02,
+                 qPrintable(QString("224o: error of A: %1, expected %2").arg(se).arg(expected)));
+        // Julian days: exp(x / t1) has no value there.
+        const QStringList away = sheet("S224DecayJd", 2461396.0);
+        check224(std::isnan(value(away, "A")) && std::isnan(value(away, "A_SE"))
+                         && std::fabs(value(away, "t1") - 2.0) < 1e-2
+                         && away.last().contains(QObject::tr("n/a")),
+                 qPrintable("224o: A far from 0: " + away.join(", ")));
+    }
+
+    // 224p: the plateaus of a falling sigmoid carry the right names.
+    {
+        for (const bool falling : { false, true }) {
+            std::vector<double> x, y;
+            for (int i = 0; i <= 60; ++i) {
+                x.push_back(0.1 * i);
+                const double s = 1.0 / (1.0 + std::exp((x.back() - 3.0) / 0.4));
+                y.push_back(5.0 + 95.0 * (falling ? s : 1.0 - s));
+            }
+            Graph *g = plot224(mw, table224(mw, falling ? "S224Fall" : "S224Rise", { "X", "Y" }, 61,
+                                            { x, y }), "Y");
+            RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::QuickSigmoidal);
+            check224(roi != nullptr, "224p: gadget");
+            if (!roi)
+                continue;
+            roi->setRoiRect(QRectF(0.0, 0.0, 6.0, 110.0));
+            const QStringList rows = gadgetSheet224(roi);
+            const auto has = [&](const char *name, double want) {
+                for (const QString &r : rows)
+                    if (r.startsWith(QString(name) + "="))
+                        return std::fabs(r.section('=', 1).toDouble() - want) < 0.1;
+                return false;
+            };
+            check224(falling ? has("A1_Top", 100.0) && has("A2_Bottom", 5.0)
+                             : has("A1_Bottom", 5.0) && has("A2_Top", 100.0),
+                     qPrintable("224p: plateaus: " + rows.join(", ")));
+            RoiGadgetTool::clearGadget(g);
+        }
+    }
+
+    // 224q: a rise time (or peak position) that does not exist is not 0.
+    {
+        std::vector<double> x, down, up, flat, line;
+        for (int i = 0; i <= 100; ++i) {
+            x.push_back(0.1 * i);
+            down.push_back(10.0 - std::min(10.0, std::max(0.0, i - 45.0)));
+            up.push_back(10.0 - down.back());
+            flat.push_back(5.0);
+            line.push_back(2.0 * i);
+        }
+        Table *t = table224(mw, "S224Step", { "X", "Down", "Up", "Flat", "Line" }, 101,
+                            { x, down, up, flat, line });
+        const auto gadget = [&](const char *col, RoiGadgetTool::GadgetMode mode, bool hasFirst,
+                                bool hasSecond, const QString &row) {
+            Graph *g = plot224(mw, t, col);
+            RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, mode);
+            if (!roi)
+                return check224(false, "224q: gadget");
+            roi->setRoiRect(QRectF(0.0, -1.0, 10.0, 300.0));
+            const QStringList rows = gadgetSheet224(roi);
+            const QString info = QString(" (%1: %2 | %3)").arg(col, roi->summaryText(),
+                                                               rows.join(", "));
+            check224(std::isfinite(roi->primaryMetric()) == hasFirst
+                             && std::isfinite(roi->secondaryMetric()) == hasSecond,
+                     qPrintable("224q: values" + info));
+            check224(rows.contains(row), qPrintable("224q: sheet row " + row + info));
+            check224(roi->summaryText().contains(QObject::tr("n/a")) == !(hasFirst && hasSecond),
+                     qPrintable("224q: text" + info));
+            RoiGadgetTool::clearGadget(g);
+        };
+        gadget("Down", RoiGadgetTool::RiseTime, false, true, "Rise_Time_10_90=");
+        gadget("Down", RoiGadgetTool::RiseTime, false, true, "Fall_Time_90_10=0.8");
+        gadget("Up", RoiGadgetTool::RiseTime, true, false, "Rise_Time_10_90=0.8");
+        gadget("Up", RoiGadgetTool::RiseTime, true, false, "Fall_Time_90_10=");
+        gadget("Flat", RoiGadgetTool::RiseTime, false, false, "Rise_Time_10_90=");
+        gadget("Line", RoiGadgetTool::QuickPeaks, true, false, "Max_Peak_Center=");
     }
 
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);

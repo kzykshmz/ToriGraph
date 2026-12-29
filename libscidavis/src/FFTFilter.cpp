@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "FFTFilter.h"
+#include "CurveMathTools.h"
 #include "SafeModalDialog.h"
 
 #include <QApplication>
@@ -230,7 +231,10 @@ void FFTFilter::calculateOutputData(std::vector<double>& x, std::vector<double>&
     d_explanation = QLocale().toString(d_low_freq) + " ";
     if (d_filter_type > 2)
         d_explanation += tr("to") + " " + QLocale().toString(d_high_freq) + " ";
-    d_explanation += tr("Hz") + " ";
+    const bool curveAlive = d_curve && d_graph && d_graph->curveIndex(d_curve) >= 0;
+    d_explanation += CurveMathTools::reciprocalUnit(
+                             curveAlive ? CurveMathTools::xUnitOf(d_curve) : QString())
+            + " ";
 
     switch ((int)d_filter_type) {
     case 1: // low pass

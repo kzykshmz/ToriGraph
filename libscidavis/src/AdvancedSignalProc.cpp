@@ -330,6 +330,21 @@ void attachSignalResultToSource(Graph *g, QwtPlotCurve *result, const QString &c
     CurveMathTools::attachToSourceAxes(g, result, resolveSignalCurve(g, curveTitle));
 }
 
+// A text that names a frequency in Hz, for frequencies in another unit.
+QString withFrequencyUnit(QString text, const QString &unit)
+{
+    return text.replace(QLatin1String("Hz"), unit);
+}
+
+// The time axis of a spectrogram of a curve over dates shows dates, as the graph of the curve.
+void copyDateAxis(Graph *source, const QString &curveTitle, Graph *map)
+{
+    const QwtPlotCurve *c = resolveSignalCurve(source, curveTitle);
+    if (c && source->axesType()[c->xAxis()] == Graph::AxisType::DateTime)
+        map->setLabelsDateTimeFormat(QwtPlot::xBottom, Graph::AxisType::DateTime,
+                                     source->axisFormatInfo(c->xAxis()));
+}
+
 // What extractUniformSignal() did to the input (sorting, duplicate merging, resampling).
 // Single GUI thread: read it right after the extraction call.
 QString s_lastSignalPrepNote;
@@ -573,10 +588,12 @@ QString uniqueWinName(ApplicationWindow *app, const QString &prefix)
     return name;
 }
 
+//! A column named "...Hz" holds frequencies: in another unit it loses the suffix and has the unit.
 Table *buildSignalTable(ApplicationWindow *app, const QString &prefix,
                         const QStringList &colNames,
                         const QList<SciDAVis::PlotDesignation> &pds,
-                        const std::vector<std::vector<double>> &cols)
+                        const std::vector<std::vector<double>> &cols,
+                        const QString &frequencyUnit = QStringLiteral("Hz"))
 {
     const ScopedProjectUndoStep oneStep(app ? app->project() : nullptr);
     if (!app || cols.empty() || cols[0].empty())
@@ -591,7 +608,13 @@ Table *buildSignalTable(ApplicationWindow *app, const QString &prefix,
     for (int c = 0; c < nCols; ++c) {
         QString label = (c < colNames.size()) ? colNames[c] : QString("Col%1").arg(c + 1);
         label.replace('_', '-');
+        const bool otherUnit = label.endsWith(QLatin1String("Hz"))
+                && frequencyUnit != QLatin1String("Hz");
+        if (otherUnit)
+            label.chop(2);
         t->setColName(c, label);
+        if (otherUnit && t->column(c))
+            t->column(c)->setUnits(frequencyUnit);
         t->setColPlotDesignation(c, (c < pds.size()) ? pds[c]
                                                      : (c == 0 ? SciDAVis::X : SciDAVis::Y));
         if (Column *colPtr = t->column(c)) {
@@ -1733,6 +1756,12 @@ bool AdvancedSignalProc::iirCutoffRange(Graph *g, const QString &curveTitle, dou
     return true;
 }
 
+QString AdvancedSignalProc::frequencyUnit(Graph *g, const QString &curveTitle)
+{
+    return CurveMathTools::reciprocalUnit(
+            CurveMathTools::xUnitOf(resolveSignalCurve(g, curveTitle)));
+}
+
 QwtPlotCurve *AdvancedSignalProc::iirFilter(ApplicationWindow *app, Graph *g,
                                             const QString &curveTitle,
                                             IirDesign design, PassType pass, int order,
@@ -1786,12 +1815,12 @@ QwtPlotCurve *AdvancedSignalProc::iirFilter(ApplicationWindow *app, Graph *g,
         }
     }
 
-    app->updateLog(QString("[%1] IIR Digital Filter (order=%2, zeroPhase=%3, fs=%4 Hz) -> %5\n")
+    app->updateLog(QString("[%1] IIR Digital Filter (order=%2, zeroPhase=%3, fs=%4 %6) -> %5\n")
                            .arg(QLocale().toString(QDateTime::currentDateTime()))
                            .arg(order)
                            .arg(zeroPhase ? "true" : "false")
                            .arg(fs, 0, 'g', 6)
-                           .arg(tbl->name()));
+                           .arg(tbl->name(), frequencyUnit(g, curveTitle)));
     return resCurve;
 }
 
@@ -1887,7 +1916,9 @@ Matrix *AdvancedSignalProc::computeSTFT(ApplicationWindow *app, Graph *g,
         MultiLayer *ml = app->plotSpectrogram(mat, Graph::ColorMap);
         if (ml && ml->activeGraph()) {
             ml->activeGraph()->setXAxisTitle(trSig("Time"));
-            ml->activeGraph()->setYAxisTitle(trSig("Frequency (Hz)"));
+            ml->activeGraph()->setYAxisTitle(withFrequencyUnit(trSig("Frequency (Hz)"),
+                                                               frequencyUnit(g, curveTitle)));
+            copyDateAxis(g, curveTitle, ml->activeGraph());
             ml->activeGraph()->replot();
         }
     }
@@ -1919,7 +1950,8 @@ QwtPlotCurve *AdvancedSignalProc::hilbertEnvelope(ApplicationWindow *app, Graph 
     pds << SciDAVis::X << SciDAVis::Y << SciDAVis::Y << SciDAVis::Y << SciDAVis::Y << SciDAVis::Y;
 
     Table *tbl = buildSignalTable(app, "HilbertEnv", cols, pds,
-                                  { t, upperEnv, lowerEnv, imagPart, instPhase, instFreq });
+                                  { t, upperEnv, lowerEnv, imagPart, instPhase, instFreq },
+                                  frequencyUnit(g, curveTitle));
     if (!tbl)
         return nullptr;
 
@@ -2065,6 +2097,7 @@ Matrix *AdvancedSignalProc::waveletCWT(ApplicationWindow *app, Graph *g,
             ml->activeGraph()->setXAxisTitle(trSig("Time"));
             ml->activeGraph()->setYAxisTitle(QStringLiteral("log<sub>2</sub>(")
                                              + trSig("Wavelet Scale") + QStringLiteral(")"));
+            copyDateAxis(g, curveTitle, ml->activeGraph());
             ml->activeGraph()->replot();
         }
     }
@@ -2457,10 +2490,11 @@ Table *AdvancedSignalProc::welchPSD(ApplicationWindow *app, Graph *g,
         psdDb[static_cast<size_t>(k)] = 10.0 * std::log10(std::max(val, 1e-300));
     }
 
+    const QString freqUnit = frequencyUnit(g, curveTitle);
     Table *tbl = buildSignalTable(
             app, "WelchPSD", QStringList() << "FrequencyHz" << "PSD" << "PSDdB",
             QList<SciDAVis::PlotDesignation>() << SciDAVis::X << SciDAVis::Y << SciDAVis::Y,
-            { freqs, psd, psdDb });
+            { freqs, psd, psdDb }, freqUnit);
     if (!tbl)
         return nullptr;
 
@@ -2468,7 +2502,8 @@ Table *AdvancedSignalProc::welchPSD(ApplicationWindow *app, Graph *g,
         MultiLayer *ml = app->multilayerPlot(tbl, QStringList() << tbl->colName(1), Graph::Line, 0,
                                              nBins - 1);
         if (ml && ml->activeGraph()) {
-            ml->activeGraph()->setXAxisTitle(trSig("Frequency (Hz)"));
+            ml->activeGraph()->setAxisTitleAuto(QwtPlot::xBottom, false);
+            ml->activeGraph()->setXAxisTitle(withFrequencyUnit(trSig("Frequency (Hz)"), freqUnit));
             ml->activeGraph()->setYAxisTitle(trSig("Power Spectral Density"));
             ml->activeGraph()->replot();
         }
@@ -2626,10 +2661,11 @@ Table *AdvancedSignalProc::crossCoherence(ApplicationWindow *app, Graph *g,
         phaseDeg[static_cast<size_t>(k)] = std::arg(pxy[static_cast<size_t>(k)]) * (180.0 / M_PI);
     }
 
+    const QString freqUnit = frequencyUnit(g, curveA);
     Table *tbl = buildSignalTable(
             app, "Coherence", QStringList() << "FrequencyHz" << "Coherence" << "PhaseDeg",
             QList<SciDAVis::PlotDesignation>() << SciDAVis::X << SciDAVis::Y << SciDAVis::Y,
-            { freqs, coh, phaseDeg });
+            { freqs, coh, phaseDeg }, freqUnit);
     if (!tbl)
         return nullptr;
 
@@ -2637,7 +2673,8 @@ Table *AdvancedSignalProc::crossCoherence(ApplicationWindow *app, Graph *g,
         MultiLayer *ml = app->multilayerPlot(tbl, QStringList() << tbl->colName(1), Graph::Line, 0,
                                              nBins - 1);
         if (ml && ml->activeGraph()) {
-            ml->activeGraph()->setXAxisTitle(trSig("Frequency (Hz)"));
+            ml->activeGraph()->setAxisTitleAuto(QwtPlot::xBottom, false);
+            ml->activeGraph()->setXAxisTitle(withFrequencyUnit(trSig("Frequency (Hz)"), freqUnit));
             ml->activeGraph()->setYAxisTitle(trSig("Magnitude-Squared Coherence"));
             ml->activeGraph()->setScale(QwtPlot::yLeft, 0.0, 1.05);
             ml->activeGraph()->replot();
@@ -2692,11 +2729,19 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
     if (currentFs <= 0.0 || !std::isfinite(currentFs))
         currentFs = 100.0;
 
-    QLabel *lblFs = new QLabel(
-            QObject::tr("%1 Hz (Nyquist: %2 Hz)")
-                    .arg(currentFs, 0, 'g', 5)
-                    .arg(0.5 * currentFs, 0, 'g', 5),
-            dlgGuard.ptr.data());
+    QLabel *lblFs = new QLabel(dlgGuard.ptr.data());
+    QLabel *lblLow = new QLabel(dlgGuard.ptr.data());
+    QLabel *lblHigh = new QLabel(dlgGuard.ptr.data());
+    auto showSamplingRate = [&](const QString &curveName) {
+        const QString unit = frequencyUnit(gSafe, curveName);
+        lblFs->setText(withFrequencyUnit(QObject::tr("%1 Hz (Nyquist: %2 Hz)")
+                                                 .arg(currentFs, 0, 'g', 5)
+                                                 .arg(0.5 * currentFs, 0, 'g', 5),
+                                         unit));
+        lblLow->setText(withFrequencyUnit(trSig("Cutoff / Low Frequency (Hz):"), unit));
+        lblHigh->setText(withFrequencyUnit(trSig("Upper Cutoff Frequency (Hz):"), unit));
+    };
+    showSamplingRate(curves.first());
 
     QDoubleSpinBox *sbLow = new QDoubleSpinBox(dlgGuard.ptr.data());
     sbLow->setObjectName(QStringLiteral("iirLowCutoffSpin"));
@@ -2768,9 +2813,7 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
                                                   std::min(0.49, ratioLow + 0.01), 0.495)
                                      : 0.25;
                              currentFs = newFs;
-                             lblFs->setText(QObject::tr("%1 Hz (Nyquist: %2 Hz)")
-                                                    .arg(currentFs, 0, 'g', 5)
-                                                    .arg(0.5 * currentFs, 0, 'g', 5));
+                             showSamplingRate(curveName);
                              sbLow->blockSignals(true);
                              sbHigh->blockSignals(true);
                              setCutoffLimits(currentFs);
@@ -2810,8 +2853,8 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
     form->addRow(trSig("Prototype Design:"), cbDesign);
     form->addRow(trSig("Pass Type:"), cbPass);
     form->addRow(trSig("Filter Order:"), sbOrder);
-    form->addRow(trSig("Cutoff / Low Frequency (Hz):"), sbLow);
-    form->addRow(trSig("Upper Cutoff Frequency (Hz):"), sbHigh);
+    form->addRow(lblLow, sbLow);
+    form->addRow(lblHigh, sbHigh);
     form->addRow(trSig("Passband Ripple (dB):"), sbRipple);
     form->addRow(QString(), chkZeroPhase);
     form->addRow(QString(), chkPreview);

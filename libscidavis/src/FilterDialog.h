@@ -36,6 +36,7 @@ class QPushButton;
 class QLineEdit;
 class QComboBox;
 class QCheckBox;
+class QLabel;
 class Graph;
 class ColorButton;
 
@@ -61,7 +62,11 @@ public slots:
     void filter();
 
 private:
+    //! The cutoffs are in the unit of 1 / X of the chosen curve.
+    void showFrequencyUnit();
     QPointer<Graph> graph;
+    QLabel *labelStart;
+    QLabel *labelEnd;
     int filter_type;
 };
 

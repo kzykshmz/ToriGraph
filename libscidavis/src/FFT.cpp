@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "FFT.h"
+#include "CurveMathTools.h"
 #include "core/Project.h"
 #include "MultiLayer.h"
 #include "Plot.h"
@@ -208,6 +209,31 @@ FFT::FFT(ApplicationWindow *parent, Graph *g, const QString &curveTitle) : Filte
     ensureUniformGridAndSampling(d_x, d_y, d_sampling);
     if (sourceStep > 0.0)
         d_grid_ratio = gridRatio(d_sampling, sourceStep);
+    d_data_sampling = d_sampling;
+    d_x_unit = CurveMathTools::xUnitOf(d_curve);
+}
+
+void FFT::setSampling(double sampling)
+{
+    d_sampling = sampling * d_grid_ratio;
+    // An interval that is not that of the data (0.001 for points 1 ms apart) is one in seconds.
+    const double ratio = std::fabs(d_sampling / d_data_sampling);
+    if (!(ratio > 0.5 && ratio < 2.0))
+        d_x_unit.clear();
+}
+
+QString FFT::frequencyUnit() const
+{
+    // The spectrum of data in seconds has always been transformed back to seconds.
+    const QString unit = CurveMathTools::reciprocalUnit(d_x_unit);
+    return (d_inverse && unit == QLatin1String("Hz")) ? QStringLiteral("s") : unit;
+}
+
+double FFT::xValue(const Column *x, int row)
+{
+    if (x->columnMode() == SciDAVis::ColumnMode::DateTime)
+        return x->dateTimeAt(row).toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+    return x->valueAt(row);
 }
 
 double FFT::sourceInterval(const QwtPlotCurve *c)
@@ -251,6 +277,7 @@ void FFT::init()
     d_imag_col = -1;
     d_sampling = 1.0;
     d_grid_ratio = 1.0;
+    d_data_sampling = 1.0;
 }
 
 QList<Column *> FFT::fftTable()
@@ -358,6 +385,9 @@ QList<Column *> FFT::fftTable()
         columns.at(4)->setValueAt(i, (re == 0.0 && im == 0.0) ? 0.0 : std::atan2(im, re));
     }
 
+    const QString unit = frequencyUnit();
+    if (unit != QLatin1String("Hz") && unit != QLatin1String("s"))
+        columns.at(0)->setUnits(unit);
     columns.at(0)->setPlotDesignation(SciDAVis::X);
     columns.at(1)->setPlotDesignation(SciDAVis::Y);
     columns.at(2)->setPlotDesignation(SciDAVis::Y);
@@ -394,10 +424,9 @@ void FFT::output(QList<Column *> columns)
         plot->setTitle(QString());
         // Through Graph, which keeps it as a given title: set on the plot, it was still marked
         // automatic and the next refresh took the column name, without the unit.
-        if (!d_inverse)
-            g->setAxisTitle(QwtPlot::xBottom, tr("Frequency") + " (" + tr("Hz") + ")");
-        else
-            g->setAxisTitle(QwtPlot::xBottom, tr("Time") + " (" + tr("s") + ")");
+        g->setAxisTitleAuto(QwtPlot::xBottom, false);
+        g->setAxisTitle(QwtPlot::xBottom,
+                        (d_inverse ? tr("Time") : tr("Frequency")) + " (" + frequencyUnit() + ")");
 
         plot->setAxisTitle(QwtPlot::yLeft, tr("Amplitude"));
         plot->replot();
@@ -437,7 +466,8 @@ void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &
                     for (int r = 0; r < static_cast<int>(rows) && numbers < 2; ++r)
                         numbers += std::isfinite(tableSample(d_table, r, xcol)) ? 1 : 0;
                 }
-                if (cand->columnMode() == SciDAVis::ColumnMode::Numeric || numbers >= 2)
+                if (cand->columnMode() == SciDAVis::ColumnMode::Numeric
+                    || cand->columnMode() == SciDAVis::ColumnMode::DateTime || numbers >= 2)
                     xc = cand;
             }
         }
@@ -476,7 +506,7 @@ void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &
                 d_x[i] = tableSample(d_table, r, xcol);
             else
                 d_x[i] = xc->isInvalid(r) ? std::numeric_limits<double>::quiet_NaN()
-                                          : xc->valueAt(r);
+                                          : xValue(xc, r);
             xMasked = xc->isMasked(r);
         } else {
             d_x[i] = static_cast<double>(i);
@@ -490,6 +520,8 @@ void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &
     ensureUniformGridAndSampling(d_x, d_y, d_sampling);
     if (sourceStep > 0.0)
         d_grid_ratio = gridRatio(d_sampling, sourceStep);
+    d_data_sampling = d_sampling;
+    d_x_unit = CurveMathTools::xUnitOf(xc);
     for (size_t i = 0; i < d_x.size(); ++i) {
         if (!std::isfinite(d_x[i]) || !std::isfinite(d_y[2 * i]) || !std::isfinite(d_y[2 * i + 1])) {
             d_init_err = true;

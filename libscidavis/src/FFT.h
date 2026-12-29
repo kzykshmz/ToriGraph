@@ -42,7 +42,11 @@ public:
 
     void setInverseFFT(bool inverse = true) { d_inverse = inverse; };
     //! Interval between neighbouring points of the source data (blank and masked ones included).
-    void setSampling(double sampling) { d_sampling = sampling * d_grid_ratio; };
+    void setSampling(double sampling);
+    //! Unit of the X column of the result: that of 1 / X of the data (Hz, kHz, 1/d ...).
+    QString frequencyUnit() const;
+    //! Value of an X column as FFT takes it: dates in days, as on a graph.
+    static double xValue(const Column *x, int row);
     //! Mean interval between neighbouring source points of a curve as setSampling() takes it
     //! (rows of the X column whose Y is blank count as points); 0 when it is not defined.
     static double sourceInterval(const QwtPlotCurve *c);
@@ -64,6 +68,9 @@ private:
     //! Step of the grid the transform works on / interval between neighbouring source points.
     //! Differs from 1 when blank or masked points between the samples were left out.
     double d_grid_ratio;
+    //! Sampling interval found in the data, and the unit of X.
+    double d_data_sampling;
+    QString d_x_unit;
     //! Flag telling if an inverse FFT must be performed.
     bool d_inverse;
     //! Flag telling if the amplitudes in the output spectrum must be normalized.
