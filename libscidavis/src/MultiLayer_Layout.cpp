@@ -3740,6 +3740,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
         sourceLayer = active_graph ? active_graph.data() : layer(1);
     if (!sourceLayer)
         return addLayer();
+    const LayoutAt100 at100(this); // the sizes below are pixels of the page at 100 %
 
     Plot *srcPlot = sourceLayer->plotWidget();
 
@@ -4270,6 +4271,8 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                         dstPc->setSymbolSkip(dc->symbolSkip());
                         dstPc->applyStackTransformOf(dc);
                     }
+                    if (sourceLayer->fitCurvesList().contains(srcCurve))
+                        inset->addFitCurve(dstCurve);
                 }
             }
         } else if (auto *srcFc = dynamic_cast<FunctionCurve *>(srcCurve)) {
@@ -4292,6 +4295,8 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                 dstFc->setSymbolSkip(srcFc->symbolSkip());
                 dstFc->copyStackTransform(srcFc);
                 inset->insertPlotItem(dstFc, Graph::Function);
+                if (sourceLayer->fitCurvesList().contains(srcCurve))
+                    inset->addFitCurve(dstFc);
             }
         } else {
             const int n = srcCurve->dataSize();
@@ -4315,6 +4320,8 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                     pc->copyStackTransform(srcPc);
                 }
                 inset->insertPlotItem(pc, safeType);
+                if (sourceLayer->fitCurvesList().contains(srcCurve))
+                    inset->addFitCurve(pc);
             }
         }
     }
