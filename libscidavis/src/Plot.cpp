@@ -2485,6 +2485,72 @@ void Plot::updateAxes()
     }
 }
 
+Plot::TiltedLabelRoom Plot::tiltedLabelRoom() const
+{
+    TiltedLabelRoom room;
+    Graph *g = qobject_cast<Graph *>(parent());
+    const QwtScaleWidget *sw = axisWidget(QwtPlot::xBottom);
+    const QwtScaleWidget *left = axisWidget(QwtPlot::yLeft);
+    const QwtScaleDraw *sd = sw ? sw->scaleDraw() : nullptr;
+    const QRect frame = plotLayout()->canvasRect();
+    if (!sd || !left || !axisEnabled(QwtPlot::xBottom) || !axisEnabled(QwtPlot::yLeft)
+        || left->isColorBarEnabled() || sd->labelRotation() == 0.0 || frame.width() < 20
+        || !sd->hasComponent(QwtAbstractScaleDraw::Labels)
+        || (width() > 0 && width() < 180) || (height() > 0 && height() < 150)
+        || (g && g->multiLayerParent() && g->multiLayerParent()->isInsetLayer(g)))
+        return room;
+
+    const double p1 = sd->map().p1();
+    const double length = sd->map().p2() - p1;
+    if (length == 0.0)
+        return room;
+    auto *leftDraw = const_cast<QwtScaleDraw *>(left->scaleDraw());
+    const QPen pen(Qt::black, left->penWidth());
+    const int minimum = leftDraw->minimumExtent();
+    const int extent = leftDraw->extent(pen, left->font());
+    leftDraw->setMinimumExtent(0);
+    const int natural = leftDraw->extent(pen, left->font());
+    leftDraw->setMinimumExtent(minimum);
+
+    // Label by label: its tick at the fraction f of the axis, and its length left of the tick.
+    const double from = contentsRect().left() + margin() + 2;
+    const double to = frame.right() + 1;
+    const double leftNow = frame.left() - (extent - natural);
+    QVector<QPointF> labels;
+    double need = leftNow;
+    for (double v : sd->scaleDiv().ticks(QwtScaleDiv::MajorTick)) {
+        const double f = (sd->map().xTransform(v) - p1) / length;
+        if (!sd->scaleDiv().contains(v) || !std::isfinite(f) || f < 0.0 || f > 0.9)
+            continue;
+        const double reach = -sd->labelRect(sw->font(), v).left();
+        labels.append(QPointF(f, reach));
+        need = qMax(need, (from + reach - f * to) / (1.0 - f));
+    }
+    need = qMin(std::ceil(need), std::floor(leftNow + (to - leftNow) / 3.0));
+    room.extra = qMax(0, int(need - leftNow));
+    room.minimumExtent = room.extra > 0 ? natural + room.extra : 0;
+    const double frameLeft = leftNow + room.extra;
+    for (const QPointF &l : labels)
+        room.border = qMax(room.border, int(std::ceil(l.y() - l.x() * (to - frameLeft))));
+    room.border = qBound(0, room.border, qMax(0, int(frameLeft - from) + 2));
+    return room;
+}
+
+int Plot::tiltedLabelExtra(double rotation) const
+{
+    auto *sd = const_cast<QwtScaleDraw *>(axisScaleDraw(QwtPlot::xBottom));
+    if (!sd || rotation == 0.0)
+        return 0;
+    const double shownRotation = sd->labelRotation();
+    const auto shownAlignment = sd->labelAlignment();
+    sd->setLabelRotation(rotation);
+    sd->setLabelAlignment((rotation > 0.0 ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
+    const int extra = tiltedLabelRoom().extra;
+    sd->setLabelRotation(shownRotation);
+    sd->setLabelAlignment(shownAlignment);
+    return extra;
+}
+
 void Plot::updateLayout()
 {
     for (int axis = 0; axis < QwtPlot::axisCnt; ++axis) {
@@ -2537,7 +2603,7 @@ void Plot::updateLayout()
                 // of the bottom axis on the top axis, which moved the frame of a linked layer
                 // that has only a top axis.
                 if (axis == QwtPlot::xBottom)
-                    sw->setMinBorderDist(10, 28);
+                    sw->setMinBorderDist(qMax(10, d_tilted_border), 28);
                 else
                     sw->setMinBorderDist(0, 0);
                 int sDist = 0, eDist = 0;
@@ -2621,6 +2687,23 @@ void Plot::updateLayout()
     // The length of the axis decides whether date labels take one line or two.
     if (bottomHeight() != heightBefore)
         layOutWidgets();
+    // Tilted labels reach out to the left; the first ones were cut off at the edge of the layer.
+    for (int pass = 0; pass < 3; ++pass) {
+        const TiltedLabelRoom room = tiltedLabelRoom();
+        QwtScaleDraw *leftDraw = axisScaleDraw(QwtPlot::yLeft);
+        if (room.minimumExtent == leftDraw->minimumExtent() && room.border == d_tilted_border)
+            break;
+        leftDraw->setMinimumExtent(room.minimumExtent);
+        d_tilted_border = room.border;
+        QwtScaleWidget *sw = axisWidget(QwtPlot::xBottom);
+        if (!isCompactPlot && sw->scaleDraw()->hasComponent(QwtAbstractScaleDraw::Labels)) {
+            sw->setMinBorderDist(qMax(10, d_tilted_border), 28);
+            int start = 0, end = 0;
+            sw->getBorderDistHint(start, end);
+            sw->setBorderDist(start, end);
+        }
+        layOutWidgets();
+    }
 
     const QRect frame = plotLayout()->canvasRect();
     if (g && !g->isExporting()) {

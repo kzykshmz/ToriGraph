@@ -1706,8 +1706,12 @@ bool Graph::fitCategoryLabels()
             && sd->hasComponent(QwtAbstractScaleDraw::Labels)) {
             const double length = d_plot->plotLayout()->canvasRect().width();
             // Turned back only with some room to spare: the angle changes the length itself.
+            // The room for the first labels at the left end takes a part of it.
             const auto fits = [&](int angle) {
-                return sd->tickLabelsFit(angle, sw->font(), angle > shown ? 0.9 * length : length);
+                double room = length;
+                if (axis == QwtPlot::xBottom && angle != shown)
+                    room += d_plot->tiltedLabelExtra(shown) - d_plot->tiltedLabelExtra(angle);
+                return sd->tickLabelsFit(angle, sw->font(), angle > shown ? 0.9 * room : room);
             };
             tilt = d_label_angle[axis] == LabelAngle::Tilted ? -35 : 0;
             if (multiLayerParent() && multiLayerParent()->keepsLabelAngles()) {

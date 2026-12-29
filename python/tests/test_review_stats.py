@@ -786,3 +786,39 @@ def test_histograms_in_one_graph_share_the_bin_width(tg_app, tmp_path):
     # the histogram that stays alone has its own bins again
     tg_app.graph(g.name).remove_curve(1)
     assert _widths(tg_app, g.name) == [pytest.approx(alone[0])]
+
+
+# --------------------------------------------------------------------------------------------------
+# Tilted names of the groups
+# --------------------------------------------------------------------------------------------------
+
+GROUP_NAMES = {
+    "short": ["As-received", "T6 120 C 24 h", "T73 over-aged", "H-charged T6", "H-charged T73", "Re-aged"],
+    "long": [f"Long group name {i}" for i in range(1, 7)],
+}
+GROUP_PLOTS = {
+    "box": lambda app, names, data: app.plot_box(app.create_table(data=data), names),
+    "violin": lambda app, names, data: app.plot_violin(app.create_table(data=data), names),
+    "bars": lambda app, names, data: app.plot_bars(app.create_table(data={"m": names, "v": [3.0, 1, 2, 4, 5, 6]})),
+    "line": lambda app, names, data: app.plot_xy(app.create_table(data={"m": names, "v": [3.0, 1, 2, 4, 5, 6]})),
+}
+
+
+@pytest.mark.parametrize("names", GROUP_NAMES)
+@pytest.mark.parametrize("plot", GROUP_PLOTS)
+def test_the_first_tilted_group_name_is_inside_the_page(tg_app, tmp_path, plot, names):
+    """"As-received" began outside the page: "s-received" on the screen and in every export."""
+    image = pytest.importorskip("PIL.Image")
+    tg_app.new_project(force=True)
+    rng = random.Random(3)
+    data = {n: [rng.gauss(400 + 20 * i, 15) for _ in range(20)] for i, n in enumerate(GROUP_NAMES[names])}
+    g = GROUP_PLOTS[plot](tg_app, GROUP_NAMES[names], data)
+    for w in g.diagnose_layout():
+        if w["code"] == "TICK_LABEL_CLIPPED":  # also reported for the empty corner of a turned label
+            assert w["details"]["reason"] == "clipped"
+            assert w["details"]["bbox_px"][0] >= w["details"]["clip_px"][0] - 1, w
+    path = tmp_path / "groups.png"
+    g.export(str(path), dpi=150)
+    with image.open(path) as img:
+        gray = img.convert("L")
+        assert min(gray.crop((0, 0, 2, gray.height)).getdata()) > 200
