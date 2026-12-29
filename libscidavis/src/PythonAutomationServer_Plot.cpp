@@ -643,13 +643,17 @@ void warnAboutDatesStoredAsText(Table *t, int xIdx, QJsonObject &result)
 
 namespace rpc_internal {
 
+static void warnAboutColumnLeftOut(Table *t, int col, QJsonObject &result)
+{
+    appendWarning(result, QStringLiteral("Column '%1' of table '%2' has no points to draw and "
+                                         "was left out.")
+                                  .arg(t->colLabel(col), t->name()));
+}
+
 void warnAboutColumnsLeftOut(const Graph *g, Table *t, const QStringList &cols, QJsonObject &result)
 {
-    for (const QString &name : g ? g->columnsWithoutCurve(t, cols) : QStringList()) {
-        appendWarning(result, QStringLiteral("Column '%1' of table '%2' has no points to draw and "
-                                             "was left out.")
-                                      .arg(t->colLabel(t->colIndex(name)), t->name()));
-    }
+    for (const QString &name : g ? g->columnsWithoutCurve(t, cols) : QStringList())
+        warnAboutColumnLeftOut(t, t->colIndex(name), result);
 }
 
 void applyRequestedWindowName(ApplicationWindow *app, MyWidget *w, const QJsonObject &params,
@@ -3736,7 +3740,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         int totalStatFinite = 0;
         double globalMin = std::numeric_limits<double>::infinity();
         double globalMax = -std::numeric_limits<double>::infinity();
+        QVector<int> emptyCols;
         for (int ci : statColIdxs) {
+            const int finiteBefore = totalStatFinite;
             for (int r = 0; r < t->numRows(); ++r) {
                 const double v = unmaskedCellValue(t, r, ci);
                 if (!std::isfinite(v))
@@ -3750,11 +3756,18 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 globalMin = std::min(globalMin, v);
                 globalMax = std::max(globalMax, v);
             }
+            if (totalStatFinite == finiteBefore)
+                emptyCols << ci;
         }
         if (totalStatFinite <= 0 || !std::isfinite(globalMax - globalMin)) {
             throwInvalidParams(
                     QStringLiteral("%1 requires at least 1 finite unmasked numeric value with bounded span in '%2'.")
                             .arg(method, t->name()));
+        }
+        for (int ci : qAsConst(emptyCols)) {
+            const int k = statColIdxs.indexOf(ci);
+            statColIdxs.removeAt(k);
+            cols.removeAt(k);
         }
         if (method == QStringLiteral("plot.histogram")) {
             // bin_min と bin_max を両方指定して bin_min >= bin_max なら、[bin_min, bin_min+1] に
@@ -4109,6 +4122,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             attachUndoGuard->commit();
         mlGuard.committed = true;
         outResult = serializeGraphInfo(ml);
+        for (int ci : qAsConst(emptyCols))
+            warnAboutColumnLeftOut(t, ci, outResult);
         if (!xColsLeftOut.isEmpty()) {
             appendWarning(outResult,
                           QStringLiteral("Not plotted: X column %1. Name the columns in 'cols' to "
@@ -4168,10 +4183,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         };
         QVector<ParetoItem> items;
         double totalSum = 0.0;
+        int negative = 0;
         for (int r = 0; r < srcTable->numRows(); ++r) {
             if (srcTable->column(yCol) && !srcTable->column(yCol)->isInvalid(r)
                 && !srcTable->column(yCol)->isMasked(r)) {
                 const double v = srcTable->cell(r, yCol);
+                negative += v < 0.0 ? 1 : 0;
                 if (std::isfinite(v) && v >= 0.0 && v <= 1e300) {
                     QString lbl;
                     if (catCol >= 0 && srcTable->column(catCol))
@@ -4291,6 +4308,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         mlGuard.committed = true;
         outResult = serializeGraphInfo(ml);
         outResult[QStringLiteral("data_table")] = pt->name();
+        if (negative > 0)
+            appendWarning(outResult,
+                          QStringLiteral("%1 negative value(s) of column '%2' were left out: a "
+                                         "Pareto chart shows shares of a sum.")
+                                  .arg(negative)
+                                  .arg(srcTable->colLabel(yCol)));
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -6962,7 +6985,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             const QString name = targets[i]->name();
             cloned = d_app->batchCloneGraphToTable(srcMl, targets[i], &columns[i]);
             if (!cloned) {
-                const QString message = columns[i].analysis.isEmpty()
+                const QString message = !columns[i].empty.isEmpty()
+                        ? QStringLiteral("Graph '%1': '%2' of table '%3' has no points to draw: no "
+                                         "graph was made.")
+                                  .arg(srcMl->name(),
+                                       columns[i].empty.join(QStringLiteral("', '")), name)
+                        : columns[i].analysis.isEmpty()
                         ? QStringLiteral("Table '%1' has no column for any curve of graph '%2': no "
                                          "graph was made.")
                                   .arg(name, srcMl->name())
@@ -6989,6 +7017,10 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                                     "which was left out.")
                                              .arg(cloned->name(), name,
                                                   columns[i].missing.join(QStringLiteral(", "))));
+            for (const QString &c : qAsConst(columns[i].empty))
+                appendWarning(notes, QStringLiteral("Graph '%1': column '%2' of table '%3' has no "
+                                                    "points to draw and was left out.")
+                                             .arg(cloned->name(), c, name));
             if (!columns[i].analysis.isEmpty())
                 appendWarning(notes, QStringLiteral("Graph '%1': %2 was left out, because it was "
                                                     "calculated from the data of graph '%3'. Run "

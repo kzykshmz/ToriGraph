@@ -5460,6 +5460,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_qq(
