@@ -29,7 +29,7 @@ ToriGraph は SciDAVis を元にした派生ソフトウェアです。SciDAVis 
 
 引用用の論文や DOI は、今のところ案内していません。名前、使った版、アドレスを書いてください。例：
 
-> ToriGraph, version 1.1.0, Kazuyuki Shimizu / ToriGraph Project (2026). https://github.com/kzykshmz/ToriGraph
+> ToriGraph, version 1.1.1, Kazuyuki Shimizu / ToriGraph Project (2026). https://github.com/kzykshmz/ToriGraph
 
 版は **ヘルプ → ToriGraph について** か、`ToriGraph.exe --version` で確かめられます。
 

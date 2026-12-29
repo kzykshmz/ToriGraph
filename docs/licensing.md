@@ -29,7 +29,7 @@ The original developers are listed in [Credits](credits.md).
 
 The project has not named a paper or DOI to cite. Give its name, the version you used and the address, for example:
 
-> ToriGraph, version 1.1.0, Kazuyuki Shimizu / ToriGraph Project (2026). https://github.com/kzykshmz/ToriGraph
+> ToriGraph, version 1.1.1, Kazuyuki Shimizu / ToriGraph Project (2026). https://github.com/kzykshmz/ToriGraph
 
 The version is shown under **Help → About ToriGraph** and by `ToriGraph.exe --version`.
 

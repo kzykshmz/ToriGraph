@@ -5,7 +5,7 @@ The historical upstream SciDAVis changelog is preserved at the bottom of this fi
 
 ---
 
-## Unreleased
+## v1.1.1 (2026-12-30)
 
 ### English
 
