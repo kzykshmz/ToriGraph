@@ -124,6 +124,22 @@ def _metrics(app: tg.Session, table: str) -> Dict[str, Any]:
 
 
 @pytest.mark.parametrize("falling", [False, True])
+def test_rise_time_without_an_edge_is_null(tg_app: tg.Session, falling: bool) -> None:
+    x = [0.1 * i for i in range(101)]
+    y = [min(10.0, max(0.0, i - 45.0)) for i in range(101)]
+    if falling:
+        y = [10 - v for v in y]
+    g = tg_app.plot_xy(tg_app.create_table(data={"x": x, "y": y}), "x", ["y"])
+    tg_app.attach_gadget(g, "rise_time")
+    r = tg_app.query_gadget(g, create_table=True)
+    values = _metrics(tg_app, r["table"])
+    found, missing = ("secondary_metric", "primary_metric") if falling else ("primary_metric", "secondary_metric")
+    assert r[found] == pytest.approx(0.8)
+    assert r[missing] is None
+    assert values["Rise_Time_10_90" if falling else "Fall_Time_90_10"] is None
+
+
+@pytest.mark.parametrize("falling", [False, True])
 def test_quick_sigmoidal_names_the_plateaus(tg_app: tg.Session, falling: bool) -> None:
     x = [0.1 * i for i in range(61)]
     y = [5 + 95 / (1 + math.exp((v - 3) / (0.4 if falling else -0.4))) for v in x]

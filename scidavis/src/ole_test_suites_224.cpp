@@ -1206,6 +1206,44 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
         }
     }
 
+    // 224q: a rise time (or peak position) that does not exist is not 0.
+    {
+        std::vector<double> x, down, up, flat, line;
+        for (int i = 0; i <= 100; ++i) {
+            x.push_back(0.1 * i);
+            down.push_back(10.0 - std::min(10.0, std::max(0.0, i - 45.0)));
+            up.push_back(10.0 - down.back());
+            flat.push_back(5.0);
+            line.push_back(2.0 * i);
+        }
+        Table *t = table224(mw, "S224Step", { "X", "Down", "Up", "Flat", "Line" }, 101,
+                            { x, down, up, flat, line });
+        const auto gadget = [&](const char *col, RoiGadgetTool::GadgetMode mode, bool hasFirst,
+                                bool hasSecond, const QString &row) {
+            Graph *g = plot224(mw, t, col);
+            RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, mode);
+            if (!roi)
+                return check224(false, "224q: gadget");
+            roi->setRoiRect(QRectF(0.0, -1.0, 10.0, 300.0));
+            const QStringList rows = gadgetSheet224(roi);
+            const QString info = QString(" (%1: %2 | %3)").arg(col, roi->summaryText(),
+                                                               rows.join(", "));
+            check224(std::isfinite(roi->primaryMetric()) == hasFirst
+                             && std::isfinite(roi->secondaryMetric()) == hasSecond,
+                     qPrintable("224q: values" + info));
+            check224(rows.contains(row), qPrintable("224q: sheet row " + row + info));
+            check224(roi->summaryText().contains(QObject::tr("n/a")) == !(hasFirst && hasSecond),
+                     qPrintable("224q: text" + info));
+            RoiGadgetTool::clearGadget(g);
+        };
+        gadget("Down", RoiGadgetTool::RiseTime, false, true, "Rise_Time_10_90=");
+        gadget("Down", RoiGadgetTool::RiseTime, false, true, "Fall_Time_90_10=0.8");
+        gadget("Up", RoiGadgetTool::RiseTime, true, false, "Rise_Time_10_90=0.8");
+        gadget("Up", RoiGadgetTool::RiseTime, true, false, "Fall_Time_90_10=");
+        gadget("Flat", RoiGadgetTool::RiseTime, false, false, "Rise_Time_10_90=");
+        gadget("Line", RoiGadgetTool::QuickPeaks, true, false, "Max_Peak_Center=");
+    }
+
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
     if (g224Failures == 0)
         std::cout << "[PASS] Suite 224 passed.\n";

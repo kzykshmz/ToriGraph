@@ -2897,7 +2897,8 @@ void RoiGadgetTool::recalculate()
         }
 
         d_primary_metric = double(d_detected_peaks.size());
-        d_secondary_metric = (d_detected_peaks.isEmpty()) ? 0.0 : maxPeakCenter;
+        d_secondary_metric = d_detected_peaks.isEmpty() ? std::numeric_limits<double>::quiet_NaN()
+                                                        : maxPeakCenter;
 
         d_output_metrics << qMakePair(QString("Peak_Count"), d_primary_metric)
                          << qMakePair(QString("Max_Peak_Center"), d_secondary_metric)
@@ -2910,7 +2911,9 @@ void RoiGadgetTool::recalculate()
                                  .arg(curve->title().text())
                                  .arg(tr("Count"))
                                  .arg(d_detected_peaks.size())
-                                 .arg(d_secondary_metric, 0, 'g', 6)
+                                 .arg(d_detected_peaks.isEmpty()
+                                              ? QObject::tr("n/a")
+                                              : QString::number(d_secondary_metric, 'g', 6))
                                  .arg(tr("Baseline"))
                                  .arg(yBase, 0, 'g', 5);
         break;
@@ -3376,8 +3379,9 @@ void RoiGadgetTool::recalculate()
         const double y10 = yLow + 0.10 * amp;
         const double y90 = yLow + 0.90 * amp;
 
-        double riseTime = 0.0;
-        double fallTime = 0.0;
+        // not available unless the edge is found
+        double riseTime = std::numeric_limits<double>::quiet_NaN();
+        double fallTime = std::numeric_limits<double>::quiet_NaN();
         double x10Rise = xv.front(), x90Rise = xv.front();
 
         // flat up to the rounding of the values
@@ -3458,13 +3462,16 @@ void RoiGadgetTool::recalculate()
                          << qMakePair(QString("Threshold_10pct"), y10)
                          << qMakePair(QString("Threshold_90pct"), y90);
 
+        const auto shown = [](double v) {
+            return std::isfinite(v) ? QString::number(v, 'g', 6) : QObject::tr("n/a");
+        };
         d_summary_text = QString("%1 [%2]\n%3 = %4\n%5 = %6")
                                  .arg(tr("Rise Time"))
                                  .arg(curve->title().text())
                                  .arg(tr("10-90% Rise"))
-                                 .arg(riseTime, 0, 'g', 6)
+                                 .arg(shown(riseTime))
                                  .arg(tr("90-10% Fall"))
-                                 .arg(fallTime, 0, 'g', 6);
+                                 .arg(shown(fallTime));
         break;
     }
 
