@@ -9004,3 +9004,4 @@ Left out, because the column has no points to draw: %1	描けるデータ点が�
 Panels left empty, because there are no more Y columns for them: %1	割り当てる Y 列が足りないため、次のパネルは空のままです: %1
 The PDF file could not be written completely. The disk may be full.	PDF ファイルを最後まで書き込めませんでした。ディスクの空き容量が足りない可能性があります。
 Another ToriGraph window is saving this file.	別の ToriGraph がこのファイルを保存しています。
+The plot shows one box of all values, because the group column '%1' has %2 different entries.	グループ列「%1」の項目が %2 種類あるため、すべての値を 1 つの箱にまとめて表示しています。

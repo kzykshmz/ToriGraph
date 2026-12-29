@@ -8008,6 +8008,7 @@ void ApplicationWindow::plotGroupedBox()
     QStringList boxCols = yCols;
     int plotStart = startRow;
     int plotEnd = endRow;
+    QString pooledHint;
 
     if (yCols.size() == 1) {
         const int yIdx = t->colIndex(yCols.first());
@@ -8024,6 +8025,7 @@ void ApplicationWindow::plotGroupedBox()
         if (grpIdx >= 0 && grpIdx != yIdx && t->column(grpIdx) && t->column(yIdx)) {
             QStringList groupOrder;
             QHash<QString, QVector<double>> groupedVals;
+            int valueCount = 0;
             for (int r : plotRows(t)) {
                 if (t->column(grpIdx)->isInvalid(r) || t->column(yIdx)->isInvalid(r)
                     || t->column(yIdx)->isMasked(r) || t->column(grpIdx)->isMasked(r)) {
@@ -8036,8 +8038,18 @@ void ApplicationWindow::plotGroupedBox()
                 if (!groupedVals.contains(gKey))
                     groupOrder << gKey;
                 groupedVals[gKey].append(val);
+                ++valueCount;
             }
-            if (groupOrder.size() >= 2 && groupOrder.size() <= 16) {
+            // Many different numbers are the X values of a curve unless they repeat.
+            const int groups = groupOrder.size();
+            const bool isGrouping = groups <= 16
+                    || t->column(grpIdx)->columnMode() == SciDAVis::ColumnMode::Text
+                    || 2 * groups <= valueCount;
+            if (groups > 100 || !isGrouping) {
+                pooledHint = tr("The plot shows one box of all values, because the group column "
+                                "'%1' has %2 different entries.")
+                                     .arg(t->colLabel(grpIdx), QString::number(groups));
+            } else if (groups >= 2) {
                 int maxLen = 0;
                 for (const QString &gk : groupOrder)
                     maxLen = qMax(maxLen, groupedVals.value(gk).size());
@@ -8095,6 +8107,8 @@ void ApplicationWindow::plotGroupedBox()
         d_graph_inspector_dock->setTargetMultiLayer(ml, true);
     updateUndoRedoActionsForActiveWindow();
     emit modified();
+    if (!pooledHint.isEmpty())
+        showUxHint(pooledHint);
 }
 
 void ApplicationWindow::plotPolarData()

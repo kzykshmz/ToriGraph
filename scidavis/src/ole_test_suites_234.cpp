@@ -55,6 +55,7 @@
 #include <QPainter>
 #include <QPrinter>
 #include <QPushButton>
+#include <QStatusBar>
 #include <QTableView>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -1157,6 +1158,40 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         g->setActiveTool(new TranslateCurveTool(g, mw, TranslateCurveTool::Horizontal));
         check234(!g->zoomOn() && g->activeTool(), "234z: Zoom In stays on during Translate");
         g->disableTools();
+    }
+
+    // 234aa: a Grouped Box Plot of more than 16 groups put all values into one box without a word
+    {
+        const auto boxes = [&](int groups, int perGroup, bool text) {
+            Table *t = mw->newTable(mw->generateUniqueName(QStringLiteral("Lots234")),
+                                    groups * perGroup, 2);
+            if (text)
+                t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+            for (int r = 0; r < groups * perGroup; ++r) {
+                if (text)
+                    t->column(0)->setTextAt(r, QStringLiteral("lot %1").arg(r % groups + 1));
+                else
+                    t->setCell(r, 0, 0.5 * (r % groups));
+                t->setCell(r, 1, r % groups + 0.1 * (r / groups));
+            }
+            mw->activateSubWindow(t);
+            t->deselectAll();
+            mw->statusBar()->clearMessage();
+            mw->plotGroupedBox();
+            auto *ml = qobject_cast<MultiLayer *>(mw->activeWindow());
+            return ml && ml->activeGraph() ? ml->activeGraph()->curves() : -1;
+        };
+        const auto message = [&]() { return mw->statusBar()->currentMessage(); };
+        int n = boxes(17, 4, true);
+        check234(n == 17 && message().isEmpty(), QStringLiteral("234aa: 17 names, boxes: %1").arg(n));
+        n = boxes(20, 3, false);
+        check234(n == 20 && message().isEmpty(), QStringLiteral("234aa: 20 numbers, boxes: %1").arg(n));
+        n = boxes(30, 1, false); // the X values of a curve
+        check234(n == 1 && message().contains(QLatin1String("30")),
+                 QStringLiteral("234aa: 30 X values, boxes: %1, ").arg(n) + message());
+        n = boxes(120, 2, true);
+        check234(n == 1 && message().contains(QLatin1String("120")),
+                 QStringLiteral("234aa: 120 names, boxes: %1, ").arg(n) + message());
     }
 
     // 234ab: values far from zero with a small spread, 101325.4 +- 0.5: the texts said 1.0133e+05
