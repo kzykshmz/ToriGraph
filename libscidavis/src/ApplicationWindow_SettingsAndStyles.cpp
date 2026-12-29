@@ -4301,6 +4301,7 @@ struct CopiedCurveFormatSpec
     QwtPlotCurve::CurveStyle curveStyle = QwtPlotCurve::Lines;
     QwtSymbol symbol;
     bool symbolHollow = false;
+    int curveType = Graph::LineSymbols;
 };
 
 struct CopiedLayerFormatSpec
@@ -4564,6 +4565,7 @@ static CopiedLayerFormatSpec captureLayerFormat(Graph *g)
         cf.curveStyle = c->style();
         cf.symbol = c->symbol();
         cf.symbolHollow = Graph::isSymbolWhiteHollow(cf.symbol);
+        cf.curveType = g->curveType(i);
         spec.curves.append(cf);
     }
 
@@ -4671,9 +4673,13 @@ static void applyLayerFormatNonDestructive(
                 if (spec.isNumericAxis[a]
                     && dstG->axesType().value(a, Graph::AxisType::Numeric)
                             == Graph::AxisType::Numeric) {
+                    const bool labelsOn = dstG->hasTickLabelsOnAxis(a);
                     dstG->setLabelsNumericFormat(a, spec.labelNumFormat[a],
                                                  spec.labelNumPrecision[a],
                                                  spec.axisFormulas.value(a));
+                    if (!labelsOn) // hidden numbers stay hidden
+                        dstG->plotWidget()->axisScaleDraw(a)->enableComponent(
+                                QwtAbstractScaleDraw::Labels, false);
                 }
                 if (spec.hasAxisScale[a] && !dstG->hasColorScaleOnAxis(a)) {
                     dstG->setScale(a, spec.scaleStart[a], spec.scaleEnd[a], spec.scaleStep[a],
@@ -4742,7 +4748,10 @@ static void applyLayerFormatNonDestructive(
             const bool directMatch = (visibleIdx < spec.curves.size());
             const CopiedCurveFormatSpec &cf =
                     spec.curves[directMatch ? visibleIdx : (spec.curves.size() - 1)];
-            if (directMatch) {
+            if (dstG->applyFormatOfOtherCurveType(i, cf.curveType, cf.pen, cf.brush, cf.symbol,
+                                                  directMatch)) {
+                // the curve keeps its own line, symbols or fill
+            } else if (directMatch) {
                 dstG->setCurveStyle(i, cf.curveStyle);
                 dstG->setCurvePen(i, cf.pen);
                 dstG->setCurveBrush(i, cf.brush);
@@ -6426,14 +6435,17 @@ void ApplicationWindow::showBatchPlotDialog()
                 problems << (qptErr.isEmpty() ? tr("Failed to open template file.") : qptErr);
                 break;
             }
+            QStringList notes;
             if (!plotTableOnTemplate(ml, job.first, job.second, 0,
                                      qMax(0, job.first->numRows() - 1),
-                                     chkAutoScaleAxes->isChecked())) {
+                                     chkAutoScaleAxes->isChecked(), &notes)) {
                 problems << tr("No Y columns were found in '%1'.").arg(job.first->name());
                 ml->askOnCloseEvent(false);
                 closeWindow(ml);
                 continue;
             }
+            for (const QString &note : notes)
+                problems << job.first->name() + QStringLiteral(": ") + note;
             activateSubWindow(ml);
         }
         problems.removeDuplicates();
@@ -6493,7 +6505,28 @@ void ApplicationWindow::showBatchPlotDialog()
                                                       ? nullptr
                                                       : srcMl->layersList().first());
         const int style = (srcG && srcG->curves() > 0) ? srcG->curveType(0) : Graph::LineSymbols;
-        const CopiedLayerFormatSpec fmtSpec = captureLayerFormat(srcG);
+        CopiedLayerFormatSpec fmtSpec = captureLayerFormat(srcG);
+        QwtPlotCurve *srcCurve = srcG ? srcG->curve(0) : nullptr;
+        const int xAxis = srcCurve ? srcCurve->xAxis() : int(QwtPlot::xBottom);
+        const int yAxis = srcCurve ? srcCurve->yAxis() : int(QwtPlot::yLeft);
+        const int valueAxis = (style == Graph::HorizontalBars) ? xAxis : yAxis;
+        // The new graph has the first curve only: an axis of the other curves (double Y) or of a
+        // colour bar becomes a frame line that follows the opposite axis.
+        bool axisOfOthers[QwtPlot::axisCnt] = {};
+        for (int a = 0; fmtSpec.valid && a < QwtPlot::axisCnt; ++a) {
+            if (a == xAxis || a == yAxis)
+                continue;
+            axisOfOthers[a] = srcG->plotWidget()->hasAnyItemOnAxis(a);
+            const bool secondary = a == QwtPlot::yRight || a == QwtPlot::xTop;
+            if (axisOfOthers[a] || (secondary && !srcG->hasOwnSecondaryScale(a)))
+                fmtSpec.hasAxisScale[a] = false;
+            if (axisOfOthers[a]) {
+                const int opposite = (a == QwtPlot::yRight || a == QwtPlot::yLeft) ? yAxis : xAxis;
+                fmtSpec.enabledTickLabels[a] = QStringLiteral("0");
+                fmtSpec.axesColors[a] = fmtSpec.axesColors[opposite];
+                fmtSpec.axesNumColors[a] = fmtSpec.axesNumColors[opposite];
+            }
+        }
 
         for (int i = 0; i < yColList->count(); ++i) {
             if (!safeSelf || !dlgGuard.ptr || !srcMl)
@@ -6519,9 +6552,35 @@ void ApplicationWindow::showBatchPlotDialog()
             if (!srcMl->isMaximized())
                 newMl->resize(srcMl->size());
             if (Graph *ng = newMl->activeGraph()) {
-                applyLayerFormatNonDestructive(ng, fmtSpec);
+                if (srcCurve && (xAxis == QwtPlot::xTop || yAxis == QwtPlot::yRight))
+                    ng->setCurveAxes(0, xAxis, yAxis);
+                CopiedLayerFormatSpec spec = fmtSpec;
+                for (int a = 0; spec.valid && a < QwtPlot::axisCnt; ++a) {
+                    if (ng->axesType().value(a) != srcG->axesType().value(a))
+                        spec.hasAxisScale[a] = false; // dates on numbers, ...
+                }
+                applyLayerFormatNonDestructive(ng, spec, FormatDefaultSafe | FormatAxisScales);
+                const auto *srcData = dynamic_cast<const DataCurve *>(srcCurve);
+                const bool sameColumn = srcData && srcData->table()
+                        && srcData->table()->colLabel(
+                                   srcData->table()->colIndex(srcData->yColumnName()))
+                                == tbl->colLabel(yColIdx);
+                if (srcData) {
+                    QVector<Graph::ErrorBarStyle> errorBars = srcG->errorBarStyles(0);
+                    for (int e = 0; !sameColumn && e < errorBars.size(); ++e)
+                        errorBars[e].column.clear(); // the errors of the other column
+                    ng->addErrorBarsLike(0, errorBars);
+                }
                 applyWorksheetMetadataToGraph(ng, tbl, QStringList() << tbl->colName(yColIdx),
                                               style);
+                // Titles written by hand are kept; that of the values names the column drawn.
+                for (int a = 0; srcCurve && a < QwtPlot::axisCnt; ++a) {
+                    if (axisOfOthers[a] || (a == valueAxis && !sameColumn)
+                        || srcG->isAxisTitleAuto(a) || srcG->axisTitleNamesColumn(a))
+                        continue;
+                    ng->setAxisTitleAuto(a, false);
+                    ng->setAxisTitle(a, srcG->axisTitle(a));
+                }
                 if (!preserveScales)
                     ng->setAutoScale();
                 ng->updateStatReferenceLines();

@@ -3584,6 +3584,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 throwRpcRuntime(QStringLiteral("Failed to plot table columns for batch peaks."));
             g = ml->activeGraph();
             curveTitles = g ? g->analysableCurvesList() : QStringList();
+            warnAboutColumnsLeftOut(g, t, yCols, outResult);
         } else {
             ml = resolveMultiLayer(d_app, params);
             g = resolveGraphLayer(ml, params);

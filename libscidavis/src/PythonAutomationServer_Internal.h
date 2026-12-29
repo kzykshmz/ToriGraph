@@ -99,6 +99,10 @@ inline void requireOutputFileName(const QString &path)
 #endif
 }
 
+//! Adds a warning to the result for each of \a cols that has no point to draw and so no curve.
+void warnAboutColumnsLeftOut(const Graph *g, Table *t, const QStringList &cols,
+                             QJsonObject &result);
+
 inline QJsonValue safeJsonDouble(double v)
 {
     if (!std::isfinite(v))

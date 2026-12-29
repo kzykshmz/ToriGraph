@@ -73,6 +73,7 @@
 #include <QApplication>
 #include <QFontMetricsF>
 #include <QBitmap>
+#include <QUrl>
 #include <QClipboard>
 #include <QCursor>
 #include <QFile>
@@ -1530,7 +1531,7 @@ QString Graph::saveToString(bool saveAsTemplate)
                              "lineWidth=\"%4\" color=\"%5\" brushStyle=\"%6\" brushColor=\"%7\" "
                              "symbol=\"%8\" symSize=\"%9\" symWidth=\"%10\" symColor=\"%11\" "
                              "symFill=\"%12\" hollow=\"%13\" symSkip=\"%14\" barGap=\"%15\" "
-                             "barOffset=\"%16\" xAxis=\"%17\" yAxis=\"%18\"/>\n")
+                             "barOffset=\"%16\" xAxis=\"%17\" yAxis=\"%18\"")
                              .arg(outIdx)
                              .arg(st.curveType)
                              .arg(st.penStyle)
@@ -1549,6 +1550,22 @@ QString Graph::saveToString(bool saveAsTemplate)
                              .arg(st.barOffset)
                              .arg(st.xAxis)
                              .arg(st.yAxis);
+                QStringList errorBars;
+                for (const ErrorBarStyle &er : st.errorBars)
+                    errorBars << QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,")
+                                         .arg(er.horizontal ? QLatin1Char('x') : QLatin1Char('y'))
+                                         .arg(QString::number(er.width, 'g', 8))
+                                         .arg(er.cap)
+                                         .arg(er.color.name(QColor::HexArgb))
+                                         .arg(int(er.through))
+                                         .arg(int(er.plus))
+                                         .arg(int(er.minus))
+                                         .arg(int(er.band))
+                                         .arg(er.bandAlpha)
+                                    + QString::fromLatin1(QUrl::toPercentEncoding(er.column));
+                if (!errorBars.isEmpty())
+                    s += attr("errorBars", errorBars.join(QLatin1Char(';')));
+                s += QStringLiteral("/>\n");
             };
             int emitted = 0;
             for (int ci = 0; ci < n_curves; ++ci) {
@@ -1580,6 +1597,7 @@ QString Graph::saveToString(bool saveAsTemplate)
                 }
                 st.xAxis = cv->xAxis();
                 st.yAxis = cv->yAxis();
+                st.errorBars = errorBarStyles(ci);
                 appendTemplateStyleTag(emitted++, st);
             }
             if (emitted == 0 && !d_template_curve_styles.isEmpty()) {
@@ -2764,6 +2782,24 @@ bool Graph::restorePhase5Tag(const QString &line)
         st.barOffset = attrs.value("barOffset", "0").toInt();
         st.xAxis = attrs.value("xAxis", QString::number(int(QwtPlot::xBottom))).toInt();
         st.yAxis = attrs.value("yAxis", QString::number(int(QwtPlot::yLeft))).toInt();
+        for (const QString &one : attrs.value("errorBars").split(QLatin1Char(';'))) {
+            const QStringList f = one.split(QLatin1Char(','));
+            if (f.size() < 9)
+                continue;
+            ErrorBarStyle er;
+            er.horizontal = f[0] == QLatin1String("x");
+            er.width = qMax(0.0, f[1].toDouble());
+            er.cap = qMax(0, f[2].toInt());
+            if (QColor::isValidColor(f[3]))
+                er.color = QColor(f[3]);
+            er.through = f[4].toInt() != 0;
+            er.plus = f[5].toInt() != 0;
+            er.minus = f[6].toInt() != 0;
+            er.band = f[7].toInt() != 0;
+            er.bandAlpha = f[8].toInt();
+            er.column = QUrl::fromPercentEncoding(f.value(9).toLatin1());
+            st.errorBars.append(er);
+        }
 
         const int idx = attrs.value("idx", "-1").toInt();
         constexpr int kMaxTemplateCurveStyles = 1024;

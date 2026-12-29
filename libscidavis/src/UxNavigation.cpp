@@ -2086,13 +2086,15 @@ void ApplicationWindow::showUxHint(const QString &text, int timeoutMs)
         QToolTip::showText(QCursor::pos(), text, this, QRect(), timeoutMs);
 }
 
-void ApplicationWindow::hintUnselectedRowsInPlot(Table *t)
+void ApplicationWindow::hintUnselectedRowsInPlot(Table *t, const QString &shown)
 {
     const QString rows = t && t->selectedRowCount(false) >= 2 ? t->unselectedRowsBetween() : QString();
-    if (!rows.isEmpty())
-        showUxHint(tr("Rows %1 of \"%2\" are not selected but are plotted too: a curve shows one "
-                      "block of rows. Mask the rows to leave out.")
-                           .arg(rows, t->name()));
+    if (rows.isEmpty())
+        return;
+    const QString hint = tr("Rows %1 of \"%2\" are not selected but are plotted too: a curve shows one "
+                            "block of rows. Mask the rows to leave out.")
+                                 .arg(rows, t->name());
+    showUxHint(shown.isEmpty() ? hint : shown + QLatin1Char('\n') + hint);
 }
 
 QStringList ApplicationWindow::advancedDomainActionNames()
