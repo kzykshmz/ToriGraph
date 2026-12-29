@@ -17,6 +17,7 @@
 #include "CanvasInlineTextEditor.h"
 #include "CurveMathTools.h"
 #include "DataPickerTool.h"
+#include "CopiedCells.h"
 #include "Graph.h"
 #include "GraphInspectorDock.h"
 #include "I18nJapanese.h"
@@ -51,6 +52,7 @@
 #include <QApplication>
 #include <QBoxLayout>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -78,6 +80,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
+#include <QThread>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QScreen>
@@ -2084,6 +2087,36 @@ void ApplicationWindow::showUxHint(const QString &text, int timeoutMs)
     statusBar()->showMessage(plain, timeoutMs);
     if (!isNonInteractiveContext(this))
         QToolTip::showText(QCursor::pos(), text, this, QRect(), timeoutMs);
+}
+
+bool ApplicationWindow::putOnClipboard(QWidget *source, const QString &text, const QByteArray &cells)
+{
+    QPointer<ApplicationWindow> app =
+            source ? qobject_cast<ApplicationWindow *>(source->window()) : nullptr;
+    QClipboard *cb = QApplication::clipboard();
+    // Regression tests stand in for the other program without touching the real clipboard.
+    const bool busy = !cb || qApp->property("torigraph_test_clipboard_busy").toBool();
+    for (int attempt = 0; !busy && attempt < 20; ++attempt) {
+        auto *mime = new QMimeData;
+        mime->setText(text);
+        if (!cells.isEmpty())
+            mime->setData(CopiedCells::mimeType(), cells);
+        cb->setMimeData(mime);
+        if (cb->text() == text
+            && (cells.isEmpty()
+                || (cb->mimeData() && cb->mimeData()->hasFormat(CopiedCells::mimeType()))))
+            return true;
+        // On Windows, another process (e.g. Clipboard History) may hold OpenClipboard
+        // while waiting for our STA thread to answer a previous OLE clipboard GetData call;
+        // pump non-user-input events so it can release the clipboard before we retry.
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 50);
+        QThread::msleep(20);
+    }
+    if (!busy && cb->text() == text) // a clipboard manager kept the text only
+        return true;
+    if (app)
+        app->showUxHint(tr("The clipboard is in use by another program. Wait a moment and try again."));
+    return false;
 }
 
 void ApplicationWindow::hintUnselectedRowsInPlot(Table *t, const QString &shown)

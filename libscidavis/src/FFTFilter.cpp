@@ -177,8 +177,11 @@ void FFTFilter::calculateOutputData(std::vector<double>& x, std::vector<double>&
     const double xFront = d_x.front();
     const double xBack = d_x[n - 1];
     const double span = xBack - xFront;
-    const double delta = span / static_cast<double>(n - 1);
-    const double df = 1.0 / (static_cast<double>(n) * delta);
+    const CurveMathTools::SamplingGrid grid =
+            CurveMathTools::samplingGrid(std::vector<double>(d_x.begin(), d_x.begin() + n));
+    const size_t nGrid = grid.points; // more than n when gaps are filled
+    const double delta = grid.step;
+    const double df = 1.0 / (static_cast<double>(nGrid) * delta);
     if (!std::isfinite(span) || !std::isfinite(delta) || !(delta > 0.0) || !std::isfinite(df)
         || !(df > 0.0)) {
         d_init_err = true;
@@ -187,11 +190,16 @@ void FFTFilter::calculateOutputData(std::vector<double>& x, std::vector<double>&
         return;
     }
 
+    if (nGrid > n) {
+        x.resize(nGrid);
+        y.resize(nGrid);
+        d_points = static_cast<int>(nGrid);
+    }
     size_t i = 1;
-    for (size_t j = 0; j < n; ++j) {
+    for (size_t j = 0; j < nGrid; ++j) {
         const double xi = (j == 0)
                 ? xFront
-                : ((j + 1 == n) ? xBack
+                : ((j + 1 == nGrid) ? xBack
                                 : std::clamp(xFront + static_cast<double>(j) * delta, xFront, xBack));
         x[j] = xi;
         if (xi <= xFront) {
@@ -214,8 +222,8 @@ void FFTFilter::calculateOutputData(std::vector<double>& x, std::vector<double>&
         }
     }
 
-    gsl_fft_real_workspace *work = gsl_fft_real_workspace_alloc(n);
-    gsl_fft_real_wavetable *real = gsl_fft_real_wavetable_alloc(n);
+    gsl_fft_real_workspace *work = gsl_fft_real_workspace_alloc(nGrid);
+    gsl_fft_real_wavetable *real = gsl_fft_real_wavetable_alloc(nGrid);
     if (!work || !real) {
         if (real)
             gsl_fft_real_wavetable_free(real);
@@ -225,33 +233,35 @@ void FFTFilter::calculateOutputData(std::vector<double>& x, std::vector<double>&
         return;
     }
 
-    gsl_fft_real_transform(y.data(), 1, n, real, work);
+    gsl_fft_real_transform(y.data(), 1, nGrid, real, work);
     gsl_fft_real_wavetable_free(real);
 
     d_explanation = QLocale().toString(d_low_freq) + " ";
     if (d_filter_type > 2)
         d_explanation += tr("to") + " " + QLocale().toString(d_high_freq) + " ";
     const bool curveAlive = d_curve && d_graph && d_graph->curveIndex(d_curve) >= 0;
-    d_explanation += CurveMathTools::reciprocalUnit(
-                             curveAlive ? CurveMathTools::xUnitOf(d_curve) : QString())
-            + " ";
+    const QString unit =
+            CurveMathTools::reciprocalUnit(curveAlive ? CurveMathTools::xUnitOf(d_curve) : QString());
+    d_explanation += unit + " ";
+    CurveMathTools::reportSamplingGaps(qobject_cast<ApplicationWindow *>(parent()), grid,
+                                       curveAlive ? d_curve->title().text() : QString(), unit);
 
     switch ((int)d_filter_type) {
     case 1: // low pass
         d_explanation += tr("Low Pass FFT Filter");
-        for (int idx = static_cast<int>(n) - 1; idx >= 0 && ((idx + 1) / 2) * df > d_low_freq; idx--)
+        for (int idx = static_cast<int>(nGrid) - 1; idx >= 0 && ((idx + 1) / 2) * df > d_low_freq; idx--)
             y[idx] = 0;
         break;
 
     case 2: // high pass
         d_explanation += tr("High Pass FFT Filter");
-        for (size_t idx = 0; idx < n && ((idx + 1) / 2) * df < d_low_freq; idx++)
+        for (size_t idx = 0; idx < nGrid && ((idx + 1) / 2) * df < d_low_freq; idx++)
             y[idx] = 0;
         break;
 
     case 3: // band pass
         d_explanation += tr("Band Pass FFT Filter");
-        for (size_t idx = d_offset ? 1 : 0; idx < n; idx++)
+        for (size_t idx = d_offset ? 1 : 0; idx < nGrid; idx++)
             if ((((idx + 1) / 2) * df <= d_low_freq) || (((idx + 1) / 2) * df >= d_high_freq))
                 y[idx] = 0;
         break;
@@ -262,15 +272,15 @@ void FFTFilter::calculateOutputData(std::vector<double>& x, std::vector<double>&
         if (!d_offset)
             y[0] = 0; // substract DC offset
 
-        for (size_t idx = 1; idx < n; idx++)
+        for (size_t idx = 1; idx < nGrid; idx++)
             if ((((idx + 1) / 2) * df > d_low_freq) && (((idx + 1) / 2) * df < d_high_freq))
                 y[idx] = 0;
         break;
     }
 
-    gsl_fft_halfcomplex_wavetable *hc = gsl_fft_halfcomplex_wavetable_alloc(n);
+    gsl_fft_halfcomplex_wavetable *hc = gsl_fft_halfcomplex_wavetable_alloc(nGrid);
     if (hc) {
-        gsl_fft_halfcomplex_inverse(y.data(), 1, n, hc, work);
+        gsl_fft_halfcomplex_inverse(y.data(), 1, nGrid, hc, work);
         gsl_fft_halfcomplex_wavetable_free(hc);
     } else {
         d_init_err = true;

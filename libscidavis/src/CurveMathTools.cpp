@@ -90,6 +90,10 @@ void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
 #include <numeric>
 #include <vector>
 
+namespace rpc_internal {
+void warnInAnswer(const QString &message); // PythonAutomationServer_Internal.h
+}
+
 namespace {
 void registerAnalysisNoticeTranslationsOnce(); // defined before the XRD analyzer
 } // namespace
@@ -9794,6 +9798,83 @@ QString CurveMathTools::xUnitOf(const QwtPlotCurve *c)
         return QString();
     return xUnitOf(dc->table()->column(dc->type() == Graph::HorizontalBars ? dc->yColumnName()
                                                                            : dc->xColumnName()));
+}
+
+CurveMathTools::SamplingGrid CurveMathTools::samplingGrid(const std::vector<double> &x)
+{
+    SamplingGrid grid;
+    const size_t n = x.size();
+    grid.points = n;
+    if (n < 2)
+        return grid;
+    const double span = x.back() - x.front();
+    grid.step = grid.usualStep = span / static_cast<double>(n - 1);
+    if (n < 5 || !std::isfinite(span) || !(span > 0.0))
+        return grid;
+
+    std::vector<double> steps(n - 1);
+    for (size_t i = 0; i + 1 < n; ++i)
+        steps[i] = x[i + 1] - x[i];
+    std::vector<double> sorted = steps;
+    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+    const double median = sorted[sorted.size() / 2];
+    if (!(median > 0.0))
+        return grid;
+    size_t alike = 0, ordinary = 0;
+    double sum = 0.0;
+    int gaps = 0;
+    for (double s : steps) {
+        if (std::fabs(s - median) <= 0.2 * median)
+            ++alike;
+        if (s > 1.75 * median) {
+            ++gaps;
+        } else if (s > 0.25 * median) {
+            sum += s;
+            ++ordinary;
+        }
+    }
+    // Random or gradually changing steps (logarithmic X) are no gaps.
+    if (gaps == 0 || 3 * alike < 2 * steps.size())
+        return grid;
+    const double usual = sum / static_cast<double>(ordinary);
+    const double points = std::floor(span / usual + 0.5) + 1.0;
+    if (!(points > static_cast<double>(n)))
+        return grid;
+    grid.gaps = gaps;
+    grid.usualStep = usual;
+    // A pause of a day in data at 1 kHz: nearly all of the result would be the filled part, and the
+    // transform of a prime number of points takes long.
+    if (points > std::max(50000.0, 2.0 * static_cast<double>(n))) {
+        grid.folded = true;
+        return grid;
+    }
+    grid.points = static_cast<size_t>(points);
+    grid.step = span / (points - 1.0);
+    return grid;
+}
+
+void CurveMathTools::reportSamplingGaps(ApplicationWindow *app, const SamplingGrid &grid,
+                                        const QString &dataName, const QString &frequencyUnit,
+                                        bool recalculated)
+{
+    if (!app || grid.gaps == 0)
+        return;
+    const auto num = [](double v) { return QString::number(v, 'g', 6); };
+    const QString message = grid.folded
+            ? QObject::tr("\"%1\": the gaps in X are too long to be filled at the usual step %2. The "
+                          "data were resampled at the step %3, so frequencies above %4 %5 appear at "
+                          "false, lower values. Analyze the parts between the gaps separately.")
+                      .arg(dataName, num(grid.usualStep), num(grid.step), num(0.5 / grid.step),
+                           frequencyUnit)
+            : QObject::tr("\"%1\": %2 gap(s) in X were filled by linear interpolation at the usual "
+                          "step %3.")
+                      .arg(dataName, QString::number(grid.gaps), num(grid.step));
+    app->updateLog(QStringLiteral("[%1] ").arg(QLocale().toString(QDateTime::currentDateTime()))
+                   + message + QLatin1Char('\n'));
+    if (recalculated)
+        return;
+    app->showUxHint(message);
+    rpc_internal::warnInAnswer(message);
 }
 
 QString CurveMathTools::reciprocalUnit(const QString &unit)

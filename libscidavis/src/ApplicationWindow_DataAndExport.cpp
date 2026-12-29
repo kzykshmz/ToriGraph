@@ -3243,16 +3243,16 @@ void ApplicationWindow::cutSelection()
         } else if (g->titleSelected() || sel.kind == Graph::GraphSelection::PlotTitle) {
             const QString titleText =
                     g->plotWidget() ? g->plotWidget()->title().text() : QString();
-            if (!titleText.isEmpty() && QApplication::clipboard())
-                QApplication::clipboard()->setText(titleText);
+            if (!titleText.isEmpty() && !putOnClipboard(this, titleText))
+                return;
             g->removeTitle();
             g->setCurrentSelection(Graph::GraphSelection(), true);
             g->replot();
         } else if (sel.kind == Graph::GraphSelection::AxisTitle && sel.primaryId >= 0
                    && sel.primaryId < 4) {
             const QString axisText = g->axisTitle(sel.primaryId);
-            if (!axisText.isEmpty() && QApplication::clipboard())
-                QApplication::clipboard()->setText(axisText);
+            if (!axisText.isEmpty() && !putOnClipboard(this, axisText))
+                return;
             const QString before = plot->captureUndoSnapshot();
             g->setAxisTitleAuto(sel.primaryId, false);
             g->setAxisTitle(sel.primaryId, QString());

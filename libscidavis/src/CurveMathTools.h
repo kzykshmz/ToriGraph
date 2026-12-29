@@ -287,6 +287,24 @@ public:
     //! column, "d" for dates (they are counted in days); empty when nothing is known.
     static QString xUnitOf(const Column *x);
     static QString xUnitOf(const QwtPlotCurve *c);
+    //! The evenly spaced grid that FFT, PSD, filters ... work on.
+    struct SamplingGrid
+    {
+        size_t points = 0;
+        double step = 0.0;
+        double usualStep = 0.0; //!< of the data between the gaps
+        int gaps = 0; //!< masked or missing rows, pauses of a logger
+        bool folded = false; //!< the gaps are too long to be filled: step is wider than usualStep
+    };
+    //! Grid for data at \a x (finite, ascending). It has as many points as the data; data whose
+    //! steps are alike except for a few gaps keep their step, and the gaps are filled: a step
+    //! stretched by the gaps would show high frequencies at false, lower values.
+    static SamplingGrid samplingGrid(const std::vector<double> &x);
+    //! Tells the user (results log, status bar, 'warnings' of an RPC answer) about filled gaps;
+    //! a result that is only recalculated goes to the log alone.
+    static void reportSamplingGaps(ApplicationWindow *app, const SamplingGrid &grid,
+                                   const QString &dataName, const QString &frequencyUnit,
+                                   bool recalculated = false);
     //! Unit of 1 / x, i.e. of a frequency: Hz for seconds or no unit, kHz for ms, 1/nm for nm,
     //! 1/d for d ... and back (s for Hz, nm for 1/nm).
     static QString reciprocalUnit(const QString &unit);

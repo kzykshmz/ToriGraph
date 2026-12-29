@@ -2041,6 +2041,10 @@ public:
     QString plotBlockerForTable(Table *table, int curveType) const;
     //! Non-modal hint near the mouse pointer plus a status bar message
     void showUxHint(const QString &text, int timeoutMs = 8000);
+    //! Puts \a text (and \a cells, see CopiedCells) on the clipboard. False, with a message in the
+    //! window of \a source, when another program holds the clipboard: Cut must then keep the source.
+    static bool putOnClipboard(QWidget *source, const QString &text,
+                               const QByteArray &cells = QByteArray());
     //! Says so if a plot of the selected rows of \a t also shows rows that are not selected.
     //! \a shown: the hint about the same plot that is on show already; it is kept.
     void hintUnselectedRowsInPlot(Table *t, const QString &shown = QString());

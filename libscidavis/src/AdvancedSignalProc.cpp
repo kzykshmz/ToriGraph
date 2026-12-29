@@ -347,7 +347,13 @@ void copyDateAxis(Graph *source, const QString &curveTitle, Graph *map)
 
 // What extractUniformSignal() did to the input (sorting, duplicate merging, resampling).
 // Single GUI thread: read it right after the extraction call.
-QString s_lastSignalPrepNote;
+struct SignalPrepNote
+{
+    QString text;
+    CurveMathTools::SamplingGrid grid;
+    void clear() { *this = SignalPrepNote(); }
+};
+SignalPrepNote s_lastSignalPrepNote;
 
 void registerSignalPrepNoticeTranslationsOnce()
 {
@@ -367,13 +373,15 @@ void registerSignalPrepNoticeTranslationsOnce()
 }
 
 void reportSignalPrep(ApplicationWindow *app, const QString &opName, const QString &curveTitle,
-                      const QString &note)
+                      const SignalPrepNote &note, const QString &frequencyUnit,
+                      bool recalculated = false)
 {
-    if (!app || note.isEmpty())
+    CurveMathTools::reportSamplingGaps(app, note.grid, curveTitle, frequencyUnit, recalculated);
+    if (!app || note.text.isEmpty())
         return;
     registerSignalPrepNoticeTranslationsOnce();
     app->updateLog(QStringLiteral("[%1] ").arg(QLocale().toString(QDateTime::currentDateTime()))
-                   + QObject::tr("%1: input prepared (%2): %3").arg(opName, curveTitle, note)
+                   + QObject::tr("%1: input prepared (%2): %3").arg(opName, curveTitle, note.text)
                    + QLatin1Char('\n'));
 }
 
@@ -533,13 +541,16 @@ bool extractUniformSignal(Graph *g, const QString &curveTitle,
     if (n < pts.size())
         prepParts << QObject::tr("%1 duplicate X merged (Y averaged)").arg(int(pts.size() - n));
 
-    const double dt = (xs.back() - xs.front()) / static_cast<double>(n - 1);
+    const CurveMathTools::SamplingGrid grid = CurveMathTools::samplingGrid(xs);
+    s_lastSignalPrepNote.grid = grid;
+    const size_t nGrid = grid.points; // more than n when gaps are filled
+    const double dt = grid.step;
     if (dt <= 0.0 || !std::isfinite(dt))
         return false;
     fsOut = 1.0 / dt;
 
-    bool isUniform = true;
-    for (size_t i = 0; i < n; ++i) {
+    bool isUniform = nGrid == n;
+    for (size_t i = 0; isUniform && i < n; ++i) {
         const double expected = xs.front() + static_cast<double>(i) * dt;
         if (std::fabs(xs[i] - expected) > 1e-3 * dt) {
             isUniform = false;
@@ -548,22 +559,22 @@ bool extractUniformSignal(Graph *g, const QString &curveTitle,
     }
 
     if (isUniform) {
-        s_lastSignalPrepNote = prepParts.join(QStringLiteral("; "));
+        s_lastSignalPrepNote.text = prepParts.join(QStringLiteral("; "));
         tOut = std::move(xs);
         yOut = std::move(ys);
         return true;
     }
     prepParts << QObject::tr("linearly resampled to %1 equally spaced points (dt = %2)")
-                         .arg(int(n))
+                         .arg(int(nGrid))
                          .arg(dt, 0, 'g', 6);
-    s_lastSignalPrepNote = prepParts.join(QStringLiteral("; "));
+    s_lastSignalPrepNote.text = prepParts.join(QStringLiteral("; "));
 
     // Linearly resample onto uniform grid
-    tOut.resize(n);
-    yOut.resize(n);
+    tOut.resize(nGrid);
+    yOut.resize(nGrid);
     size_t seg = 0;
-    for (size_t i = 0; i < n; ++i) {
-        const double tq = (i == n - 1) ? xs.back() : (xs.front() + static_cast<double>(i) * dt);
+    for (size_t i = 0; i < nGrid; ++i) {
+        const double tq = (i == nGrid - 1) ? xs.back() : (xs.front() + static_cast<double>(i) * dt);
         tOut[i] = tq;
         while (seg + 1 < n && xs[seg + 1] < tq)
             ++seg;
@@ -1627,14 +1638,18 @@ bool computeDecimatedVectors(Graph *g, const QString &curveTitle,
 {
     xDecOut.clear();
     yDecOut.clear();
+    s_lastSignalPrepNote.clear();
 
     std::vector<double> xs, ys;
     if (!extractSortedSignalXY(g, curveTitle, xs, ys) || xs.size() < 2)
         return false;
 
-    const int n = static_cast<int>(ys.size());
+    int n = static_cast<int>(ys.size());
     if (n >= 3) {
-        const double meanDx = (xs.back() - xs.front()) / static_cast<double>(n - 1);
+        const CurveMathTools::SamplingGrid grid = CurveMathTools::samplingGrid(xs);
+        s_lastSignalPrepNote.grid = grid;
+        const int nGrid = static_cast<int>(grid.points); // more than n when gaps are filled
+        const double meanDx = grid.step;
         if (meanDx > 1e-300) {
             double maxDev = 0.0;
             for (int i = 0; i + 1 < n; ++i) {
@@ -1643,14 +1658,14 @@ bool computeDecimatedVectors(Graph *g, const QString &curveTitle,
             }
             if (maxDev > 0.05 * meanDx) {
                 // Non-uniform spacing (>5% step variation): resample onto uniform grid before FIR/decimation
-                std::vector<double> uniX(static_cast<size_t>(n), 0.0);
-                std::vector<double> uniY(static_cast<size_t>(n), 0.0);
+                std::vector<double> uniX(static_cast<size_t>(nGrid), 0.0);
+                std::vector<double> uniY(static_cast<size_t>(nGrid), 0.0);
                 uniX[0] = xs.front();
                 uniY[0] = ys.front();
-                uniX[static_cast<size_t>(n - 1)] = xs.back();
-                uniY[static_cast<size_t>(n - 1)] = ys.back();
+                uniX[static_cast<size_t>(nGrid - 1)] = xs.back();
+                uniY[static_cast<size_t>(nGrid - 1)] = ys.back();
                 size_t seg = 0;
-                for (int i = 1; i < n - 1; ++i) {
+                for (int i = 1; i < nGrid - 1; ++i) {
                     const double xq = xs.front() + static_cast<double>(i) * meanDx;
                     uniX[static_cast<size_t>(i)] = xq;
                     while (seg + 1 < static_cast<size_t>(n - 1) && xs[seg + 1] < xq)
@@ -1661,6 +1676,7 @@ bool computeDecimatedVectors(Graph *g, const QString &curveTitle,
                 }
                 xs.swap(uniX);
                 ys.swap(uniY);
+                n = nGrid;
             }
         }
     }
@@ -1776,7 +1792,8 @@ QwtPlotCurve *AdvancedSignalProc::iirFilter(ApplicationWindow *app, Graph *g,
     if (!computeIirFilteredVector(g, curveTitle, design, pass, order, cutoffLowHz, cutoffHighHz,
                                   zeroPhase, rippleDb, t, filtered, fs))
         return nullptr;
-    reportSignalPrep(app, trSig("IIR Digital Filter"), curveTitle, s_lastSignalPrepNote);
+    reportSignalPrep(app, trSig("IIR Digital Filter"), curveTitle, s_lastSignalPrepNote,
+                     frequencyUnit(g, curveTitle), resultTable != nullptr);
     if (resultTable)
         return rewriteSignalTable(g, resultTable, t, filtered);
     const int n = static_cast<int>(filtered.size());
@@ -1836,7 +1853,8 @@ Matrix *AdvancedSignalProc::computeSTFT(ApplicationWindow *app, Graph *g,
     double fs = 1.0;
     if (!extractUniformSignal(g, curveTitle, t, y, fs) || y.size() < 4)
         return nullptr;
-    reportSignalPrep(app, QStringLiteral("STFT"), curveTitle, s_lastSignalPrepNote);
+    reportSignalPrep(app, QStringLiteral("STFT"), curveTitle, s_lastSignalPrepNote,
+                     frequencyUnit(g, curveTitle));
 
     const int n = static_cast<int>(y.size());
     const int W = std::max(8, windowSize);
@@ -1940,7 +1958,8 @@ QwtPlotCurve *AdvancedSignalProc::hilbertEnvelope(ApplicationWindow *app, Graph 
     if (!computeHilbertAnalyticVectors(g, curveTitle, t, upperEnv, lowerEnv, fs,
                                        &imagPart, &instPhase, &instFreq))
         return nullptr;
-    reportSignalPrep(app, QStringLiteral("Hilbert"), curveTitle, s_lastSignalPrepNote);
+    reportSignalPrep(app, QStringLiteral("Hilbert"), curveTitle, s_lastSignalPrepNote,
+                     frequencyUnit(g, curveTitle));
     const size_t n = t.size();
 
     QStringList cols;
@@ -1992,7 +2011,8 @@ Matrix *AdvancedSignalProc::waveletCWT(ApplicationWindow *app, Graph *g,
     double fs = 1.0;
     if (!extractUniformSignal(g, curveTitle, t, y, fs) || y.size() < 4)
         return nullptr;
-    reportSignalPrep(app, QStringLiteral("CWT"), curveTitle, s_lastSignalPrepNote);
+    reportSignalPrep(app, QStringLiteral("CWT"), curveTitle, s_lastSignalPrepNote,
+                     frequencyUnit(g, curveTitle));
 
     const size_t n = y.size();
     const int nScales = std::clamp(numScales, 2, 512);
@@ -2118,7 +2138,8 @@ QwtPlotCurve *AdvancedSignalProc::waveletDenoiseDWT(ApplicationWindow *app, Grap
     if (!computeWaveletDenoiseVector(g, curveTitle, wtype, levels, softThreshold, thresholdScale,
                                      t, denoised))
         return nullptr;
-    reportSignalPrep(app, QStringLiteral("DWT"), curveTitle, s_lastSignalPrepNote);
+    reportSignalPrep(app, QStringLiteral("DWT"), curveTitle, s_lastSignalPrepNote,
+                     frequencyUnit(g, curveTitle), resultTable != nullptr);
     if (resultTable)
         return rewriteSignalTable(g, resultTable, t, denoised);
     const int n = static_cast<int>(denoised.size());
@@ -2413,7 +2434,8 @@ Table *AdvancedSignalProc::welchPSD(ApplicationWindow *app, Graph *g,
     double fs = 1.0;
     if (!extractUniformSignal(g, curveTitle, t, y, fs) || y.size() < 4)
         return nullptr;
-    reportSignalPrep(app, QStringLiteral("Welch PSD"), curveTitle, s_lastSignalPrepNote);
+    reportSignalPrep(app, QStringLiteral("Welch PSD"), curveTitle, s_lastSignalPrepNote,
+                     frequencyUnit(g, curveTitle));
 
     const int n = static_cast<int>(y.size());
     const int L = std::clamp(segmentLen, 4, n);
@@ -2523,11 +2545,12 @@ Table *AdvancedSignalProc::crossCoherence(ApplicationWindow *app, Graph *g,
     double fsA = 1.0, fsB = 1.0;
     if (!extractUniformSignal(g, curveA, tA, yA, fsA))
         return nullptr;
-    const QString prepNoteA = s_lastSignalPrepNote;
+    const SignalPrepNote prepNoteA = s_lastSignalPrepNote;
     if (!extractUniformSignal(g, curveB, tB, yB, fsB))
         return nullptr;
-    reportSignalPrep(app, QStringLiteral("Coherence"), curveA, prepNoteA);
-    reportSignalPrep(app, QStringLiteral("Coherence"), curveB, s_lastSignalPrepNote);
+    reportSignalPrep(app, QStringLiteral("Coherence"), curveA, prepNoteA, frequencyUnit(g, curveA));
+    reportSignalPrep(app, QStringLiteral("Coherence"), curveB, s_lastSignalPrepNote,
+                     frequencyUnit(g, curveB));
 
     const double tLo = std::max(tA.front(), tB.front());
     const double tHi = std::min(tA.back(), tB.back());
@@ -3381,6 +3404,8 @@ QwtPlotCurve *AdvancedSignalProc::decimateCurve(ApplicationWindow *app, Graph *g
     std::vector<double> xDec, yDec;
     if (!computeDecimatedVectors(g, curveTitle, factor, firAntiAlias, xDec, yDec))
         return nullptr;
+    CurveMathTools::reportSamplingGaps(app, s_lastSignalPrepNote.grid, curveTitle,
+                                       frequencyUnit(g, curveTitle));
 
     const int nOut = static_cast<int>(xDec.size());
     Table *tbl = buildSignalTable(
@@ -4208,7 +4233,8 @@ QwtPlotCurve *AdvancedSignalProc::fourierSelfDeconvolve(
     double fs = 1.0;
     if (!extractUniformSignal(g, curveTitle, xs, ys, fs) || xs.size() < 4)
         return nullptr;
-    reportSignalPrep(app, QStringLiteral("FSD"), curveTitle, s_lastSignalPrepNote);
+    reportSignalPrep(app, QStringLiteral("FSD"), curveTitle, s_lastSignalPrepNote,
+                     frequencyUnit(g, curveTitle));
 
     std::vector<double> fsdY;
     if (!computeFsdSpectrum(xs, ys, lorentzFwhmGamma, sharpeningFactorK, apodization, fsdY))

@@ -826,8 +826,8 @@ void Matrix::copySelection()
 
 void Matrix::cutSelection()
 {
-    copySelection();
-    clearSelection();
+    if (d_future_matrix->copySelection()) // else the clipboard is in use: the cells stay
+        clearSelection();
 }
 
 bool Matrix::rowsSelected()

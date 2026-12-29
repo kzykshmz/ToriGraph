@@ -57,30 +57,13 @@ using namespace std;
 
 namespace {
 
-// Default sampling interval: the step of the uniform grid FFT works on, i.e. the X span of the
-// finite points divided by (n - 1), n = number of finite points (empty rows below the data are
-// not counted; FFT's grid also has n points, see ensureUniformGridAndSampling in FFT.cpp). Unlike
+// Default sampling interval: the step of the uniform grid FFT works on (see FFT::gridOf()). Unlike
 // x[1] - x[0] it stays positive for descending X and matches the resampled grid for
 // non-uniform X, so FFTDialog::accept() no longer overrides FFT's interval with a wrong one.
 QString defaultSamplingText(const std::vector<double> &xs)
 {
-    size_t n = 0;
-    double lo = std::numeric_limits<double>::infinity();
-    double hi = -std::numeric_limits<double>::infinity();
-    for (double v : xs) {
-        if (!std::isfinite(v))
-            continue;
-        ++n;
-        lo = std::min(lo, v);
-        hi = std::max(hi, v);
-    }
-    double dt = 1.0;
-    if (n >= 2 && hi > lo) {
-        const double s = (hi - lo) / static_cast<double>(n - 1);
-        if (std::isfinite(s) && s > 0.0)
-            dt = s;
-    }
-    return QString::number(dt, 'g', 15);
+    const double dt = FFT::gridOf(xs).step;
+    return QString::number((std::isfinite(dt) && dt > 0.0) ? dt : 1.0, 'g', 15);
 }
 
 QString defaultSamplingText(Table *t, int col)

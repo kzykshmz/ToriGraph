@@ -50,7 +50,6 @@
 #include <QDialog>
 #include <QMenuBar>
 #include <QClipboard>
-#include <QThread>
 #include <QToolBar>
 #include <QFile>
 #include <QSaveFile>
@@ -1440,11 +1439,8 @@ void Table::addColumns()
 }
 
 //! Puts copied cells on the clipboard: tab-separated text and, for ToriGraph, the cells.
-static void setClipboardCellsWithRetry(const CopiedCells &cells)
+static bool putCellsOnClipboard(QWidget *view, const CopiedCells &cells)
 {
-    QClipboard *cb = QApplication::clipboard();
-    if (!cb)
-        return;
     QStringList lines;
     for (const QVector<CopiedCells::Cell> &row : cells.rows) {
         QStringList line;
@@ -1452,22 +1448,7 @@ static void setClipboardCellsWithRetry(const CopiedCells &cells)
             line << quoteTsvCell(cell.text);
         lines << line.join(QLatin1Char('\t'));
     }
-    const QString text = lines.join(QLatin1Char('\n'));
-    const QByteArray bytes = cells.toBytes();
-    for (int attempt = 0; attempt < 20; ++attempt) {
-        auto *mime = new QMimeData;
-        mime->setText(text);
-        mime->setData(CopiedCells::mimeType(), bytes);
-        cb->setMimeData(mime);
-        if (cb->text() == text && cb->mimeData()
-            && cb->mimeData()->hasFormat(CopiedCells::mimeType()))
-            return;
-        // On Windows, another process (e.g. Clipboard History) may hold OpenClipboard
-        // while waiting for our STA thread to answer a previous OLE clipboard GetData call;
-        // pump non-user-input events so it can release the clipboard before we retry.
-        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 50);
-        QThread::msleep(20);
-    }
+    return ApplicationWindow::putOnClipboard(view, lines.join(QLatin1Char('\n')), cells.toBytes());
 }
 
 static CopiedCells::Cell copiedCell(Table *table, int row, int col, bool formulaMode)
@@ -1513,8 +1494,8 @@ void Table::cutSelection()
         return;
 
     WAIT_CURSOR;
-    copySelection();
-    if (!d_view) {
+    // the cells stay when they could not be put on the clipboard
+    if (!copySelection() || !d_view) {
         RESET_CURSOR;
         return;
     }
@@ -1524,22 +1505,22 @@ void Table::cutSelection()
     RESET_CURSOR;
 }
 
-void Table::copySelection()
+bool Table::copySelection()
 {
     if (!d_view)
-        return;
+        return false;
     int first_col = d_view->firstSelectedColumn(false);
     if (first_col == -1)
-        return;
+        return false;
     int last_col = d_view->lastSelectedColumn(false);
     if (last_col == -2)
-        return;
+        return false;
     int first_row = d_view->firstSelectedRow(false);
     if (first_row == -1)
-        return;
+        return false;
     int last_row = d_view->lastSelectedRow(false);
     if (last_row == -2)
-        return;
+        return false;
     int cols = last_col - first_col + 1;
     int rows = last_row - first_row + 1;
 
@@ -1554,8 +1535,9 @@ void Table::copySelection()
         }
         copied.rows.append(cells);
     }
-    setClipboardCellsWithRetry(copied);
+    const bool done = putCellsOnClipboard(d_view, copied);
     RESET_CURSOR;
+    return done;
 }
 
 void Table::copySelectionWithHeaders()
@@ -1605,7 +1587,7 @@ void Table::copySelectionWithHeaders()
         }
         copied.rows.append(rowCells);
     }
-    setClipboardCellsWithRetry(copied);
+    putCellsOnClipboard(d_view, copied);
     RESET_CURSOR;
 }
 

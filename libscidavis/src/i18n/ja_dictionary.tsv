@@ -9016,3 +9016,5 @@ Column %1: %2 cell(s) could not be read and are empty now (first: row %3, "%4").
 Undo (Ctrl+Z) brings the texts back.	元に戻す (Ctrl+Z) と、もとの文字列に戻ります。
 Column type	列の型
 The graph has no free place for the result of the fit. It is in the results log.	グラフに空きがないため、フィットの結果はグラフに載せていません。結果ログで確認できます。
+"%1": %2 gap(s) in X were filled by linear interpolation at the usual step %3.	「%1」: X の途切れ %2 か所を、ふだんの間隔 %3 の直線補間で埋めました。
+"%1": the gaps in X are too long to be filled at the usual step %2. The data were resampled at the step %3, so frequencies above %4 %5 appear at false, lower values. Analyze the parts between the gaps separately.	「%1」: X の途切れが長すぎるため、ふだんの間隔 %2 では埋められません。間隔 %3 で再サンプリングしたので、%4 %5 より高い周波数は実際より低い、誤った値に現れます。途切れの前後を分けて解析してください。
