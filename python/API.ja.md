@@ -300,7 +300,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 |---|---|
 | `app.normality(table, col, *, graph)`<br><sub>stats.normality</sub> | 正規性の検定（Shapiro-Wilk、Anderson-Darling、Kolmogorov-Smirnov）。5000 個を超えると Shapiro-Wilk の p 値は近似値なので、`is_normal` は Anderson-Darling の結果で決める |
 | `app.outlier(table, col, *, method="grubbs", alpha=0.05, max_outliers=5, mask_outliers)`<br><sub>stats.outlier</sub> | 外れ値の検定（Grubbs、GESD、Dixon Q）`method`：`grubbs`、`gesd`、`dixon` |
-| `app.anova_oneway(table, cols, *, posthoc="holm", control, graph, add_brackets)`<br><sub>stats.anova_oneway</sub> | 一元配置分散分析と多重比較。`posthoc`：`holm`、`tukey`、`games_howell`、`dunnett` |
+| `app.anova_oneway(table, cols, *, posthoc="holm", control, graph, add_brackets)`<br><sub>stats.anova_oneway</sub> | 一元配置分散分析と多重比較。`posthoc`：`holm`、`bonferroni`、`tukey`、`games_howell`、`dunnett` |
 | `app.anova_twoway(table, factor_a, factor_b, response, *, factor_a_col, factor_b_col, response_col, plot=True)`<br><sub>stats.anova_twoway</sub> | 二元配置分散分析。データのない組み合わせがあると、主効果は Type II の平方和で計算する。交互作用を検定できないときは `p_interaction` が `None` になる |
 | `app.nonparametric(table, cols, *, test, graph, add_brackets)`<br><sub>stats.nonparametric</sub> | ノンパラメトリック検定。`test` を省くと（`auto`）、先に正規性を調べ、正規分布とみなせるデータにはパラメトリック検定（Welch の t 検定、3 群以上なら分散分析と Tukey）を使う。使った検定は結果の `test` に入る。`test`：`auto`、`mann_whitney`、`wilcoxon`、`kruskal_wallis`、`friedman` |
 | `app.paired_plot(table, col_a, col_b, *, before_col, after_col, wilcoxon)`<br><sub>stats.paired_plot</sub> | 対応のある 2 群の前後比較図。対になった点を線で結び、平均と標準誤差、対応のある検定の p 値を付ける |

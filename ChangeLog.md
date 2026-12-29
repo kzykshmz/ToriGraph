@@ -14,16 +14,16 @@ Corrections of 1.1.0. Each line names what was affected.
 **If you use ToriGraph for published work, check these first:**
 
 - **Fit curves after Undo or reopening**: drawn beside the data → [Fits and peaks](#fits-and-peaks)
-- **Fits recalculated after a change in the data**, statistical weighting, peak areas and shapes, analyses of shifted or normalised curves → [Fits and peaks](#fits-and-peaks)
+- **Fits recalculated after a change in the data**, statistical weighting, peak areas and shapes, peaks found with a given number, analyses of shifted or normalised curves → [Fits and peaks](#fits-and-peaks)
 - **Your own fit formulas** with `<` or `>`, or in `fit_implicit_odr`; **`curve_eval("add", ...)`** in Python → [Fits and peaks](#fits-and-peaks), [Signals](#signals-curves-and-column-formulas)
 - **Analyses of numbers stored as text** from Python; **curves and fits of a part of the rows** when rows were inserted or removed later → [Fits and peaks](#fits-and-peaks)
 - **Kissinger and Arrhenius analyses**; **anything done with two separate blocks of rows** selected with `Ctrl` → [Fits and peaks](#fits-and-peaks)
 - **Weibull, Kaplan-Meier, two-way ANOVA** with gaps or unread status words; **t = ±1000000, F = 1e12**; normality of more than 5000 values → [Statistics](#statistics)
 - **Tensile curves with unloading**; Young's modulus in Python for ksi, psi, kN/mm² or kgf/mm² → [Tensile tests](#tensile-tests)
-- **Imported files**: thousands separators (`1,010.0`), Excel sheets with text between the rows, first row, decimal commas, two-digit years. **`3,125` typed into a field** became 3125, and `1,5*x` in a formula became `5*x` → [Import and decimal commas](#import-and-decimal-commas)
+- **Imported files**: thousands separators (`1,010.0`, `1.010,0`), Excel sheets with text between the rows, first row, decimal commas, two-digit years. **`3,125` typed into a field** became 3125, and `1,5*x` in a formula became `5*x` → [Import and decimal commas](#import-and-decimal-commas)
 - **Numbers at the ends of an axis** (101350 shown as 1.014e+05), and numbers of axes with a break → [Figures](#figures)
 - **Heat maps and contours from XYZ columns**, fine heat maps, labels at lines or peaks, error bars from text → [Figures](#figures)
-- **Frequencies** when X is not in seconds, FFT over dates, **Hilbert envelopes** → [Signals](#signals-curves-and-column-formulas)
+- **Frequencies** of data with masked rows or gaps, or when X is not in seconds, FFT over dates, **Hilbert envelopes** → [Signals](#signals-curves-and-column-formulas)
 - **Gaussian smoothing with a `sigma` above about 1; values typed into formula columns or sorted with them** → [Signals](#signals-curves-and-column-formulas)
 - **3D graphs with a "logarithmic" axis** → [3D graphs](#3d-graphs)
 - **Formula columns that use another worksheet**: perhaps empty → [Lost data](#lost-data-and-files-that-did-not-open)
@@ -64,6 +64,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Fit Sigmoidal**: for some falling curves A1 and A2 were exchanged. *Quick Sigmoidal* called the upper plateau of a falling curve `A1_Bottom`; the names are now `A1_Top` and `A2_Bottom`.
 - **Quick Fit with ExpDec1** gave the amplitude at the start of the range, not at x = 0 as in the formula shown.
 - **Peak fits** wrote the long formula and all parameters over the graph. The graph now shows a small framed box with the function, the number of peaks and R²; the parameters are in the results log and the result table.
+- **Peak analysis with a given number of peaks** could split the strongest line in two and leave out a clear weaker peak, without a message.
+- **Areas in the peak integration sheet** were far off when the background was not exactly the chosen baseline: the difference was added up over a wide range. The area is now taken near the peak. On a strongly sloping background choose a linear baseline.
+- **The drawn baseline of a peak fit** was an estimate made before the fit. It is now the fitted one.
 
 #### Statistics
 
@@ -79,6 +82,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`fit_quantile`** sometimes reported a failure although its line was right.
 - **Too few digits** for values with a small spread (101325.4 ± 0.5 shown as 1.0133e+05) in ANOVA, *t* test, normality, ROC, Weibull and other results.
 - **Grouped Box Plot** with more than 16 groups drew one box of all values. Up to 100 groups are now separate; beyond that the status bar gives the reason.
+- **`anova_oneway(posthoc="bonferroni")`** returned Holm's p values. It now returns Bonferroni's.
 
 #### Tensile tests
 
@@ -114,6 +118,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Normalize Columns** and **Normalize Selection** used masked cells when they looked for the maximum.
 - **Sobel filter**: a missing cell of the matrix was treated as 0 and got a large gradient. It now stays empty.
 - **FFT of a worksheet with names in the X column**: if a few names were numbers, only those rows were used. The row number is now X unless every row has a number.
+- **Data with masked or missing rows, or with a pause**: FFT, PSD, filters, STFT, wavelets and coherence showed wrong frequencies. The sampling step is now kept and the gap is filled with a straight line; a message tells you so. Result tables have more rows than before.
 
 #### Figures
 
@@ -170,6 +175,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Symbols on the frame** covered fit curves, later series and legends in front of them.
 - **The first label** of the bottom axis was cut at the left. The frame moves a little to make room.
 - **Errors of horizontal bars** were drawn vertically.
+- **Several result boxes in one small graph**: a style preset, `auto_layout()` or `to_pptx()` could widen the Y axis until the curves were a flat line. The range now grows to at most 3.25 times that of the data. If there is no room, the boxes overlap and `diagnose_layout()` says so.
+- **Date axes** could have a single label after a preset. **Minor ticks** of a preset vanished when a cell was edited, and were missing on some axes.
 
 #### Import and decimal commas
 
@@ -194,6 +201,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Exported rows that start with `#`** were lost when the file was read again. Their first field is now quoted.
 - **Excel sheets without column names** lost the first row, which was taken as the names.
 - **Tables with names, values and errors** are imported from the menu as X, Y and Y error.
+- **Points as thousands separators beside decimal commas** (`1.096` and `0,14` in one file): `1.096` was read as 1.096 instead of 1096, or the table was cut into wrong columns. A column in such a `;` file that does not show which one is meant now stays text.
 
 #### Lost data and files that did not open
 
@@ -264,6 +272,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Changes made by a script or from the *Plot* menu** did not mark the project as changed, so it could be closed without the question whether to save.
 - **Fields of the Graph Inspector** lost what you were typing when the graph changed at the same time.
 - **After an import or an analysis** another window than the new table or the graph could become the active one.
+- **Cut** deleted the cells even when the clipboard was in use by another program. The cells now stay, and a message tells you.
 
 #### Changes that can affect your scripts and files
 
@@ -322,16 +331,16 @@ Corrections of 1.1.0. Each line names what was affected.
 **ToriGraph の結果を論文などに使った方は、まず次の項目を確かめてください。**
 
 - **「元に戻す」や開き直しの後のフィット曲線**：データからずれて描かれていました → [フィットとピーク](#フィットとピーク)
-- **データを直した後に計算し直されたフィット**、統計重み、ピークの面積と形、ずらした曲線や正規化した曲線の解析 → [フィットとピーク](#フィットとピーク)
+- **データを直した後に計算し直されたフィット**、統計重み、ピークの面積と形、数を指定して求めたピーク、ずらした曲線や正規化した曲線の解析 → [フィットとピーク](#フィットとピーク)
 - **自分で書いたフィットの式**で、`<` か `>` を使ったものと、`fit_implicit_odr` に渡したもの。**Python の `curve_eval("add", ...)`** → [フィットとピーク](#フィットとピーク)、[信号処理](#信号処理曲線の計算列の式)
 - **文字として入っている数値を Python から解析した結果**、**一部の行だけを使った曲線とフィット**（後で行を挿入、削除したもの） → [フィットとピーク](#フィットとピーク)
 - **Kissinger 解析とアレニウス解析**、**`Ctrl` で離れた行を選んで行った解析や書き出し** → [フィットとピーク](#フィットとピーク)
 - **ワイブル、Kaplan-Meier、二元配置分散分析**で、データに空きや読めない語があるもの。**t = ±1000000、F = 1e12** という結果。5000 個を超えるデータの正規性 → [統計](#統計)
 - **除荷を含む引張試験**と、応力が ksi、psi、kN/mm²、kgf/mm² のときの Python のヤング率 → [引張試験](#引張試験)
-- **読み込んだファイル**：桁区切りのある数値（`1,010.0`）、途中に文字の行がある Excel のシート、1 行目、小数点のカンマ、2 桁の年。**入力欄に打った `3,125`** が 3125 に、式の `1,5*x` が `5*x` になっていた場合 → [読み込みと小数点のカンマ](#読み込みと小数点のカンマ)
+- **読み込んだファイル**：桁区切りのある数値（`1,010.0`、`1.010,0`）、途中に文字の行がある Excel のシート、1 行目、小数点のカンマ、2 桁の年。**入力欄に打った `3,125`** が 3125 に、式の `1,5*x` が `5*x` になっていた場合 → [読み込みと小数点のカンマ](#読み込みと小数点のカンマ)
 - **軸の端の数字**（101350 が 1.014e+05 と表示）と、省略を入れた軸の数字 → [図](#図)
 - **XYZ の列から描いたヒートマップと等高線**、細かいヒートマップ、線やピークを指すラベル、文字の列から付けたエラーバー → [図](#図)
-- **X が秒でないときの周波数**、日付の列を使った FFT、**ヒルベルト変換の包絡線** → [信号処理](#信号処理曲線の計算列の式)
+- **途中が抜けたデータや、X が秒でないときの周波数**、日付の列を使った FFT、**ヒルベルト変換の包絡線** → [信号処理](#信号処理曲線の計算列の式)
 - **`sigma` を 1 より大きくしたガウシアン平滑化**と、**式の列に手で入れた値や、並べ替えた式の列** → [信号処理](#信号処理曲線の計算列の式)
 - **軸の種類を「対数」にした 3D グラフ** → [3D グラフ](#3d-グラフ)
 - **別のワークシートを参照する式の列**：空になっていることがあります → [失われたデータ](#失われたデータと開けなかったファイル)
@@ -372,6 +381,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **シグモイドのフィット**：下がる曲線の一部で、A1 と A2 が入れ替わっていました。クイックシグモイドは、下がる曲線の上側の値を `A1_Bottom` と呼んでいました。名前は `A1_Top` と `A2_Bottom` になります。
 - **クイックフィットの ExpDec1** の振幅が、表示している式の x = 0 での値ではなく、範囲の始まりでの値でした。
 - **ピークのフィット** が、長い式とすべてのパラメータを図の上に書いていました。関数、ピークの数、R² だけの小さな枠になります。パラメータは結果ログと結果の表にあります。
+- **ピークの数を指定した解析** で、いちばん強いピークを 2 つに割り、はっきり見える弱いピークを、何も知らせずに落とすことがありました。
+- **ピーク積分の表の面積** が、背景が選んだベースラインと少し違うだけで、大きくずれていました。差を広い範囲で足し合わせていたためです。ピークの近くだけを積分します。背景の傾きが大きいときは、線形のベースラインを選んでください。
+- **ピークのフィットで描くベースライン** が、フィット前の推定値でした。フィットで求めた線を描きます。
 
 #### 統計
 
@@ -387,6 +399,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`fit_quantile`** が、正しい直線を求めたのに失敗と返すことがありました。
 - **ばらつきの小さい値の桁数** が足りませんでした（101325.4 ± 0.5 が 1.0133e+05）。分散分析、*t* 検定、正規性、ROC、ワイブルなどの結果で直しました。
 - **グループ化箱ひげ図** は、17 グループ以上あると、すべての値を 1 つの箱に描いていました。100 グループまで分けて描き、それを超えるときはステータスバーで理由を知らせます。
+- **`anova_oneway(posthoc="bonferroni")`** が、Holm 法の p 値を返していました。Bonferroni 法の値を返します。
 
 #### 引張試験
 
@@ -422,6 +435,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **「列を正規化」と「選択範囲を正規化」** が、マスクしたセルも最大値に使っていました。
 - **Sobel フィルタ** が、行列の欠損セルを 0 とみなし、大きな勾配を作っていました。空のまま残します。
 - **X 列が名前のワークシートの FFT** で、名前の一部が数値だと、その行だけを使っていました。すべての行に数値があるときだけ X として使い、それ以外は行番号を使います。
+- **マスクした行、抜けた行、記録の中断があるデータ** で、FFT、PSD、フィルタ、STFT、ウェーブレット、コヒーレンスの周波数が誤っていました。元の測定間隔を保ち、抜けた区間を直線で埋めて、そのことを知らせます。結果の表の行数は、以前より増えます。
 
 #### 図
 
@@ -478,6 +492,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **枠の上の記号** が、手前にあるフィット曲線、後の系列、凡例を隠していました。
 - **下の軸の最初のラベル** が、左端で切れていました。枠が少し動いて場所を空けます。
 - **横棒グラフの誤差棒** が、縦に描かれていました。
+- **小さい図に結果の枠が 2 つ以上あるとき**、体裁のプリセット、`auto_layout()`、`to_pptx()` が縦軸の範囲を広げすぎ、曲線が平らな線になることがありました。範囲はデータの 3.25 倍までになります。空きがなければ枠は重なり、`diagnose_layout()` が知らせます。
+- **日付の軸** で、プリセットを当てるとラベルが 1 つだけになることがありました。プリセットの **補助目盛り** が、セルを直すと消え、一部の軸では初めから出ていませんでした。
 
 #### 読み込みと小数点のカンマ
 
@@ -502,6 +518,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`#` で始まる行** が、書き出したファイルを読み直すと失われていました。先頭の欄を引用符で囲みます。
 - **列名のない Excel の表** で、最初の行が列名になり、データから消えていました。
 - **名前、値、誤差の表** は、メニューから読み込むと、X、Y、Y 誤差になります。
+- **小数点がカンマで、桁区切りが点のファイル**（`1.096` と `0,14` が混じるもの）で、`1.096` を 1096 ではなく 1.096 と読むか、表を誤った列に分けていました。このような `;` 区切りのファイルで、どちらか判断できない列は、文字のまま残します。
 
 #### 失われたデータと、開けなかったファイル
 
@@ -572,6 +589,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **スクリプトや「プロット」メニューで行った変更** が、プロジェクトの変更として扱われず、保存するか尋ねられないまま閉じることがありました。
 - **グラフインスペクター** の欄に入力している途中でグラフが変わると、入力中の内容が消えていました。
 - **読み込みや解析の後** に、新しい表やグラフとは別のウィンドウが前に出ることがありました。
+- **切り取り** が、ほかのプログラムがクリップボードを使っているときも、セルを消していました。セルを残して知らせます。
 
 #### スクリプトとファイルに影響する変更
 
