@@ -4307,6 +4307,25 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                         g_lastImportReport.numberRowsLeftOut += end - i;
                     i = end;
                 }
+                // So are records with a label ("A1,100.5,200.5 / A2,101.5,201.5"), but no
+                // settings ("Width,12.5,12.4")
+                auto label = [&](int i) {
+                    return nums[i] >= 2 && txts[i] == 1 && !firstCellNum[i]
+                            ? splitLineEx(i, bestSep).parts.value(0).trimmed()
+                            : QString();
+                };
+                for (int i = 0; i < hdrStart && !numberRowsAreData; ++i) {
+                    int end = i;
+                    for (QString first = label(i); !first.isEmpty() && end < hdrStart; ++end) {
+                        const QString next = label(end);
+                        if (next.isEmpty()
+                            || (end > i && !AsciiTableImportFilter::readsLikeLabel(next, { first })))
+                            break;
+                    }
+                    if (end - i >= 2)
+                        g_lastImportReport.numberRowsLeftOut += end - i;
+                    i = std::max(i, end - 1);
+                }
             }
             if (numberRowsAreData) {
                 hdrStart = 0;

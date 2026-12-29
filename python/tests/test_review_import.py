@@ -96,6 +96,16 @@ def test_cells_left_empty_for_an_unclear_comma_are_reported(
     assert cols[1][2] == [1500 + k for k in range(20)] + [None]
 
 
+def test_labelled_rows_left_out_above_the_names_are_reported(
+    tg_app: tg.Session, tmp_path: Path
+) -> None:
+    rows = "".join(f"{k},{k},{k}\n" for k in range(30))
+    text = "Results\nA1,100.5,200.5\nA2,101.5,201.5\nA3,102.5,202.5\n\nSample,YS,UTS\n" + rows
+    with pytest.warns(UserWarning, match=r"3 row\(s\) of numbers above the column names"):
+        cols = _csv(tg_app, tmp_path / "r.csv", text)
+    assert cols[1][2] == list(range(30))
+
+
 # --- metadata lines above the names ---------------------------------------------------------------
 
 

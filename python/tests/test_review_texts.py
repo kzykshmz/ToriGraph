@@ -78,6 +78,25 @@ def test_legend_follows_a_long_column_name(app, tmp_path):
         assert _state(g)[0].strip().split("\n")[1] == "\\c{2}" + name + " II"
 
 
+def test_label_is_given_to_the_fitted_curve(app):
+    """Not to a peak, the baseline or the limit of a band."""
+    x = [0.25 * k for k in range(80)]
+    y = [1 + 5 * math.exp(-((v - 7) ** 2) / 2) + 4 * math.exp(-((v - 14) ** 2) / 3) for v in x]
+    z = [2 * v + 1 + 0.1 * math.sin(7 * v) for v in x]
+    t = app.create_table({"x": x, "y": y, "z": z}, name="T")
+    g = app.plot_xy(t, x_col="x", y_cols="y")
+    app.call("analysis.analyze_peaks", graph=g.name, num_peaks=2, fit_label="Sum of peaks")
+    lines = _state(g)[0].strip().split("\n")
+    assert [s for s in lines if "Sum of peaks" in s] and [s for s in lines if "Peak 1" in s], lines
+    assert [s for s in lines if "Peak 2" in s], lines
+    for method, extra in (("analysis.fit_linear", {}), ("analysis.fit_polynomial", {"order": 2})):
+        g = app.plot_xy(t, x_col="x", y_cols="z")
+        for label in ("First", "Second"):
+            app.call(method, graph=g.name, conf_band=True, pred_band=True, fit_label=label, **extra)
+        text = _state(g)[0]
+        assert "First" in text and "Second" in text, (method, text)
+
+
 def test_label_of_a_peak_fit_survives_reopening(app, tmp_path):
     g = _peak_graph(app)
     FITS["peaks"](app, g, label="My peaks")

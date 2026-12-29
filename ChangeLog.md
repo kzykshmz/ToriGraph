@@ -307,6 +307,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **With `--headless`**, a file that cannot be opened or an unknown option ends ToriGraph with exit code 2, and the script is not run. The same applies to a pipe name that is in use.
 - **`--run-python`**: `input()` no longer waits for ever, a missing Python is reported, and line ends of the output are no longer doubled.
 - **`import_csv()`** can now warn (`UserWarning`) about rows or cells that were left out.
+- **`fit_label`** names the fitted curve. Before, it could go to one of several peaks, or to the limit of a band when a graph got a second fit.
 - **`new_project(force=False)`** refuses in more cases: changes made by a script and renamed windows or folders now count as unsaved.
 - **While graphs are sent to PowerPoint** in *PowerPoint size*, calls are refused with the code -32003. Try again when the export has finished. Before, such changes were accepted and then lost.
 
@@ -614,6 +615,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`--headless`** で、開けないファイルや知らないオプションを渡すと、スクリプトを実行せずに終了コード 2 で終わります。使用中のパイプ名も同じです。
 - **`--run-python`**：`input()` で止まったままにならず、Python が見つからないときは知らせます。出力の改行が二重になることもなくなりました。
 - **`import_csv()`** は、省いた行やセルがあると警告（`UserWarning`）を出すことがあります。
+- **`fit_label`** の名前が、フィット曲線に付きます。以前は、複数のピークの 1 つや、2 回目のフィットの帯の線に付くことがありました。
 - **`new_project(force=False)`** が拒否する場合が増えます。スクリプトで行った変更と、ウィンドウやフォルダの名前の変更も、未保存として扱うためです。
 - **「PowerPoint 用サイズ」で PowerPoint へ送っている間** の呼び出しは、コード -32003 で拒否されます。終わってから、もう一度実行してください。以前は受け付けた後に、変更が失われていました。
 

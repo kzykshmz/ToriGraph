@@ -5063,6 +5063,28 @@ bool graphHasJapaneseContext(Graph *g, int upToCurveCount)
     return !anyLabel ? false : false;
 }
 
+namespace {
+//! A curve that a fit draws beside the fitted one: a limit of a band, one of several peaks or
+//! the baseline. The label given by the caller is not for these.
+bool isSideCurveOfFit(const QwtPlotCurve *c)
+{
+    static const QRegularExpression band(QStringLiteral("_(Pred|Conf)(Upper|Lower)$"));
+    static const QRegularExpression peakColumn(QStringLiteral("_peak\\d+$"));
+    const QString title = c->title().text();
+    if (band.match(title).hasMatch())
+        return true;
+    if (const auto *dc = dynamic_cast<const DataCurve *>(c))
+        return dc->table() && peakColumn.match(title).hasMatch();
+    for (const QString &word : { MultiPeakFit::tr("Peak"), MultiPeakFit::tr("Baseline") }) {
+        bool number = false;
+        title.mid(word.size()).toInt(&number);
+        if (title.startsWith(word) && (number || title == word))
+            return true;
+    }
+    return false;
+}
+} // namespace
+
 void harmonizeFitCurveLabelsOnGraph(Graph *g, int curvesBefore, bool hadJapaneseBefore,
                                     const QJsonObject &params)
 {
@@ -5074,9 +5096,11 @@ void harmonizeFitCurveLabelsOnGraph(Graph *g, int curvesBefore, bool hadJapanese
 
     int explicitTargetIdx = -1;
     if (!explicitLabel.isEmpty()) {
-        for (int ci = g->curves() - 1; ci >= std::max(0, curvesBefore); --ci) {
+        // A fit replaces the limits of earlier bands (four curves at most), so the new curve can
+        // stand before the place curvesBefore.
+        for (int ci = g->curves() - 1; ci >= std::max(0, curvesBefore - 4); --ci) {
             QwtPlotCurve *c = g->curve(ci);
-            if (!c || !c->testItemAttribute(QwtPlotItem::Legend))
+            if (!c || !c->testItemAttribute(QwtPlotItem::Legend) || isSideCurveOfFit(c))
                 continue;
             explicitTargetIdx = ci;
             break;
@@ -5086,7 +5110,9 @@ void harmonizeFitCurveLabelsOnGraph(Graph *g, int curvesBefore, bool hadJapanese
     }
 
     QHash<int, QString> legendLabelOverrides;
-    for (int ci = std::max(0, curvesBefore); ci < g->curves(); ++ci) {
+    const int firstNew = explicitTargetIdx < 0 ? std::max(0, curvesBefore)
+                                               : std::min(curvesBefore, explicitTargetIdx);
+    for (int ci = std::max(0, firstNew); ci < g->curves(); ++ci) {
         QwtPlotCurve *c = g->curve(ci);
         if (!c)
             continue;
@@ -5150,7 +5176,7 @@ void harmonizeFitCurveLabelsOnGraph(Graph *g, int curvesBefore, bool hadJapanese
                 continue;
             bool ok = false;
             const int oneBased = ln.mid(3, cb - 3).toInt(&ok);
-            if (!ok || oneBased <= curvesBefore || oneBased > g->curves())
+            if (!ok || oneBased <= firstNew || oneBased > g->curves())
                 continue;
             if (legendLabelOverrides.contains(oneBased)) {
                 const QString nextLn =
