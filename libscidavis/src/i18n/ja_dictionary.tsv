@@ -8458,6 +8458,7 @@ Unknown token or syntax error "%1".	不明な記述または構文エラー "%1"
 Unterminated string literal.	文字列の引用符が閉じていません。	MuParserScript
 Formula is empty.	数式が空です。	MuParserScript
 Unexpected comma in formula.	数式に不要なカンマがあります。	MuParserScript
+Unexpected comma in formula. Write decimal numbers with a point: 1.5, not 1,5.	式に予期しないカンマがあります。小数点にはピリオドを使ってください (1,5 ではなく 1.5)。
 No valid numeric data in "%1" to run %2.	"%1" に %2 を実行できる有効な数値データがありません。
 Apparent Linear Fit	見かけ線形フィット
 Gaussian Fit	ガウスフィット

@@ -47,6 +47,9 @@ public:
     QString frequencyUnit() const;
     //! Value of an X column as FFT takes it: dates in days, as on a graph.
     static double xValue(const Column *x, int row);
+    //! Whether the X column of a worksheet is taken when none is named: numbers, dates, or a text
+    //! column with a number in every row that has a sample. Otherwise (names) the row index is X.
+    static bool isAutomaticX(Table *t, int xCol, int realCol);
     //! Mean interval between neighbouring source points of a curve as setSampling() takes it
     //! (rows of the X column whose Y is blank count as points); 0 when it is not defined.
     static double sourceInterval(const QwtPlotCurve *c);

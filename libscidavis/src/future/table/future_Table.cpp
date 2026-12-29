@@ -2210,6 +2210,34 @@ void normalizeReplaceRowRuns(Column *col, const QVector<qreal> &values, const QV
         row = last + 1;
     }
 }
+
+//! The largest finite value; a masked cell counts only where there is no other one.
+class NormalizeMax
+{
+public:
+    void add(const Column *col, const std::function<bool(int)> &use)
+    {
+        QVector<bool> masked(col->rowCount(), false);
+        for (const Interval<int> &i : col->maskedIntervals()) {
+            for (int row = qMax(0, i.start()); row <= i.end() && row < masked.size(); ++row)
+                masked[row] = true;
+        }
+        for (int row = 0; row < masked.size(); ++row) {
+            if (col->isInvalid(row) || !use(row))
+                continue;
+            const double v = col->valueAt(row);
+            double &max = masked.at(row) ? d_masked : d_unmasked;
+            if (std::isfinite(v) && !(v <= max))
+                max = v;
+        }
+    }
+    //! NaN without any finite value
+    double value() const { return std::isnan(d_unmasked) ? d_masked : d_unmasked; }
+
+private:
+    double d_masked = std::numeric_limits<double>::quiet_NaN();
+    double d_unmasked = std::numeric_limits<double>::quiet_NaN();
+};
 } // namespace
 
 void Table::normalizeColumns(QList<Column *> cols)
@@ -2223,22 +2251,10 @@ void Table::normalizeColumns(QList<Column *> cols)
         if (col->dataType() != SciDAVis::TypeDouble)
             continue;
         const int n = col->rowCount();
-        // max of the valid (finite) values, seeded with the first one: starting from 0 turned
-        // an all-negative column into zeros.
-        bool haveMax = false;
-        double max = 0.0;
-        for (int row = 0; row < n; row++) {
-            if (col->isInvalid(row))
-                continue;
-            const double v = col->valueAt(row);
-            if (!std::isfinite(v))
-                continue;
-            if (!haveMax || v > max) {
-                max = v;
-                haveMax = true;
-            }
-        }
-        if (!haveMax || max == 0.0) // nothing to scale / avoid division by zero
+        NormalizeMax found;
+        found.add(col, [](int) { return true; });
+        const double max = found.value();
+        if (std::isnan(max) || max == 0.0) // nothing to scale / avoid division by zero
             continue;
         QVector<qreal> results(n);
         QVector<bool> write(n, false);
@@ -2268,27 +2284,16 @@ void Table::normalizeSelection()
 
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: normalize selection").arg(name()));
-    // max of the selected valid (finite) cells, seeded with the first one (see normalizeColumns)
-    bool haveMax = false;
-    double max = 0.0;
+    NormalizeMax found; // of the selected cells
     foreach (Column *col_ptr, d_view->selectedColumns()) {
         int col = columnIndex(col_ptr);
         if (col_ptr->dataType() != SciDAVis::TypeDouble)
             continue;
-        for (int row = 0; row < col_ptr->rowCount(); row++) {
-            if (!d_view->isCellSelected(row, col) || col_ptr->isInvalid(row))
-                continue;
-            const double v = col_ptr->valueAt(row);
-            if (!std::isfinite(v))
-                continue;
-            if (!haveMax || v > max) {
-                max = v;
-                haveMax = true;
-            }
-        }
+        found.add(col_ptr, [&](int row) { return d_view->isCellSelected(row, col); });
     }
+    const double max = found.value();
 
-    if (haveMax && max != 0.0) // avoid division by zero
+    if (!std::isnan(max) && max != 0.0) // avoid division by zero
     {
         foreach (Column *col_ptr, d_view->selectedColumns()) {
             int col = columnIndex(col_ptr);

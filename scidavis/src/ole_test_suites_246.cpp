@@ -8,13 +8,18 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "FFTDialog.h"
+#include "FunctionCurve.h"
 #include "Graph.h"
 #include "InterpolationDialog.h"
+#include "Matrix.h"
 #include "MultiLayer.h"
+#include "MyParser.h"
 #include "PlotCurve.h"
 #include "PlotWizard.h"
 #include "PolynomFitDialog.h"
 #include "RecalcEngine.h"
+#include "ScriptingEnv.h"
 #include "SigmoidalFit.h"
 #include "SmoothCurveDialog.h"
 #include "Table.h"
@@ -26,6 +31,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QSpinBox>
 #include <QTemporaryDir>
@@ -541,6 +547,245 @@ void fallingSigmoid246(ApplicationWindow *w)
         check246(ok, QStringLiteral("246i: from %1 to %2: ").arg(p[0]).arg(p[1]) + found.join(' '));
     }
 }
+//! A link made by a worksheet tool, its result sheet and what the sheet shows.
+struct Tool246
+{
+    QString name;
+    int link;
+    QString sheet;
+    QString values;
+};
+
+//! Every worksheet tool of the Analysis menu on the rows \a from to the last one of \a t.
+QVector<Tool246> toolsToEnd246(ApplicationWindow *w, Table *t, int from)
+{
+    QVector<Tool246> out;
+    RecalcManager *rm = RecalcManager::instance(w);
+    for (int i = 0; i < 6; ++i) {
+        QScopedPointer<QDialog> d;
+        if (i == 0) {
+            d.reset(new LinearFitXDialog(w, nullptr, t, w));
+        } else if (i == 1) {
+            auto *poly = new PolynomFitDialog(w);
+            poly->setSourceTable(t);
+            d.reset(poly);
+        } else if (i == 2) {
+            auto *smooth = new SmoothCurveDialog(SmoothFilter::Average, w);
+            smooth->setSourceTable(t);
+            d.reset(smooth);
+        } else if (i == 3) {
+            auto *interp = new InterpolationDialog(w);
+            interp->setSourceTable(t);
+            d.reset(interp);
+        } else if (i == 4) {
+            d.reset(new IntegrationXDialog(w, nullptr, t, w));
+        } else {
+            d.reset(new DifferentiationXDialog(w, nullptr, t, w));
+        }
+        for (QSpinBox *s : d->findChildren<QSpinBox *>()) {
+            if (s->objectName().startsWith(QLatin1String("xfRowFromSpin_")))
+                s->setValue(from);
+        }
+        const QString name = d->windowTitle();
+        const QVector<int> before = rm->linkIds();
+        d->accept();
+        d.reset();
+        pump246(20);
+        const QVector<int> after = rm->linkIds();
+        check246(after.size() == before.size() + 1, "246j: no link: " + name);
+        if (after.size() != before.size() + 1)
+            continue;
+        Table *sheet = rm->linkResultTable(after.last());
+        check246(sheet && rm->linkParams(after.last()).value("endRow").toInt() == -1, "246j: rows of the link: " + name);
+        if (sheet)
+            out << Tool246{ name, after.last(), sheet->name(), values246(sheet) };
+    }
+    return out;
+}
+
+// 246j: a link on 'row n to the last one' stays with its data when all rows above it are removed;
+// one on the whole worksheet goes on meaning the whole worksheet
+void linkToEnd246(ApplicationWindow *w)
+{
+    RecalcManager *rm = RecalcManager::instance(w);
+    Table *t = table246(w, 20);
+    future::Table *ft = t->d_future_table;
+    const QVector<Tool246> tools = toolsToEnd246(w, t, 5);
+    const auto same = [&](const QString &what, int startRow, int touched) {
+        if (touched >= 0) // an edit (an Undo step) that starts a recalculation
+            t->setCell(touched, 1, t->cell(touched, 1));
+        pump246(20);
+        rm->recalculateAll();
+        pump246(20);
+        for (const Tool246 &tool : tools) {
+            const QString now = values246(w->table(tool.sheet));
+            check246(!now.isEmpty() && now == tool.values, "246j: " + what + tool.name + ": " + tool.values + " -> " + now);
+            const QVariantMap p = rm->linkParams(tool.link);
+            check246(p.value("startRow").toInt() == startRow && p.value("endRow").toInt() == -1,
+                     QStringLiteral("246j: %1%2: rows %3 to %4").arg(what, tool.name).arg(p.value("startRow").toInt()).arg(p.value("endRow").toInt()));
+        }
+    };
+    same("before: ", 4, 6);
+    ft->removeRows(0, 4);
+    same("rows above removed: ", 0, 2);
+    reopened246(w, "246j: ", [&](ApplicationWindow *back) {
+        Table *src = back->table(t->name());
+        src->setCell(2, 1, src->cell(2, 1));
+        pump246(20);
+        RecalcManager::instance(back)->recalculateAll();
+        pump246(20);
+        for (const Tool246 &tool : tools)
+            check246(values246(back->table(tool.sheet)) == tool.values,
+                     "246j: reopened: " + tool.name + ": " + values246(back->table(tool.sheet)));
+    });
+    ft->undoStack()->undo(); // the edit
+    ft->undoStack()->undo();
+    same("Undo: ", 4, -1);
+    ft->undoStack()->redo();
+    same("Redo: ", 0, -1);
+    same("Redo, edited: ", 0, 2);
+    ft->insertRows(0, 2);
+    t->setCell(0, 0, 90.0);
+    t->setCell(0, 1, 9.0);
+    same("rows inserted above: ", 2, 4);
+
+    Table *all = table246(w, 20);
+    const QVector<Tool246> whole = toolsToEnd246(w, all, 1);
+    all->d_future_table->insertRows(0, 1);
+    all->setCell(0, 0, 0.5);
+    all->setCell(0, 1, 9.0);
+    pump246(20);
+    rm->recalculateAll();
+    pump246(20);
+    for (const Tool246 &tool : whole) {
+        const QVariantMap p = rm->linkParams(tool.link);
+        check246(values246(w->table(tool.sheet)) != tool.values && p.value("startRow").toInt() == 0
+                         && p.value("endRow").toInt() == -1,
+                 "246j: whole worksheet: " + tool.name);
+    }
+}
+
+// 246k: Normalize Columns and Normalize Selection do not take the scale from a masked cell
+void normalizeMasked246(ApplicationWindow *w)
+{
+    for (bool selection : { false, true }) {
+        for (bool all : { false, true }) { // only masked cells: they give the scale
+            Table *t = w->newTable(w->generateUniqueName(QStringLiteral("N246")), 5, 2);
+            const double y[] = { 1, 2, 4, 1000, 3 };
+            for (int r = 0; r < 5; ++r)
+                t->setCell(r, 1, y[r]);
+            t->column(1)->setMasked(all ? Interval<int>(0, 4) : Interval<int>(3, 3));
+            t->deselectAll();
+            for (int r = 0; r < 5; ++r)
+                t->setCellSelected(r, 1, true);
+            if (selection)
+                t->d_future_table->normalizeSelection();
+            else
+                t->d_future_table->normalizeColumns({ t->column(1) });
+            const double max = all ? 1000 : 4;
+            QStringList got;
+            bool ok = true;
+            for (int r = 0; r < 5; ++r) {
+                got << QString::number(cell246(t, r, 1));
+                ok = ok && qAbs(cell246(t, r, 1) - y[r] / max) < 1e-12;
+            }
+            check246(ok, QStringLiteral("246k: %1, %2: ").arg(selection ? "selection" : "columns", all ? "all masked" : "one masked") + got.join(' '));
+        }
+    }
+}
+
+// 246l: "1,5*x" is a list for the formula parser, which returned its last item, 5*x
+void decimalComma246(ApplicationWindow *w)
+{
+    const double none = qQNaN();
+    const QVector<QPair<QString, double>> formulas = {
+        { "1.5*x", 3 },
+        { "1,5*x", none },
+        { "x*1,5", none },
+        { "x+0,25", none },
+        { "x, 5", none },
+        { "(1,5)*x", none },
+        { "sqrt(x)+0,5", none },
+        { "y=1,5*x", none },
+        { "k=1,5\nk*x", none },
+        { "k=1,5; k*x", none },
+        { "k=0,5*2\nk*x", none },
+        { "k=3 # 1,5\nk*x # 2,5", 6 },
+        { "E=70, E*x", 140 },
+        { "E=70,2*E*x", 280 },
+        { "E=70,\nE*x", 140 },
+        { "E=70, n=2, E*x+\nn", 142 },
+        { "max(1,5)*x", 10 },
+        { "max(x,\n 7)", 7 },
+        { "if(x>1,5,1)", 5 },
+        { "min(x, max(1,5), 3)", 2 },
+    };
+    ScriptingEnv *env = ScriptingLangManager::newEnv("muParser", w);
+    env->incref();
+    for (const auto &f : formulas) {
+        QScopedPointer<Script> script(env->newScript(f.first, nullptr, "246l"));
+        QString error;
+        QObject::connect(script.data(), &Script::error, script.data(),
+                         [&error](const QString &message, const QString &, int) { error = message; });
+        script->setDouble(2.0, "x");
+        const QVariant v = script->eval();
+        const bool refused = !v.isValid() && !error.isEmpty();
+        check246(std::isnan(f.second) ? refused : (v.isValid() && qAbs(v.toDouble() - f.second) < 1e-12),
+                 "246l: " + f.first + " = " + v.toString() + " " + error);
+        if (f.first == QLatin1String("1,5*x"))
+            check246(error.contains(QLatin1String("1.5")), "246l: message: " + error);
+    }
+    env->decref();
+    for (const QString &f : { QStringLiteral("1,5*x"), QStringLiteral("x+0,25"), QStringLiteral("max(1,5)*x") }) {
+        double x = 2.0, v = none;
+        try {
+            MyParser parser;
+            parser.DefineVar(_T("x"), &x);
+            parser.SetExpr(f);
+            v = parser.Eval();
+        } catch (const mu::ParserError &) {
+        }
+        check246(f.startsWith("max") ? v == 10 : std::isnan(v), "246l: MyParser: " + f + " = " + QString::number(v));
+    }
+
+    // a column shows the error in place of values, a matrix keeps them
+    Table *t = table246(w, 4);
+    t->setCommand(2, QStringLiteral("col(\"%1\")*1,5").arg(t->colLabel(0)));
+    check246(!t->recalculate(2, false) && std::isnan(cell246(t, 1, 2)), "246l: column: " + values246(t));
+    Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("M246")), 2, 2);
+    m->setCell(1, 1, 7);
+    m->setFormula(QStringLiteral("0,5*i"));
+    check246(!m->recalculate() && m->cell(1, 1) == 7, QStringLiteral("246l: matrix: %1").arg(m->cell(1, 1)));
+    // a function curve
+    Graph *g = w->multilayerPlot(t, { t->colName(1) }, Graph::Scatter)->activeGraph();
+    QList<double> range = { 0, 10 };
+    check246(!g->addFunctionCurve(w, FunctionCurve::Normal, { "0,5*x" }, "x", range, 11) && g->curves() == 1,
+             "246l: function curve");
+    check246(g->addFunctionCurve(w, FunctionCurve::Normal, { "E=70, E*x" }, "x", range, 11) && g->curves() == 2,
+             "246l: function curve with a parameter");
+}
+
+// 246m: the FFT dialog proposes the interval of the X that the transform takes: the row index for
+// a column of names with a few numbers
+void fftNames246(ApplicationWindow *w)
+{
+    for (bool names : { true, false }) {
+        Table *t = table246(w, 6);
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        for (int r = 0; r < 6; ++r)
+            t->setText(r, 0, names && r > 1 ? QStringLiteral("s%1").arg(r) : QString::number(10 * r));
+        FFTDialog dlg(FFTDialog::onTable, w);
+        dlg.setTable(t);
+        dlg.activateRealColumn(1);
+        const QList<QLineEdit *> edits = dlg.findChildren<QLineEdit *>();
+        QStringList shown;
+        for (QLineEdit *e : edits) {
+            if (!qobject_cast<QComboBox *>(e->parentWidget()))
+                shown << e->text();
+        }
+        check246(shown == QStringList(names ? "1" : "10"), "246m: interval " + shown.join('|'));
+    }
+}
 } // namespace
 
 int runSuite246ReviewAnalyses(ApplicationWindow *mw)
@@ -556,7 +801,11 @@ int runSuite246ReviewAnalyses(ApplicationWindow *mw)
             rowRangeGraphUndo246(win.w);
             rowStatistics246(win.w);
             fallingSigmoid246(win.w);
+            normalizeMasked246(win.w);
+            fftNames246(win.w);
+            linkToEnd246(win.w);
         }
+        decimalComma246(win.w);
         worksheetLink246(win.w);
         fitColumns246(win.w);
         plotBox246(win.w);

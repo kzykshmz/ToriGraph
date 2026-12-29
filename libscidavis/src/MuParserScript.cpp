@@ -32,6 +32,7 @@
 
 #include "MuParserScript.h"
 #include "MuParserScripting.h"
+#include "MyParser.h"
 #include "QStringStdString.h"
 #include "future/core/column/Column.h"
 #include "future/core/datatypes/NumericDateTimeBaseFilter.h"
@@ -1669,6 +1670,13 @@ bool MuParserScript::compile(bool asFunction)
 {
     Q_UNUSED(asFunction);
     m_columnStatsCache.clear();
+
+    const QString commaError = strayCommaError(Code);
+    if (!commaError.isEmpty()) {
+        emit_error(commaError, 0);
+        compiled = Script::compileErr;
+        return false;
+    }
 
     QString intermediate = stripCommentsAndSimplify(Code.trimmed());
     Table *table = qobject_cast<Table *>(Context);
