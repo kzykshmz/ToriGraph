@@ -5584,6 +5584,17 @@ bool PythonAutomationServer::isTcpListening() const
     return d_tcp_server && d_tcp_server->isListening();
 }
 
+#ifdef Q_OS_WIN
+//! Whether a server already waits for clients on this pipe. QLocalServer::listen() does not say so:
+//! Windows lets several servers of one user share a name, and the clients reach the oldest one.
+static bool isPipeServed(const QString &name)
+{
+    const QString prefix = QStringLiteral("\\\\.\\pipe\\");
+    const std::wstring path = (name.startsWith(prefix) ? name : prefix + name).toStdWString();
+    return WaitNamedPipeW(path.c_str(), 50) != 0;
+}
+#endif
+
 bool PythonAutomationServer::startLocalPipe(const QString &pipeName)
 {
     QString targetName = pipeName.trimmed();
@@ -5617,6 +5628,15 @@ bool PythonAutomationServer::startLocalPipe(const QString &pipeName)
         d_local_pipe_name.clear();
     }
 
+#ifdef Q_OS_WIN
+    if (pipeName.trimmed().isEmpty()) { // another window of this process may have the usual name
+        const QString usual = targetName;
+        for (int n = 2; isPipeServed(targetName); ++n)
+            targetName = QStringLiteral("%1_%2").arg(usual).arg(n);
+    } else if (isPipeServed(targetName)) {
+        return false;
+    }
+#endif
     QLocalServer::removeServer(targetName);
     d_local_server = new QLocalServer(this);
     d_local_server->setSocketOptions(QLocalServer::UserAccessOption);

@@ -15,6 +15,7 @@
 #include "Fit.h"
 #include "Legend.h"
 #include "PolynomialFit.h"
+#include "PythonAutomationServer.h"
 #include "RecalcEngine.h"
 #include "SettingsTransfer.h"
 #include "ShortcutManager.h"
@@ -551,6 +552,26 @@ void runRepeatedXrd230j(ApplicationWindow *mw)
     check230(g && before.size() > fcc.size() && analyze(2, "fcc") && hklLabels230(g) == before,
              "j: hkl labels of a copied graph were doubled");
 }
+
+//! 230k: Windows lets two servers wait on one pipe name. The second ToriGraph with the same
+//! --rpc-pipe reported success, but every client reached the first one.
+void runPipeNameInUse230k(ApplicationWindow *mw)
+{
+    const QString name = QStringLiteral("tg_suite230_%1").arg(QCoreApplication::applicationPid());
+    PythonAutomationServer first(mw), second(mw);
+    check230(first.startLocalPipe(name) && !second.startLocalPipe(name)
+                     && !second.isLocalPipeListening() && second.endpointString().isEmpty(),
+             "k: a second server took a pipe name in use");
+    check230(first.startLocalPipe(name), "k: the server itself may start twice");
+    first.stop();
+    check230(second.startLocalPipe(name), "k: the name is free after the first server stopped");
+    second.stop();
+
+    // Without a name, each window of the program gets a pipe of its own.
+    check230(first.startLocalPipe() && second.startLocalPipe()
+                     && first.endpointString() != second.endpointString(),
+             "k: two windows share one pipe");
+}
 } // namespace
 
 int runSuite230ReviewAppStartup(ApplicationWindow *mw)
@@ -569,6 +590,7 @@ int runSuite230ReviewAppStartup(ApplicationWindow *mw)
     runOldTranslations230h(mw);
     runUpdateCheckCancelled230i();
     runRepeatedXrd230j(mw);
+    runPipeNameInUse230k(mw);
 
     if (g230Failures == 0)
         std::cout << "[PASS] Suite 230 passed.\n";
