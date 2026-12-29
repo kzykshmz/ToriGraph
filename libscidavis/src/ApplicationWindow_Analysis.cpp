@@ -1653,7 +1653,7 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
                                 { QStringLiteral("asymAlpha"), asymAlpha },
                                 { QStringLiteral("tailTau"), tailTau },
                                 { QStringLiteral("peakSummary"), summary != nullptr },
-                                { QStringLiteral("legendText"), QString() },
+                                { QStringLiteral("legendText"), QStringLiteral("peaks") },
                                 { QStringLiteral("fit"), fitSettings } };
                 RecalcManager::storeSelectedRange(safeG.data(), targetCurve, lp);
                 RecalcManager *recalc = RecalcManager::instance(this);
@@ -2886,7 +2886,13 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
     headers << tr("Peak #") << tr("Center (xc)") << tr("Height") << tr("FWHM (w)")
             << tr("Est. Area") << tr("Profile");
     peakTable->setHorizontalHeaderLabels(headers);
-    peakTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
+    QHeaderView *peakHeader = peakTable->horizontalHeader();
+    peakHeader->setSectionResizeMode(QHeaderView::Stretch);
+    peakHeader->setSectionResizeMode(5, QHeaderView::ResizeToContents);
+    int widestHeader = 0;
+    for (int c = 0; c < 5; ++c)
+        widestHeader = std::max(widestHeader, peakHeader->sectionSizeHint(c));
+    peakHeader->setMinimumSectionSize(widestHeader);
     peakTable->horizontalHeader()->setStretchLastSection(false);
     peakTable->verticalHeader()->setVisible(false);
     peakTable->setSelectionBehavior(QAbstractItemView::SelectRows);

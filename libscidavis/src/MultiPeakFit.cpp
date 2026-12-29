@@ -31,6 +31,7 @@
 #include "MultiLayer.h"
 #include "ApplicationWindow.h"
 #include "Graph.h"
+#include "Legend.h"
 #include "Plot.h"
 #include "fit_gsl.h"
 #include "PlotCurve.h"
@@ -39,6 +40,7 @@
 #include "Table.h"
 #include "core/column/Column.h"
 
+#include <qwt_plot_canvas.h>
 #include <qwt_plot_curve.h>
 
 #include <gsl/gsl_errno.h>
@@ -57,6 +59,7 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QRegExp>
+#include <QStatusBar>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -388,6 +391,56 @@ QString MultiPeakFit::profileDisplayName(PeakProfile profile)
         return QStringLiteral("DoniachSunjic");
     }
     return QStringLiteral("Gauss");
+}
+
+QString MultiPeakFit::peakSummaryBoxText() const
+{
+    if (d_peaks <= 1)
+        return formatFitSummaryBoxText();
+    QStringList profiles;
+    for (int i = 0; i < d_peaks; ++i)
+        profiles << profileDisplayName(peakProfileAt(i));
+    profiles.removeDuplicates();
+    QStringList lines;
+    lines << tr("Function") + QStringLiteral(": ") + profiles.join(QStringLiteral(" + "));
+    lines << tr("Number of Peaks:") + QLatin1Char(' ') + QString::number(d_peaks);
+    if (!converged())
+        lines << convergenceMessage();
+    const double r2 = rSquare();
+    lines << QStringLiteral("R\u00B2 = ")
+                    + (std::isfinite(r2) ? QLocale().toString(r2, 'f', 4)
+                                         : QString::fromUtf8("—"));
+    return lines.join(QLatin1Char('\n'));
+}
+
+void MultiPeakFit::showLegend()
+{
+    if (!d_graph)
+        return;
+    const bool severalPeaks = d_peaks > 1;
+    Legend *box = insertFitSummaryBoxOnGraph(peakSummaryBoxText(), severalPeaks);
+    if (!box || !severalPeaks)
+        return;
+    // The legend of all the peaks often leaves no room: rather no box than one over the peaks, as
+    // long as the result can be read in the log.
+    auto *app = qobject_cast<ApplicationWindow *>(parent());
+    const Legend *legend = d_graph->isLegendVisible() ? d_graph->legend() : nullptr;
+    if (!app || !app->writeFitResultsToLog)
+        return;
+    if (d_graph->countRectCurveOverlapSamples(box->rect(), 0) == 0
+        && d_graph->plotWidget()->canvas()->rect().contains(box->rect())
+        && !(legend && legend->rect().intersects(box->rect())))
+        return;
+    for (int key : d_graph->textMarkerKeys()) {
+        if (d_graph->textMarker(key) == box) {
+            d_graph->setSelectedMarker(key, false);
+            d_graph->removeMarker();
+            break;
+        }
+    }
+    app->statusBar()->showMessage(tr("The graph has no free place for the result of the fit. "
+                                     "It is in the results log."),
+                                  8000);
 }
 
 QString MultiPeakFit::buildFormula() const
