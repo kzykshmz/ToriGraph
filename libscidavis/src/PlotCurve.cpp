@@ -39,6 +39,7 @@
 #include <limits>
 #include "core/column/Column.h"
 #include "core/datatypes/DateTime2StringFilter.h"
+#include "core/datatypes/NumericDateTimeBaseFilter.h"
 #include <QDateTime>
 #include <QImage>
 #include <QLineF>
@@ -420,7 +421,7 @@ QList<QVector<double>> DataCurve::convertData(const QList<Column *> &cols,
                 break;
             case SciDAVis::ColumnMode::DateTime: {
                 QDateTime dt = cols[j]->dateTimeAt(valid_rows[i]);
-                result[j][i] = dt.toMSecsSinceEpoch() / 86400000. + 2440587.5;
+                result[j][i] = NumericDateTimeBaseFilter::axisValue(dt);
                 break;
             }
             case SciDAVis::ColumnMode::Month:

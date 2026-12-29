@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import warnings
 from pathlib import Path
-from typing import Any, Iterator, List, Sequence
+from typing import Any, Iterator, List, Optional, Sequence
 from xml.sax.saxutils import escape
 
 import pytest
@@ -43,6 +44,42 @@ def _book(path: Path, rows: Sequence[Sequence[Any]]) -> Path:
                 cells += f'<c r="{ref}"><v>{value!r}</v></c>'
         cells += "</row>"
     return _write_xlsx(path, cells, "0.00")
+
+
+# --- date axes in a time zone with daylight saving time -------------------------------------------
+
+
+@pytest.mark.parametrize("zone", ["EST5EDT", None])
+@pytest.mark.parametrize("start", [dt.datetime(2026, 3, 7), dt.datetime(2026, 10, 31)])
+def test_plotted_times_keep_the_differences_of_the_worksheet(
+    torigraph_exe: Path, zone: Optional[str], start: dt.datetime
+) -> None:
+    """48 h across the night the clocks change; the TZ variable is set for the test process only."""
+    env = dict(os.environ)
+    if zone:
+        env["TZ"] = zone
+    old = os.environ.get("TZ")
+    try:
+        if zone:
+            os.environ["TZ"] = zone
+        app = tg.launch(exe_path=torigraph_exe, headless=True, language="en")
+    finally:
+        if old is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old
+    with app:
+        stamps = _stamps(start, dt.timedelta(minutes=30), 97)
+        t = app.create_table({"t": stamps, "y": [25.0 + k for k in range(97)]}, name="Log")
+        t.set_meta("t", mode="datetime")
+        assert t.get_column("t") == stamps
+        g = app.plot_xy(t, "t", ["y"], style="line")
+        assert app.integrate_curve(graph=g, curve=0)["area"] == pytest.approx(146.0, abs=1e-6)
+        ticks = app.call("graph.inspect", graph=g.name)["layers"][0]["axes"]["x"]
+        hours = {x.split("\n")[-1] for x in ticks["tick_labels"] if x}
+        assert len(hours) == 1, ticks["tick_labels"]
+        if zone:  # 00:00 UTC is 19:00 in New York without daylight saving time
+            assert hours == {"19:00"}
 
 
 # --- texts and date/time columns ------------------------------------------------------------------

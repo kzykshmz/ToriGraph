@@ -29,6 +29,7 @@
 #include "NumericDateTimeBaseFilter.h"
 #include <QTimeZone>
 #include <math.h>
+#include <time.h>
 
 // 1970-01-01 00:00 as wall-clock time. It used to be QDateTime::fromMSecsSinceEpoch(0), the epoch
 // instant in the PC's zone (1970-01-01 09:00 on a JST PC), so that whole days fell on 09:00.
@@ -277,6 +278,40 @@ QDateTime existingClockTime(const QDateTime &wall, Make make)
 QDateTime NumericDateTimeBaseFilter::localWallClock(const QDateTime &wall)
 {
     return existingClockTime(wall, [](const QDate &d, const QTime &t) { return QDateTime(d, t); });
+}
+
+namespace {
+constexpr double kAxisUnixEpoch = 2440587.5; // Julian day of 1970-01-01 00:00 UTC
+
+//! UTC offset of the PC's zone without daylight saving time. Called for every point of a curve:
+//! the C runtime, from which Qt has it too, is much faster than a QDateTime.
+qint64 standardOffsetMSecs()
+{
+#ifdef Q_OS_WIN
+    static const bool ready = (_tzset(), true);
+    Q_UNUSED(ready);
+    long west = 0;
+    if (_get_timezone(&west) == 0)
+        return -qint64(west) * 1000;
+#endif
+    // Qt applies no daylight saving time before 1970
+    return QDateTime(QDate(1969, 7, 1), QTime(12, 0)).offsetFromUtc() * qint64(1000);
+}
+} // namespace
+
+double NumericDateTimeBaseFilter::axisValue(const QDateTime &wall)
+{
+    return (wallClock(wall).toMSecsSinceEpoch() - standardOffsetMSecs()) / milliSecondsInDay
+            + kAxisUnixEpoch;
+}
+
+QDateTime NumericDateTimeBaseFilter::axisDateTime(double value)
+{
+    const double days = value - kAxisUnixEpoch;
+    if (!(std::fabs(days) <= 1e11))
+        return QDateTime();
+    const qint64 msecs = std::llround(days * milliSecondsInDay);
+    return localWallClock(QDateTime::fromMSecsSinceEpoch(msecs + standardOffsetMSecs(), Qt::UTC));
 }
 
 QDateTime NumericDateTimeBaseFilter::wallClockInZone(const QDateTime &wall, const QTimeZone &zone)

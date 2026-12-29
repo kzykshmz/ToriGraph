@@ -29,6 +29,7 @@
 #include "TranslateCurveTool.h"
 #include "future/table/TableModel.h"
 #include "future/core/datatypes/DateTime2StringFilter.h"
+#include "future/core/datatypes/NumericDateTimeBaseFilter.h"
 #include "future/core/datatypes/String2DateTimeFilter.h"
 
 #include <QComboBox>
@@ -3148,6 +3149,46 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
                      "225ak: the answer decides");
         }
         app.saved = true;
+    }
+
+    // 225al: a date axis counts the clock times of the cells, also across the night the clocks
+    // change; without daylight saving time the axis values are the UTC instants as before
+    {
+        const QByteArray zoneBefore = qgetenv("TZ");
+        for (const char *zone : { "", "JST-9", "EST5EDT" }) {
+            if (*zone) {
+                _putenv_s("TZ", zone);
+                _tzset();
+            }
+            const bool dst = QByteArray(zone) == "EST5EDT";
+            if (dst) // stays 0 in a process that was started in a zone without it
+                *__dstbias() = -3600;
+            bool even = true, back = true, instant = true;
+            for (const QDate &day : { QDate(2026, 3, 7), QDate(2026, 10, 31) }) {
+                double before = 0.0;
+                for (int k = 0; k <= 96; ++k) {
+                    const QDateTime wall =
+                            QDateTime(day, QTime(0, 0), Qt::UTC).addSecs(1800 * k);
+                    const QDateTime cell = NumericDateTimeBaseFilter::localWallClock(wall);
+                    const double x = NumericDateTimeBaseFilter::axisValue(cell);
+                    even = even && (k == 0 || std::fabs((x - before) * 48.0 - 1.0) < 1e-6);
+                    before = x;
+                    const QDateTime again = NumericDateTimeBaseFilter::axisDateTime(x);
+                    back = back && again.date() == wall.date() && again.time() == wall.time();
+                    instant = instant && x == cell.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+                }
+            }
+            const QByteArray label = QByteArray("225al: zone ") + (*zone ? zone : "of the PC");
+            check225(even, (label + ": even steps").constData());
+            check225(back, (label + ": the clock time of an axis value").constData());
+            if (*zone)
+                check225(instant == !dst, (label + ": the instants of UTC").constData());
+        }
+        if (zoneBefore.isNull())
+            _putenv_s("TZ", "");
+        else
+            _putenv_s("TZ", zoneBefore.constData());
+        _tzset();
     }
 
     // 225am: Column > Type tells which texts a date/time column cannot hold; Undo brings them back
