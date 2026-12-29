@@ -706,3 +706,44 @@ def test_statistics_texts_keep_the_digits_of_data_far_from_zero(tg_app, tmp_path
     values = [m for s in shown for m in re.findall(r"\d+(?:\.\d+)?(?:e[+-]\d+)?", s) if 9e4 < float(m) < 1.1e5]
     assert values, shown
     assert not [v for v in values if not re.fullmatch(r"\d{5,6}\.\d+", v)], shown
+
+
+# --------------------------------------------------------------------------------------------------
+# Column names of fit results after a statistics command
+# --------------------------------------------------------------------------------------------------
+
+
+def test_a_statistics_command_does_not_rename_the_columns_of_fit_results(tg_app):
+    """In Japanese "Value" was "\u5024" before the first statistics command and "\u6e2c\u5b9a\u5024" after it."""
+    tg_app.new_project(force=True)
+    tg_app.set_language("ja")
+    rng = random.Random(2)
+    x = [i / 6 for i in range(60)]
+    t = _table(
+        tg_app,
+        "Decay",
+        x=x,
+        a=[5 * math.exp(-v / 2) + 1 + rng.gauss(0, 0.02) for v in x],
+        b=[3 * math.exp(-v / 2) + 1 + rng.gauss(0, 0.02) for v in x],
+    )
+    g = tg_app.plot_xy(t, "x", ["a", "b"]).name
+    paired = tg_app.paired_plot(t, "a", "b")
+
+    def long_names(table):
+        return [c["long_name"] for c in tg_app.table(table).info()["columns"]]
+
+    res = tg_app.fit_global(graph=g, model="ExpDec1", shared_params=["t"])
+    names = [c["name"] for c in tg_app.table(res["summary_table"]).info()["columns"]]
+    assert "\u5024" in names and "\u6e2c\u5b9a\u5024" not in names, names
+    before = {w["name"] for w in tg_app.list_windows()}
+    tg_app.fit_piecewise(2, graph=g, curve=0)
+    new = [w["name"] for w in tg_app.list_windows() if w["type"] == "Table" and w["name"] not in before]
+    assert new and all("\u6e2c\u5b9a\u5024" not in long_names(w) for w in new), [long_names(w) for w in new]
+    # the measured values on the axis of the paired plot keep their title
+    title = [
+        layer["axes"]["y"]["title"]
+        for w in tg_app.list_windows()
+        if w["type"] == "MultiLayer" and w["name"] != g
+        for layer in tg_app.graph(w["name"]).info()["layers"]
+    ]
+    assert "\u6e2c\u5b9a\u5024" in title, (title, paired)

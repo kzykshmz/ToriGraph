@@ -6317,7 +6317,6 @@ void registerPhase5StatsTranslationsOnce()
     reg("After Column:", "処理後列 (After):");
     reg("Use Nonparametric Wilcoxon Signed-Rank (instead of Paired t)",
         "対応のあるt検定の代わりにWilcoxon符号付順位検定を使用");
-    reg("Value", "測定値");
     reg("Correlation Type:", "相関係数の種類:");
     reg("Pearson Linear Correlation (r)", "Pearson積率相関係数 (r)");
     reg("Spearman Rank Correlation (ρ)", "Spearman順位相関係数 (ρ)");
@@ -8804,7 +8803,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
         g->setScale(QwtPlot::xBottom, 0.55, 2.45, 1.0);
         g->setScale(QwtPlot::yLeft, yMin - 0.12 * ySpan, yMax + 0.28 * ySpan);
         g->setXAxisTitle(QString());
-        g->setYAxisTitle(QObject::tr("Value"));
+        g->setYAxisTitle(QCoreApplication::translate("GraphStatsAndSurfaceFit", "Value"));
         g->setTitle(QObject::tr("Paired Comparison Plot (Before-After)"));
         if (g->legend())
             g->legend()->setText(g->legendText());

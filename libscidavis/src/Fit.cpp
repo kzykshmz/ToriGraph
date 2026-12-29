@@ -4206,7 +4206,8 @@ Table *Fit::parametersTable(const QString &tableName)
     t->setHeader(QStringList() << QStringLiteral("Parameter") << QStringLiteral("Value")
                                << QStringLiteral("Error") << QStringLiteral("LowerCI95")
                                << QStringLiteral("UpperCI95") << QStringLiteral("DOF"));
-    const QStringList paramLongNames = { tr("Parameter"), tr("Value"),     tr("Error"),
+    const QStringList paramLongNames = { tr("Parameter"), tr("Value"),
+                                         QCoreApplication::translate("FitResultTable", "Error"),
                                          tr("LowerCI95"), tr("UpperCI95"), tr("DOF") };
     t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
     for (int c = 1; c < 6; ++c)

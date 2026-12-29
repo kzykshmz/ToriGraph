@@ -715,7 +715,9 @@ static void registerGadgetFloatingBarStringsOnce()
     reg("Stamp", "注記貼付");
     reg("Sync Layers", "全レイヤ同期");
     reg("Snap Mode", "スナップ方法");
-    reg("Mask", "マスク確定");
+    // The word alone: "Mask" of the other buttons stays as it is.
+    ToriGraphFullJapaneseTranslator::registerContextTranslation(
+            QStringLiteral("OriginGadgets"), QStringLiteral("Mask"), QString::fromUtf8("マスク確定"));
     reg("Unmask", "マスク解除");
 }
 

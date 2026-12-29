@@ -66,8 +66,12 @@ KNOWN_AMBIGUOUS_UI_WORDS = {
     "Center",
     "Right",
     "Average",
+    "Built-in",
     "Current",
+    "Custom",
     "Dot",
+    "Mask",
+    "Value",
 }
 
 

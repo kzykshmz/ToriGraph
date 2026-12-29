@@ -6161,6 +6161,8 @@ Flat	平端	PenWidget
 Current	現在の設定	PlotDialog
 Average	群平均	GraphStatsAndSurfaceFit
 Complete	完全連結	GraphStatsAndSurfaceFit
+Value	測定値	GraphStatsAndSurfaceFit
+Error	標準誤差	FitResultTable
 Undid "%1" in %2	「%2」の「%1」を元に戻しました
 Redid "%1" in %2	「%2」の「%1」をやり直しました
 \s(Baseline Subtracted)	\s(ベースライン減算済)

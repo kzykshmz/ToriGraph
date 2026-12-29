@@ -1200,6 +1200,25 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
                          + (res.resultTable ? res.resultTable->column(4)->textAt(1) : QString()));
     }
 
+    // 234ac: words that one tool translates in its own way keep their meaning in all others
+    {
+        ToriGraphFullJapaneseTranslator t;
+        const struct { const char *context, *text, *ja; } words[] = {
+            { "NonLinearFit", "Value", "値" },
+            { "GraphStatsAndSurfaceFit", "Value", "測定値" },
+            { "FitResultTable", "Error", "標準誤差" },
+            { "ApplicationWindow", "Error", "エラー" },
+            { "GraphMiniToolbar", "Mask", "マスク" },
+            { "OriginGadgets", "Mask", "マスク確定" },
+            { "LayerDialog", "Custom", "カスタム" },
+            { "FitDialog", "Built-in", "組み込みモデル" },
+        };
+        for (const auto &w : words)
+            check234(t.translate(w.context, w.text) == QString::fromUtf8(w.ja),
+                     QStringLiteral("234ac: %1 in %2: ").arg(QLatin1String(w.text), QLatin1String(w.context))
+                             + t.translate(w.context, w.text));
+    }
+
     if (g234Failures == 0)
         std::cout << "[PASS] Suite 234 passed.\n";
     return g234Failures == 0 ? 0 : 1;
