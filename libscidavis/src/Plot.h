@@ -193,7 +193,7 @@ public:
     // zooming back to 100 % restores the exact original pt (no rounding drift).
     void setDisplayFontScale(double scale);
     double displayFontScale() const { return d_display_font_scale; }
-    //! By how many pixels the left axis is wider when the labels of the bottom axis are tilted by
+    //! By how many pixels the left axis is wider when the labels of the bottom axis are turned by
     //! \a rotation, so that the first ones stay inside the layer.
     int tiltedLabelExtra(double rotation) const;
     //! Stored font -> the font to draw on screen at the current display zoom.
@@ -225,6 +225,7 @@ public:
     QRectF edgeSymbolInnerRect(const QPainter *painter, const QRect &rect) const;
     //! Second pass of drawItems: draws only the symbols sticking out of  inner. On screen an
     //! overlay widget also draws their parts outside the canvas widget, which cuts at its border.
+    //! The items in front of these symbols are drawn once more where the symbols covered them.
     void drawEdgeDataSymbols(QPainter *painter, const QRect &rect,
                              const QwtScaleMap map[axisCnt], const QRectF &inner,
                              bool keepPainterClip = false) const;
@@ -291,10 +292,10 @@ private:
     void updateDataEdgeOverlay();
 
     double d_display_font_scale = 1.0;
-    //! Room that the tilted labels of the bottom axis need at its left end, in pixels.
+    //! Room that the labels of the bottom axis need at its left end, in pixels.
     struct TiltedLabelRoom
     {
-        int border = 0; //!< from the end of the axis to the end of the outermost label
+        int border = 0; //!< from the end of the axis to the end of the outermost tilted label
         int extra = 0; //!< by which the left axis has to be wider than its own texts
         int minimumExtent = 0; //!< of the left axis for it (0: no extra room)
     };

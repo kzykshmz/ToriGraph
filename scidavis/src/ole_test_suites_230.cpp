@@ -572,6 +572,82 @@ void runPipeNameInUse230k(ApplicationWindow *mw)
                      && first.endpointString() != second.endpointString(),
              "k: two windows share one pipe");
 }
+
+//! 230l: the symbols near the frame are drawn after the axes, and so covered the curves and the
+//! legend in front of them: a fit curve seemed to end before the data did.
+void runFrontOfEdgeSymbols230l(ApplicationWindow *mw)
+{
+    Table *t = mw->newTable(QStringLiteral("Edge230"), 21, 3);
+    for (int r = 0; r < 21; ++r) {
+        t->column(0)->setValueAt(r, r);
+        t->column(1)->setValueAt(r, 0.0);
+        t->column(2)->setValueAt(r, 0.12);
+    }
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::Line);
+    ml->askOnCloseEvent(false);
+    Graph *g = ml->activeGraph();
+    g->setScale(QwtPlot::xBottom, 0.0, 20.0, 5.0, 5, 1);
+    g->setScale(QwtPlot::yLeft, 0.0, 10.0, 2.0, 5, 1);
+    g->curve(0)->setStyle(QwtPlotCurve::NoCurve);
+    g->curve(0)->setSymbol(QwtSymbol(QwtSymbol::Rect, QBrush(Qt::black), QPen(Qt::black, 1.0),
+                                     QSize(60, 60)));
+    g->curve(1)->setPen(QPen(Qt::red, 2.0));
+    for (int key : g->textMarkerKeys())
+        g->textMarker(key)->setVisible(false);
+    const auto screen = [&]() {
+        g->replot();
+        QApplication::processEvents();
+        QWidget *canvas = g->plotWidget()->canvas();
+        return g->parentWidget()
+                ->grab(QRect(canvas->mapTo(g->parentWidget(), QPoint(0, 0)), canvas->size()))
+                .toImage()
+                .convertToFormat(QImage::Format_ARGB32);
+    };
+    // how much of the way from its first to its last pixel the red line can be seen
+    const auto seen = [](const QImage &image) {
+        const QImage img = image.convertToFormat(QImage::Format_ARGB32);
+        int columns = 0, first = -1, last = 0;
+        for (int x = 0; x < img.width(); ++x) {
+            for (int y = 0; y < img.height(); ++y) {
+                const QRgb c = img.pixel(x, y);
+                if (qAlpha(c) > 200 && qRed(c) > 180 && qGreen(c) < 90 && qBlue(c) < 90) {
+                    ++columns;
+                    first = first < 0 ? x : first;
+                    last = x;
+                    break;
+                }
+            }
+        }
+        return first < 0 ? 0.0 : double(columns) / (last - first + 1);
+    };
+    const auto emf = [&]() {
+        const OleRenderedGraph rg = SciDAVisEmf::renderMultiLayer(ml, nullptr, true);
+        return QImage::fromData(SciDAVisOle::renderEmfToPng(rg.emfBytes, rg.extentHm));
+    };
+    check230(seen(screen()) > 0.98, "l: screen: symbols on the frame cover the curve in front");
+    check230(seen(emf()) > 0.98, "l: EMF: symbols on the frame cover the curve in front");
+    g->curve(0)->setZ(g->curve(1)->z() + 1.0);
+    check230(seen(screen()) < 0.8 && seen(emf()) < 0.8, "l: symbols in front must cover the curve");
+    g->curve(0)->setZ(g->curve(1)->z() - 1.0);
+
+    Legend *box = g->newLegend(QStringLiteral("box"));
+    box->setBackgroundColor(Qt::white);
+    box->setFrameStyle(Legend::Line);
+    g->curve(1)->setVisible(false);
+    const QRect canvas = g->plotWidget()->canvas()->contentsRect();
+    box->setOrigin(canvas.center());
+    screen();
+    box->setOrigin(QPoint(canvas.center().x(), canvas.bottom() - box->rect().height() - 6));
+    const QImage with = screen();
+    const QRect inside = box->rect().adjusted(2, 2, -2, -2);
+    g->curve(0)->setVisible(false);
+    const QImage without = screen();
+    check230(canvas.contains(inside) && inside.bottom() > canvas.bottom() - 12
+                     && with != without,
+             "l: setup: the box does not reach the symbols");
+    check230(with.copy(inside) == without.copy(inside),
+             "l: symbols on the frame are drawn over a framed text");
+}
 } // namespace
 
 int runSuite230ReviewAppStartup(ApplicationWindow *mw)
@@ -591,6 +667,7 @@ int runSuite230ReviewAppStartup(ApplicationWindow *mw)
     runUpdateCheckCancelled230i();
     runRepeatedXrd230j(mw);
     runPipeNameInUse230k(mw);
+    runFrontOfEdgeSymbols230l(mw);
 
     if (g230Failures == 0)
         std::cout << "[PASS] Suite 230 passed.\n";

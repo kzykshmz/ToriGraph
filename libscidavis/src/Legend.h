@@ -67,6 +67,9 @@ public:
 
     //! Bounding rectangle in paint coordinates.
     QRect rect() const;
+    //! The box that draw() fills with these arguments.
+    QRect paintedRect(const QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
+                      const QRect &canvasRect) const;
     //! rect(), or for a plain text without frame and background only its letters.
     QRect filledRect() const;
     //! Bounding rectangle in plot coordinates.

@@ -29,7 +29,10 @@
 #ifndef PLOTCURVE_H
 #define PLOTCURVE_H
 
+#include <QHash>
 #include <QLineF>
+#include <QPainterPath>
+#include <QPair>
 #include <QPointer>
 #include <QPolygonF>
 #include <QRectF>
@@ -124,20 +127,53 @@ public:
     //! 帯は「内側の矩形 (枠線と内向き目盛りが届かない範囲)」からはみ出すかどうかで決めるので、
     //! 各シンボルはどちらか一方の段で 1 回だけ描かれる (半透明でも濃くならない)。
     enum class EdgeSymbolPass { Off, SkipEdge, OnlyEdge };
+    //! The shapes of the symbols drawn in an OnlyEdge pass, cut off at the frame. The items in
+    //! front of these symbols are drawn once more inside them (Plot::drawEdgeDataSymbols).
+    struct EdgeSymbolArea
+    {
+        explicit EdgeSymbolArea(const QRectF &insideFrame) : canvas(insideFrame) { }
+        void add(const QPainter *painter, int style, double cx, double cy, double w, double h);
+        bool isEmpty() const { return shapes.isEmpty(); }
+        bool touches(const QRectF &r) const;
+        //! The symbols that may be touched by what is drawn in \a r / by the points of \a curve
+        //! (without those of the edge pass) and the straight line through them.
+        QPainterPath symbolsIn(const QRectF &r) const;
+        QPainterPath symbolsIn(const PlotCurve *curve, const QwtScaleMap &xMap,
+                               const QwtScaleMap &yMap, const QRectF &inner) const;
+
+    private:
+        template <class Visit> void visit(const QRectF &r, Visit found) const;
+
+        QRectF canvas;
+        QVector<QPainterPath> shapes;
+        QVector<QRectF> boxes; //!< of the shapes
+        QHash<QPair<int, int>, QVector<int>> cells; //!< the shapes in each square of cellSize
+        double cellSize = 0.0;
+        int shapeStyle = -1; //!< the last symbol, around (0, 0), and what it was made for
+        QSizeF shapeSize;
+        double shapePenWidth = 0.0;
+        bool shapeFilled = false;
+        QVector<QPolygonF> shape;
+    };
     struct EdgeSymbolPassScope
     {
         //!  keepPainterClip: symbols do not widen the painter's clip beyond the canvas
         //! (the screen overlay clips to the area outside the canvas widget).
+        //! \a area collects the drawn symbols (OnlyEdge), or is what an item in front of them is
+        //! drawn again for (SkipEdge).
         EdgeSymbolPassScope(EdgeSymbolPass pass, const QRectF &innerRect,
-                            bool keepPainterClip = false);
+                            bool keepPainterClip = false, EdgeSymbolArea *area = nullptr);
         ~EdgeSymbolPassScope();
         EdgeSymbolPassScope(const EdgeSymbolPassScope &) = delete;
         EdgeSymbolPassScope &operator=(const EdgeSymbolPassScope &) = delete;
         EdgeSymbolPass prevPass;
         QRectF prevInner;
         bool prevKeepClip;
+        EdgeSymbolArea *prevArea;
     };
     static EdgeSymbolPass edgeSymbolPass();
+    //! An item is drawn again inside the edge symbols: the clip of the painter has to stay.
+    static bool isRedrawing();
     //! Plain line / symbol curves (also function curves) take part in the edge pass; bars,
     //! histograms, box, pie, vector and error bar curves keep their usual drawing.
     bool takesPartInEdgeSymbolPass() const;
@@ -212,6 +248,7 @@ protected:
         int mode = 0; //!< 0 = draw all, 1 = skip edge symbols, 2 = only edge symbols
         QRectF inner;
         double pad = 0.0; //!< half the symbol outline width
+        const EdgeSymbolArea *redrawn = nullptr; //!< draw only where these symbols are
         bool accept(double cx, double cy, double w, double h) const
         {
             if (mode == 0)
@@ -220,6 +257,9 @@ protected:
             const double hh = 0.5 * h + pad;
             const bool edge = !(cx - hw >= inner.left() && cx + hw <= inner.right()
                                 && cy - hh >= inner.top() && cy + hh <= inner.bottom());
+            if (redrawn && !redrawn->touches(QRectF(cx - hw - 1, cy - hh - 1, w + 2 * pad + 2,
+                                                    h + 2 * pad + 2)))
+                return false;
             return (mode == 1) ? !edge : edge;
         }
     };
