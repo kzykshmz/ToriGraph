@@ -31,6 +31,7 @@
 #include "Graph.h"
 #include "MyParser.h"
 #include "ColorButton.h"
+#include "CurveMathTools.h"
 #include "FFTFilter.h"
 #include "SafeModalDialog.h"
 
@@ -50,6 +51,7 @@ FilterDialog::FilterDialog(int type, QWidget *parent, Qt::WindowFlags fl) : QDia
     setWindowTitle(tr("Filter options"));
     boxOffset = nullptr;
     boxEnd = nullptr;
+    labelEnd = nullptr;
     filter_type = type;
 
     QGroupBox *gb1 = new QGroupBox();
@@ -59,10 +61,8 @@ FilterDialog::FilterDialog(int type, QWidget *parent, Qt::WindowFlags fl) : QDia
     boxName = new QComboBox();
     gl1->addWidget(boxName, 0, 1);
 
-    if (type <= FFTFilter::HighPass)
-        gl1->addWidget(new QLabel(tr("Frequency cutoff (Hz)")), 1, 0);
-    else
-        gl1->addWidget(new QLabel(tr("Low Frequency (Hz)")), 1, 0);
+    labelStart = new QLabel();
+    gl1->addWidget(labelStart, 1, 0);
 
     boxStart = new QLineEdit();
     boxStart->setText(tr("0"));
@@ -71,7 +71,8 @@ FilterDialog::FilterDialog(int type, QWidget *parent, Qt::WindowFlags fl) : QDia
     btnColor = new ColorButton();
     btnColor->setColor(QColor(Qt::red));
     if (type >= FFTFilter::BandPass) {
-        gl1->addWidget(new QLabel(tr("High Frequency (Hz)")), 2, 0);
+        labelEnd = new QLabel();
+        gl1->addWidget(labelEnd, 2, 0);
 
         boxEnd = new QLineEdit();
         boxEnd->setText(tr("0"));
@@ -107,6 +108,8 @@ FilterDialog::FilterDialog(int type, QWidget *parent, Qt::WindowFlags fl) : QDia
     hb->addWidget(gb1);
     hb->addLayout(vl);
 
+    showFrequencyUnit();
+    connect(boxName, &QComboBox::currentTextChanged, this, &FilterDialog::showFrequencyUnit);
     connect(buttonFilter, SIGNAL(clicked()), this, SLOT(filter()));
     connect(buttonCancel, SIGNAL(clicked()), this, SLOT(reject()));
 }
@@ -198,6 +201,17 @@ void FilterDialog::filter()
     if (!self || !appGuard || !fGuard.ptr)
         return;
     fGuard.ptr->run();
+}
+
+void FilterDialog::showFrequencyUnit()
+{
+    const QString unit = CurveMathTools::reciprocalUnit(
+            CurveMathTools::xUnitOf(graph ? graph->curve(boxName->currentText()) : nullptr));
+    const QString start = filter_type <= FFTFilter::HighPass ? tr("Frequency cutoff (Hz)")
+                                                             : tr("Low Frequency (Hz)");
+    labelStart->setText(QString(start).replace(QLatin1String("Hz"), unit));
+    if (labelEnd)
+        labelEnd->setText(tr("High Frequency (Hz)").replace(QLatin1String("Hz"), unit));
 }
 
 void FilterDialog::setGraph(Graph *g)

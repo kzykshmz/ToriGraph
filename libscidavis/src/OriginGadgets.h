@@ -105,6 +105,8 @@ public:
     QString summaryText() const { return d_summary_text; }
     double primaryMetric() const { return d_primary_metric; }
     double secondaryMetric() const { return d_secondary_metric; }
+    //! FFT mode: the unit of the frequencies (1 / unit of X); empty in the other modes.
+    QString frequencyUnit() const { return d_frequency_unit; }
     Table *createOutputTable(const QString &tableName = QString());
     int applyClusterMask(bool mask = true);
 
@@ -180,6 +182,7 @@ private:
     QString d_summary_text;
     double d_primary_metric;
     double d_secondary_metric;
+    QString d_frequency_unit;
     bool d_recalculating;
 
     RoiOverlayItem *d_overlay_item;

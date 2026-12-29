@@ -3666,6 +3666,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("summary")] = roi->summaryText();
         outResult[QStringLiteral("primary_metric")] = safeJsonDouble(roi->primaryMetric());
         outResult[QStringLiteral("secondary_metric")] = safeJsonDouble(roi->secondaryMetric());
+        if (!roi->frequencyUnit().isEmpty())
+            outResult[QStringLiteral("frequency_unit")] = roi->frequencyUnit();
         return true;
     }
 
@@ -3683,6 +3685,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             outResult[QStringLiteral("summary")] = roi->summaryText();
             outResult[QStringLiteral("primary_metric")] = safeJsonDouble(roi->primaryMetric());
             outResult[QStringLiteral("secondary_metric")] = safeJsonDouble(roi->secondaryMetric());
+            if (!roi->frequencyUnit().isEmpty())
+                outResult[QStringLiteral("frequency_unit")] = roi->frequencyUnit();
             return true;
         }
         if (auto *dc = dynamic_cast<DeltaCursorTool *>(tool)) {
@@ -3724,6 +3728,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             outResult[QStringLiteral("summary")] = roi->summaryText();
             outResult[QStringLiteral("primary_metric")] = safeJsonDouble(roi->primaryMetric());
             outResult[QStringLiteral("secondary_metric")] = safeJsonDouble(roi->secondaryMetric());
+            if (!roi->frequencyUnit().isEmpty())
+                outResult[QStringLiteral("frequency_unit")] = roi->frequencyUnit();
             if (params.value(QStringLiteral("create_table")).toBool(false)) {
                 if (Table *ot = roi->createOutputTable()) {
                     outResult[QStringLiteral("table")] = ot->name();
@@ -4161,6 +4167,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                         QStringLiteral("signal.fft 'sampling'/'dt' interval must be finite and > 0."));
         }
         bool ok = false;
+        QString unit;
         if (params.contains(QStringLiteral("table")) && !params.contains(QStringLiteral("graph"))) {
             Table *t = resolveTable(d_app, params);
             const int rCol = resolveColumnIndex(
@@ -4194,6 +4201,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             fft.setInverseFFT(params.value(QStringLiteral("inverse")).toBool(false));
             fft.normalizeAmplitudes(params.value(QStringLiteral("normalize")).toBool(true));
             fft.shiftFrequencies(params.value(QStringLiteral("shift")).toBool(false));
+            unit = fft.frequencyUnit();
             ok = fft.run();
         } else {
             MultiLayer *ml = nullptr;
@@ -4217,6 +4225,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             fft.setInverseFFT(params.value(QStringLiteral("inverse")).toBool(false));
             fft.normalizeAmplitudes(params.value(QStringLiteral("normalize")).toBool(true));
             fft.shiftFrequencies(params.value(QStringLiteral("shift")).toBool(false));
+            unit = fft.frequencyUnit();
             ok = fft.run();
         }
         Table *fftTbl = nullptr;
@@ -4231,6 +4240,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (fftTbl) {
             outResult[QStringLiteral("table")] = fftTbl->name();
             outResult[QStringLiteral("result_table")] = fftTbl->name();
+            outResult[params.value(QStringLiteral("inverse")).toBool(false)
+                              ? QStringLiteral("time_unit")
+                              : QStringLiteral("frequency_unit")] = unit;
         }
         return true;
     }
@@ -4313,6 +4325,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         }
 
         const int curvesBefore = g->curves();
+        const QString unit = AdvancedSignalProc::frequencyUnit(g, curveTitle);
         RpcFFTFilter ff(d_app, g, curveTitle, ft);
         if (ft == FFTFilter::BandPass || ft == FFTFilter::BandBlock) {
             ff.setBand(lowFreq, highFreq);
@@ -4335,6 +4348,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("graph")] = ml->name();
         if (g->curves() > curvesBefore && g->curve(g->curves() - 1))
             outResult[QStringLiteral("output_curve")] = g->curve(g->curves() - 1)->title().text();
+        outResult[QStringLiteral("frequency_unit")] = unit;
         return true;
     }
 
@@ -4412,6 +4426,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             throwInvalidParams(
                     QStringLiteral("signal.iir_filter bandpass/bandstop requires 'cutoff_high' (or 'high_cutoff') > 'cutoff'."));
         }
+        const QString unit = AdvancedSignalProc::frequencyUnit(g, curveTitle);
         double minHz = 0.0, maxHz = 0.0;
         if (AdvancedSignalProc::iirCutoffRange(g, curveTitle, minHz, maxHz)) {
             const bool isBand =
@@ -4419,13 +4434,13 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             const auto outside = [&](double f) { return f < minHz || f > maxHz; };
             if (outside(fLow) || (isBand && outside(fHigh))) {
                 throwInvalidParams(
-                        QStringLiteral("signal.iir_filter cutoff %1 Hz is outside the range %2 to %3 Hz that "
+                        QStringLiteral("signal.iir_filter cutoff %1 %5 is outside the range %2 to %3 %5 that "
                                        "can be filtered at the sampling rate of curve '%4' (upper end: "
                                        "Nyquist frequency).")
                                 .arg(outside(fLow) ? fLow : fHigh, 0, 'g', 6)
                                 .arg(minHz, 0, 'g', 6)
                                 .arg(maxHz, 0, 'g', 6)
-                                .arg(curveTitle));
+                                .arg(curveTitle, unit));
             }
         }
         const bool zeroPhase = params.contains(QStringLiteral("zero_phase"))
@@ -4443,6 +4458,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("ok")] = (outC != nullptr);
         outResult[QStringLiteral("graph")] = ml->name();
         outResult[QStringLiteral("pass_type")] = canonicalPass;
+        outResult[QStringLiteral("frequency_unit")] = unit;
         if (outC)
             outResult[QStringLiteral("output_curve")] = outC->title().text();
         return true;
@@ -4472,6 +4488,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             throwRpcRuntime(QStringLiteral("STFT computation failed."));
         outResult = serializeMatrixInfo(stftM);
         outResult[QStringLiteral("ok")] = true;
+        outResult[QStringLiteral("frequency_unit")] =
+                AdvancedSignalProc::frequencyUnit(g, curveTitle);
         return true;
     }
 
@@ -4512,8 +4530,11 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("ok")] = (envC != nullptr);
         if (envC)
             outResult[QStringLiteral("output_curve")] = envC->title().text();
-        if (envTbl)
+        if (envTbl) {
             outResult[QStringLiteral("table")] = envTbl->name();
+            outResult[QStringLiteral("frequency_unit")] =
+                    AdvancedSignalProc::frequencyUnit(g, curveTitle);
+        }
         return true;
     }
 
@@ -4593,6 +4614,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             throwRpcRuntime(QStringLiteral("Welch PSD computation failed."));
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("table")] = psdTbl->name();
+        outResult[QStringLiteral("frequency_unit")] =
+                AdvancedSignalProc::frequencyUnit(g, curveTitle);
         return true;
     }
 
@@ -4658,6 +4681,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             throwRpcRuntime(QStringLiteral("Cross-coherence computation failed."));
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("table")] = cohTbl->name();
+        outResult[QStringLiteral("frequency_unit")] = AdvancedSignalProc::frequencyUnit(g, cA);
         if (ml)
             outResult[QStringLiteral("graph")] = ml->name();
         return true;

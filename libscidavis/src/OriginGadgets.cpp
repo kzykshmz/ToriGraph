@@ -1874,6 +1874,7 @@ void RoiGadgetTool::recalculate()
     d_cluster_pts.clear();
     d_output_metrics.clear();
     d_fft_spectrum_pts.clear();
+    d_frequency_unit.clear();
     d_diff_rows.clear();
     d_diff_preview_pts.clear();
     d_intersections.clear();
@@ -3330,13 +3331,15 @@ void RoiGadgetTool::recalculate()
                              << qMakePair(QString("Sampling_dt"), dt)
                              << qMakePair(QString("Freq_Resolution_df"), df);
 
-            d_summary_text = QString("%1 [%2]\n%3 = %4 Hz\n%5 = %6")
+            d_frequency_unit = CurveMathTools::reciprocalUnit(CurveMathTools::xUnitOf(curve));
+            d_summary_text = QString("%1 [%2]\n%3 = %4 %7\n%5 = %6")
                                      .arg(tr("FFT Preview"))
                                      .arg(curve->title().text())
                                      .arg(tr("Dom Freq"))
                                      .arg(domFreq, 0, 'g', 6)
                                      .arg(tr("Peak Mag"))
-                                     .arg(peakMag, 0, 'g', 6);
+                                     .arg(peakMag, 0, 'g', 6)
+                                     .arg(d_frequency_unit);
         } else {
             d_summary_text = QString("%1 [%2]\n%3")
                                      .arg(tr("FFT Preview"))
@@ -3805,6 +3808,8 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
         t->setColName(0, "Frequency");
         t->setColName(1, "Magnitude");
         t->setColComment(0, tr("Frequency"));
+        if (d_frequency_unit != QLatin1String("Hz"))
+            t->column(0)->setUnits(d_frequency_unit);
         t->setColComment(1, tr("Magnitude"));
         t->setColPlotDesignation(0, SciDAVis::X);
         t->setColPlotDesignation(1, SciDAVis::Y);
