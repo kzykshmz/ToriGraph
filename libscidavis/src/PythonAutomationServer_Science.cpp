@@ -965,6 +965,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             outResult[QStringLiteral("message")] =
                     QStringLiteral("Interpolation of '%1' produced no result.").arg(curveTitle);
         }
+        QJsonArray warnings;
         if (hasXRange && interp->rangeClipped()) {
             const QString clipped =
                     QStringLiteral("The range [%1, %2] reaches past the X range of the data "
@@ -975,8 +976,16 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                             .arg(dataXMax, 0, 'g', 10)
                             .arg(interp->outputFrom(), 0, 'g', 10)
                             .arg(interp->outputTo(), 0, 'g', 10);
-            outResult[QStringLiteral("warnings")] = QJsonArray{ clipped };
+            warnings.append(clipped);
         }
+        if (interp->repeatedXLeftOut()) {
+            warnings.append(QStringLiteral("An X value at the edge of the range is repeated in the "
+                                           "data and was left out; the output covers [%1, %2] only.")
+                                    .arg(interp->outputFrom(), 0, 'g', 10)
+                                    .arg(interp->outputTo(), 0, 'g', 10));
+        }
+        if (!warnings.isEmpty())
+            outResult[QStringLiteral("warnings")] = warnings;
         outResult[QStringLiteral("graph")] = ml->name();
         if (g->curves() > curvesBefore && g->curve(g->curves() - 1))
             outResult[QStringLiteral("output_curve")] = g->curve(g->curves() - 1)->title().text();

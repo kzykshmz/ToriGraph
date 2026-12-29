@@ -32,3 +32,19 @@ def test_fft_smoothing_does_not_depend_on_the_first_step(tg_app):
     assert max(abs(v - math.sin(i / 6)) for i, v in enumerate(even) if 5 <= i < 35) < 0.25
     assert results[0] == pytest.approx(even, abs=1e-9)
     assert results[1] == pytest.approx(even, abs=1e-9)
+
+
+@pytest.mark.parametrize("method", ["linear", "cubic", "akima"])
+def test_interpolation_next_to_a_repeated_x_makes_no_plateau(tg_app, method):
+    x = [0, 0, 1, 2, 3, 4, 5, 6, 7, 7]
+    t = _table(tg_app, X=x, Y=[10 * v for v in x])
+    g = tg_app.plot_xy(t, "X", ["Y"])
+    res = tg_app.interpolate_curve(graph=g, curve=0, method=method, x_min=0.5, x_max=6.5, points=12)
+    xs, ys = _curve(tg_app, res["output_curve"])
+    assert ys == pytest.approx([10 * v for v in xs], abs=1e-6)
+    assert (xs[0], xs[-1]) == pytest.approx((1, 6))
+    assert "repeated" in " ".join(res["warnings"])
+    res = tg_app.interpolate_curve(graph=g, curve=0, method=method, x_min=1.5, x_max=5.5, points=12)
+    xs, _ = _curve(tg_app, res["output_curve"])
+    assert (xs[0], xs[-1]) == pytest.approx((1.5, 5.5))
+    assert not res.get("warnings")
