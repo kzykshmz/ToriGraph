@@ -1558,8 +1558,8 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "g = app.plot_xy(tbl, 'Strain', ['Stress'], style='line', lw=2.0, color='#0072B2')" },
     { "plot.stacked_bars", "plot",
       "Session.plot_stacked_bars(table=None, x_col=None, y_cols=None, *, horizontal=False, percent_100=False, legend=True)",
-      "Create a stacked vertical or horizontal bar/column chart (supports text category X columns). percent_100=True draws the shares on an axis of exactly 0..100 % with the legend outside the frame; legend=False hides the legend.",
-      "table:str=''; x_col:int|str=null; y_cols:list=null; horizontal:bool=false; percent_100:bool=false; bar_gap:int=25; bar_offset:int=0; legend:bool=true; graph_name:str=''; y_err_col:int|str=null; y_err_cols:list=null; alpha:float=null; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
+      "Create a stacked vertical or horizontal bar/column chart (supports text category X columns). percent_100=True draws the shares on an axis of exactly 0..100 % with the legend outside the frame; legend=False hides the legend. y_err_cols: one error column (or null) per series, drawn at the end of its part.",
+      "table:str=''; x_col:int|str=null; y_cols:list=null; horizontal:bool=false; percent_100:bool=false; bar_gap:int=25; bar_offset:int=0; legend:bool=true; graph_name:str=''; y_err_col:int|str=null; y_err_cols:list=null; title:str=null; xlabel:str=null; ylabel:str=null; xlim:list[float]=null; ylim:list[float]=null",
       "g = app.plot_stacked_bars(tbl, 'Sample', ['PhaseA', 'PhaseB'], percent_100=True)" },
     { "plot.add_curve", "plot",
       "GraphProxy.add_curve(table, y_col, *, x_col=None, style='line_symbol', layer=None, right_axis=False, color=None, lw=None, ls=None, marker=None, ms=None, symbol_skip=None)",
@@ -1889,7 +1889,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "graph.set_3d_options", "graph",
       "GraphProxy.set_3d_options(*, title=None, x_rotation=None, y_rotation=None, z_rotation=None, zoom=None, orthogonal=None)",
       "Configure 3D Graph camera angles, zoom, projection, resolution, and axes labels. "
-      "x_range, y_range and z_range: [min, max] stays when the data change, 'auto' follows them.",
+      "x_range, y_range and z_range: [min, max] stays when the data change, 'auto' follows them (and has 0 for bars, which start there).",
       "graph:str=''; title:str=null; x_rotation:float=null; y_rotation:float=null; z_rotation:float=null; zoom:float=null; orthogonal:bool=null; resolution:int=null; title_color:str=null; title_font_size:int=null; style:str=null; coord_style:str=null; axes_labels:list=null; colormap:str=''; reverse_colormap:bool=null; from_color:str=null; to_color:str=null; scale:list=null; x_scale:float=null; y_scale:float=null; z_scale:float=null; x_range:list|str=null; y_range:list|str=null; z_range:list|str=null; legend:bool=null; transparency:float=null; mesh_line_width:int=null; smooth_mesh:bool=null",
       "g3.set_3d_options(x_rotation=30, z_rotation=45)" },
 

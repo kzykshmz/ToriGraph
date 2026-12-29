@@ -702,6 +702,7 @@ void Graph3D::addMatrixData(Matrix *m)
     }
     sp->legend()->setLimits(start, end);
     sp->legend()->setMajors(legendMajorTicks);
+    followAutoZRange(start, end);
 
     Matrix::freeMatrixData(data_matrix, cols);
 
@@ -914,6 +915,7 @@ void Graph3D::addData(Table *table, int xCol, int yCol, int zCol, int type)
         sp->setPlotStyle(Bar(barsRad));
         pointStyle = VerticalBars;
         style_ = Qwt3D::USER;
+        followAutoZRange(start, end);
     }
 
     if (d_autoscale || first_time)
@@ -1811,8 +1813,13 @@ void Graph3D::updateScale(int axis, const QStringList &options)
         scaleType.resize(3);
     const int newScaleType = (options[4] == "0") ? 0 : 1;
     const bool scaleTypeChanged = (scaleType[axis] != newScaleType);
+    double autoFrom = 0.0, autoTo = 0.0;
+    autoZRange(autoFrom, autoTo);
     scaleType[axis] = newScaleType;
     if (scaleTypeChanged) {
+        const BoxLayout layout = boxLayout();
+        if (followAutoZRange(autoFrom, autoTo)) // the range of bars has 0 only on a linear axis
+            setBoxLayout(layout);
         const Qwt3D::SCALETYPE qwtSt = (newScaleType == 0) ? LINEARSCALE : LOG10SCALE;
         for (int i = 0; i < 4; ++i)
             targetAxes[i]->setScale(qwtSt);
@@ -1886,6 +1893,47 @@ void Graph3D::loadInRanges(double xl, double xr, double yl, double yr, double zl
     }
 }
 
+void Graph3D::autoZRange(double &from, double &to) const
+{
+    from = sp->hull().minVertex.z;
+    to = sp->hull().maxVertex.z;
+    if (pointStyle == VerticalBars && scaleType.value(2) == 0) { // the height of a bar is its value
+        from = qMin(from, 0.0);
+        to = qMax(to, 0.0);
+    }
+    widenFlatRange(from, to);
+}
+
+bool Graph3D::followAutoZRange(double from, double to)
+{
+    if (func || d_userRange[2].set)
+        return false;
+    double zl = 0.0, zr = 0.0, newFrom = 0.0, newTo = 0.0;
+    sp->coordinates()->axes[Z1].limits(zl, zr);
+    autoZRange(newFrom, newTo);
+    const double eps = 1e-9 * qMax(std::fabs(zr - zl), std::fabs(newTo - newFrom));
+    if (!std::isfinite(newTo - newFrom) || !(std::fabs(zl - from) <= eps)
+        || !(std::fabs(zr - to) <= eps)
+        || (std::fabs(zl - newFrom) <= eps && std::fabs(zr - newTo) <= eps))
+        return false;
+    const Triple lo = sp->box().minVertex, hi = sp->box().maxVertex;
+    sp->makeCurrent();
+    sp->createCoordinateSystem(Triple(lo.x, lo.y, newFrom), Triple(hi.x, hi.y, newTo));
+    sp->legend()->setLimits(newFrom, newTo);
+    sp->legend()->setMajors(legendMajorTicks);
+    return true;
+}
+
+void Graph3D::setPointStyle(PointStyle style)
+{
+    double from = 0.0, to = 0.0;
+    autoZRange(from, to);
+    pointStyle = style;
+    const BoxLayout layout = boxLayout();
+    if (followAutoZRange(from, to))
+        setBoxLayout(layout);
+}
+
 void Graph3D::setUserRange(int axis)
 {
     static const int kAxes[3] = { X1, Y1, Z1 };
@@ -1946,6 +1994,9 @@ void Graph3D::finishDataUpdate(const QVector<double> &ticksBefore)
     if (sp->plotStyle() == NOPLOT)
         return; // nothing to draw: the axes are as they were
 
+    double zFrom = 0.0, zTo = 0.0;
+    sp->coordinates()->axes[Z1].limits(zFrom, zTo);
+    followAutoZRange(zFrom, zTo); // still the range of the data
     if (d_userRange[0].set || d_userRange[1].set || d_userRange[2].set) {
         static const int kAxes[3] = { X1, Y1, Z1 };
         double from[3], to[3];
@@ -2431,7 +2482,7 @@ void Graph3D::setNoGrid()
     sp->update();
 
     style_ = FILLED;
-    pointStyle = None;
+    setPointStyle(None);
 }
 
 void Graph3D::setFilledMesh()
@@ -2445,7 +2496,7 @@ void Graph3D::setFilledMesh()
     sp->update();
 
     style_ = FILLEDMESH;
-    pointStyle = None;
+    setPointStyle(None);
 }
 
 void Graph3D::setHiddenLineGrid()
@@ -2460,7 +2511,7 @@ void Graph3D::setHiddenLineGrid()
     sp->update();
 
     style_ = HIDDENLINE;
-    pointStyle = None;
+    setPointStyle(None);
     legendOn = false;
 }
 
@@ -2475,7 +2526,7 @@ void Graph3D::setLineGrid()
     sp->updateData();
     sp->update();
 
-    pointStyle = None;
+    setPointStyle(None);
     style_ = WIREFRAME;
     legendOn = false;
 }
@@ -2485,7 +2536,7 @@ void Graph3D::setPointsMesh()
     if (!sp || pointStyle == Dots)
         return;
 
-    pointStyle = Dots;
+    setPointStyle(Dots);
     style_ = Qwt3D::USER;
 
     sp->makeCurrent();
@@ -2503,7 +2554,7 @@ void Graph3D::setConesMesh()
     if (!nonInteractive)
         QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
-    pointStyle = Cones;
+    setPointStyle(Cones);
     style_ = Qwt3D::USER;
 
     sp->makeCurrent();
@@ -2520,7 +2571,7 @@ void Graph3D::setCrossMesh()
     if (!sp || pointStyle == HairCross)
         return;
 
-    pointStyle = HairCross;
+    setPointStyle(HairCross);
     style_ = Qwt3D::USER;
 
     sp->makeCurrent();
@@ -2570,7 +2621,7 @@ void Graph3D::setBarsPlot()
     if (!nonInteractive)
         QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
-    pointStyle = VerticalBars;
+    setPointStyle(VerticalBars);
     style_ = Qwt3D::USER;
 
     sp->makeCurrent();
@@ -3010,9 +3061,14 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     } grid;
     QVector<Qwt3D::Triple> scatterPts;
     bool isTrajectory = false;
-    auto zInBox = [&](double z) {
+    // A bar goes from its foot to its value: the part of it that is in the box is drawn.
+    const double barFoot = scaleType.value(2) != 0 ? zLo : qBound(zLo, 0.0, zHi);
+    auto outsideZ = [&](double z) {
         const double eps = 1e-9 * (zHi - zLo);
-        if (!std::isfinite(z) || (pointGrid && (z < zLo - eps || (!bars && z > zHi + eps))))
+        return (z < zLo - eps && !(bars && barFoot > zLo)) || (z > zHi + eps && !(bars && barFoot < zHi));
+    };
+    auto zInBox = [&](double z) {
+        if (!std::isfinite(z) || (pointGrid && outsideZ(z)))
             return kNaN;
         return qBound(zLo, z, zHi);
     };
@@ -3150,9 +3206,9 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                         continue;
                     }
                     if (t.x < xLo - eps.x || t.x > xHi + eps.x || t.y < yLo - eps.y
-                        || t.y > yHi + eps.y || t.z < zLo - eps.z || (!bars && t.z > zHi + eps.z))
+                        || t.y > yHi + eps.y || outsideZ(t.z))
                         continue;
-                    scatterPts.append(Qwt3D::Triple(t.x, t.y, qMin(t.z, zHi)));
+                    scatterPts.append(Qwt3D::Triple(t.x, t.y, qBound(zLo, t.z, zHi)));
                 }
             } else {
                 const double inf = std::numeric_limits<double>::infinity();
@@ -3484,7 +3540,7 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
             prims.reserve(grid.pts.size());
             for (const Qwt3D::Triple &t : grid.pts) {
                 if (std::isfinite(t.z))
-                    prims.append({ projectWorld(t.x, t.y, t.z), projectWorld(t.x, t.y, zLo), t.z });
+                    prims.append({ projectWorld(t.x, t.y, t.z), projectWorld(t.x, t.y, barFoot), t.z });
             }
             std::sort(prims.begin(), prims.end(),
                       [](const PtPrim &a, const PtPrim &b) { return a.p.depth < b.p.depth; });
@@ -3574,7 +3630,7 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
             QVector<ScatterPrim> prims;
             prims.reserve(scatterPts.size());
             for (const Qwt3D::Triple &t : scatterPts)
-                prims.append({ projectWorld(t.x, t.y, t.z), projectWorld(t.x, t.y, zLo), t.z });
+                prims.append({ projectWorld(t.x, t.y, t.z), projectWorld(t.x, t.y, barFoot), t.z });
             std::sort(prims.begin(), prims.end(), [](const ScatterPrim &a, const ScatterPrim &b) {
                 return a.p.depth < b.p.depth;
             });
@@ -4619,7 +4675,7 @@ void Graph3D::customPlotStyle(int style)
     case WIREFRAME: {
         sp->setPlotStyle(WIREFRAME);
         style_ = WIREFRAME;
-        pointStyle = None;
+        setPointStyle(None);
 
         legendOn = false;
         sp->showColorLegend(legendOn);
@@ -4629,21 +4685,21 @@ void Graph3D::customPlotStyle(int style)
     case FILLED: {
         sp->setPlotStyle(FILLED);
         style_ = FILLED;
-        pointStyle = None;
+        setPointStyle(None);
         break;
     }
 
     case FILLEDMESH: {
         sp->setPlotStyle(FILLEDMESH);
         style_ = FILLEDMESH;
-        pointStyle = None;
+        setPointStyle(None);
         break;
     }
 
     case HIDDENLINE: {
         sp->setPlotStyle(HIDDENLINE);
         style_ = HIDDENLINE;
-        pointStyle = None;
+        setPointStyle(None);
         legendOn = false;
         sp->showColorLegend(legendOn);
         break;
@@ -4652,7 +4708,7 @@ void Graph3D::customPlotStyle(int style)
     case Qwt3D::POINTS: {
         pointSize = 0.5;
         smooth = true;
-        pointStyle = Dots;
+        setPointStyle(Dots);
         style_ = Qwt3D::USER;
 
         Dot d(pointSize, smooth);
@@ -4661,7 +4717,7 @@ void Graph3D::customPlotStyle(int style)
     }
 
     case Qwt3D::USER: {
-        pointStyle = VerticalBars;
+        setPointStyle(VerticalBars);
         style_ = Qwt3D::USER;
         sp->setPlotStyle(Bar(barsRad));
         break;

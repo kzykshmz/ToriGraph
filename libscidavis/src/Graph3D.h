@@ -425,6 +425,12 @@ private:
     void setBoxLayout(const BoxLayout &l);
     //! Shows the data in a box of these ranges (updateScales() without the look of the box)
     void loadInRanges(double xl, double xr, double yl, double yr, double zl, double zr);
+    //! The Z range the plot has by itself: that of the data; bars on a linear axis need 0 as well
+    void autoZRange(double &from, double &to) const;
+    //! Gives the Z axis autoZRange() if it has the range \a from .. \a to and the user has not set it
+    bool followAutoZRange(double from, double to);
+    //! Changes pointStyle for the plot that is shown, with the Z range that belongs to it
+    void setPointStyle(PointStyle style);
     //! Ends a reload of the changed data: ranges and tick lengths set by the user, best layout
     void finishDataUpdate(const QVector<double> &ticksBefore);
     //! Major and minor tick lengths of X, Y and Z in parts of the axis they point along

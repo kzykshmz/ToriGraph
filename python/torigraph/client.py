@@ -5209,6 +5209,8 @@ class Session:
                 bar_gap=(25 if bar_gap is None else int(bar_gap)),
                 graph_name=graph_name,
                 percent_100=percent_100,
+                y_err_col=y_err_col,
+                y_err_cols=y_err_cols,
                 **kwargs,
             )
         bar_style = "horizontal_bars" if horizontal else "vertical_bars"
@@ -5234,6 +5236,8 @@ class Session:
         graph_name: Optional[str] = None,
         *,
         percent_100: bool = False,
+        y_err_col: Optional[Union[int, str]] = None,
+        y_err_cols: Optional[Union[int, str, Sequence[Optional[Union[int, str]]]]] = None,
         **kwargs: Any,
     ) -> GraphProxy:
         """Create a stacked bar chart, vertical or horizontal.
@@ -5241,6 +5245,10 @@ class Session:
         ``percent_100=True`` draws the shares on an axis of exactly 0 to 100 % and puts the
         legend outside the frame.  Without it, a legend that would take too much of the graph
         goes there as well.  ``legend=False`` hides the legend.
+
+        ``y_err_cols`` has one error column (or ``None``) per series, ``y_err_col`` one for all.
+        The error bars stand at the end of the part of their series; with ``percent_100`` they are
+        scaled like the values.
         """
         tbl_ref = self._ensure_table_ref(table)
         res = self.call(
@@ -5256,8 +5264,11 @@ class Session:
             percent_100=bool(percent_100),
             bar_gap=bar_gap,
             graph_name=graph_name,
+            y_err_col=y_err_col,
+            y_err_cols=[y_err_cols] if isinstance(y_err_cols, (int, str)) else y_err_cols,
             **kwargs,
         )
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_polar(
@@ -5460,6 +5471,7 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
+        _emit_warnings(res)
         return GraphProxy(self, res["name"])
 
     def plot_qq(

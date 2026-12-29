@@ -6280,6 +6280,8 @@ Keep Open	開いたままにする
 Legacy Slide (28 pt, 185 mm)	従来スライド (28 pt, 185 mm)
 Nearest Pt	最近傍データ点
 No graph was made: the worksheet has no columns for the curves.	曲線に使う列がワークシートにないため、グラフを作りませんでした。
+Negative values cannot be shown in a Pareto chart and were left out: %1	パレート図では負の値を描けないため、除きました: %1 個
+No graph was made: these columns have no points to draw: %1	描けるデータ点がない列(%1)しかないため、グラフを作りませんでした。
 Left out, because the worksheet has no such column: %1	ワークシートに対応する列がないため、次を除きました: %1
 Left out, because it was calculated from the data of the original graph: %1	元のグラフのデータから計算した結果のため、次を除きました: %1
 No graph was made: the original graph shows values that were calculated from its data (%1). Make this kind of graph from the worksheet itself.	元のグラフは、データから計算した値(%1)を描いているため、グラフを作りませんでした。ワークシートから同じ種類のグラフを作ってください。

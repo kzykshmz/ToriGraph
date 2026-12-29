@@ -166,12 +166,16 @@ void SurfacePlot::createEnrichment(Enrichment &p)
     const Triple lo = box().minVertex, hi = box().maxVertex;
     const Triple eps = (hi - lo) * 1e-9;
     VertexEnrichment *ve = (VertexEnrichment *)&p;
+    // A bar goes from its foot to its value: the part of it that is in the box is drawn.
+    const bool bar = p.standsOnFloor();
+    const double foot = barFoot();
     auto drawInBox = [&](Triple t) {
         if (!(t.x >= lo.x - eps.x && t.x <= hi.x + eps.x && t.y >= lo.y - eps.y
-              && t.y <= hi.y + eps.y && t.z >= lo.z - eps.z)
-            || !std::isfinite(t.z) || (t.z > hi.z + eps.z && !p.standsOnFloor()))
+              && t.y <= hi.y + eps.y)
+            || !std::isfinite(t.z) || (t.z < lo.z - eps.z && !(bar && foot > lo.z))
+            || (t.z > hi.z + eps.z && !(bar && foot < hi.z)))
             return;
-        t.z = std::min(t.z, hi.z);
+        t.z = std::max(lo.z, std::min(t.z, hi.z));
         ve->draw(t);
     };
     if (actualData_p->datatype == Qwt3D::POLYGON) {

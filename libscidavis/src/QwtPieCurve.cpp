@@ -160,7 +160,7 @@ void QwtPieCurve::drawPie(QPainter *painter, const QwtScaleMap &xMap, const QwtS
                 || (legWFrac > 0.34);
         if (topBandLegend) {
             const double legBottomFrac =
-                    qBound(0.08, double(qMax(4, lr.top()) + lr.height()) / sCh, 0.52);
+                    qBound(0.08, double(qMax(4, lr.top()) + lr.height()) / sCh, 0.72);
             const double legBottom = legBottomFrac * canvasRectF.height();
             const double pad = 0.028 * canvasRectF.height();
             const double availH = qMax(0.20 * canvasRectF.height(),

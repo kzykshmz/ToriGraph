@@ -64,6 +64,7 @@ public:
     bool scaling() const { return drawTics_; } //!< Returns, if scale drawing is on or off
     void setScale(Qwt3D::SCALETYPE);
     void setScale(Scale *item);
+    bool isLogarithmic() const; //!< True with the predefined LOG10SCALE
     void setNumbers(bool d) { drawNumbers_ = d; } //!< Turns number drawing on or off
     bool numbers() const { return drawNumbers_; } //!< Returns, if number drawing is on or off
     void setNumberColor(Qwt3D::RGBA col); //!< Sets the color for axes numbers

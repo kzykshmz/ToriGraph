@@ -3248,10 +3248,19 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
         const int blankRight = (leg->frameStyle() == Legend::None && leg->numColumns() <= 1)
                 ? qRound(15.0 * qMax(0.25, d_plot->displayFontScale()))
                 : 0;
-        QFont f = leg->font();
-        while (leg->rect().width() - blankRight > cw && f.pointSizeF() > 6.5) {
-            f.setPointSizeF(f.pointSizeF() - 0.5);
+        const QFont given = leg->font();
+        auto fitWidth = [&](int blank) {
+            QFont f = given;
             leg->setFont(f);
+            while (leg->rect().width() - blank > cw && f.pointSizeF() > 6.5) {
+                f.setPointSizeF(f.pointSizeF() - 0.5);
+                leg->setFont(f);
+            }
+            return leg->rect().width() - blank <= cw;
+        };
+        if (!fitWidth(blankRight) && leg->numColumns() > 1) { // made for a wider canvas
+            leg->setNumColumns(1);
+            fitWidth(0);
         }
     }
 
@@ -3432,6 +3441,40 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
             anchor = LegendTopCenter;
             d_plot->setProperty("_toriLegendAnchor", int(anchor));
         }
+        // The pie is drawn below the legend. A legend that is higher than maxShare of the canvas gets
+        // more columns, as long as they fit, and then smaller letters.
+        auto fitHeight = [&](double maxShare, double minPt) {
+            auto tooHigh = [&] { return legH + 4 > maxShare * ch; };
+            auto setColumns = [&](int columns, const QFont &font) {
+                leg->setFont(font);
+                leg->setNumColumns(columns);
+                framelessSingleCol = (leg->frameStyle() == Legend::None && columns <= 1);
+                recomputeLegendMetrics();
+            };
+            auto smallerFont = [&] {
+                QFont f = leg->font();
+                if (f.pointSizeF() <= minPt)
+                    return false;
+                f.setPointSizeF(f.pointSizeF() - 0.5);
+                setColumns(leg->numColumns(), f);
+                return true;
+            };
+            const int entries = leg->text().count(QLatin1Char('\n')) + 1;
+            while (tooHigh() && leg->numColumns() < entries) {
+                const QFont font = leg->font();
+                const int columns = leg->numColumns();
+                setColumns(columns + 1, font);
+                while (legW > cw && smallerFont()) { }
+                if (legW > cw) {
+                    setColumns(columns, font);
+                    break;
+                }
+            }
+            while (tooHigh() && smallerFont()) { }
+            return !tooHigh();
+        };
+        if (anchor == LegendTopCenter && cw >= 20 && !fitHeight(0.5, 6.5) && !fitHeight(0.7, 5.0))
+            fitHeight(0.7, 4.5); // many slices on a page of one journal column
     }
 
     const bool framelessLeg = (leg->frameStyle() == Legend::None);

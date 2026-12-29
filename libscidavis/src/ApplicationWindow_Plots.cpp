@@ -1139,8 +1139,10 @@ void ApplicationWindow::plotPareto()
     QVector<ParetoItem> items;
     double totalSum = 0.0;
     bool named = false;
+    int negative = 0;
     for (int r : plotRows(srcTable)) {
         const double v = plotCellValue(srcTable, r, yCol);
+        negative += v < 0.0 ? 1 : 0;
         if (std::isfinite(v) && v >= 0.0) {
             QString name = nameCol >= 0 ? plotCellLabel(srcTable, r, nameCol) : QString();
             named = named || !name.isEmpty();
@@ -1232,9 +1234,15 @@ void ApplicationWindow::plotPareto()
         }
         g->replot();
     }
+    QStringList hints;
+    if (negative > 0)
+        hints << tr("Negative values cannot be shown in a Pareto chart and were left out: %1")
+                         .arg(negative);
     if (selCols.size() > 1)
-        showUxHint(tr("Only the column '%1' is plotted. Plot the other columns one at a time.")
-                           .arg(srcTable->colLabel(yCol)));
+        hints << tr("Only the column '%1' is plotted. Plot the other columns one at a time.")
+                         .arg(srcTable->colLabel(yCol));
+    if (!hints.isEmpty())
+        showUxHint(hints.join(QLatin1Char('\n')));
     emit modified();
 }
 
@@ -2347,8 +2355,8 @@ MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colLi
         ToriUx::dismissPlotThisDataBar(w);
     customMenu(g);
 
-    const bool pointsPerColumn = style != Graph::Pie && style != Graph::Box
-            && style != Graph::Histogram && style != Graph::VectXYXY && style != Graph::VectXYAM;
+    const bool pointsPerColumn = style != Graph::Pie && style != Graph::Histogram
+            && style != Graph::VectXYXY && style != Graph::VectXYAM;
     const QString leftOut =
             pointsPerColumn ? columnsLeftOutMessage(ag, w, colList) : QString();
     if (!leftOut.isEmpty())
@@ -7794,11 +7802,10 @@ void ApplicationWindow::plotStackedArea()
                 }
             }
         }
-        if (isTextX && !catLabels.isEmpty()) {
+        if (isTextX && !catLabels.isEmpty())
             ag->setCategoryLabels(QwtPlot::xBottom, catLabels);
-        } else if (srcX) {
+        if (srcX)
             ag->setXAxisTitle(srcX->formattedAxisTitle());
-        }
         ag->setAutoScale();
         // The height of a band is its value only if the axis starts at 0.
         if (const QwtScaleDiv *y = ag->plotWidget()->axisScaleDiv(QwtPlot::yLeft)) {

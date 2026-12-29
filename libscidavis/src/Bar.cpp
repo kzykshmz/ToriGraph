@@ -69,7 +69,7 @@ void Bar::drawEnd() { }
 
 void Bar::draw(Qwt3D::Triple const &pos)
 {
-    GLdouble minz = plot->box().minVertex.z;
+    const GLdouble minz = plot->barFoot();
 
     RGBA rgbat = (*plot->dataColor())(pos);
     RGBA rgbab = (*plot->dataColor())(pos.x, pos.y, minz);

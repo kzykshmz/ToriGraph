@@ -860,10 +860,10 @@ def test_3d_range_set_by_the_user_stays(tg_app: tg.Session, tmp_path: Path, styl
     g.set_3d_options(x_range=[0.0, 4.0])  # the range it has: now it is a fixed one
     edit(13.0)
     assert ranges(g) == [0.0, 4.0, 0.0, 20.0]
-    g.set_3d_options(z_range="auto")
-    assert ranges(g) == [0.0, 4.0, 1.0, 13.0]
+    g.set_3d_options(z_range="auto")  # bars start at 0
+    assert ranges(g) == [0.0, 4.0, 0.0, 13.0]
     edit(8.0)
-    assert ranges(g) == [0.0, 4.0, 1.0, 8.0]
+    assert ranges(g) == [0.0, 4.0, 0.0, 8.0]
     with pytest.raises(tg.RpcError):
         g.set_3d_options(z_range="automatic")
     f = tg_app.plot_3d_function("x+y", 0.0, 1.0, 0.0, 1.0)

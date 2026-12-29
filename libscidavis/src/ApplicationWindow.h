@@ -282,6 +282,7 @@ public:
         QVector<int> yCols; //!< for the Y columns of the source in turn; empty: found by name and place
         int sourceYCols = 0; //!< out: number of Y columns the source shows; more yCols are not drawn
         QStringList missing; //!< out: curves and error bars whose column the target does not have
+        QStringList empty; //!< out: columns of the target without points for their curve, left out
         QStringList analysis; //!< out: fits and other results of the source data, not drawn for other data
         QStringList unchanged; //!< out: matrices and polar series, which still show the source data
     };

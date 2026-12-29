@@ -5683,6 +5683,7 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
         QString name, masterY; // masterY: of error bars
         bool analysis = false;
         bool missing = false;
+        bool empty = false; // missing, because its columns have no points
         QwtHistogram *histogram = nullptr; // the curve, if it is one
     };
     QVector<SourceCurve> srcCurves;
@@ -5793,7 +5794,6 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
         }
     }
     bool sameData = true; // the graph shows the same numbers as the source
-    int dataCurves = 0, keptDataCurves = 0;
     for (SourceCurve &sc : srcCurves) {
         if (sc.analysis)
             continue;
@@ -5810,11 +5810,40 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
             sc.missing = true; // the error column of the same name belongs to another Y column
         if (sc.missing)
             sameData = false;
+    }
+    //! False if no row of the target has a value for the column \a yRef, and for \a xRef as well
+    auto hasPoints = [&](const QString &xRef, const QString &yRef) {
+        const Column *yc = targetTable->column(columnMap[1].value(yRef, -1));
+        const Column *xc = targetTable->column(columnMap[0].value(xRef, -1));
+        auto hasValue = [](const Column *c, int r) {
+            return !c->isInvalid(r) && !c->isMasked(r)
+                    && (c->columnMode() != SciDAVis::ColumnMode::Numeric
+                        || std::isfinite(c->valueAt(r)));
+        };
+        for (int r = 0; yc && r < targetTable->numRows(); ++r) {
+            if (hasValue(yc, r)
+                && (!xc || xc->columnMode() == SciDAVis::ColumnMode::Text || hasValue(xc, r)))
+                return true;
+        }
+        return !yc; // not a column
+    };
+    int dataCurves = 0, keptDataCurves = 0;
+    QStringList emptyColumns;
+    for (SourceCurve &sc : srcCurves) {
+        if (sc.analysis)
+            continue;
+        if (!sameData && !sc.missing && !hasPoints(sc.x.value(0), sc.y.value(0))) {
+            sc.missing = sc.empty = true;
+            emptyColumns << targetTable->colLabel(columnMap[1].value(sc.y.value(0)));
+        }
         if (sc.masterY.isEmpty()) {
             ++dataCurves;
             keptDataCurves += sc.missing ? 0 : 1;
         }
     }
+    emptyColumns.removeDuplicates();
+    if (columns)
+        columns->empty = emptyColumns;
     otherData.removeAll(QString());
     otherData.removeDuplicates();
     if (dataCurves == 0) {
@@ -6117,7 +6146,8 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
         Graph *lg = clonedLayers.value(sc.layer);
         if (!lg || (!sc.missing && (!sc.analysis || sameData)))
             continue;
-        (sc.analysis ? analysisCurves : missingColumns).prepend(sc.name);
+        if (!sc.empty)
+            (sc.analysis ? analysisCurves : missingColumns).prepend(sc.name);
         lg->removeCurve(sc.index);
         // An analysis without a link: its box names the curve or gives the R² of the fit.
         const QVector<int> boxes = lg->textMarkerKeys();
@@ -6475,7 +6505,10 @@ void ApplicationWindow::showBatchPlotDialog()
             BatchCloneColumns columns;
             if (!batchCloneGraphToTable(srcMl, allTables[i], &columns)) {
                 problems << name
-                                + (columns.analysis.isEmpty()
+                                + (!columns.empty.isEmpty()
+                                           ? tr("No graph was made: these columns have no points to draw: %1")
+                                                     .arg(columns.empty.join(QStringLiteral(", ")))
+                                           : columns.analysis.isEmpty()
                                            ? tr("No graph was made: the worksheet has no columns for the curves.")
                                            : tr("No graph was made: the original graph shows values that were calculated from its data (%1). Make this kind of graph from the worksheet itself.")
                                                      .arg(columns.analysis.join(QStringLiteral(", "))));
@@ -6484,6 +6517,9 @@ void ApplicationWindow::showBatchPlotDialog()
             if (!columns.missing.isEmpty())
                 problems << name + tr("Left out, because the worksheet has no such column: %1")
                                            .arg(columns.missing.join(QStringLiteral(", ")));
+            if (!columns.empty.isEmpty())
+                problems << name + tr("Left out, because the column has no points to draw: %1")
+                                           .arg(columns.empty.join(QStringLiteral(", ")));
             if (!columns.analysis.isEmpty())
                 problems << name + tr("Left out, because it was calculated from the data of the original graph: %1")
                                            .arg(columns.analysis.join(QStringLiteral(", ")));
