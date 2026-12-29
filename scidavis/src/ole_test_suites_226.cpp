@@ -9,11 +9,13 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Graph3D.h"
 #include "Legend.h"
 #include "Matrix.h"
 #include "ModernRibbonAndHud.h"
 #include "MultiLayer.h"
 #include "Note.h"
+#include "PythonAutomationServer.h"
 #include "SettingsTransfer.h"
 #include "future/core/datatypes/DateTime2StringFilter.h"
 #include "future/core/datatypes/Double2StringFilter.h"
@@ -1366,6 +1368,341 @@ void commentedHeader226()
     }
 }
 
+#ifdef Q_OS_WIN
+//! Until it is deleted, the disk of the files whose path contains \a marker has \a quota bytes
+//! left: what Qt writes beyond that fails as on a full disk.
+struct FullDisk226
+{
+    static QString s_marker;
+    static qint64 s_left;
+    static decltype(&WriteFile) s_real;
+    QVector<ULONG_PTR *> patched;
+
+    static BOOL WINAPI write(HANDLE h, LPCVOID data, DWORD n, LPDWORD written, LPOVERLAPPED o)
+    {
+        wchar_t path[1024];
+        const DWORD len = GetFileType(h) == FILE_TYPE_DISK
+                ? GetFinalPathNameByHandleW(h, path, 1024, 0)
+                : 0;
+        if (len > 0 && len < 1024 && QString::fromWCharArray(path, int(len)).contains(s_marker)) {
+            if (n > s_left) {
+                if (written)
+                    *written = 0;
+                SetLastError(ERROR_DISK_FULL);
+                return FALSE;
+            }
+            s_left -= n;
+        }
+        return s_real(h, data, n, written, o);
+    }
+    void patch(ULONG_PTR *slot, ULONG_PTR value)
+    {
+        DWORD old = 0;
+        if (VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old)) {
+            *slot = value;
+            VirtualProtect(slot, sizeof(*slot), old, &old);
+        }
+    }
+    FullDisk226(const QString &marker, qint64 quota)
+    {
+        s_marker = marker;
+        s_left = quota;
+        HMODULE qt = nullptr; // Qt5Core.dll or a variant of the name
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                                   | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&qVersion), &qt);
+        auto *base = reinterpret_cast<char *>(qt);
+        auto *nt = reinterpret_cast<IMAGE_NT_HEADERS *>(
+                base + reinterpret_cast<IMAGE_DOS_HEADER *>(base)->e_lfanew);
+        const auto dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        auto *lib = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR *>(base + dir.VirtualAddress);
+        for (; dir.VirtualAddress && lib->Name; ++lib) {
+            if (!lib->OriginalFirstThunk)
+                continue;
+            auto *name = reinterpret_cast<IMAGE_THUNK_DATA *>(base + lib->OriginalFirstThunk);
+            auto *func = reinterpret_cast<IMAGE_THUNK_DATA *>(base + lib->FirstThunk);
+            for (; name->u1.AddressOfData; ++name, ++func) {
+                if (IMAGE_SNAP_BY_ORDINAL(name->u1.Ordinal)
+                    || qstrcmp(reinterpret_cast<IMAGE_IMPORT_BY_NAME *>(
+                                       base + name->u1.AddressOfData)
+                                       ->Name,
+                               "WriteFile")
+                            != 0)
+                    continue;
+                auto *slot = reinterpret_cast<ULONG_PTR *>(&func->u1.Function);
+                s_real = reinterpret_cast<decltype(&WriteFile)>(*slot);
+                patch(slot, reinterpret_cast<ULONG_PTR>(&FullDisk226::write));
+                patched << slot;
+            }
+        }
+        check226(!patched.isEmpty(), "226zb: no full disk simulated");
+    }
+    ~FullDisk226()
+    {
+        for (ULONG_PTR *slot : patched)
+            patch(slot, reinterpret_cast<ULONG_PTR>(s_real));
+    }
+};
+QString FullDisk226::s_marker;
+qint64 FullDisk226::s_left = 0;
+decltype(&WriteFile) FullDisk226::s_real = &WriteFile;
+
+//! An export that does not fit on the disk is an error and leaves the earlier file alone.
+void fullDisk226(ApplicationWindow *mw)
+{
+    QTemporaryDir dir;
+    QDir(dir.path()).mkdir("full226");
+    const QString out = dir.filePath("full226") + QLatin1Char('/');
+    Table *t = nullptr;
+    MultiLayer *ml = page226(twoCurves226(mw, QStringLiteral("T226zb"), &t));
+    Graph3D *g3 = mw->newPlot3D("sin(x)*cos(y)", -3.0, 3.0, -3.0, 3.0, -1.0, 1.0);
+    check226(ml && g3, "226zb: no graphs");
+    if (!ml || !g3)
+        return;
+    t->d_future_table->setRowCount(800);
+    for (int r = 0; r < 800; ++r) {
+        for (int c = 0; c < 3; ++c)
+            t->setCell(r, c, r + std::sin(double(r * (c + 1))));
+    }
+    PythonAutomationServer srv(mw);
+    const auto run = [&](const QString &method, const QString &path, const QString &window) {
+        QJsonObject params{ { "path", path } };
+        params[method.startsWith("graph") ? "graph" : "table"] = window;
+        if (method.startsWith("graph"))
+            params["dpi"] = 100;
+        return srv.handleRpcRequest(QJsonObject{ { "jsonrpc", "2.0" },
+                                                 { "id", 1 },
+                                                 { "method", method },
+                                                 { "params", params } })
+                .contains("result");
+    };
+    struct Case
+    {
+        const char *file;
+        const char *written;
+        QString method, window;
+    };
+    QVector<Case> cases;
+    for (const char *file : { "g.png", "g.pdf", "g.tif", "g.jpg", "g.bmp", "g.svg" })
+        cases << Case{ file, file, "graph.export", ml->name() };
+    cases << Case{ "g.eps", "g.eps.pdf", "graph.export", ml->name() };
+    for (const char *file : { "h.png", "h.pdf", "h.tif" })
+        cases << Case{ file, file, "graph.export", g3->name() };
+    cases << Case{ "t.csv", "t.csv", "table.export_csv", t->name() };
+    for (const Case &c : cases) {
+        check226(run(c.method, out + c.file, c.window), "226zb: export with enough space");
+        const QString written = out + c.written;
+        const qint64 size = QFileInfo(written).size();
+        check226(size > 1000, "226zb: size of the export");
+        const QByteArray old = "the earlier file";
+        const QStringList files = QDir(out).entryList(QDir::Files | QDir::Hidden);
+        for (qint64 quota : { size / 2, size - 100 }) {
+            check226(writeAll226(written, old), "226zb: write the earlier file");
+            bool ok = false;
+            {
+                FullDisk226 full(QStringLiteral("full226"), quota);
+                ok = run(c.method, out + c.file, c.window);
+            }
+            const bool kept = readAll226(written) == old;
+            if (ok || !kept || QDir(out).entryList(QDir::Files | QDir::Hidden) != files) {
+                std::cerr << "226zb: " << c.file << " with " << quota << " of " << size
+                          << " bytes: ok " << ok << ", earlier file kept " << kept << std::endl;
+                check226(false, "226zb: export on a full disk");
+            }
+        }
+    }
+    close226(ml);
+    close226(g3);
+    close226(t);
+}
+
+//! The same for what the menus write: the PDF of a sheet or note, a note as text.
+void fullDiskMenus226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226zc: window is non-interactive, check skipped\n";
+        return;
+    }
+    QDir(host.dir.path()).mkdir("full226");
+    const QString out = host.dir.filePath("full226") + QLatin1Char('/');
+    Table *t = nullptr;
+    twoCurves226(host.w, QStringLiteral("T226zc"), &t);
+    t->d_future_table->setRowCount(300);
+    Note *n = host.w->newNote(QStringLiteral("N226zc"));
+    n->setText(QString(20000, QLatin1Char('n')));
+    const QByteArray old = "the earlier file";
+    for (MyWidget *w : { static_cast<MyWidget *>(t), static_cast<MyWidget *>(n) }) {
+        const QString pdf = out + w->name() + ".pdf";
+        host.w->activateSubWindow(w);
+        qint64 size = 0;
+        for (int quota = 0; quota < 2; ++quota) {
+            QScopedPointer<FullDisk226> full;
+            if (quota) {
+                writeAll226(pdf, old);
+                full.reset(new FullDisk226(QStringLiteral("full226"), size / 2));
+            }
+            QStringList messages;
+            drive226("226zc: export PDF", [&]() { host.w->exportPDF(); },
+                     [&](QDialog *dlg) {
+                         if (auto *fd = qobject_cast<QFileDialog *>(dlg))
+                             fd->setOption(QFileDialog::DontConfirmOverwrite, true);
+                         chooseFile226(dlg, pdf);
+                     },
+                     &messages);
+            full.reset();
+            if (!quota) {
+                size = QFileInfo(pdf).size();
+                check226(messages.isEmpty() && size > 1000, "226zc: PDF with enough space");
+            } else {
+                check226(messages.size() == 1, "226zc: no message about the PDF");
+                check226(readAll226(pdf) == old, "226zc: the earlier PDF is gone");
+            }
+        }
+    }
+
+    const QString txt = out + "note.txt";
+    check226(n->exportASCII(txt) == txt && readAll226(txt).size() == 20000, "226zc: note as text");
+    writeAll226(txt, old);
+    QStringList messages;
+    {
+        FullDisk226 full(QStringLiteral("full226"), 10000);
+        drive226("226zc: note as text",
+                 [&]() { check226(n->exportASCII(txt).isEmpty(), "226zc: note reported as saved"); },
+                 [](QDialog *dlg) { dlg->reject(); }, &messages);
+    }
+    check226(messages.size() == 1 && readAll226(txt) == old, "226zc: note on a full disk");
+}
+#endif
+
+//! Version 1.1.0 saved a formula column with the rows it had before rows were removed. Such a
+//! project opens; the surplus rows go, unless something was typed there.
+void surplusRows226(ApplicationWindow *mw)
+{
+    QTemporaryDir dir;
+    const QString prj = dir.filePath("p.sciprj");
+    Table *t = mw->newTable(QStringLiteral("T226zd"), 3, 3);
+    for (int r = 0; r < 3; ++r) {
+        t->setCell(r, 1, r + 1.0);
+        t->setCell(r, 2, 2.0 * r + 2.0);
+    }
+    t->column(0)->setFormula(Interval<int>(0, 2), QStringLiteral("B/C"));
+    check226(t->recalculate(0, false), "226zd: formula");
+    check226(mw->writeProjectFile(mw->projectFolder(), prj), "226zd: save");
+    close226(t);
+    const QByteArray good = readAll226(prj);
+    const auto open = [&](bool typed, bool huge) {
+        QByteArray text = good;
+        const int begin = text.indexOf("name=\"T226zd\"");
+        const int xml = text.lastIndexOf("<table ", begin);
+        const int sizeAt = text.lastIndexOf('\n', xml - 2) + 1;
+        const int xmlSize = text.mid(sizeAt, xml - 1 - sizeAt).toInt();
+        QByteArray body = text.mid(xml, xmlSize);
+        body.replace("end_row=\"2\"", "end_row=\"4\"");
+        int at = body.indexOf("</column>");
+        if (typed)
+            at = body.indexOf("</column>", at + 1);
+        QByteArray extra;
+        for (int r = 3; r < 5; ++r)
+            extra += "<row type=\"TypeDouble\" index=\"" + QByteArray::number(r) + "\" invalid=\""
+                    + (typed ? "no" : "yes") + "\">7.0</row>";
+        if (huge)
+            extra = "<row type=\"TypeDouble\" index=\"20000000\" invalid=\"no\">7.0</row>";
+        body.insert(at, extra);
+        text.replace(sizeAt, xml - sizeAt + xmlSize, QByteArray::number(body.size()) + "\n" + body);
+        check226(xmlSize > 1000 && writeAll226(prj, text), "226zd: write");
+        ApplicationWindow *opened = nullptr;
+        QStringList messages; // the refusal, when the window is interactive
+        drive226("226zd: open", [&]() { opened = mw->openProject(prj); },
+                 [](QDialog *dlg) { dlg->reject(); }, &messages);
+        return opened;
+    };
+    for (bool typed : { false, true }) {
+        ApplicationWindow *r = open(typed, false);
+        Table *n = r ? r->table(QStringLiteral("T226zd")) : nullptr;
+        check226(n != nullptr, "226zd: a project of version 1.1.0 does not open");
+        if (n) {
+            check226(n->numRows() == (typed ? 5 : 3), "226zd: number of rows");
+            for (int c = 0; c < 3; ++c)
+                check226(n->column(c)->rowCount() <= n->numRows(), "226zd: a longer column");
+            check226(n->cell(2, 0) == 0.5 && n->cell(2, 1) == 3.0, "226zd: values");
+            check226(!typed || n->cell(4, 1) == 7.0, "226zd: typed value lost");
+            check226(n->column(0)->formula(2) == "B/C", "226zd: formula");
+        }
+        if (r && r != mw) {
+            r->savedProject();
+            delete r;
+        }
+    }
+    ApplicationWindow *r = open(true, true); // more cells than a project may have
+    check226(!r || !r->table(QStringLiteral("T226zd"))
+                     || r->table(QStringLiteral("T226zd"))->numRows() <= 3,
+             "226zd: too many cells accepted");
+    if (r && r != mw) {
+        r->savedProject();
+        delete r;
+    }
+}
+
+//! A style preset saved without an id can be found again: its id is returned, and saving it once
+//! more under the same name changes it.
+void presetWithoutId226(ApplicationWindow *mw)
+{
+    const QString prevIni = QString::fromLocal8Bit(qgetenv("TORIGRAPH_SETTINGS_INI"));
+    QTemporaryDir dir;
+    qputenv("TORIGRAPH_SETTINGS_INI", dir.filePath("user.ini").toLocal8Bit());
+    PythonAutomationServer srv(mw);
+    const auto call = [&](const char *method, const QJsonObject &params) {
+        return srv.handleRpcRequest(QJsonObject{ { "jsonrpc", "2.0" },
+                                                 { "id", 1 },
+                                                 { "method", method },
+                                                 { "params", params } })
+                .value("result")
+                .toObject();
+    };
+    const auto named = [](const char *name) {
+        QVector<MultiLayer::GraphStylePresetSpec> found;
+        for (const auto &p : MultiLayer::listStylePresets()) {
+            if (p.name == QLatin1String(name))
+                found << p;
+        }
+        return found;
+    };
+    const QString id = call("app.save_style_preset",
+                            { { "name", "PZ" }, { "legend_pt", 9 }, { "target_dpi", 450 } })["id"]
+                               .toString();
+    check226(!id.isEmpty() && named("PZ").size() == 1 && named("PZ").first().id == id,
+             "226ze: id of the new preset");
+    const QJsonObject again = call("app.save_style_preset", { { "name", "PZ" }, { "legend_pt", 20 } });
+    check226(again["id"].toString() == id, "226ze: id of the changed preset");
+    check226(named("PZ").size() == 1 && named("PZ").first().legendPt == 20.0
+                     && named("PZ").first().targetDpi == 450,
+             "226ze: the preset was not changed");
+    check226(call("app.delete_style_preset", { { "id", id } })["ok"].toBool()
+                     && named("PZ").isEmpty(),
+             "226ze: delete with the returned id");
+    // the name of a built-in preset: the built-in one stays as it is
+    const QString builtIn = MultiLayer::defaultBuiltInStylePresets().first().name;
+    const QJsonObject own = call("app.save_style_preset", { { "name", builtIn }, { "legend_pt", 20 } });
+    check226(own["id"].toString().startsWith("custom_"), "226ze: own preset with a built-in name");
+    MultiLayer::GraphStylePresetSpec spec;
+    check226(MultiLayer::findStylePreset("isij_85mm", &spec) && spec.legendPt == 9.0,
+             "226ze: the built-in preset was changed");
+    // neither id nor name: the id is the name
+    const QJsonObject bare = call("app.save_style_preset", { { "legend_pt", 12 } });
+    check226(!bare["id"].toString().isEmpty() && bare["name"] == bare["id"], "226ze: bare preset");
+#ifdef Q_OS_WIN
+    { // the presets are kept when the disk is full
+        const int count = MultiLayer::listStylePresets().size();
+        FullDisk226 full(QFileInfo(dir.path()).fileName(), 0);
+        check226(call("app.save_style_preset", { { "name", "PF" } }).isEmpty(),
+                 "226ze: preset reported as saved on a full disk");
+        check226(MultiLayer::listStylePresets().size() == count, "226ze: presets lost");
+    }
+#endif
+    qputenv("TORIGRAPH_SETTINGS_INI", prevIni.toLocal8Bit());
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -1401,6 +1738,12 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     xyzGrid226(mw);
     slashUnits226();
     commentedHeader226();
+#ifdef Q_OS_WIN
+    fullDisk226(mw);
+    fullDiskMenus226();
+#endif
+    surplusRows226(mw);
+    presetWithoutId226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;

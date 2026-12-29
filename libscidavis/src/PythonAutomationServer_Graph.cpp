@@ -7540,6 +7540,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 ? absPath
                 : (absPath + QStringLiteral(".pdf"));
         QString exportReason; // why the exporter failed, for the error message
+        // A failed export (a full disk) can leave a part of the file behind.
+        bool exported = false;
         const auto because = [&exportReason]() {
             return exportReason.isEmpty() ? QStringLiteral(".")
                                           : QStringLiteral(": %1").arg(exportReason);
@@ -7602,7 +7604,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             if (dpi3d > 0 && fmt3d != QStringLiteral("pdf") && fmt3d != QStringLiteral("svg"))
                 realDpi = qRound(targetG3dGuard->exportDpi(dpi3d));
             if (fmt3d == QStringLiteral("pdf") || fmt3d == QStringLiteral("svg")) {
-                (void)targetG3dGuard->exportVectorChecked(tmp3d, fmt3d, &exportReason);
+                exported = targetG3dGuard->exportVectorChecked(tmp3d, fmt3d, &exportReason);
             } else if (is3dEmf) {
 #ifdef Q_OS_WIN
                 const QImage fb = captureGraph3D(targetG3dGuard.data(), dpi3d);
@@ -7614,7 +7616,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 QSaveFile emfOut(absPath);
                 if (!emfOut.open(QIODevice::WriteOnly)
                     || emfOut.write(emfRendered.emfBytes) != emfRendered.emfBytes.size()
-                    || !emfOut.commit()) {
+                    || !emfOut.flush() || !emfOut.commit()) {
                     throwRpcRuntime(
                             QStringLiteral("Failed to write 3D EMF file '%1'.").arg(absPath));
                 }
@@ -7622,14 +7624,14 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 throwInvalidParams(QStringLiteral("EMF export is only supported on Windows."));
 #endif
             } else {
-                (void)targetG3dGuard->exportImageChecked(
+                exported = targetG3dGuard->exportImageChecked(
                         tmp3d,
                         parseBoundedInt(params, QStringLiteral("quality"), 100, 1, 100),
                         optionalJsonBool(params, QStringLiteral("transparent"), false),
                         &exportReason, dpi3d);
             }
             if (!is3dEmf) {
-                if (!QFileInfo::exists(tmp3d) || QFileInfo(tmp3d).size() <= 0) {
+                if (!exported || !QFileInfo::exists(tmp3d) || QFileInfo(tmp3d).size() <= 0) {
                     cleanup3dTemp();
                     throwRpcRuntime(QStringLiteral("Failed to export 3D graph to '%1'%2")
                                             .arg(out3d, because()));
@@ -7740,17 +7742,17 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         };
 
         if (effExt == QStringLiteral("svg")) {
-            (void)ml->exportSVGChecked(tmpPath, &exportReason);
+            exported = ml->exportSVGChecked(tmpPath, &exportReason);
         } else if (isVectorPsRequest) {
-            ml->exportVector(tmpPath, dpi, true); // with the PDF fallback of Qt5
+            exported = ml->exportVector(tmpPath, dpi, true); // with the PDF fallback of Qt5
         } else if (effExt == QStringLiteral("pdf")) {
-            (void)ml->exportVectorChecked(tmpPath, dpi, true, true,
-                                          QPageSize(QPageSize::Custom), QPageLayout::Portrait,
-                                          &exportReason);
+            exported = ml->exportVectorChecked(tmpPath, dpi, true, true,
+                                               QPageSize(QPageSize::Custom),
+                                               QPageLayout::Portrait, &exportReason);
         } else if (effExt == QStringLiteral("emf")) {
-            (void)ml->exportToFileChecked(tmpPath, &exportReason);
+            exported = ml->exportToFileChecked(tmpPath, &exportReason);
         } else {
-            (void)ml->exportImageChecked(tmpPath, quality, transparent, dpi, &exportReason);
+            exported = ml->exportImageChecked(tmpPath, quality, transparent, dpi, &exportReason);
         }
 
         QString producedTmpPath;
@@ -7776,7 +7778,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             producedTmpPath = tmpPath;
 #endif
 
-        if (producedTmpPath.isEmpty()) {
+        if (!exported || producedTmpPath.isEmpty()) {
             cleanupRpcExportTemps();
             throwRpcRuntime(QStringLiteral("Failed to export graph to '%1'%2")
                                     .arg(absPath, because()));
@@ -7956,7 +7958,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             QSaveFile sf(absOutPath);
             const QByteArray utf8Bytes = codeStr.toUtf8();
             if (!sf.open(QIODevice::WriteOnly) || sf.write(utf8Bytes) != utf8Bytes.size()
-                || !sf.commit()) {
+                || !sf.flush() || !sf.commit()) {
                 throwRpcRuntime(
                         QStringLiteral("Failed to write Python script file '%1'.").arg(absOutPath));
             }
@@ -8215,7 +8217,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             absEmfPath = efi.absoluteFilePath();
             QSaveFile ef(absEmfPath);
             if (!ef.open(QIODevice::WriteOnly) || ef.write(rg.emfBytes) != rg.emfBytes.size()
-                || !ef.commit()) {
+                || !ef.flush() || !ef.commit()) {
                 throwRpcRuntime(
                         QStringLiteral("Failed to write EMF preview '%1'.").arg(absEmfPath));
             }
@@ -8229,7 +8231,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             absOlePath = ofi.absoluteFilePath();
             QSaveFile of(absOlePath);
             if (!of.open(QIODevice::WriteOnly)
-                || of.write(oleCompoundBytes) != oleCompoundBytes.size() || !of.commit()) {
+                || of.write(oleCompoundBytes) != oleCompoundBytes.size()
+                || !of.flush() || !of.commit()) {
                 throwRpcRuntime(
                         QStringLiteral("Failed to write OLE storage file '%1'.").arg(absOlePath));
             }

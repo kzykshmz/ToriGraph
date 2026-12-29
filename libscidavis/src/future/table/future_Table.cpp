@@ -5319,14 +5319,24 @@ bool Table::load(XmlStreamReader *reader)
                         return false;
                     }
                     Column *column = new Column(tr("Column %1").arg(1), SciDAVis::ColumnMode::Text);
-                    column->setProperty("_tg_load_max_rows", rows);
+                    // Version 1.1.0 could write a formula column with the rows it had before rows
+                    // of the table were removed. The surplus rows go, but the table grows if
+                    // there is anything in them that was not calculated.
+                    column->setProperty("_tg_load_max_rows", 25000000 / qMax(1, cols));
                     if (!column->load(reader)) {
                         delete column;
                         cleanupOnLoadFailure();
                         return false;
                     }
                     column->setProperty("_tg_load_max_rows", QVariant());
-                    if (column->rowCount() > rows) {
+                    int used = column->rowCount();
+                    while (used > rows
+                           && (column->isInvalid(used - 1) || !column->formula(used - 1).isEmpty()))
+                        --used;
+                    if (used >= rows && used < column->rowCount())
+                        column->removeRows(used, column->rowCount() - used);
+                    rows = qMax(rows, used);
+                    if (!fitsProjectFile(rows, nextCols)) {
                         delete column;
                         cleanupOnLoadFailure();
                         reader->raiseError(tr("row index out of range"));

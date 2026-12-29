@@ -2380,7 +2380,7 @@ bool writeStylePresetsToJsonFile(const QString &path,
             *errOut = QObject::tr("Could not write file: %1").arg(path);
         return false;
     }
-    if (!f.commit()) {
+    if (!f.flush() || !f.commit()) {
         if (errOut)
             *errOut = QObject::tr("Could not write file: %1").arg(path);
         return false;
@@ -2916,10 +2916,13 @@ bool MultiLayer::findStylePreset(const QString &idOrName, GraphStylePresetSpec *
     return false;
 }
 
-bool MultiLayer::saveStylePreset(const GraphStylePresetSpec &inSpec, QString *errOut)
+bool MultiLayer::saveStylePreset(const GraphStylePresetSpec &inSpec, QString *errOut,
+                                 GraphStylePresetSpec *saved)
 {
     GraphStylePresetSpec spec = inSpec;
     normalizePresetSpecForPersonalSave(spec, defaultBuiltInStylePresets());
+    if (saved)
+        *saved = spec;
 
     QVector<GraphStylePresetSpec> userEntries = readRawUserPresetEntries();
     bool replaced = false;

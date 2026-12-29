@@ -44,6 +44,7 @@
 #include <qwt_plot_marker.h>
 
 class Grid;
+class QImageWriter;
 class QTimer;
 
 //! Plot window class
@@ -234,6 +235,13 @@ public:
     //! scaled by 1000/ascent (e.g. Arial 1.10, BIZ UDPGothic 1.14, Yu Gothic UI 0.93), so give
     //! the text a matching Tf size. /ToUnicode maps stay intact.
     static bool postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut = nullptr);
+    //! False if a part of \a pdf is missing. Qt does not report that a PDF file could not be
+    //! written to its end.
+    static bool isCompletePdf(const QByteArray &pdf);
+    //! Write \a image in the format of the suffix of \a fileName with the options of \a writer.
+    //! QImageWriter itself does not report every failed write to a file.
+    static bool writeImage(QImageWriter &writer, const QImage &image, const QString &fileName,
+                           QString *errOut);
 
 protected:
     void drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map[axisCnt],

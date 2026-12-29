@@ -9000,3 +9000,5 @@ Unknown name in the formula: %1	数式に未知の名前があります: %1
 The model has no finite value at x = %1 with the initial values.	x = %1 で、初期値でのモデルの値が有限になりません。
 Left out, because the column has no points to draw: %1	描けるデータ点がない列のため、次を除きました: %1
 Panels left empty, because there are no more Y columns for them: %1	割り当てる Y 列が足りないため、次のパネルは空のままです: %1
+The PDF file could not be written completely. The disk may be full.	PDF ファイルを最後まで書き込めませんでした。ディスクの空き容量が足りない可能性があります。
+Another ToriGraph window is saving this file.	別の ToriGraph がこのファイルを保存しています。

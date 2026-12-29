@@ -1204,7 +1204,7 @@ bool GuiEventRecorder::saveToFile(const QJsonObject &recording, const QString &p
         return false;
     }
     f.write(QJsonDocument(recording).toJson(QJsonDocument::Indented));
-    if (!f.commit()) {
+    if (!f.flush() || !f.commit()) {
         if (error)
             *error = QStringLiteral("Cannot write '%1': %2").arg(path, f.errorString());
         return false;

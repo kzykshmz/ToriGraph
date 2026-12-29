@@ -399,7 +399,7 @@ bool exportHtml(ApplicationWindow *app, const QString &path, QString *error)
         return false;
     }
     f.write(toHtml(collectEntries(app)).toUtf8());
-    if (!f.commit()) {
+    if (!f.flush() || !f.commit()) {
         if (error)
             *error = f.errorString();
         return false;
@@ -894,7 +894,7 @@ void ShortcutDialog::exportHtmlInteractive()
     }
     f.write(ToriShortcuts::toHtml(ToriShortcuts::collectEntries(appGuard.data(), &self->d_pending))
                     .toUtf8());
-    if (!f.commit())
+    if (!f.flush() || !f.commit())
         SafeModal::warning(self.data(), tr("Export Shortcut List"), f.errorString());
 }
 

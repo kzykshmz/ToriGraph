@@ -4743,7 +4743,11 @@ class Session:
         slide_paste_percent: Optional[float] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        """Create or update a personal graph style preset (RPC ``app.save_style_preset``)."""
+        """Create or update a personal graph style preset (RPC ``app.save_style_preset``).
+
+        Without ``id``, a personal preset with this ``name`` is updated. The result holds the
+        ``id`` of the stored preset.
+        """
         return self.call(
             "app.save_style_preset",
             id=id,

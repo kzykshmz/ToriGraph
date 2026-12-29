@@ -1926,7 +1926,7 @@ public:
         QSaveFile f(QString::fromWCharArray(target.c_str()));
         if (!f.open(QIODevice::WriteOnly)
             || f.write(m_payload.projectBytes) != m_payload.projectBytes.size()
-            || !f.commit()) {
+            || !f.flush() || !f.commit()) {
             return STG_E_WRITEFAULT;
         }
         if (remember || !path) {

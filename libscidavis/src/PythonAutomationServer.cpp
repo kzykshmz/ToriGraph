@@ -1298,7 +1298,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "", "app.list_style_presets()" },
     { "app.save_style_preset", "app",
       "Session.save_style_preset(id=None, name=None, *, page_width_mm=None, page_height_mm=None, keep_aspect_ratio=None, target_dpi=None, margin_px=None, frame_preset=None, axis_line_width=None, minor_tick_len=None, major_tick_len=None, font_family=None, axis_title_pt=None, tick_label_pt=None, legend_pt=None, bold_title=None, bold_tick=None, bold_legend=None, curve_width=None, symbol_size=None, legend_frame=None, format_isij_unit_slash=None, large_slide_layout=None, slide_paste_percent=None)",
-      "Create or update a personal graph style preset (or override a built-in preset); omitted fields keep defaults or the existing preset's values when 'id' matches.",
+      "Create or update a personal graph style preset (or override a built-in preset); omitted fields keep defaults or the values of the existing preset with this 'id' (without an 'id': with this 'name'). Returns the 'id' of the stored preset.",
       "id:str=''; name:str=''; page_width_mm:float=85.0; page_height_mm:float=85.0; keep_aspect_ratio:bool=true; target_dpi:int=600; margin_px:int=6; frame_preset:int=0; axis_line_width:int=1; minor_tick_len:int=2; major_tick_len:int=4; font_family:str='Arial'; axis_title_pt:float=11.0; tick_label_pt:float=10.0; legend_pt:float=9.0; bold_title:bool=false; bold_tick:bool=false; bold_legend:bool=false; curve_width:float=2.0; min_curve_width:float=2.0; symbol_size:int=7; min_symbol_size:int=7; legend_frame:int=0; format_isij_unit_slash:bool=true; large_slide_layout:bool=false; slide_paste_percent:float=null",
       "app.save_style_preset(id='lab_custom', name='Lab Custom 90mm', page_width_mm=90.0, target_dpi=600)" },
     { "app.delete_style_preset", "app", "Session.delete_style_preset(id, *, reset=False)",
@@ -5505,7 +5505,7 @@ void PythonAutomationServer::writeTcpTokenFile(quint16 port)
         tf.cancelWriting(); // the temporary file is discarded, the old token file kept
         return;
     }
-    if (tf.commit())
+    if (tf.flush() && tf.commit())
         d_tcp_token_file_path = filePath;
 #endif
 }
@@ -5730,7 +5730,7 @@ bool PythonAutomationServer::writeEndpointPortFile(const QString &filePath) cons
     const QByteArray payload = (ep + QStringLiteral("\n")).toUtf8();
     if (sf.write(payload) != payload.size())
         return false;
-    return sf.commit();
+    return sf.flush() && sf.commit();
 }
 
 void PythonAutomationServer::setCustomCommandHook(CustomCommandHook hook)
@@ -7292,7 +7292,7 @@ bool PythonConsoleDialog::saveScriptFile(const QString &pyFilePath)
     }
     const QByteArray bytes = d_editor ? d_editor->toPlainText().toUtf8() : QByteArray();
     f.write(bytes);
-    if (!f.commit()) {
+    if (!f.flush() || !f.commit()) {
         appendOutput(tr("[Error] Failed to save script file: %1\n").arg(pyFilePath), true);
         return false;
     }

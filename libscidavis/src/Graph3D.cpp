@@ -2802,13 +2802,14 @@ bool Graph3D::exportImageChecked(const QString &fileName, int quality, bool tran
             flat.setDotsPerMeterY(im.dotsPerMeterY());
             im = std::move(flat);
         }
-        QImageWriter iw(fileName);
+        QImageWriter iw;
         if (!fileName.endsWith(".png", Qt::CaseInsensitive) && quality >= 0)
             iw.setQuality(quality);
-        if (!iw.write(im)) {
+        QString why;
+        if (!Plot::writeImage(iw, im, fileName, &why)) {
             setGraph3DExportError(errOut,
                                   tr("Could not write image file %1: %2")
-                                          .arg(QDir::toNativeSeparators(fileName), iw.errorString()));
+                                          .arg(QDir::toNativeSeparators(fileName), why));
             return false;
         }
         return true;

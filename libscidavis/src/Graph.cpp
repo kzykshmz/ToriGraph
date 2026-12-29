@@ -614,7 +614,7 @@ bool Graph::exportImageChecked(const QString &fileName, int quality, bool transp
     image.setDotsPerMeterX(dpm);
     image.setDotsPerMeterY(dpm);
 
-    QImageWriter writer(fileName);
+    QImageWriter writer;
     if (fileName.endsWith(".tif", Qt::CaseInsensitive)
         || fileName.endsWith(".tiff", Qt::CaseInsensitive)) {
         writer.setCompression(1);
@@ -622,11 +622,10 @@ bool Graph::exportImageChecked(const QString &fileName, int quality, bool transp
     const bool isPng = fileName.endsWith(".png", Qt::CaseInsensitive);
     if (quality >= 0 && !(isPng && quality >= 95))
         writer.setQuality(quality);
-    if (!writer.write(image)) {
+    QString why;
+    if (!Plot::writeImage(writer, image, fileName, &why)) {
         if (errOut) {
-            *errOut = writer.errorString().isEmpty()
-                    ? tr("Failed to write image file: %1").arg(fileName)
-                    : writer.errorString();
+            *errOut = why.isEmpty() ? tr("Failed to write image file: %1").arg(fileName) : why;
         }
         return false;
     }
@@ -853,7 +852,7 @@ bool Graph::exportSVGChecked(const QString &fname, QString *errOut)
             *errOut = ferrStr.isEmpty() ? tr("Failed to write SVG file: %1").arg(fname) : ferrStr;
         return false;
     }
-    if (!outFile.commit()) {
+    if (!outFile.flush() || !outFile.commit()) {
         const QString ferrStr = outFile.errorString();
         if (errOut)
             *errOut = ferrStr.isEmpty() ? tr("Failed to write SVG file: %1").arg(fname) : ferrStr;
@@ -2873,7 +2872,7 @@ bool writeUserFramePresetsJson(const QVector<Graph::UserFramePreset> &presets, Q
         return false;
     }
     sf.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    if (!sf.commit()) {
+    if (!sf.flush() || !sf.commit()) {
         if (errOut)
             *errOut = sf.errorString();
         return false;

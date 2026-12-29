@@ -524,7 +524,7 @@ int SettingsTransfer::exportToIni(QSettings &src, const QString &path, QString *
             *error = QStringLiteral("cannot replace '%1'").arg(path);
         return -1;
     }
-    if (!sf.commit()) {
+    if (!sf.flush() || !sf.commit()) {
         if (error)
             *error = QStringLiteral("cannot replace '%1'").arg(path);
         return -1;
@@ -599,7 +599,8 @@ int SettingsTransfer::importFromIni(QSettings &dst, const QString &path, QString
             if (p.existed) {
                 QSaveFile restoreSf(p.path);
                 if (!restoreSf.open(QIODevice::WriteOnly)
-                    || restoreSf.write(p.prevBytes) != p.prevBytes.size() || !restoreSf.commit()) {
+                    || restoreSf.write(p.prevBytes) != p.prevBytes.size()
+                    || !restoreSf.flush() || !restoreSf.commit()) {
                     qWarning("SettingsTransfer::importFromIni: failed to restore '%s'.",
                              qPrintable(p.path));
                     note = QStringLiteral(" (failed to restore previous presets file)");
@@ -616,7 +617,8 @@ int SettingsTransfer::importFromIni(QSettings &dst, const QString &path, QString
         const PendingPresets &p = pendingPresets.at(i);
         QDir().mkpath(QFileInfo(p.path).absolutePath());
         QSaveFile sf(p.path);
-        if (!sf.open(QIODevice::WriteOnly) || sf.write(p.json) != p.json.size() || !sf.commit()) {
+        if (!sf.open(QIODevice::WriteOnly) || sf.write(p.json) != p.json.size()
+            || !sf.flush() || !sf.commit()) {
             const QString note = rollbackPresets(i);
             if (error)
                 *error = trST("Could not save imported settings.") + note;
@@ -690,7 +692,7 @@ int SettingsTransfer::applyLabDefaults(QSettings &user, const QString &labIniPat
                     QDir().mkpath(QFileInfo(presetPath).absolutePath());
                     QSaveFile sf(presetPath);
                     if (sf.open(QIODevice::WriteOnly) && sf.write(json) == json.size()
-                        && sf.commit())
+                        && sf.flush() && sf.commit())
                         ++written;
                 }
             }
