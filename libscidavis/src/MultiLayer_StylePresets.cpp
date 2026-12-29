@@ -1646,7 +1646,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                         if (topBand) {
                             const double legBottomFrac = qBound(
                                     0.08, double(qMax(4, lr.top()) + lr.height()) / double(cr.height()),
-                                    0.52);
+                                    0.72);
                             const double legBottom = legBottomFrac * double(cr.height());
                             const double pad = 0.028 * double(cr.height());
                             const double availH = qMax(0.20 * double(cr.height()),
