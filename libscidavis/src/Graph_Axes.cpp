@@ -3127,7 +3127,9 @@ void Graph::refreshAutoAxisTitlesFromColumns()
                         && desiredLabel.size() > currentLabel.trimmed().size()
                         && (QFontMetrics(measureLegFnt).horizontalAdvance(desiredLabel) + 38
                             > availCw);
-                if (!desiredOverflowsCanvas) {
+                // A label that followed the column so far never keeps the old name. One that was
+                // chosen (the short name of the column) is not replaced by a name too wide.
+                if (!desiredOverflowsCanvas || currentLabel == prevAuto) {
                     d_last_auto_curve_labels[ci] = desiredLabel;
                     const QString updatedLine =
                             QStringLiteral("\\c{%1}%2").arg(oneBased).arg(desiredLabel);
@@ -3141,7 +3143,10 @@ void Graph::refreshAutoAxisTitlesFromColumns()
             }
         }
         if (legChanged) {
+            const int widthBefore = leg->rect().width();
             leg->setText(lines.join("\n"));
+            if (leg->rect().width() != widthBefore)
+                fitLegendAfterRename();
             anyChanged = true;
         }
     }
@@ -3154,6 +3159,33 @@ void Graph::refreshAutoAxisTitlesFromColumns()
     if (anyChanged) {
         d_plot->replot();
         emit modifiedGraph();
+    }
+}
+
+void Graph::fitLegendAfterRename()
+{
+    Legend *leg = legend();
+    if (!leg || !leg->isVisible() || isPiePlot() || !d_plot || !d_plot->canvas())
+        return;
+    if (d_plot->property("_toriLegendAnchor").toInt() == int(LegendOutsideRight)) {
+        // The room beside the frame is made for the width of the legend, as long as this leaves
+        // a third of it for the frame.
+        const int room = d_plot->property("_outsideRightMargin").toInt();
+        const int full = d_plot->canvas()->width() + room;
+        if (room <= 0 || 3 * leg->rect().width() > 2 * full)
+            return;
+        const QVariant top = d_plot->property("_toriOutsideRightTopPx");
+        placeLegendAnchor(LegendOutsideRight, nullptr, top.isValid() ? top.toInt() : 12);
+        return;
+    }
+    const QRect r = leg->rect();
+    const int blankRight = (leg->frameStyle() == Legend::None && leg->numColumns() <= 1)
+            ? qRound(15.0 * qMax(0.25, d_plot->displayFontScale()))
+            : 0;
+    const int over = r.right() - blankRight - d_plot->canvas()->width();
+    if (over > 0 && r.left() > 2) {
+        leg->setOrigin(QPoint(qMax(2, r.left() - over), r.top()));
+        captureLegendRelativePos();
     }
 }
 
