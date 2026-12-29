@@ -1358,6 +1358,90 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
         check224(!win.w->isWindowModified(), "224r: the zoom of the page is only a view");
     }
 
+    // 224s: what the user is typing in the inspector survives a change made by a script.
+    {
+        Win224 win;
+        Table *t = table224(win.w, "S224Typed", { "X", "Y" }, 4, { { 0, 3, 6, 9 }, { 1, 4, 2, 5 } });
+        Graph *g = plot224(win.w, t, "Y");
+        MultiLayer *ml = g ? g->multiLayerParent() : nullptr;
+        GraphInspectorDock *dock = win.w->graphInspectorDock();
+        dock->show();
+        dock->setCollapsedRail(false);
+        win.w->activateSubWindow(ml);
+        dock->setTargetMultiLayer(ml, true);
+        g->setScale(QwtPlot::xBottom, 0, 9);
+        QApplication::setActiveWindow(win.w);
+        int cell = 0;
+        // Types `first`, lets a script change something, types `rest`; `field` is a line edit, or
+        // the box around one.
+        const auto type = [&](GraphInspectorDock::InspectorPageIndex page, const char *name,
+                              const QString &first, const QString &rest, const QString &shown) {
+            dock->switchToInspectorPage(page);
+            dock->refreshAll(false);
+            pump224(40);
+            QWidget *field = dock->findChild<QWidget *>(name);
+            QLineEdit *edit = qobject_cast<QLineEdit *>(field);
+            if (field && !edit)
+                edit = field->findChild<QLineEdit *>();
+            if (!edit) {
+                check224(false, qPrintable(QString("224s: no field ") + name));
+                return;
+            }
+            field->setFocus();
+            edit->selectAll();
+            type224(first);
+            t->setCell(1, 1, 3.0 + 0.25 * (++cell % 3));
+            emit g->modifiedGraph();
+            pump224(80);
+            check224(edit->text().startsWith(first),
+                     qPrintable(QString("224s: %1 became '%2'").arg(name, edit->text())));
+            type224(rest);
+            check224(edit->text().startsWith(shown),
+                     qPrintable(QString("224s: %1 reads '%2'").arg(name, edit->text())));
+        };
+        const auto limits = [&]() {
+            const QwtScaleDiv *d = g->plotWidget()->axisScaleDiv(QwtPlot::xBottom);
+            return QString("%1..%2").arg(d->lowerBound()).arg(d->upperBound());
+        };
+        const auto axis = GraphInspectorDock::PageTabAxis;
+        type(axis, "InspectorAxisMinEdit", "-1", "2.5", "-12.5");
+        // The limit a script sets meanwhile stays: only the one typed changes.
+        g->setScale(QwtPlot::xBottom, 0, 20);
+        emit g->modifiedGraph();
+        pump224(60);
+        type224("\r");
+        pump224(60);
+        check224(limits() == "-12.5..20", qPrintable("224s: Min: " + limits()));
+        QLineEdit *lo = dock->findChild<QLineEdit *>("InspectorAxisMinEdit");
+        g->setScale(QwtPlot::xBottom, 1, 9);
+        emit g->modifiedGraph();
+        pump224(60);
+        check224(lo && lo->text() == "1", "224s: after Enter the field follows the graph again");
+        type(axis, "InspectorAxisMaxEdit", "1", "5\r", "15");
+        check224(limits() == "1..15", qPrintable("224s: Max: " + limits()));
+
+        type(axis, "InspectorAxisTitleSize", "1", "8\r", "18");
+        check224(qRound(g->axisTitleFont(QwtPlot::xBottom).pointSizeF()) == 18,
+                 "224s: size of the axis title");
+        type(axis, "InspectorMinorTicksCombo", "1", "1\r", "11");
+        check224(g->plotWidget()->axisMaxMinor(QwtPlot::xBottom) == 11, "224s: minor ticks");
+        ml->setPageSizePhysical(200, 150, MultiLayer::UnitMm, 96); // a px page follows its window
+        type(GraphInspectorDock::PageTabPageLayer, "InspectorPageWidth", "1", "60", "160");
+        dock->findChild<QWidget *>("InspectorPageHeight")->setFocus();
+        pump224(60);
+        check224(ml->currentPageSize() == QSizeF(160, 150),
+                 qPrintable(QString("224s: page width %1").arg(ml->currentPageSize().width())));
+
+        // A click on another axis drops the entry, as before; so does another graph.
+        type(axis, "InspectorAxisMinEdit", "-", "4", "-4");
+        for (QToolButton *b : dock->findChildren<QToolButton *>("InspectorAxisPillBtn")) {
+            if (b->text() == GraphInspectorDock::tr("Left Y"))
+                b->click();
+        }
+        pump224(60);
+        check224(lo && lo->text() != "-4", "224s: the entry went to another axis");
+    }
+
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
     if (g224Failures == 0)
         std::cout << "[PASS] Suite 224 passed.\n";

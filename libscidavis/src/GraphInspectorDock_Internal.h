@@ -38,8 +38,11 @@
 class ApplicationWindow;
 class MyWidget;
 class QComboBox;
+class QDoubleSpinBox;
 class QLineEdit;
 class QPushButton;
+class QSpinBox;
+class QWidget;
 class QwtErrorPlotCurve;
 class Spectrogram;
 
@@ -90,8 +93,14 @@ void wirePendingEditCue(QLineEdit *ed);
 //! Once Enter or leaving the field has applied the text, Ctrl+Z / Undo belongs to the graph: the
 //! field drops its own text history then. Not for fields that apply while the user types.
 void dropTextUndoOnceApplied(QLineEdit *ed);
-//! Text applied and shown by the inspector; clears the edit marks of the field.
+//! GraphInspectorDock::keepsTypedText() of the inspector the field belongs to.
+bool keepsTypedText(const QWidget *field);
+//! Text applied and shown by the inspector; clears the edit marks of the field. An entry the user
+//! is typing stays, and only what it is compared with changes.
 void syncLineEditClean(QLineEdit *ed, const QString &text);
+//! setValue(), but an entry the user is typing stays.
+void syncSpinValue(QSpinBox *box, int value);
+void syncSpinValue(QDoubleSpinBox *box, double value);
 //! Whether the text differs from what the inspector put there.
 bool lineEditChanged(const QLineEdit *ed);
 //! Shows a value with 12 digits, as a date on a date/time axis (\a type), and keeps the exact

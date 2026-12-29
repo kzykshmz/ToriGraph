@@ -4722,10 +4722,10 @@ void GraphInspectorDock::syncInsetGeometryControls()
     QSignalBlocker b2(d_spin_inset_y_mm);
     QSignalBlocker b3(d_spin_inset_w_mm);
     QSignalBlocker b4(d_spin_inset_h_mm);
-    d_spin_inset_x_mm->setValue(frame.x() * k);
-    d_spin_inset_y_mm->setValue(frame.y() * k);
-    d_spin_inset_w_mm->setValue(frame.width() * k);
-    d_spin_inset_h_mm->setValue(frame.height() * k);
+    syncSpinValue(d_spin_inset_x_mm, frame.x() * k);
+    syncSpinValue(d_spin_inset_y_mm, frame.y() * k);
+    syncSpinValue(d_spin_inset_w_mm, frame.width() * k);
+    syncSpinValue(d_spin_inset_h_mm, frame.height() * k);
 }
 
 void GraphInspectorDock::applyInsetGeometryFromUi()

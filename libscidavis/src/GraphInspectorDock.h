@@ -137,6 +137,13 @@ public:
     static void toggleZeroReferenceLine(Graph *g, int orientation);
     static void addReferenceLineInteractive(Graph *g, int defaultOrientation = 0);
 
+    //! Whether \a field (line edit, spin box or editable combo box) holds an entry the user is
+    //! still typing for the layer, axis or curve shown: a refresh after somebody else's change
+    //! (a script, a data feed) leaves the text alone then.
+    bool keepsTypedText(const QWidget *field);
+    //! The entry is finished (Enter, Esc, leaving the field, a click or shortcut elsewhere).
+    void endTyping();
+
 signals:
     void collapsedStateChanged(bool collapsed);
     void userPinToggled(bool pinned);
@@ -315,6 +322,13 @@ private:
     QPointer<future::Table> d_bound_table_future;
     QVector<QPointer<Graph>> d_bound_layers;
     QTimer *d_coalesce_refresh_timer = nullptr;
+    //! What the entry being typed belongs to: page, layer, axis and, for curves, the selection.
+    QString typedTargetKey() const;
+    QPointer<QWidget> d_typed_field;
+    QString d_typed_target;
+    QString d_typed_from; //!< text of the field before the entry
+    bool d_typed_sync_skipped = false;
+    QObject *d_typing_watch = nullptr; //!< application filter, installed while the user types
     // Set when the page reports a change (modifiedPlot) or a table it plots from changes its
     // columns (onGraphSourceTableChanged, R6T-01), and cleared by refreshObjectTree(). An
     // inspector edit both emits modifiedPlot and rebuilds the object list itself, so the
