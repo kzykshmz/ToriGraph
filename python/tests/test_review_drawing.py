@@ -91,3 +91,27 @@ def test_the_legend_is_in_the_pdf_once(tg_app, tmp_path):
     g.export(str(path))
     words = [w[4] for w in pymupdf.open(str(path))[0].get_text("words")]
     assert words.count("xyz") == 1
+
+
+@pytest.mark.parametrize("n", [5, 8, 18, 40])
+@pytest.mark.parametrize("preset", ["", "isij_85mm", "lab_slide_83mm"])
+def test_the_first_date_label_is_inside_the_page(tg_app, tmp_path, n, preset):
+    """The date 2025-12-09 began outside the page when no title of the Y axis made room for it."""
+    image = pytest.importorskip("PIL.Image")
+    tg_app.new_project(force=True)
+    days = [f"2025-12-{d:02d}" for d in range(10, 32)] + [f"2026-01-{d:02d}" for d in range(1, 32)]
+    t = tg_app.create_table(
+        "D", data={"day": days[:n], "a": [2.0 + i % 5 for i in range(n)], "b": [2.0 + i % 4 for i in range(n)]}
+    )
+    t.set_meta("day", mode="datetime")
+    g = tg_app.plot_xy(t, x_col="day", y_cols=["a", "b"], style="line_symbols")
+    if preset:
+        g.apply_style_preset(preset)
+    path = tmp_path / "dates.png"
+    g.export(str(path), dpi=150)
+    for w in g.diagnose_layout():
+        if w["code"] == "TICK_LABEL_CLIPPED":
+            assert w["details"]["bbox_px"][0] >= w["details"]["clip_px"][0], w
+    with image.open(path) as img:
+        gray = img.convert("L")
+        assert min(gray.crop((0, 0, 2, gray.height)).tobytes()) > 200

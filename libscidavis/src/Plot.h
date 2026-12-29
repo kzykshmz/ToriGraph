@@ -192,7 +192,7 @@ public:
     // zooming back to 100 % restores the exact original pt (no rounding drift).
     void setDisplayFontScale(double scale);
     double displayFontScale() const { return d_display_font_scale; }
-    //! By how many pixels the left axis is wider when the labels of the bottom axis are tilted by
+    //! By how many pixels the left axis is wider when the labels of the bottom axis are turned by
     //! \a rotation, so that the first ones stay inside the layer.
     int tiltedLabelExtra(double rotation) const;
     //! Stored font -> the font to draw on screen at the current display zoom.
@@ -291,10 +291,10 @@ private:
     void updateDataEdgeOverlay();
 
     double d_display_font_scale = 1.0;
-    //! Room that the tilted labels of the bottom axis need at its left end, in pixels.
+    //! Room that the labels of the bottom axis need at its left end, in pixels.
     struct TiltedLabelRoom
     {
-        int border = 0; //!< from the end of the axis to the end of the outermost label
+        int border = 0; //!< from the end of the axis to the end of the outermost tilted label
         int extra = 0; //!< by which the left axis has to be wider than its own texts
         int minimumExtent = 0; //!< of the left axis for it (0: no extra room)
     };
