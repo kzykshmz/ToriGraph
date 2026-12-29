@@ -214,6 +214,7 @@ void registerImportJapaneseStrings()
         reg("unit row: yes", "単位行: あり");
         reg("unit row: no", "単位行: なし");
         reg("%n line(s) skipped", "読み飛ばした行 %n");
+        reg("%n row(s) of numbers above the table left out", "表より上の数値の行 %n 行は読み込みません");
         reg("%n empty cell(s)", "空欄 %n 個");
         reg("%n non-numeric cell(s) marked invalid", "数値列内の非数値セル %n 個を無効値にしました");
         reg("%n column(s) imported as text", "文字列として読んだ列 %n");
@@ -3144,8 +3145,9 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
             if (isCommentAtTop) {
                 lastHashHadSpaceAfterHash =
                         (lineStart + 1 < trimEnd && buf[lineStart + 1].isSpace());
-                lastHashCommentBody =
-                        QString(buf + lineStart + 1, trimEnd - (lineStart + 1)).trimmed();
+                lastHashCommentBody = AsciiTableImportFilter::commentText(
+                                              QString(buf + lineStart, trimEnd - lineStart))
+                                              .trimmed();
                 ++skippedNonBlankLines;
                 pos = nextPos;
                 continue;
@@ -3439,6 +3441,51 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
             }
             return false;
         };
+        // Metadata lines with several numbers ("Width,12.5,Thickness,1.02 / Rate,1.0,Temp,25")
+        // look like records with a label. They are none when a longer block of rows of numbers
+        // only follows under its own names, and no names are above the lines. Returns the row
+        // of those names, or -1.
+        auto namesOfTableBelow = [&](int start, QChar sep, const SplitLineResult &first) -> int {
+            auto counts = [&](const SplitLineResult &sr, int &num, int &txt) {
+                rowStats(sr.parts, num, txt);
+                return sr.rawFieldCount;
+            };
+            int num = 0, txt = 0;
+            rowStats(first.parts.mid(0, 1), num, txt);
+            if (txt != 1)
+                return -1;
+            int up = start - 1;
+            while (up >= 0 && isCommentLineForSep(up, sep, false))
+                --up;
+            if (up >= 0 && counts(splitLineEx(up, sep), num, txt) == first.rawFieldCount && num == 0
+                && txt > 0)
+                return -1;
+            for (int names = start + 1; names < lines.size() && names <= start + 200; ++names) {
+                if (isCommentLineForSep(names, sep, false))
+                    continue;
+                const int width = counts(splitLineEx(names, sep), num, txt);
+                if (num > 0 || txt < 2 || txt != width)
+                    continue;
+                int rows = 0;
+                bool units = false;
+                for (int k = names + 1; k < lines.size() && rows <= names - start; ++k) {
+                    if (isCommentLineForSep(k, sep, true))
+                        continue;
+                    const SplitLineResult sr = splitLineEx(k, sep);
+                    const int w = counts(sr, num, txt);
+                    if (rows == 0 && !units && num == 0 && w == width) {
+                        units = true;
+                        continue;
+                    }
+                    if (w != width || txt > 0 || !isNumericBlockRow(sr, num, txt))
+                        break;
+                    ++rows;
+                }
+                if (rows > names - start)
+                    return names;
+            }
+            return -1;
+        };
         int bestStart = -1, bestFields = 0, bestRawFields = 0;
         bool bestRelaxed = false;
         QChar bestSep;
@@ -3506,6 +3553,13 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 }
                 if (!ok || (relaxedStart && checkedFollow == 0))
                     continue;
+                if (p0Txt > 0) {
+                    const int names = namesOfTableBelow(i, sep, sr0);
+                    if (names > i) {
+                        i = names;
+                        continue;
+                    }
+                }
                 if (bestStart < 0 || i < bestStart
                     || (i == bestStart && !commaAfterOthers && sep != QLatin1Char(' ')
                         && blockWidth > bestFields)) {
@@ -4108,7 +4162,16 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                         bool shortCells = true;
                         for (const QString &u : splitLine(cand1, bestSep))
                             shortCells = shortCells && u.size() <= 24;
-                        const bool namesInCand1 = row.inlineUnit
+                        // "Scan range,5.0,90.0" above "Angle,Intensity,ESD": the numbers are
+                        // no names and the texts no units
+                        int num2 = 0, txt2 = 0;
+                        const QStringList cells1 = splitLine(cand1, bestSep);
+                        rowStats(splitLine(cand2, bestSep), num2, txt2);
+                        const bool numbersAbove = num2 >= 2 && !row.anyKnownUnit
+                                && nonEmptyCellCount(cand1) >= bestFields
+                                && QSet<QString>(cells1.cbegin(), cells1.cend()).size()
+                                        == cells1.size();
+                        const bool namesInCand1 = row.inlineUnit || numbersAbove
                                 || (nonEmptyCellCount(cand2) == 1 && nonEmptyCellCount(cand1) > 1)
                                 || (!row.knownUnits
                                     && (nonEmptyCellCount(cand2) < nonEmptyCellCount(cand1)
@@ -4221,9 +4284,28 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                         --top;
                     while (bottom + 1 < hdrStart && numberRow(bottom + 1))
                         ++bottom;
-                    if (bottom + 1 == hdrStart && hdrStart < bestStart && top > 0
-                        && sameCells(top - 1, hdrStart))
+                    if (bottom + 1 != hdrStart || hdrStart == bestStart || top == 0)
+                        continue;
+                    if (sameCells(top - 1, hdrStart)) {
                         numberRowsAreData = true;
+                    } else if (forcedUnitsRow == 1 && top > 1 && sameCells(top - 2, hdrStart)
+                               && sameCells(top - 1, hdrStart + 1)) {
+                        // names and units: if the columns stay numeric with the two rows of texts
+                        // among them (the 90 % rule below)
+                        const int rows = bottom - top + 1 + lines.size() - bestStart;
+                        numberRowsAreData = rows >= 18;
+                    }
+                }
+                // Another table of numbers above the names is left out: the user is told so
+                for (int i = 0; i < hdrStart && !numberRowsAreData; ++i) {
+                    int end = i;
+                    while (end < hdrStart && nums[end] >= 2 && txts[end] == 0)
+                        ++end;
+                    if (end - i >= 2
+                        || (end - i == 1 && i > 0 && nums[i - 1] == 0 && txts[i - 1] >= 2
+                            && widths[i - 1] == widths[i]))
+                        g_lastImportReport.numberRowsLeftOut += end - i;
+                    i = end;
                 }
             }
             if (numberRowsAreData) {
@@ -4246,8 +4328,9 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                     if (lineStart < lineEnd && buf[lineStart] == QLatin1Char('#')) {
                         lastHashHadSpaceAfterHash =
                                 (lineStart + 1 < lineEnd && buf[lineStart + 1].isSpace());
-                        lastHashCommentBody =
-                                QString(buf + lineStart + 1, lineEnd - (lineStart + 1)).trimmed();
+                        lastHashCommentBody = AsciiTableImportFilter::commentText(
+                                                      QString(buf + lineStart, lineEnd - lineStart))
+                                                      .trimmed();
                         pre << QString(buf + lineStart, lineEnd - lineStart).trimmed();
                         ++skippedNonBlankLines;
                     }
@@ -5102,6 +5185,16 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
     QVector<int> validNumCount(maxCols, 0);
     QVector<int> strayNonNumCount(maxCols, 0);
     std::vector<std::unique_ptr<QStringList>> strVecs(static_cast<size_t>(maxCols));
+    // Cells that may hold thousands separators ("1,010.5"): decided per column after the rows
+    struct GroupedCell
+    {
+        int row;
+        double value;
+        bool number; //!< also a number without the groups ("1.010" with a decimal comma)
+    };
+    const bool decimalComma = primaryLoc.decimalPoint() == QLatin1Char(',');
+    std::vector<QVector<GroupedCell>> groupedCells(static_cast<size_t>(maxCols));
+    QVector<int> pendingGrouped(maxCols, 0);
 
     for (int c = 0; c < maxCols; ++c) {
         if (!useText[c]) {
@@ -5162,14 +5255,25 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                     runInvalidStart[c] = -1;
                 }
 
-                double numVal = 0.0;
-                if (tryParseLabDoubleSpan(tPtr, tLen, primaryLoc, useCustomLoc, numVal)) {
+                double numVal = 0.0, groupedVal = 0.0;
+                const bool isNumber =
+                        tryParseLabDoubleSpan(tPtr, tLen, primaryLoc, useCustomLoc, numVal);
+                if ((!isNumber || decimalComma)
+                    && AsciiTableImportFilter::parseGroupedNumber(tPtr, tLen, decimalComma,
+                                                                  groupedVal)) {
+                    groupedCells[static_cast<size_t>(c)].append({ r, groupedVal, isNumber });
+                    pendingGrouped[c] += isNumber ? 0 : 1;
+                    if (!isNumber)
+                        continue;
+                }
+                if (isNumber) {
                     (*numVecs[static_cast<size_t>(c)])[r] = numVal;
                     anyFiniteNumber[c] = true;
                     ++validNumCount[c];
                 } else {
                     ++strayNonNumCount[c];
-                    const int maxRemainingNum = validNumCount[c] + (dataRowCount - r - 1);
+                    const int maxRemainingNum =
+                            validNumCount[c] + pendingGrouped[c] + (dataRowCount - r - 1);
                     if (maxRemainingNum < 5
                         || qint64(maxRemainingNum) < qint64(strayNonNumCount[c]) * 9) {
                         useText[c] = true;
@@ -5191,6 +5295,80 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
             }
             if (!skipRow && isBodyHashCommentRow(rowSpans, seenStreamData))
                 ++skippedNonBlankLines;
+        }
+    }
+
+    bool anyGrouped = false;
+    for (int c = 0; c < maxCols; ++c)
+        anyGrouped = anyGrouped || (!useText[c] && !groupedCells[static_cast<size_t>(c)].isEmpty());
+    QVector<int> undecidedCells(maxCols, 0);
+    QVector<QString> undecidedExample(maxCols);
+    if (anyGrouped) {
+        QVector<AsciiTableImportFilter::GroupedNumbers> found(maxCols);
+        int streamPos = dataStartPos;
+        bool seenData = allowAlphaAtDataStart;
+        while (streamPos < len) {
+            bool skipRow = false;
+            if (!readNextRecordSpans(buf, len, streamPos, normSep, whitespaceDelim, trimSpaces,
+                                     simplifySpaces, rowSpans, skipRow))
+                break;
+            if (skipRow || isBodyHashCommentRow(rowSpans, seenData))
+                continue;
+            if (!seenData && rowHasRealNumericData(rowSpans))
+                seenData = true;
+            for (int c = 0; c < rowSpans.size() && c < maxCols; ++c) {
+                const QChar *tPtr = nullptr;
+                int tLen = 0;
+                rowSpans[c].trimmedView(tPtr, tLen);
+                const int before = found[c].cells;
+                found[c].add(tPtr, tLen, decimalComma);
+                if (before == 0 && found[c].cells == 1)
+                    undecidedExample[c] = QString(tPtr, tLen);
+            }
+        }
+        const bool pointInFile = std::any_of(found.cbegin(), found.cend(),
+                                             [](const auto &f) { return f.point; });
+        for (int c = 0; c < maxCols; ++c) {
+            const QVector<GroupedCell> &cells = groupedCells[static_cast<size_t>(c)];
+            if (useText[c] || cells.isEmpty())
+                continue;
+            if (found[c].accepted(pointInFile)) {
+                for (const GroupedCell &cell : cells)
+                    (*numVecs[static_cast<size_t>(c)])[cell.row] = cell.value;
+                validNumCount[c] += pendingGrouped[c];
+                anyFiniteNumber[c] = true;
+                continue;
+            }
+            // not numbers: stray cells like any other text
+            QVector<int> rows;
+            for (const GroupedCell &cell : cells) {
+                if (!cell.number)
+                    rows << cell.row;
+            }
+            if (rows.isEmpty())
+                continue;
+            undecidedCells[c] = rows.size();
+            strayNonNumCount[c] += rows.size();
+            if (runInvalidStart[c] >= 0) {
+                invalidRuns[c].append(Interval<int>(runInvalidStart[c], dataRowCount - 1));
+                runInvalidStart[c] = -1;
+            }
+            QList<Interval<int>> merged;
+            auto add = [&merged](int from, int to) {
+                if (!merged.isEmpty() && merged.last().end() + 1 == from)
+                    merged.last().setEnd(to);
+                else
+                    merged.append(Interval<int>(from, to));
+            };
+            int k = 0;
+            for (const Interval<int> &run : invalidRuns.at(c)) {
+                for (; k < rows.size() && rows.at(k) < run.start(); ++k)
+                    add(rows.at(k), rows.at(k));
+                add(run.start(), run.end());
+            }
+            for (; k < rows.size(); ++k)
+                add(rows.at(k), rows.at(k));
+            invalidRuns[c] = merged;
         }
     }
 
@@ -5459,8 +5637,15 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
             invalidCount += iv.end() - iv.start() + 1;
         const int stray = strayNonNumCount[c];
         rep.nonNumericCells += stray;
+        if (undecidedCells[c] > 0 && stray > 0)
+            rep.notices << AsciiTableImportFilter::undecidedGroupsNotice(
+                    cols.at(c)->name(), undecidedCells[c], undecidedExample[c]);
         rep.missingCells += std::max(0, invalidCount - stray);
     }
+    if (rep.numberRowsLeftOut > 0)
+        rep.notices << QStringLiteral("%1 row(s) of numbers above the column names of the table "
+                                      "were left out.")
+                               .arg(rep.numberRowsLeftOut);
 
     future::Table *result = new future::Table(0, 0, effTableName);
     result->appendColumns(cols);
@@ -5992,6 +6177,75 @@ QVector<bool> AsciiTableImportFilter::decimalCommaColumns(const QList<QStringLis
     return decimal;
 }
 
+bool AsciiTableImportFilter::parseGroupedNumber(const QChar *ptr, int len, bool decimalComma,
+                                                double &outValue, bool *certain)
+{
+    const QChar group = decimalComma ? QLatin1Char('.') : QLatin1Char(',');
+    if (!ptr || len < 5 || len > 60)
+        return false;
+    auto isDigit = [&](int i) {
+        return i < len && ptr[i] >= QLatin1Char('0') && ptr[i] <= QLatin1Char('9');
+    };
+    int i = (ptr[0] == QLatin1Char('-') || ptr[0] == QLatin1Char('+')) ? 1 : 0;
+    const int first = i;
+    while (isDigit(i))
+        ++i;
+    if (i == first || i - first > 3 || ptr[first] == QLatin1Char('0'))
+        return false;
+    QString plain(ptr, i);
+    int groups = 0;
+    for (; i < len && ptr[i] == group; i += 4, ++groups) {
+        if (!isDigit(i + 1) || !isDigit(i + 2) || !isDigit(i + 3) || isDigit(i + 4))
+            return false;
+        plain.append(ptr + i + 1, 3);
+    }
+    if (groups == 0)
+        return false;
+    if (certain)
+        *certain = groups >= 2
+                || (i < len && ptr[i] == (decimalComma ? QLatin1Char(',') : QLatin1Char('.')));
+    plain.append(ptr + i, len - i);
+    return tryParseAsciiDoubleSpan(plain.constData(), plain.size(), outValue, decimalComma);
+}
+
+QString AsciiTableImportFilter::undecidedGroupsNotice(const QString &column, int cells,
+                                                      const QString &example)
+{
+    return QStringLiteral("Column '%1': %2 cell(s) such as '%3' were left empty, because the file "
+                          "does not show whether '%4' is a decimal mark or a thousands separator.")
+            .arg(column, QString::number(cells), example,
+                 example.contains(QLatin1Char(',')) ? QStringLiteral(",") : QStringLiteral("."));
+}
+
+void AsciiTableImportFilter::GroupedNumbers::add(const QChar *ptr, int len, bool decimalComma)
+{
+    double v = 0.0;
+    bool sure = false;
+    if (parseGroupedNumber(ptr, len, decimalComma, v, &sure)) {
+        ++cells;
+        certain = certain || sure;
+        return;
+    }
+    const bool isNumber = tryParseAsciiDoubleSpan(ptr, len, v, false);
+    if (!isNumber && !tryParseAsciiDoubleSpan(ptr, len, v, true))
+        return;
+    bool hasPoint = false, hasComma = false;
+    for (int i = 0; i < len; ++i) {
+        hasPoint = hasPoint || ptr[i] == QLatin1Char('.') || ptr[i] == QChar(0xFF0E);
+        hasComma = hasComma || ptr[i] == QLatin1Char(',');
+    }
+    if (decimalComma ? hasPoint : hasComma) {
+        refused = true;
+    } else if (decimalComma ? hasComma : hasPoint) {
+        certain = true;
+        point = !decimalComma;
+    } else if (std::abs(v) >= 1000.0) {
+        largeIntegers = true;
+    } else if (v != 0.0) {
+        ++smallIntegers;
+    }
+}
+
 bool AsciiTableImportFilter::isOverflowNumberToken(const QString &trimmed)
 {
     return isOverflowNumberSpan(trimmed.constData(), trimmed.size());
@@ -6042,6 +6296,14 @@ future::Table *AsciiTableImportFilter::importSpecTextData(const QString &decoded
 {
     return tryParseSpecTextInternal(decodedText, tableName, convertToNumeric, QLocale::c(),
                                     firstRowNamesColumns);
+}
+
+QString AsciiTableImportFilter::commentText(const QString &commentLine)
+{
+    static const QRegularExpression sign(QStringLiteral("^\\s*#(?:#+(?![^\\s=]*=))?"));
+    const QRegularExpressionMatch m = sign.match(commentLine);
+    // (blanks after the sign stay: "#S 1" is a SPEC directive, "# S 1" is not)
+    return commentLine.mid(m.capturedLength());
 }
 
 QString AsciiTableImportFilter::withoutCommentSign(const QString &firstHeaderCell)
@@ -6234,6 +6496,9 @@ QString AsciiTableImportFilter::describeImportReport(const ImportReport &r)
     }
     if (r.skippedLines > 0)
         parts << QObject::tr("%n line(s) skipped", "", r.skippedLines);
+    if (r.numberRowsLeftOut > 0)
+        parts << QObject::tr("%n row(s) of numbers above the table left out", "",
+                             r.numberRowsLeftOut);
     if (r.nonNumericCells > 0)
         parts << QObject::tr("%n non-numeric cell(s) marked invalid", "", r.nonNumericCells);
     if (r.missingCells > 0)

@@ -2066,7 +2066,7 @@ QVector<QVector<ParsedCsvCell>> parseDelimitedRecordsRfc4180(const QString &text
         }
         commentLines = Table::pastedCommentLines(head, sep);
         if (lastComment && commentLines > 0)
-            *lastComment = head.at(commentLines - 1).trimmed().mid(1);
+            *lastComment = AsciiTableImportFilter::commentText(head.at(commentLines - 1));
     }
     while (pos < len) {
         int probe = pos;
@@ -2531,6 +2531,40 @@ bool firstRecordIsData(const QVector<QVector<ParsedCsvCell>> &records, bool deci
     return false;
 }
 
+//! Per column: the number of cells that may hold thousands separators ("1,010") and whether they
+//! are read as such numbers (AsciiTableImportFilter::GroupedNumbers).
+QVector<QPair<int, bool>> groupedNumberColumns(const QVector<QVector<ParsedCsvCell>> &records,
+                                               int firstRow, int cols, bool decimalComma)
+{
+    QVector<QPair<int, bool>> out(cols, { 0, false });
+    auto trimmedCell = [](const ParsedCsvCell &cell) { return cell.value.trimmed(); };
+    double v = 0.0;
+    bool any = false;
+    for (int r = firstRow; r < records.size() && !any; ++r) {
+        for (const ParsedCsvCell &cell : records.at(r)) {
+            const QString text = trimmedCell(cell);
+            any = any
+                    || AsciiTableImportFilter::parseGroupedNumber(text.constData(), text.size(),
+                                                                  decimalComma, v);
+        }
+    }
+    if (!any)
+        return out;
+    QVector<AsciiTableImportFilter::GroupedNumbers> found(cols);
+    for (int r = firstRow; r < records.size(); ++r) {
+        const QVector<ParsedCsvCell> &rec = records.at(r);
+        for (int c = 0; c < rec.size() && c < cols; ++c) {
+            const QString text = trimmedCell(rec.at(c));
+            found[c].add(text.constData(), text.size(), decimalComma);
+        }
+    }
+    const bool pointInFile =
+            std::any_of(found.cbegin(), found.cend(), [](const auto &f) { return f.point; });
+    for (int c = 0; c < cols; ++c)
+        out[c] = { found.at(c).cells, found.at(c).accepted(pointInFile) };
+    return out;
+}
+
 void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsvCell>> &records,
                                        int maxCols, bool hasHeader, bool withComments,
                                        int unitsRowHint, bool convertNumeric, int startRowOffset,
@@ -2591,6 +2625,17 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
         }
     }
 
+    // "1,010.5": which columns hold numbers with thousands separators (as in the GUI import)
+    const QVector<QPair<int, bool>> grouped = convertNumeric
+            ? groupedNumberColumns(records, dataStartIdx, maxCols, decimalComma)
+            : QVector<QPair<int, bool>>(maxCols);
+    auto parseCell = [&](int c, const QString &trimmed, double &out) {
+        return (grouped.at(c).second
+                && AsciiTableImportFilter::parseGroupedNumber(trimmed.constData(), trimmed.size(),
+                                                              decimalComma, out))
+                || parseImportNumber(trimmed, decimalComma, out);
+    };
+
     for (int c = 0; c < maxCols; ++c) {
         const int dstCol = startColOffset + c;
         Column *col = t->column(dstCol);
@@ -2650,7 +2695,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                             && records[dataStartIdx + r][c].quoted;
                     if (trimmed.isEmpty() || isImportMissingNumericCell(trimmed, wasQuoted)) {
                         invalidRows.append(r);
-                    } else if (parseImportNumber(trimmed, decimalComma, nums[r])) {
+                    } else if (parseCell(c, trimmed, nums[r])) {
                         ++validNum;
                     } else {
                         nums[r] = std::numeric_limits<double>::quiet_NaN();
@@ -2749,7 +2794,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                         continue;
                     }
                     double numVal = 0.0;
-                    if (parseImportNumber(trimmed, decimalComma, numVal)) {
+                    if (parseCell(c, trimmed, numVal)) {
                         parsedNums[r] = numVal;
                         anyFiniteNumber = true;
                         ++validNumCount;
@@ -2895,6 +2940,19 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                     t->setColUnits(dstCol, rowUnit);
                     if (t->colLongName(dstCol).trimmed().isEmpty())
                         t->setColLongName(dstCol, hdrName);
+                }
+            }
+        }
+        if (warnings && !decimalComma && grouped.at(c).first > 0 && !grouped.at(c).second
+            && col->columnMode() == SciDAVis::ColumnMode::Numeric) {
+            for (int r = 0; r < dataRowCount; ++r) {
+                const QString text = records.at(dataStartIdx + r).value(c).value.trimmed();
+                double v = 0.0;
+                if (AsciiTableImportFilter::parseGroupedNumber(text.constData(), text.size(), false,
+                                                               v)) {
+                    *warnings << AsciiTableImportFilter::undecidedGroupsNotice(
+                            t->colLabel(dstCol), grouped.at(c).first, text);
+                    break;
                 }
             }
         }
@@ -4777,9 +4835,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                         rawBytes, QStringLiteral("PreambleImportTmp"), absPath, QString(),
                         encodingHint, unitsRowHint, 0 /*header names, not A, B...*/));
                 if (preFt && preFt->columnCount() > 0 && preFt->rowCount() > 0) {
+                    const QStringList notices =
+                            AsciiTableImportFilter::lastImportReport().notices;
                     Table *t = createTableFromImportedColumns(d_app, preFt.get(), reqImportName,
                                                               absPath, QStringLiteral("__pre_col_"));
                     outResult = serializeTableInfo(t);
+                    if (!notices.isEmpty())
+                        outResult[QStringLiteral("warnings")] = QJsonArray::fromStringList(notices);
                     outResult[QStringLiteral("ok")] = true;
                     return true;
                 }
@@ -4875,8 +4937,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         if (reqImportName.trimmed().isEmpty() || reqImportName.trimmed() == t->name())
             t->setWindowLabel(absPath);
 
+        QStringList warnings;
         populateDelimitedRecordsIntoTable(t, records, maxCols, hasHeader, withComments,
-                                          unitsRowHint, convertNumeric, 0, 0, true, decimalComma);
+                                          unitsRowHint, convertNumeric, 0, 0, true, decimalComma,
+                                          false, &warnings);
 
         if (!hasHeader && isXy) {
             if (t->numCols() >= 1) {
@@ -4898,6 +4962,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         }
 
         outResult = serializeTableInfo(t);
+        if (!warnings.isEmpty())
+            outResult[QStringLiteral("warnings")] = QJsonArray::fromStringList(warnings);
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -7936,8 +8002,9 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const bool withComments = optionalJsonBool(params, QStringLiteral("with_comments"), false);
 
         // Same quoting rule as Table::exportASCII (also quotes "Al,Zn" with separator ", ").
-        auto quoteField = [&sep](const QString &field) -> QString {
-            return Table::quoteCsvField(field, sep);
+        auto quoteField = [&sep](const QStringList &line, const QString &field) -> QString {
+            return line.isEmpty() ? Table::quoteFirstCsvField(field, sep)
+                                  : Table::quoteCsvField(field, sep);
         };
         const QString noNumber = Table::emptyNumericCsvField(sep);
 

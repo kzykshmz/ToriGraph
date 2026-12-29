@@ -4442,6 +4442,7 @@ class Session:
             numeric=numeric,
             **kwargs,
         )
+        _emit_warnings(res)
         return TableProxy(self, res["name"])
 
     def paste_tsv(
