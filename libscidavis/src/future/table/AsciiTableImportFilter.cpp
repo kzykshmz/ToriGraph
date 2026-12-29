@@ -5818,10 +5818,7 @@ bool AsciiTableImportFilter::looksLikeUnitCell(const QString &cell, QString *out
     return !cleaned.isEmpty() && isLikelyScientificUnit(cleaned);
 }
 
-namespace {
-//! Same text as one of the labels below, or a text with a number at the same place ("A1" / "A12",
-//! "2024-01-05" / "2024-01-06"). A name above its column ("Alloy" / "A") does not read like that.
-bool readsLikeLabel(const QString &cell, const QStringList &labels)
+bool AsciiTableImportFilter::readsLikeLabel(const QString &cell, const QStringList &labels)
 {
     auto shape = [](const QString &s) {
         QString out;
@@ -5843,7 +5840,6 @@ bool readsLikeLabel(const QString &cell, const QStringList &labels)
     }
     return false;
 }
-} // namespace
 
 AsciiTableImportFilter::RowBelowNames AsciiTableImportFilter::classifyRowBelowNames(
         const QStringList &cells, const QVector<bool> &isNumber,

@@ -4867,6 +4867,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         outResult[QStringLiteral("empty_sheets")] = emptyArr;
         outResult[QStringLiteral("summary")] = res.summary;
         outResult[QStringLiteral("workbook")] = res.workbook;
+        if (!res.warnings.isEmpty())
+            outResult[QStringLiteral("warnings")] = QJsonArray::fromStringList(res.warnings);
         return true;
     }
     if (method == QStringLiteral("app.import_opj")) {

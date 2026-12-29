@@ -4491,6 +4491,7 @@ class Session:
         res = self.call(
             "app.import_xlsx", path=_abs_path(path), sheet=(sheet or ""), workbook=bool(workbook)
         )
+        _emit_warnings(res)
         return [TableProxy(self, str(n)) for n in res.get("tables", [])]
 
     def new_workbook(
