@@ -63,6 +63,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <numeric>
 
@@ -134,6 +135,19 @@ double adaptiveSimpsonRec(const F &f, double a, double b, double fa, double fm, 
         return left + right + delta / 15.0;
     return adaptiveSimpsonRec(f, a, m, fa, flm, fm, left, 0.5 * eps, depth - 1)
             + adaptiveSimpsonRec(f, m, b, fm, frm, fb, right, 0.5 * eps, depth - 1);
+}
+
+//! Noise of evenly spaced values, from the median size of their 4th differences (a smooth curve
+//! has almost none).
+double noiseLevel(const std::vector<double> &y)
+{
+    if (y.size() < 5)
+        return 0.0;
+    std::vector<double> d4(y.size() - 4, 0.0);
+    for (size_t i = 0; i + 4 < y.size(); ++i)
+        d4[i] = std::abs(y[i] - 4.0 * y[i + 1] + 6.0 * y[i + 2] - 4.0 * y[i + 3] + y[i + 4]);
+    std::nth_element(d4.begin(), d4.begin() + ptrdiff_t(d4.size() / 2), d4.end());
+    return d4[d4.size() / 2] / (0.6745 * std::sqrt(70.0));
 }
 
 // Integrates f over [a, b] split into nPieces fixed sub-intervals (so narrow features are never
@@ -1458,71 +1472,76 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
         double height;
         double fwhmIdx;
     };
-    std::vector<PeakCand> cands;
-    for (size_t j = 1; j + 1 < n; ++j) {
-        if (y_smooth[j] >= y_smooth[j - 1] && y_smooth[j] >= y_smooth[j + 1]
-            && (y_smooth[j] > y_smooth[j - 1] || y_smooth[j] > y_smooth[j + 1])) {
-            size_t rawIdx = j;
-            if (d_y[j - 1] > d_y[rawIdx])
-                rawIdx = j - 1;
-            if (d_y[j + 1] > d_y[rawIdx])
-                rawIdx = j + 1;
+    auto extrema = [&](double minHeight, double minProm) {
+        std::vector<PeakCand> found;
+        for (size_t j = 1; j + 1 < n; ++j) {
+            if (y_smooth[j] >= y_smooth[j - 1] && y_smooth[j] >= y_smooth[j + 1]
+                && (y_smooth[j] > y_smooth[j - 1] || y_smooth[j] > y_smooth[j + 1])) {
+                size_t rawIdx = j;
+                if (d_y[j - 1] > d_y[rawIdx])
+                    rawIdx = j - 1;
+                if (d_y[j + 1] > d_y[rawIdx])
+                    rawIdx = j + 1;
 
-            double h = d_y[rawIdx] - y0;
-            if (h >= minProminenceRatio * span) {
-                double min_left = y_smooth[j];
-                for (int k = int(j) - 1; k >= 0; --k) {
-                    if (y_smooth[k] > y_smooth[j])
-                        break;
-                    min_left = std::min(min_left, y_smooth[k]);
+                double h = d_y[rawIdx] - y0;
+                if (h >= minHeight) {
+                    double min_left = y_smooth[j];
+                    for (int k = int(j) - 1; k >= 0; --k) {
+                        if (y_smooth[k] > y_smooth[j])
+                            break;
+                        min_left = std::min(min_left, y_smooth[k]);
+                    }
+                    double min_right = y_smooth[j];
+                    for (size_t k = j + 1; k < n; ++k) {
+                        if (y_smooth[k] > y_smooth[j])
+                            break;
+                        min_right = std::min(min_right, y_smooth[k]);
+                    }
+                    double prom = y_smooth[j] - std::max(min_left, min_right);
+                    if (prom >= minProm)
+                        found.push_back({ rawIdx, prom, h, localFwhmIdx(y_smooth, y0, j) });
                 }
-                double min_right = y_smooth[j];
-                for (size_t k = j + 1; k < n; ++k) {
-                    if (y_smooth[k] > y_smooth[j])
-                        break;
-                    min_right = std::min(min_right, y_smooth[k]);
+            }
+            if (d_negative_peaks_allowed && y_smooth[j] <= y_smooth[j - 1]
+                && y_smooth[j] <= y_smooth[j + 1]
+                && (y_smooth[j] < y_smooth[j - 1] || y_smooth[j] < y_smooth[j + 1])) {
+                size_t rawIdx = j;
+                if (d_y[j - 1] < d_y[rawIdx])
+                    rawIdx = j - 1;
+                if (d_y[j + 1] < d_y[rawIdx])
+                    rawIdx = j + 1;
+
+                double depth = y0 - d_y[rawIdx];
+                if (depth >= minHeight) {
+                    double max_left = y_smooth[j];
+                    for (int k = int(j) - 1; k >= 0; --k) {
+                        if (y_smooth[k] < y_smooth[j])
+                            break;
+                        max_left = std::max(max_left, y_smooth[k]);
+                    }
+                    double max_right = y_smooth[j];
+                    for (size_t k = j + 1; k < n; ++k) {
+                        if (y_smooth[k] < y_smooth[j])
+                            break;
+                        max_right = std::max(max_right, y_smooth[k]);
+                    }
+                    double prom = std::min(max_left, max_right) - y_smooth[j];
+                    if (prom >= minProm)
+                        found.push_back({ rawIdx, prom, depth, localFwhmIdx(y_smooth, y0, j) });
                 }
-                double prom = y_smooth[j] - std::max(min_left, min_right);
-                if (prom >= 0.35 * minProminenceRatio * span)
-                    cands.push_back({ rawIdx, prom, h, localFwhmIdx(y_smooth, y0, j) });
             }
         }
-        if (d_negative_peaks_allowed && y_smooth[j] <= y_smooth[j - 1]
-            && y_smooth[j] <= y_smooth[j + 1]
-            && (y_smooth[j] < y_smooth[j - 1] || y_smooth[j] < y_smooth[j + 1])) {
-            size_t rawIdx = j;
-            if (d_y[j - 1] < d_y[rawIdx])
-                rawIdx = j - 1;
-            if (d_y[j + 1] < d_y[rawIdx])
-                rawIdx = j + 1;
+        std::sort(found.begin(), found.end(), [span](const PeakCand &a, const PeakCand &b) {
+            if (std::abs(a.prom - b.prom) > 1e-12 * span)
+                return a.prom > b.prom;
+            return a.height > b.height;
+        });
+        return found;
+    };
+    std::vector<PeakCand> cands =
+            extrema(minProminenceRatio * span, 0.35 * minProminenceRatio * span);
 
-            double depth = y0 - d_y[rawIdx];
-            if (depth >= minProminenceRatio * span) {
-                double max_left = y_smooth[j];
-                for (int k = int(j) - 1; k >= 0; --k) {
-                    if (y_smooth[k] < y_smooth[j])
-                        break;
-                    max_left = std::max(max_left, y_smooth[k]);
-                }
-                double max_right = y_smooth[j];
-                for (size_t k = j + 1; k < n; ++k) {
-                    if (y_smooth[k] < y_smooth[j])
-                        break;
-                    max_right = std::max(max_right, y_smooth[k]);
-                }
-                double prom = std::min(max_left, max_right) - y_smooth[j];
-                if (prom >= 0.35 * minProminenceRatio * span)
-                    cands.push_back({ rawIdx, prom, depth, localFwhmIdx(y_smooth, y0, j) });
-            }
-        }
-    }
-
-    std::sort(cands.begin(), cands.end(), [span](const PeakCand &a, const PeakCand &b) {
-        if (std::abs(a.prom - b.prom) > 1e-12 * span)
-            return a.prom > b.prom;
-        return a.height > b.height;
-    });
-
+    double typical = fallbackFwhmIdx;
     {
         // Candidates whose width could not be measured take the median of the measured ones.
         std::vector<double> ws;
@@ -1530,7 +1549,6 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
             if (c.fwhmIdx > 0.0)
                 ws.push_back(c.fwhmIdx);
         }
-        double typical = fallbackFwhmIdx;
         if (!ws.empty()) {
             std::nth_element(ws.begin(), ws.begin() + long(ws.size() / 2), ws.end());
             typical = ws[ws.size() / 2];
@@ -1572,8 +1590,40 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
             residual[i] = std::max(0.0, residual[i] - h * std::exp(-0.5 * d * d));
         }
     };
+    // Height of the data at every chosen peak, for the size of its tails.
+    std::vector<double> chosenHeight;
+    for (const auto &sel : chosen)
+        chosenHeight.push_back(residual[sel.idx]);
     for (const auto &sel : chosen)
         subtractFromResidual(sel.idx, sel.fwhmIdx);
+
+    // Separate extrema below the threshold that stand out from the noise around them. They come
+    // before a residual that is no more than what a Lorentz tail, or a top displaced by noise,
+    // leaves beside a peak: a strong peak was split in two there, and a weak one left out.
+    std::vector<PeakCand> weak;
+    if (int(chosen.size()) < targetPeaks) {
+        const double floorHeight = 0.1 * minProminenceRatio * span;
+        for (PeakCand &c : extrema(floorHeight, floorHeight)) {
+            const size_t from = c.idx > 25 ? c.idx - 25 : 0;
+            const size_t to = std::min(n, c.idx + 26);
+            const std::vector<double> around(d_y.begin() + ptrdiff_t(from),
+                                             d_y.begin() + ptrdiff_t(to));
+            if (c.prom < 5.0 * noiseLevel(around))
+                continue;
+            if (!(c.fwhmIdx > 0.0))
+                c.fwhmIdx = typical;
+            weak.push_back(c);
+        }
+    }
+    auto isTailOfChosen = [&](size_t i, double value) {
+        double tails = 0.0;
+        for (size_t k = 0; k < chosen.size(); ++k) {
+            const double d = (double(i) - double(chosen[k].idx)) / std::max(1.0, chosen[k].fwhmIdx);
+            tails += chosenHeight[k]
+                    * (1.0 / (1.0 + 4.0 * d * d) - 0.5 * std::exp(-4.0 * M_LN2 * d * d));
+        }
+        return value <= tails;
+    };
 
     while (int(chosen.size()) < targetPeaks) {
         size_t bestIdx = 0;
@@ -1598,7 +1648,22 @@ bool MultiPeakFit::seedPeaksFromCenters(const std::vector<double> &pickedCenters
         double w = (bestVal > 0.0) ? localFwhmIdx(residual, 0.0, bestIdx) : 0.0;
         if (!(w > 0.0))
             w = fallbackFwhmIdx;
+        if (!weak.empty() && isTailOfChosen(bestIdx, bestVal)) {
+            const auto separate =
+                    std::find_if(weak.begin(), weak.end(), [&](const PeakCand &c) {
+                        return std::all_of(chosen.begin(), chosen.end(),
+                                           [&](const ChosenPeak &sel) {
+                                               return farEnough(c.idx, c.fwhmIdx, sel.idx,
+                                                                sel.fwhmIdx);
+                                           });
+                    });
+            if (separate != weak.end()) {
+                bestIdx = separate->idx;
+                w = separate->fwhmIdx;
+            }
+        }
         chosen.push_back({ bestIdx, d_x[bestIdx], false, w });
+        chosenHeight.push_back(std::abs(d_y[bestIdx] - y0));
         subtractFromResidual(bestIdx, w);
     }
 
