@@ -213,7 +213,7 @@ In the GUI use **Analysis → Nonlinear Curve Fit...** (`Ctrl+Y`) and **Analysis
 | Equation | write the equation on the graph (polynomial) | `show_legend` | `False` | `show_legend=True` |
 | X range | points to use (linear and nonlinear fit); one limit is enough | `x_min`, `x_max` | all | `x_min=0.1, x_max=0.5` |
 | Weighting | weight of each point (see below) | `weighting` | `"instrumental"` with error bars, otherwise `"none"` | `weighting="none"` |
-| Weight column | column with weights or errors | `weight_col` | none | `weight_col="SD"` |
+| Weight column | column with weights or errors; give `weighting` as well | `weight_col` | none | `weighting="instrumental", weight_col="SD"` |
 | Scale Errors | multiply the standard errors by √(χ²/DoF) | `scale_errors` | on without weights, off with weights | `scale_errors=True` |
 
 | `weighting` | Name in the GUI | Weight |

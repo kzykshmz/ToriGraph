@@ -141,7 +141,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | メソッド | 働き |
 |---|---|
 | `app.plot_xy(table, x_col, y_cols, y_err_col, x_err_col, style="line_symbol", graph_name, *, x, y, y_err, y_err_cols, title, xlabel, ylabel, xlim, ylim, color, lw, ls, marker, ms, bar_gap, symbol_skip)`<br><sub>plot.xy</sub> | XY グラフ。種類は `style` で選ぶ。`style`：`line`、`scatter`、`line_symbol`、`spline`、`vertical_bars`、`horizontal_bars`、`area`、`vertical_steps`、`horizontal_steps`、`drop_lines`。`xlim` と `ylim` は `(最小, 最大)` で指定し、データを変えても残る（[軸の範囲](#軸の範囲)） |
-| `app.plot_stacked_bars(table, x_col, y_cols, horizontal=False, bar_gap=25, graph_name, *, percent_100=False, legend=True)`<br><sub>plot.stacked_bars</sub> | 積み上げ棒。`percent_100=True` で 100 % 積み上げになり、軸は 0〜100 %、凡例は枠の右側に付く。それ以外では、凡例の場所を空けるために値の軸が長めになり、大きい凡例だけが枠の外に出る。範囲を決めたいときは `g.set_axis` で指定する |
+| `app.plot_stacked_bars(table, x_col, y_cols, horizontal=False, bar_gap=25, graph_name, *, percent_100=False, legend=True, y_err_col, y_err_cols)`<br><sub>plot.stacked_bars</sub> | 積み上げ棒。`percent_100=True` で 100 % 積み上げになり、軸は 0〜100 %、凡例は枠の右側に付く。それ以外では、凡例の場所を空けるために値の軸が長めになり、大きい凡例だけが枠の外に出る。範囲を決めたいときは `g.set_axis` で指定する。`y_err_cols` には、系列ごとの誤差の列（ないものは `None`）をリストで渡す |
 | `g.add_curve(table, y_col, x_col, style="line_symbol", right_axis=False, layer, *, color, lw, ls, marker, ms, symbol_skip)`<br><sub>plot.add_curve</sub> | 既存のグラフに曲線を足す。`right_axis=True` で右 Y 軸（カラーバーが右にあるグラフでは使えない） |
 | `g.remove_curve(curve, layer)`<br><sub>plot.remove_curve</sub> | 曲線を消す |
 | `g.add_error_bars(table_or_err_col, curve, err_col, direction="y", *, table, layer)`<br><sub>plot.add_error_bars</sub> | 数値の列からエラーバーを付ける。`direction`：`x`、`y` |

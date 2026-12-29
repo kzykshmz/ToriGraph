@@ -213,7 +213,7 @@ GUI は **解析 → 非線形曲線フィット...**（`Ctrl+Y`）と **解析 
 | 式の表示 | グラフに式を書く（多項式） | `show_legend` | `False` | `show_legend=True` |
 | X の範囲 | 使う点の範囲（線形・非線形フィット）。片方だけでもよい | `x_min`, `x_max` | 全体 | `x_min=0.1, x_max=0.5` |
 | 重み | 点ごとの重み（下の表） | `weighting` | エラーバーがあれば `"instrumental"`、なければ `"none"` | `weighting="none"` |
-| 重みの列 | 重みや誤差の入った列 | `weight_col` | なし | `weight_col="SD"` |
+| 重みの列 | 重みや誤差の入った列。`weighting` も一緒に指定する | `weight_col` | なし | `weighting="instrumental", weight_col="SD"` |
 | 誤差のスケーリング | 標準誤差に √(χ²/自由度) を掛ける | `scale_errors` | 重みなしでは掛け、重みありでは掛けない | `scale_errors=True` |
 
 | `weighting` | GUI での名前 | 重み |
