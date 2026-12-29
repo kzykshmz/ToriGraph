@@ -648,3 +648,177 @@ def test_kaplan_meier_leaves_out_rows_with_an_unknown_status(tg_app):
     )
     assert got["log_rank_p"] == pytest.approx(want["log_rank_p"], rel=1e-9)
     assert "1" in got["notice"] and "notice" not in want
+
+
+# --------------------------------------------------------------------------------------------------
+# Values far from zero: the text shows the digits that the spread of the data makes meaningful
+# --------------------------------------------------------------------------------------------------
+
+
+def _offset_table(app):
+    rng = random.Random(5)
+    a = [101325.4 + rng.gauss(0, 0.5) for _ in range(20)]
+    b = [101326.3 + rng.gauss(0, 0.5) for _ in range(20)]
+    return _table(
+        app,
+        "Off",
+        A=a,
+        B=b,
+        C=[v + 0.4 for v in reversed(a)],
+        X=[v - 101320.0 + rng.gauss(0, 0.05) for v in a],
+        Low=[rng.gauss(0, 0.2) for _ in range(20)],
+        S=[0.0] * 10 + [1.0] * 10,
+        P=a[:10] + b[:10],
+    )
+
+
+OFFSET_CASES = {
+    "normality": lambda app, t: app.normality(t, "A"),
+    "normality_callout": lambda app, t: app.normality(t, "A", graph=app.plot_histogram(t, ["A"]).name),
+    "anova": lambda app, t: app.anova_oneway(t, ["A", "B", "C"]),
+    "roc": lambda app, t: app.roc(t, "S", ["P"]),
+    "bland_altman": lambda app, t: app.bland_altman(t, "A", "Low"),
+    "passing_bablok": lambda app, t: app.passing_bablok(t, "X", "A"),
+    "weibull": lambda app, t: app.weibull(t, "A"),
+    "weibull_mle": lambda app, t: app.weibull(t, "A", mle=True),
+    "weibull_three": lambda app, t: app.weibull(t, "A", three_param=True),
+    "gumbel": lambda app, t: app.probability_plot(t, "A", distribution="gumbel", return_period=100),
+    "lognormal": lambda app, t: app.probability_plot(t, "A", distribution="lognormal"),
+}
+
+
+@pytest.mark.parametrize("name", OFFSET_CASES)
+def test_statistics_texts_keep_the_digits_of_data_far_from_zero(tg_app, tmp_path, name):
+    """The mean 101325.4 with an SD of 0.5 was written 1.0133e+05: 5 Pa off, ten times the SD."""
+    tg_app.new_project(force=True)
+    OFFSET_CASES[name](tg_app, _offset_table(tg_app))
+    path = tmp_path / "offset.sciprj"
+    tg_app.save_project(str(path))
+    log = re.search(r"<log>(.*?)</log>", path.read_text(encoding="utf-8"), re.S)
+    shown = [log.group(1) if log else ""]
+    for w in tg_app.list_windows():
+        if w["type"] == "MultiLayer":
+            for layer in tg_app.graph(w["name"]).inspect()["layers"]:
+                shown += [m["text"] for m in layer.get("text_markers", [])]
+        elif w["type"] == "Table" and w["name"] != "Off":
+            for cells in tg_app.table(w["name"]).get_data_dict().values():
+                shown += [c for c in cells if isinstance(c, str)]
+    values = [m for s in shown for m in re.findall(r"\d+(?:\.\d+)?(?:e[+-]\d+)?", s) if 9e4 < float(m) < 1.1e5]
+    assert values, shown
+    assert not [v for v in values if not re.fullmatch(r"\d{5,6}\.\d+", v)], shown
+
+
+# --------------------------------------------------------------------------------------------------
+# Column names of fit results after a statistics command
+# --------------------------------------------------------------------------------------------------
+
+
+def test_a_statistics_command_does_not_rename_the_columns_of_fit_results(tg_app):
+    """In Japanese "Value" was "\u5024" before the first statistics command and "\u6e2c\u5b9a\u5024" after it."""
+    tg_app.new_project(force=True)
+    tg_app.set_language("ja")
+    rng = random.Random(2)
+    x = [i / 6 for i in range(60)]
+    t = _table(
+        tg_app,
+        "Decay",
+        x=x,
+        a=[5 * math.exp(-v / 2) + 1 + rng.gauss(0, 0.02) for v in x],
+        b=[3 * math.exp(-v / 2) + 1 + rng.gauss(0, 0.02) for v in x],
+    )
+    g = tg_app.plot_xy(t, "x", ["a", "b"]).name
+    paired = tg_app.paired_plot(t, "a", "b")
+
+    def long_names(table):
+        return [c["long_name"] for c in tg_app.table(table).info()["columns"]]
+
+    res = tg_app.fit_global(graph=g, model="ExpDec1", shared_params=["t"])
+    names = [c["name"] for c in tg_app.table(res["summary_table"]).info()["columns"]]
+    assert "\u5024" in names and "\u6e2c\u5b9a\u5024" not in names, names
+    before = {w["name"] for w in tg_app.list_windows()}
+    tg_app.fit_piecewise(2, graph=g, curve=0)
+    new = [w["name"] for w in tg_app.list_windows() if w["type"] == "Table" and w["name"] not in before]
+    assert new and all("\u6e2c\u5b9a\u5024" not in long_names(w) for w in new), [long_names(w) for w in new]
+    # the measured values on the axis of the paired plot keep their title
+    title = [
+        layer["axes"]["y"]["title"]
+        for w in tg_app.list_windows()
+        if w["type"] == "MultiLayer" and w["name"] != g
+        for layer in tg_app.graph(w["name"]).info()["layers"]
+    ]
+    assert "\u6e2c\u5b9a\u5024" in title, (title, paired)
+
+
+# --------------------------------------------------------------------------------------------------
+# Histograms of several columns
+# --------------------------------------------------------------------------------------------------
+
+
+def _hist(app, name):
+    layer = app.graph(name).inspect()["layers"][0]
+    return [(c["points"], c["x_min"], c["x_max"], c["y_max"]) for c in layer["curves"]]
+
+
+def _widths(app, name):
+    return [(hi - lo) / (n - 1) for n, lo, hi, _ in _hist(app, name)]
+
+
+def test_histograms_in_one_graph_share_the_bin_width(tg_app, tmp_path):
+    """Bins of 0.5 and of 1 side by side: the second of two equal samples looked twice as frequent."""
+    tg_app.new_project(force=True)
+    rng = random.Random(1)
+    a = [rng.gauss(0, 1) for _ in range(500)]
+    b = [rng.gauss(2, 1.3) for _ in range(500)]
+    t = _table(tg_app, "Two", A=a, B=b)
+    alone = [_widths(tg_app, tg_app.plot_histogram(t, [c]).name)[0] for c in "AB"]
+    assert alone[0] != pytest.approx(alone[1])  # the case of this test: the columns alone differ
+    g = tg_app.plot_histogram(t, ["A", "B"])
+    both = _hist(tg_app, g.name)
+    assert _widths(tg_app, g.name) == [pytest.approx(min(alone))] * 2
+    path = tmp_path / "two.sciprj"
+    tg_app.save_project(str(path))
+    tg_app.open_project(str(path), force=True)
+    assert _hist(tg_app, g.name) == [pytest.approx(c) for c in both]
+    # new data in one column: still one width
+    tg_app.table("Two").set_column("B", [3 * v for v in b])
+    widths = _widths(tg_app, g.name)
+    assert widths[0] == pytest.approx(widths[1])
+    # the histogram that stays alone has its own bins again
+    tg_app.graph(g.name).remove_curve(1)
+    assert _widths(tg_app, g.name) == [pytest.approx(alone[0])]
+
+
+# --------------------------------------------------------------------------------------------------
+# Tilted names of the groups
+# --------------------------------------------------------------------------------------------------
+
+GROUP_NAMES = {
+    "short": ["As-received", "T6 120 C 24 h", "T73 over-aged", "H-charged T6", "H-charged T73", "Re-aged"],
+    "long": [f"Long group name {i}" for i in range(1, 7)],
+}
+GROUP_PLOTS = {
+    "box": lambda app, names, data: app.plot_box(app.create_table(data=data), names),
+    "violin": lambda app, names, data: app.plot_violin(app.create_table(data=data), names),
+    "bars": lambda app, names, data: app.plot_bars(app.create_table(data={"m": names, "v": [3.0, 1, 2, 4, 5, 6]})),
+    "line": lambda app, names, data: app.plot_xy(app.create_table(data={"m": names, "v": [3.0, 1, 2, 4, 5, 6]})),
+}
+
+
+@pytest.mark.parametrize("names", GROUP_NAMES)
+@pytest.mark.parametrize("plot", GROUP_PLOTS)
+def test_the_first_tilted_group_name_is_inside_the_page(tg_app, tmp_path, plot, names):
+    """"As-received" began outside the page: "s-received" on the screen and in every export."""
+    image = pytest.importorskip("PIL.Image")
+    tg_app.new_project(force=True)
+    rng = random.Random(3)
+    data = {n: [rng.gauss(400 + 20 * i, 15) for _ in range(20)] for i, n in enumerate(GROUP_NAMES[names])}
+    g = GROUP_PLOTS[plot](tg_app, GROUP_NAMES[names], data)
+    for w in g.diagnose_layout():
+        if w["code"] == "TICK_LABEL_CLIPPED":  # also reported for the empty corner of a turned label
+            assert w["details"]["reason"] == "clipped"
+            assert w["details"]["bbox_px"][0] >= w["details"]["clip_px"][0] - 1, w
+    path = tmp_path / "groups.png"
+    g.export(str(path), dpi=150)
+    with image.open(path) as img:
+        gray = img.convert("L")
+        assert min(gray.crop((0, 0, 2, gray.height)).getdata()) > 200

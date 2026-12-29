@@ -2135,8 +2135,13 @@ void registerStylePresetTranslationsOnce()
     reg("Presets...", "プリセット...");
     reg("Graph Style Preset Manager", "グラフスタイルプリセット管理");
     reg("Apply Preset: %1", "プリセットを適用: %1");
-    reg("Built-in", "組み込み");
-    reg("Custom", "ユーザー");
+    // Words that other dialogs use too: only for the list of the presets.
+    auto regTag = [](const char *en, const char *ja) {
+        ToriGraphFullJapaneseTranslator::registerContextTranslation(
+                QStringLiteral("StylePresets"), QString::fromUtf8(en), QString::fromUtf8(ja));
+    };
+    regTag("Built-in", "組み込み");
+    regTag("Custom", "ユーザー");
     reg("New", "新規追加");
     reg("From Current Graph", "現在のグラフから作成");
     reg("Duplicate", "複製");
@@ -3541,8 +3546,10 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     };
 
     auto presetListLabel = [&](const GraphStylePresetSpec &s) -> QString {
-        const QString tag = s.builtIn ? QObject::tr("Built-in")
-                : (s.readOnly ? QObject::tr("Shared") : QObject::tr("Custom"));
+        const QString tag = s.builtIn
+                ? QCoreApplication::translate("StylePresets", "Built-in")
+                : (s.readOnly ? QObject::tr("Shared")
+                              : QCoreApplication::translate("StylePresets", "Custom"));
         return QStringLiteral("[%1]  %2").arg(tag, displayPresetName(s));
     };
 

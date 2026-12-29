@@ -721,7 +721,9 @@ static void registerGadgetFloatingBarStringsOnce()
     reg("Stamp", "注記貼付");
     reg("Sync Layers", "全レイヤ同期");
     reg("Snap Mode", "スナップ方法");
-    reg("Mask", "マスク確定");
+    // The word alone: "Mask" of the other buttons stays as it is.
+    ToriGraphFullJapaneseTranslator::registerContextTranslation(
+            QStringLiteral("OriginGadgets"), QStringLiteral("Mask"), QString::fromUtf8("マスク確定"));
     reg("Unmask", "マスク解除");
 }
 
@@ -2507,13 +2509,13 @@ void RoiGadgetTool::recalculate()
                                  .arg(curve->title().text())
                                  .arg(n)
                                  .arg(tr("Mean"))
-                                 .arg(meanY, 0, 'g', 6)
+                                 .arg(meanY, 0, 'g', Fit::digitsForError(meanY, sd, 6))
                                  .arg(tr("SD"))
                                  .arg(sd, 0, 'g', 6)
                                  .arg(tr("Min"))
-                                 .arg(minY, 0, 'g', 6)
+                                 .arg(minY, 0, 'g', Fit::digitsForError(minY, sd, 6))
                                  .arg(tr("Max"))
-                                 .arg(maxY, 0, 'g', 6);
+                                 .arg(maxY, 0, 'g', Fit::digitsForError(maxY, sd, 6));
         break;
     }
 
@@ -2980,10 +2982,12 @@ void RoiGadgetTool::recalculate()
             d_summary_text = QString("%1 [%2]\nEC50 = %3, R² = %4\nA1 = %5, A2 = %6")
                                      .arg(tr("Quick Sigmoidal"))
                                      .arg(curve->title().text())
-                                     .arg(ec50, 0, 'g', 6)
+                                     .arg(ec50, 0, 'g', Fit::digitsForError(ec50, seEc50, 6))
                                      .arg(r2, 0, 'f', 5)
-                                     .arg(p[0], 0, 'g', 5)
-                                     .arg(p[1], 0, 'g', 5);
+                                     .arg(p[0], 0, 'g',
+                                          Fit::digitsForError(p[0], se.empty() ? 0.0 : se[0], 5))
+                                     .arg(p[1], 0, 'g',
+                                          Fit::digitsForError(p[1], se.size() > 1 ? se[1] : 0.0, 5));
             d_output_metrics << qMakePair(QString("Converged"), sigConv == 0 ? 1.0 : 0.0);
             if (sigConv != 0)
                 d_summary_text += QStringLiteral("\n") + quickFitConvergenceMessage(sigConv);

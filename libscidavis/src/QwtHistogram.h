@@ -55,6 +55,10 @@ public:
     double binWidthForDrawing() const;
 
     virtual bool loadData();
+    //! Gives all histograms of \a plot with automatic bins one bin width and one grid of edges:
+    //! the counts of bars of different width cannot be compared.
+    static void shareAutoBins(QwtPlot *plot);
+    bool sharesAutoBins() const { return d_autoBin && d_shared_step > 0.0; }
     void initData(const QVector<double> &Y, int size);
     //! The points are histogram bins, not table rows: no point maps to a row (point editing
     //! tools must not write to the table).
@@ -69,8 +73,12 @@ private:
     void draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap, int from,
               int to) const;
 
+    bool loadBins();
+
     bool d_autoBin;
     double d_bin_size, d_begin, d_end;
+    double d_auto_step; //!< automatic bin width of these data (0: all equal, -1: no data)
+    double d_shared_step; //!< automatic bin width shared with other histograms (0: own)
 
     //! Variables storing statistical information
     double d_mean, d_standard_deviation, d_min, d_max;

@@ -3383,7 +3383,9 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
             statsSheet->column(3)->setValueAt(k, sd);
             statsSheet->column(4)->setValueAt(k, sem);
             statsSheet->column(5)->setTextAt(
-                    k, QStringLiteral("%1 .. %2").arg(gd.minV, 0, 'g', 4).arg(gd.maxV, 0, 'g', 4));
+                    k, QStringLiteral("%1 .. %2")
+                               .arg(gd.minV, 0, 'g', Fit::digitsForError(gd.minV, sd, 4))
+                               .arg(gd.maxV, 0, 'g', Fit::digitsForError(gd.maxV, sd, 4)));
         }
         const int rModel = K + 1;
         statsSheet->column(0)->setTextAt(rModel, QObject::tr("ANOVA: Model (Between)"));
@@ -3417,7 +3419,7 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
             msg += QStringLiteral("  %1: N=%2, Mean=%3, SD=%4\n")
                            .arg(gd.displayLabel)
                            .arg(int(gd.vals.size()))
-                           .arg(gd.mean, 0, 'g', 5)
+                           .arg(gd.mean, 0, 'g', Fit::digitsForError(gd.mean, sd, 5))
                            .arg(sd, 0, 'g', 5);
         }
         msg += QStringLiteral("  Model(df=%1, SS=%2, MS=%3, F=%4, p=%5), Error(df=%6, SS=%7, MS=%8)\n")
@@ -3741,11 +3743,17 @@ MultiLayer *GraphStatsAndSurfaceFit::plotROCCurve(ApplicationWindow *app, Table 
         applyArialGraphFonts(g);
         g->replot();
 
+        double scoreMean = 0.0, scoreVar = 0.0;
+        for (const Obs &o : obs)
+            scoreMean += o.score / double(obs.size());
+        for (const Obs &o : obs)
+            scoreVar += (o.score - scoreMean) * (o.score - scoreMean) / double(obs.size());
+        const int cutoffDigits = Fit::digitsForError(bestCutoff, std::sqrt(scoreVar), 5);
         QString summary = QObject::tr("AUC = %1 (SE = %2)\nOptimal J = %3 @ Cutoff = %4\n(Sens = %5, Spec = %6)")
                                   .arg(auc, 0, 'f', 4)
                                   .arg(seAuc, 0, 'f', 4)
                                   .arg(bestJ, 0, 'f', 4)
-                                  .arg(bestCutoff, 0, 'g', 5)
+                                  .arg(bestCutoff, 0, 'g', cutoffDigits)
                                   .arg(bestTPR, 0, 'f', 3)
                                   .arg(1.0 - bestFPR, 0, 'f', 3);
         if (g->isLegendVisible())
@@ -5243,7 +5251,7 @@ QString normalityCallout(const QString &colName, const GraphStatsAndSurfaceFit::
                        "KS D = %7, AD A*2 = %8")
             .arg(colName)
             .arg(res.n)
-            .arg(res.mean, 0, 'g', 5)
+            .arg(res.mean, 0, 'g', Fit::digitsForError(res.mean, res.sd, 5))
             .arg(res.sd, 0, 'g', 5)
             .arg(res.shapiroWilkW, 0, 'f', 4)
             .arg((res.n > kShapiroMaxExactN ? QStringLiteral("~") : QString())
@@ -5354,7 +5362,7 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
         // The mean and the SD stand in the text: the columns hold test statistics and p only.
         repTbl->column(0)->setTextAt(0, QObject::tr("Sample Summary (N=%1, Mean=%2, SD=%3)")
                                                 .arg(n)
-                                                .arg(mean, 0, 'g', 6)
+                                                .arg(mean, 0, 'g', Fit::digitsForError(mean, sd, 6))
                                                 .arg(sd, 0, 'g', 5));
         repTbl->column(1)->setInvalid(0, true);
         repTbl->column(2)->setInvalid(0, true);
@@ -5595,9 +5603,12 @@ MultiLayer *GraphStatsAndSurfaceFit::plotBlandAltman(ApplicationWindow *app, Tab
                 label->anchorToObject(xHi, y, Legend::ObjectAnchor::HorizontalLine,
                                       QPoint(1, below));
         };
-        nameLine(meanBias, QObject::tr("Mean = %1").arg(meanBias, 0, 'g', 5), biasColor, -1);
-        nameLine(loaUpper, QObject::tr("+1.96 SD = %1").arg(loaUpper, 0, 'g', 5), loaColor, -1);
-        nameLine(loaLower, QObject::tr("-1.96 SD = %1").arg(loaLower, 0, 'g', 5), loaColor, 1);
+        const auto number = [&](double v) {
+            return QString::number(v, 'g', Fit::digitsForError(v, loaUpper - meanBias, 5));
+        };
+        nameLine(meanBias, QObject::tr("Mean = %1").arg(number(meanBias)), biasColor, -1);
+        nameLine(loaUpper, QObject::tr("+1.96 SD = %1").arg(number(loaUpper)), loaColor, -1);
+        nameLine(loaLower, QObject::tr("-1.96 SD = %1").arg(number(loaLower)), loaColor, 1);
         settleObjectLabels(g);
     }
 
@@ -6302,7 +6313,6 @@ void registerPhase5StatsTranslationsOnce()
     reg("After Column:", "処理後列 (After):");
     reg("Use Nonparametric Wilcoxon Signed-Rank (instead of Paired t)",
         "対応のあるt検定の代わりにWilcoxon符号付順位検定を使用");
-    reg("Value", "測定値");
     reg("Correlation Type:", "相関係数の種類:");
     reg("Pearson Linear Correlation (r)", "Pearson積率相関係数 (r)");
     reg("Spearman Rank Correlation (ρ)", "Spearman順位相関係数 (ρ)");
@@ -7728,6 +7738,12 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
             auto seText = [](double v, char fmt, int prec) {
                 return std::isfinite(v) ? QString::number(v, fmt, prec) : QStringLiteral("N/A");
             };
+            const double lifeError = std::isfinite(res.scaleSigma0SE)
+                    ? res.scaleSigma0SE
+                    : std::fabs(res.b50Life - res.b10Life);
+            const auto lifeText = [lifeError](double v) {
+                return QString::number(v, 'g', Fit::digitsForError(v, lifeError, 4));
+            };
             QString summary;
             if (usedThreeParam) {
                 summary = QStringLiteral(
@@ -7738,10 +7754,10 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
                         .arg(estTag)
                         .arg(res.modulusM, 0, 'f', 2)
                         .arg(seText(res.modulusMSE, 'f', 2))
-                        .arg(res.scaleSigma0, 0, 'g', 4)
+                        .arg(lifeText(res.scaleSigma0))
                         .arg(seText(res.scaleSigma0SE, 'g', 3))
-                        .arg(res.thresholdGamma, 0, 'g', 4)
-                        .arg(res.b10Life, 0, 'g', 4)
+                        .arg(lifeText(res.thresholdGamma))
+                        .arg(lifeText(res.b10Life))
                         .arg(fitQual)
                         .arg(mFail)
                         .arg(res.censoredCount)
@@ -7755,10 +7771,10 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
                         .arg(estTag)
                         .arg(res.modulusM, 0, 'f', 2)
                         .arg(seText(res.modulusMSE, 'f', 2))
-                        .arg(res.scaleSigma0, 0, 'g', 4)
+                        .arg(lifeText(res.scaleSigma0))
                         .arg(seText(res.scaleSigma0SE, 'g', 3))
-                        .arg(res.b10Life, 0, 'g', 4)
-                        .arg(res.b50Life, 0, 'g', 4)
+                        .arg(lifeText(res.b10Life))
+                        .arg(lifeText(res.b50Life))
                         .arg(fitQual)
                         .arg(mFail)
                         .arg(uStr.isEmpty() ? QString() : (QStringLiteral(" ") + uStr))
@@ -8783,7 +8799,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
         g->setScale(QwtPlot::xBottom, 0.55, 2.45, 1.0);
         g->setScale(QwtPlot::yLeft, yMin - 0.12 * ySpan, yMax + 0.28 * ySpan);
         g->setXAxisTitle(QString());
-        g->setYAxisTitle(QObject::tr("Value"));
+        g->setYAxisTitle(QCoreApplication::translate("GraphStatsAndSurfaceFit", "Value"));
         g->setTitle(QObject::tr("Paired Comparison Plot (Before-After)"));
         if (g->legend())
             g->legend()->setText(g->legendText());
@@ -10392,10 +10408,13 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
                                          pbIntercept + pbSlope * xLineMax });
                 }
                 const double ySpan = axisSpan(allMinY, allMaxY, std::max(pbMaxAbsX, pbMaxAbsY));
-                auto fmtPb = [](double v, int prec = 4) -> QString {
-                    return std::isfinite(v) ? QString::number(v, 'g', prec)
-                                            : QStringLiteral("N/A");
+                auto fmtPb = [](double v, double error, int prec = 4) -> QString {
+                    return std::isfinite(v)
+                            ? QString::number(v, 'g', Fit::digitsForError(v, error, prec))
+                            : QStringLiteral("N/A");
                 };
+                const double slopeWidth = pbSlopeHi - pbSlopeLo;
+                const double interceptWidth = pbInterceptHi - pbInterceptLo;
                 const QString boxText =
                         QStringLiteral("Passing-Bablok (n = %1)\n"
                                        "  Slope = %2 [%3, %4]\n"
@@ -10404,16 +10423,16 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
                                        "Deming (λ = %9)\n"
                                        "  Y = %10 + %11 X")
                                 .arg(n)
-                                .arg(fmtPb(pbSlope))
-                                .arg(fmtPb(pbSlopeLo))
-                                .arg(fmtPb(pbSlopeHi))
-                                .arg(fmtPb(pbIntercept))
-                                .arg(fmtPb(pbInterceptLo))
-                                .arg(fmtPb(pbInterceptHi))
-                                .arg(fmtPb(cusumP, 3))
+                                .arg(fmtPb(pbSlope, slopeWidth))
+                                .arg(fmtPb(pbSlopeLo, slopeWidth))
+                                .arg(fmtPb(pbSlopeHi, slopeWidth))
+                                .arg(fmtPb(pbIntercept, interceptWidth))
+                                .arg(fmtPb(pbInterceptLo, interceptWidth))
+                                .arg(fmtPb(pbInterceptHi, interceptWidth))
+                                .arg(fmtPb(cusumP, 0.0, 3))
                                 .arg(lambda, 0, 'g', 4)
-                                .arg(fmtPb(demIntercept))
-                                .arg(fmtPb(demSlope));
+                                .arg(fmtPb(demIntercept, demInterceptSE))
+                                .arg(fmtPb(demSlope, demSlopeSE));
                 g->setXAxisTitle(cX->name());
                 g->setYAxisTitle(cY->name());
                 g->setTitle(QString());
@@ -11420,6 +11439,9 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
     const QString label2 = c2
             ? (c2->longName().trimmed().isEmpty() ? c2->name() : c2->longName().trimmed())
             : QString();
+    const auto ciText = [&res](double v) {
+        return QString::number(v, 'g', Fit::digitsForError(v, res.ciHigh - res.meanDiff, 5));
+    };
 
     if (createSheet) {
         const int nRows = (mode == TTestTwoSample) ? 8 : 6;
@@ -11456,7 +11478,7 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
             tbl->column(2)->setValueAt(r, res.meanDiff);
             tbl->column(3)->setValueAt(r, testMean);
             tbl->column(4)->setTextAt(
-                    r, QStringLiteral("[%1, %2]").arg(res.ciLow, 0, 'g', 5).arg(res.ciHigh, 0, 'g', 5));
+                    r, QStringLiteral("[%1, %2]").arg(ciText(res.ciLow), ciText(res.ciHigh)));
             ++r;
 
             const bool rejectStudent = (res.pStudent < res.alpha);
@@ -11504,13 +11526,13 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
         msg += QStringLiteral("  %1 (N=%2, Mean=%3, SD=%4)\n")
                        .arg(label1)
                        .arg(res.n1)
-                       .arg(res.mean1, 0, 'g', 5)
+                       .arg(res.mean1, 0, 'g', Fit::digitsForError(res.mean1, res.sd1, 5))
                        .arg(res.sd1, 0, 'g', 5);
         if (mode != TTestOneSample) {
             msg += QStringLiteral("  %1 (N=%2, Mean=%3, SD=%4)\n")
                            .arg(label2)
                            .arg(res.n2)
-                           .arg(res.mean2, 0, 'g', 5)
+                           .arg(res.mean2, 0, 'g', Fit::digitsForError(res.mean2, res.sd2, 5))
                            .arg(res.sd2, 0, 'g', 5);
         }
         msg += QStringLiteral("  %1: t=%2, df=%3, p=%4, %5% CI=[%6, %7]\n")
@@ -11519,8 +11541,7 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
                        .arg(res.dfStudent, 0, 'g', 4)
                        .arg(res.pStudent, 0, 'g', 5)
                        .arg(100.0 * (1.0 - res.alpha), 0, 'f', 1)
-                       .arg(res.ciLow, 0, 'g', 5)
-                       .arg(res.ciHigh, 0, 'g', 5);
+                       .arg(ciText(res.ciLow), ciText(res.ciHigh));
         app->updateLog(msg);
     }
     return res;

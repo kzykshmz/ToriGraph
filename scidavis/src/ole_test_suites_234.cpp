@@ -16,6 +16,7 @@
 #include "Filter.h"
 #include "GraphInspectorDock.h"
 #include "GraphMiniToolbar.h"
+#include "GraphStatsAndSurfaceFit.h"
 #include "I18nJapanese.h"
 #include "ImportASCIIDialog.h"
 #include "LineDialog.h"
@@ -54,6 +55,7 @@
 #include <QPainter>
 #include <QPrinter>
 #include <QPushButton>
+#include <QStatusBar>
 #include <QTableView>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -1156,6 +1158,100 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         g->setActiveTool(new TranslateCurveTool(g, mw, TranslateCurveTool::Horizontal));
         check234(!g->zoomOn() && g->activeTool(), "234z: Zoom In stays on during Translate");
         g->disableTools();
+    }
+
+    // 234aa: a Grouped Box Plot of more than 16 groups put all values into one box without a word
+    {
+        const auto boxes = [&](int groups, int perGroup, bool text) {
+            Table *t = mw->newTable(mw->generateUniqueName(QStringLiteral("Lots234")),
+                                    groups * perGroup, 2);
+            if (text)
+                t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+            for (int r = 0; r < groups * perGroup; ++r) {
+                if (text)
+                    t->column(0)->setTextAt(r, QStringLiteral("lot %1").arg(r % groups + 1));
+                else
+                    t->setCell(r, 0, 0.5 * (r % groups));
+                t->setCell(r, 1, r % groups + 0.1 * (r / groups));
+            }
+            mw->activateSubWindow(t);
+            t->deselectAll();
+            mw->statusBar()->clearMessage();
+            mw->plotGroupedBox();
+            auto *ml = qobject_cast<MultiLayer *>(mw->activeWindow());
+            return ml && ml->activeGraph() ? ml->activeGraph()->curves() : -1;
+        };
+        const auto message = [&]() { return mw->statusBar()->currentMessage(); };
+        int n = boxes(17, 4, true);
+        check234(n == 17 && message().isEmpty(), QStringLiteral("234aa: 17 names, boxes: %1").arg(n));
+        n = boxes(20, 3, false);
+        check234(n == 20 && message().isEmpty(), QStringLiteral("234aa: 20 numbers, boxes: %1").arg(n));
+        n = boxes(30, 1, false); // the X values of a curve
+        check234(n == 1 && message().contains(QLatin1String("30")),
+                 QStringLiteral("234aa: 30 X values, boxes: %1, ").arg(n) + message());
+        n = boxes(120, 2, true);
+        check234(n == 1 && message().contains(QLatin1String("120")),
+                 QStringLiteral("234aa: 120 names, boxes: %1, ").arg(n) + message());
+    }
+
+    // 234ab: values far from zero with a small spread, 101325.4 +- 0.5: the texts said 1.0133e+05
+    {
+        const QVector<double> ys { 101325.4, 101326.1, 101324.9, 101325.7, 101325.2, 101326.3 };
+        const auto digitsLost = [](const QString &text) {
+            return text.contains(QLatin1String("e+05")) || !text.contains(QLatin1String("10132"));
+        };
+        Graph *g = graph234(mw, 1.0, 1.0, ys);
+        Table *t = dynamic_cast<DataCurve *>(g->curve(0))->table();
+        RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::RegionStats);
+        roi->setRoiRect(QRectF(0.0, 101300.0, 10.0, 50.0));
+        check234(roi->summaryText().contains(QLatin1String("101325.6"))
+                         && roi->summaryText().contains(QLatin1String("101324.9")),
+                 "234ab: Region Stats: " + roi->summaryText());
+        g->disableTools();
+
+        QString shown;
+        const auto link = QObject::connect(t, &TableView::selectionStatsChanged,
+                                           [&shown](const QString &s) { shown = s; });
+        mw->activateSubWindow(t);
+        t->deselectAll();
+        t->setCellsSelected(0, 1, 5, 1);
+        QCoreApplication::processEvents();
+        QObject::disconnect(link);
+        LocaleGuard234 loc("en_US");
+        check234(!digitsLost(shown), "234ab: selected cells: " + shown);
+
+        const bool log = mw->writeFitResultsToLog;
+        mw->writeFitResultsToLog = true;
+        const QString before = mw->logInfo;
+        const auto res = GraphStatsAndSurfaceFit::runTTest(
+                mw, t, t->colName(1), QString(), GraphStatsAndSurfaceFit::TTestOneSample);
+        mw->writeFitResultsToLog = log;
+        const QString added = mw->logInfo.mid(before.size());
+        check234(res.valid && added.contains(QLatin1String("Mean=101325.6"))
+                         && added.contains(QLatin1String("CI=[101325.04, 101326.16]")),
+                 "234ab: log of the t test: " + added);
+        check234(res.resultTable && !digitsLost(res.resultTable->column(4)->textAt(1)),
+                 "234ab: confidence interval: "
+                         + (res.resultTable ? res.resultTable->column(4)->textAt(1) : QString()));
+    }
+
+    // 234ac: words that one tool translates in its own way keep their meaning in all others
+    {
+        ToriGraphFullJapaneseTranslator t;
+        const struct { const char *context, *text, *ja; } words[] = {
+            { "NonLinearFit", "Value", "値" },
+            { "GraphStatsAndSurfaceFit", "Value", "測定値" },
+            { "FitResultTable", "Error", "標準誤差" },
+            { "ApplicationWindow", "Error", "エラー" },
+            { "GraphMiniToolbar", "Mask", "マスク" },
+            { "OriginGadgets", "Mask", "マスク確定" },
+            { "LayerDialog", "Custom", "カスタム" },
+            { "FitDialog", "Built-in", "組み込みモデル" },
+        };
+        for (const auto &w : words)
+            check234(t.translate(w.context, w.text) == QString::fromUtf8(w.ja),
+                     QStringLiteral("234ac: %1 in %2: ").arg(QLatin1String(w.text), QLatin1String(w.context))
+                             + t.translate(w.context, w.text));
     }
 
     if (g234Failures == 0)

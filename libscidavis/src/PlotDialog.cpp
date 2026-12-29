@@ -37,6 +37,7 @@
 #include "PenWidget.h"
 #include "PlotStyleLimits.h"
 #include "DataValueSpinBox.h"
+#include "Fit.h"
 #include "PatternBox.h"
 #include "SymbolBox.h"
 #include "Table.h"
@@ -2618,10 +2619,13 @@ void PlotDialog::showStatistics()
     QDateTime dt = QDateTime::currentDateTime();
     QString info = QLocale().toString(dt) + "\t" + tr("Histogram and Probabilities for") + " "
             + h->title().text() + "\n";
-    info += tr("Mean") + " = " + QString::number(h->mean()) + "\t";
+    const auto number = [h](double v) {
+        return QString::number(v, 'g', Fit::digitsForError(v, h->standardDeviation(), 6));
+    };
+    info += tr("Mean") + " = " + number(h->mean()) + "\t";
     info += tr("Standard Deviation") + " = " + QString::number(h->standardDeviation()) + "\n";
-    info += tr("Minimum") + " = " + QString::number(h->minimum()) + "\t";
-    info += tr("Maximum") + " = " + QString::number(h->maximum()) + "\t";
+    info += tr("Minimum") + " = " + number(h->minimum()) + "\t";
+    info += tr("Maximum") + " = " + number(h->maximum()) + "\t";
     info += tr("Bin Count") + " = " + QString::number(h->dataSize()) + "\n";
     info += "-------------------------------------------------------------\n";
     if (!info.isEmpty()) {

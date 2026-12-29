@@ -430,7 +430,13 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
         }
         if (d_point_colorbar_active)
             syncPointColorBar();
-        updateDerivedCurves(w, colName);
+        // New data in one histogram can change the bins that others share with it.
+        bool sharedBins = false;
+        for (int i = 0; i < n_curves; ++i) {
+            auto *h = dynamic_cast<QwtHistogram *>(plotItem(i));
+            sharedBins = sharedBins || (h && h->sharesAutoBins());
+        }
+        updateDerivedCurves(sharedBins ? nullptr : w, colName);
         updateStatReferenceLines();
         if (isPiePlot())
             updatePlot();
@@ -1268,6 +1274,12 @@ void Graph::plotPie(Table *w, const QString &name, int startRow, int endRow)
     updateScale(axesBefore);
 }
 
+void Graph::shareHistogramBins()
+{
+    QwtHistogram::shareAutoBins(d_plot);
+    updateDerivedCurves();
+}
+
 bool Graph::plotHistogram(Table *w, QStringList names, int startRow, int endRow)
 {
     if (!w)
@@ -1308,6 +1320,8 @@ bool Graph::plotHistogram(Table *w, QStringList names, int startRow, int endRow)
 
         success = true;
     }
+    if (success)
+        shareHistogramBins();
     if (success && !d_refreshing_auto_titles)
         refreshAutoAxisTitlesFromColumns();
 
@@ -2325,6 +2339,9 @@ void Graph::takeCurveItems(const QList<QwtPlotItem *> &items, TakenCurves &tc)
     // "y / MPa". Done before the legend is recorded, which the refresh may touch.
     if (tc.out && takesDataCurve)
         refreshAutoAxisTitlesAfterRemoval(true);
+    if (std::any_of(tc.curves.begin(), tc.curves.end(),
+                    [](const TakenCurve &t) { return t.type == Histogram; }))
+        shareHistogramBins();
     if (legBefore && legendMarkerID >= 0 && d_plot->marker(legendMarkerID) == legBefore) {
         tc.legendAfter = legBefore->text();
         tc.curvesAfter = n_curves;
@@ -2580,6 +2597,10 @@ void Graph::restoreTakenCurves(TakenCurves &tc)
     }
     if (restoresDataCurve && !d_refreshing_auto_titles)
         refreshAutoAxisTitlesFromColumns();
+    if (std::any_of(restored.begin(), restored.end(), [](const QPair<int, QwtPlotItem *> &r) {
+            return dynamic_cast<QwtHistogram *>(r.second) != nullptr;
+        }))
+        shareHistogramBins();
     d_plot->replot();
     emit modifiedGraph();
 }
@@ -2652,6 +2673,7 @@ QwtPlotItem *Graph::removeCurveAt(int index, bool deleteItem)
     // 曲線を消したときに自動の軸題を空の層の軸題に戻すかどうかを決める（円・三角・極座標の
     // 図は軸題を自動で付けないので除く）。
     const bool removesDataCurve = deleteItem && isAutoAxisTitleSource(it, c_type.value(index, -1));
+    const bool removesHistogram = deleteItem && c_type.value(index, -1) == Histogram;
 
     // The error bars of a data curve go first, each with its own legend number, and the curve's
     // index is read again after them. Removing the curve's legend line first moved the numbers
@@ -2839,6 +2861,8 @@ QwtPlotItem *Graph::removeCurveAt(int index, bool deleteItem)
     // 曲線を保持して Undo で戻す）は、取り出しをまとめて終えた takeCurveItems() が更新する。
     if (deleteItem)
         refreshAutoAxisTitlesAfterRemoval(removesDataCurve);
+    if (removesHistogram)
+        shareHistogramBins();
 
     emit modifiedGraph();
     return taken;
