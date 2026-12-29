@@ -1242,7 +1242,7 @@ NOT_FOR = {
     "plot.violin": "bins bin_size bin_min bin_max min max stacked overlay_pdf notched whisker_mode",
     "plot.histogram": "graph layer notched whisker_mode show_points",
     "plot.stacked_bars": (  # styles of lines and points
-        "color label ls linestyle line_style lw linewidth line_width marker symbol_type symbol_style"
+        "alpha color label ls linestyle line_style lw linewidth line_width marker symbol_type symbol_style"
         " ms markersize symbol_size style symbol_skip symbol_hollow symbol_fill x_err_col"
     ),
 }

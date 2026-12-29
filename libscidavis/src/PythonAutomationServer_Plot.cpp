@@ -2787,6 +2787,31 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             const int nRows = t->numRows();
             if (nRows < 1)
                 throwInvalidParams(QStringLiteral("Stacked bar plot requires at least 1 row."));
+            // The error column of each series (-1: none), by the rules of the other styles below
+            QVector<int> errIdxs(yIdxs.size(), -1);
+            const QJsonValue errCol = params.value(QStringLiteral("y_err_col"));
+            const QJsonValue errCols = params.value(QStringLiteral("y_err_cols"));
+            if (errCols.isArray() || errCol.isArray()) {
+                const QJsonArray errArr = (errCols.isArray() ? errCols : errCol).toArray();
+                for (int k = 0; k < std::min(yIdxs.size(), errArr.size()); ++k) {
+                    if (!errArr[k].isNull())
+                        errIdxs[k] = resolveErrorColumn(t, errArr[k]);
+                }
+            } else if (!errCol.isUndefined() && !errCol.isNull()) {
+                errIdxs.fill(resolveErrorColumn(t, errCol));
+            }
+            QVector<int> emptyCols;
+            for (int k = yIdxs.size() - 1; k >= 0; --k) {
+                if (countPlottableUnmaskedInTableColumn(t, yIdxs[k], xIdx) > 0)
+                    continue;
+                emptyCols.prepend(yIdxs[k]);
+                yIdxs.removeAt(k);
+                errIdxs.removeAt(k);
+            }
+            if (yIdxs.isEmpty())
+                throwInvalidParams(
+                        QStringLiteral("Stacked bars require at least 1 finite unmasked numeric point across the selected columns in table '%1'.")
+                                .arg(t->name()));
             const int barGap = parseBoundedInt(params, QStringLiteral("bar_gap"), 25, 0, 99);
             const int barOffset = parseBoundedInt(params, QStringLiteral("bar_offset"), 0, -500, 500);
             const bool horiz = styleRaw.contains(QStringLiteral("horiz"))
@@ -2799,15 +2824,21 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                : optionalJsonBool(params, QStringLiteral("normalize_100"), false));
 
             Column *xColObj = (xIdx >= 0) ? t->column(xIdx) : nullptr;
-            const bool isTextX = xColObj && xColObj->columnMode() != SciDAVis::ColumnMode::Numeric;
+            const bool isTextX = xColObj && xColObj->columnMode() == SciDAVis::ColumnMode::Text;
+            // Date/time, month and weekday columns keep their axis, as in a plain bar plot.
+            const bool isDateX =
+                    xColObj && !isTextX && xColObj->columnMode() != SciDAVis::ColumnMode::Numeric;
             QStringList catLabels;
             if (isTextX)
                 catLabels.reserve(nRows);
 
             const int K = yIdxs.size();
             QList<Column *> stCols;
-            auto *colX = new Column(QStringLiteral("X"), SciDAVis::ColumnMode::Numeric);
+            auto *colX = new Column(QStringLiteral("X"), isDateX ? xColObj->columnMode()
+                                                                 : SciDAVis::ColumnMode::Numeric);
             colX->setPlotDesignation(SciDAVis::X);
+            if (isDateX)
+                colX->copy(xColObj, 0, 0, nRows);
             // The row number is the X value only without an X column and for text. As in a plain bar
             // plot, a row of a numeric X column without a value, or without any Y, has no bar.
             QVector<bool> hasBar(nRows, false);
@@ -2817,6 +2848,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 if (xColObj && !isTextX) {
                     xv = xColObj->valueAt(r);
                     hasX = !xColObj->isInvalid(r) && !xColObj->isMasked(r) && std::isfinite(xv);
+                    if (hasX && isDateX)
+                        hasX = xColObj->dateTimeAt(r).isValid();
                 } else if (isTextX) {
                     const QString txt = xColObj->isInvalid(r)
                             ? QString()
@@ -2832,14 +2865,14 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         && std::isfinite(t->cell(r, yi)))
                         hasBar[r] = true;
                 }
-                if (hasX)
-                    colX->setValueAt(r, xv);
-                else
+                if (!hasX)
                     colX->setInvalid(r);
+                else if (!isDateX)
+                    colX->setValueAt(r, xv);
             }
             stCols << colX;
 
-            QVector<Column *> cumCols(K, nullptr);
+            QVector<Column *> cumCols(K, nullptr), errOut(K, nullptr);
             for (int k = 0; k < K; ++k) {
                 QString lbl = t->colLabel(yIdxs[k]);
                 if (lbl.isEmpty())
@@ -2849,13 +2882,29 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 cumCols[k]->setComment(lbl);
                 stCols << cumCols[k];
             }
+            for (int k = 0; k < K; ++k) {
+                if (errIdxs[k] < 0)
+                    continue;
+                QString lbl = t->colLabel(errIdxs[k]);
+                for (int n = 2; std::any_of(stCols.cbegin(), stCols.cend(),
+                                            [&](const Column *c) { return c->name() == lbl; });
+                     ++n)
+                    lbl = QStringLiteral("%1_%2").arg(t->colLabel(errIdxs[k])).arg(n);
+                errOut[k] = new Column(lbl, SciDAVis::ColumnMode::Numeric);
+                errOut[k]->setPlotDesignation(horiz ? SciDAVis::xErr : SciDAVis::yErr);
+                stCols << errOut[k];
+            }
 
             double maxPosCum = 0.0;
             double minNegCum = 0.0;
+            double maxShown = 0.0, minShown = 0.0; // with the error bars
             for (int r = 0; r < nRows; ++r) {
                 if (!hasBar[r]) {
-                    for (int k = 0; k < K; ++k)
+                    for (int k = 0; k < K; ++k) {
                         cumCols[k]->setInvalid(r);
+                        if (errOut[k])
+                            errOut[k]->setInvalid(r);
+                    }
                     continue;
                 }
                 QVector<double> rowVals(K, 0.0);
@@ -2882,6 +2931,20 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         negCum += yv;
                         cumCols[k]->setValueAt(r, negCum);
                     }
+                    if (!errOut[k])
+                        continue;
+                    const Column *yc = t->column(yIdxs[k]), *ec = t->column(errIdxs[k]);
+                    const double err = t->cell(r, errIdxs[k])
+                            * (percent100 && rowAbsSum > 0.0 ? 100.0 / rowAbsSum : 1.0);
+                    if (yc->isInvalid(r) || yc->isMasked(r) || ec->isInvalid(r) || ec->isMasked(r)
+                        || !std::isfinite(err)) {
+                        errOut[k]->setInvalid(r);
+                        continue;
+                    }
+                    errOut[k]->setValueAt(r, err);
+                    const double end = yv >= 0.0 ? posCum : negCum;
+                    maxShown = std::max(maxShown, end + std::abs(err));
+                    minShown = std::min(minShown, end - std::abs(err));
                 }
                 maxPosCum = std::max(maxPosCum, posCum);
                 minNegCum = std::min(minNegCum, negCum);
@@ -2921,6 +2984,14 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     bc->setStackMode(QwtBarCurve::StackPrecomputed);
                 g->setBarsGap(ci, barGap, barOffset);
             }
+            // At the end of each part, in front of all bars
+            for (int k = 0; k < K; ++k) {
+                if (errOut[k])
+                    g->addErrorBars(stTbl->colName(0), stTbl->colName(k + 1), stTbl,
+                                    stTbl->colName(stCols.indexOf(errOut[k])), horiz ? 0 : 1);
+            }
+            maxShown = std::max(maxShown, maxPosCum);
+            minShown = std::min(minShown, minNegCum);
 
             const int catAxis = horiz ? QwtPlot::yLeft : QwtPlot::xBottom;
             const int valAxis = horiz ? QwtPlot::xBottom : QwtPlot::yLeft;
@@ -2972,8 +3043,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 g->setLegendVisible(false);
             g->setAutoScale();
             if (!percent100 && maxPosCum > 0.0)
-                g->setScale(valAxis, (minNegCum < 0.0) ? (minNegCum * 1.12) : 0.0,
-                            maxPosCum * 1.12);
+                g->setScale(valAxis, minShown * 1.12, maxShown * 1.12);
             // no room for a legend inside the frame is needed
             const bool legendOutside = g->placeBarLegendOutside(percent100) || !g->isLegendVisible();
             if (horiz) {
@@ -3015,8 +3085,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         leg->setNumColumns(2);
                 }
                 if (maxPosCum > 0.0) {
-                    const double lo = (minNegCum < 0.0) ? (minNegCum * 1.12) : 0.0;
-                    const double hi = maxPosCum
+                    const double lo = minShown * 1.12;
+                    const double hi = maxShown
                             * ((horiz || legendOutside) ? 1.12
                                                         : 1.18 + 0.08 * double(std::min(K, 6)));
                     g->setScale(valAxis, lo, hi);
@@ -3037,6 +3107,17 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             outResult[QStringLiteral("stacked")] = true;
             outResult[QStringLiteral("percent_100")] = percent100;
             outResult[QStringLiteral("bar_gap")] = barGap;
+            for (int c : qAsConst(emptyCols))
+                warnAboutColumnLeftOut(t, c, outResult);
+            if (method == QStringLiteral("plot.xy")) { // plot.stacked_bars does not accept them
+                for (const char *key : { "color", "alpha", "lw", "ls", "marker", "ms", "symbol_skip",
+                                         "symbol_hollow", "label", "x_err_col" }) {
+                    const QString name = QLatin1String(key);
+                    if (!params.value(name).isUndefined() && !params.value(name).isNull())
+                        appendWarning(outResult, QStringLiteral("'%1' was ignored: stacked bars do "
+                                                                "not use it.").arg(name));
+                }
+            }
             outResult[QStringLiteral("ok")] = true;
             return true;
         }
