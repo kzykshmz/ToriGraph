@@ -109,3 +109,37 @@ def test_repeated_normality_test_replaces_the_last_one(tg_app: tg.Session) -> No
     table.set_cell(0, 0, -3.0)
     tg_app.normality(table, "A", graph=graph.name)
     assert len(_curves(tg_app, graph)) == 4
+
+
+@pytest.mark.parametrize("slices", [3, 5, 12, 20])
+@pytest.mark.parametrize("page", [None, 85.0])
+def test_pie_with_the_legend_outside(
+    tg_app: tg.Session, tmp_path: Path, slices: int, page: Any
+) -> None:
+    image = pytest.importorskip("PIL.Image")
+    tg_app.call("app.new_project", force=True)
+    table = tg_app.create_table(
+        {"l": [f"Sample {i}" for i in range(slices)], "v": [10.0 + i * 7 % 9 for i in range(slices)]}
+    )
+    graph = tg_app.plot_pie(table, "v", label_col="l")
+    if page:
+        graph.set_page_size(page, page, unit="mm")
+
+    def picture() -> Any:
+        path = tmp_path / "pie.png"
+        graph.export(path, dpi=96)
+        return image.open(path).convert("RGB")
+
+    before = picture().size
+    graph.set_legend(position="outside_right")
+    after = picture()
+    assert after.height == before[1]
+    assert after.width >= before[0]
+    # The pie: rows with the colour of its slices left of the legend
+    left = after.crop((0, 0, after.width // 3, after.height)).convert("L").point(lambda v: 255 * (v < 250))
+    box = left.getbbox()
+    assert box is not None
+    assert box[3] - box[1] > 0.25 * after.height, (box, after.size)
+    # nothing is cut at the edges
+    ink = after.convert("L").point(lambda v: 255 * (v < 250)).getbbox()
+    assert ink[0] > 0 and ink[1] > 0 and ink[2] < after.width and ink[3] < after.height, ink

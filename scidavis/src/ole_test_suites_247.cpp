@@ -409,6 +409,64 @@ void repeatedNormality247(ApplicationWindow *w)
     check247(g->curves() == 4 && boxes().size() == 3 && boxes().contains(QStringLiteral("mine")),
              "247h: text of the user, " + boxes().join('|'));
 }
+
+// 247i (R12-upgrade-1): a pie beside its legend keeps the page, and the legend its columns
+void pieLegendOutside247(ApplicationWindow *w)
+{
+    for (int n : { 5, 12, -5 }) { // -5: on a page of one journal column
+        const bool smallPage = n < 0;
+        n = qAbs(n);
+        QStringList names;
+        QVector<double> v;
+        for (int i = 0; i < n; ++i) {
+            names << QStringLiteral("Sample %1").arg(i);
+            v << 10.0 + i * 7 % 9;
+        }
+        Table *t = table247(w, names, { v });
+        t->deselectAll();
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Pie);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        if (!g || !g->legend()) {
+            check247(false, "247i: pie with a legend");
+            continue;
+        }
+        if (smallPage) {
+            ml->setPageSizePhysical(85.0, 85.0, MultiLayer::UnitMm, 300);
+            ml->fitLayersToPage();
+        }
+        pump247();
+        const QSize layer = g->size();
+        const int columns = g->legend()->numColumns();
+        const QString at = QStringLiteral("247i: %1 slices, ").arg(n);
+        g->placeLegendAnchorWidenPage(Graph::LegendOutsideRight);
+        pump247(120);
+        const QSize canvas = g->plotWidget()->canvas()->size();
+        const QRect box = g->legend()->rect();
+        check247(g->height() == layer.height() && g->width() >= layer.width(),
+                 at + QStringLiteral("layer %1 x %2, was %3 x %4").arg(g->width())
+                         .arg(g->height()).arg(layer.width()).arg(layer.height()));
+        check247(canvas.width() >= 0.3 * layer.width() && box.height() <= canvas.height(),
+                 at + QStringLiteral("canvas %1 x %2, legend %3 x %4").arg(canvas.width())
+                         .arg(canvas.height()).arg(box.width()).arg(box.height()));
+        const QImage img = g->plotWidget()->canvas()->grab().toImage();
+        int top = img.height(), bottom = -1;
+        for (int y = 0; y < img.height(); ++y) {
+            if (qGray(img.pixel(img.width() / 2 + 3, y)) < 250) {
+                top = qMin(top, y);
+                bottom = y;
+            }
+        }
+        check247(bottom - top > 0.5 * canvas.width(),
+                 at + QStringLiteral("pie of %1 px on a canvas of %2").arg(bottom - top).arg(canvas.width()));
+
+        g->placeLegendAnchorWidenPage(Graph::LegendTopRight);
+        pump247(120);
+        check247(g->height() == layer.height() && (smallPage || g->legend()->numColumns() <= columns)
+                         && g->legend()->rect().width() <= g->plotWidget()->canvas()->width(),
+                 at + QStringLiteral("back above the pie: %1 columns, were %2")
+                              .arg(g->legend()->numColumns()).arg(columns));
+    }
+}
 } // namespace
 
 int runSuite247ReviewFigures(ApplicationWindow *mw)
@@ -424,6 +482,7 @@ int runSuite247ReviewFigures(ApplicationWindow *mw)
         leftOut247(win.w);
         clone247(win.w);
         bars3D247(win.w);
+        pieLegendOutside247(win.w);
         repeatedNormality247(win.w);
         oldHistograms247(win.w);
         copiedHistograms247(win.w);

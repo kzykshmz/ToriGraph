@@ -3209,6 +3209,16 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
         d_plot->updateAxes();
         d_plot->updateLayout();
 
+        if (isPiePlot()) { // the columns and letters were made for a legend above the pie
+            const int roomH = d_plot->canvas()->height() - 2 * m;
+            if (leg->numColumns() > 1 && 2 * leg->rect().width() > d_plot->canvas()->width())
+                leg->setNumColumns(1);
+            QFont f = leg->font();
+            while (leg->rect().height() > roomH && f.pointSizeF() > 5.0) {
+                f.setPointSizeF(f.pointSizeF() - 0.5);
+                leg->setFont(f);
+            }
+        }
         const QRect initialRect = leg->rect();
         const int legW = qMax(16, initialRect.width());
         const int gapPx = qMax(8, m);
@@ -3230,7 +3240,8 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
         return QStringLiteral("OutsideRight");
     }
 
-    if (d_plot->property("_outsideRightMargin").toInt() != 0) {
+    const bool wasOutside = d_plot->property("_outsideRightMargin").toInt() != 0;
+    if (wasOutside) {
         d_plot->setProperty("_outsideRightMargin", 0);
         d_plot->setProperty("_savedOutsideRightMargin", 0);
     }
@@ -3238,6 +3249,8 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
     d_plot->setProperty("_toriOutsideRightTopPx", QVariant());
     d_plot->updateAxes();
     d_plot->updateLayout();
+    if (wasOutside && isPiePlot() && multiLayerParent())
+        multiLayerParent()->settleFrames(); // the legend is made for the final width
 
     int cw = d_plot->canvas()->width();
     int ch = d_plot->canvas()->height();

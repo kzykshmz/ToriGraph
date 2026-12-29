@@ -134,7 +134,8 @@ void QwtPieCurve::drawPie(QPainter *painter, const QwtScaleMap &xMap, const QwtS
     double pieCx = canvasRectF.center().x();
     double pieCy = canvasRectF.center().y();
 
-    if (hasVisLeg && leg && g->plotWidget()) {
+    if (hasVisLeg && leg && g->plotWidget()
+        && g->plotWidget()->property("_toriLegendAnchor").toInt() != int(Graph::LegendOutsideRight)) {
         const QRect screenCr = g->plotWidget()->plotLayout()
                 ? g->plotWidget()->plotLayout()->canvasRect()
                 : QRect();
