@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "ScaleDraw.h"
+#include "Plot.h"
 #include "MyParser.h"
 #include "core/datatypes/NumericDateTimeBaseFilter.h"
 
@@ -550,7 +551,7 @@ bool ScaleDraw::measure(TickLabel &label, const QFont &font) const
     if (text.isEmpty())
         return false;
     label.size = text.textSize(font);
-    if (Qt::mightBeRichText(text.text())) // the empty margin of a QTextDocument
+    if (Plot::hasRichText(text.text())) // the empty margin of a QTextDocument
         label.size = QSizeF(qMax(1.0, label.size.width() - 8.0),
                             qMax(1.0, label.size.height() - 8.0));
     return true;
