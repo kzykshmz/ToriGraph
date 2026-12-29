@@ -6192,6 +6192,10 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         if (!c)
             throwInvalidParams(QStringLiteral("Curve not found on graph '%1'.").arg(ml->name()));
 
+        // fill_color alone fills too; it used to be dropped, also a colour that does not exist
+        const QJsonValue fillV = params.value(QStringLiteral("fill_color"));
+        const bool hasFillColor = parseColorValue(fillV, QColor()).isValid();
+
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Change Curve Style"));
         applyInlineCurveStyleParams(g, cIdx, params, true);
         if (auto *vc = dynamic_cast<VectorCurve *>(c)) {
@@ -6213,11 +6217,12 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         }
 
         QColor col = c->pen().color();
-        if (params.contains(QStringLiteral("fill_area"))
-            && !params.value(QStringLiteral("fill_area")).isNull()) {
-            if (optionalJsonBool(params, QStringLiteral("fill_area"), false)) {
-                QColor fc = parseColorValue(params.value(QStringLiteral("fill_color")), col);
-                if (!params.contains(QStringLiteral("fill_color")))
+        if (hasFillColor
+            || (params.contains(QStringLiteral("fill_area"))
+                && !params.value(QStringLiteral("fill_area")).isNull())) {
+            if (optionalJsonBool(params, QStringLiteral("fill_area"), hasFillColor)) {
+                QColor fc = parseColorValue(fillV, col);
+                if (!hasFillColor)
                     fc.setAlpha(64);
                 g->setCurveBrush(cIdx, QBrush(fc, Qt::SolidPattern));
             } else {
@@ -6841,6 +6846,19 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                             leg->setBackgroundColor(QColor(255, 255, 255, 0));
                         }
                     }
+                    const QJsonValue bgV = params.contains(QStringLiteral("background_color"))
+                            ? params.value(QStringLiteral("background_color"))
+                            : params.value(QStringLiteral("bg_color"));
+                    QColor bg = parseColorValue(bgV, leg->backgroundColor());
+                    const QString alphaKey = params.contains(QStringLiteral("background_alpha"))
+                            ? QStringLiteral("background_alpha")
+                            : QStringLiteral("bg_alpha");
+                    if (params.contains(alphaKey) && !params.value(alphaKey).isNull()) {
+                        const double a = parseFiniteCoordDouble(params.value(alphaKey), alphaKey);
+                        bg.setAlpha(a >= 0.0 && a <= 1.0 ? qRound(a * 255.0)
+                                                         : clampRoundParamToInt(a, 0, 255, 255));
+                    }
+                    leg->setBackgroundColor(bg);
                     if (params.contains(QStringLiteral("x"))
                         && params.contains(QStringLiteral("y"))
                         && !params.value(QStringLiteral("x")).isNull()

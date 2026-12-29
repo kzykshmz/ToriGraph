@@ -204,6 +204,16 @@ namespace {
 bool temperatureIsCelsius(const QJsonObject &params, const Column *tempColumn, bool fallback)
 {
     const int unit = CurveMathTools::temperatureUnitOf(tempColumn);
+    const auto given = [&params](const QString &key) {
+        return params.contains(key) && !params.value(key).isNull();
+    };
+    if (tempColumn && unit < 0 && !given(QStringLiteral("temp_in_celsius"))
+        && !given(QStringLiteral("celsius"))) {
+        warnInAnswer(QStringLiteral("Column '%1' does not tell its unit: its temperatures were taken "
+                                    "as %2. Set temp_in_celsius, or give the column a unit.")
+                             .arg(tempColumn->name(), fallback ? QStringLiteral("degrees Celsius")
+                                                               : QStringLiteral("kelvin")));
+    }
     return optionalJsonBool(params, QStringLiteral("temp_in_celsius"),
                             optionalJsonBool(params, QStringLiteral("celsius"),
                                              unit < 0 ? fallback : unit == 1));
@@ -571,6 +581,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         if (titles.isEmpty())
             throwInvalidParams(QStringLiteral("curvemath.average_curves requires >= 1 curve."));
         for (const QString &ct : titles)
+            requireNumbersInCurve(g, ct);
+        for (const QString &ct : titles)
             requireCurveMinPoints(g, ct, 2, QStringLiteral("curvemath.average_curves"));
         const int numPts = parseBoundedInt(params, QStringLiteral("points"), 200, 2, 1000000);
         const bool sdBand = params.contains(QStringLiteral("sd_band"))
@@ -619,9 +631,13 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             throwInvalidParams(
                     QStringLiteral("Unsupported normalize mode '%1'.").arg(m));
 
+        const double refX = params.value(QStringLiteral("ref_x")).toDouble(0.0);
+        if (nm != CurveMathTools::DivideByRefX && refX != 0.0)
+            throwInvalidParams(QStringLiteral("'ref_x' is only used with mode='ref_x'."));
+
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Normalize Curve"));
         QwtPlotCurve *outC = CurveMathTools::normalizeCurve(
-                d_app, g, curveTitle, nm, params.value(QStringLiteral("ref_x")).toDouble(0.0));
+                d_app, g, curveTitle, nm, refX);
         enforceArialGraphFonts(g);
         g->replot();
         if (outC)
@@ -1907,12 +1923,16 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         resolveGraphAndCurveOrAutoPlot(d_app, params, ml, g, curveTitle);
         requireCurveMinPoints(g, curveTitle, 8, QStringLiteral("curvemath.xrd_analyze"));
         const double wavelength = resolveXrdWavelengthAngstrom(params);
-        const double instrFwhm = std::clamp(
-                optionalJsonFiniteDouble(params, QStringLiteral("instr_fwhm"), 0.05, 10.0), 0.0,
-                5.0);
-        const double scherrerK = std::clamp(
-                optionalJsonFiniteDouble(params, QStringLiteral("scherrer_k"), 0.90, 5.0), 0.1,
-                2.5);
+        const double instrFwhm =
+                optionalJsonFiniteDouble(params, QStringLiteral("instr_fwhm"), 0.05);
+        const double scherrerK =
+                optionalJsonFiniteDouble(params, QStringLiteral("scherrer_k"), 0.90);
+        if (instrFwhm < 0.0 || instrFwhm > 5.0)
+            throwInvalidParams(QStringLiteral(
+                    "curvemath.xrd_analyze 'instr_fwhm' must be in [0, 5] degrees."));
+        if (scherrerK < 0.1 || scherrerK > 2.5)
+            throwInvalidParams(
+                    QStringLiteral("curvemath.xrd_analyze 'scherrer_k' must be in [0.1, 2.5]."));
         const QString crystalSys =
                 optionalJsonString(params, QStringLiteral("crystal_system"), QStringLiteral("fcc"))
                         .trimmed()
@@ -4566,6 +4586,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         Graph *g = resolveGraphLayer(ml, params);
         const QString curveTitle = resolveCurveTitle(g, params, QStringLiteral("curve"), true);
+        requireNumbersInCurve(g, curveTitle);
         const double conf = params.contains(QStringLiteral("conf_level"))
                 ? optionalJsonFiniteDouble(params, QStringLiteral("conf_level"), 0.95, 1.0)
                 : optionalJsonFiniteDouble(params, QStringLiteral("level"), 0.95, 1.0);

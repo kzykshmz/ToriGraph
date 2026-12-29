@@ -2194,13 +2194,9 @@ GraphStatsAndSurfaceFit::SurfaceFitResult GraphStatsAndSurfaceFit::fitSurfaceXYZ
     ctx.yMax = -std::numeric_limits<double>::max();
 
     for (int r = 0; r < maxRows; ++r) {
-        if (cx->isInvalid(r) || cy->isInvalid(r) || cz->isInvalid(r) || cx->isMasked(r)
-            || cy->isMasked(r) || cz->isMasked(r))
-            continue;
-        double vx = cx->valueAt(r);
-        double vy = cy->valueAt(r);
-        double vz = cz->valueAt(r);
-        if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(vz))
+        double vx = 0.0, vy = 0.0, vz = 0.0;
+        if (!readNumericColumnCell(cx, r, vx) || !readNumericColumnCell(cy, r, vy)
+            || !readNumericColumnCell(cz, r, vz))
             continue;
         ctx.x.push_back(vx);
         ctx.y.push_back(vy);

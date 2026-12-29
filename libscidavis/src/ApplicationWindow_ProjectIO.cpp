@@ -4592,6 +4592,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
     const bool legendPlaceSaved =
             list.indexOf(QRegularExpression(QStringLiteral("<ToriBackbones .* legendRelX=.*"))) >= 0;
     bool earlyTagsRead = false;
+    bool numbersInText = false;
     for (int j = 0; j < (int)list.count() - 1; j++) {
         QString s = list[j];
         const QString trimmedLine = s.trimmed();
@@ -4757,7 +4758,11 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                                 first_color, startRow, endRow, visible);
                 }
             }
+        } else if (s.startsWith(QLatin1String("CurveReadsTextNumbers\t"))) {
+            numbersInText = true;
         } else if (s.startsWith(QLatin1String("curve\t"))) {
+            const bool readsText = numbersInText; // DataCurve::setNumbersInText()
+            numbersInText = false;
             bool curve_loaded = false; // Graph::insertCurve may fail
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
             QStringList curve = s.split("\t", Qt::KeepEmptyParts);
@@ -4917,7 +4922,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                             int startRow = curve[curve.count() - 3].toInt();
                             int endRow = curve[curve.count() - 2].toInt();
                             curve_loaded = ag->insertCurve(w, curve[1], curve[2], plotType,
-                                                           startRow, endRow, true);
+                                                           startRow, endRow, true, readsText);
                         }
                     }
 

@@ -253,8 +253,8 @@ public:
         d_silent = true;
     }
     RpcFFT(ApplicationWindow *app, Table *t, const QString &realCol,
-           const QString &imagCol = QString())
-        : FFT(app, t, realCol, imagCol)
+           const QString &imagCol = QString(), const QString &xCol = QString())
+        : FFT(app, t, realCol, imagCol, xCol)
     {
         d_silent = true;
     }
@@ -383,6 +383,33 @@ QString weightingMethodName(Fit::WeightingMethod m)
         return QStringLiteral("dataset");
     }
     return QStringLiteral("none");
+}
+
+//! 'conf_level' of the fits: a level outside 0..1 was replaced by 0.95 without a word.
+double fitConfidenceLevel(const QJsonObject &params)
+{
+    const QJsonValue v = params.value(QStringLiteral("conf_level"));
+    if (v.isUndefined() || v.isNull())
+        return 0.95;
+    const double level = v.toDouble(-1.0);
+    if (!(level > 0.0 && level < 1.0)) {
+        throwInvalidParams(QStringLiteral("'conf_level' must be between 0 and 1 (0.99 for 99 %)."));
+    }
+    return level;
+}
+
+//! Checks the options of a fit before a graph is made for it.
+void requireFitOptions(const QJsonObject &params)
+{
+    fitConfidenceLevel(params);
+    const QJsonValue w = params.value(QStringLiteral("weighting"));
+    const QJsonValue col = params.value(QStringLiteral("weight_col"));
+    if ((w.isUndefined() || w.isNull()) && !col.isUndefined() && !col.isNull()
+        && !(col.isString() && col.toString().trimmed().isEmpty())) {
+        throwInvalidParams(QStringLiteral(
+                "'weight_col' needs 'weighting', which tells what the column holds: 'instrumental' or "
+                "'dataset' (errors, weight 1/e^2), 'variance' (1/v) or 'direct' (the weights)."));
+    }
 }
 
 // R7N-01: 'weighting' / 'weight_col' / 'scale_errors' of analysis.fit_linear, fit_polynomial and
@@ -1289,6 +1316,8 @@ void resolveCurvePairTitles(Graph *g, const QJsonObject &params, const QString &
     };
     titleA = titleOf(keyA, idxA, defaults.value(0), defaults.value(1), idxB);
     titleB = titleOf(keyB, idxB, defaults.value(1), defaults.value(0), idxA);
+    requireNumbersInCurve(g, titleA);
+    requireNumbersInCurve(g, titleB);
 }
 
 // Resolves either an existing (MultiLayer*, Graph*, curveTitle) OR auto-plots from (table, x_col, y_col)
@@ -1365,6 +1394,7 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
                     outMl = candMl;
                     outGraph = lg;
                     outCurveTitle = resolveCurveTitle(lg, params, QStringLiteral("curve"), true);
+                    requireNumbersInCurve(lg, outCurveTitle);
                     return;
                 }
             }
@@ -1385,6 +1415,9 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
             }
             yIdx = curveCol;
         }
+        const int curveXIdx = explicitX ? xIdx : t->colX(yIdx);
+        requireNumbersInTextColumn(t, curveXIdx);
+        requireNumbersInTextColumn(t, yIdx);
         if (t->colPlotDesignation(yIdx) == SciDAVis::noDesignation)
             t->setColPlotDesignation(yIdx, SciDAVis::Y);
 
@@ -1393,10 +1426,18 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
         const QString wantXFull = explicitX ? fullColumnName(t, xIdx) : QString();
         // 呼び出し側は曲線をタイトル（Y 列）で引き直す（層の中で最初に一致した曲線になる）ので、
         // x_col を名指ししたときは、その最初の曲線の X 列も一致する層だけを使い回す。
+        // 文字列の列は、書かれた数値を読む曲線（numbersInText）だけを使い回す。
+        const auto isText = [t](int c) {
+            const Column *col = c >= 0 ? t->column(c) : nullptr;
+            return col && col->columnMode() == SciDAVis::ColumnMode::Text;
+        };
+        const bool readsText = isText(curveXIdx) || isText(yIdx);
         auto matchesX = [&](Graph *lg, int ci) {
+            const auto *dc = dynamic_cast<const DataCurve *>(lg->curve(ci));
+            if (readsText && !(dc && dc->numbersInText()))
+                return false;
             if (!explicitX)
                 return true;
-            const auto *dc = dynamic_cast<const DataCurve *>(lg->curve(ci));
             return dc && dc->table() == t && dc->xColumnName() == wantXFull;
         };
         if (!newGraph) {
@@ -1418,7 +1459,8 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
 
         QStringList yCols;
         yCols << wantColFull;
-        outMl = app->multilayerPlot(t, yCols, Graph::LineSymbols, 0, t->numRows() - 1, wantXFull);
+        outMl = app->multilayerPlot(t, yCols, Graph::LineSymbols, 0, t->numRows() - 1, wantXFull,
+                                    true);
         if (!outMl)
             throwRpcRuntime(QStringLiteral("Failed to create plot from table '%1'.").arg(t->name()));
         outGraph = resolveGraphLayer(outMl, params, true);
@@ -1430,6 +1472,7 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
     outMl = resolveMultiLayer(app, params, QStringLiteral("graph"), true);
     outGraph = resolveGraphLayer(outMl, params, true);
     outCurveTitle = resolveCurveTitle(outGraph, params, QStringLiteral("curve"), true);
+    requireNumbersInCurve(outGraph, outCurveTitle);
 }
 
 QJsonObject extractTableAsJson(Table *t, int maxRows)
@@ -1498,6 +1541,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("analysis.fit_linear")) {
+        requireFitOptions(params);
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
@@ -1538,7 +1582,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
 
         applyRpcFitWeighting(d_app, params, g, curveTitle, lf,
                              QStringLiteral("analysis.fit_linear"));
-        const double confLevel = params.value(QStringLiteral("conf_level")).toDouble(0.95);
+        const double confLevel = fitConfidenceLevel(params);
         if (params.value(QStringLiteral("conf_band")).toBool(false))
             lf.enableConfidenceBand(true, confLevel);
         if (params.value(QStringLiteral("pred_band")).toBool(false))
@@ -1681,6 +1725,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("analysis.fit_polynomial")) {
+        requireFitOptions(params);
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
@@ -1713,7 +1758,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                     QStringLiteral("Insufficient data for polynomial fit (order %1).").arg(order));
         applyRpcFitWeighting(d_app, params, g, curveTitle, pf,
                              QStringLiteral("analysis.fit_polynomial"));
-        const double confLevel = params.value(QStringLiteral("conf_level")).toDouble(0.95);
+        const double confLevel = fitConfidenceLevel(params);
         if (params.value(QStringLiteral("conf_band")).toBool(false))
             pf.enableConfidenceBand(true, confLevel);
         if (params.value(QStringLiteral("pred_band")).toBool(false))
@@ -1749,6 +1794,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("analysis.fit_nonlinear")) {
+        requireFitOptions(params);
         const QString algo =
                 optionWord(params, QStringLiteral("algorithm"),
                            { QStringLiteral("lm"), QStringLiteral("lm_unscaled"),
@@ -2021,7 +2067,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         applyRpcFitWeighting(d_app, params, g, curveTitle, nlf,
                              QStringLiteral("analysis.fit_nonlinear"));
 
-        const double confLevel = params.value(QStringLiteral("conf_level")).toDouble(0.95);
+        const double confLevel = fitConfidenceLevel(params);
         if (params.value(QStringLiteral("conf_band")).toBool(false))
             nlf.enableConfidenceBand(true, confLevel);
         if (params.value(QStringLiteral("pred_band")).toBool(false))
@@ -2168,6 +2214,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (curveTitles.size() < 2)
             throwInvalidParams(
                     QStringLiteral("Global fit requires at least 2 curves on the graph."));
+        for (const QString &ct : qAsConst(curveTitles))
+            requireNumbersInCurve(g, ct);
 
         RpcNonLinearFit nlf(d_app, g);
         nlf.setMaximumIterations(
@@ -3077,12 +3125,13 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             sr = GraphStatsAndSurfaceFit::fitSurfaceMatrix(d_app, m, sm, customExpr);
         } else {
             Table *t = resolveTable(d_app, params, QStringLiteral("table"), true);
-            const QString xCol = t->colLabel(
-                    resolveColumnIndex(t, params.value(QStringLiteral("x_col")), true));
-            const QString yCol = t->colLabel(
-                    resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true));
-            const QString zCol = t->colLabel(
-                    resolveColumnIndex(t, params.value(QStringLiteral("z_col")), true));
+            const int xIdx = resolveColumnIndex(t, params.value(QStringLiteral("x_col")), true);
+            const int yIdx = resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true);
+            const int zIdx = resolveColumnIndex(t, params.value(QStringLiteral("z_col")), true);
+            for (int c : { xIdx, yIdx, zIdx })
+                requireNumbersInTextColumn(t, c);
+            const QString xCol = t->colLabel(xIdx), yCol = t->colLabel(yIdx),
+                          zCol = t->colLabel(zIdx);
             const int gridSide =
                     parseBoundedInt(params, QStringLiteral("grid_side"), 40, 4, 512);
             sr = GraphStatsAndSurfaceFit::fitSurfaceXYZ(d_app, t, xCol, yCol, zCol, sm, customExpr,
@@ -3168,6 +3217,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         } else {
             curveTitles = defaultDataCurveTitles(g);
         }
+        for (const QString &ct : qAsConst(curveTitles))
+            requireNumbersInCurve(g, ct);
         const QString modelName = params.contains(QStringLiteral("model"))
                 ? params.value(QStringLiteral("model")).toString()
                 : QStringLiteral("ExpDec1");
@@ -3579,16 +3630,35 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             if (yCols.isEmpty())
                 throwInvalidParams(QStringLiteral("analysis.batch_peaks requires at least one Y column."));
             const QString explicitX = (xIdx >= 0) ? fullColumnName(t, xIdx) : QString();
-            ml = d_app->multilayerPlot(t, yCols, Graph::Line, 0, t->numRows() - 1, explicitX);
+            requireNumbersInTextColumn(t, xIdx);
+            QStringList wordCols; // text without any number: a row without a peak in the result
+            for (const QString &yCol : qAsConst(yCols)) {
+                const int yi = t->colIndex(yCol);
+                if (countUnmaskedNumbersInTableColumn(t, yi) > 0)
+                    requireNumbersInTextColumn(t, yi);
+                else if (t->column(yi)->columnMode() == SciDAVis::ColumnMode::Text)
+                    wordCols << yCol;
+            }
+            ml = d_app->multilayerPlot(t, yCols, Graph::Line, 0, t->numRows() - 1, explicitX, true);
             if (!ml)
                 throwRpcRuntime(QStringLiteral("Failed to plot table columns for batch peaks."));
             g = ml->activeGraph();
-            curveTitles = g ? g->analysableCurvesList() : QStringList();
+            for (const QString &yCol : qAsConst(wordCols)) {
+                if (g)
+                    g->insertCurve(t, explicitX, yCol, Graph::Line, 0, t->numRows() - 1);
+            }
+            const QStringList drawn = g ? g->analysableCurvesList() : QStringList();
+            for (const QString &yCol : qAsConst(yCols)) {
+                if (drawn.contains(yCol))
+                    curveTitles << yCol;
+            }
             warnAboutColumnsLeftOut(g, t, yCols, outResult);
         } else {
             ml = resolveMultiLayer(d_app, params);
             g = resolveGraphLayer(ml, params);
             curveTitles = defaultDataCurveTitles(g);
+            for (const QString &ct : qAsConst(curveTitles))
+                requireNumbersInCurve(g, ct);
         }
         Table *batchTbl = MultiPeakFit::batchAnalyzeCurves(d_app, g, curveTitles, profile, baseMode,
                                                            allowNeg);
@@ -3612,6 +3682,11 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         Graph *g = resolveGraphLayer(ml, params);
         const QString typeStr = params.value(QStringLiteral("type")).toString().trimmed().toLower();
+        // an unknown curve is refused before the gadget is attached; null = the first one
+        const bool hasCurve = params.contains(QStringLiteral("curve"))
+                && !params.value(QStringLiteral("curve")).isNull();
+        const QString targetCurve =
+                hasCurve ? resolveCurveTitle(g, params, QStringLiteral("curve"), true) : QString();
 
         if (typeStr == QStringLiteral("vertical_cursor") || typeStr == QStringLiteral("vcursor")) {
             auto *vc = VerticalCursorTool::attachCursor(
@@ -3625,8 +3700,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         }
         if (typeStr == QStringLiteral("delta_cursor") || typeStr == QStringLiteral("delta")) {
             auto *dc = DeltaCursorTool::attach(d_app, g, DeltaCursorTool::SnapInterpolateCurve);
-            if (params.contains(QStringLiteral("curve")))
-                dc->setTargetCurve(resolveCurveTitle(g, params, QStringLiteral("curve"), false));
+            if (hasCurve)
+                dc->setTargetCurve(targetCurve);
             applyDeltaCursors(dc, params);
             const auto rd = dc->currentReadout();
             outResult[QStringLiteral("ok")] = (dc != nullptr);
@@ -3657,8 +3732,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         auto *roi = RoiGadgetTool::attachGadget(d_app, g, roiMode);
         if (!roi)
             throwRpcRuntime(QStringLiteral("Failed to attach ROI gadget."));
-        if (params.contains(QStringLiteral("curve")))
-            roi->setTargetCurve(resolveCurveTitle(g, params, QStringLiteral("curve"), false));
+        if (hasCurve)
+            roi->setTargetCurve(targetCurve);
         applyGadgetRoi(g, roi, params, true);
         roi->recalculate();
         outResult[QStringLiteral("ok")] = true;
@@ -3933,12 +4008,11 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             if (nValid < 2)
                 throwInvalidParams(
                         QStringLiteral("signal.smooth ('gaussian') requires >= 2 valid points."));
-            const double sigma = params.contains(QStringLiteral("sigma"))
-                    ? std::max(0.25,
-                               optionalJsonFiniteDouble(params, QStringLiteral("sigma"),
-                                                        std::max(0.75, double(totalWin) / 4.0),
-                                                        1e6))
-                    : std::max(0.75, double(totalWin) / 4.0);
+            double sigma = optionalJsonFiniteDouble(params, QStringLiteral("sigma"),
+                                                    std::max(0.75, double(totalWin) / 4.0), 1e6);
+            if (sigma <= 0.0)
+                throwInvalidParams(QStringLiteral("signal.smooth 'sigma' must be > 0 (points)."));
+            sigma = std::max(0.25, sigma);
             const auto given = [&](const QString &key) {
                 return params.contains(key) && !params.value(key).isNull();
             };
@@ -4163,19 +4237,52 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         bool ok = false;
         if (params.contains(QStringLiteral("table")) && !params.contains(QStringLiteral("graph"))) {
             Table *t = resolveTable(d_app, params);
-            const int rCol = resolveColumnIndex(
-                    t, params.contains(QStringLiteral("real_col"))
-                            ? params.value(QStringLiteral("real_col"))
-                            : params.value(QStringLiteral("y_col")),
-                    true);
-            int validRows = 0;
-            if (Column *colPtr = t->column(rCol)) {
-                for (int r = 0; r < t->numRows(); ++r) {
-                    if (!colPtr->isInvalid(r) && !colPtr->isMasked(r)
-                        && std::isfinite(colPtr->valueAt(r)))
-                        ++validRows;
+            const auto given = [&params](const QString &key) {
+                const QJsonValue v = params.value(key);
+                return !v.isUndefined() && !v.isNull()
+                        && !(v.isString() && v.toString().trimmed().isEmpty());
+            };
+            const bool hasReal = given(QStringLiteral("real_col"));
+            const QString realKey = hasReal ? QStringLiteral("real_col") : QStringLiteral("y_col");
+            const int xCol = given(QStringLiteral("x_col"))
+                    ? resolveColumnIndex(t, params.value(QStringLiteral("x_col")), true)
+                    : -1;
+            int rCol = -1;
+            if (given(QStringLiteral("curve"))) { // a Y column, as in the other analyses of a table
+                const QJsonValue spec = params.value(QStringLiteral("curve"));
+                if (spec.isDouble()) {
+                    QList<int> yColumns;
+                    for (int c = 0; c < t->numCols(); ++c) {
+                        if (c != xCol && t->colPlotDesignation(c) == SciDAVis::Y)
+                            yColumns << c;
+                    }
+                    const int n = parseStrictJsonInt(spec, QStringLiteral("curve"));
+                    rCol = (n == 0 && given(realKey))
+                            ? resolveColumnIndex(t, params.value(realKey), true)
+                            : yColumns.value(n, -1);
+                    if (rCol < 0)
+                        throwInvalidParams(QStringLiteral("'curve' %1: '%2' has %3 Y column(s).")
+                                                   .arg(QString::number(n), t->name(),
+                                                        QString::number(yColumns.size())));
+                } else {
+                    rCol = resolveColumnIndex(t, spec, true);
                 }
+                if (given(realKey) && rCol != resolveColumnIndex(t, params.value(realKey), true))
+                    throwInvalidParams(QStringLiteral("'curve' and '%1' are different columns of "
+                                                      "'%2'; give one of them.")
+                                               .arg(realKey, t->name()));
+            } else {
+                rCol = resolveColumnIndex(t, params.value(realKey), true);
             }
+            requireNumbersInTextColumn(t, rCol);
+            if (xCol >= 0) {
+                requireNumbersInTextColumn(t, xCol);
+                if (xCol == rCol || countUnmaskedNumbersInTableColumn(t, xCol) < 2)
+                    throwInvalidParams(QStringLiteral("signal.fft: 'x_col' must be another column "
+                                                      "with at least 2 numbers, but '%1' is not.")
+                                               .arg(t->colLabel(xCol)));
+            }
+            const int validRows = countUnmaskedNumbersInTableColumn(t, rCol);
             if (validRows < 2) {
                 throwInvalidParams(
                         QStringLiteral("signal.fft requires >= 2 valid unmasked numeric rows in column '%1' (got %2).")
@@ -4187,8 +4294,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 && !params.value(QStringLiteral("imag_col")).isNull()) {
                 imagName = fullColumnName(
                         t, resolveColumnIndex(t, params.value(QStringLiteral("imag_col")), true));
+                requireNumbersInTextColumn(t, t->colIndex(imagName));
             }
-            RpcFFT fft(d_app, t, fullColumnName(t, rCol), imagName);
+            RpcFFT fft(d_app, t, fullColumnName(t, rCol), imagName, fullColumnName(t, xCol));
             if (hasExplicitSampling)
                 fft.setSampling(explicitDt);
             fft.setInverseFFT(params.value(QStringLiteral("inverse")).toBool(false));
@@ -4625,7 +4733,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             QStringList yCols;
             yCols << fullColumnName(t, y1Idx) << fullColumnName(t, y2Idx);
             const QString explicitX = (xIdx >= 0) ? fullColumnName(t, xIdx) : QString();
-            ml = d_app->multilayerPlot(t, yCols, Graph::Line, 0, t->numRows() - 1, explicitX);
+            for (int c : { xIdx, y1Idx, y2Idx })
+                requireNumbersInTextColumn(t, c);
+            ml = d_app->multilayerPlot(t, yCols, Graph::Line, 0, t->numRows() - 1, explicitX, true);
             if (!ml || !ml->activeGraph() || ml->activeGraph()->curves() < 2
                 || !ml->activeGraph()->curve(0) || !ml->activeGraph()->curve(1)) {
                 closeAndDeleteEmptyPlot(d_app, ml);

@@ -639,6 +639,32 @@ void warnAboutDatesStoredAsText(Table *t, int xIdx, QJsonObject &result)
     }
 }
 
+//! A text column drawn as Y stands at 1, 2, 3, ... too. Says so when it holds numbers.
+void warnAboutNumbersDrawnAsText(Graph *g, QJsonObject &result)
+{
+    QStringList told;
+    for (int i = 0; g && i < g->curves(); ++i) {
+        const auto *dc = dynamic_cast<const DataCurve *>(g->curve(i));
+        const int type = g->curveType(i);
+        if (!dc || !dc->table() || dc->numbersInText() || type == Graph::ErrorBars
+            || type == Graph::Histogram || type == Graph::Box || type == Graph::Pie
+            || type == Graph::VectXYXY || type == Graph::VectXYAM)
+            continue;
+        Table *t = dc->table();
+        const int yIdx = t->colIndex(dc->yColumnName());
+        const Column *col = yIdx >= 0 ? t->column(yIdx) : nullptr;
+        if (!col || col->columnMode() != SciDAVis::ColumnMode::Text || told.contains(t->colName(yIdx))
+            || countUnmaskedNumbersInTableColumn(t, yIdx) == 0)
+            continue;
+        told << t->colName(yIdx);
+        appendWarning(result,
+                      QStringLiteral("Column '%1' of '%2' is text: it is drawn at its row numbers 1, "
+                                     "2, 3, ..., not at the numbers written in it. Call "
+                                     "set_meta('%1', mode='numeric') on the table before plotting.")
+                              .arg(t->colLabel(yIdx), t->name()));
+    }
+}
+
 } // namespace
 
 namespace rpc_internal {
@@ -3234,6 +3260,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         outResult = serializeGraphInfo(ml);
         if (style != Graph::VerticalBars && style != Graph::HorizontalBars)
             warnAboutDatesStoredAsText(t, xIdx, outResult);
+        warnAboutNumbersDrawnAsText(g, outResult);
         warnAboutColumnsLeftOut(g, t, leftOut, outResult);
         outResult[QStringLiteral("ok")] = true;
         return true;
@@ -3374,6 +3401,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         outResult = serializeGraphInfo(ml);
         if (style != Graph::VerticalBars && style != Graph::HorizontalBars)
             warnAboutDatesStoredAsText(t, xIdx, outResult);
+        warnAboutNumbersDrawnAsText(g, outResult);
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -3692,6 +3720,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         mlGuard.committed = true;
         outResult = serializeGraphInfo(ml);
         warnAboutDatesStoredAsText(t, xIdx, outResult);
+        warnAboutNumbersDrawnAsText(g, outResult);
         warnAboutColumnsLeftOut(g, t, yCols, outResult);
         outResult[QStringLiteral("ok")] = true;
         return true;

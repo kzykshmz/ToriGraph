@@ -992,15 +992,17 @@ bool ExtraPlotTypes::histogramPdf(const QwtHistogram *h, bool lognormal, QVector
                                   QVector<double> &y)
 {
     const double bw = h->binSize();
-    const Column *c = h->table() ? h->table()->column(h->title().text()) : nullptr;
+    Table *t = h->table();
+    const int col = t ? t->colIndex(h->title().text()) : -1;
+    const Column *c = col >= 0 ? t->column(col) : nullptr;
     if (!c || !(bw > 0.0))
         return false;
     std::vector<double> vals; // of the normal distribution: the values or their logarithms
     double nSamp = 0.0;
     double maxAbs = 0.0;
     for (int r = 0; r < c->rowCount(); ++r) {
-        const double v = c->valueAt(r);
-        if (c->isInvalid(r) || c->isMasked(r) || !std::isfinite(v))
+        const double v = t->exactCellValue(r, col); // as the bins: also numbers written as text
+        if (c->isMasked(r) || !std::isfinite(v))
             continue;
         nSamp += 1.0;
         if (!lognormal)

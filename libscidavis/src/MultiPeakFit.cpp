@@ -3947,7 +3947,7 @@ Table *MultiPeakFit::batchAnalyzeCurves(ApplicationWindow *app, Graph *g,
         if (const auto *dc = dynamic_cast<DataCurve *>(g->curve(g->curveIndex(curveTitle)))) {
             Column *xCol = nullptr, *yCol = nullptr;
             dc->resolveColumns(xCol, yCol);
-            if (yCol && yCol->columnMode() == SciDAVis::ColumnMode::Text) {
+            if (yCol && yCol->columnMode() == SciDAVis::ColumnMode::Text && !dc->numbersInText()) {
                 addRowWithoutPeak(curveTitle); // the numbers of the categories are no signal
                 continue;
             }

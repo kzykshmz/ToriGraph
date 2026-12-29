@@ -26,7 +26,9 @@
 #include "Plot.h"
 #include "Plot3DDialog.h"
 #include "PlotCurve.h"
+#include "ScaleDraw.h"
 #include "QwtBarCurve.h"
+#include "QwtHistogram.h"
 #include "Spectrogram.h"
 #include "Table.h"
 
@@ -1608,6 +1610,113 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         file.close();
         open("project of 1.1", 0.98); // 1.4 times larger for the same picture
         for (Graph3D *w : { moved, plain, copy }) {
+            if (w) {
+                w->askOnCloseEvent(false);
+                w->close();
+            }
+        }
+    }
+
+    // --- 232ak: the unit in the name of a temperature column (R11-regr10-1) ---
+    {
+        Column c(QStringLiteral("T"), SciDAVis::ColumnMode::Numeric);
+        const auto unitOf = [&c](const char *name, const char *unit = "") {
+            c.setName(QString::fromUtf8(name));
+            c.setUnits(QString::fromUtf8(unit));
+            return CurveMathTools::temperatureUnitOf(&c);
+        };
+        for (const char *name : { "Tp (K)", "Tp / K", "T/K", "T [K]", "T (Kelvin)", "T（K）", "T ／ K" })
+            check232(unitOf(name) == 0, (QByteArray("ak: kelvin in ") + name).constData());
+        for (const char *name : { "Tp (C)", "T / C", "T [C]", "T (°C)", "T (℃)", "T_degC" })
+            check232(unitOf(name) == 1, (QByteArray("ak: Celsius in ") + name).constData());
+        for (const char *name : { "C", "K", "T_C", "T_K", "T C", "1/K", "1000 / K", "Rate (K/min)", "(1/K)", "T (k)" })
+            check232(unitOf(name) == -1, (QByteArray("ak: no unit in ") + name).constData());
+        check232(unitOf("Tp (C)", "K") == 0 && unitOf("Tp (K)", "°C") == 1, "ak: the unit goes first");
+    }
+
+    // --- 232al: a curve that reads the numbers of text columns (R11-mistakes-2, R11-masks-4) ---
+    {
+        Table *t = mw->newHiddenTable(5, 3, QStringLiteral("text232"));
+        const char *cells[3][5] = { { "10", "20", "30", "40", "50" },
+                                    { "1.5", "2.5", "n.d.", "4.5", "" },
+                                    { "7", "8", "9", "10", "11" } };
+        for (int c = 0; c < 3; ++c) {
+            if (c < 2)
+                t->column(c)->setColumnMode(SciDAVis::ColumnMode::Text);
+            for (int r = 0; r < 5; ++r) {
+                if (c < 2)
+                    t->column(c)->setTextAt(r, QString::fromLatin1(cells[c][r]));
+                else
+                    t->column(c)->setValueAt(r, QByteArray(cells[c][r]).toDouble());
+            }
+        }
+        const auto isCategoryAxis = [](Graph *g, int axis) {
+            return dynamic_cast<QwtTextScaleDraw *>(g->plotWidget()->axisScaleDraw(axis)) != nullptr;
+        };
+        const auto isRight = [&](Graph *g, int i, bool horizontal = false) {
+            auto *c = g ? dynamic_cast<DataCurve *>(g->curve(i)) : nullptr;
+            if (!c || !c->numbersInText() || c->dataSize() != 3)
+                return false;
+            const double x[] = { 10, 20, 40 }, y[] = { 1.5, 2.5, 4.5 };
+            for (int k = 0; k < 3; ++k) {
+                if ((horizontal ? c->y(k) : c->x(k)) != x[k] || (horizontal ? c->x(k) : c->y(k)) != y[k])
+                    return false;
+            }
+            return !isCategoryAxis(g, horizontal ? QwtPlot::yLeft : QwtPlot::xBottom);
+        };
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::LineSymbols, 0, 4,
+                                            t->colName(0), true);
+        Graph *g = ml->activeGraph();
+        check232(isRight(g, 0), "al: points of the new curve");
+        MultiLayer *names = mw->multilayerPlot(t, QStringList(t->colName(2)), Graph::LineSymbols, 0, 4,
+                                               t->colName(0));
+        const auto *cat = dynamic_cast<DataCurve *>(names->activeGraph()->curve(0));
+        check232(cat && !cat->numbersInText() && cat->x(4) == 5.0
+                         && isCategoryAxis(names->activeGraph(), QwtPlot::xBottom),
+                 "al: text X of a plot stays a category axis");
+
+        g->setCurveType(0, Graph::VerticalBars);
+        check232(isRight(g, 0), "al: as bars");
+        g->setCurveType(0, Graph::HorizontalBars);
+        check232(isRight(g, 0, true), "al: as horizontal bars");
+        g->setCurveType(0, Graph::Scatter);
+        check232(isRight(g, 0), "al: as points again");
+        auto *copy = qobject_cast<MultiLayer *>(mw->clone(ml));
+        check232(copy && isRight(copy->activeGraph(), 0), "al: the duplicate");
+        t->column(1)->setTextAt(2, QStringLiteral("3.5"));
+        t->notifyChanges();
+        check232(g->curve(0)->dataSize() == 4 && g->curve(0)->y(2) == 3.5, "al: after an edit");
+        t->column(1)->setTextAt(2, QStringLiteral("n.d."));
+        t->notifyChanges();
+        check232(isRight(g, 0), "al: after a second edit");
+
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("text.sciprj"));
+        mw->writeProjectFile(mw->projectFolder(), path);
+        ApplicationWindow *back = mw->openProject(path);
+        check232(back != nullptr, "al: the project does not open");
+        if (back) {
+            for (MyWidget *w : back->windowsList()) {
+                auto *m = qobject_cast<MultiLayer *>(w);
+                if (m && m->name() == ml->name())
+                    check232(isRight(m->activeGraph(), 0), "al: after opening the project");
+                if (m && m->name() == names->name())
+                    check232(!dynamic_cast<DataCurve *>(m->activeGraph()->curve(0))->numbersInText(),
+                             "al: categories after opening the project");
+            }
+            back->savedProject();
+            back->setOleEmbeddedMode(true);
+            delete back;
+        }
+
+        MultiLayer *hist = mw->multilayerPlot(t, QStringList(t->colName(0)), Graph::Histogram, 0, 4);
+        const auto *h = dynamic_cast<QwtHistogram *>(hist->activeGraph()->curve(0));
+        QVector<double> px, py;
+        check232(h && ExtraPlotTypes::histogramPdf(h, false, px, py) && !px.isEmpty(),
+                 "al: normal curve of a histogram of text");
+        for (MyWidget *w : { static_cast<MyWidget *>(ml), static_cast<MyWidget *>(names),
+                             static_cast<MyWidget *>(copy), static_cast<MyWidget *>(hist),
+                             static_cast<MyWidget *>(t) }) {
             if (w) {
                 w->askOnCloseEvent(false);
                 w->close();

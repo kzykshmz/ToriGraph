@@ -188,11 +188,11 @@ double gridRatio(double gridStep, double sourceStep)
 } // namespace
 
 FFT::FFT(ApplicationWindow *parent, Table *t, const QString &realColName,
-         const QString &imagColName)
+         const QString &imagColName, const QString &xColName)
     : Filter(parent, t)
 {
     init();
-    setDataFromTable(t, realColName, imagColName);
+    setDataFromTable(t, realColName, imagColName, xColName);
 }
 
 FFT::FFT(ApplicationWindow *parent, Graph *g, const QString &curveTitle) : Filter(parent, g)
@@ -405,7 +405,8 @@ void FFT::output(QList<Column *> columns)
     ml->showMaximized();
 }
 
-void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &imagColName)
+void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &imagColName,
+                           const QString &xColName)
 {
     if (t && d_table != t)
         d_table = t;
@@ -426,11 +427,17 @@ void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &
 
     size_t rows = d_table->numRows();
     Column *xc = nullptr;
+    int xcol = -1;
     if (rows >= 2) {
-        const int xcol = d_table->colX(d_real_col);
+        xcol = xColName.isEmpty() ? d_table->colX(d_real_col) : d_table->colIndex(xColName);
         if (xcol >= 0 && xcol != d_real_col && xcol != d_imag_col) {
             if (Column *cand = d_table->column(xcol)) {
-                if (cand->columnMode() == SciDAVis::ColumnMode::Numeric)
+                int numbers = 0; // of a text column: names give no X
+                if (cand->columnMode() == SciDAVis::ColumnMode::Text) {
+                    for (int r = 0; r < static_cast<int>(rows) && numbers < 2; ++r)
+                        numbers += std::isfinite(tableSample(d_table, r, xcol)) ? 1 : 0;
+                }
+                if (cand->columnMode() == SciDAVis::ColumnMode::Numeric || numbers >= 2)
                     xc = cand;
             }
         }
@@ -465,7 +472,11 @@ void FFT::setDataFromTable(Table *t, const QString &realColName, const QString &
         bool xMasked = false;
         if (xc) {
             const int r = static_cast<int>(i);
-            d_x[i] = xc->isInvalid(r) ? std::numeric_limits<double>::quiet_NaN() : xc->valueAt(r);
+            if (xc->columnMode() == SciDAVis::ColumnMode::Text)
+                d_x[i] = tableSample(d_table, r, xcol);
+            else
+                d_x[i] = xc->isInvalid(r) ? std::numeric_limits<double>::quiet_NaN()
+                                          : xc->valueAt(r);
             xMasked = xc->isMasked(r);
         } else {
             d_x[i] = static_cast<double>(i);

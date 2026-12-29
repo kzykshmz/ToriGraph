@@ -1779,7 +1779,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "g.set_grid(x_major=True, y_major=True)" },
     { "graph.set_curve_style", "graph",
       "GraphProxy.set_curve_style(curve=0, *, color=None, line_width=None, lw=None, line_style=None, ls=None, symbol_style=None, marker=None, symbol_size=None, ms=None, symbol_hollow=None, symbol_skip=None, alpha=None, layer=None)",
-      "Set curve color, line width/style ('-','--',':','-.'), marker shape ('o','s','^','v','D','x','+','none'), size, hollow fill, and N-th symbol decimation (symbol_skip).",
+      "Set curve color, line width/style ('-','--',':','-.'), marker shape ('o','s','^','v','D','x','+','none'), size, hollow fill, and N-th symbol decimation (symbol_skip). fill_area / fill_color fill the area under a curve or its bars.",
       "graph:str=''; curve:int|str=0; color:str=''; line_width:float=null; lw:float=null; line_style:str|int=null[-|--|:|-.|solid|dash|dot|dashdot|none]; ls:str|int=null; symbol_style:str|int=null[o|s|^|v|<|>|D|x|+|*|h|none]; marker:str|int=null; symbol_size:float=null; ms:float=null; symbol_hollow:bool=null; symbol_skip:int=null; alpha:float=null; layer:int=null; label:str=null; visible:bool=null; y_axis:str=null; fill_area:bool=null; fill_color:str=null; bar_gap:int=null; bar_offset:int=null; head_length:int=null; head_angle:int=null",
       "g.set_curve_style(0, color='#0072B2', lw=2.0, ls='-', marker='o', ms=6, symbol_skip=10)" },
     { "graph.set_curve_visible", "graph", "GraphProxy.set_curve_visible(curve, visible=True, *, layer=None)",
@@ -1899,7 +1899,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "category:str=''", "app.list_fit_models()" },
     { "analysis.fit_linear", "analysis",
       "Session.fit_linear(*, graph=None, curve=None, table=None, x_col=None, y_col=None, x_min=None, x_max=None, plot_curve=True, fit_label=None, weighting=None, scale_errors=None, apparent=None, weight_col=None)",
-      "Perform weighted/unweighted linear regression returning slope, intercept, errors, R2, Pearson r, and ANOVA p-value. Without 'weighting', a curve with Y error bars is fitted with instrumental 1/sigma^2 weights and unscaled errors (scale_errors=false), otherwise unweighted; 'weighting' and 'errors_scaled' in the result tell which.",
+      "Perform weighted/unweighted linear regression returning slope, intercept, errors, R2, Pearson r, and ANOVA p-value. Without 'weighting', a curve with Y error bars is fitted with instrumental 1/sigma^2 weights and unscaled errors (scale_errors=false), otherwise unweighted; 'weighting' and 'errors_scaled' in the result tell which. weight_col needs 'weighting'; conf_level is between 0 and 1. Text columns of a 'table': the numbers written in them are used, other cells are left out and named in 'warnings'.",
       "graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; x_min:float=null; x_max:float=null; plot_curve:bool=true; fit_label:str=''; weighting:str=null[none|instrumental|direct|statistical|proportional|variance|dataset]; weight_col:int|str=null; scale_errors:bool=null; apparent:bool=false; conf_band:bool=false; pred_band:bool=false; conf_level:float=0.95; layer:int=null; new_graph:bool=false",
       "res = app.fit_linear(graph=g, x_min=0.0, x_max=0.2)" },
     { "analysis.fit_york", "analysis",
@@ -2001,7 +2001,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "order:int=1; window:int=9; poly_order:int=3; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; layer:int=null; new_graph:bool=false",
       "app.savgol_derivative(graph=g, order=1, window=11)" },
     { "signal.fft", "signal", "Session.fft(*, graph=None, table=None, sampling=None, inverse=False)",
-      "Compute 1D forward or inverse Fast Fourier Transform.",
+      "Compute 1D forward or inverse Fast Fourier Transform. With 'table', real_col (or curve, a Y column) is transformed; x_col gives the sampling interval, otherwise the X column of real_col does.",
       "graph:str=''; curve:int|str=null; table:str=''; real_col:int|str=null; imag_col:int|str=null; sampling:float=null; inverse:bool=false; normalize:bool=true; shift:bool=false; x_col:int|str=null; layer:int=null; new_graph:bool=false",
       "app.fft(graph=g)" },
     { "signal.fft_filter", "signal", "Session.fft_filter(*, filter_type='lowpass', cutoff=1.0, graph=None)",
@@ -2102,7 +2102,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "res = g.analyze_tensile(offset=0.002, plot_construction=True)" },
     { "curvemath.arrhenius", "curvemath",
       "Session.arrhenius(table=None, temp_col=0, rate_col=1, *, temp_in_celsius=None)",
-      "Build an Arrhenius plot (ln k vs 1000/T with linked top-T axis) and extract activation energy Ea. temp_in_celsius=null takes the unit of the temperature column (kelvin if it has none); the result says which was used.",
+      "Build an Arrhenius plot (ln k vs 1000/T with linked top-T axis) and extract activation energy Ea. temp_in_celsius=null takes the unit of the temperature column (kelvin if it has none, with a warning); the result says which was used.",
       "table:str=''; temp_col:int|str=0; rate_col:int|str=1; temp_in_celsius:bool|null=null; use_1000_over_t:bool=true; sigma_times_t:bool=false",
       "res = app.arrhenius(tbl, 'Temp_K', 'Rate_k')" },
     { "curvemath.tauc", "curvemath",
@@ -2117,7 +2117,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "res = app.eis_fit(tbl, 'Freq', 'Z_re', 'Z_im')" },
     { "curvemath.kissinger", "curvemath",
       "Session.analyze_kissinger(table=None, rate_col=None, temp_col=None, *, heating_rates=None, peak_temps=None, rate_in_k_per_hour=False, temp_in_celsius=None, top_axis_in_celsius=True, temp_min=None, temp_max=None)",
-      "Kissinger DSC/TDS thermal activation analysis (ln(beta/Tp^2) vs 1000/Tp with linked top Celsius axis and optional [temp_min, temp_max] peak window) returning Ea in kJ/mol and eV. temp_in_celsius=null takes the unit of the temperature column (degrees Celsius if it has none, and for peak_temps).",
+      "Kissinger DSC/TDS thermal activation analysis (ln(beta/Tp^2) vs 1000/Tp with linked top Celsius axis and optional [temp_min, temp_max] peak window) returning Ea in kJ/mol and eV. temp_in_celsius=null takes the unit of the temperature column (degrees Celsius if it has none, with a warning, and for peak_temps).",
       "heating_rates:list[float]=null; peak_temps:list[float]=null; y_cols:list=null; table:str=''; rate_col:int|str=0; temp_col:int|str|list=1; rate_in_k_per_hour:bool=false; temp_in_celsius:bool|null=null; top_axis_in_celsius:bool=true; top_axis_celsius:bool=true; temp_min:float=null; temp_max:float=null; plot:bool=true",
       "res = app.analyze_kissinger(heating_rates=[5, 10, 20, 40], peak_temps=[285, 298, 312, 327])" },
     { "curvemath.kocks_mecking", "curvemath",
@@ -2440,9 +2440,84 @@ static QStringList paramAliases(const QString &method)
     return out;
 }
 
+static QStringList s_answer_warnings;
+
+void warnInAnswer(const QString &message)
+{
+    if (!s_answer_warnings.contains(message))
+        s_answer_warnings << message;
+}
+
+void requireNumbersInTextColumn(Table *t, int colIdx)
+{
+    const Column *col = t && colIdx >= 0 ? t->column(colIdx) : nullptr;
+    if (!col || col->columnMode() != SciDAVis::ColumnMode::Text)
+        return;
+    if (countUnmaskedNumbersInTableColumn(t, colIdx) == 0) {
+        throwInvalidParams(QStringLiteral("Column '%1' of '%2' is a text column without any number, "
+                                          "so it cannot be analysed. For dates call set_meta('%1', "
+                                          "mode='datetime') on the table first.")
+                                   .arg(t->colLabel(colIdx), t->name()));
+    }
+    int leftOut = 0;
+    QString first;
+    for (int r = 0; r < t->numRows(); ++r) {
+        const QString text = col->isInvalid(r) || col->isMasked(r) ? QString()
+                                                                   : col->textAt(r).trimmed();
+        if (text.isEmpty() || std::isfinite(t->exactCellValue(r, colIdx)))
+            continue;
+        if (++leftOut == 1)
+            first = QStringLiteral("'%1' in row %2").arg(text, QString::number(r + 1));
+    }
+    if (leftOut > 0) {
+        warnInAnswer(QStringLiteral("Column '%1' of '%2' is text: %3 cell(s) without a number were "
+                                    "left out (first: %4).")
+                             .arg(t->colLabel(colIdx), t->name(), QString::number(leftOut), first));
+    }
+}
+
+void requireNumbersInCurve(Graph *g, const QString &curveTitle)
+{
+    const int ci = g ? g->curveIndex(curveTitle) : -1;
+    const auto *dc = ci >= 0 ? dynamic_cast<const DataCurve *>(g->curve(ci)) : nullptr;
+    Table *t = dc ? dc->table() : nullptr;
+    const int type = ci >= 0 ? g->curveType(ci) : -1;
+    if (!t || type == Graph::ErrorBars || type == Graph::Histogram || type == Graph::Box
+        || type == Graph::Pie || type == Graph::VectXYXY || type == Graph::VectXYAM)
+        return;
+    const int xIdx = t->colIndex(dc->xColumnName()), yIdx = t->colIndex(dc->yColumnName());
+    if (dc->numbersInText()) {
+        requireNumbersInTextColumn(t, xIdx);
+        requireNumbersInTextColumn(t, yIdx);
+        return;
+    }
+    for (int c : { yIdx, xIdx }) {
+        const Column *col = c >= 0 ? t->column(c) : nullptr;
+        if (!col || col->columnMode() != SciDAVis::ColumnMode::Text)
+            continue;
+        const int numbers = countUnmaskedNumbersInTableColumn(t, c);
+        int texts = 0;
+        for (int r = 0; r < t->numRows(); ++r)
+            texts += !col->isInvalid(r) && !col->isMasked(r) && !col->textAt(r).trimmed().isEmpty();
+        // sample names of which some are numbers ("Control", "10", "20") are categories
+        if (c == yIdx || 2 * numbers > texts) {
+            throwInvalidParams(QStringLiteral("Curve '%1' draws the text column '%2' at its row "
+                                              "numbers 1, 2, 3, ..., not at the numbers written in "
+                                              "it. Name the table and its columns (table, x_col, "
+                                              "y_col) instead of the graph, or call set_meta('%2', "
+                                              "mode='numeric') on the table before plotting.")
+                                       .arg(curveTitle, t->colLabel(c)));
+        }
+        warnInAnswer(QStringLiteral("The X column '%1' of curve '%2' is text: the positions 1, 2, 3, "
+                                    "... of its categories were used as X.")
+                             .arg(t->colLabel(c), curveTitle));
+    }
+}
+
 RpcAnswer::RpcAnswer(ApplicationWindow *app, const QString &method, const QJsonObject &params)
     : d_app(app), d_method(method), d_log_length(app ? app->logInfo.size() : 0)
 {
+    s_answer_warnings.clear(); // of a request that failed
     static const QStringList s_methods = PythonAutomationServer::supportedMethods();
     if (!s_methods.contains(method))
         return;
@@ -2506,6 +2581,13 @@ void RpcAnswer::complete(QJsonObject &result) const
         for (const QJsonValue &v : result.value(QStringLiteral("param_warnings")).toArray())
             all.append(v); // of the commands of app.batch
         result[QStringLiteral("param_warnings")] = all;
+    }
+    if (!s_answer_warnings.isEmpty()) {
+        QJsonArray all = result.value(QStringLiteral("warnings")).toArray();
+        for (const QString &message : qAsConst(s_answer_warnings))
+            all.append(message);
+        result[QStringLiteral("warnings")] = all;
+        s_answer_warnings.clear();
     }
     if (result.value(QStringLiteral("ok")).toBool(true))
         return;
@@ -4345,6 +4427,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             if (auto *dc = dynamic_cast<DataCurve *>(c)) {
                 if (!pointsWritten && dc->table() && !dc->isFullRange())
                     noteUnreproduced(pyTr("row range of a curve (all rows are drawn)"));
+                if (dc->numbersInText())
+                    noteUnreproduced(pyTr("numbers read from a text column (its rows are drawn as "
+                                          "categories)"));
             }
             const int ct = lg->curveType(ci);
             if (ct == Graph::VectXYXY || ct == Graph::VectXYAM)

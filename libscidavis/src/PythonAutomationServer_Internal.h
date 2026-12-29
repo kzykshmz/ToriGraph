@@ -599,6 +599,14 @@ int countPlottableUnmaskedInTableColumn(Table *t, int colIdx, int optXIdx = -1);
 //! masked or no number.
 double unmaskedCellValue(Table *t, int row, int colIdx);
 int countUnmaskedNumbersInTableColumn(Table *t, int colIdx);
+//! Adds \a message to the 'warnings' of the answer to the running request.
+void warnInAnswer(const QString &message);
+//! For a column whose numbers an analysis reads: a text column without any number is refused,
+//! cells that hold none are left out and told in the 'warnings'. Other columns: nothing.
+void requireNumbersInTextColumn(Table *t, int colIdx);
+//! The same for a plotted curve. One that draws numbers written as text at their row numbers
+//! 1, 2, 3, ... is refused; text categories are analysed at these positions, with a warning.
+void requireNumbersInCurve(Graph *g, const QString &curveTitle);
 void applyInlineCurveStyleParams(Graph *g, int cIdx, const QJsonObject &params,
                                  bool applyColor = true);
 void sanitizeAllProjectFunctionCurves(ApplicationWindow *app);

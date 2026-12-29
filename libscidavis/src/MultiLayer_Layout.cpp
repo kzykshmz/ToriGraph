@@ -4259,7 +4259,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
         DataCurve *dc = dynamic_cast<DataCurve *>(srcCurve);
         if (dc && dc->table()) {
             if (inset->insertCurve(dc->table(), dc->xColumnName(), dc->yColumnName(), cType,
-                                   dc->startRow(), dc->endRow())) {
+                                   dc->startRow(), dc->endRow(), false, dc->numbersInText())) {
                 if (QwtPlotCurve *dstCurve = inset->curve(inset->curves() - 1)) {
                     dstCurve->setAxis(srcCurve->xAxis(), srcCurve->yAxis());
                     dstCurve->setPen(srcCurve->pen());

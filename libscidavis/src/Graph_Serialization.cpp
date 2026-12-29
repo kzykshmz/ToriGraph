@@ -654,6 +654,8 @@ QString Graph::saveCurves()
                 } else if (c->type() == Box) {
                     s += "curve\t" + QString::number(c->x(0)) + "\t" + c->title().text() + "\t";
                 } else if (dc) {
+                    if (dc->numbersInText()) // about the next line; older versions skip it
+                        s += "CurveReadsTextNumbers\t1\n";
                     s += "curve\t" + dc->xColumnName() + "\t" + c->title().text() + "\t";
                 } else {
                     continue;
@@ -1904,6 +1906,10 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                 if (cv && !cv->customLabel().isEmpty()) {
                     if (DataCurve *dcDst = dynamic_cast<DataCurve *>(c))
                         dcDst->setCustomLabel(cv->customLabel());
+                }
+                if (cv && cv->numbersInText()) {
+                    if (DataCurve *dcDst = dynamic_cast<DataCurve *>(c))
+                        dcDst->setNumbersInText(true);
                 }
 
                 QList<QwtPlotCurve *> lst = g->fitCurvesList();

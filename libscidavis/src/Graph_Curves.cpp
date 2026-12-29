@@ -720,6 +720,7 @@ void Graph::setCurveType(int curve_index, CurveType type, bool update)
         // 縦棒・横棒との行き来で、独自ラベル（凡例の名前）、右軸・上軸への割り当て、
         // 色分け、記号の間引き、積み重ねのずらし・0-1 正規化が消える。ずらしと正規化は
         // 下の loadData() が読み直した点に掛け直す。点と表の行の対応も loadData() が作る。
+        new_curve->setNumbersInText(old_curve->numbersInText());
         new_curve->setCustomLabel(old_curve->customLabel());
         new_curve->setAxis(old_curve->xAxis(), old_curve->yAxis());
         new_curve->setPointColorMap(old_curve->pointColorMap());
@@ -1328,7 +1329,8 @@ void Graph::insertPlotItem(QwtPlotItem *i, int type)
 }
 
 bool Graph::insertCurvesList(Table *w, const QStringList &names, int style, int lWidth, int sSize,
-                             int startRow, int endRow, const QString &xColName)
+                             int startRow, int endRow, const QString &xColName,
+                             bool numbersInText)
 {
     if (!w || names.isEmpty())
         return false;
@@ -1409,7 +1411,8 @@ bool Graph::insertCurvesList(Table *w, const QStringList &names, int style, int 
                 // 呼び出し側が X 列を名指ししたときはそれを使う。表の X 指定列から探すと
                 // Y 列の左にある別の X 指定列に結び付いてしまう（plot.xy の x_col が無視された）。
                 if (!xColName.isEmpty() && w->colIndex(xColName) >= 0) {
-                    ok = insertCurve(w, xColName, lst[i], style, startRow, endRow);
+                    ok = insertCurve(w, xColName, lst[i], style, startRow, endRow, false,
+                                     numbersInText);
                     if (ok)
                         emit modifiedGraph();
                 } else {
@@ -1463,7 +1466,7 @@ bool Graph::insertCurve(Table *w, int xcol, const QString &name, int style)
 }
 
 bool Graph::insertCurve(Table *w, const QString &xColName, const QString &yColName, int style,
-                        int startRow, int endRow, bool keepEmpty)
+                        int startRow, int endRow, bool keepEmpty, bool numbersInText)
 {
     if (!w)
         return false;
@@ -1496,6 +1499,11 @@ bool Graph::insertCurve(Table *w, const QString &xColName, const QString &yColNa
         }
         break;
     };
+    const auto isText = [w](const QString &name) {
+        const Column *col = w->column(name);
+        return col && col->columnMode() == SciDAVis::ColumnMode::Text;
+    };
+    c->setNumbersInText(numbersInText && (isText(xColName) || isText(yColName)));
 
     c_type.resize(++n_curves);
     c_type[n_curves - 1] = style;
@@ -1792,7 +1800,7 @@ QStringList Graph::categoryColumnTexts(int axis) const
     for (int i = 0; i < n_curves; ++i) {
         const auto *dc = dynamic_cast<DataCurve *>(curve(i));
         const int type = c_type.value(i);
-        if (!dc || !dc->table() || type == ErrorBars
+        if (!dc || !dc->table() || type == ErrorBars || dc->numbersInText()
             || (type == HorizontalBars ? dc->yAxis() : dc->xAxis()) != axis)
             continue;
         const Column *col = dc->table()->column(dc->xColumnName());
