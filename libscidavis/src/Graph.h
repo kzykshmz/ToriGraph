@@ -258,6 +258,9 @@ public slots:
                  int firstColor, int startRow = 0, int endRow = -1, bool visible = true);
     void removePie();
     QString pieLegendText();
+    //! Brings names, percentages and slice numbers in the legend of a pie up to its data; text
+    //! the user wrote stays. Returns true if the legend changed.
+    bool updatePieLegend(QwtPieCurve *pie);
     QString savePieCurveLayout();
     //@}
 
@@ -756,6 +759,9 @@ public slots:
     QString columnAxisTitle(int axis) const { return resolvedAutoAxisTitle(axis, d_axis_unit_format); }
     //! Whether the axis shows columnAxisTitle(), also where the title is not automatic.
     bool axisTitleNamesColumn(int axis) const;
+    //! Empties an automatic title that names none of the columns the axis shows now: it was made for
+    //! the columns of another table. refreshAutoAxisTitlesFromColumns() then writes the new one.
+    void dropForeignAxisTitle(int axis);
     void setAxisUnitFormat(Column::UnitFormat fmt);
     Column::UnitFormat axisUnitFormat() const { return d_axis_unit_format; }
     //! Whether the automatic titles also write a unit that is part of the column name as "Name / Unit"
@@ -1866,9 +1872,6 @@ private:
     QStringList categoryColumnTexts(int axis) const;
     //! Category names that came from a column take its present texts; names given by hand stay.
     void followCategoryColumns();
-    //! Brings names, percentages and slice numbers in the legend of a pie up to its data; text
-    //! the user wrote stays. Returns true if the legend changed.
-    bool updatePieLegend(QwtPieCurve *pie);
     //! Widens the range of a category axis so that it shows all points of the curves (lines,
     //! symbols, areas) that were added to a bar or box plot.
     void widenToNumericCurves(int axis, double *lo, double *hi);

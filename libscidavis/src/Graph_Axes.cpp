@@ -2766,6 +2766,17 @@ bool Graph::axisTitleNamesColumn(int axis) const
     return !kept && !title.isEmpty() && axisTitle(axis) == formatScientificMarkupTokens(title);
 }
 
+void Graph::dropForeignAxisTitle(int axis)
+{
+    bool kept = false;
+    resolvedAutoAxisTitle(axis, d_axis_unit_format, &kept);
+    if (!kept || !isAxisTitleAuto(axis))
+        return;
+    QwtText t = d_plot->axisTitle(axis);
+    t.setText(QString());
+    d_plot->setAxisTitle(axis, t);
+}
+
 bool Graph::isAxisTitleAuto(int axis) const
 {
     return (axis >= 0 && axis < 4) ? d_axis_title_auto[axis] : false;

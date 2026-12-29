@@ -283,6 +283,7 @@ public:
         int sourceYCols = 0; //!< out: number of Y columns the source shows; more yCols are not drawn
         QStringList missing; //!< out: curves and error bars whose column the target does not have
         QStringList analysis; //!< out: fits and other results of the source data, not drawn for other data
+        QStringList unchanged; //!< out: matrices and polar series, which still show the source data
     };
 
 public slots:
