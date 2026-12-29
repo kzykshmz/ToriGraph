@@ -2340,6 +2340,8 @@ MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colLi
 
     emit modified();
     QApplication::restoreOverrideCursor();
+    if (w && startRow == w->firstSelectedRow(false) && endRow == w->lastSelectedRow(false))
+        hintUnselectedRowsInPlot(w);
     return g;
 }
 
@@ -6418,6 +6420,7 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
                                              .arg(table->name(), targetMl->name()),
                                      3000);
         }
+        hintUnselectedRowsInPlot(table);
         return targetMl;
     }
 
@@ -6538,6 +6541,7 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
                                          .arg(table->name(), targetMl->name()),
                                  3000);
     }
+    hintUnselectedRowsInPlot(table);
     return targetMl;
 }
 
@@ -7997,7 +8001,7 @@ void ApplicationWindow::plotGroupedBox()
         if (grpIdx >= 0 && grpIdx != yIdx && t->column(grpIdx) && t->column(yIdx)) {
             QStringList groupOrder;
             QHash<QString, QVector<double>> groupedVals;
-            for (int r = startRow; r <= endRow; ++r) {
+            for (int r : plotRows(t)) {
                 if (t->column(grpIdx)->isInvalid(r) || t->column(yIdx)->isInvalid(r)
                     || t->column(yIdx)->isMasked(r) || t->column(grpIdx)->isMasked(r)) {
                     continue;

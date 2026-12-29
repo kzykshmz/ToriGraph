@@ -16,6 +16,7 @@
 #include <QStringList>
 #include <QVector>
 #include <limits>
+#include <utility>
 #include <vector>
 
 class ApplicationWindow;
@@ -276,6 +277,12 @@ public:
                                       const QVector<PeakFitCenter> &sources,
                                       QVector<double> *outRates, QVector<double> *outTemps,
                                       QString *error = nullptr, QStringList *skipped = nullptr);
+    //! Peak temperature of a TDS / DSC curve given as (temperature, signal) points, also with
+    //! noise; NaN without points.
+    static double spectrumPeakTemperature(std::vector<std::pair<double, double>> points);
+    //! What the unit or the name of a temperature column says: 1 = degrees Celsius, 0 = kelvin,
+    //! -1 = nothing.
+    static int temperatureUnitOf(const Column *col);
     static KissingerResult analyzeKissinger(ApplicationWindow *app,
                                             const QVector<double> &heatingRates,
                                             const QVector<double> &peakTemps,

@@ -326,6 +326,7 @@ public:
 class QComboBox;
 class QCheckBox;
 class QLineEdit;
+class QLabel;
 class QSpinBox;
 class QToolButton;
 class QDoubleSpinBox;
@@ -432,6 +433,7 @@ private:
     QComboBox *d_ycol_combo = nullptr;
     QSpinBox *d_row_from = nullptr;
     QSpinBox *d_row_to = nullptr;
+    QLabel *d_rows_note = nullptr; //!< names rows in the range that are not selected
     QWidget *d_curve_row_widget = nullptr;
     QWidget *d_table_rows_widget = nullptr;
 

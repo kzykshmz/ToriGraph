@@ -199,6 +199,16 @@ CurveMathTools::EISResult analyzeEISWithOptions(
 
 namespace {
 
+//! 'temp_in_celsius' of a request; without it the unit of the temperature column decides, and
+//! \a fallback if that says nothing.
+bool temperatureIsCelsius(const QJsonObject &params, const Column *tempColumn, bool fallback)
+{
+    const int unit = CurveMathTools::temperatureUnitOf(tempColumn);
+    return optionalJsonBool(params, QStringLiteral("temp_in_celsius"),
+                            optionalJsonBool(params, QStringLiteral("celsius"),
+                                             unit < 0 ? fallback : unit == 1));
+}
+
 const QString kNoVariationNotice = QStringLiteral(
         "There is no variation within the groups: a null statistic is infinite.");
 
@@ -1345,19 +1355,17 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
 
     if (method == QStringLiteral("curvemath.arrhenius")) {
         Table *t = resolveTable(d_app, params);
-        const QString tempCol = t->colLabel(
-                resolveColumnIndex(t, params.contains(QStringLiteral("temp_col"))
-                                           ? params.value(QStringLiteral("temp_col"))
-                                           : QJsonValue(0),
-                                   true));
+        const int tempIdx = resolveColumnIndex(t, params.contains(QStringLiteral("temp_col"))
+                                                          ? params.value(QStringLiteral("temp_col"))
+                                                          : QJsonValue(0),
+                                               true);
+        const QString tempCol = t->colLabel(tempIdx);
         const QString rateCol = t->colLabel(
                 resolveColumnIndex(t, params.contains(QStringLiteral("rate_col"))
                                            ? params.value(QStringLiteral("rate_col"))
                                            : QJsonValue(1),
                                    true));
-        const bool celsius = params.contains(QStringLiteral("temp_in_celsius"))
-                ? optionalJsonBool(params, QStringLiteral("temp_in_celsius"), false)
-                : optionalJsonBool(params, QStringLiteral("celsius"), false);
+        const bool celsius = temperatureIsCelsius(params, t->column(tempIdx), false);
         const bool use1000 = params.contains(QStringLiteral("use_1000_over_t"))
                 ? optionalJsonBool(params, QStringLiteral("use_1000_over_t"), true)
                 : true;
@@ -1376,6 +1384,9 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("ln_d0")] = safeJsonDouble(ar.lnPreExponential);
         outResult[QStringLiteral("d0")] = safeJsonDouble(std::exp(ar.lnPreExponential));
         outResult[QStringLiteral("r2")] = safeJsonDouble(ar.rSquare);
+        outResult[QStringLiteral("temp_in_celsius")] = celsius;
+        if (!ar.notes.isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(ar.notes);
         if (ar.dataTable)
             outResult[QStringLiteral("table")] = ar.dataTable->name();
         if (ar.plot)
@@ -1519,6 +1530,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
 
         QVector<double> rates;
         QVector<double> temps;
+        const Column *tempColumn = nullptr; // where the temperatures come from, if from a table
         const QJsonValue rArrVal = params.contains(QStringLiteral("heating_rates"))
                 ? params.value(QStringLiteral("heating_rates"))
                 : params.value(QStringLiteral("rates"));
@@ -1597,146 +1609,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                                    : QJsonValue(0));
                 const int tCol = resolveColumnIndex(t, tAxisSpec, true);
                 Column *tc = t->column(tCol);
-                // Peak temperature of a spectrum. The largest sample is the peak only without
-                // noise: with 2 % noise at a 1 K step it wandered by up to 3.4 K and Ea came out
-                // 91 kJ/mol instead of 100. With noise a parabola is fitted by least squares to
-                // the samples around the maximum of a 5-point moving average near the largest
-                // sample, down to 80 % of the peak height (lower, down to 50 %, when the noise is
-                // larger than 4 % of the height), and its vertex is the peak temperature.
-                // Noise-free spectra keep the largest sample as before.
-                // Noise is told by zigzags (the slope changes sign at two neighbouring samples),
-                // not by the number of changes of sign: the maxima and minima of a noise-free
-                // spectrum with two peaks (3 changes in 50 samples) counted as noise, and the
-                // moving average, which flattens a narrow peak, moved the result from the
-                // narrow 430 K peak to a broad one at 470 K. A zigzag needs a peak or valley one
-                // sample wide, which only noise makes. The moving-average maximum is also only
-                // looked for within 7 samples of the largest sample.
-                auto spectrumPeakT = [](std::vector<std::pair<double, double>> pts) -> double {
-                    const int n = int(pts.size());
-                    if (n == 0)
-                        return std::numeric_limits<double>::quiet_NaN();
-                    std::stable_sort(pts.begin(), pts.end(),
-                                     [](const std::pair<double, double> &a,
-                                        const std::pair<double, double> &b) {
-                                         return a.first < b.first;
-                                     });
-                    int iMax = 0;
-                    for (int k = 1; k < n; ++k) {
-                        if (pts[size_t(k)].second > pts[size_t(iMax)].second)
-                            iMax = k;
-                    }
-                    const double tArgmax = pts[size_t(iMax)].first;
-                    if (n < 7)
-                        return tArgmax;
-                    int nZigzags = 0;
-                    int prevSign = 0;
-                    int prevTurnAt = -10;
-                    for (int k = 1; k < n; ++k) {
-                        const double dy = pts[size_t(k)].second - pts[size_t(k - 1)].second;
-                        const int sign = (dy > 0.0) ? 1 : (dy < 0.0 ? -1 : 0);
-                        if (sign == 0)
-                            continue;
-                        if (prevSign != 0 && sign != prevSign) {
-                            // Extremum at sample k - 1; a zigzag when the previous one was at k - 2.
-                            if (prevTurnAt == k - 2)
-                                ++nZigzags;
-                            prevTurnAt = k - 1;
-                        }
-                        prevSign = sign;
-                    }
-                    if (nZigzags < std::max(2.0, 0.02 * n))
-                        return tArgmax;
-                    // Noise: robust spread of the second-difference residual.
-                    std::vector<double> res2;
-                    res2.reserve(size_t(n));
-                    for (int k = 1; k + 1 < n; ++k) {
-                        const double rv = pts[size_t(k)].second
-                                - 0.5 * (pts[size_t(k - 1)].second + pts[size_t(k + 1)].second);
-                        if (std::isfinite(rv))
-                            res2.push_back(rv);
-                    }
-                    auto median = [](std::vector<double> v) {
-                        if (v.empty())
-                            return 0.0;
-                        auto mid = v.begin() + v.size() / 2;
-                        std::nth_element(v.begin(), mid, v.end());
-                        return *mid;
-                    };
-                    double sigma = 0.0;
-                    if (!res2.empty()) {
-                        const double med = median(res2);
-                        std::vector<double> absDev;
-                        absDev.reserve(res2.size());
-                        for (double v : res2) {
-                            const double ad = std::fabs(v - med);
-                            if (std::isfinite(ad))
-                                absDev.push_back(ad);
-                        }
-                        sigma = 1.4826 * median(absDev) / std::sqrt(1.5);
-                    }
-                    const int m = 2;
-                    std::vector<double> sm(static_cast<size_t>(n), 0.0);
-                    for (int k = 0; k < n; ++k) {
-                        const int lo = std::max(0, k - m);
-                        const int hi = std::min(n - 1, k + m);
-                        double s = 0.0;
-                        for (int j = lo; j <= hi; ++j)
-                            s += pts[size_t(j)].second;
-                        sm[size_t(k)] = s / double(hi - lo + 1);
-                    }
-                    const int wLo = std::max(0, iMax - 7);
-                    const int wHi = std::min(n - 1, iMax + 7);
-                    const int i0 = int(std::max_element(sm.begin() + wLo, sm.begin() + wHi + 1)
-                                       - sm.begin());
-                    const double base = *std::min_element(sm.begin(), sm.end());
-                    const double amp = sm[size_t(i0)] - base;
-                    if (!(amp > 0.0))
-                        return tArgmax;
-                    const double drop = std::clamp(5.0 * sigma / amp, 0.2, 0.5);
-                    const double level = base + (1.0 - drop) * amp;
-                    int lo = i0, hi = i0;
-                    while (lo > 0 && sm[size_t(lo - 1)] >= level)
-                        --lo;
-                    while (hi < n - 1 && sm[size_t(hi + 1)] >= level)
-                        ++hi;
-                    lo = std::max(0, std::min(lo, i0 - 2));
-                    hi = std::min(n - 1, std::max(hi, i0 + 2));
-                    if (hi - lo + 1 < 5)
-                        return tArgmax;
-                    // y = a u^2 + b u + c with u = T - T(i0), least squares.
-                    const double t0 = pts[size_t(i0)].first;
-                    double s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, sy = 0, suy = 0, su2y = 0;
-                    for (int k = lo; k <= hi; ++k) {
-                        const double u = pts[size_t(k)].first - t0;
-                        const double y = pts[size_t(k)].second;
-                        const double u2 = u * u;
-                        s0 += 1.0;
-                        s1 += u;
-                        s2 += u2;
-                        s3 += u2 * u;
-                        s4 += u2 * u2;
-                        sy += y;
-                        suy += u * y;
-                        su2y += u2 * y;
-                    }
-                    // Cramer's rule on the normal equations [s4 s3 s2; s3 s2 s1; s2 s1 s0].
-                    const double det = s4 * (s2 * s0 - s1 * s1) - s3 * (s3 * s0 - s1 * s2)
-                            + s2 * (s3 * s1 - s2 * s2);
-                    if (!(std::fabs(det) > 0.0))
-                        return t0;
-                    const double a = (su2y * (s2 * s0 - s1 * s1) - s3 * (suy * s0 - s1 * sy)
-                                      + s2 * (suy * s1 - s2 * sy))
-                            / det;
-                    const double b = (s4 * (suy * s0 - s1 * sy) - su2y * (s3 * s0 - s1 * s2)
-                                      + s2 * (s3 * sy - suy * s2))
-                            / det;
-                    if (!(a < 0.0))
-                        return t0;
-                    const double uv = -b / (2.0 * a);
-                    const double uLo = pts[size_t(lo)].first - t0;
-                    const double uHi = pts[size_t(hi)].first - t0;
-                    return (uv >= uLo && uv <= uHi) ? t0 + uv : t0;
-                };
+                tempColumn = tc;
                 for (int i = 0; i < ra.size(); ++i) {
                     const int yIdx = resolveColumnIndex(t, ya[i], true);
                     Column *yc = t->column(yIdx);
@@ -1752,7 +1625,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                             specPts.emplace_back(tv, yv);
                         }
                     }
-                    const double bestT = spectrumPeakT(std::move(specPts));
+                    const double bestT =
+                            CurveMathTools::spectrumPeakTemperature(std::move(specPts));
                     if (std::isfinite(bestT)) {
                         rates.append(parseFiniteCoordDouble(ra[i], QStringLiteral("heating_rates"),
                                                             1e12));
@@ -1774,6 +1648,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                         true);
                 Column *rc = t->column(rCol);
                 Column *tc = t->column(tCol);
+                tempColumn = tc;
                 for (int r = 0; r < t->numRows(); ++r) {
                     if (!rc || !tc || rc->isInvalid(r) || rc->isMasked(r) || tc->isInvalid(r)
                         || tc->isMasked(r))
@@ -1795,9 +1670,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         const bool rateKPerHour = params.contains(QStringLiteral("rate_in_k_per_hour"))
                 ? optionalJsonBool(params, QStringLiteral("rate_in_k_per_hour"), false)
                 : optionalJsonBool(params, QStringLiteral("k_per_hour"), false);
-        const bool tempInCelsius = params.contains(QStringLiteral("temp_in_celsius"))
-                ? optionalJsonBool(params, QStringLiteral("temp_in_celsius"), true)
-                : optionalJsonBool(params, QStringLiteral("celsius"), true);
+        const bool tempInCelsius = temperatureIsCelsius(params, tempColumn, true);
         const bool topAxisC = params.contains(QStringLiteral("top_axis_in_celsius"))
                 ? optionalJsonBool(params, QStringLiteral("top_axis_in_celsius"), true)
                 : optionalJsonBool(params, QStringLiteral("top_axis_celsius"), true);
@@ -1857,6 +1730,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("slope")] = safeJsonDouble(kr.slope);
         outResult[QStringLiteral("intercept")] = safeJsonDouble(kr.intercept);
         outResult[QStringLiteral("r2")] = safeJsonDouble(kr.rSquare);
+        outResult[QStringLiteral("temp_in_celsius")] = tempInCelsius;
         outResult[QStringLiteral("heating_rates_k_min")] = toJsonArray(kr.heatingRatesKmin);
         outResult[QStringLiteral("peak_temps_k")] = toJsonArray(kr.peakTempsK);
         if (!kr.notes.isEmpty())

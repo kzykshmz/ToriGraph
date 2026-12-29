@@ -730,6 +730,20 @@ QString analysisOperationDisplayName(const QString &whichFit)
     return ApplicationWindow::tr("Analysis");
 }
 
+//! An analysis takes one block of rows. True, with a hint, if the selection of \a t has rows with
+//! data in between that are not selected.
+bool refuseSeparateRowBlocks(ApplicationWindow *app, Table *t, const QString &opLabel)
+{
+    const QString rows = t->selectedRowCount(false) >= 2 ? t->unselectedRowsBetween() : QString();
+    if (rows.isEmpty())
+        return false;
+    app->showUxHint(ApplicationWindow::tr(
+                            "Rows %1 of \"%2\" lie between the selected rows but are not selected. "
+                            "Select one block of rows to run %3, or mask the rows to leave out.")
+                            .arg(rows, t->name(), opLabel));
+    return true;
+}
+
 } // namespace
 
 static MultiLayer *resolveOrPlotTargetGraphForAnalysis(ApplicationWindow *app,
@@ -782,6 +796,8 @@ static MultiLayer *resolveOrPlotTargetGraphForAnalysis(ApplicationWindow *app,
             }
             return nullptr;
         }
+        if (refuseSeparateRowBlocks(app, t, opLabel))
+            return nullptr;
         int startRow = 0;
         int endRow = -1;
         if (t->selectedRowCount(false) >= 2) {
@@ -1672,6 +1688,8 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
         plot = static_cast<MultiLayer *>(w);
     } else if (w && w->inherits("Table")) {
         Table *t = static_cast<Table *>(w);
+        if (refuseSeparateRowBlocks(this, t, tr("Peak Analyzer")))
+            return;
         QStringList cols = t->drawableColumnSelection();
         const int startRow = (t->selectedRowCount(false) >= 2) ? t->firstSelectedRow(false) : 0;
         const int endRow = (t->selectedRowCount(false) >= 2) ? t->lastSelectedRow(false) : -1;
@@ -5216,6 +5234,8 @@ void ApplicationWindow::quickLinearFitSelection()
         showUxHint(tr("Please select a Y column in '%1' for Quick Linear Fit.").arg(t->name()));
         return;
     }
+    if (refuseSeparateRowBlocks(this, t, tr("Linear Fit")))
+        return;
 
     const int startRow = (t->selectedRowCount(false) >= 2) ? t->firstSelectedRow(false) : 0;
     const int endRow = (t->selectedRowCount(false) >= 2) ? t->lastSelectedRow(false)
@@ -5273,6 +5293,9 @@ void dispatchLastAnalysisTool(ApplicationWindow *app, bool executeImmediately)
     Table *t = nullptr;
     resolveActiveAnalysisTarget(app, g, t);
     if (!g && !t)
+        return;
+    // (a dialog that is shown names the rows itself)
+    if (executeImmediately && !g && refuseSeparateRowBlocks(app, t, ApplicationWindow::tr("Analysis")))
         return;
 
     const QVariantMap s = RecalcManager::lastAnalysisSettings(toolId);

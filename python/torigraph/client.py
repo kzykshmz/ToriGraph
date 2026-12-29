@@ -6592,13 +6592,17 @@ class Session:
         heating_rates: Optional[Sequence[Any]] = None,
         peak_temps: Optional[Sequence[float]] = None,
         rate_in_k_per_hour: bool = False,
-        temp_in_celsius: bool = True,
+        temp_in_celsius: Optional[bool] = None,
         top_axis_in_celsius: bool = True,
         temp_min: Optional[float] = None,
         temp_max: Optional[float] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        """Run Kissinger thermal desorption / DSC activation energy analysis (`curvemath.kissinger`)."""
+        """Run Kissinger thermal desorption / DSC activation energy analysis (`curvemath.kissinger`).
+
+        ``temp_in_celsius=None`` takes the unit of the temperature column (degrees Celsius if it
+        has none, and for ``peak_temps``).
+        """
         eff_rates = heating_rates
         eff_table_ref: Optional[str] = None
         if isinstance(table, (list, tuple)) and eff_rates is None:
@@ -6614,7 +6618,7 @@ class Session:
             heating_rates=(list(eff_rates) if eff_rates is not None else None),
             peak_temps=(list(peak_temps) if peak_temps is not None else None),
             rate_in_k_per_hour=bool(rate_in_k_per_hour),
-            temp_in_celsius=bool(temp_in_celsius),
+            temp_in_celsius=(bool(temp_in_celsius) if temp_in_celsius is not None else None),
             top_axis_in_celsius=bool(top_axis_in_celsius),
             temp_min=temp_min,
             temp_max=temp_max,

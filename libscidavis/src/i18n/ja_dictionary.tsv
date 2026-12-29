@@ -4032,6 +4032,9 @@ Row Statistics of %1	%1 の行統計量
 Row selection error	行選択エラー
 RowStats	行統計量
 Rows	行数
+Rows %1 are not selected but lie in this range and are included. Mask the rows to leave out.	%1 行目は選択されていませんが、この範囲にあるため計算に含まれます。除きたい行はマスクしてください。
+Rows %1 of "%2" are not selected but are plotted too: a curve shows one block of rows. Mask the rows to leave out.	「%2」の %1 行目は選択されていませんが、一緒に描画しました。1 本の曲線は連続した行を表示します。除きたい行はマスクしてください。
+Rows %1 of "%2" lie between the selected rows but are not selected. Select one block of rows to run %3, or mask the rows to leave out.	「%2」の %1 行目は選択した行の間にありますが、選択されていません。%3 を実行するには連続した行を選択するか、除きたい行をマスクしてください。
 Rows gap	行間隔
 Rows input error	行数入力エラー
 Run (Ctrl+Enter)	実行 (Ctrl+Enter)
@@ -6859,7 +6862,7 @@ Kissinger input taken from peak-fit centres (peak %1): %2.	Kissinger の入力�
 Kissinger: %1 heating rate(s) were given for %2 peak-fit source(s). Enter exactly one heating rate per source, in this order: %3.	Kissinger: ピーク分離の結果 %2 件に対して昇温速度が %1 個指定されました。結果 1 件につき昇温速度を 1 個ずつ、次の順に入力してください: %3。解析は行っていません。
 Kissinger: %1 heating rate(s) were given for %2 peak temperature(s). Enter exactly one heating rate per peak temperature, in the same order.	Kissinger: ピーク温度 %2 個に対して昇温速度が %1 個指定されました。ピーク温度 1 個につき昇温速度を 1 個ずつ、同じ順に入力してください。解析は行っていません。
 Kissinger: %1 heating rate(s) were given for %2 peak-fit source(s); the extra entries were ignored.	Kissinger: ピーク分離の結果 %2 件に対して昇温速度が %1 個指定されました。余った分は使っていません。
-Kissinger: %1 heating rate(s) were given for %2 selected TDS column(s); the extra entries were ignored.	Kissinger: 選んだ TDS 曲線の列 %2 本に対して昇温速度が %1 個指定されました。余った分は使っていません。
+Kissinger: %1 heating rate(s) were given for %2 selected TDS column(s). Enter exactly one heating rate per selected column, in the order of the list.	Kissinger: 選んだ TDS 曲線の列 %2 本に対して昇温速度が %1 個指定されました。選んだ列 1 本につき昇温速度を 1 個ずつ、一覧の順に入力してください。解析は行っていません。
 Kissinger: %1 of %2 pair(s) excluded (%3).	Kissinger: %2 組中 %1 組を除外しました (%3)。
 Kissinger: no peak centre found in the selected peak-fit table(s) for peak %1: %2.	Kissinger: 選んだピーク分離の結果表に、ピーク %1 の中心が見つかりません: %2。
 Kissinger: no peak was found inside the temperature window for column(s): %1.	Kissinger: 温度範囲内にピークが見つからなかった列があります: %1。

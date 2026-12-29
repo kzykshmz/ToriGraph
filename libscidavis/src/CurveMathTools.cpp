@@ -5008,18 +5008,9 @@ void CurveMathTools::showArrheniusDialog(ApplicationWindow *app)
         Column *cT = resolveMatSciColumn(t, cbTemp->currentText());
         if (!cT)
             return;
-        const QString u = cT->units().trimmed();
-        const QString meta = u + QLatin1Char(' ') + cT->longName() + QLatin1Char(' ')
-                + cT->comment().section(QLatin1Char('\n'), 0, 0) + QLatin1Char(' ') + cT->name();
-        if (meta.contains(QString::fromUtf8("°C"), Qt::CaseInsensitive)
-            || meta.contains(QString::fromUtf8("℃"))
-            || meta.contains(QLatin1String("degc"), Qt::CaseInsensitive)
-            || meta.contains(QLatin1String("celsius"), Qt::CaseInsensitive)) {
-            chkCelsius->setChecked(true);
-        } else if (u.compare(QLatin1String("K"), Qt::CaseInsensitive) == 0
-                   || u.compare(QLatin1String("Kelvin"), Qt::CaseInsensitive) == 0) {
-            chkCelsius->setChecked(false);
-        }
+        const int unit = temperatureUnitOf(cT);
+        if (unit >= 0)
+            chkCelsius->setChecked(unit == 1);
     };
     syncArrheniusTempUnit();
     QObject::connect(cbTemp, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -9606,6 +9597,176 @@ double extractHeatingRateFromName(const QString &s, bool *ok, int *outRateUnit /
 
 } // namespace
 
+// Peak temperature of a spectrum. The largest sample is the peak only without noise: with 2 %
+// noise at a 1 K step it wandered by up to 3.4 K and Ea came out 91 kJ/mol instead of 100. With
+// noise a parabola is fitted by least squares to the samples around the maximum of a 5-point
+// moving average near the largest sample, down to 80 % of the peak height (lower, down to 50 %,
+// when the noise is larger than 4 % of the height), and its vertex is the peak temperature.
+// Without noise the peak is the vertex of the parabola through the largest sample and its two
+// neighbours: on a 5 K grid the largest sample alone is up to 2.5 K off, and Ea +-10 kJ/mol.
+// Noise is told by zigzags (the slope changes sign at two neighbouring samples), not by the
+// number of changes of sign: the maxima and minima of a noise-free spectrum with two peaks (3
+// changes in 50 samples) counted as noise, and the moving average, which flattens a narrow peak,
+// moved the result from the narrow 430 K peak to a broad one at 470 K. A zigzag needs a peak or
+// valley one sample wide, which only noise makes. The moving-average maximum is also only looked
+// for within 7 samples of the largest sample.
+double CurveMathTools::spectrumPeakTemperature(std::vector<std::pair<double, double>> pts)
+{
+    const int n = int(pts.size());
+    if (n == 0)
+        return std::numeric_limits<double>::quiet_NaN();
+    std::stable_sort(pts.begin(), pts.end(),
+                     [](const std::pair<double, double> &a, const std::pair<double, double> &b) {
+                         return a.first < b.first;
+                     });
+    int iMax = 0;
+    for (int k = 1; k < n; ++k) {
+        if (pts[size_t(k)].second > pts[size_t(iMax)].second)
+            iMax = k;
+    }
+    const double tArgmax = pts[size_t(iMax)].first;
+    double vertex = tArgmax;
+    if (iMax > 0 && iMax < n - 1) {
+        const auto &left = pts[size_t(iMax - 1)];
+        const auto &right = pts[size_t(iMax + 1)];
+        const double dl = tArgmax - left.first;
+        const double dr = right.first - tArgmax;
+        if (dl > 0.0 && dr > 0.0) {
+            const double sl = (pts[size_t(iMax)].second - left.second) / dl;
+            const double sr = (pts[size_t(iMax)].second - right.second) / dr;
+            if (sl + sr > 0.0)
+                vertex += 0.5 * (sl * dr - sr * dl) / (sl + sr);
+        }
+    }
+    if (n < 7)
+        return vertex;
+    int nZigzags = 0;
+    int prevSign = 0;
+    int prevTurnAt = -10;
+    for (int k = 1; k < n; ++k) {
+        const double dy = pts[size_t(k)].second - pts[size_t(k - 1)].second;
+        const int sign = (dy > 0.0) ? 1 : (dy < 0.0 ? -1 : 0);
+        if (sign == 0)
+            continue;
+        if (prevSign != 0 && sign != prevSign) {
+            // Extremum at sample k - 1; a zigzag when the previous one was at k - 2.
+            if (prevTurnAt == k - 2)
+                ++nZigzags;
+            prevTurnAt = k - 1;
+        }
+        prevSign = sign;
+    }
+    if (nZigzags < std::max(2.0, 0.02 * n))
+        return vertex;
+    // Noise: robust spread of the second-difference residual.
+    std::vector<double> res2;
+    res2.reserve(size_t(n));
+    for (int k = 1; k + 1 < n; ++k) {
+        const double rv = pts[size_t(k)].second
+                - 0.5 * (pts[size_t(k - 1)].second + pts[size_t(k + 1)].second);
+        if (std::isfinite(rv))
+            res2.push_back(rv);
+    }
+    auto median = [](std::vector<double> v) {
+        if (v.empty())
+            return 0.0;
+        auto mid = v.begin() + v.size() / 2;
+        std::nth_element(v.begin(), mid, v.end());
+        return *mid;
+    };
+    double sigma = 0.0;
+    if (!res2.empty()) {
+        const double med = median(res2);
+        std::vector<double> absDev;
+        absDev.reserve(res2.size());
+        for (double v : res2) {
+            const double ad = std::fabs(v - med);
+            if (std::isfinite(ad))
+                absDev.push_back(ad);
+        }
+        sigma = 1.4826 * median(absDev) / std::sqrt(1.5);
+    }
+    const int m = 2;
+    std::vector<double> sm(static_cast<size_t>(n), 0.0);
+    for (int k = 0; k < n; ++k) {
+        const int lo = std::max(0, k - m);
+        const int hi = std::min(n - 1, k + m);
+        double s = 0.0;
+        for (int j = lo; j <= hi; ++j)
+            s += pts[size_t(j)].second;
+        sm[size_t(k)] = s / double(hi - lo + 1);
+    }
+    const int wLo = std::max(0, iMax - 7);
+    const int wHi = std::min(n - 1, iMax + 7);
+    const int i0 = int(std::max_element(sm.begin() + wLo, sm.begin() + wHi + 1) - sm.begin());
+    const double base = *std::min_element(sm.begin(), sm.end());
+    const double amp = sm[size_t(i0)] - base;
+    if (!(amp > 0.0))
+        return tArgmax;
+    const double drop = std::clamp(5.0 * sigma / amp, 0.2, 0.5);
+    const double level = base + (1.0 - drop) * amp;
+    int lo = i0, hi = i0;
+    while (lo > 0 && sm[size_t(lo - 1)] >= level)
+        --lo;
+    while (hi < n - 1 && sm[size_t(hi + 1)] >= level)
+        ++hi;
+    lo = std::max(0, std::min(lo, i0 - 2));
+    hi = std::min(n - 1, std::max(hi, i0 + 2));
+    if (hi - lo + 1 < 5)
+        return tArgmax;
+    // y = a u^2 + b u + c with u = T - T(i0), least squares.
+    const double t0 = pts[size_t(i0)].first;
+    double s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, sy = 0, suy = 0, su2y = 0;
+    for (int k = lo; k <= hi; ++k) {
+        const double u = pts[size_t(k)].first - t0;
+        const double y = pts[size_t(k)].second;
+        const double u2 = u * u;
+        s0 += 1.0;
+        s1 += u;
+        s2 += u2;
+        s3 += u2 * u;
+        s4 += u2 * u2;
+        sy += y;
+        suy += u * y;
+        su2y += u2 * y;
+    }
+    // Cramer's rule on the normal equations [s4 s3 s2; s3 s2 s1; s2 s1 s0].
+    const double det = s4 * (s2 * s0 - s1 * s1) - s3 * (s3 * s0 - s1 * s2)
+            + s2 * (s3 * s1 - s2 * s2);
+    if (!(std::fabs(det) > 0.0))
+        return t0;
+    const double a = (su2y * (s2 * s0 - s1 * s1) - s3 * (suy * s0 - s1 * sy)
+                      + s2 * (suy * s1 - s2 * sy))
+            / det;
+    const double b = (s4 * (suy * s0 - s1 * sy) - su2y * (s3 * s0 - s1 * s2)
+                      + s2 * (s3 * sy - suy * s2))
+            / det;
+    if (!(a < 0.0))
+        return t0;
+    const double uv = -b / (2.0 * a);
+    const double uLo = pts[size_t(lo)].first - t0;
+    const double uHi = pts[size_t(hi)].first - t0;
+    return (uv >= uLo && uv <= uHi) ? t0 + uv : t0;
+}
+
+int CurveMathTools::temperatureUnitOf(const Column *col)
+{
+    if (!col)
+        return -1;
+    const QString unit = col->units().trimmed();
+    if (unit.compare(QLatin1String("K"), Qt::CaseInsensitive) == 0
+        || unit.compare(QLatin1String("Kelvin"), Qt::CaseInsensitive) == 0)
+        return 0;
+    const QString text = unit + QLatin1Char(' ') + col->longName() + QLatin1Char(' ')
+            + col->comment().section(QLatin1Char('\n'), 0, 0) + QLatin1Char(' ') + col->name();
+    const bool celsius = unit.compare(QLatin1String("C"), Qt::CaseInsensitive) == 0
+            || text.contains(QString::fromUtf8("°C"), Qt::CaseInsensitive)
+            || text.contains(QString::fromUtf8("℃"))
+            || text.contains(QLatin1String("degc"), Qt::CaseInsensitive)
+            || text.contains(QLatin1String("celsius"), Qt::CaseInsensitive);
+    return celsius ? 1 : -1;
+}
+
 bool CurveMathTools::isPeakFitResultTable(Table *t)
 {
     return findColumnByHeader(t, "Center", "MultiPeakFit") >= 0
@@ -9965,7 +10126,38 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         return false;
     };
 
+    // The heating rates of the TDS columns follow the selection until the user types some.
+    bool ratesFromNames = false;
+    auto rateInName = [](const Column *col, bool *ok, int *unit) {
+        return extractHeatingRateFromName(col->longName() + QLatin1Char(' ') + col->comment()
+                                                  + QLatin1Char(' ') + col->name(),
+                                          ok, unit);
+    };
+    auto fillSpecRates = [&]() {
+        const int tIdx = cbTable->currentIndex() >= 0 ? cbTable->currentData().toInt() : -1;
+        Table *t = (tIdx >= 0 && tIdx < tables.size()) ? tables[tIdx].data() : nullptr;
+        if (!ratesFromNames || !t)
+            return;
+        QStringList rates;
+        for (int i = 0; i < lwFluxCols->count(); ++i) {
+            Column *col = lwFluxCols->item(i)->isSelected()
+                    ? resolveMatSciColumn(t, lwFluxCols->item(i)->text())
+                    : nullptr;
+            bool ok = false;
+            int unit = -1;
+            const double rate = col ? rateInName(col, &ok, &unit) : 0.0;
+            if (ok)
+                rates << QString::number(rate, 'g', 8);
+        }
+        leSpecRates->setText(rates.join(QStringLiteral(", ")));
+    };
+    QObject::connect(lwFluxCols, &QListWidget::itemSelectionChanged, dlgGuard.ptr.data(),
+                     [&]() { fillSpecRates(); });
+    QObject::connect(leSpecRates, &QLineEdit::textEdited, dlgGuard.ptr.data(),
+                     [&](const QString &) { ratesFromNames = false; });
+
     auto refreshCols = [&]() {
+        ratesFromNames = false;
         cbRateCol->clear();
         cbTpCol->clear();
         cbSpecTempCol->clear();
@@ -10006,7 +10198,7 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
                         + QLatin1Char(' ') + cn;
                 bool ok = false;
                 int u = -1;
-                const double rv = extractHeatingRateFromName(meta, &ok, &u);
+                const double rv = rateInName(col, &ok, &u);
                 if (ok)
                     parsedRates << QString::number(rv, 'g', 8);
                 if (u >= 0 && detectedUnit < 0)
@@ -10021,8 +10213,10 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
             cbRateUnit->setCurrentIndex(detectedUnit);
         if (cbTpCol->count() >= 2)
             cbTpCol->setCurrentIndex(1);
-        if (parsedRates.size() >= 2)
+        if (parsedRates.size() >= 2) {
             leSpecRates->setText(parsedRates.join(QStringLiteral(", ")));
+            ratesFromNames = true;
+        }
         if (t->numCols() >= 4)
             cbMode->setCurrentIndex(1);
         if (cbMode->currentData().toInt() == 1) {
@@ -10112,6 +10306,13 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         return out;
     };
 
+    auto refuse = [&](const QString &msg) {
+        appGuard->updateLog(QStringLiteral("[%1] Kissinger\n  %2\n")
+                                    .arg(QLocale().toString(QDateTime::currentDateTime()), msg));
+        SafeModal::warning(appGuard.data(),
+                           QObject::tr("Kissinger TDS / DSC Activation Energy Analyzer"), msg);
+    };
+
     QVector<double> rates, peakTemps;
     QStringList inputNotes;
     const int mode = cbMode->currentData().toInt();
@@ -10178,55 +10379,38 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         Table *t = tables[tblIdx].data();
         Column *cTemp = t ? resolveMatSciColumn(t, cbSpecTempCol->currentText()) : nullptr;
         const QVector<double> inRates = parseCsvDoubles(leSpecRates->text());
-        const QList<QListWidgetItem *> selItems = lwFluxCols->selectedItems();
+        // In the order of the list: selectedItems() is in the order of the clicks.
+        QStringList fluxCols;
+        for (int i = 0; i < lwFluxCols->count(); ++i) {
+            if (lwFluxCols->item(i)->isSelected())
+                fluxCols << lwFluxCols->item(i)->text();
+        }
         const double wLo = std::min(sbWinMin->value(), sbWinMax->value());
         const double wHi = std::max(sbWinMin->value(), sbWinMax->value());
-        const int kCnt = std::min(inRates.size(), selItems.size());
-        if (inRates.size() != selItems.size()) {
-            inputNotes << QObject::tr(
-                    "Kissinger: %1 heating rate(s) were given for %2 selected TDS column(s); the extra entries were ignored.")
-                                  .arg(inRates.size())
-                                  .arg(selItems.size());
+        if (inRates.size() != fluxCols.size()) {
+            refuse(QObject::tr(
+                           "Kissinger: %1 heating rate(s) were given for %2 selected TDS column(s). Enter exactly one heating rate per selected column, in the order of the list.")
+                           .arg(inRates.size())
+                           .arg(fluxCols.size()));
+            return;
         }
         QStringList noPeakCols;
-        for (int k = 0; k < kCnt; ++k) {
-            Column *cF = t ? resolveMatSciColumn(t, selItems[k]->text()) : nullptr;
-            if (!cTemp || !cF) {
-                noPeakCols << selItems[k]->text();
-                continue;
-            }
-            int bestIdx = -1;
-            double bestVal = -std::numeric_limits<double>::infinity();
-            const int nR = std::min(cTemp->rowCount(), cF->rowCount());
+        for (int k = 0; k < fluxCols.size(); ++k) {
+            Column *cF = t ? resolveMatSciColumn(t, fluxCols[k]) : nullptr;
+            std::vector<std::pair<double, double>> points;
+            const int nR = (cTemp && cF) ? std::min(cTemp->rowCount(), cF->rowCount()) : 0;
             for (int r = 0; r < nR; ++r) {
                 double tv = 0.0, fv = 0.0;
                 if (readMatSciCell(cTemp, r, tv) && readMatSciCell(cF, r, fv) && tv >= wLo
-                    && tv <= wHi && fv > bestVal) {
-                    bestVal = fv;
-                    bestIdx = r;
-                }
+                    && tv <= wHi)
+                    points.emplace_back(tv, fv);
             }
-            if (bestIdx >= 0) {
-                double tp = 0.0;
-                readMatSciCell(cTemp, bestIdx, tp);
-                // Parabolic 3-point sub-grid peak refinement
-                if (bestIdx > 0 && bestIdx + 1 < nR) {
-                    double t0 = 0.0, t1 = tp, t2 = 0.0, y0 = 0.0, y1 = bestVal, y2 = 0.0;
-                    if (readMatSciCell(cTemp, bestIdx - 1, t0)
-                        && readMatSciCell(cTemp, bestIdx + 1, t2)
-                        && readMatSciCell(cF, bestIdx - 1, y0)
-                        && readMatSciCell(cF, bestIdx + 1, y2)) {
-                        const double denom = 2.0 * (y0 - 2.0 * y1 + y2);
-                        if (denom != 0.0 && y0 <= y1 && y2 <= y1) {
-                            const double delta = std::clamp((y0 - y2) / denom, -0.5, 0.5);
-                            tp = t1 + delta * 0.5 * (t2 - t0);
-                        }
-                    }
-                }
+            const double tp = spectrumPeakTemperature(std::move(points));
+            if (std::isfinite(tp)) {
                 rates.append(inRates[k]);
                 peakTemps.append(tp);
             } else {
-                noPeakCols << selItems[k]->text();
+                noPeakCols << fluxCols[k];
             }
         }
         if (!noPeakCols.isEmpty()) {
@@ -10238,14 +10422,10 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         rates = parseCsvDoubles(leManualRates->text());
         peakTemps = parseCsvDoubles(leManualTemps->text());
         if (rates.size() != peakTemps.size()) {
-            const QString msg = QObject::tr(
-                    "Kissinger: %1 heating rate(s) were given for %2 peak temperature(s). Enter exactly one heating rate per peak temperature, in the same order.")
-                                        .arg(rates.size())
-                                        .arg(peakTemps.size());
-            appGuard->updateLog(QStringLiteral("[%1] Kissinger\n  %2\n")
-                                        .arg(QLocale().toString(QDateTime::currentDateTime()), msg));
-            SafeModal::warning(appGuard.data(),
-                               QObject::tr("Kissinger TDS / DSC Activation Energy Analyzer"), msg);
+            refuse(QObject::tr(
+                           "Kissinger: %1 heating rate(s) were given for %2 peak temperature(s). Enter exactly one heating rate per peak temperature, in the same order.")
+                           .arg(rates.size())
+                           .arg(peakTemps.size()));
             return;
         }
     }
@@ -11549,8 +11729,8 @@ void registerAnalysisNoticeTranslationsOnce()
         "Kissinger: ピーク分離の結果 %2 件に対して昇温速度が %1 個指定されました。結果 1 件につき昇温速度を 1 個ずつ、次の順に入力してください: %3。解析は行っていません。");
     reg("One heating rate per source, in this order: %1",
         "結果 1 件につき昇温速度を 1 個ずつ、次の順に入力: %1");
-    reg("Kissinger: %1 heating rate(s) were given for %2 selected TDS column(s); the extra entries were ignored.",
-        "Kissinger: 選んだ TDS 曲線の列 %2 本に対して昇温速度が %1 個指定されました。余った分は使っていません。");
+    reg("Kissinger: %1 heating rate(s) were given for %2 selected TDS column(s). Enter exactly one heating rate per selected column, in the order of the list.",
+        "Kissinger: 選んだ TDS 曲線の列 %2 本に対して昇温速度が %1 個指定されました。選んだ列 1 本につき昇温速度を 1 個ずつ、一覧の順に入力してください。解析は行っていません。");
     reg("Kissinger: no peak was found inside the temperature window for column(s): %1.",
         "Kissinger: 温度範囲内にピークが見つからなかった列があります: %1。");
     reg("Kissinger input taken from peak-fit centres (peak %1): %2.",

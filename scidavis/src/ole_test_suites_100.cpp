@@ -626,17 +626,15 @@ int runSuite100NumericsRound2(ApplicationWindow *mw)
                     .value(QStringLiteral("result"))
                     .toObject();
         };
-        // Noise-free: the largest sample, as before.
+        // Noise-free: not bound to the 1 K grid (it was the largest sample, up to 0.5 K off).
         {
             const QJsonObject r = kissinger(clean);
             const QJsonArray tp = r.value("peak_temps_k").toArray();
             CHECK_COND(r.value("ok").toBool() && tp.size() == 4, "100e: noise-free Kissinger failed");
             for (int j = 0; j < 4; ++j) {
-                const auto &s = clean[size_t(j)];
-                const double tArg = T[size_t(std::max_element(s.begin(), s.end()) - s.begin())];
-                CHECK_COND(std::fabs(peakOfRate(r, rates[j]) - tArg) < 1e-9,
+                CHECK_COND(std::fabs(peakOfRate(r, rates[j]) - tTrue[j]) < 0.05,
                            "100e: noise-free spectrum " << j << " peak " << peakOfRate(r, rates[j])
-                                                        << " K, the largest sample is at " << tArg);
+                                                        << " K, true " << tTrue[j]);
             }
             std::cout << "[INFO] 100e noise-free Ea=" << num(r.value("ea_kj_mol")) << "\n";
         }
@@ -901,7 +899,7 @@ int runSuite100NumericsRound2(ApplicationWindow *mw)
                         if (std::fabs(rr.at(i).toDouble() - rateOf[j]) < 1e-9)
                             tPk = tp.at(i).toDouble();
                     }
-                    const double tol = (noise > 0.0) ? 1.0 : 1e-9;
+                    const double tol = (noise > 0.0) ? 1.0 : 0.05; // (a broad peak 40 K away)
                     CHECK_COND(std::fabs(tPk - narrow[j]) < tol,
                                "100j: " << T.size() << " points, noise " << noise << ": peak "
                                         << tPk << " K, the narrow peak is at " << narrow[j]
