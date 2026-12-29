@@ -3170,8 +3170,12 @@ QString Graph::placeLegendAnchorWidenPage(LegendAnchor anchor, double *outOverla
         const double nextMm = qMin(250.0, curMm + (before - plotWidth()) / pxPerMm + 0.5);
         if (nextMm <= curMm)
             break;
-        ml->setPageSizePhysical(nextMm * unitsPerMm, ml->pageHeightPhysical(), unit, ml->pageDpi());
-        ml->fitLayersToPage();
+        {
+            const MultiLayer::LayoutAt100 at100(ml, MultiLayer::LayoutAt100::AllZooms);
+            ml->setPageSizePhysical(nextMm * unitsPerMm, ml->pageHeightPhysical(), unit,
+                                    ml->pageDpi());
+            ml->fitLayersToPage();
+        }
         placed = placeLegendAnchor(anchor, outOverlapScore, marginPx);
     }
     return placed;

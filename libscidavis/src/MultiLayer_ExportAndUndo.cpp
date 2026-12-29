@@ -1282,6 +1282,13 @@ bool MultiLayer::restorePhase5Tag(const QString &line)
             const QSize targetCanvasSize(qMax(80, qRound(d_base_page_px.width() * d_page_zoom)),
                                          qMax(80, qRound(d_base_page_px.height() * d_page_zoom)));
             lastSize = targetCanvasSize;
+        } else if (!d_is_restoring_snapshot) {
+            // The window will give the canvas its size, which may be another one than the page's.
+            const ApplicationWindow *app = findMultiLayerApp(this);
+            d_opened_page_px = d_base_page_px;
+            d_hold_opened_page = app && !app->isHeadlessMode();
+            // (a hidden window settles when it is shown)
+            QTimer::singleShot(0, this, &MultiLayer::settleOpenedPage);
         }
         if (canvas)
             canvas->update();
@@ -3161,6 +3168,7 @@ void MultiLayer::makeRoomForOutsidePanelLabels()
         || d_is_restoring_snapshot || (rows <= 1 && cols <= 1)) {
         return;
     }
+    const LayoutAt100 at100(this);
     const QVector<PanelLabelBox> boxes = panelLabelBoxes();
     if (boxes.isEmpty())
         return;
@@ -3314,14 +3322,16 @@ void MultiLayer::makeRoomForOutsidePanelLabels()
         const bool prevSuppress = d_suppress_canvas_resize_layout;
         d_suppress_canvas_resize_layout = true;
         lastSize = newCanvasSize;
-        syncMultiLayerPageHost(this, widget(), canvas, d_page_unit, d_page_view_mode,
-                               d_base_page_px, d_page_zoom, d_page_bg_color);
-        const bool freePx =
-                (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
-        if (freePx && canvas && canvas->height() < needH)
-            canvas->resize(newCanvasSize);
-        resizeMultiLayerSubWindowForCanvas(this, widget(), d_layer_pill_frame,
-                                           newCanvasSize.width(), newCanvasSize.height(), freePx);
+        applyPageSizeToView(newCanvasSize, false);
+        if (!d_layout_at_100) {
+            const bool freePx =
+                    (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
+            if (freePx && canvas && canvas->height() < needH)
+                canvas->resize(newCanvasSize);
+            resizeMultiLayerSubWindowForCanvas(this, widget(), d_layer_pill_frame,
+                                               newCanvasSize.width(), newCanvasSize.height(),
+                                               freePx);
+        }
         d_suppress_canvas_resize_layout = prevSuppress;
         lastSize = canvas ? canvas->size() : newCanvasSize;
     }

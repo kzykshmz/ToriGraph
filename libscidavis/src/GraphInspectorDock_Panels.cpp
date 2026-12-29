@@ -643,7 +643,10 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
             unit = pageUnit;
         }
         const QString before = d_target_ml->captureUndoSnapshot();
-        d_target_ml->setPageSizePhysical(w, h, unit, d_spin_page_dpi->value());
+        {
+            const MultiLayer::LayoutAt100 at100(d_target_ml, MultiLayer::LayoutAt100::AllZooms);
+            d_target_ml->setPageSizePhysical(w, h, unit, d_spin_page_dpi->value());
+        }
         d_target_ml->pushUndoSnapshot(tr("Resize Page"), before, kMergePageDims);
     };
     connect(d_combo_page_unit, QOverload<int>::of(&QComboBox::currentIndexChanged), this,

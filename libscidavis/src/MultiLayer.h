@@ -198,6 +198,26 @@ public:
     bool pageViewMode() const;
     void setPageZoom(double factor);
     double pageZoom() const;
+    //! While alive, the page is laid out as at 100 %; the view zoom comes back at the end. The
+    //! margins, gaps, tick lengths and least sizes of a layout are screen pixels, so a layout made
+    //! on a zoomed page gave another figure at each zoom, and none at 25 %. On a magnified page
+    //! only the commands for the page and the frame size ask for it (AllZooms): the layout of a new
+    //! graph or after an edit uses the pixels that the page has there for its texts. Does nothing at 100 % or within another.
+    class LayoutAt100
+    {
+    public:
+        enum Zooms { OnlyReduced, AllZooms };
+        explicit LayoutAt100(MultiLayer *page, Zooms zooms = OnlyReduced);
+        ~LayoutAt100();
+        LayoutAt100(const LayoutAt100 &) = delete;
+        LayoutAt100 &operator=(const LayoutAt100 &) = delete;
+
+    private:
+        QPointer<MultiLayer> d_page;
+        double d_zoom = 1.0;
+        QSize d_page_px;
+        bool d_updates = true;
+    };
     QSize preferredSubWindowSizeForPage(const QSize &viewportSize = QSize()) const;
     Q_INVOKABLE void fitPageZoomToViewport();
     void autoFitPageZoomToViewport();
@@ -205,6 +225,17 @@ public:
     //! scaled screen) the text would not fit on it: the page gets a usable size and is shown
     //! smaller instead.
     void keepNewPageReadable();
+    //! Until settleOpenedPage(), the px page keeps its size and layout whatever its window does.
+    void holdOpenedPage() { d_hold_opened_page = true; }
+    //! Ends the reading of a px page of a project: the page stays as it was saved. Its window gets
+    //! the size for it or, if there is no room, the page is shown smaller, see keepPxPage().
+    void settleOpenedPage();
+    //! The px page read from a project, while nothing changed its size; else an invalid size.
+    QSize openedPagePx() const;
+    //! A px page at 100 % has the size of its window. When the window gives it another size than
+    //! \a page (no room, a pane or a maximized window), the page keeps \a page at another zoom.
+    //! Returns whether it had to.
+    bool keepPxPage(const QSize &page);
     Q_INVOKABLE double fitPageZoomFactor() const;
     Q_INVOKABLE QString appliedStylePresetId() const;
     Q_INVOKABLE void setInsetZoomDataRect(Graph *insetLayer, const QRectF &roi);
@@ -706,6 +737,8 @@ private:
     void openLayerButtonContextMenu(LayerButton *btn, const QPoint &globalPos);
     void applyLayerButtonStyle(LayerButton *btn);
     void applyOriginProPageBackdrop();
+    //! Gives the canvas the size of the page at the present zoom, and its window \a windowToo.
+    void applyPageSizeToView(const QSize &canvasSize, bool windowToo = true);
     void takePageSizeFromWindow();
     void repositionCanvasStatusPill();
     void openCanvasStatusQuickMenu();
@@ -733,6 +766,9 @@ private:
     bool d_forwarding_mouse = false;
     bool d_user_zoomed = false;
     bool d_internal_zoom_change = false;
+    bool d_layout_at_100 = false; //!< see LayoutAt100
+    QSize d_opened_page_px; //!< see openedPagePx()
+    bool d_hold_opened_page = false; //!< its window has no final size yet: lay out nothing for it
     bool d_initial_viewport_fit_done = false;
     bool d_was_tiled_split = false;
     bool d_suppress_canvas_resize_layout = false;

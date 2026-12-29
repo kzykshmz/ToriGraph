@@ -622,7 +622,8 @@ QSize MultiLayer::arrangeLayers(bool userSize)
 
     if (isVisible() && widget() && widget()->layout())
         widget()->layout()->activate();
-    if (d_page_unit != UnitPx || d_page_view_mode || qAbs(d_page_zoom - 1.0) > 1e-4) {
+    if (!d_layout_at_100
+        && (d_page_unit != UnitPx || d_page_view_mode || qAbs(d_page_zoom - 1.0) > 1e-4)) {
         syncMultiLayerPageHost(this, widget(), canvas, d_page_unit, d_page_view_mode,
                                d_base_page_px, d_page_zoom, d_page_bg_color);
     }
@@ -928,6 +929,7 @@ void MultiLayer::arrangeLayers(bool fit, bool userSize)
     if (!graphs)
         return;
 
+    settleOpenedPage(); // lay out on the page, not on a window about to change
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const bool wasClamped = d_frame_clamped;
 
@@ -936,6 +938,9 @@ void MultiLayer::arrangeLayers(bool fit, bool userSize)
 
     if (fit)
         findBestLayout(rows, cols);
+
+    // (with userSize the layers get their size on the screen and the window follows them)
+    QScopedPointer<LayoutAt100> at100(userSize ? nullptr : new LayoutAt100(this));
 
     // the canvas sizes of all layers become equal only after several
     // resize iterations, due to the way Qwt handles the plot layout
@@ -1029,6 +1034,7 @@ void MultiLayer::arrangeLayers(bool fit, bool userSize)
     for (Graph *g : gridLayers())
         g->setProperty(kArrangedGeomProp, g->geometry());
     d_changed_frames.clear();
+    at100.reset();
 
     // The pill tells a frame drawn smaller than its size (監査 19); keep it current.
     if (d_frame_clamped || wasClamped)
@@ -1191,6 +1197,7 @@ void MultiLayer::setFrameSizeMm(const QSizeF &mm)
 {
     if (!(mm.width() > 0.0) || !(mm.height() > 0.0))
         return;
+    const LayoutAt100 at100(this, LayoutAt100::AllZooms);
     d_frame_mm = QSizeF(roundFrameMm(qBound(5.0, mm.width(), 1000.0)),
                         roundFrameMm(qBound(5.0, mm.height(), 1000.0)));
     // With the aspect ratio kept, a size that has that ratio up to the 0.1 mm rounding keeps the
@@ -1215,6 +1222,7 @@ void MultiLayer::fillPageWithFrames()
 {
     if (graphs <= 0)
         return;
+    const LayoutAt100 at100(this, LayoutAt100::AllZooms);
     d_frame_mm = QSizeF();
     fitLayersToPage();
     // 物理単位のページでは、広げた大きさをそのまま描画枠の大きさとして覚える。px のページは
@@ -1461,11 +1469,20 @@ MultiLayer::GivenPlace MultiLayer::givenPlace(Graph *g, const QRect &frame) cons
 
 void MultiLayer::setGivenPlace(Graph *g, const QRect &geometry, const QRect &frame)
 {
-    const auto at100 = [this](const QRect &r) {
+    const auto at100 = [this, g](const QRect &r, const char *applied, const char *base) {
+        // the exact rectangle, if the zoom gave the layer this one: a pixel at 25 % is 4 at 100 %
+        if (qAbs(d_page_zoom - 1.0) > 1e-4 && g->property(applied).toRect() == r) {
+            const QRectF exact = g->property(base).toRectF();
+            if (exact.isValid())
+                return exact;
+        }
         return QRectF(r.x() / d_page_zoom, r.y() / d_page_zoom, r.width() / d_page_zoom,
                       r.height() / d_page_zoom);
     };
-    g->setProperty(kGivenPlaceProp, QVariantList{ at100(geometry), at100(frame), g->geometry() });
+    g->setProperty(kGivenPlaceProp,
+                   QVariantList{ at100(geometry, kZoomAppliedGeomProp, kZoomBaseGeomProp),
+                                 at100(frame, kZoomAppliedFrameProp, kZoomBaseFrameProp),
+                                 g->geometry() });
 }
 
 bool MultiLayer::keepsFrame(Graph *g, const QSize &frame) const
@@ -1537,6 +1554,7 @@ void MultiLayer::scheduleSettleFrames(int delayMs)
 void MultiLayer::settleFrames(bool updateLayouts)
 {
     if (d_settling_frames || d_is_restoring_snapshot
+        || (d_hold_opened_page && canvas->size() != d_base_page_px)
         || (!updateLayouts && d_changed_frames.isEmpty()))
         return;
     const QList<Graph *> grid = gridLayers();
@@ -1573,13 +1591,17 @@ void MultiLayer::settleFrames(bool updateLayouts)
         return r;
     };
     const QVector<QRect> before = rectangles();
-    if (arrange)
-        fitArrangedLayers();
-    for (Graph *g : toFit)
-        fitLayer(g);
-    alignLinkedLayers();
-    if (!toFit.isEmpty())
-        syncChildOverlayAndInsetGeometries();
+    {
+        QScopedPointer<LayoutAt100> at100(arrange || !toFit.isEmpty() ? new LayoutAt100(this)
+                                                                      : nullptr);
+        if (arrange)
+            fitArrangedLayers();
+        for (Graph *g : toFit)
+            fitLayer(g);
+        alignLinkedLayers();
+        if (!toFit.isEmpty())
+            syncChildOverlayAndInsetGeometries();
+    }
     if (rectangles() != before)
         emit modifiedPlot();
     d_changed_frames.clear();
@@ -1844,6 +1866,7 @@ void MultiLayer::setTargetAspectRatio(double ratio)
 {
     if (ratio <= 0.05 || ratio > 20.0)
         return;
+    const LayoutAt100 at100(this);
     d_target_aspect_ratio = ratio;
     if (l_canvas_height <= 0)
         l_canvas_height = 360;
@@ -2260,11 +2283,68 @@ void MultiLayer::setPageBackgroundColor(const QColor &color)
     emit modifiedPlot();
 }
 
+MultiLayer::LayoutAt100::LayoutAt100(MultiLayer *page, Zooms zooms)
+{
+    if (!page || page->d_layout_at_100 || page->d_syncing_inset_geometries
+        || qAbs(page->d_page_zoom - 1.0) <= 1e-4
+        || (zooms == OnlyReduced && page->d_page_zoom > 1.0))
+        return;
+    page->settleFrames(false); // on the page as it is, not half way to 100 %
+    d_page = page;
+    d_zoom = page->d_page_zoom;
+    d_page_px = page->d_base_page_px;
+    if (QWidget *w = page->widget()) {
+        d_updates = !w->testAttribute(Qt::WA_UpdatesDisabled);
+        w->setUpdatesEnabled(false);
+    }
+    page->d_layout_at_100 = true;
+    page->setPageZoom(1.0);
+}
+
+MultiLayer::LayoutAt100::~LayoutAt100()
+{
+    if (!d_page)
+        return;
+    MultiLayer *page = d_page.data();
+    page->setPageZoom(d_zoom);
+    page->d_layout_at_100 = false;
+    if (page->d_base_page_px != d_page_px) // the layout changed the page: so does its window
+        page->applyPageSizeToView(QSize(qMax(80, qRound(page->d_base_page_px.width() * d_zoom)),
+                                        qMax(80, qRound(page->d_base_page_px.height() * d_zoom))));
+    page->repositionCanvasStatusPill();
+    page->updateCanvasStatusPill();
+    if (QWidget *w = page->widget())
+        w->setUpdatesEnabled(d_updates);
+}
+
+void MultiLayer::applyPageSizeToView(const QSize &canvasSize, bool windowToo)
+{
+    const bool prevSuppressResizeLayout = d_suppress_canvas_resize_layout;
+    if (graphs > 0)
+        d_suppress_canvas_resize_layout = true;
+    if (d_layout_at_100) {
+        // only for the layout: the window and the scroll bars stay as they are
+        if (canvas)
+            canvas->resize(canvasSize);
+    } else {
+        syncMultiLayerPageHost(this, widget(), canvas, d_page_unit, d_page_view_mode,
+                               d_base_page_px, d_page_zoom, d_page_bg_color);
+        const bool freePx =
+                (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
+        if (windowToo)
+            resizeMultiLayerSubWindowForCanvas(this, widget(), d_layer_pill_frame,
+                                               canvasSize.width(), canvasSize.height(), freePx);
+    }
+    d_suppress_canvas_resize_layout = prevSuppressResizeLayout;
+}
+
 void MultiLayer::setPageZoom(double factor)
 {
-    if (!d_internal_zoom_change)
-        d_user_zoomed = true;
-    clearCtrlFontGestureBaseline();
+    if (!d_layout_at_100) {
+        if (!d_internal_zoom_change)
+            d_user_zoomed = true;
+        clearCtrlFontGestureBaseline();
+    }
 
     const double clamped = qBound(0.25, factor, 4.0);
     if (qAbs(clamped - d_page_zoom) < 1e-6)
@@ -2279,7 +2359,7 @@ void MultiLayer::setPageZoom(double factor)
                                qMax(80, qRound(cur.height() / d_page_zoom)));
     }
 
-    if (!d_internal_zoom_change)
+    if (!d_internal_zoom_change && !d_layout_at_100)
         takePageSizeFromWindow();
     const double prevZoom = d_page_zoom;
     d_page_zoom = clamped;
@@ -2300,18 +2380,7 @@ void MultiLayer::setPageZoom(double factor)
     }
 
     lastSize = newCanvasSize;
-    const bool prevSuppressResizeLayout = d_suppress_canvas_resize_layout;
-    if (graphs > 0)
-        d_suppress_canvas_resize_layout = true;
-    syncMultiLayerPageHost(this, widget(), canvas, d_page_unit, d_page_view_mode, d_base_page_px,
-                           d_page_zoom, d_page_bg_color);
-    if (!d_is_restoring_snapshot) {
-        const bool freePx =
-                (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
-        resizeMultiLayerSubWindowForCanvas(this, widget(), d_layer_pill_frame,
-                                           newCanvasSize.width(), newCanvasSize.height(), freePx);
-    }
-    d_suppress_canvas_resize_layout = prevSuppressResizeLayout;
+    applyPageSizeToView(newCanvasSize, !d_is_restoring_snapshot);
 
     // Every zoom is computed from the layer rectangles at 100 % (kept as doubles), never from the
     // previous zoomed rectangle: chaining qRound(x * ratio) shifted layers by a pixel per zoom
@@ -2409,7 +2478,7 @@ void MultiLayer::setPageZoom(double factor)
     }
     d_syncing_inset_geometries = prevSync;
 
-    if (!prevSync && !d_is_restoring_snapshot && !d_internal_zoom_change) {
+    if (!prevSync && !d_is_restoring_snapshot && (d_layout_at_100 || !d_internal_zoom_change)) {
         const QList<Graph *> allLayers = layersList();
         for (Graph *pg : allLayers)
             syncLinkedTopTitleSpacingForLayer(this, pg, allLayers, true, false);
@@ -2441,6 +2510,8 @@ void MultiLayer::setPageZoom(double factor)
     }
     d_changed_frames.clear();
     lastSize = canvas ? canvas->size() : newCanvasSize;
+    if (d_layout_at_100)
+        return;
     repositionCanvasStatusPill();
     updateCanvasStatusPill();
     syncCanvasOverlayVisibility();
@@ -2643,6 +2714,55 @@ void MultiLayer::keepNewPageReadable()
     setProperty("_tg_low_window_zoom", d_page_zoom);
 }
 
+QSize MultiLayer::openedPagePx() const
+{
+    return currentPageSize().toSize() == d_opened_page_px ? d_opened_page_px : QSize();
+}
+
+void MultiLayer::settleOpenedPage()
+{
+    if (!d_hold_opened_page || !isVisible())
+        return;
+    keepPxPage(d_base_page_px);
+    d_hold_opened_page = false;
+    settleFrames(false);
+}
+
+bool MultiLayer::keepPxPage(const QSize &page)
+{
+    if (d_page_unit != UnitPx || d_page_view_mode || qAbs(d_page_zoom - 1.0) > 1e-4 || !canvas
+        || !isVisible() || !page.isValid())
+        return false;
+    const auto windowGivesPage = [this, &page]() {
+        if (widget() && widget()->layout())
+            widget()->layout()->activate();
+        return canvas->size() == page;
+    };
+    const bool prevSuppress = d_suppress_canvas_resize_layout;
+    d_suppress_canvas_resize_layout = true; // the layers have their places on this page already
+    d_base_page_px = page;
+    d_page_width_val = page.width();
+    d_page_height_val = page.height();
+    bool zoomed = false;
+    if (!windowGivesPage()) {
+        applyPageSizeToView(page);
+        if (!windowGivesPage()) {
+            zoomed = true;
+            double zoom = fitPageZoomFactor();
+            if (qAbs(zoom - 1.0) < 0.01) // at 100 % it would follow the window
+                zoom = 0.99;
+            const bool prevInternal = d_internal_zoom_change;
+            d_internal_zoom_change = true;
+            setPageZoom(zoom);
+            d_internal_zoom_change = prevInternal;
+            setProperty("_tg_low_window_zoom", d_page_zoom); // no choice of the user
+        }
+    }
+    lastSize = canvas->size();
+    d_suppress_canvas_resize_layout = prevSuppress;
+    return zoomed;
+}
+
 QString MultiLayer::appliedStylePresetId() const
 {
     return d_applied_style_preset_id;
@@ -2701,16 +2821,7 @@ void MultiLayer::setPageSizePhysical(double widthVal, double heightVal, PageUnit
     }
 
     lastSize = targetCanvasSize;
-    const bool prevSuppressResizeLayout = d_suppress_canvas_resize_layout;
-    if (graphs > 0)
-        d_suppress_canvas_resize_layout = true;
-    syncMultiLayerPageHost(this, widget(), canvas, d_page_unit, d_page_view_mode, d_base_page_px,
-                           d_page_zoom, d_page_bg_color);
-    const bool freePx =
-            (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
-    resizeMultiLayerSubWindowForCanvas(this, widget(), d_layer_pill_frame,
-                                       targetCanvasSize.width(), targetCanvasSize.height(), freePx);
-    d_suppress_canvas_resize_layout = prevSuppressResizeLayout;
+    applyPageSizeToView(targetCanvasSize);
 
     for (int i = 0; i < graphsList.count(); ++i) {
         Graph *gr = (Graph *)graphsList.at(i);
@@ -2740,7 +2851,8 @@ QSizeF MultiLayer::currentPageSize() const
 {
     if (d_page_unit != UnitPx)
         return QSizeF(d_page_width_val, d_page_height_val);
-    const bool followsWindow = !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4;
+    const bool followsWindow =
+            !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4 && !d_hold_opened_page;
     if (followsWindow && canvas && canvas->width() >= 80 && canvas->height() >= 80)
         return QSizeF(canvas->size());
     return QSizeF(d_base_page_px);
@@ -2761,6 +2873,7 @@ void MultiLayer::fitPageToLayers(int marginPx)
     if (graphsList.isEmpty())
         return;
 
+    const LayoutAt100 at100(this, LayoutAt100::AllZooms);
     QRect unionRect;
     for (int i = 0; i < graphsList.count(); ++i) {
         Graph *gr = (Graph *)graphsList.at(i);
@@ -2811,16 +2924,21 @@ void MultiLayer::fitPageToLayers(int marginPx)
     }
 
     lastSize = tightSize;
-    syncMultiLayerPageHost(this, widget(), canvas, d_page_unit, d_page_view_mode, d_base_page_px,
-                           d_page_zoom, d_page_bg_color);
+    if (!d_layout_at_100)
+        syncMultiLayerPageHost(this, widget(), canvas, d_page_unit, d_page_view_mode,
+                               d_base_page_px, d_page_zoom, d_page_bg_color);
     if (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4) {
         if (canvas)
             canvas->resize(tightSize);
     }
-    const bool freePx =
-            (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
-    resizeMultiLayerSubWindowForCanvas(this, widget(), d_layer_pill_frame, tightSize.width(),
-                                       tightSize.height(), freePx);
+    if (d_layout_at_100) {
+        canvas->resize(tightSize);
+    } else {
+        const bool freePx =
+                (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
+        resizeMultiLayerSubWindowForCanvas(this, widget(), d_layer_pill_frame, tightSize.width(),
+                                           tightSize.height(), freePx);
+    }
     lastSize = canvas ? canvas->size() : tightSize;
 
     for (int i = 0; i < graphsList.count(); ++i) {
@@ -2838,6 +2956,7 @@ void MultiLayer::fitLayersToPage()
     if (graphs <= 0)
         return;
 
+    const LayoutAt100 at100(this);
     const bool savedKeepAspect = d_keep_aspect_ratio;
     const double savedTargetAspect = d_target_aspect_ratio;
     arrangeLayers(false, false);
@@ -3075,7 +3194,10 @@ void MultiLayer::showPageSetupDialog()
                 && spinDpi->value() == d_page_dpi;
         if (!sameSize) {
             const QSizeF wanted(spinW->value(), spinH->value());
-            setPageSizePhysical(wanted.width(), wanted.height(), u, spinDpi->value());
+            {
+                const LayoutAt100 at100(this, LayoutAt100::AllZooms);
+                setPageSizePhysical(wanted.width(), wanted.height(), u, spinDpi->value());
+            }
             const QSizeF got = currentPageSize();
             if (u == UnitPx
                 && (qAbs(got.width() - wanted.width()) > 2.0
@@ -3202,6 +3324,7 @@ Graph *MultiLayer::addLinkedLayer(Graph *parentLayer, bool linkX, bool linkY,
     if (!parentLayer)
         return addLayer();
 
+    const LayoutAt100 at100(this);
     const QRect pGeo = parentLayer->geometry();
     Graph *child = addLayer(pGeo.x(), pGeo.y(), pGeo.width(), pGeo.height());
     if (!child)
@@ -3244,6 +3367,7 @@ Graph *MultiLayer::addAxisLayer(AxisLayerPreset preset, Graph *parentLayer)
     if (!parentLayer)
         parentLayer = active_graph ? active_graph.data() : layer(1);
 
+    const LayoutAt100 at100(this);
     if (preset == AxisStandardBottomLeft || !parentLayer) {
         const QRect refGeo = parentLayer
                 ? parentLayer->geometry()
@@ -4680,9 +4804,11 @@ void MultiLayer::applySquareCanvasFrame70Percent()
     if (primaryGraphs.isEmpty())
         return;
 
+    const LayoutAt100 at100(this);
     if (isVisible() && widget() && widget()->layout())
         widget()->layout()->activate();
-    if (d_page_unit != UnitPx || d_page_view_mode || qAbs(d_page_zoom - 1.0) > 1e-4) {
+    if (!d_layout_at_100
+        && (d_page_unit != UnitPx || d_page_view_mode || qAbs(d_page_zoom - 1.0) > 1e-4)) {
         syncMultiLayerPageHost(this, widget(), canvas, d_page_unit, d_page_view_mode,
                                d_base_page_px, d_page_zoom, d_page_bg_color);
     }
