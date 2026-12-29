@@ -2017,6 +2017,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
 
         d_plot->setAxisScaleEngine(i, sc_engine);
         d_plot->setAxisScaleDiv(i, div);
+        d_format_scale_type[i] = g->d_format_scale_type[i];
 
         if (ScaleDraw *dstSd = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(i))) {
             if (d_axis_breaks[i].enabled || useMirrorBreak) {

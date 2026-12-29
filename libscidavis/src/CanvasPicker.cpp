@@ -1350,10 +1350,10 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 };
 
                 applyAxisPixelSpan(QwtPlot::xBottom, zoomBox.left(), zoomBox.right());
-                if (plotWidget->hasVisibleItemOnAxis(QwtPlot::xTop))
+                if (plotWidget->movesWithCanvas(QwtPlot::xTop))
                     applyAxisPixelSpan(QwtPlot::xTop, zoomBox.left(), zoomBox.right());
                 applyAxisPixelSpan(QwtPlot::yLeft, zoomBox.bottom(), zoomBox.top());
-                if (plotWidget->hasVisibleItemOnAxis(QwtPlot::yRight))
+                if (plotWidget->movesWithCanvas(QwtPlot::yRight))
                     applyAxisPixelSpan(QwtPlot::yRight, zoomBox.bottom(), zoomBox.top());
 
                 g->enableAutoscaling(false);

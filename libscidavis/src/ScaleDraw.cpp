@@ -67,8 +67,10 @@ void stripNegativeZeroString(QString &s)
     s.remove(0, 1);
 }
 
+//! \a minDigits: at least so many decimals of the mantissa, see ScaleDraw::superscriptDigits().
 QwtText formatSuperscriptScientificLabel(double transformed, char fmt, int prec,
-                                         const QString &prefix, const QString &suffix)
+                                         const QString &prefix, const QString &suffix,
+                                         int minDigits = 0)
 {
     if (!std::isfinite(transformed))
         return QwtText();
@@ -76,7 +78,8 @@ QwtText formatSuperscriptScientificLabel(double transformed, char fmt, int prec,
         return QwtText(prefix + QStringLiteral("0") + suffix);
 
     const bool autoTrimMantissa = (prec <= 0) || (fmt == 'g');
-    const int effPrec = (prec <= 0) ? 6 : (fmt == 'g' ? qBound(2, prec, 6) : prec);
+    const int effPrec =
+            qMax(minDigits, (prec <= 0) ? 6 : (fmt == 'g' ? qBound(2, prec, 6) : prec));
     QString txt = QLocale::c().toString(transformed, 'e', effPrec);
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
     QStringList list = txt.split(QLatin1Char('e'), Qt::SkipEmptyParts, Qt::CaseInsensitive);
@@ -757,6 +760,36 @@ const ScaleDraw::MajorTicks &ScaleDraw::majorTicks() const
     return m;
 }
 
+int ScaleDraw::superscriptDigits() const
+{
+    const int wanted = d_prec > 0 ? d_prec : 6;
+    const QVector<double> &ticks = majorTicks().values;
+    if (d_major.mantissaDigits >= 0)
+        return d_major.mantissaDigits;
+    const auto text = [](double v, int digits) { return QLocale::c().toString(v, 'e', digits); };
+    // Once more digits are needed, the rounding must also be small against the tick spacing.
+    const auto enough = [&](int digits, double tolerance) {
+        for (int i = 0; i + 1 < ticks.size(); ++i) {
+            const double gap = ticks[i + 1] - ticks[i];
+            if (gap <= 0.0)
+                continue;
+            const QString a = text(ticks[i], digits);
+            const QString b = text(ticks[i + 1], digits);
+            if (a == b || std::fabs(a.toDouble() - ticks[i]) > tolerance * gap
+                || std::fabs(b.toDouble() - ticks[i + 1]) > tolerance * gap)
+                return false;
+        }
+        return true;
+    };
+    int digits = wanted;
+    if (!enough(digits, 1.0)) {
+        while (digits < 15 && !enough(digits, 0.05))
+            ++digits;
+    }
+    d_major.mantissaDigits = digits;
+    return digits;
+}
+
 QwtText ScaleDraw::tickText(double value) const
 {
     double v = transformValue(value);
@@ -804,11 +837,10 @@ QwtText ScaleDraw::tickText(double value) const
         stripNegativeZeroString(num);
     } else {
         bool formattedLinear = false;
-        const MajorTicks none;
-        const MajorTicks &major = isLog10 ? none : majorTicks();
+        const MajorTicks &major = majorTicks();
         const QVector<double> &tMaj = major.values;
         const double minGap = major.minGap;
-        if (major.decimals >= 0) {
+        if (!isLog10 && major.decimals >= 0) {
             const double pow10 = std::pow(10.0, major.decimals);
             const double vSc = v * pow10;
             if (std::fabs(vSc - std::round(vSc))
@@ -820,7 +852,7 @@ QwtText ScaleDraw::tickText(double value) const
         }
 
         if (!formattedLinear) {
-            const double snapTol = (minGap > 0.0) ? 1e-3 * minGap : 1e300;
+            const double snapTol = (!isLog10 && minGap > 0.0) ? 1e-3 * minGap : 1e300;
             auto formatAuto = [&cLoc, snapTol](double x, int prec) -> QString {
                 QString s;
                 if (x == 0.0) {
@@ -1383,6 +1415,7 @@ QwtText QwtSupersciptsScaleDraw::label(double value) const
     const double transformed = transformValue(value);
     if (!std::isfinite(transformed))
         return QwtText();
+    const int digits = superscriptDigits();
 
     // Dynamically prevent horizontal rich-text superscript collisions on Log10 X axes using actual
     // scale-map pixel positions and QFontMetricsF label widths of the axis font, keeping 1/2/5
@@ -1413,7 +1446,7 @@ QwtText QwtSupersciptsScaleDraw::label(double value) const
                 if (!std::isfinite(px))
                     continue;
                 const QwtText candText =
-                        formatSuperscriptScientificLabel(tv, f, prec, prefix(), suffix());
+                        formatSuperscriptScientificLabel(tv, f, prec, prefix(), suffix(), digits);
                 const double wPx = measureSuperscriptLabelWidth(candText.text(), font, rotDeg);
                 const double m = normalizedMantissa10(tv);
                 const bool isInt = (std::fabs(m - std::round(m)) <= 1e-4);
@@ -1444,5 +1477,5 @@ QwtText QwtSupersciptsScaleDraw::label(double value) const
         }
     }
 
-    return formatSuperscriptScientificLabel(transformed, f, prec, prefix(), suffix());
+    return formatSuperscriptScientificLabel(transformed, f, prec, prefix(), suffix(), digits);
 }

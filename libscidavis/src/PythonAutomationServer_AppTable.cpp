@@ -7291,6 +7291,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 rawText, 0, sep, true, false, maxCols, false, false, &lastComment);
         if (hasHeader)
             prependCommentNames(records, lastComment, sep, false);
+        // Empty rows above the table are not its row of names.
+        const auto isEmptyCell = [](const ParsedCsvCell &cell) {
+            return !cell.quoted && cell.value.trimmed().isEmpty();
+        };
+        while (!headerGiven && hasHeader && records.size() > 1
+               && std::all_of(records.first().cbegin(), records.first().cend(), isEmptyCell))
+            records.removeFirst();
         const bool decimalComma = detectImportDecimalComma(rawText, 0, sep, convertNumeric);
         if (!headerGiven && hasHeader && firstRecordIsData(records, decimalComma))
             hasHeader = false; // numbers in the first row are values, not names

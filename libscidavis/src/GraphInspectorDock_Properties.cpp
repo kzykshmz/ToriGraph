@@ -2135,7 +2135,7 @@ void GraphInspectorDock::applyTickFormatFromUi(int mergeId)
             }
         }
         if (prec < 0)
-            prec = format == Plot::Automatic ? 6 : 2;
+            prec = format == Plot::Automatic ? 6 : qMax(2, lg->precisionForTicks(axis, format));
         const bool labelsOn = lg->hasTickLabelsOnAxis(axis);
         lg->setLabelsNumericFormat(axis, format, prec, lg->getAxesFormulas().value(axis));
         if (!labelsOn) // hidden numbers stay hidden

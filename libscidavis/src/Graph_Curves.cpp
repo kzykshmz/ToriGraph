@@ -1988,14 +1988,26 @@ void Graph::setBarsGap(int curve, int gapPercent, int offset, bool gapOfGroup)
 
     if (bars->isStacked()) {
         offset = 0;
-    } else if (std::abs(offset) > 10) {
+    } else {
         int groupedCount = 0;
+        int left = 0, right = 0; // the offsets of the nearest bars on both sides
         for (int bi = 0; bi < n_curves; ++bi) {
             if (QwtBarCurve *bc = dynamic_cast<QwtBarCurve *>(this->curve(bi))) {
-                if (!bc->isStacked() && bc->orientation() == bars->orientation())
-                    ++groupedCount;
+                if (bc->isStacked() || bc->orientation() != bars->orientation())
+                    continue;
+                ++groupedCount;
+                if (bc == bars)
+                    continue;
+                if (bc->offset() < -10 && (left == 0 || bc->offset() > left))
+                    left = bc->offset();
+                else if (bc->offset() > 10 && (right == 0 || bc->offset() < right))
+                    right = bc->offset();
             }
         }
+        // The middle one of an odd group has no offset, but a neighbour about one bar away on each
+        // side (106 %). Projects keep the gap they were saved with.
+        if (std::abs(offset) <= 10 && (gapOfGroup || left > -75 || right < 75))
+            groupedCount = 0;
         const int touching = groupedCount > 1 ? 100 - qRound(88.0 / double(groupedCount)) : 0;
         if (gapPercent < touching) {
             gapPercent = !gapOfGroup ? touching : qBound(

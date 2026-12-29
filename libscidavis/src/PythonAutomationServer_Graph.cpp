@@ -5559,6 +5559,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                     }
                 }
             }
+            const int oldFmt = plt ? plt->axisLabelFormat(ax) : fmtCode;
             int prec = plt ? plt->axisLabelPrecision(ax) : 6;
             if (params.contains(QStringLiteral("precision"))
                 && !params.value(QStringLiteral("precision")).isNull()) {
@@ -5566,6 +5567,11 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                         parseStrictJsonInt(params.value(QStringLiteral("precision")),
                                            QStringLiteral("precision")),
                         0, 15);
+            } else if (plt && fmtCode != oldFmt) {
+                if (oldFmt == Plot::Superscripts && prec == 0) // the default of a log axis
+                    prec = g->precisionForTicks(ax, fmtCode);
+                else if (fmtCode == Plot::Decimal || fmtCode == Plot::Scientific)
+                    prec = std::max(prec, g->precisionForTicks(ax, fmtCode));
             }
             const QStringList axFormulas = g->getAxesFormulas();
             const QString curFormula = (ax >= 0 && ax < axFormulas.size()) ? axFormulas[ax] : QString();

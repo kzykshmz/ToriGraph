@@ -2411,6 +2411,321 @@ void testOwnScaleOfRightAxis227(ApplicationWindow *mw)
     close227(ml);
     close227(t);
 }
+
+//! Texts of the major ticks of an axis, in the order of their values.
+QStringList tickTexts227(Graph *g, int axis)
+{
+    const auto *sd = dynamic_cast<const ScaleDraw *>(g->plotWidget()->axisScaleDraw(axis));
+    QwtValueList ticks = sd->scaleDiv().ticks(QwtScaleDiv::MajorTick);
+    std::sort(ticks.begin(), ticks.end());
+    QStringList texts;
+    for (double v : ticks) {
+        if (sd->scaleDiv().contains(v))
+            texts << sd->label(v).text();
+    }
+    return texts;
+}
+
+// 227ao: a tick number stands at its tick after the break has moved, and on a linked axis after
+//        its parent has become logarithmic
+void testNumbersAtTheirTicks227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Break"), { 1, 2, 3, 4, 5, 6 }, { 1, 2, 3, 4, 5, 6 });
+    auto check = [](Graph *g, int axis, const QString &what) {
+        const Plot *p = g->plotWidget();
+        const QwtScaleMap labels = p->axisScaleDraw(axis)->map();
+        const QwtScaleMap canvas = p->canvasMap(axis);
+        const QwtScaleDiv *div = p->axisScaleDiv(axis);
+        auto place = [&](const QwtScaleMap &map, double v) {
+            const double from = map.xTransform(div->lowerBound());
+            return (map.xTransform(v) - from) / (map.xTransform(div->upperBound()) - from);
+        };
+        for (double v : div->ticks(QwtScaleDiv::MajorTick)) {
+            check227(std::fabs(place(labels, v) - place(canvas, v)) < 1e-6,
+                     QStringLiteral("227ao: %1: number %2 at %3, its tick at %4")
+                             .arg(what).arg(v).arg(place(labels, v)).arg(place(canvas, v)));
+        }
+    };
+    for (bool names : { false, true }) {
+        MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+        Graph *g = ml->activeGraph();
+        g->setScale(QwtPlot::xBottom, 0, 7, names ? 0.0 : 1.0);
+        if (names)
+            g->setCategoryLabels(QwtPlot::xBottom, { "a", "b", "c", "d", "e", "f" });
+        Graph::AxisBreakSpec brk;
+        brk.enabled = true;
+        brk.breakFrom = 2.3;
+        brk.breakTo = 4.7;
+        for (double pos : { 0.3, 0.7, 0.72 }) {
+            brk.positionPct = pos;
+            g->setAxisBreak(QwtPlot::xBottom, brk);
+            for (int axis : { int(QwtPlot::xBottom), int(QwtPlot::xTop) })
+                check(g, axis, QStringLiteral("names %1, break at %2, axis %3")
+                                       .arg(names).arg(pos).arg(axis));
+        }
+        close227(ml);
+    }
+
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    Graph *g = ml->activeGraph();
+    g->setScale(QwtPlot::xBottom, 109, 901);
+    Graph *top = ml->addLinkedLayer(g);
+    top->setLinkedParentLayer(g, 2, QStringLiteral("log10(x)"), 0, QString());
+    for (int type : { 0, 1, 0 }) {
+        g->setScale(QwtPlot::xBottom, 109, 901, 0, 5, 5, type);
+        check(top, QwtPlot::xTop, QStringLiteral("linked axis, scale type %1").arg(type));
+    }
+    close227(ml);
+    close227(t);
+}
+
+// 227ap: "Automatic", 'f' and 'e' on a log axis tell the ticks apart, also when chosen in the
+//        dialog; a linear axis in powers of ten does so too
+void testNumbersTellTicksApart227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Digits"), { 1, 2, 3, 4 }, { 1.2, 2, 2.6, 4.4 });
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    Graph *g = ml->activeGraph();
+    const QStringList plain = { "1.5", "2", "2.5", "3", "3.5", "4", "4.5" };
+    g->setScale(QwtPlot::yLeft, 1.045, 4.83, 0, 8, 2, 1);
+    for (int prec : { 0, 1, 4, 6 }) {
+        g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Automatic, prec);
+        check227(tickTexts227(g, QwtPlot::yLeft) == plain,
+                 QStringLiteral("227ap: automatic, %1 digits: %2")
+                         .arg(prec).arg(tickTexts227(g, QwtPlot::yLeft).join(' ')));
+    }
+    g->setScale(QwtPlot::yLeft, 0.0001, 100, 0, 8, 2, 1);
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Automatic, 4);
+    check227(tickTexts227(g, QwtPlot::yLeft).join(' ')
+                     == QLatin1String("0.0001 0.001 0.01 0.1 1 10 100"),
+             QStringLiteral("227ap: decades: %1").arg(tickTexts227(g, QwtPlot::yLeft).join(' ')));
+
+    // the dialog: from the format of a log axis (powers of ten, 0 digits) to another one
+    for (int format : { int(Plot::Automatic), int(Plot::Decimal), int(Plot::Scientific),
+                        int(Plot::Superscripts) }) {
+        g->setScale(QwtPlot::yLeft, 1, 5, 0, 8, 2, 0);
+        g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Automatic, 4);
+        g->setScale(QwtPlot::yLeft, 1.045, 4.83, 0, 8, 2, 1);
+        const QStringList powers = tickTexts227(g, QwtPlot::yLeft);
+        AxesDialog dlg;
+        dlg.setGraph(g);
+        dlg.setCurrentQwtAxis(QwtPlot::yLeft);
+        QComboBox *box = nullptr;
+        for (QComboBox *b : dlg.findChildren<QComboBox *>()) {
+            if (b->count() == 4 && b->itemText(1) == AxesDialog::tr("Decimal: 100.0"))
+                box = b;
+        }
+        check227(box && box->currentIndex() == Plot::Superscripts, "227ap: format field");
+        if (!box)
+            continue;
+        for (int choice : { int(Plot::Decimal), format }) { // look at another one first
+            box->setCurrentIndex(choice);
+            emit box->activated(choice);
+        }
+        QMetaObject::invokeMethod(&dlg, "updatePlot", Qt::DirectConnection);
+        const QStringList texts = tickTexts227(g, QwtPlot::yLeft);
+        const QStringList expected = format == Plot::Automatic ? plain
+                : format == Plot::Decimal
+                ? QStringList({ "1.5", "2.0", "2.5", "3.0", "3.5", "4.0", "4.5" })
+                : format == Plot::Scientific
+                ? QStringList({ "1.5e+00", "2.0e+00", "2.5e+00", "3.0e+00", "3.5e+00", "4.0e+00",
+                                "4.5e+00" })
+                : powers;
+        check227(texts == expected, QStringLiteral("227ap: dialog, format %1: %2")
+                                            .arg(format).arg(texts.join(' ')));
+    }
+
+    // powers of ten on a narrow linear axis; the digits stay as they are where they are enough
+    const QString ten = QString::fromUtf8("\xC3\x97") + QStringLiteral("10<sup>4</sup>");
+    g->setScale(QwtPlot::yLeft, 13004.5, 13006.5, 0.5);
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Superscripts, 4);
+    check227(tickTexts227(g, QwtPlot::yLeft)
+                     == QStringList({ "1.30045" + ten, "1.30050" + ten, "1.30055" + ten,
+                                      "1.30060" + ten, "1.30065" + ten }),
+             QStringLiteral("227ap: %1").arg(tickTexts227(g, QwtPlot::yLeft).join(' ')));
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Superscripts, 0);
+    check227(tickTexts227(g, QwtPlot::yLeft).value(1) == "1.3005" + ten,
+             QStringLiteral("227ap: %1").arg(tickTexts227(g, QwtPlot::yLeft).join(' ')));
+    g->setScale(QwtPlot::yLeft, 10000, 40000, 10000);
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Superscripts, 1);
+    check227(tickTexts227(g, QwtPlot::yLeft).value(1) == "2.0" + ten,
+             QStringLiteral("227ap: %1").arg(tickTexts227(g, QwtPlot::yLeft).join(' ')));
+    close227(ml);
+    close227(t);
+}
+
+// 227aq: the number format chosen for an axis stays when only its range changes
+void testFormatStaysWithNewRange227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Format"), { 1, 2, 3, 4 }, { 1, 20, 300, 4000 });
+    MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    Graph *g = ml->activeGraph();
+    auto format = [&](Graph *graph) {
+        return QStringLiteral("%1/%2").arg(graph->plotWidget()->axisLabelFormat(QwtPlot::yLeft))
+                .arg(graph->plotWidget()->axisLabelPrecision(QwtPlot::yLeft));
+    };
+    auto expect = [&](Graph *graph, const char *text, const char *what) {
+        check227(format(graph) == QLatin1String(text),
+                 QStringLiteral("227aq: %1: %2").arg(QLatin1String(what), format(graph)));
+    };
+    auto scale = [&](Graph *graph, double hi, int type) {
+        graph->setScale(QwtPlot::yLeft, 1, hi, 0, 5, 5, type);
+    };
+    // without a choice the format follows the type of the scale
+    scale(g, 5000, 1);
+    expect(g, "3/0", "log axis");
+    scale(g, 9000, 1);
+    expect(g, "3/0", "log axis, new range");
+    scale(g, 5000, 0);
+    expect(g, "0/4", "linear again");
+
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Superscripts, 2);
+    scale(g, 6000, 0);
+    expect(g, "3/2", "linear, powers of ten chosen");
+    scale(g, 6000, 1);
+    g->setLabelsNumericFormat(QwtPlot::yLeft, Plot::Automatic, 5);
+    scale(g, 7000, 1);
+    expect(g, "0/5", "log, automatic chosen");
+
+    MultiLayer *copy = mw->multilayerPlot(t, { t->colName(1) }, Graph::Scatter);
+    Graph *c = copy->addLayer();
+    c->copy(mw, g);
+    scale(c, 8000, 1);
+    expect(c, "0/5", "log, automatic chosen, copy");
+    close227(copy);
+
+    scale(g, 7000, 0);
+    scale(g, 7000, 1);
+    expect(g, "3/0", "log again");
+
+    // an axis that became logarithmic by following the opposite one gets powers of ten as before
+    g->enableAxis(QwtPlot::yRight, true);
+    g->setTickLabelsOnAxis(QwtPlot::yRight, true);
+    scale(g, 5000, 1);
+    g->setScale(QwtPlot::yRight, 1, 100, 0, 5, 5, 1);
+    check227(g->plotWidget()->axisLabelFormat(QwtPlot::yRight) == Plot::Superscripts,
+             "227aq: right axis is not in powers of ten");
+    close227(ml);
+    close227(t);
+}
+
+// 227ar: a top / right axis with its own scale goes along when the canvas is zoomed or moved
+void testOwnScaleFollowsCanvas227(ApplicationWindow *mw)
+{
+    Table *t =
+            table227(mw, QStringLiteral("S227Own"), { 0, 25, 50, 75, 100 }, { 0, 10, 20, 40, 50 });
+    auto send = [](QWidget *w, QEvent::Type type, const QPoint &at, Qt::MouseButton button,
+                   Qt::MouseButtons buttons, Qt::KeyboardModifiers mods) {
+        QMouseEvent me(type, at, w->mapToGlobal(at), button, buttons, mods);
+        QCoreApplication::sendEvent(w, &me);
+    };
+    for (int way = 0; way < 3; ++way) {
+        for (bool own : { true, false }) {
+            MultiLayer *ml = mw->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+            Graph *g = ml->activeGraph();
+            Plot *p = g->plotWidget();
+            g->setScale(QwtPlot::xBottom, 0, 100);
+            g->setScale(QwtPlot::yLeft, 0, 50);
+            for (int axis : { int(QwtPlot::xTop), int(QwtPlot::yRight) }) {
+                g->enableAxis(axis, true);
+                g->setTickLabelsOnAxis(axis, true);
+                if (own) {
+                    g->setScale(axis, 273.15, axis == QwtPlot::xTop ? 373.15 : 323.15);
+                    g->keepSecondaryScale(axis);
+                }
+            }
+            p->replot();
+            QwtPlotCanvas *canvas = p->canvas();
+            const QPoint at(canvas->width() / 3, canvas->height() / 3);
+            const QPoint to = at + QPoint(canvas->width() / 5, canvas->height() / 4);
+            if (way == 0) {
+                QWheelEvent we(QPointF(at), QPointF(canvas->mapToGlobal(at)), QPoint(),
+                               QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
+                               Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(canvas, &we);
+            } else if (way == 1) {
+                send(canvas, QEvent::MouseButtonPress, at, Qt::MiddleButton, Qt::MiddleButton, {});
+                send(canvas, QEvent::MouseMove, to, Qt::NoButton, Qt::MiddleButton, {});
+                send(canvas, QEvent::MouseButtonRelease, to, Qt::MiddleButton, Qt::NoButton, {});
+            } else { // Z held down: a zoom box
+                QKeyEvent press(QEvent::KeyPress, Qt::Key_Z, Qt::NoModifier, QStringLiteral("z"));
+                QCoreApplication::sendEvent(p, &press);
+                check227(p->isZKeyPressed(), "227ar: key Z");
+                send(canvas, QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton, {});
+                send(canvas, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton, {});
+                send(canvas, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, {});
+                QKeyEvent release(QEvent::KeyRelease, Qt::Key_Z, Qt::NoModifier,
+                                  QStringLiteral("z"));
+                QCoreApplication::sendEvent(p, &release);
+            }
+            const double shift = own ? 273.15 : 0.0;
+            const int pairs[2][2] = { { QwtPlot::xBottom, QwtPlot::xTop },
+                                      { QwtPlot::yLeft, QwtPlot::yRight } };
+            for (const auto &pair : pairs) {
+                const QwtScaleDiv *a = p->axisScaleDiv(pair[0]);
+                const QwtScaleDiv *b = p->axisScaleDiv(pair[1]);
+                const QString found = QStringLiteral("%1..%2 / %3..%4")
+                                              .arg(a->lowerBound()).arg(a->upperBound())
+                                              .arg(b->lowerBound()).arg(b->upperBound());
+                check227(std::fabs(a->lowerBound()) > 1.0,
+                         QStringLiteral("227ar: way %1 changed nothing: %2").arg(way).arg(found));
+                check227(std::fabs(a->lowerBound() + shift - b->lowerBound()) < 1e-6
+                                 && std::fabs(a->upperBound() + shift - b->upperBound()) < 1e-6,
+                         QStringLiteral("227ar: way %1, own %2: %3").arg(way).arg(own).arg(found));
+            }
+            close227(ml);
+        }
+    }
+    close227(t);
+}
+
+// 227as: the gap limit of bars side by side holds for the middle one of an odd group too
+void testGapOfMiddleBar227(ApplicationWindow *mw)
+{
+    Table *t = columns227(mw, QStringLiteral("S227Bars"),
+                          { { 1, 2 }, { 3, 4 }, { 5, 4 }, { 2, 2 }, { 1, 3 }, { 4, 4 } },
+                          { "x", "a", "b", "c", "d", "e" });
+    auto gaps = [](Graph *g) {
+        QStringList found;
+        for (int i = 0; i < g->curves(); ++i)
+            found << QString::number(dynamic_cast<QwtBarCurve *>(g->curve(i))->gap());
+        return found.join(' ');
+    };
+    auto offset = [](Graph *g, int i) { return dynamic_cast<QwtBarCurve *>(g->curve(i))->offset(); };
+    for (Graph::CurveType type : { Graph::VerticalBars, Graph::HorizontalBars }) {
+        for (int n : { 3, 5 }) {
+            QStringList cols;
+            for (int i = 1; i <= n; ++i)
+                cols << t->colName(i);
+            MultiLayer *ml = mw->multilayerPlot(t, cols, type);
+            Graph *g = ml->activeGraph();
+            for (int wish : { 90, 60, 0 }) {
+                for (int i = 0; i < n; ++i)
+                    g->setBarsGap(i, wish, offset(g, i));
+                const QString limit = QString::number(qMax(wish, n == 3 ? 71 : 82));
+                check227(gaps(g).split(' ').count(limit) == n,
+                         QStringLiteral("227as: %1 bars, gap %2: %3").arg(n).arg(wish).arg(gaps(g)));
+            }
+            if (n == 3) {
+                // projects keep the look they were saved with
+                g->setBarsGap(1, 67, offset(g, 1), true);
+                check227(gaps(g) == QLatin1String("71 67 71"), "227as: read " + gaps(g));
+                // one over the other: not a group any more
+                for (int i = 0; i < n; ++i)
+                    g->setBarsGap(i, 10, 0);
+                check227(gaps(g) == QLatin1String("10 10 10"), "227as: overlaid " + gaps(g));
+                // a wide bar behind a pair
+                g->setBarsGap(0, 60, -53);
+                g->setBarsGap(2, 60, 53);
+                g->setBarsGap(1, 20, 0);
+                check227(gaps(g).section(' ', 1, 1) == QLatin1String("20"),
+                         "227as: behind a pair " + gaps(g));
+            }
+            close227(ml);
+        }
+    }
+    close227(t);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -2464,6 +2779,11 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testGapOfGroupedBars227(mw);
     testSizeOfExportedLayer227(mw);
     testOwnScaleOfRightAxis227(mw);
+    testNumbersAtTheirTicks227(mw);
+    testNumbersTellTicksApart227(mw);
+    testFormatStaysWithNewRange227(mw);
+    testOwnScaleFollowsCanvas227(mw);
+    testGapOfMiddleBar227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

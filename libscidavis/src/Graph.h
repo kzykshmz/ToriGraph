@@ -876,6 +876,9 @@ public slots:
 
     void setLabelsNumericFormat(const QStringList &l);
     void setLabelsNumericFormat(int axis, const QStringList &l);
+    //! The digits (Plot::axisLabelPrecision()) with which \a format shows the present major ticks
+    //! of \a axis exactly enough: for a new format without a precision of its own.
+    int precisionForTicks(int axis, int format) const;
     void setLabelsNumericFormat(int axis, int format, int prec = 6,
                                 const QString &formula = QString());
     void setLabelsDateTimeFormat(int axis, AxisType type, const QString &formatInfo);
@@ -1686,6 +1689,9 @@ private:
 
     //! Stores the step the user specified for the four scale. If step = 0.0, the step will be calculated automatically by the Qwt scale engine.
     QVector<double> d_user_step;
+    //! The type of scale the number format of an axis was set for: 1 = logarithmic, 0 = any other,
+    //! -1 = not known. setScale() replaces the format only when the type changes.
+    int d_format_scale_type[QwtPlot::axisCnt] = { -1, -1, -1, -1 };
     //! The program gave yLeft a range with room for the legend (see restoreLegendHeadroom).
     bool d_legend_headroom = false;
     //! Curve types

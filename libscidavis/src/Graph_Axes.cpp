@@ -1108,8 +1108,42 @@ QList<Graph::AxisType> Graph::axesType()
     return axisType;
 }
 
+int Graph::precisionForTicks(int axis, int format) const
+{
+    if (format == Plot::Automatic)
+        return 6;
+    const auto *sd = dynamic_cast<const ScaleDraw *>(d_plot->axisScaleDraw(axis));
+    const QwtScaleDiv *div = d_plot->axisScaleDiv(axis);
+    if (!sd || !div)
+        return 6;
+    QVector<double> ticks;
+    for (double v : div->ticks(QwtScaleDiv::MajorTick)) {
+        const double shown = sd->transformValue(v);
+        if (div->contains(v) && std::isfinite(shown))
+            ticks.append(shown);
+    }
+    std::sort(ticks.begin(), ticks.end());
+    double gap = std::numeric_limits<double>::infinity();
+    for (int i = 0; i + 1 < ticks.size(); ++i) {
+        if (ticks[i + 1] > ticks[i])
+            gap = qMin(gap, ticks[i + 1] - ticks[i]);
+    }
+    int prec = 0;
+    const auto exact = [&](double v) {
+        const QString text = QLocale::c().toString(v, format == Plot::Decimal ? 'f' : 'e', prec);
+        return std::fabs(text.toDouble() - v) <= qMin(1e-3 * std::fabs(v), 1e-2 * gap);
+    };
+    while (prec < 10 && !std::all_of(ticks.begin(), ticks.end(), exact))
+        ++prec;
+    return prec;
+}
+
 void Graph::setLabelsNumericFormat(int axis, int format, int prec, const QString &formula)
 {
+    const AxisBreakSpec &brk = d_axis_breaks[axis];
+    const bool log10 = brk.enabled ? brk.log10Before && brk.log10After
+                                   : Plot::isLog10ScaleEngine(d_plot->axisScaleEngine(axis));
+    d_format_scale_type[axis] = log10 ? 1 : 0;
     axisType[axis] = AxisType::Numeric;
     axesFormulas[axis] = formula;
 
@@ -3688,16 +3722,17 @@ void Graph::setScale(int axis, double start, double end, double step, int majorT
     d_plot->setAxisScaleEngine(axis, sc_engine);
     d_plot->setAxisScaleDiv(axis, div);
 
-    if (!d_weibull_prob_axis[axis] && d_custom_tick_positions[axis].isEmpty()) {
-        if (type && axisType[axis] == AxisType::Numeric
-            && d_plot->axisLabelFormat(axis) == Plot::Automatic
-            && d_plot->axisScaleDraw(axis)->hasComponent(QwtAbstractScaleDraw::Labels)) {
+    // Powers of ten are the default of a log axis; with the same type of scale the format stays.
+    const int scaleType = type ? 1 : 0;
+    if (d_format_scale_type[axis] != scaleType && !d_weibull_prob_axis[axis]
+        && d_custom_tick_positions[axis].isEmpty() && axisType[axis] == AxisType::Numeric
+        && d_plot->axisScaleDraw(axis)->hasComponent(QwtAbstractScaleDraw::Labels)) {
+        const int format = d_plot->axisLabelFormat(axis);
+        if (type && format == Plot::Automatic)
             setLabelsNumericFormat(axis, Plot::Superscripts, 0, axesFormulas[axis]);
-        } else if (!type && axisType[axis] == AxisType::Numeric
-                   && d_plot->axisLabelFormat(axis) == Plot::Superscripts
-                   && d_plot->axisScaleDraw(axis)->hasComponent(QwtAbstractScaleDraw::Labels)) {
+        else if (!type && format == Plot::Superscripts)
             setLabelsNumericFormat(axis, Plot::Automatic, 4, axesFormulas[axis]);
-        }
+        d_format_scale_type[axis] = scaleType;
     }
 
     // A break that the new range cannot show is kept (suspended) instead of being dropped,

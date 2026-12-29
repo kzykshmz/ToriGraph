@@ -2030,6 +2030,76 @@ def test_smaller_gap_of_grouped_bars_gives_wider_bars(rt: RoundTrip, style: str)
     assert new[0] < new[25] < new[60]
 
 
+@pytest.mark.parametrize("n", [3, 5])
+def test_middle_bar_is_as_wide_as_the_others(rt: RoundTrip, n: int) -> None:
+    """R10-regr9-2: the middle bar of an odd group took any gap and covered its neighbours."""
+    app = rt.app
+    data = {"x": [1, 2, 3], **{f"y{i}": [i + 1, 3, 2] for i in range(n)}}
+    table = app.create_table(name="Bars", data=data)
+
+    def gaps(name: str) -> List[int]:
+        return [c["bar_gap"] for c in rt.layer(name)["curves"]]
+
+    app.plot_xy(table, "x", list(data)[1:], style="vertical_bars", graph_name="gb")
+    touching = {3: 71, 5: 82}[n]
+    for gap in (90, 60, 0):
+        for curve in range(n):
+            app.call("graph.set_curve_style", graph="gb", curve=curve, bar_gap=gap)
+        assert gaps("gb") == [max(gap, touching)] * n
+    _assert_all(rt.after_each_way("gb", gaps), [touching] * n)
+
+
+def _tick_texts(graph: Any, path: Path, wanted: List[str]) -> List[str]:
+    """The numbers in the exported figure that are in ``wanted`` or repeat each other."""
+    graph.export(str(path))
+    texts = re.findall(r"<text[^>]*>([^<]*)</text>", path.read_text(encoding="utf-8"))
+    return [t.strip() for t in texts if t.strip() in wanted]
+
+
+@pytest.mark.parametrize(
+    "tick_format, expected",
+    [
+        ("auto", ["1.5", "2", "2.5", "3", "3.5", "4", "4.5"]),
+        ("f", ["1.5", "2.0", "2.5", "3.0", "3.5", "4.0", "4.5"]),
+        ("e", [f"{m}e+00" for m in ("1.5", "2.0", "2.5", "3.0", "3.5", "4.0", "4.5")]),
+    ],
+)
+def test_tick_format_of_a_log_axis_tells_the_ticks_apart(
+    rt: RoundTrip, tmp_path: Path, tick_format: str, expected: List[str]
+) -> None:
+    """R10-scales-2: without a precision the numbers were 2 2 3 3 4 4 5."""
+    g = rt.app.plot_xy(x=[0, 50, 100], y=[1.2, 2, 4.4], graph_name="gl")
+    g.set_axis("y", scale="log10", min=1.045, max=4.83)
+    g.set_axis("y", tick_format=tick_format)
+    g.set_axis("x", tick_format="f", precision=3)  # its numbers are none of the expected ones
+    assert sorted(_tick_texts(g, tmp_path / "log.svg", expected)) == expected
+
+
+def test_tick_format_stays_when_the_range_changes(rt: RoundTrip) -> None:
+    """R10-scales-6: a new range put 'auto' of a log axis back to powers of ten, and the reverse."""
+
+    def fmt(name: str) -> List[Tuple[str, str]]:
+        script = rt.app.graph(name).to_python_script(standalone=False)
+        lines = [line for line in script.splitlines() if re.search(r"set_axis\(['\"]y['\"]", line)]
+        assert lines, script
+        return re.findall(r"tick_format=['\"](\w+)['\"], precision=(\d+)", "\n".join(lines))
+
+    for i, (scale, chosen) in enumerate((("log10", "auto"), ("linear", "superscript"))):
+        g = rt.app.plot_xy(rt.table, "x", "y", graph_name=f"gf{i}")
+        g.set_axis("y", scale=scale, min=1, max=10)
+        g.set_axis("y", tick_format=chosen, precision=3)
+        before = [(chosen, "3")]
+        assert fmt(g.name) == before
+        g.set_axis("y", min=1, max=20)
+        assert fmt(g.name) == before
+
+        def after_new_range(name: str) -> List[Tuple[str, str]]:
+            rt.app.call("graph.set_axis", graph=name, axis="y", min=1, max=30)
+            return fmt(name)
+
+        _assert_all(rt.after_each_way(g.name, after_new_range), before)
+
+
 def test_pie_keeps_what_is_shown(rt: RoundTrip) -> None:
     """R9-inspector-9: the outline that was switched off and the axes that were switched on."""
     app = rt.app

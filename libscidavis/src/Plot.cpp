@@ -2419,6 +2419,35 @@ void Plot::setTickLength(int minLength, int majLength)
     minTickLength = minLength;
 }
 
+void Plot::setAxisScaleEngine(int axis, QwtScaleEngine *engine)
+{
+    // QwtScaleWidget::setScaleDiv() ignores a new transformation if the ticks and the type are the
+    // same, and all breaks and linked scales have the type Other. A linear one in its place makes
+    // the next updateAxes() hand over the new transformation.
+    QwtScaleDraw *sd = (engine && axisValid(axis)) ? axisScaleDraw(axis) : nullptr;
+    const QwtScaleTransformation *before = sd ? sd->map().transformation() : nullptr;
+    if (before && before->type() == QwtScaleTransformation::Other) {
+        const std::unique_ptr<QwtScaleTransformation> after(engine->transformation());
+        bool moved = false;
+        if (after && after->type() == QwtScaleTransformation::Other) {
+            const QwtScaleDiv &div = sd->scaleDiv();
+            const double lo = div.lowerBound();
+            const double hi = div.upperBound();
+            for (int type = 0; type < QwtScaleDiv::NTickTypes; ++type) {
+                for (double v : div.ticks(type)) {
+                    moved = moved
+                            || std::fabs(before->xForm(v, lo, hi, 0.0, 1.0)
+                                         - after->xForm(v, lo, hi, 0.0, 1.0))
+                                    > 1e-9;
+                }
+            }
+        }
+        if (moved)
+            sd->setTransformation(new QwtScaleTransformation(QwtScaleTransformation::Linear));
+    }
+    QwtPlot::setAxisScaleEngine(axis, engine);
+}
+
 void Plot::updateAxes()
 {
     // The bounding rectangle of a curve with symbols includes their size in pixels, converted
@@ -3184,6 +3213,12 @@ bool Plot::hasAnyItemOnAxis(int axis) const
             return true;
     }
     return false;
+}
+
+bool Plot::movesWithCanvas(int secondaryAxis) const
+{
+    const Graph *g = qobject_cast<const Graph *>(parent());
+    return hasVisibleItemOnAxis(secondaryAxis) || (g && g->hasOwnSecondaryScale(secondaryAxis));
 }
 
 void Plot::setHighlightedCurveKey(int key)
@@ -4427,12 +4462,12 @@ bool Plot::eventFilter(QObject *object, QEvent *e)
 
             if (zoomX) {
                 zoomAxisAroundPos(QwtPlot::xBottom, pos.x(), factor);
-                if (hasVisibleItemOnAxis(QwtPlot::xTop))
+                if (movesWithCanvas(QwtPlot::xTop))
                     zoomAxisAroundPos(QwtPlot::xTop, pos.x(), factor);
             }
             if (zoomY) {
                 zoomAxisAroundPos(QwtPlot::yLeft, pos.y(), factor);
-                if (hasVisibleItemOnAxis(QwtPlot::yRight))
+                if (movesWithCanvas(QwtPlot::yRight))
                     zoomAxisAroundPos(QwtPlot::yRight, pos.y(), factor);
             }
             if (g) {
@@ -4516,10 +4551,10 @@ bool Plot::eventFilter(QObject *object, QEvent *e)
                         g->recordZoomHistorySnapshot();
                     setProperty("_panMoved", true);
                     panAxisByPixels(QwtPlot::xBottom, d_pan_last_pos.x(), curPos.x());
-                    if (hasVisibleItemOnAxis(QwtPlot::xTop))
+                    if (movesWithCanvas(QwtPlot::xTop))
                         panAxisByPixels(QwtPlot::xTop, d_pan_last_pos.x(), curPos.x());
                     panAxisByPixels(QwtPlot::yLeft, d_pan_last_pos.y(), curPos.y());
-                    if (hasVisibleItemOnAxis(QwtPlot::yRight))
+                    if (movesWithCanvas(QwtPlot::yRight))
                         panAxisByPixels(QwtPlot::yRight, d_pan_last_pos.y(), curPos.y());
                     d_pan_last_pos = curPos;
                     if (g) {
