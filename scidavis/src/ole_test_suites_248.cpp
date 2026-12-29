@@ -8,13 +8,22 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "CurveMathTools.h"
 #include "GraphInspectorDock.h"
+#include "ImportASCIIDialog.h"
+#include "Legend.h"
+#include "MultiPeakFit.h"
 #include "PlotWizard.h"
+#include "QwtErrorPlotCurve.h"
+#include "RecalcEngine.h"
 #include "ScaleDraw.h"
+#include "Workbook.h"
 
 #include <QElapsedTimer>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <QTableWidget>
+#include <QTemporaryDir>
 #include <QToolButton>
 
 #include <algorithm>
@@ -355,6 +364,283 @@ void unselectedRows248(ApplicationWindow *w)
                          .arg(QLatin1String(command.first), w->statusBar()->currentMessage()));
     }
 }
+
+//! Runs open(); answers the first modal dialog with act() and every message box with OK.
+void withDialog248(const std::function<void()> &open, const std::function<void(QDialog *)> &act)
+{
+    const QVariant before = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    QPointer<QWidget> done;
+    QTimer driver;
+    QObject::connect(&driver, &QTimer::timeout, &driver, [&]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal || modal == done.data())
+            return;
+        done = modal;
+        if (auto *box = qobject_cast<QMessageBox *>(modal))
+            box->accept();
+        else if (auto *dlg = qobject_cast<QDialog *>(modal))
+            act(dlg);
+    });
+    driver.start(20);
+    open();
+    driver.stop();
+    qApp->setProperty("torigraph_noninteractive", before);
+}
+
+// 248e: the sheets just imported into one workbook are what the next command works on
+void importedBook248(ApplicationWindow *w)
+{
+    Table *old = table248(w, QStringLiteral("Old248"), { { 1, 2, 3 } });
+    MultiLayer *graph = w->multilayerPlot(old, { old->colName(1) }, Graph::Line);
+    w->activateSubWindow(graph);
+    pump248();
+    const auto activeName = [w]() { return w->activeWindow() ? w->activeWindow()->name() : QString(); };
+    check248(w->activeWindow() == graph, "e: before the import: " + activeName());
+
+    QTemporaryDir dir;
+    QStringList files;
+    for (const char *name : { "one248", "two248" }) {
+        files << dir.filePath(QLatin1String(name) + QStringLiteral(".csv"));
+        QFile f(files.last());
+        check248(f.open(QIODevice::WriteOnly), "e: file");
+        f.write("x,y\n1,5\n2,6\n3,7\n");
+    }
+    w->setProperty("_tg_import_single_workbook", true);
+    w->importASCII(files, ImportASCIIDialog::NewTables, QStringLiteral(","), 0, true, false, false,
+                   true, QLocale::c());
+    pump248();
+    WorkbookManager *wm = WorkbookManager::instance(w);
+    Table *shown = qobject_cast<Table *>(w->activeWindow());
+    check248(shown && !w->hidden(shown) && wm->sheets(wm->bookOf(shown)).size() == 2
+                     && shown->name().startsWith(QLatin1String("one248")),
+             "e: after the import of two files: " + activeName());
+
+    // a sheet that is not active when it goes into the book leaves the active window alone
+    Table *a = table248(w, QStringLiteral("SheetA248"), { { 1, 2 } });
+    Table *b = table248(w, QStringLiteral("SheetB248"), { { 3, 4 } });
+    w->activateSubWindow(graph);
+    pump248();
+    wm->createBookFromTables(QStringLiteral("Quiet248"), { a, b }, a);
+    pump248();
+    check248(w->activeWindow() == graph && w->hidden(b) && !w->hidden(a),
+             "e: a graph was active: " + activeName());
+}
+
+// 248f: an analysis run from a modal dialog leaves its graph active
+void activeAfterDialog248(ApplicationWindow *w)
+{
+    QVector<double> stress;
+    for (int i = 0; i < 200; ++i) {
+        const double strain = i * 0.0005;
+        stress << qMin(70000.0 * strain, 300.0 + 800.0 * strain);
+    }
+    Table *t = table248(w, QStringLiteral("Tension248"), { stress });
+    for (int r = 0; r < 200; ++r)
+        t->setCell(r, 0, r * 0.0005);
+    t->column(0)->setLongName(QStringLiteral("Strain"));
+    t->column(1)->setLongName(QStringLiteral("Stress"));
+    t->column(1)->setUnits(QStringLiteral("MPa"));
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    w->activateSubWindow(ml);
+    pump248();
+    const int curves = ml->activeGraph()->curves();
+    bool deactivated = false;
+    w->setHeadlessMode(false);
+    withDialog248([&]() { CurveMathTools::showTensileYieldDialog(w); },
+                  [&](QDialog *dlg) {
+                      // as when the dialog is on the screen; the main window becomes the active
+                      // one again only after exec() has returned
+                      QEvent out(QEvent::WindowDeactivate);
+                      QCoreApplication::sendEvent(&w->d_workspace, &out);
+                      w->d_workspace.setActiveSubWindow(nullptr);
+                      deactivated = w->d_workspace.currentSubWindow() == ml;
+                      dlg->accept();
+                  });
+    w->setHeadlessMode(true);
+    QMdiSubWindow *current = w->d_workspace.currentSubWindow();
+    QEvent in(QEvent::WindowActivate);
+    QCoreApplication::sendEvent(&w->d_workspace, &in);
+    pump248(60);
+    check248(deactivated && ml->activeGraph()->curves() == curves + 1,
+             "f: the offset line");
+    check248(w->d_workspace.activeSubWindow() == ml && w->activeWindow() == ml,
+             QStringLiteral("f: active after the dialog (current %1): %2")
+                     .arg(current ? current->objectName() : QString(),
+                          w->activeWindow() ? w->activeWindow()->name() : QString()));
+}
+
+// 248g: the result of a fit of several peaks on the graph is short and readable
+void peakBox248(ApplicationWindow *w, bool ja)
+{
+    const auto intensity = [](double x) {
+        double y = 20.0;
+        const double c[] = { 38.5, 44.7, 65.1, 78.2 };
+        const double h[] = { 1000, 450, 310, 360 };
+        for (int k = 0; k < 4; ++k)
+            y += h[k] * std::exp(-0.5 * std::pow((x - c[k]) / 0.3, 2));
+        return y;
+    };
+    QVector<double> ys;
+    for (int i = 0; i < 1201; ++i)
+        ys << intensity(30 + i * 0.05);
+    Table *t = table248(w, QStringLiteral("Xrd248"), { ys });
+    for (int r = 0; r < ys.size(); ++r)
+        t->setCell(r, 0, 30 + r * 0.05);
+    const bool paste = w->pasteFitResultsToPlot;
+    w->pasteFitResultsToPlot = true;
+    for (int run = 0; run < 4; ++run) {
+        const bool dialog = run % 2;
+        const bool legend = run < 2; // it leaves little or no room for the box
+        if (legend == (dialog == ja)) // two of the four cases in each language
+            continue;
+        const QString how = (dialog ? QStringLiteral("dialog") : QStringLiteral("menu"))
+                + (legend ? QStringLiteral(", legend") : QString());
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        Graph *g = ml->activeGraph();
+        w->activateSubWindow(ml);
+        pump248();
+        g->setLegendVisible(legend);
+        const QVector<int> before = g->textMarkerKeys();
+        const QString range = range248(g, QwtPlot::yLeft);
+        if (!dialog) {
+            w->fitAutoPeakGauss();
+        } else {
+            const QVariant prev = qApp->property("torigraph_noninteractive");
+            qApp->setProperty("torigraph_noninteractive", false);
+            w->setHeadlessMode(false);
+            w->showPeakAnalyzerDialog(0);
+            pump248(60);
+            QTableWidget *peaks = nullptr;
+            for (QTableWidget *p : w->findChildren<QTableWidget *>())
+                if (p->columnCount() == 6 && p->window()->isVisible())
+                    peaks = p;
+            check248(peaks && peaks->rowCount() == 4, "g: the peaks in the dialog");
+            if (peaks) {
+                // 248h: headers and values are not cut off
+                if (QTabWidget *tabs = peaks->window()->findChild<QTabWidget *>())
+                    tabs->setCurrentIndex(1);
+                pump248(60);
+                for (int c = 0; c < 6; ++c) {
+                    const int need = qMax(peaks->horizontalHeader()->sectionSizeHint(c),
+                                          c < 5 ? peaks->fontMetrics().horizontalAdvance(
+                                                          peaks->item(0, c)->text())
+                                                : 0);
+                    check248(peaks->columnWidth(c) >= need,
+                             QStringLiteral("h: column %1 is %2 px wide, needs %3")
+                                     .arg(c).arg(peaks->columnWidth(c)).arg(need));
+                }
+                check248(peaks->horizontalHeader()->length() <= peaks->viewport()->width(),
+                         "h: the columns are wider than the table");
+                for (QPushButton *b : peaks->window()->findChildren<QPushButton *>())
+                    if (b->isDefault())
+                        b->click();
+            }
+            w->setHeadlessMode(true);
+            qApp->setProperty("torigraph_noninteractive", prev);
+        }
+        pump248(60);
+        Legend *box = nullptr;
+        for (int key : g->textMarkerKeys())
+            if (!before.contains(key))
+                box = g->textMarker(key);
+        check248(range248(g, QwtPlot::yLeft) == range,
+                 "g: the Y axis is " + range248(g, QwtPlot::yLeft) + " (" + how + ")");
+        const QString message = w->statusBar()->currentMessage();
+        check248(box || (legend && (message.contains(QLatin1String("no free place"))
+                                    || message.contains(QStringLiteral("空きがない")))),
+                 "g: no result on the graph (" + how + ")");
+        if (!box)
+            continue;
+        check248(box->text().count(QLatin1Char('\n')) <= 3 && box->text().contains(QLatin1Char('4'))
+                         && box->text().contains(QStringLiteral("R\u00B2 = ")),
+                 "g: the text (" + how + "): " + box->text());
+        check248(box->frameStyle() == Legend::Line && box->backgroundColor().alpha() == 255,
+                 "g: no frame (" + how + ")");
+        const QRect canvas = g->plotWidget()->canvas()->rect();
+        check248(canvas.contains(box->rect()) && g->countRectCurveOverlapSamples(box->rect(), 0) == 0
+                         && !(g->legend() && g->legend()->isVisible()
+                              && g->legend()->rect().intersects(box->rect())),
+                 QStringLiteral("g: the box covers something or is cut off (%1)").arg(how));
+        if (!dialog) {
+            // the box follows the data and stays short
+            const QString text = box->text();
+            RecalcManager *rm = RecalcManager::instance(w);
+            {
+                RecalcManager::ScopedDeferAutoRecalc defer(rm);
+                for (int r = 700; r < 760; ++r)
+                    t->setCell(r, 1, ys.at(r) + (r % 2 ? 60 : -60));
+            }
+            rm->recalculateAll(g);
+            pump248(60);
+            check248(box->text() != text && box->text().count(QLatin1Char('\n')) <= 3,
+                     "g: after a change of the data: " + box->text());
+            for (int r = 700; r < 760; ++r)
+                t->setCell(r, 1, ys.at(r));
+        }
+    }
+    w->pasteFitResultsToPlot = paste;
+}
+
+// 248i: names, values and their errors are read as X, Y and Y error
+void namesValuesErrors248(ApplicationWindow *w)
+{
+    using Role = SciDAVis::PlotDesignation;
+    const Role none = SciDAVis::noDesignation, X = SciDAVis::X, Y = SciDAVis::Y, yErr = SciDAVis::yErr;
+    struct Case
+    {
+        const char *csv;
+        QVector<Role> roles;
+    };
+    const QVector<Case> cases = {
+        { "Condition,HV,SD\nAs-quenched,85.2,2.1\nT6,150.3,3.4\nT7,132.8,2.9\n", { X, Y, yErr } },
+        { "条件,硬さ,標準偏差\n時効前,85.2,2.1\nT6,150.3,3.4\nT7,132.8,2.9\n", { X, Y, yErr } },
+        { "条件,硬さ (HV),誤差 (HV)\n時効前,85.2,2.1\nT6,150.3,3.4\nT7,132.8,2.9\n", { X, Y, yErr } },
+        // the other layouts keep what they had
+        { "Specimen,Strain,Stress\nA,0.1,10\nA,0.2,20\nA,0.3,30\n", { none, X, Y } },
+        { "Specimen,Strain,Stress,SD\nA,0.1,10,1\nA,0.2,20,1\nA,0.3,30,1\n",
+          { none, X, Y, yErr } },
+        { "Time,HV,SD\n1,85.2,2.1\n2,150.3,3.4\n3,132.8,2.9\n", { X, Y, yErr } },
+        { "Condition,HV\nT6,150.3\nT7,132.8\n", { X, Y } },
+    };
+    QTemporaryDir dir;
+    for (int i = 0; i < cases.size(); ++i) {
+        const QString path = dir.filePath(QStringLiteral("names%1.csv").arg(i));
+        QFile f(path);
+        check248(f.open(QIODevice::WriteOnly), "i: file");
+        f.write(cases[i].csv);
+        f.close();
+        w->importASCII({ path }, ImportASCIIDialog::NewTables, QStringLiteral(","), 0, true, false,
+                       false, true, QLocale::c());
+        pump248();
+        Table *t = qobject_cast<Table *>(w->activeWindow());
+        QVector<Role> roles;
+        QStringList found;
+        for (int c = 0; t && c < t->numCols(); ++c) {
+            roles << t->colPlotDesignation(c);
+            found << QString::number(int(roles.last()));
+        }
+        check248(roles == cases[i].roles, QStringLiteral("i: case %1: roles %2").arg(i)
+                                                  .arg(found.join(QLatin1Char(' '))));
+        if (i == 0 && roles == cases[i].roles) {
+            MultiLayer *ml = w->multilayerPlot(t, { t->colName(1), t->colName(2) },
+                                               Graph::VerticalBars);
+            Graph *g = ml->activeGraph();
+            pump248();
+            check248(g->curve(0) && std::abs(g->curve(0)->y(1) - 150.3) < 1e-9
+                             && tickTexts248(g, QwtPlot::xBottom).contains(QStringLiteral("T6")),
+                     "i: axis of the bars: "
+                             + tickTexts248(g, QwtPlot::xBottom).join(QLatin1Char('|')));
+            for (Graph::CurveType type : { Graph::VerticalBars, Graph::HorizontalBars }) {
+                MultiLayer *bars = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, type);
+                auto *er = dynamic_cast<QwtErrorPlotCurve *>(
+                        static_cast<QwtPlotItem *>(bars->activeGraph()->curve(1)));
+                check248(er && er->xErrors() == (type == Graph::HorizontalBars),
+                         QStringLiteral("i: direction of the error bars, type %1").arg(int(type)));
+            }
+        }
+    }
+}
 } // namespace
 
 int runSuite248ReviewSession(ApplicationWindow *mw)
@@ -369,6 +655,10 @@ int runSuite248ReviewSession(ApplicationWindow *mw)
         wizardWorksheets248(win.w);
         autoDecimals248(win.w);
         unselectedRows248(win.w);
+        importedBook248(win.w);
+        activeAfterDialog248(win.w);
+        peakBox248(win.w, lang == QLatin1String("ja"));
+        namesValuesErrors248(win.w);
     }
     if (g248Failures == 0)
         std::cout << "[PASS] Suite 248 passed.\n";
