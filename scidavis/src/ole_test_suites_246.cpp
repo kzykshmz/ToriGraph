@@ -12,6 +12,7 @@
 #include "InterpolationDialog.h"
 #include "MultiLayer.h"
 #include "PlotCurve.h"
+#include "PlotWizard.h"
 #include "PolynomFitDialog.h"
 #include "RecalcEngine.h"
 #include "SmoothCurveDialog.h"
@@ -24,6 +25,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QListWidget>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QUndoStack>
@@ -485,6 +487,34 @@ void plotBox246(ApplicationWindow *w)
         }
     }
 }
+
+// 246h: the column buttons of the plot wizard with a worksheet that has no columns
+void plotWizard246(ApplicationWindow *w)
+{
+    PlotWizard wizard(w);
+    wizard.insertTablesList({ QStringLiteral("Empty"), QStringLiteral("T") });
+    wizard.setColumnsList({ QStringLiteral("T_1"), QStringLiteral("T_2") });
+    wizard.changeColumnsList(QStringLiteral("Empty"));
+    wizard.addCurve();
+    wizard.addXCol(); // crashed
+    wizard.changeColumnsList(QStringLiteral("T"));
+    wizard.addXCol();
+    wizard.changeColumnsList(QStringLiteral("Empty"));
+    wizard.addYCol();
+    wizard.addZCol();
+    wizard.changeColumnsList(QStringLiteral("T"));
+    wizard.addYCol();
+    wizard.changeColumnsList(QStringLiteral("Empty"));
+    wizard.addXErrCol();
+    wizard.addYErrCol();
+    const QList<QListWidget *> lists = wizard.findChildren<QListWidget *>();
+    QStringList curves;
+    for (QListWidget *l : lists) {
+        if (l->count() == 1)
+            curves << l->item(0)->text();
+    }
+    check246(curves == QStringList(QStringLiteral("Empty: 1(X), 1(Y)")), "246h: " + curves.join('|'));
+}
 } // namespace
 
 int runSuite246ReviewAnalyses(ApplicationWindow *mw)
@@ -503,6 +533,7 @@ int runSuite246ReviewAnalyses(ApplicationWindow *mw)
         worksheetLink246(win.w);
         fitColumns246(win.w);
         plotBox246(win.w);
+        plotWizard246(win.w);
     }
     if (g246Failures == 0)
         std::cout << "[PASS] Suite 246 passed.\n";

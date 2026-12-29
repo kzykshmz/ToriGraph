@@ -199,7 +199,7 @@ void PlotWizard::changeColumnsList(const QString &table)
 
 void PlotWizard::addXCol()
 {
-    if (noCurves())
+    if (noCurves() || !columnsList->currentItem()) // the worksheet may have no columns
         return;
 
     QString text = plotAssociations->currentItem()->text();
@@ -212,7 +212,7 @@ void PlotWizard::addXCol()
 
 void PlotWizard::addYCol()
 {
-    if (noCurves())
+    if (noCurves() || !columnsList->currentItem()) // the worksheet may have no columns
         return;
 
     QString text = plotAssociations->currentItem()->text();
@@ -228,7 +228,7 @@ void PlotWizard::addYCol()
 
 void PlotWizard::addZCol()
 {
-    if (noCurves())
+    if (noCurves() || !columnsList->currentItem()) // the worksheet may have no columns
         return;
 
     QString text = plotAssociations->currentItem()->text();
@@ -247,7 +247,7 @@ void PlotWizard::addZCol()
 
 void PlotWizard::addXErrCol()
 {
-    if (noCurves())
+    if (noCurves() || !columnsList->currentItem()) // the worksheet may have no columns
         return;
 
     QString text = plotAssociations->currentItem()->text();
@@ -269,7 +269,7 @@ void PlotWizard::addXErrCol()
 
 void PlotWizard::addYErrCol()
 {
-    if (noCurves())
+    if (noCurves() || !columnsList->currentItem()) // the worksheet may have no columns
         return;
 
     QString text = plotAssociations->currentItem()->text();
