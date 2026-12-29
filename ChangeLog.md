@@ -16,10 +16,11 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Fit curves after Undo or reopening**: drawn beside the data → [Fits and peaks](#fits-and-peaks)
 - **Fits recalculated after a change in the data**, statistical weighting, peak areas and shapes, analyses of shifted or normalised curves → [Fits and peaks](#fits-and-peaks)
 - **Your own fit formulas** with `<` or `>`, or in `fit_implicit_odr`; **`curve_eval("add", ...)`** in Python → [Fits and peaks](#fits-and-peaks), [Signals](#signals-curves-and-column-formulas)
+- **Kissinger and Arrhenius analyses**; **anything done with two separate blocks of rows** selected with `Ctrl` → [Fits and peaks](#fits-and-peaks)
 - **Weibull, Kaplan-Meier, two-way ANOVA** with gaps or unread status words; **t = ±1000000, F = 1e12**; normality of more than 5000 values → [Statistics](#statistics)
 - **Tensile curves with unloading**; Young's modulus in Python for ksi, psi, kN/mm² or kgf/mm² → [Tensile tests](#tensile-tests)
 - **Imported files**: first row, decimal commas, two-digit years. **`3,125` typed into a field** became 3125 → [Import and decimal commas](#import-and-decimal-commas)
-- **Numbers at the ends of an axis** (101350 shown as 1.014e+05) → [Figures](#figures)
+- **Numbers at the ends of an axis** (101350 shown as 1.014e+05), and numbers of axes with a break → [Figures](#figures)
 - **Heat maps and contours from XYZ columns**, fine heat maps, labels at lines or peaks, error bars from text → [Figures](#figures)
 - **Gaussian smoothing with a `sigma` above about 1; values typed into formula columns or sorted with them** → [Signals](#signals-curves-and-column-formulas)
 - **3D graphs with a "logarithmic" axis** → [3D graphs](#3d-graphs)
@@ -50,6 +51,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`fit_implicit_odr` with your own formula** returned negative parameters named `a`, `b` or `R` without their sign.
 - **Undo after a change in the data** showed the fit of the old data, or removed normalised curves.
 - **Polynomial and multi-peak fits** ignored the number of points and other settings of the fitting preferences.
+- **Kissinger dialog**: heating rates went to the wrong columns if a column had been switched off and on again. Rates and columns must now be equal in number. The dialog and Python find the peak temperature in the same way, so Ea can change slightly.
+- **`arrhenius()`** read a column in °C as K (31 instead of 120 kJ/mol in one test), and `analyze_kissinger()` a column in K as °C. Both now use the unit of the column.
+- **Two separate blocks of rows** selected with `Ctrl`: the rows between them were analysed and exported too. Fits and analyses now stop with a message, and exports contain only the selected rows. Plots still show the rows between, and say so.
+- **Batch peaks** listed peaks of height 0 for columns without a peak. The values are now empty.
 
 #### Statistics
 
@@ -118,6 +123,15 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Object Manager**: a click on a curve of another layer could mark a different one, which `Delete` then removed. Opacity removed hatching, and the line added to a scatter curve was gone on reopening.
 - **Bars side by side**: a small gap made the bars narrower instead of wider. White symbols were filled with the edge colour. Insets did not move with their layer.
 - **`batch_clone`** used the first X column when the right one was missing.
+- **Axis breaks and linked axes**: after moving a break, or changing the main axis to logarithmic, the numbers stayed at their old places. A linked layer ignored the break of its main axis.
+- **Equal numbers at neighbouring ticks** (2 2 3 3 4) after changing the number format of a logarithmic axis. The chosen format was also lost with every new range.
+- **An empty Y column** stopped a plot: the columns after it and all error bars were missing. It is now left out and named.
+- **Batch plots, cloned graphs and templates**: calculated curves, histogram bins, titles and pie legends could still belong to the first table; box plots used only as many rows as the first table had. Templates gave all columns to one panel and lost error bars (save old templates again to get them).
+- **Paste Format** between lines and bars made the curves invisible.
+- **Right and top axes** with their own scale did not move with the mouse wheel or when the graph was dragged.
+- **Pages shown below 100 %** gave another layout than at 100 %. **Pixel pages** changed their size when a project was opened on another screen.
+- **Reference lines, histogram outlines and polar frames** had the wrong width on screen when zoomed. Exports are the same as before. Fractional widths of `add_arrow` were rounded.
+- **Middle bar** of 3 or 5 bars side by side covered its neighbours when the gap was small.
 
 #### Import and decimal commas
 
@@ -154,6 +168,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **TeX export** overwrote files without asking, and left out texts in number columns.
 - **Import Settings**: preferences changed afterwards were lost on closing. Imported shortcuts worked only after a restart.
 - **Masked values** were returned by `get_column(include_masked=False)`, and `paste_tsv` could take a first row of numbers as names.
+- **Full disk**: exports reported success, and a good older file was replaced by a broken one. You now get an error and the older file stays.
+- **Projects of 1.1.0 with a formula column** in a table from which rows had been removed open again.
+- **Line breaks in folder names** made a project unreadable. They are now removed.
+- **Two ToriGraph windows saving the same `.sciprj.gz`** at once could break it.
 
 #### 3D graphs
 
@@ -183,6 +201,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **New graphs with several panels** and graphs from a matrix keep the page of the preset (85 or 170 mm wide). Automatic Layout keeps stacked panels stacked.
 - **Room for the result box of a fit**: the Y axis grows to about 3 times at most, not 5.
 - On low screens, new graphs are no longer cut off.
+- **Project folders**: dragging folders or windows could crash the program or put a window into two folders. A right click on a folder switched the open folder.
+- **Renaming a window, and adding, renaming or deleting a folder**, did not count as a change, so closing did not ask to save.
+- **Notes** with text such as `<b>` lost it on reopening.
 
 #### Changes that can affect your scripts and files
 
@@ -216,6 +237,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`set_axis` on a pie graph** gives an error when it should show an axis.
 - **Unknown `stat_mode`, `algorithm`, `paste_format` scopes** and similar words give an error.
 - **`install-python-sdk.ps1`** ends with exit code 1 when it fails, except with `-Silent`.
+- **`temp_in_celsius`** of `arrhenius()` and `analyze_kissinger()` is `None` by default: the unit of the column decides.
+- **`batch_clone`** gives an error for a graph that has only calculated values, a polar series or a matrix, and a warning if other curves are left.
+- **`new_project(force=False)`** also refuses after a window or folder was renamed.
+- **`save_style_preset`** returns the id, and updates your preset of the same name instead of adding a second one.
 
 #### Documentation
 
@@ -230,10 +255,11 @@ Corrections of 1.1.0. Each line names what was affected.
 - **「元に戻す」や開き直しの後のフィット曲線**：データからずれて描かれていました → [フィットとピーク](#フィットとピーク)
 - **データを直した後に計算し直されたフィット**、統計重み、ピークの面積と形、ずらした曲線や正規化した曲線の解析 → [フィットとピーク](#フィットとピーク)
 - **自分で書いたフィットの式**で、`<` か `>` を使ったものと、`fit_implicit_odr` に渡したもの。**Python の `curve_eval("add", ...)`** → [フィットとピーク](#フィットとピーク)、[信号処理](#信号処理曲線の計算列の式)
+- **Kissinger 解析とアレニウス解析**、**`Ctrl` で離れた行を選んで行った解析や書き出し** → [フィットとピーク](#フィットとピーク)
 - **ワイブル、Kaplan-Meier、二元配置分散分析**で、データに空きや読めない語があるもの。**t = ±1000000、F = 1e12** という結果。5000 個を超えるデータの正規性 → [統計](#統計)
 - **除荷を含む引張試験**と、応力が ksi、psi、kN/mm²、kgf/mm² のときの Python のヤング率 → [引張試験](#引張試験)
 - **読み込んだファイル**の 1 行目、小数点のカンマ、2 桁の年。**入力欄に打った `3,125`** が 3125 になっていた場合 → [読み込みと小数点のカンマ](#読み込みと小数点のカンマ)
-- **軸の端の数字**（101350 が 1.014e+05 と表示）→ [図](#図)
+- **軸の端の数字**（101350 が 1.014e+05 と表示）と、省略を入れた軸の数字 → [図](#図)
 - **XYZ の列から描いたヒートマップと等高線**、細かいヒートマップ、線やピークを指すラベル、文字の列から付けたエラーバー → [図](#図)
 - **`sigma` を 1 より大きくしたガウシアン平滑化**と、**式の列に手で入れた値や、並べ替えた式の列** → [信号処理](#信号処理曲線の計算列の式)
 - **軸の種類を「対数」にした 3D グラフ** → [3D グラフ](#3d-グラフ)
@@ -264,6 +290,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`fit_implicit_odr` に自分の式を渡したとき**、`a`、`b`、`R` という名前のパラメータが負になると、符号が消えていました。
 - **データを直した後の「元に戻す」** で、古いデータのフィットが表示されたり、正規化した曲線が消えたりしていました。
 - **多項式フィットと複数ピークのフィット** が、環境設定にあるフィット曲線の点数などを使っていませんでした。
+- **Kissinger の画面**：列の選択を一度外して付け直すと、昇温速度が別の列に割り当てられていました。昇温速度と列の数が違うときは、計算せずに知らせます。ピーク温度の求め方を画面と Python で揃えたため、Ea がわずかに変わることがあります。
+- **`arrhenius()`** は °C の列を K として計算し（ある例では 120 kJ/mol が 31）、`analyze_kissinger()` は K の列を °C として計算していました。どちらも列の単位に従います。
+- **`Ctrl` で離れた行を選んだとき**、間の行も解析や書き出しに入っていました。フィットと解析は知らせて止まり、書き出しは選んだ行だけになります。グラフには間の行も描かれ、そのことを表示します。
+- **ピークの一括解析** が、ピークのない列に高さ 0 のピークを並べていました。値は空になります。
 
 #### 統計
 
@@ -332,6 +362,15 @@ Corrections of 1.1.0. Each line names what was affected.
 - **オブジェクトマネージャ**：別のレイヤーの曲線をクリックすると違う曲線が選ばれ、`Delete` でそちらが消えることがありました。不透明度を変えると塗りの模様が消え、散布図に付けた線は開き直すと消えていました。
 - **並べた棒**：間隔を小さくすると、棒が太くならずに細くなっていました。白で塗ったシンボルは、縁の色になっていました。レイヤーを動かしても、挿入図が付いてきませんでした。
 - **`batch_clone`** は、対応する X 列がないと、最初の X 列を使っていました。
+- **軸の省略と連結した軸**：省略の位置を動かしたり、元の軸を対数にしたりすると、目盛りの数字だけが前の位置に残っていました。連結したレイヤーは、元の軸の省略を無視していました。
+- **隣の目盛りと同じ数字**（2 2 3 3 4）が、対数軸の数値の表記を変えると出ていました。選んだ表記は、範囲を変えるたびに失われていました。
+- **空の Y 列** があると、その後の列とすべての誤差棒が描かれませんでした。空の列だけを除き、列名を知らせます。
+- **一括プロット、グラフの複製、テンプレート**：計算で作った曲線、ヒストグラムの区間、題、円グラフの凡例が、最初の表のまま残ることがありました。箱ひげ図は、最初の表の行数までしか使っていませんでした。テンプレートは全部の列を 1 つのパネルに描き、誤差棒を失っていました（古いテンプレートは、保存し直すと誤差棒が付きます）。
+- **書式の貼り付け** を折れ線と棒の間で行うと、曲線が見えなくなっていました。
+- **独自の目盛りを持つ右軸と上軸** が、マウスホイールやドラッグでグラフを動かしても、付いてきませんでした。
+- **100 % より小さく表示したページ** では、配置が 100 % のときと違っていました。**ピクセル単位のページ** は、別の画面で開くと大きさが変わっていました。
+- **参照線、ヒストグラムの輪郭、極座標の枠** の太さが、拡大や縮小をした画面で違っていました。書き出した図は変わりません。`add_arrow` の小数の太さは、整数に丸められていました。
+- **3 本か 5 本並べた棒** で間隔を小さくすると、中央の棒が隣に重なっていました。
 
 #### 読み込みと小数点のカンマ
 
@@ -368,6 +407,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **TeX への書き出し** が、確認せずにファイルを上書きし、数値の列にある文字を省いていました。
 - **設定のインポート** の後に変えた環境設定が、終了すると失われていました。取り込んだショートカットは、再起動するまで効きませんでした。
 - **`get_column(include_masked=False)`** がマスクした値も返していました。`paste_tsv` は、数値だけの 1 行目を列名にすることがありました。
+- **ディスクがいっぱいのとき**、書き出しが成功と表示され、前からあった正しいファイルが壊れたものに置き換わっていました。エラーを出し、前のファイルを残します。
+- **数式の列がある表から行を減らし、1.1.0 で保存したプロジェクト** が、また開けます。
+- **フォルダ名に改行** が入ると、プロジェクトが開けなくなっていました。改行は取り除きます。
+- **2 つの ToriGraph で同じ `.sciprj.gz` を同時に保存** すると、壊れることがありました。
 
 #### 3D グラフ
 
@@ -397,6 +440,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **複数パネルの新しいグラフ** と、行列から描いたグラフは、プリセットの用紙（幅 85 mm か 170 mm）になります。自動レイアウトは、縦に並べたパネルの並びを保ちます。
 - **フィットの結果の枠を置く余白**：Y 軸は 5 倍ではなく、広くても 3 倍ほどまでです。
 - 低い画面でも、新しいグラフの端が切れなくなりました。
+- **プロジェクトのフォルダ**：フォルダやウィンドウをドラッグすると、異常終了したり、1 つのウィンドウが 2 つのフォルダに入ったりしていました。フォルダを右クリックすると、開いているフォルダが切り替わっていました。
+- **ウィンドウの改名と、フォルダの追加、改名、削除** が変更とみなされず、閉じるときに保存を確認していませんでした。
+- **ノート** に書いた `<b>` のような文字が、開き直すと消えていました。
 
 #### スクリプトとファイルに影響する変更
 
@@ -430,6 +476,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **円グラフへの `set_axis`** は、軸を表示させようとするとエラーになります。
 - **`stat_mode`、`algorithm`、`paste_format` の範囲** などは、知らない語をエラーにします。
 - **`install-python-sdk.ps1`** は、失敗すると終了コード 1 を返します（`-Silent` のときを除く）。
+- **`arrhenius()` と `analyze_kissinger()` の `temp_in_celsius`** は、既定が `None` になりました。列の単位に従います。
+- **`batch_clone`** は、計算した値、極座標の系列、行列だけのグラフではエラーになります。ほかの曲線もあれば、警告を出して複製します。
+- **`new_project(force=False)`** は、ウィンドウやフォルダを改名した後も拒否します。
+- **`save_style_preset`** は ID を返します。同じ名前の自分のプリセットがあれば、2 つ目を作らずに更新します。
 
 #### ドキュメント
 

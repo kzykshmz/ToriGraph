@@ -110,6 +110,9 @@ $env:QT_OPENGL = "software"   # draw 3D in software
 $env:QT_FONT_DPI = "96"       # fix the text scaling
 ```
 
+**The same graph gets a slightly different layout on another screen**
+Margins, legends and panels are placed in the page as you see it. Above 100 % zoom the result can differ a little from the one at 100 %. If several figures must match, set the page zoom to 100 % (`Ctrl+0`) before you make or arrange them.
+
 **Japanese text uses a different font than on another PC**
 Japanese text is drawn in BIZ UDPGothic. Japanese Windows 10 / 11 has it. On other PCs Windows uses another font such as Yu Gothic UI.
 
