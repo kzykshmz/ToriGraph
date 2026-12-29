@@ -20,7 +20,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Kissinger and Arrhenius analyses**; **anything done with two separate blocks of rows** selected with `Ctrl` → [Fits and peaks](#fits-and-peaks)
 - **Weibull, Kaplan-Meier, two-way ANOVA** with gaps or unread status words; **t = ±1000000, F = 1e12**; normality of more than 5000 values → [Statistics](#statistics)
 - **Tensile curves with unloading**; Young's modulus in Python for ksi, psi, kN/mm² or kgf/mm² → [Tensile tests](#tensile-tests)
-- **Imported files**: Excel sheets with text between the rows, first row, decimal commas, two-digit years. **`3,125` typed into a field** became 3125 → [Import and decimal commas](#import-and-decimal-commas)
+- **Imported files**: thousands separators (`1,010.0`), Excel sheets with text between the rows, first row, decimal commas, two-digit years. **`3,125` typed into a field** became 3125, and `1,5*x` in a formula became `5*x` → [Import and decimal commas](#import-and-decimal-commas)
 - **Numbers at the ends of an axis** (101350 shown as 1.014e+05), and numbers of axes with a break → [Figures](#figures)
 - **Heat maps and contours from XYZ columns**, fine heat maps, labels at lines or peaks, error bars from text → [Figures](#figures)
 - **Frequencies** when X is not in seconds, FFT over dates, **Hilbert envelopes** → [Signals](#signals-curves-and-column-formulas)
@@ -63,6 +63,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Kissinger and Arrhenius** read a unit in the column name, such as `Tp (K)`. If the unit is not known, a warning says which one was assumed.
 - **Fit Sigmoidal**: for some falling curves A1 and A2 were exchanged. *Quick Sigmoidal* called the upper plateau of a falling curve `A1_Bottom`; the names are now `A1_Top` and `A2_Bottom`.
 - **Quick Fit with ExpDec1** gave the amplitude at the start of the range, not at x = 0 as in the formula shown.
+- **Peak fits** wrote the long formula and all parameters over the graph. The graph now shows a small framed box with the function, the number of peaks and R²; the parameters are in the results log and the result table.
 
 #### Statistics
 
@@ -109,6 +110,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Derivative, STFT and CWT over dates** lost the dates. The slope is now given per day.
 - **`fft(table=...)`** ignored `x_col` and `curve`.
 - **Rise and fall time, and the centre in Quick Peaks**, were shown as 0 when nothing was found. They are now empty.
+- **A decimal comma in a formula**: `1,5*x` was calculated as `5*x`, without a message. It is now an error; write `1.5*x`. A column with such a formula becomes empty when it is recalculated. Inside a function call a comma still separates arguments, so `max(x, 0,5)` has three.
+- **Normalize Columns** and **Normalize Selection** used masked cells when they looked for the maximum.
+- **Sobel filter**: a missing cell of the matrix was treated as 0 and got a large gradient. It now stays empty.
+- **FFT of a worksheet with names in the X column**: if a few names were numbers, only those rows were used. The row number is now X unless every row has a number.
 
 #### Figures
 
@@ -159,6 +164,12 @@ Corrections of 1.1.0. Each line names what was affected.
 - **SVG**: symbols on the frame were cut in half, and Japanese text could appear in another font than in ToriGraph.
 - **An axis limit typed at the right or top axis** changed only that axis, although it mirrors the other one.
 - **`fill_color`** without `fill_area`, and the background colour of a legend, had no effect from Python.
+- **Texts with `<`** together with formatting, such as `<i>p</i> < 0.05`, `<111>` or `<c+a>`, lost everything after the `<`. They are now drawn as typed, also in older projects.
+- **Distribution curves of histograms** had the wrong height after two histograms were given the same bin width, in 1.1.0 projects and in copied graphs. Repeating the normality test adds no second curve and box to the histogram of that column.
+- **Legends** follow a renamed column also when the new name is long. A pie with its legend outside on the right is no longer flattened.
+- **Symbols on the frame** covered fit curves, later series and legends in front of them.
+- **The first label** of the bottom axis was cut at the left. The frame moves a little to make room.
+- **Errors of horizontal bars** were drawn vertically.
 
 #### Import and decimal commas
 
@@ -176,6 +187,13 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Years or numbers as column names** in Excel (`Alloy | 2020 | 2021`) became a data row.
 - **Codes such as `_x000D_`** no longer appear in Excel texts.
 - **Changing a column from text to date/time or numbers** emptied cells that could not be read, without a message. You now see how many; **Undo** brings them back.
+- **Thousands separators** (`1,010.0`): the largest values of a column became empty, or the whole column became text. They are now read as numbers. Cells that cannot be decided stay empty and are named in a warning.
+- **Instrument files with settings above the table** (`Width,12.5,Thickness,1.02`): the settings were taken as data or as column names.
+- **A file with two tables**: the first one was left out without a message. A warning now says how many rows.
+- **Dates such as 03/13/2026** are read with the month first when a row shows that only this is possible.
+- **Exported rows that start with `#`** were lost when the file was read again. Their first field is now quoted.
+- **Excel sheets without column names** lost the first row, which was taken as the names.
+- **Tables with names, values and errors** are imported from the menu as X, Y and Y error.
 
 #### Lost data and files that did not open
 
@@ -225,6 +243,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Repeating the XRD analysis** in one graph took five times as long each time, until the program stopped responding. The hkl labels of the previous run also stayed.
 - **Plot Wizard**: a click on an *Add* button crashed the program when the worksheet had no columns.
 - **Editing a cell** of a long table with names on the X axis took seconds.
+- **Copies of a graph with several histograms and their curves**: editing a cell crashed the program.
+- **Closing the window** while an image was being read into a matrix crashed the program.
 
 #### Graphs and windows
 
@@ -241,6 +261,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Notes** with text such as `<b>` lost it on reopening.
 - **Plot Wizard** could take a column from another worksheet than that of the curve. It now says that all columns must come from one worksheet.
 - **Some Japanese words** (値, マスク, カスタム) changed after a statistics tool had been used.
+- **Changes made by a script or from the *Plot* menu** did not mark the project as changed, so it could be closed without the question whether to save.
+- **Fields of the Graph Inspector** lost what you were typing when the graph changed at the same time.
+- **After an import or an analysis** another window than the new table or the graph could become the active one.
 
 #### Changes that can affect your scripts and files
 
@@ -276,7 +299,6 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`install-python-sdk.ps1`** ends with exit code 1 when it fails, except with `-Silent`.
 - **`temp_in_celsius`** of `arrhenius()` and `analyze_kissinger()` is `None` by default: the unit of the column decides.
 - **`batch_clone`** gives an error for a graph that has only calculated values, a polar series or a matrix, and a warning if other curves are left.
-- **`new_project(force=False)`** also refuses after a window or folder was renamed.
 - **`save_style_preset`** returns the id, and updates your preset of the same name instead of adding a second one.
 - **Time zones with summer time**: axis values of summer dates move by one hour. Before, an integral across the change was wrong or refused. Fixed axis ranges and result sheets of older versions are 1 h off there. Japan is not affected.
 - **Errors instead of silent replacements**: `conf_level` outside 0 to 1, `weight_col` without `weighting`, an unknown curve in `attach_gadget`, `ref_x` without `mode="ref_x"`, `sigma` ≤ 0, `scherrer_k` outside 0.1 to 2.5, `instr_fwhm` outside 0 to 5, unknown fill colours.
@@ -284,6 +306,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Signal results** have the new keys `frequency_unit` and `time_unit`. When X is not in seconds, the result columns are called `Frequency` and `InstFreq`, without `Hz`.
 - **With `--headless`**, a file that cannot be opened or an unknown option ends ToriGraph with exit code 2, and the script is not run. The same applies to a pipe name that is in use.
 - **`--run-python`**: `input()` no longer waits for ever, a missing Python is reported, and line ends of the output are no longer doubled.
+- **`import_csv()`** can now warn (`UserWarning`) about rows or cells that were left out.
+- **`new_project(force=False)`** refuses in more cases: changes made by a script and renamed windows or folders now count as unsaved.
+- **While graphs are sent to PowerPoint** in *PowerPoint size*, calls are refused with the code -32003. Try again when the export has finished. Before, such changes were accepted and then lost.
 
 #### Documentation
 
@@ -302,7 +327,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Kissinger 解析とアレニウス解析**、**`Ctrl` で離れた行を選んで行った解析や書き出し** → [フィットとピーク](#フィットとピーク)
 - **ワイブル、Kaplan-Meier、二元配置分散分析**で、データに空きや読めない語があるもの。**t = ±1000000、F = 1e12** という結果。5000 個を超えるデータの正規性 → [統計](#統計)
 - **除荷を含む引張試験**と、応力が ksi、psi、kN/mm²、kgf/mm² のときの Python のヤング率 → [引張試験](#引張試験)
-- **読み込んだファイル**：途中に文字の行がある Excel のシート、1 行目、小数点のカンマ、2 桁の年。**入力欄に打った `3,125`** が 3125 になっていた場合 → [読み込みと小数点のカンマ](#読み込みと小数点のカンマ)
+- **読み込んだファイル**：桁区切りのある数値（`1,010.0`）、途中に文字の行がある Excel のシート、1 行目、小数点のカンマ、2 桁の年。**入力欄に打った `3,125`** が 3125 に、式の `1,5*x` が `5*x` になっていた場合 → [読み込みと小数点のカンマ](#読み込みと小数点のカンマ)
 - **軸の端の数字**（101350 が 1.014e+05 と表示）と、省略を入れた軸の数字 → [図](#図)
 - **XYZ の列から描いたヒートマップと等高線**、細かいヒートマップ、線やピークを指すラベル、文字の列から付けたエラーバー → [図](#図)
 - **X が秒でないときの周波数**、日付の列を使った FFT、**ヒルベルト変換の包絡線** → [信号処理](#信号処理曲線の計算列の式)
@@ -345,6 +370,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Kissinger 解析とアレニウス解析** は、`Tp (K)` のように列名に書かれた単位も読みます。単位が分からないときは、仮定した単位を警告で知らせます。
 - **シグモイドのフィット**：下がる曲線の一部で、A1 と A2 が入れ替わっていました。クイックシグモイドは、下がる曲線の上側の値を `A1_Bottom` と呼んでいました。名前は `A1_Top` と `A2_Bottom` になります。
 - **クイックフィットの ExpDec1** の振幅が、表示している式の x = 0 での値ではなく、範囲の始まりでの値でした。
+- **ピークのフィット** が、長い式とすべてのパラメータを図の上に書いていました。関数、ピークの数、R² だけの小さな枠になります。パラメータは結果ログと結果の表にあります。
 
 #### 統計
 
@@ -391,6 +417,10 @@ Corrections of 1.1.0. Each line names what was affected.
 - **日付を X にした微分、STFT、CWT** で、日付が失われていました。傾きは 1 日あたりの値になります。
 - **`fft(table=...)`** が `x_col` と `curve` を無視していました。
 - **立ち上がりと立ち下がりの時間、クイックピークの中心** は、見つからないときに 0 と表示されていました。空になります。
+- **式の小数点にカンマを使ったとき**：`1,5*x` が、何も知らせずに `5*x` と計算されていました。エラーになるので、`1.5*x` と書いてください。このような式の列は、再計算すると空になります。関数のかっこの中のカンマは引数の区切りなので、`max(x, 0,5)` の引数は 3 つになります。
+- **「列を正規化」と「選択範囲を正規化」** が、マスクしたセルも最大値に使っていました。
+- **Sobel フィルタ** が、行列の欠損セルを 0 とみなし、大きな勾配を作っていました。空のまま残します。
+- **X 列が名前のワークシートの FFT** で、名前の一部が数値だと、その行だけを使っていました。すべての行に数値があるときだけ X として使い、それ以外は行番号を使います。
 
 #### 図
 
@@ -441,6 +471,12 @@ Corrections of 1.1.0. Each line names what was affected.
 - **SVG** で、枠の上の記号が半分に切れ、日本語が ToriGraph と違う書体で表示されることがありました。
 - **右軸や上軸に打ち込んだ範囲** が、反対側の軸と連動しているのに、その軸だけに入っていました。
 - **Python の `fill_color`**（`fill_area` なし）と、凡例の背景色が効いていませんでした。
+- **書式と `<` を一緒に使った文字**（`<i>p</i> < 0.05`、`<111>`、`<c+a>` など）で、`<` より後ろが消えていました。入力したとおりに描きます。以前のプロジェクトも同じです。
+- **ヒストグラムの分布曲線** の高さが、区間の幅をそろえた後に合っていませんでした（1.1.0 のプロジェクトと、複製したグラフ）。正規性の検定を繰り返しても、その列のヒストグラムに曲線と枠が増えることはなくなりました。
+- **凡例** は、列の名前を長いものに変えたときも、その名前になります。凡例を右の外側に置いた円グラフが、つぶれなくなりました。
+- **枠の上の記号** が、手前にあるフィット曲線、後の系列、凡例を隠していました。
+- **下の軸の最初のラベル** が、左端で切れていました。枠が少し動いて場所を空けます。
+- **横棒グラフの誤差棒** が、縦に描かれていました。
 
 #### 読み込みと小数点のカンマ
 
@@ -458,6 +494,13 @@ Corrections of 1.1.0. Each line names what was affected.
 - **年や数値が列名の Excel の表**（`Alloy | 2020 | 2021`）で、列名がデータの行になっていました。
 - **`_x000D_` のような記号** が、Excel から読んだ文字に残らなくなりました。
 - **列の種類を文字から日付や数値に変えたとき**、読めないセルが、何も知らせずに空になっていました。個数を知らせます。**元に戻す** で戻せます。
+- **桁区切りのある数値**（`1,010.0`）で、列の大きな値が空になるか、列全体が文字になっていました。数値として読みます。判断できないセルは空のまま残し、警告で知らせます。
+- **表の上に測定条件がある装置のファイル**（`Width,12.5,Thickness,1.02`）で、条件をデータや列名として読んでいました。
+- **表が 2 つあるファイル** で、最初の表が何も知らせずに省かれていました。省いた行数を警告で知らせます。
+- **03/13/2026 のような日付** は、月が先としか読めない行があれば、月を先に読みます。
+- **`#` で始まる行** が、書き出したファイルを読み直すと失われていました。先頭の欄を引用符で囲みます。
+- **列名のない Excel の表** で、最初の行が列名になり、データから消えていました。
+- **名前、値、誤差の表** は、メニューから読み込むと、X、Y、Y 誤差になります。
 
 #### 失われたデータと、開けなかったファイル
 
@@ -507,6 +550,8 @@ Corrections of 1.1.0. Each line names what was affected.
 - **XRD 解析の繰り返し**：同じグラフで行うたびに約 5 倍の時間がかかり、最後は応答しなくなっていました。前回の hkl のラベルも残っていました。
 - **プロットウィザード**：列のないワークシートで追加のボタンを押すと、異常終了していました。
 - **X が名前の長い表** で、セルを 1 つ直すたびに数秒かかっていました。
+- **ヒストグラムと分布曲線が複数あるグラフを複製したとき**、セルを直すと異常終了していました。
+- **画像を行列に読み込んでいる間に** ウィンドウを閉じると、異常終了していました。
 
 #### グラフと画面
 
@@ -523,6 +568,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **ノート** に書いた `<b>` のような文字が、開き直すと消えていました。
 - **プロットウィザード** で、曲線とは別のワークシートの列を選べてしまい、違う列が描かれることがありました。1 つのワークシートから選ぶように知らせます。
 - **日本語の表示**（値、マスク、カスタム）が、統計の機能を使った後に別の語に変わっていました。
+- **スクリプトや「プロット」メニューで行った変更** が、プロジェクトの変更として扱われず、保存するか尋ねられないまま閉じることがありました。
+- **グラフインスペクター** の欄に入力している途中でグラフが変わると、入力中の内容が消えていました。
+- **読み込みや解析の後** に、新しい表やグラフとは別のウィンドウが前に出ることがありました。
 
 #### スクリプトとファイルに影響する変更
 
@@ -558,7 +606,6 @@ Corrections of 1.1.0. Each line names what was affected.
 - **`install-python-sdk.ps1`** は、失敗すると終了コード 1 を返します（`-Silent` のときを除く）。
 - **`arrhenius()` と `analyze_kissinger()` の `temp_in_celsius`** は、既定が `None` になりました。列の単位に従います。
 - **`batch_clone`** は、計算した値、極座標の系列、行列だけのグラフではエラーになります。ほかの曲線もあれば、警告を出して複製します。
-- **`new_project(force=False)`** は、ウィンドウやフォルダを改名した後も拒否します。
 - **`save_style_preset`** は ID を返します。同じ名前の自分のプリセットがあれば、2 つ目を作らずに更新します。
 - **夏時間のある地域**：夏の日付の軸の値が 1 時間変わります。以前は、切り替えの日をまたぐ積分が誤った値になるか、拒否されていました。以前の版で固定した軸の範囲や結果の表は、夏の日付で 1 時間ずれます。日本では変わりません。
 - **黙って別の値に置き換えていた引数がエラーになります**：0〜1 の外の `conf_level`、`weighting` のない `weight_col`、`attach_gadget` の存在しない曲線、`mode="ref_x"` のない `ref_x`、0 以下の `sigma`、0.1〜2.5 の外の `scherrer_k`、0〜5 の外の `instr_fwhm`、知らない塗りの色。
@@ -566,6 +613,9 @@ Corrections of 1.1.0. Each line names what was affected.
 - **信号処理の結果** に `frequency_unit` と `time_unit` が加わりました。X が秒でないとき、結果の列名は `Hz` の付かない `Frequency` と `InstFreq` になります。
 - **`--headless`** で、開けないファイルや知らないオプションを渡すと、スクリプトを実行せずに終了コード 2 で終わります。使用中のパイプ名も同じです。
 - **`--run-python`**：`input()` で止まったままにならず、Python が見つからないときは知らせます。出力の改行が二重になることもなくなりました。
+- **`import_csv()`** は、省いた行やセルがあると警告（`UserWarning`）を出すことがあります。
+- **`new_project(force=False)`** が拒否する場合が増えます。スクリプトで行った変更と、ウィンドウやフォルダの名前の変更も、未保存として扱うためです。
+- **「PowerPoint 用サイズ」で PowerPoint へ送っている間** の呼び出しは、コード -32003 で拒否されます。終わってから、もう一度実行してください。以前は受け付けた後に、変更が失われていました。
 
 #### ドキュメント
 

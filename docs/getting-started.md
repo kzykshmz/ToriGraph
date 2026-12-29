@@ -66,7 +66,7 @@ If the first row holds names (Long Name) and the second row units, they are used
 
 ### Step 2: choose X and Y
 
-The leftmost column is X and the others are Y. To change this, right-click a column header and choose X, Y, Y Error and so on under **Set Column(s) As**.
+The leftmost column is X and the others are Y. If the leftmost column holds text, such as sample names, and two or more columns of numbers follow, the next column is X. To change this, right-click a column header and choose X, Y, Y Error and so on under **Set Column(s) As**.
 
 To calculate a column, press `Ctrl+Q` and type a formula, for example `col("A") * 1000`.
 
