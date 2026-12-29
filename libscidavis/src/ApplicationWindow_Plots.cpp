@@ -2527,6 +2527,7 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
     customMenu(g);
     activateSubWindow(g);
     emit modified();
+    hintUnselectedRowsInPlot(w);
     return g;
 }
 
@@ -7821,6 +7822,7 @@ void ApplicationWindow::plotStackedArea()
         d_graph_inspector_dock->setTargetMultiLayer(ml, true);
     updateUndoRedoActionsForActiveWindow();
     emit modified();
+    hintUnselectedRowsInPlot(t); // multilayerPlot() above has only seen the sheet with the sums
 }
 
 void ApplicationWindow::plotBubble()
@@ -7888,6 +7890,7 @@ void ApplicationWindow::plotBubble()
         d_graph_inspector_dock->setTargetMultiLayer(ml, true);
     updateUndoRedoActionsForActiveWindow();
     emit modified();
+    hintUnselectedRowsInPlot(t);
 }
 
 void ApplicationWindow::plotScatterMatrix()
@@ -7981,9 +7984,13 @@ void ApplicationWindow::plotScatterMatrix()
         d_graph_inspector_dock->setTargetMultiLayer(ml, true);
     updateUndoRedoActionsForActiveWindow();
     emit modified();
-    if (!leftOut.isEmpty())
-        showUxHint(tr("A scatter matrix shows up to 6 columns. Left out: %1")
-                           .arg(leftOut.join(QStringLiteral(", "))));
+    QString hint;
+    if (!leftOut.isEmpty()) {
+        hint = tr("A scatter matrix shows up to 6 columns. Left out: %1")
+                       .arg(leftOut.join(QStringLiteral(", ")));
+        showUxHint(hint);
+    }
+    hintUnselectedRowsInPlot(t, hint);
 }
 
 void ApplicationWindow::plotGroupedBox()
