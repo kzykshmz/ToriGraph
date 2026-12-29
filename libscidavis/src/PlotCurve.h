@@ -279,6 +279,12 @@ public:
     bool isHeldEmpty() const { return d_held_empty; }
     void releaseHeldEmpty() { d_held_empty = false; }
 
+    //! Whether a text column is read as the numbers written in its cells (a cell without one has
+    //! no point) instead of as categories at 1, 2, 3, ... An analysis of a table plots its
+    //! columns this way.
+    bool numbersInText() const { return d_numbers_in_text; }
+    void setNumbersInText(bool on) { d_numbers_in_text = on; }
+
     QList<QVector<double>> convertData(const QList<Column *> &cols, const QList<int> &axes) const;
 
     //! Returns the row index in the data source table corresponding to the data point index,
@@ -414,6 +420,7 @@ private:
     mutable QVector<int> d_gap_before_indices;
     QString d_custom_label;
     bool d_held_empty = false;
+    bool d_numbers_in_text = false;
     //! Empty data, row mapping and error bars (see loadData()).
     void setEmptyData();
     void syncFullColumnRange();

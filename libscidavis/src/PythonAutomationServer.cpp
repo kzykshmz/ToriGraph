@@ -2440,9 +2440,84 @@ static QStringList paramAliases(const QString &method)
     return out;
 }
 
+static QStringList s_answer_warnings;
+
+void warnInAnswer(const QString &message)
+{
+    if (!s_answer_warnings.contains(message))
+        s_answer_warnings << message;
+}
+
+void requireNumbersInTextColumn(Table *t, int colIdx)
+{
+    const Column *col = t && colIdx >= 0 ? t->column(colIdx) : nullptr;
+    if (!col || col->columnMode() != SciDAVis::ColumnMode::Text)
+        return;
+    if (countUnmaskedNumbersInTableColumn(t, colIdx) == 0) {
+        throwInvalidParams(QStringLiteral("Column '%1' of '%2' is a text column without any number, "
+                                          "so it cannot be analysed. For dates call set_meta('%1', "
+                                          "mode='datetime') on the table first.")
+                                   .arg(t->colLabel(colIdx), t->name()));
+    }
+    int leftOut = 0;
+    QString first;
+    for (int r = 0; r < t->numRows(); ++r) {
+        const QString text = col->isInvalid(r) || col->isMasked(r) ? QString()
+                                                                   : col->textAt(r).trimmed();
+        if (text.isEmpty() || std::isfinite(t->exactCellValue(r, colIdx)))
+            continue;
+        if (++leftOut == 1)
+            first = QStringLiteral("'%1' in row %2").arg(text, QString::number(r + 1));
+    }
+    if (leftOut > 0) {
+        warnInAnswer(QStringLiteral("Column '%1' of '%2' is text: %3 cell(s) without a number were "
+                                    "left out (first: %4).")
+                             .arg(t->colLabel(colIdx), t->name(), QString::number(leftOut), first));
+    }
+}
+
+void requireNumbersInCurve(Graph *g, const QString &curveTitle)
+{
+    const int ci = g ? g->curveIndex(curveTitle) : -1;
+    const auto *dc = ci >= 0 ? dynamic_cast<const DataCurve *>(g->curve(ci)) : nullptr;
+    Table *t = dc ? dc->table() : nullptr;
+    const int type = ci >= 0 ? g->curveType(ci) : -1;
+    if (!t || type == Graph::ErrorBars || type == Graph::Histogram || type == Graph::Box
+        || type == Graph::Pie || type == Graph::VectXYXY || type == Graph::VectXYAM)
+        return;
+    const int xIdx = t->colIndex(dc->xColumnName()), yIdx = t->colIndex(dc->yColumnName());
+    if (dc->numbersInText()) {
+        requireNumbersInTextColumn(t, xIdx);
+        requireNumbersInTextColumn(t, yIdx);
+        return;
+    }
+    for (int c : { yIdx, xIdx }) {
+        const Column *col = c >= 0 ? t->column(c) : nullptr;
+        if (!col || col->columnMode() != SciDAVis::ColumnMode::Text)
+            continue;
+        const int numbers = countUnmaskedNumbersInTableColumn(t, c);
+        int texts = 0;
+        for (int r = 0; r < t->numRows(); ++r)
+            texts += !col->isInvalid(r) && !col->isMasked(r) && !col->textAt(r).trimmed().isEmpty();
+        // sample names of which some are numbers ("Control", "10", "20") are categories
+        if (c == yIdx || 2 * numbers > texts) {
+            throwInvalidParams(QStringLiteral("Curve '%1' draws the text column '%2' at its row "
+                                              "numbers 1, 2, 3, ..., not at the numbers written in "
+                                              "it. Name the table and its columns (table, x_col, "
+                                              "y_col) instead of the graph, or call set_meta('%2', "
+                                              "mode='numeric') on the table before plotting.")
+                                       .arg(curveTitle, t->colLabel(c)));
+        }
+        warnInAnswer(QStringLiteral("The X column '%1' of curve '%2' is text: the positions 1, 2, 3, "
+                                    "... of its categories were used as X.")
+                             .arg(t->colLabel(c), curveTitle));
+    }
+}
+
 RpcAnswer::RpcAnswer(ApplicationWindow *app, const QString &method, const QJsonObject &params)
     : d_app(app), d_method(method), d_log_length(app ? app->logInfo.size() : 0)
 {
+    s_answer_warnings.clear(); // of a request that failed
     static const QStringList s_methods = PythonAutomationServer::supportedMethods();
     if (!s_methods.contains(method))
         return;
@@ -2506,6 +2581,13 @@ void RpcAnswer::complete(QJsonObject &result) const
         for (const QJsonValue &v : result.value(QStringLiteral("param_warnings")).toArray())
             all.append(v); // of the commands of app.batch
         result[QStringLiteral("param_warnings")] = all;
+    }
+    if (!s_answer_warnings.isEmpty()) {
+        QJsonArray all = result.value(QStringLiteral("warnings")).toArray();
+        for (const QString &message : qAsConst(s_answer_warnings))
+            all.append(message);
+        result[QStringLiteral("warnings")] = all;
+        s_answer_warnings.clear();
     }
     if (result.value(QStringLiteral("ok")).toBool(true))
         return;
@@ -4345,6 +4427,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             if (auto *dc = dynamic_cast<DataCurve *>(c)) {
                 if (!pointsWritten && dc->table() && !dc->isFullRange())
                     noteUnreproduced(pyTr("row range of a curve (all rows are drawn)"));
+                if (dc->numbersInText())
+                    noteUnreproduced(pyTr("numbers read from a text column (its rows are drawn as "
+                                          "categories)"));
             }
             const int ct = lg->curveType(ci);
             if (ct == Graph::VectXYXY || ct == Graph::VectXYAM)

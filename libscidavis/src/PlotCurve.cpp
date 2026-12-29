@@ -298,6 +298,12 @@ QList<QVector<double>> DataCurve::convertData(const QList<Column *> &cols,
         if (end_row >= col->rowCount())
             end_row = col->rowCount() - 1;
 
+    const auto numberInCell = [](const Column *col, int row) {
+        double v = 0.0;
+        return Table::numberInText(col->textAt(row), v) ? v
+                                                        : std::numeric_limits<double>::quiet_NaN();
+    };
+
     // determine rows for which all columns have valid, finite content and track gap boundaries
     QList<int> valid_rows;
     QVector<int> gap_before;
@@ -311,6 +317,11 @@ QList<QVector<double>> DataCurve::convertData(const QList<Column *> &cols,
             }
             if (col->columnMode() == SciDAVis::ColumnMode::Numeric
                 && !std::isfinite(col->valueAt(row))) {
+                all_valid = false;
+                break;
+            }
+            if (d_numbers_in_text && col->columnMode() == SciDAVis::ColumnMode::Text
+                && !std::isfinite(numberInCell(col, row))) {
                 all_valid = false;
                 break;
             }
@@ -379,7 +390,7 @@ QList<QVector<double>> DataCurve::convertData(const QList<Column *> &cols,
             break;
         }
         case SciDAVis::ColumnMode::Text:
-            if (g)
+            if (g && !d_numbers_in_text)
                 g->setLabelsTextFormat(axes[i], col, d_start_row, end_row);
             reference_dates.push_back(QDate());
             reference_times.push_back(QTime());
@@ -416,7 +427,8 @@ QList<QVector<double>> DataCurve::convertData(const QList<Column *> &cols,
         for (int j = 0; j < cols.size(); j++)
             switch (cols[j]->columnMode()) {
             case SciDAVis::ColumnMode::Text:
-                result[j][i] = static_cast<double>(valid_rows[i] + 1);
+                result[j][i] = d_numbers_in_text ? numberInCell(cols[j], valid_rows[i])
+                                                 : static_cast<double>(valid_rows[i] + 1);
                 break;
             case SciDAVis::ColumnMode::DateTime: {
                 QDateTime dt = cols[j]->dateTimeAt(valid_rows[i]);
@@ -532,7 +544,7 @@ bool DataCurve::columnShownOffAxis(const Column *col, bool isXColumn) const
     // compare the setLabels*Format() calls in convertData()
     switch (col->columnMode()) {
     case SciDAVis::ColumnMode::Text:
-        return atype != Graph::AxisType::Txt;
+        return !d_numbers_in_text && atype != Graph::AxisType::Txt;
     case SciDAVis::ColumnMode::DateTime:
         return atype != Graph::AxisType::Time && atype != Graph::AxisType::Date
                 && atype != Graph::AxisType::DateTime;

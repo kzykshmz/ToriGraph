@@ -265,9 +265,10 @@ public slots:
     //@}
 
     //! xColName が空でなければ、各 Y 列の X をその列に固定する（空なら表の X 指定列から探す）。
+    //! numbersInText は DataCurve::setNumbersInText()。
     bool insertCurvesList(Table *w, const QStringList &names, int style, int lWidth, int sSize,
                           int startRow = 0, int endRow = -1,
-                          const QString &xColName = QString());
+                          const QString &xColName = QString(), bool numbersInText = false);
     //! Those of the columns \a names (X and error columns excepted) that no curve
     //! shows: insertCurvesList() leaves out a column without a valid point.
     QStringList columnsWithoutCurve(Table *w, const QStringList &names) const;
@@ -276,8 +277,10 @@ public slots:
     //! A curve whose columns hold no valid point is not added (false), unless keepEmpty is set:
     //! reading a project keeps such a curve as an empty curve, as it was saved (the column was
     //! empty for a while), so that it shows again when the column gets data.
+    //! numbersInText: see DataCurve::setNumbersInText(); only set for text columns.
     bool insertCurve(Table *w, const QString &xColName, const QString &yColName, int style,
-                     int startRow = 0, int endRow = -1, bool keepEmpty = false);
+                     int startRow = 0, int endRow = -1, bool keepEmpty = false,
+                     bool numbersInText = false);
     void insertPlotItem(QwtPlotItem *i, int type);
 
     //! Shows/Hides a curve defined by its index.

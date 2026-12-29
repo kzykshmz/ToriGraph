@@ -571,6 +571,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         if (titles.isEmpty())
             throwInvalidParams(QStringLiteral("curvemath.average_curves requires >= 1 curve."));
         for (const QString &ct : titles)
+            requireNumbersInCurve(g, ct);
+        for (const QString &ct : titles)
             requireCurveMinPoints(g, ct, 2, QStringLiteral("curvemath.average_curves"));
         const int numPts = parseBoundedInt(params, QStringLiteral("points"), 200, 2, 1000000);
         const bool sdBand = params.contains(QStringLiteral("sd_band"))
@@ -4557,6 +4559,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         Graph *g = resolveGraphLayer(ml, params);
         const QString curveTitle = resolveCurveTitle(g, params, QStringLiteral("curve"), true);
+        requireNumbersInCurve(g, curveTitle);
         const double conf = params.contains(QStringLiteral("conf_level"))
                 ? optionalJsonFiniteDouble(params, QStringLiteral("conf_level"), 0.95, 1.0)
                 : optionalJsonFiniteDouble(params, QStringLiteral("level"), 0.95, 1.0);

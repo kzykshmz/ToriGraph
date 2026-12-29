@@ -7053,7 +7053,7 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
         chosenGraph = createdMl->activeGraph();
         const QString fullX = t->name() + QStringLiteral("_") + xName;
         const QString fullY = t->name() + QStringLiteral("_") + yName;
-        if (chosenGraph->insertCurve(t, fullX, fullY, Graph::Line)) {
+        if (chosenGraph->insertCurve(t, fullX, fullY, Graph::Line, 0, -1, false, true)) {
             chosenGraph->setCurvePen(chosenGraph->curves() - 1,
                                      QPen(QColor(29, 78, 216), 2.0, Qt::SolidLine));
             chosenCurve = fullY;
@@ -11514,7 +11514,7 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
         chosenGraph = createdMl->activeGraph();
         const QString fullX = t->name() + QStringLiteral("_") + xName;
         const QString fullY = t->name() + QStringLiteral("_") + yName;
-        if (chosenGraph->insertCurve(t, fullX, fullY, Graph::Line)) {
+        if (chosenGraph->insertCurve(t, fullX, fullY, Graph::Line, 0, -1, false, true)) {
             chosenGraph->setCurvePen(chosenGraph->curves() - 1,
                                      QPen(QColor(29, 78, 216), 2.0, Qt::SolidLine));
             chosenCurve = fullY;
@@ -13927,7 +13927,7 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
         chosenG = ml->activeGraph();
         const QString fx = t->name() + QStringLiteral("_") + cbTwoTheta->currentText();
         const QString fy = t->name() + QStringLiteral("_") + cbInten->currentText();
-        if (chosenG->insertCurve(t, fx, fy, Graph::Line)) {
+        if (chosenG->insertCurve(t, fx, fy, Graph::Line, 0, -1, false, true)) {
             chosenG->setCurvePen(chosenG->curves() - 1,
                                  QPen(QColor(25, 45, 85), 1.6, Qt::SolidLine));
             chosenC = fy;

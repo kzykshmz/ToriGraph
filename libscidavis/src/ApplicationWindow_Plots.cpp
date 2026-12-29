@@ -2175,7 +2175,8 @@ void applyWorksheetMetadataToGraph(Graph *ag, Table *fallbackTable,
                 if (xIdx >= 0) {
                     if (Column *xc = ct->column(xIdx)) {
                         hasResolvedCurveX = true;
-                        if (xc->columnMode() == SciDAVis::ColumnMode::Text) {
+                        if (xc->columnMode() == SciDAVis::ColumnMode::Text
+                            && !dc->numbersInText()) {
                             textXCol = xc;
                             textXTbl = ct;
                             break;
@@ -2306,7 +2307,7 @@ static void finalizePieGraphLegendAndLayout(Graph *ag, Table *w, const QStringLi
 
 MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colList, int style,
                                               int startRow, int endRow,
-                                              const QString &xColName)
+                                              const QString &xColName, bool numbersInText)
 { // used when plotting selected columns
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
@@ -2321,7 +2322,7 @@ MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colLi
 
     setPreferences(ag);
     ag->insertCurvesList(w, colList, style, defaultCurveLineWidth, defaultSymbolSize, startRow,
-                         endRow, xColName);
+                         endRow, xColName, numbersInText);
 
     polishGraph(ag, style);
     ag->newLegend();
@@ -5432,7 +5433,7 @@ bool cloneCurveBetweenGraphs(ApplicationWindow *app, Graph *src, int curveIdx, G
         if (!dc->table())
             return false;
         if (!dst->insertCurve(dc->table(), dc->xColumnName(), dc->yColumnName(), cType,
-                              dc->startRow(), dc->endRow()))
+                              dc->startRow(), dc->endRow(), false, dc->numbersInText()))
             return false;
         dstCurve = dst->curve(dst->curves() - 1);
     } else if (FunctionCurve *srcFc = dynamic_cast<FunctionCurve *>(srcCurve)) {

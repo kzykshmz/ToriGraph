@@ -1289,6 +1289,8 @@ void resolveCurvePairTitles(Graph *g, const QJsonObject &params, const QString &
     };
     titleA = titleOf(keyA, idxA, defaults.value(0), defaults.value(1), idxB);
     titleB = titleOf(keyB, idxB, defaults.value(1), defaults.value(0), idxA);
+    requireNumbersInCurve(g, titleA);
+    requireNumbersInCurve(g, titleB);
 }
 
 // Resolves either an existing (MultiLayer*, Graph*, curveTitle) OR auto-plots from (table, x_col, y_col)
@@ -1365,6 +1367,7 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
                     outMl = candMl;
                     outGraph = lg;
                     outCurveTitle = resolveCurveTitle(lg, params, QStringLiteral("curve"), true);
+                    requireNumbersInCurve(lg, outCurveTitle);
                     return;
                 }
             }
@@ -1385,6 +1388,9 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
             }
             yIdx = curveCol;
         }
+        const int curveXIdx = explicitX ? xIdx : t->colX(yIdx);
+        requireNumbersInTextColumn(t, curveXIdx);
+        requireNumbersInTextColumn(t, yIdx);
         if (t->colPlotDesignation(yIdx) == SciDAVis::noDesignation)
             t->setColPlotDesignation(yIdx, SciDAVis::Y);
 
@@ -1393,10 +1399,18 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
         const QString wantXFull = explicitX ? fullColumnName(t, xIdx) : QString();
         // 呼び出し側は曲線をタイトル（Y 列）で引き直す（層の中で最初に一致した曲線になる）ので、
         // x_col を名指ししたときは、その最初の曲線の X 列も一致する層だけを使い回す。
+        // 文字列の列は、書かれた数値を読む曲線（numbersInText）だけを使い回す。
+        const auto isText = [t](int c) {
+            const Column *col = c >= 0 ? t->column(c) : nullptr;
+            return col && col->columnMode() == SciDAVis::ColumnMode::Text;
+        };
+        const bool readsText = isText(curveXIdx) || isText(yIdx);
         auto matchesX = [&](Graph *lg, int ci) {
+            const auto *dc = dynamic_cast<const DataCurve *>(lg->curve(ci));
+            if (readsText && !(dc && dc->numbersInText()))
+                return false;
             if (!explicitX)
                 return true;
-            const auto *dc = dynamic_cast<const DataCurve *>(lg->curve(ci));
             return dc && dc->table() == t && dc->xColumnName() == wantXFull;
         };
         if (!newGraph) {
@@ -1418,7 +1432,8 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
 
         QStringList yCols;
         yCols << wantColFull;
-        outMl = app->multilayerPlot(t, yCols, Graph::LineSymbols, 0, t->numRows() - 1, wantXFull);
+        outMl = app->multilayerPlot(t, yCols, Graph::LineSymbols, 0, t->numRows() - 1, wantXFull,
+                                    true);
         if (!outMl)
             throwRpcRuntime(QStringLiteral("Failed to create plot from table '%1'.").arg(t->name()));
         outGraph = resolveGraphLayer(outMl, params, true);
@@ -1430,6 +1445,7 @@ void resolveGraphAndCurveOrAutoPlot(ApplicationWindow *app, const QJsonObject &p
     outMl = resolveMultiLayer(app, params, QStringLiteral("graph"), true);
     outGraph = resolveGraphLayer(outMl, params, true);
     outCurveTitle = resolveCurveTitle(outGraph, params, QStringLiteral("curve"), true);
+    requireNumbersInCurve(outGraph, outCurveTitle);
 }
 
 QJsonObject extractTableAsJson(Table *t, int maxRows)
@@ -2168,6 +2184,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (curveTitles.size() < 2)
             throwInvalidParams(
                     QStringLiteral("Global fit requires at least 2 curves on the graph."));
+        for (const QString &ct : qAsConst(curveTitles))
+            requireNumbersInCurve(g, ct);
 
         RpcNonLinearFit nlf(d_app, g);
         nlf.setMaximumIterations(
@@ -3077,12 +3095,13 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             sr = GraphStatsAndSurfaceFit::fitSurfaceMatrix(d_app, m, sm, customExpr);
         } else {
             Table *t = resolveTable(d_app, params, QStringLiteral("table"), true);
-            const QString xCol = t->colLabel(
-                    resolveColumnIndex(t, params.value(QStringLiteral("x_col")), true));
-            const QString yCol = t->colLabel(
-                    resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true));
-            const QString zCol = t->colLabel(
-                    resolveColumnIndex(t, params.value(QStringLiteral("z_col")), true));
+            const int xIdx = resolveColumnIndex(t, params.value(QStringLiteral("x_col")), true);
+            const int yIdx = resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true);
+            const int zIdx = resolveColumnIndex(t, params.value(QStringLiteral("z_col")), true);
+            for (int c : { xIdx, yIdx, zIdx })
+                requireNumbersInTextColumn(t, c);
+            const QString xCol = t->colLabel(xIdx), yCol = t->colLabel(yIdx),
+                          zCol = t->colLabel(zIdx);
             const int gridSide =
                     parseBoundedInt(params, QStringLiteral("grid_side"), 40, 4, 512);
             sr = GraphStatsAndSurfaceFit::fitSurfaceXYZ(d_app, t, xCol, yCol, zCol, sm, customExpr,
@@ -3168,6 +3187,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         } else {
             curveTitles = defaultDataCurveTitles(g);
         }
+        for (const QString &ct : qAsConst(curveTitles))
+            requireNumbersInCurve(g, ct);
         const QString modelName = params.contains(QStringLiteral("model"))
                 ? params.value(QStringLiteral("model")).toString()
                 : QStringLiteral("ExpDec1");
@@ -3579,16 +3600,35 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             if (yCols.isEmpty())
                 throwInvalidParams(QStringLiteral("analysis.batch_peaks requires at least one Y column."));
             const QString explicitX = (xIdx >= 0) ? fullColumnName(t, xIdx) : QString();
-            ml = d_app->multilayerPlot(t, yCols, Graph::Line, 0, t->numRows() - 1, explicitX);
+            requireNumbersInTextColumn(t, xIdx);
+            QStringList wordCols; // text without any number: a row without a peak in the result
+            for (const QString &yCol : qAsConst(yCols)) {
+                const int yi = t->colIndex(yCol);
+                if (countUnmaskedNumbersInTableColumn(t, yi) > 0)
+                    requireNumbersInTextColumn(t, yi);
+                else if (t->column(yi)->columnMode() == SciDAVis::ColumnMode::Text)
+                    wordCols << yCol;
+            }
+            ml = d_app->multilayerPlot(t, yCols, Graph::Line, 0, t->numRows() - 1, explicitX, true);
             if (!ml)
                 throwRpcRuntime(QStringLiteral("Failed to plot table columns for batch peaks."));
             g = ml->activeGraph();
-            curveTitles = g ? g->analysableCurvesList() : QStringList();
+            for (const QString &yCol : qAsConst(wordCols)) {
+                if (g)
+                    g->insertCurve(t, explicitX, yCol, Graph::Line, 0, t->numRows() - 1);
+            }
+            const QStringList drawn = g ? g->analysableCurvesList() : QStringList();
+            for (const QString &yCol : qAsConst(yCols)) {
+                if (drawn.contains(yCol))
+                    curveTitles << yCol;
+            }
             warnAboutColumnsLeftOut(g, t, yCols, outResult);
         } else {
             ml = resolveMultiLayer(d_app, params);
             g = resolveGraphLayer(ml, params);
             curveTitles = defaultDataCurveTitles(g);
+            for (const QString &ct : qAsConst(curveTitles))
+                requireNumbersInCurve(g, ct);
         }
         Table *batchTbl = MultiPeakFit::batchAnalyzeCurves(d_app, g, curveTitles, profile, baseMode,
                                                            allowNeg);
@@ -4625,7 +4665,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             QStringList yCols;
             yCols << fullColumnName(t, y1Idx) << fullColumnName(t, y2Idx);
             const QString explicitX = (xIdx >= 0) ? fullColumnName(t, xIdx) : QString();
-            ml = d_app->multilayerPlot(t, yCols, Graph::Line, 0, t->numRows() - 1, explicitX);
+            for (int c : { xIdx, y1Idx, y2Idx })
+                requireNumbersInTextColumn(t, c);
+            ml = d_app->multilayerPlot(t, yCols, Graph::Line, 0, t->numRows() - 1, explicitX, true);
             if (!ml || !ml->activeGraph() || ml->activeGraph()->curves() < 2
                 || !ml->activeGraph()->curve(0) || !ml->activeGraph()->curve(1)) {
                 closeAndDeleteEmptyPlot(d_app, ml);
