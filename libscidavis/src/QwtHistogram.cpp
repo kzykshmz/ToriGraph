@@ -30,6 +30,7 @@
 #include "Plot.h"
 #include "core/column/Column.h"
 #include <QPainter>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <qwt_painter.h>
@@ -65,7 +66,8 @@ bool setSafeUniformRanges(gsl_histogram *h, int n, double begin, double end, dou
 }
 
 void computeNiceHistogramBins(double minVal, double maxVal, int sampleCount, double &outBegin,
-                              double &outEnd, double &outBinSize, int &outNumBins)
+                              double &outEnd, double &outBinSize, int &outNumBins,
+                              double givenStep = 0.0)
 {
     if (!std::isfinite(minVal) || !std::isfinite(maxVal)) {
         outBegin = 0.0;
@@ -78,7 +80,7 @@ void computeNiceHistogramBins(double minVal, double maxVal, int sampleCount, dou
         qSwap(minVal, maxVal);
 
     const double span = maxVal - minVal;
-    if (span <= 0.0 || !std::isfinite(span)) {
+    if ((span <= 0.0 && givenStep <= 0.0) || !std::isfinite(span)) {
         outNumBins = 5;
         if (!std::isfinite(span)) {
             const double halfDiff = 0.5 * maxVal - 0.5 * minVal;
@@ -143,7 +145,7 @@ void computeNiceHistogramBins(double minVal, double maxVal, int sampleCount, dou
     else
         niceMult = 10.0;
 
-    double step = niceMult * mag;
+    double step = givenStep > 0.0 ? givenStep : niceMult * mag;
     if (step <= 0.0 || !std::isfinite(step))
         step = span / 10.0;
 
@@ -218,6 +220,8 @@ QwtHistogram::QwtHistogram(Table *t, const QString &name, int startRow, int endR
     d_bin_size = 1.0;
     d_begin = 0.0;
     d_end = 10.0;
+    d_auto_step = -1.0;
+    d_shared_step = 0.0;
     d_mean = 0.0;
     d_standard_deviation = 0.0;
     d_min = 0.0;
@@ -236,6 +240,8 @@ void QwtHistogram::copy(const QwtHistogram *h)
     d_bin_size = h->d_bin_size;
     d_begin = h->d_begin;
     d_end = h->d_end;
+    d_auto_step = h->d_auto_step;
+    d_shared_step = h->d_shared_step;
     d_mean = h->d_mean;
     d_standard_deviation = h->d_standard_deviation;
     d_min = h->d_min;
@@ -416,6 +422,50 @@ void QwtHistogram::setBinning(bool autoBin, double size, double begin, double en
 
 bool QwtHistogram::loadData()
 {
+    const bool loaded = loadBins();
+    shareAutoBins(plot());
+    return loaded;
+}
+
+void QwtHistogram::shareAutoBins(QwtPlot *plot)
+{
+    QList<QwtHistogram *> hists;
+    std::vector<double> steps;
+    if (plot) {
+        for (QwtPlotItem *it : plot->itemList()) {
+            auto *h = dynamic_cast<QwtHistogram *>(it);
+            if (!h || !h->d_autoBin || h->d_auto_step < 0.0)
+                continue;
+            hists << h;
+            if (h->d_auto_step > 0.0)
+                steps.push_back(h->d_auto_step);
+        }
+    }
+    // The finest width that gives no histogram more than 100 bins, else the coarsest one.
+    double shared = 0.0;
+    if (hists.size() > 1) {
+        std::sort(steps.begin(), steps.end());
+        for (double step : steps) {
+            shared = step;
+            const bool fits = std::all_of(hists.begin(), hists.end(), [step](QwtHistogram *h) {
+                return (h->d_max - h->d_min) / step <= 100.0
+                        && qMax(std::fabs(h->d_min), std::fabs(h->d_max)) / step < 1e12;
+            });
+            if (fits)
+                break;
+        }
+    }
+    for (QwtHistogram *h : hists) {
+        if (h->d_shared_step != shared) {
+            h->d_shared_step = shared;
+            h->loadBins();
+        }
+    }
+}
+
+bool QwtHistogram::loadBins()
+{
+    d_auto_step = -1.0;
     if (!d_table)
         return false;
 
@@ -477,9 +527,14 @@ bool QwtHistogram::loadData()
     if (d_autoBin || !std::isfinite(d_bin_size) || d_bin_size <= 0.0 || !std::isfinite(d_begin)
         || !std::isfinite(d_end) || d_end <= d_begin) {
         computeNiceHistogramBins(minVal, maxVal, size, d_begin, d_end, d_bin_size, n);
+        const double autoStep = maxVal > minVal ? d_bin_size : 0.0;
+        if (d_autoBin && d_shared_step > 0.0)
+            computeNiceHistogramBins(minVal, maxVal, size, d_begin, d_end, d_bin_size, n,
+                                     d_shared_step);
         if (!std::isfinite(d_begin) || !std::isfinite(d_end) || !std::isfinite(d_bin_size)
             || d_bin_size <= 0.0 || !(d_end > d_begin) || n < 1)
             return false;
+        d_auto_step = autoStep;
         h = gsl_histogram_alloc(n);
         if (!h)
             return false;

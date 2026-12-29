@@ -747,3 +747,42 @@ def test_a_statistics_command_does_not_rename_the_columns_of_fit_results(tg_app)
         for layer in tg_app.graph(w["name"]).info()["layers"]
     ]
     assert "\u6e2c\u5b9a\u5024" in title, (title, paired)
+
+
+# --------------------------------------------------------------------------------------------------
+# Histograms of several columns
+# --------------------------------------------------------------------------------------------------
+
+
+def _hist(app, name):
+    layer = app.graph(name).inspect()["layers"][0]
+    return [(c["points"], c["x_min"], c["x_max"], c["y_max"]) for c in layer["curves"]]
+
+
+def _widths(app, name):
+    return [(hi - lo) / (n - 1) for n, lo, hi, _ in _hist(app, name)]
+
+
+def test_histograms_in_one_graph_share_the_bin_width(tg_app, tmp_path):
+    """Bins of 0.5 and of 1 side by side: the second of two equal samples looked twice as frequent."""
+    tg_app.new_project(force=True)
+    rng = random.Random(1)
+    a = [rng.gauss(0, 1) for _ in range(500)]
+    b = [rng.gauss(2, 1.3) for _ in range(500)]
+    t = _table(tg_app, "Two", A=a, B=b)
+    alone = [_widths(tg_app, tg_app.plot_histogram(t, [c]).name)[0] for c in "AB"]
+    assert alone[0] != pytest.approx(alone[1])  # the case of this test: the columns alone differ
+    g = tg_app.plot_histogram(t, ["A", "B"])
+    both = _hist(tg_app, g.name)
+    assert _widths(tg_app, g.name) == [pytest.approx(min(alone))] * 2
+    path = tmp_path / "two.sciprj"
+    tg_app.save_project(str(path))
+    tg_app.open_project(str(path), force=True)
+    assert _hist(tg_app, g.name) == [pytest.approx(c) for c in both]
+    # new data in one column: still one width
+    tg_app.table("Two").set_column("B", [3 * v for v in b])
+    widths = _widths(tg_app, g.name)
+    assert widths[0] == pytest.approx(widths[1])
+    # the histogram that stays alone has its own bins again
+    tg_app.graph(g.name).remove_curve(1)
+    assert _widths(tg_app, g.name) == [pytest.approx(alone[0])]

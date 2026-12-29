@@ -1333,6 +1333,8 @@ public:
                          QwtPlotCurve *source2 = nullptr, Legend *callout = nullptr);
     //! Computes the derived curves and bands again, all or those of column \a colName of \a t.
     void updateDerivedCurves(Table *t = nullptr, const QString &colName = QString());
+    //! One bin width for the histograms with automatic bins, and the curves over them again.
+    void shareHistogramBins();
     void setStackOffsets(int mode /*0=Uniform,1=AutoGap*/, double yGapPct = 15.0,
                          double xGapPct = 0.0, bool normalize01 = false);
     void resetStackOffsets();

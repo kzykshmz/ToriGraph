@@ -2976,6 +2976,10 @@ bool Graph::restorePhase5Tag(const QString &line)
                         curve(attrs.value("src", "-1").toInt()),
                         curve(attrs.value("src2", "-1").toInt()),
                         (text >= 0 && text < d_texts.size()) ? textMarker(d_texts[text]) : nullptr);
+        // Older files have a curve for the bins that the histogram had without the other ones.
+        auto *hist = dynamic_cast<QwtHistogram *>(curve(attrs.value("src", "-1").toInt()));
+        if (hist && hist->sharesAutoBins())
+            updateDerivedCurves();
         return true;
     }
 
