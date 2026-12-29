@@ -56,6 +56,8 @@ public:
     void setDataCurve(int curve, double start, double end) override;
     //! true when the requested range reached past the data and the grid was cut to it
     bool rangeClipped() const { return d_range_clipped; }
+    //! The range ends short of a repeated X, which gives no Y to interpolate to.
+    bool repeatedXLeftOut() const { return d_repeated_x_left_out; }
     //! X range of the output grid
     double outputFrom() const { return d_from; }
     double outputTo() const { return d_to; }
@@ -83,6 +85,7 @@ private:
     //! the interpolation method
     int d_method = Linear;
     bool d_range_clipped = false;
+    bool d_repeated_x_left_out = false;
     double d_data_x_min = 0.0;
     double d_data_x_max = 0.0;
     //! set while setDataCurve() reads the whole curve: repeated X are checked afterwards

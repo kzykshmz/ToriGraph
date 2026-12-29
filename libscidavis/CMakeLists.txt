@@ -197,6 +197,7 @@ set( HEADERS
   "src/future/matrix/MatrixView.h"
   "src/future/matrix/matrixcommands.h"
   "src/future/table/future_Table.h"
+  "src/future/table/RowRange.h"
   "src/future/table/TableModel.h"
   "src/future/table/TableView.h"
   "src/future/table/tablecommands.h"

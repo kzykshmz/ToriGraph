@@ -41,6 +41,7 @@
 #include "Script.h"
 #include "NonLinearFit.h"
 #include "PolynomialFit.h"
+#include "RecalcEngine.h"
 #include "MultiPeakFit.h"
 #include "ExponentialFit.h"
 #include "SigmoidalFit.h"
@@ -3180,7 +3181,7 @@ bool Fit::setDataFromTable(Table *t, const QString &xColName, const QString &yCo
     if (!xColName.isEmpty()) {
         const int xi = t->colIndex(xColName);
         xCol = (xi >= 0) ? t->column(xi) : t->column(xColName);
-        if (!xCol) {
+        if (!xCol && xColName != RecalcManager::rowIndexColumn()) {
             const int autoXi = t->colX(yi >= 0 ? yi : t->colIndex(yCol->name()));
             if (autoXi >= 0)
                 xCol = t->column(autoXi);
@@ -3193,8 +3194,8 @@ bool Fit::setDataFromTable(Table *t, const QString &xColName, const QString &yCo
     if (xCol)
         d_source_x_col = xCol->name();
 
-    const int r0 = qBound(0, startRow, t->numRows() - 1);
-    const int r1 = (endRow < 0) ? (t->numRows() - 1) : qBound(r0, endRow, t->numRows() - 1);
+    const int r0 = qMax(0, startRow);
+    const int r1 = (endRow < 0) ? (t->numRows() - 1) : qMin(endRow, t->numRows() - 1);
     if (xFrom > xTo)
         std::swap(xFrom, xTo);
 
@@ -3230,7 +3231,7 @@ bool Fit::setDataFromTable(Table *t, const QString &xColName, const QString &yCo
     };
 
     std::vector<std::tuple<double, double, size_t>> pts;
-    pts.reserve(size_t(r1 - r0 + 1));
+    pts.reserve(size_t(qMax(0, r1 - r0 + 1)));
     for (int r = r0; r <= r1; ++r) {
         double yv = 0.0;
         if (!readColScalar(yCol, r, yv))

@@ -43,6 +43,7 @@
 #include <QRectF>
 #include <QImage>
 #include "core/column/Column.h"
+#include "table/RowRange.h"
 
 class QWidget;
 class QFrame;
@@ -354,6 +355,7 @@ public:
         quint64 dataSequence = 0; //!< RecalcManager::dataSequence() at that time
         QVector<int> keys;
         QStringList curves;
+        QVector<future::RowRange> rows; //!< the rows of each curve (DataCurve::rowRange())
     };
     //! The identities of the layers now, in order.
     QVector<LayerIdentity> layerIdentities();

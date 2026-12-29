@@ -133,8 +133,11 @@ void SigmoidalFit::guessInitialValues()
     const double xSpan = x_max - x_min;
     const double initDx = (std::isfinite(xSpan) && xSpan > 0.0) ? (xSpan / 10.0) : 1.0;
 
-    gsl_vector_set(d_param_init, 0, min_out);
-    gsl_vector_set(d_param_init, 1, max_out);
+    // A1 is the value at small X: a falling curve started from A1 < A2 can end with dx < 0 and
+    // the two values exchanged.
+    const bool falling = (d_y.back() < d_y.front()) == (d_x.back() > d_x.front());
+    gsl_vector_set(d_param_init, 0, falling ? max_out : min_out);
+    gsl_vector_set(d_param_init, 1, falling ? min_out : max_out);
     gsl_vector_set(d_param_init, 2, gsl_vector_get(&x.vector, d_x.size() / 2));
     gsl_vector_set(d_param_init, 3, initDx);
 }

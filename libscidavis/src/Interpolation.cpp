@@ -110,6 +110,7 @@ void Interpolation::setDataCurve(int curve, double start, double end)
     if (start > end)
         qSwap(start, end);
     d_range_clipped = false;
+    d_repeated_x_left_out = false;
     // The interpolant goes through every point of the curve: building it from the points inside
     // [start, end] only would change the spline (and leave nothing to interpolate in a gap
     // between two points). Filter::setDataCurve sets d_from / d_to to the data range. A repeated
@@ -139,6 +140,7 @@ bool Interpolation::setDataFromTable(Table *t, const QString &xColName, const QS
         qSwap(xFrom, xTo);
     d_init_err = false;
     d_range_clipped = false;
+    d_repeated_x_left_out = false;
     d_table = t;
     d_curve = nullptr;
     QPointer<Interpolation> self(this);
@@ -191,8 +193,8 @@ void Interpolation::finalizeInterpolantWindow(double start, double end)
     // d_x is sorted. When the curve repeats an X or its X are out of order (a measurement that
     // starts over, "0, 0, 1, ..."), the interpolant is built from the points in [from, to] and
     // one point on each side of it, as before the whole curve was taken: such points outside the
-    // range do not stop the interpolation. A neighbour whose X is repeated is left out (that side
-    // ends at the range); a repeated X inside the window is still an error.
+    // range do not stop the interpolation. A neighbour whose X is repeated is left out and the
+    // range ends at the point next to it; a repeated X inside the window is still an error.
     const size_t n = d_x.size();
     bool repeated = false;
     for (size_t i = 1; i < n && !repeated; ++i)
@@ -214,6 +216,11 @@ void Interpolation::finalizeInterpolantWindow(double start, double end)
         d_x = std::vector<double>(d_x.begin() + lo, d_x.begin() + hi);
         d_y = std::vector<double>(d_y.begin() + lo, d_y.begin() + hi);
         d_indices = std::vector<size_t>(d_indices.begin() + lo, d_indices.begin() + hi);
+        if (!d_x.empty() && (d_x.front() > d_from || d_x.back() < d_to)) {
+            d_from = std::max(d_from, d_x.front());
+            d_to = std::min(d_to, d_x.back());
+            d_repeated_x_left_out = true;
+        }
     }
     QPointer<Interpolation> self(this);
     if (!isDataAcceptable()) {

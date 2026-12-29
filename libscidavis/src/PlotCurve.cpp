@@ -100,14 +100,49 @@ DataCurve::DataCurve(Table *t, const QString &xColName, const QString &name, int
 {
     if (t && d_end_row < 0)
         d_end_row = t->numRows() - 1;
+    if (t)
+        d_rows = future::RowRange(t->d_future_table, d_start_row, d_end_row);
 }
 
-void DataCurve::syncFullColumnRange()
+void DataCurve::syncRowRange()
 {
-    if (d_full_column && d_table) {
+    if (!d_table)
+        return;
+    if (d_full_column) {
         d_start_row = 0;
         d_end_row = d_table->numRows() - 1;
+        return;
     }
+    if (!d_rows.isOf(d_table->d_future_table) || d_rows.first() != d_start_row
+        || d_rows.last() != d_end_row)
+        d_rows = future::RowRange(d_table->d_future_table, d_start_row, d_end_row);
+    d_rows.follow();
+    d_start_row = d_rows.first();
+    d_end_row = d_rows.last();
+}
+
+const future::RowRange &DataCurve::rowRange()
+{
+    if (d_full_column)
+        d_rows = future::RowRange();
+    else
+        syncRowRange();
+    return d_rows;
+}
+
+bool DataCurve::restoreRowRange(const future::RowRange &rows)
+{
+    const int startRow = d_start_row, endRow = d_end_row;
+    if (rows.isWhole()) {
+        d_full_column = true;
+    } else if (d_table && rows.isOf(d_table->d_future_table)) {
+        d_full_column = false;
+        d_rows = rows;
+        d_start_row = rows.first();
+        d_end_row = rows.last();
+    }
+    syncRowRange();
+    return d_start_row != startRow || d_end_row != endRow;
 }
 
 void DataCurve::setRowRange(int startRow, int endRow)
@@ -124,6 +159,7 @@ void DataCurve::setRowRange(int startRow, int endRow)
     d_start_row = startRow;
     d_end_row = endRow;
     d_full_column = nowFull;
+    d_rows = future::RowRange(d_table ? d_table->d_future_table : nullptr, startRow, endRow);
 
     // As in SciDAVis, the error bars take over the new row range. Their points follow this
     // curve's point -> row mapping, so loadData() below reloads them once more after this
@@ -254,7 +290,7 @@ bool DataCurve::updateData(Table *t, const QString &colName)
     if (!matchesXY && !matchesPointMap)
         return false;
 
-    syncFullColumnRange();
+    syncRowRange();
     loadData();
     return true;
 }
@@ -441,7 +477,7 @@ QList<QVector<double>> DataCurve::convertData(const QList<Column *> &cols,
 
 bool DataCurve::loadData()
 {
-    syncFullColumnRange();
+    syncRowRange();
     Column *x_col_ptr = resolveDataCurveColumn(d_table, d_x_column);
     Column *y_col_ptr = resolveDataCurveColumn(d_table, title().text());
     if (!x_col_ptr || !y_col_ptr) {
