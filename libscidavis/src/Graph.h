@@ -1079,7 +1079,7 @@ public slots:
 
     void removeAxisTitle();
     void cutAxisTitle();
-    void copyAxisTitle();
+    bool copyAxisTitle(); //!< false when it is not on the clipboard
     void showAxisTitleMenu(int axis);
     void showAxisContextMenu(int axis);
     void hideSelectedAxis();

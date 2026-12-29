@@ -1283,13 +1283,13 @@ void Graph::showTitleContextMenu()
 
 void Graph::cutTitle()
 {
-    QApplication::clipboard()->setText(d_plot->title().text(), QClipboard::Clipboard);
-    removeTitle();
+    if (ApplicationWindow::putOnClipboard(this, d_plot->title().text()))
+        removeTitle();
 }
 
 void Graph::copyTitle()
 {
-    QApplication::clipboard()->setText(d_plot->title().text(), QClipboard::Clipboard);
+    ApplicationWindow::putOnClipboard(this, d_plot->title().text());
 }
 
 void Graph::removeAxisTitle()
@@ -1317,17 +1317,17 @@ void Graph::removeAxisTitle()
 
 void Graph::cutAxisTitle()
 {
-    copyAxisTitle();
-    removeAxisTitle();
+    if (copyAxisTitle())
+        removeAxisTitle();
 }
 
-void Graph::copyAxisTitle()
+bool Graph::copyAxisTitle()
 {
     if (selectedAxis < 0 || selectedAxis >= QwtPlot::axisCnt)
-        return;
+        return false;
     int axis = (selectedAxis + 2) % 4; // unconsistent notation in Qwt enumerations between
     // QwtScaleDraw::alignment and QwtPlot::Axis
-    QApplication::clipboard()->setText(axisTitle(axis), QClipboard::Clipboard);
+    return ApplicationWindow::putOnClipboard(this, axisTitle(axis));
 }
 
 void Graph::showAxisTitleMenu(int axis)

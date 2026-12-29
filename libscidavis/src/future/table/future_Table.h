@@ -286,7 +286,8 @@ public slots:
     //! Append as many rows as are selected
     void addRows();
     void cutSelection();
-    void copySelection();
+    //! False when nothing was put on the clipboard.
+    bool copySelection();
     void copySelectionWithHeaders();
     void pasteIntoSelection(const bool isTransposed = false);
     void pasteIntoSelectionTransposed();

@@ -33,6 +33,7 @@
 #include "Table.h"
 #include "core/future_Folder.h"
 #include "matrixcommands.h"
+#include "ApplicationWindow.h"
 #include "CopiedCells.h"
 #include "table/AsciiTableImportFilter.h"
 #include "table/future_Table.h"
@@ -289,29 +290,31 @@ void Matrix::cutSelection()
         return;
 
     WAIT_CURSOR;
-    beginMacro(tr("%1: cut selected cell(s)").arg(name()));
-    copySelection();
-    clearSelectedCells();
-    endMacro();
+    // the cells stay when they could not be put on the clipboard
+    if (copySelection() && d_view) {
+        beginMacro(tr("%1: cut selected cell(s)").arg(name()));
+        clearSelectedCells();
+        endMacro();
+    }
     RESET_CURSOR;
 }
 
-void Matrix::copySelection()
+bool Matrix::copySelection()
 {
     if (!d_view)
-        return;
+        return false;
     int first_col = d_view->firstSelectedColumn(false);
     if (first_col == -1)
-        return;
+        return false;
     int last_col = d_view->lastSelectedColumn(false);
     if (last_col == -2)
-        return;
+        return false;
     int first_row = d_view->firstSelectedRow(false);
     if (first_row == -1)
-        return;
+        return false;
     int last_row = d_view->lastSelectedRow(false);
     if (last_row == -2)
-        return;
+        return false;
     int cols = last_col - first_col + 1;
     int rows = last_row - first_row + 1;
 
@@ -332,8 +335,9 @@ void Matrix::copySelection()
         if (r < rows - 1)
             output_str += "\n";
     }
-    QApplication::clipboard()->setText(output_str);
+    const bool done = ApplicationWindow::putOnClipboard(d_view, output_str);
     RESET_CURSOR;
+    return done;
 }
 
 void Matrix::pasteIntoSelection()

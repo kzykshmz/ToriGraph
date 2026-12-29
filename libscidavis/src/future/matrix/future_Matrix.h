@@ -244,7 +244,8 @@ public slots:
     void mirrorHorizontally();
 
     void cutSelection();
-    void copySelection();
+    //! False when nothing was put on the clipboard.
+    bool copySelection();
     void pasteIntoSelection();
     void clearSelectedCells();
     void dimensionsDialog();

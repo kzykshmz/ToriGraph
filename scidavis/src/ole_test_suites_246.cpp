@@ -788,6 +788,51 @@ void fftNames246(ApplicationWindow *w)
     }
 }
 
+// 246n: Cut keeps the cells and the titles, and says why, while another program holds the clipboard
+// (simulated: the real clipboard is not touched)
+void cutWhileBusy246(ApplicationWindow *w)
+{
+    qApp->setProperty("torigraph_test_clipboard_busy", true);
+    const QString busy = QObject::tr(
+            "The clipboard is in use by another program. Wait a moment and try again.");
+    const auto told = [&](const char *what) {
+        check246(w->statusBar()->currentMessage().contains(busy),
+                 QStringLiteral("246n: %1: %2").arg(what, w->statusBar()->currentMessage()));
+        w->statusBar()->clearMessage();
+    };
+    Table *t = table246(w, 4);
+    t->setCellsSelected(0, 1, 3, 1);
+    const QString before = values246(t);
+    t->copySelection();
+    told("copy");
+    t->copySelectionWithHeaders();
+    told("copy with headers");
+    const int steps = t->d_future_table->undoStack()->count();
+    t->cutSelection();
+    told("cut");
+    check246(values246(t) == before && t->d_future_table->undoStack()->count() == steps,
+             "246n: cells after Cut: " + values246(t));
+
+    Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("M246")), 2, 2);
+    m->setCell(0, 0, 7);
+    m->setCellsSelected(0, 0, 1, 1);
+    m->copySelection();
+    told("matrix: copy");
+    m->cutSelection();
+    told("matrix: cut");
+    check246(m->cell(0, 0) == 7, QStringLiteral("246n: matrix: %1").arg(m->cell(0, 0)));
+    m->d_future_matrix->cutSelection();
+    told("matrix: cut from its menu");
+    check246(m->cell(0, 0) == 7, QStringLiteral("246n: matrix: %1").arg(m->cell(0, 0)));
+
+    Graph *g = w->multilayerPlot(t, { t->colName(1) }, Graph::Scatter)->activeGraph();
+    g->setTitle(QStringLiteral("Title 246"));
+    QMetaObject::invokeMethod(g, "cutTitle");
+    told("title");
+    check246(g->plotWidget()->title().text() == QLatin1String("Title 246"), "246n: title was removed");
+    qApp->setProperty("torigraph_test_clipboard_busy", QVariant());
+}
+
 // 246o: X with a gap: the FFT dialog proposes the step of the data, the peak stays at its frequency
 // and the user is told; evenly spaced data and irregular X as before
 void fftGap246(ApplicationWindow *w)
@@ -863,6 +908,7 @@ int runSuite246ReviewAnalyses(ApplicationWindow *mw)
             fftNames246(win.w);
             linkToEnd246(win.w);
         }
+        cutWhileBusy246(win.w);
         fftGap246(win.w);
         decimalComma246(win.w);
         worksheetLink246(win.w);
