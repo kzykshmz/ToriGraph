@@ -665,6 +665,35 @@ void linkToEnd246(ApplicationWindow *w)
     }
 }
 
+// 246k: Normalize Columns and Normalize Selection do not take the scale from a masked cell
+void normalizeMasked246(ApplicationWindow *w)
+{
+    for (bool selection : { false, true }) {
+        for (bool all : { false, true }) { // only masked cells: they give the scale
+            Table *t = w->newTable(w->generateUniqueName(QStringLiteral("N246")), 5, 2);
+            const double y[] = { 1, 2, 4, 1000, 3 };
+            for (int r = 0; r < 5; ++r)
+                t->setCell(r, 1, y[r]);
+            t->column(1)->setMasked(all ? Interval<int>(0, 4) : Interval<int>(3, 3));
+            t->deselectAll();
+            for (int r = 0; r < 5; ++r)
+                t->setCellSelected(r, 1, true);
+            if (selection)
+                t->d_future_table->normalizeSelection();
+            else
+                t->d_future_table->normalizeColumns({ t->column(1) });
+            const double max = all ? 1000 : 4;
+            QStringList got;
+            bool ok = true;
+            for (int r = 0; r < 5; ++r) {
+                got << QString::number(cell246(t, r, 1));
+                ok = ok && qAbs(cell246(t, r, 1) - y[r] / max) < 1e-12;
+            }
+            check246(ok, QStringLiteral("246k: %1, %2: ").arg(selection ? "selection" : "columns", all ? "all masked" : "one masked") + got.join(' '));
+        }
+    }
+}
+
 // 246l: "1,5*x" is a list for the formula parser, which returned its last item, 5*x
 void decimalComma246(ApplicationWindow *w)
 {
@@ -772,6 +801,7 @@ int runSuite246ReviewAnalyses(ApplicationWindow *mw)
             rowRangeGraphUndo246(win.w);
             rowStatistics246(win.w);
             fallingSigmoid246(win.w);
+            normalizeMasked246(win.w);
             fftNames246(win.w);
             linkToEnd246(win.w);
         }

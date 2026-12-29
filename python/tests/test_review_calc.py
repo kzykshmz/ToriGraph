@@ -120,3 +120,21 @@ def test_commas_between_arguments_still_work(tg_app: tg.Session) -> None:
     ):
         t.set_formula("F", formula)
         assert t.get_column("F") == pytest.approx(expected), formula
+
+
+# --- R12-numcore-3: the Sobel filter made a gradient from missing cells ---------------------------
+
+
+def test_sobel_filter_keeps_missing_cells(tg_app: tg.Session) -> None:
+    tg_app.new_project(force=True)
+    z: List[List[Any]] = [[1000.0] * 9 for _ in range(9)]
+    for r in (3, 4, 5):
+        for c in (3, 4, 5):
+            z[r][c] = None
+    m = tg_app.create_matrix(9, 9)
+    m.set_data(z)
+    out = np.array(m.filter2d("sobel", in_place=False).to_numpy(), dtype=float)
+    hole = np.zeros((9, 9), dtype=bool)
+    hole[3:6, 3:6] = True
+    assert np.isnan(out[hole]).all(), out
+    assert (out[~hole] == 0).all(), out

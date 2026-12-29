@@ -4041,7 +4041,11 @@ Matrix *AdvancedSignalProc::filterMatrix2D(ApplicationWindow *app, Matrix *srcMa
                     const double v = cellClamped(src, rr, cc);
                     return std::isfinite(v) ? v : fallback;
                 };
-                const double cVal = std::isfinite(cellClamped(src, r, c)) ? cellClamped(src, r, c) : 0.0;
+                const double cVal = cellClamped(src, r, c);
+                if (!std::isfinite(cVal)) { // no value, no gradient
+                    dst[static_cast<size_t>(r * cols + c)] = cVal;
+                    continue;
+                }
                 const double z00 = safeVal(r - 1, c - 1, cVal);
                 const double z01 = safeVal(r - 1, c, cVal);
                 const double z02 = safeVal(r - 1, c + 1, cVal);
