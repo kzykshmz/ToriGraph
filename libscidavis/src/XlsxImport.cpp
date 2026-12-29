@@ -137,6 +137,31 @@ bool typeEndsWith(const QString &type, const char *suffix)
     return type.endsWith(QLatin1String(suffix), Qt::CaseInsensitive);
 }
 
+// Characters that XML cannot hold, or would change, are written as _xHHHH_ in the texts of a
+// workbook (ST_Xstring): "_x000D_" is a carriage return, "_x005F_" an underscore. Line ends become
+// "\n" as everywhere else in XML.
+QString unescapedText(QString text)
+{
+    static const QRegularExpression code(QStringLiteral("_x([0-9A-Fa-f]{4})_"));
+    if (!text.contains(QLatin1String("_x")))
+        return text;
+    QString out;
+    int last = 0;
+    auto it = code.globalMatch(text);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        out += text.midRef(last, m.capturedStart() - last);
+        out += QChar(ushort(m.capturedRef(1).toUInt(nullptr, 16)));
+        last = m.capturedEnd();
+    }
+    if (last == 0)
+        return text;
+    out += text.midRef(last);
+    out.remove(QChar(0));
+    return out.replace(QLatin1String("\r\n"), QLatin1String("\n"))
+            .replace(QLatin1Char('\r'), QLatin1Char('\n'));
+}
+
 // Text of an <si> / <is> element: every <t>, phonetic guides (<rPh>, furigana) left out.
 QString readRichText(QXmlStreamReader &r)
 {
@@ -153,7 +178,7 @@ QString readRichText(QXmlStreamReader &r)
             break;
         }
     }
-    return text;
+    return unescapedText(text);
 }
 
 // Returns false (with `outErr` set) when the XML is malformed instead of silently handing
@@ -440,7 +465,7 @@ bool parseWorksheet(const QByteArray &xml, const QStringList &sharedStrings,
         } else if (type == QLatin1String("str")) {
             if (hasValue) {
                 cell.type = Cell::Text;
-                cell.text = valueText;
+                cell.text = unescapedText(valueText);
             }
         } else if (type == QLatin1String("b")) {
             if (hasValue) {
