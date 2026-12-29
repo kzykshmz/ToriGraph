@@ -5894,7 +5894,7 @@ class Session:
                 ``"instrumental"``, ``"direct"``, ``"statistical"``, ``"proportional"``,
                 ``"variance"`` or ``"dataset"`` (an unknown value is an invalid-params error).
             weight_col: the column for ``"dataset"`` / ``"direct"`` / ``"variance"`` (and,
-                optionally, the error column for ``"instrumental"``).
+                optionally, the error column for ``"instrumental"``). Needs ``weighting``.
             scale_errors: scale the parameter standard errors by sqrt(reduced chi^2). Not
                 given: ``False`` for a weighted fit (errors from the weights alone, like
                 ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is
@@ -5972,7 +5972,7 @@ class Session:
                 ``"instrumental"``, ``"direct"``, ``"statistical"``, ``"proportional"``,
                 ``"variance"`` or ``"dataset"`` (an unknown value is an invalid-params error).
             weight_col: the column for ``"dataset"`` / ``"direct"`` / ``"variance"`` (and,
-                optionally, the error column for ``"instrumental"``).
+                optionally, the error column for ``"instrumental"``). Needs ``weighting``.
             scale_errors: scale the parameter standard errors by sqrt(reduced chi^2). Not
                 given: ``False`` for a weighted fit (errors from the weights alone, like
                 ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is
@@ -6050,7 +6050,7 @@ class Session:
                 ``"instrumental"``, ``"direct"``, ``"statistical"``, ``"proportional"``,
                 ``"variance"`` or ``"dataset"`` (an unknown value is an invalid-params error).
             weight_col: the column for ``"dataset"`` / ``"direct"`` / ``"variance"`` (and,
-                optionally, the error column for ``"instrumental"``).
+                optionally, the error column for ``"instrumental"``). Needs ``weighting``.
             scale_errors: scale the parameter standard errors by sqrt(reduced chi^2). Not
                 given: ``False`` for a weighted fit (errors from the weights alone, like
                 ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is

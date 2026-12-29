@@ -621,9 +621,13 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             throwInvalidParams(
                     QStringLiteral("Unsupported normalize mode '%1'.").arg(m));
 
+        const double refX = params.value(QStringLiteral("ref_x")).toDouble(0.0);
+        if (nm != CurveMathTools::DivideByRefX && refX != 0.0)
+            throwInvalidParams(QStringLiteral("'ref_x' is only used with mode='ref_x'."));
+
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Normalize Curve"));
         QwtPlotCurve *outC = CurveMathTools::normalizeCurve(
-                d_app, g, curveTitle, nm, params.value(QStringLiteral("ref_x")).toDouble(0.0));
+                d_app, g, curveTitle, nm, refX);
         enforceArialGraphFonts(g);
         g->replot();
         if (outC)
@@ -1900,12 +1904,16 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         resolveGraphAndCurveOrAutoPlot(d_app, params, ml, g, curveTitle);
         requireCurveMinPoints(g, curveTitle, 8, QStringLiteral("curvemath.xrd_analyze"));
         const double wavelength = resolveXrdWavelengthAngstrom(params);
-        const double instrFwhm = std::clamp(
-                optionalJsonFiniteDouble(params, QStringLiteral("instr_fwhm"), 0.05, 10.0), 0.0,
-                5.0);
-        const double scherrerK = std::clamp(
-                optionalJsonFiniteDouble(params, QStringLiteral("scherrer_k"), 0.90, 5.0), 0.1,
-                2.5);
+        const double instrFwhm =
+                optionalJsonFiniteDouble(params, QStringLiteral("instr_fwhm"), 0.05);
+        const double scherrerK =
+                optionalJsonFiniteDouble(params, QStringLiteral("scherrer_k"), 0.90);
+        if (instrFwhm < 0.0 || instrFwhm > 5.0)
+            throwInvalidParams(QStringLiteral(
+                    "curvemath.xrd_analyze 'instr_fwhm' must be in [0, 5] degrees."));
+        if (scherrerK < 0.1 || scherrerK > 2.5)
+            throwInvalidParams(
+                    QStringLiteral("curvemath.xrd_analyze 'scherrer_k' must be in [0.1, 2.5]."));
         const QString crystalSys =
                 optionalJsonString(params, QStringLiteral("crystal_system"), QStringLiteral("fcc"))
                         .trimmed()

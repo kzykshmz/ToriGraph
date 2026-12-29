@@ -1899,7 +1899,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "category:str=''", "app.list_fit_models()" },
     { "analysis.fit_linear", "analysis",
       "Session.fit_linear(*, graph=None, curve=None, table=None, x_col=None, y_col=None, x_min=None, x_max=None, plot_curve=True, fit_label=None, weighting=None, scale_errors=None, apparent=None, weight_col=None)",
-      "Perform weighted/unweighted linear regression returning slope, intercept, errors, R2, Pearson r, and ANOVA p-value. Without 'weighting', a curve with Y error bars is fitted with instrumental 1/sigma^2 weights and unscaled errors (scale_errors=false), otherwise unweighted; 'weighting' and 'errors_scaled' in the result tell which.",
+      "Perform weighted/unweighted linear regression returning slope, intercept, errors, R2, Pearson r, and ANOVA p-value. Without 'weighting', a curve with Y error bars is fitted with instrumental 1/sigma^2 weights and unscaled errors (scale_errors=false), otherwise unweighted; 'weighting' and 'errors_scaled' in the result tell which. weight_col needs 'weighting'; conf_level is between 0 and 1. Text columns of a 'table': the numbers written in them are used, other cells are left out and named in 'warnings'.",
       "graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; x_min:float=null; x_max:float=null; plot_curve:bool=true; fit_label:str=''; weighting:str=null[none|instrumental|direct|statistical|proportional|variance|dataset]; weight_col:int|str=null; scale_errors:bool=null; apparent:bool=false; conf_band:bool=false; pred_band:bool=false; conf_level:float=0.95; layer:int=null; new_graph:bool=false",
       "res = app.fit_linear(graph=g, x_min=0.0, x_max=0.2)" },
     { "analysis.fit_york", "analysis",

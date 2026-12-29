@@ -385,6 +385,33 @@ QString weightingMethodName(Fit::WeightingMethod m)
     return QStringLiteral("none");
 }
 
+//! 'conf_level' of the fits: a level outside 0..1 was replaced by 0.95 without a word.
+double fitConfidenceLevel(const QJsonObject &params)
+{
+    const QJsonValue v = params.value(QStringLiteral("conf_level"));
+    if (v.isUndefined() || v.isNull())
+        return 0.95;
+    const double level = v.toDouble(-1.0);
+    if (!(level > 0.0 && level < 1.0)) {
+        throwInvalidParams(QStringLiteral("'conf_level' must be between 0 and 1 (0.99 for 99 %)."));
+    }
+    return level;
+}
+
+//! Checks the options of a fit before a graph is made for it.
+void requireFitOptions(const QJsonObject &params)
+{
+    fitConfidenceLevel(params);
+    const QJsonValue w = params.value(QStringLiteral("weighting"));
+    const QJsonValue col = params.value(QStringLiteral("weight_col"));
+    if ((w.isUndefined() || w.isNull()) && !col.isUndefined() && !col.isNull()
+        && !(col.isString() && col.toString().trimmed().isEmpty())) {
+        throwInvalidParams(QStringLiteral(
+                "'weight_col' needs 'weighting', which tells what the column holds: 'instrumental' or "
+                "'dataset' (errors, weight 1/e^2), 'variance' (1/v) or 'direct' (the weights)."));
+    }
+}
+
 // R7N-01: 'weighting' / 'weight_col' / 'scale_errors' of analysis.fit_linear, fit_polynomial and
 // fit_nonlinear. Call after the fit data was set (setDataCurve picks Instrumental 1/sigma^2
 // weights on its own when the curve has Y error bars; an explicit value here replaces that, so
@@ -1514,6 +1541,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("analysis.fit_linear")) {
+        requireFitOptions(params);
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
@@ -1554,7 +1582,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
 
         applyRpcFitWeighting(d_app, params, g, curveTitle, lf,
                              QStringLiteral("analysis.fit_linear"));
-        const double confLevel = params.value(QStringLiteral("conf_level")).toDouble(0.95);
+        const double confLevel = fitConfidenceLevel(params);
         if (params.value(QStringLiteral("conf_band")).toBool(false))
             lf.enableConfidenceBand(true, confLevel);
         if (params.value(QStringLiteral("pred_band")).toBool(false))
@@ -1697,6 +1725,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("analysis.fit_polynomial")) {
+        requireFitOptions(params);
         MultiLayer *ml = nullptr;
         Graph *g = nullptr;
         QString curveTitle;
@@ -1729,7 +1758,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                     QStringLiteral("Insufficient data for polynomial fit (order %1).").arg(order));
         applyRpcFitWeighting(d_app, params, g, curveTitle, pf,
                              QStringLiteral("analysis.fit_polynomial"));
-        const double confLevel = params.value(QStringLiteral("conf_level")).toDouble(0.95);
+        const double confLevel = fitConfidenceLevel(params);
         if (params.value(QStringLiteral("conf_band")).toBool(false))
             pf.enableConfidenceBand(true, confLevel);
         if (params.value(QStringLiteral("pred_band")).toBool(false))
@@ -1765,6 +1794,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
     }
 
     if (method == QStringLiteral("analysis.fit_nonlinear")) {
+        requireFitOptions(params);
         const QString algo =
                 optionWord(params, QStringLiteral("algorithm"),
                            { QStringLiteral("lm"), QStringLiteral("lm_unscaled"),
@@ -2037,7 +2067,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         applyRpcFitWeighting(d_app, params, g, curveTitle, nlf,
                              QStringLiteral("analysis.fit_nonlinear"));
 
-        const double confLevel = params.value(QStringLiteral("conf_level")).toDouble(0.95);
+        const double confLevel = fitConfidenceLevel(params);
         if (params.value(QStringLiteral("conf_band")).toBool(false))
             nlf.enableConfidenceBand(true, confLevel);
         if (params.value(QStringLiteral("pred_band")).toBool(false))
@@ -3652,6 +3682,11 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         Graph *g = resolveGraphLayer(ml, params);
         const QString typeStr = params.value(QStringLiteral("type")).toString().trimmed().toLower();
+        // an unknown curve is refused before the gadget is attached; null = the first one
+        const bool hasCurve = params.contains(QStringLiteral("curve"))
+                && !params.value(QStringLiteral("curve")).isNull();
+        const QString targetCurve =
+                hasCurve ? resolveCurveTitle(g, params, QStringLiteral("curve"), true) : QString();
 
         if (typeStr == QStringLiteral("vertical_cursor") || typeStr == QStringLiteral("vcursor")) {
             auto *vc = VerticalCursorTool::attachCursor(
@@ -3665,8 +3700,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         }
         if (typeStr == QStringLiteral("delta_cursor") || typeStr == QStringLiteral("delta")) {
             auto *dc = DeltaCursorTool::attach(d_app, g, DeltaCursorTool::SnapInterpolateCurve);
-            if (params.contains(QStringLiteral("curve")))
-                dc->setTargetCurve(resolveCurveTitle(g, params, QStringLiteral("curve"), false));
+            if (hasCurve)
+                dc->setTargetCurve(targetCurve);
             applyDeltaCursors(dc, params);
             const auto rd = dc->currentReadout();
             outResult[QStringLiteral("ok")] = (dc != nullptr);
@@ -3697,8 +3732,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         auto *roi = RoiGadgetTool::attachGadget(d_app, g, roiMode);
         if (!roi)
             throwRpcRuntime(QStringLiteral("Failed to attach ROI gadget."));
-        if (params.contains(QStringLiteral("curve")))
-            roi->setTargetCurve(resolveCurveTitle(g, params, QStringLiteral("curve"), false));
+        if (hasCurve)
+            roi->setTargetCurve(targetCurve);
         applyGadgetRoi(g, roi, params, true);
         roi->recalculate();
         outResult[QStringLiteral("ok")] = true;
@@ -3973,12 +4008,11 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             if (nValid < 2)
                 throwInvalidParams(
                         QStringLiteral("signal.smooth ('gaussian') requires >= 2 valid points."));
-            const double sigma = params.contains(QStringLiteral("sigma"))
-                    ? std::max(0.25,
-                               optionalJsonFiniteDouble(params, QStringLiteral("sigma"),
-                                                        std::max(0.75, double(totalWin) / 4.0),
-                                                        1e6))
-                    : std::max(0.75, double(totalWin) / 4.0);
+            double sigma = optionalJsonFiniteDouble(params, QStringLiteral("sigma"),
+                                                    std::max(0.75, double(totalWin) / 4.0), 1e6);
+            if (sigma <= 0.0)
+                throwInvalidParams(QStringLiteral("signal.smooth 'sigma' must be > 0 (points)."));
+            sigma = std::max(0.25, sigma);
             const auto given = [&](const QString &key) {
                 return params.contains(key) && !params.value(key).isNull();
             };
