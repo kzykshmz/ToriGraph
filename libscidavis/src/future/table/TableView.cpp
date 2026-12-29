@@ -2316,7 +2316,32 @@ void TableView::applyDescription()
     }
 }
 
+QString TableView::unreadTextsNotice(const Column *col, const QMap<int, QString> &unread)
+{
+    if (unread.isEmpty())
+        return QString();
+    return tr("Column %1: %2 cell(s) could not be read and are empty now (first: row %3, \"%4\").")
+            .arg(col->name(), QString::number(unread.size()),
+                 QString::number(unread.firstKey() + 1), unread.first().trimmed().left(60));
+}
+
+void TableView::showUnreadTexts(QWidget *parent, const QStringList &notices)
+{
+    if (notices.isEmpty() || ApplicationWindow::isNonInteractiveContext(this))
+        return;
+    SafeModal::warning(parent, tr("Column type"),
+                       notices.mid(0, 10).join(QLatin1Char('\n')) + QLatin1String("\n\n")
+                               + tr("Undo (Ctrl+Z) brings the texts back."));
+}
+
 void TableView::applyType()
+{
+    QStringList notices;
+    applySelectedType(&notices);
+    showUnreadTexts(this, notices);
+}
+
+void TableView::applySelectedType(QStringList *notices)
 {
     if (d_updating_ui)
         return;
@@ -2404,7 +2429,12 @@ void TableView::applyType()
             }
             if (d_table)
                 d_table->clearMixedCellTextsWithUndo(col);
+            const QMap<int, QString> texts = future::Table::textsWithValue(col);
             col->setColumnMode(new_mode, converter);
+            const QString notice =
+                    unreadTextsNotice(col, future::Table::unreadTexts(col, texts));
+            if (!notice.isEmpty())
+                notices->append(notice);
             {
                 auto filter = dynamic_cast<DateTime2StringFilter *>(col->outputFilter());
                 if (nullptr != filter)

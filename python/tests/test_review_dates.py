@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import warnings
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any, Iterator, List, Sequence
 from xml.sax.saxutils import escape
 
 import pytest
@@ -11,12 +13,22 @@ import pytest
 import torigraph as tg
 from test_review_io import _write_xlsx
 
+UNREADABLE = r"could not be read as a date/time"
+
 
 @pytest.fixture()
 def fresh_app(torigraph_exe: Path) -> Iterator[tg.Session]:
     with tg.launch(exe_path=torigraph_exe, headless=True, language="en") as app:
         app.new_project(force=True)
         yield app
+
+
+def _stamps(start: dt.datetime, step: dt.timedelta, count: int) -> List[str]:
+    return [(start + k * step).strftime("%Y-%m-%d %H:%M:%S.000") for k in range(count)]
+
+
+def _mode(app: tg.Session, table: tg.TableProxy, col: str) -> str:
+    return app.call("table.get_column_meta", table=table.name, col=col)["mode"]
 
 
 def _book(path: Path, rows: Sequence[Sequence[Any]]) -> Path:
@@ -31,6 +43,47 @@ def _book(path: Path, rows: Sequence[Sequence[Any]]) -> Path:
                 cells += f'<c r="{ref}"><v>{value!r}</v></c>'
         cells += "</row>"
     return _write_xlsx(path, cells, "0.00")
+
+
+# --- texts and date/time columns ------------------------------------------------------------------
+
+
+def test_new_values_keep_a_date_time_column(tg_app: tg.Session) -> None:
+    app = tg_app
+    old = _stamps(dt.datetime(2026, 1, 5), dt.timedelta(hours=1), 6)
+    new = _stamps(dt.datetime(2026, 2, 5), dt.timedelta(hours=1), 4)
+    t = app.create_table({"t": old, "y": [float(k) for k in range(6)]}, name="Keep")
+    t.set_meta("t", mode="datetime")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        t.set_column("t", new)
+        assert _mode(app, t, "t") == "datetime"
+        assert t.get_column("t") == new + [None, None]
+        t.set_data_dict({"t": old, "y": [1.0] * 6})
+        assert _mode(app, t, "t") == "datetime"
+        assert t.get_column("t") == old
+    with pytest.warns(UserWarning, match=UNREADABLE + r".*row 1 'soon'"):
+        t.set_column("t", [new[0], "soon", new[2], None])
+    assert t.get_column("t") == [new[0], None, new[2], None, None, None]
+    # other texts are no dates: the column becomes text, nothing is lost, and the call says so
+    with pytest.warns(UserWarning, match="date/time.*is a text column now"):
+        t.set_column("t", ["A", "B", "3"])
+    assert t.get_column("t")[:3] == ["A", "B", "3"]
+
+
+def test_unreadable_texts_are_reported_by_a_type_change(tg_app: tg.Session) -> None:
+    app = tg_app
+    texts = ["23:59:00", "24:00:00", "25:30:00", "", "-"]
+    t = app.create_table({"t": texts, "y": [1.0, 2, 3, 4, 5]}, name="Elapsed")
+    match = r"Column 't': 2 value\(s\) could not be read as a date/time.*row 1 '24:00:00'"
+    with pytest.warns(UserWarning, match=match):
+        t.set_meta("t", mode="datetime")
+    app.call("app.undo")
+    assert [v or "" for v in t.get_column("t")] == texts
+    with pytest.warns(UserWarning, match=match):
+        t.set_column("t", texts, mode="datetime")
+    with pytest.warns(UserWarning, match=r"Column 'm%2': 1 value\(s\) could not be read as a month"):
+        app.create_table({"m%2": ["Jan", "xyz"]}, name="Months").set_meta(0, mode="month")
 
 
 # --- rows of an Excel sheet -----------------------------------------------------------------------

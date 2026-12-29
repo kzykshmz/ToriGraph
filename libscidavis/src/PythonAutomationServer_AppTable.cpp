@@ -910,7 +910,59 @@ void setRowsInvalid(Column *col, int firstRow, const QVector<int> &rows)
     col->setInvalid(cells);
 }
 
-void writeBulkColumnArray(Table *t, int colIdx, const QJsonArray &arr, const QString &modeHint)
+//! The notice of texts (by row) that a date/time, month or day column could not read.
+void warnUnreadableTexts(QStringList *warnings, const QString &column, SciDAVis::ColumnMode mode,
+                         const QMap<int, QString> &unreadable)
+{
+    if (!warnings || unreadable.isEmpty())
+        return;
+    QStringList examples;
+    for (auto it = unreadable.constBegin(); it != unreadable.constEnd() && examples.size() < 5; ++it)
+        examples << QStringLiteral("row %1 '%2'").arg(it.key()).arg(it.value().trimmed());
+    if (unreadable.size() > 5)
+        examples << QStringLiteral("...");
+    const char *kind = mode == SciDAVis::ColumnMode::Month ? "a month"
+            : mode == SciDAVis::ColumnMode::Day            ? "a day of the week"
+                                                           : "a date/time";
+    warnings->append(QStringLiteral("Column '%1': %2 value(s) could not be read as %3 and are "
+                                    "empty cells (")
+                             .arg(column, QString::number(unreadable.size()), QLatin1String(kind))
+                     + examples.join(QStringLiteral(", ")) + QStringLiteral(")."));
+}
+
+QVector<int> writeTextsToDateTimeColumn(Column *col, int firstRow, const QStringList &texts,
+                                        const QVector<bool> &quoted, bool decimalComma);
+
+//! New texts for a date/time, month or day column whose type was not given: they are read like
+//! typed values and the type stays. Returns false if most of them are something else.
+bool writeTextsToCalendarColumn(Table *t, int colIdx, const QStringList &texts,
+                                QStringList *warnings)
+{
+    Column *col = t->column(colIdx);
+    int filled = 0;
+    QMap<int, QString> unreadable;
+    if (col->columnMode() == SciDAVis::ColumnMode::DateTime) {
+        for (int r : writeTextsToDateTimeColumn(col, 0, texts, {}, false))
+            unreadable.insert(r, texts.at(r));
+    } else {
+        col->asStringColumn()->replaceTexts(0, texts);
+    }
+    for (int r = 0; r < texts.size(); ++r) {
+        const QString text = texts.at(r).trimmed();
+        if (text.isEmpty() || AsciiTableImportFilter::isMissingDataToken(text))
+            continue;
+        ++filled;
+        if (col->columnMode() != SciDAVis::ColumnMode::DateTime && col->isInvalid(r))
+            unreadable.insert(r, texts.at(r));
+    }
+    if (2 * unreadable.size() > filled)
+        return false;
+    warnUnreadableTexts(warnings, t->colLabel(colIdx), col->columnMode(), unreadable);
+    return true;
+}
+
+void writeBulkColumnArray(Table *t, int colIdx, const QJsonArray &arr, const QString &modeHint,
+                          QStringList *warnings)
 {
     Column *col = t->column(colIdx);
     if (!col)
@@ -942,10 +994,15 @@ void writeBulkColumnArray(Table *t, int colIdx, const QJsonArray &arr, const QSt
             }
         }
         writeBulkColumnArray(t, colIdx, arr,
-                             anyString ? QStringLiteral("text") : QStringLiteral("numeric"));
+                             anyString ? QStringLiteral("text") : QStringLiteral("numeric"),
+                             warnings);
         col = t->column(colIdx);
-        if (col && col->columnMode() != calendarMode)
+        if (col && col->columnMode() != calendarMode) {
+            const QMap<int, QString> texts = future::Table::textsWithValue(col);
             col->setColumnMode(calendarMode);
+            warnUnreadableTexts(warnings, t->colLabel(colIdx), calendarMode,
+                                future::Table::unreadTexts(col, texts));
+        }
         return;
     }
 
@@ -970,8 +1027,6 @@ void writeBulkColumnArray(Table *t, int colIdx, const QJsonArray &arr, const QSt
     }
 
     if (useText) {
-        if (col->columnMode() != SciDAVis::ColumnMode::Text)
-            col->setColumnMode(SciDAVis::ColumnMode::Text);
         QStringList texts;
         texts.reserve(n);
         for (int i = 0; i < n; ++i) {
@@ -987,6 +1042,20 @@ void writeBulkColumnArray(Table *t, int colIdx, const QJsonArray &arr, const QSt
             else
                 texts.append(QString());
         }
+        if (trimmedMode.isEmpty() && isCalendarColumnMode(col->columnMode())
+            && writeTextsToCalendarColumn(t, colIdx, texts, warnings)) {
+            if (n < t->numRows())
+                col->setInvalid(Interval<int>(n, t->numRows() - 1), true);
+            return;
+        }
+        if (trimmedMode.isEmpty() && isCalendarColumnMode(col->columnMode()) && warnings) {
+            warnings->append(QStringLiteral("Column '%1' was a date/time, month or day column and "
+                                            "is a text column now: most of the new values could "
+                                            "not be read as such.")
+                                     .arg(t->colLabel(colIdx)));
+        }
+        if (col->columnMode() != SciDAVis::ColumnMode::Text)
+            col->setColumnMode(SciDAVis::ColumnMode::Text);
         if (n > 0)
             col->replaceTexts(0, texts);
         if (n < t->numRows())
@@ -1084,7 +1153,8 @@ void validateColumnMetadataObject(const QJsonObject &meta)
     }
 }
 
-void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
+void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta,
+                               QStringList *warnings = nullptr)
 {
     Column *col = t->column(colIdx);
     if (!col)
@@ -1261,7 +1331,11 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
     if (hasNewMode && col->columnMode() != targetMode) {
         // to Text the texts left in empty numeric cells become the cell text (D1-02); to
         // date/time, month or day they are cleared with Undo, so Undo brings them back (R3A-01)
+        const QMap<int, QString> texts = future::Table::textsWithValue(col);
         future::Table::changeColumnModeKeepingMixed(col, targetMode);
+        if (isCalendarColumnMode(targetMode))
+            warnUnreadableTexts(warnings, t->colLabel(colIdx), targetMode,
+                                future::Table::unreadTexts(col, texts));
     }
 
     if (hasNewPd) {
@@ -2634,21 +2708,11 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                 const QVector<int> unreadable = writeTextsToDateTimeColumn(
                         col, startRowOffset, texts, quoted, decimalComma);
                 if (warnings && !unreadable.isEmpty()) {
-                    QStringList examples;
-                    for (int k = 0; k < unreadable.size() && k < 5; ++k) {
-                        const int r = unreadable.at(k);
-                        examples << QStringLiteral("row %1 '%2'")
-                                            .arg(startRowOffset + r)
-                                            .arg(texts.at(r).trimmed());
-                    }
-                    warnings->append(
-                            QStringLiteral("Column '%1': %2 value(s) could not be read as a "
-                                           "date/time and are empty cells (%3%4).")
-                                    .arg(t->colLabel(dstCol))
-                                    .arg(unreadable.size())
-                                    .arg(examples.join(QStringLiteral(", ")))
-                                    .arg(unreadable.size() > 5 ? QStringLiteral(", ...")
-                                                               : QString()));
+                    QMap<int, QString> cells;
+                    for (int r : unreadable)
+                        cells.insert(startRowOffset + r, texts.at(r));
+                    warnUnreadableTexts(warnings, t->colLabel(dstCol),
+                                        SciDAVis::ColumnMode::DateTime, cells);
                 }
             } else if (dataRowCount > 0) {
                 // text: as typed; month, day: through the column's input filter
@@ -6742,10 +6806,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         t->addCol(pd);
         const int newIdx = t->numCols() - 1;
         applyColumnMetadataObject(t, newIdx, params);
+        QStringList dataWarnings;
         if (initData.isArray()) {
-            writeBulkColumnArray(t, newIdx, initData.toArray(), modeStr);
+            writeBulkColumnArray(t, newIdx, initData.toArray(), modeStr, &dataWarnings);
         }
         outResult = serializeColumnMeta(t, newIdx);
+        if (!dataWarnings.isEmpty())
+            outResult[QStringLiteral("warnings")] = QJsonArray::fromStringList(dataWarnings);
         outResult[QStringLiteral("table")] = t->name();
         outResult[QStringLiteral("ok")] = true;
         return true;
@@ -6795,10 +6862,14 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     ft->endMacro();
             }
         } setColMacro(t->d_future_table, QStringLiteral("Set Column Data"));
-        writeBulkColumnArray(t, idx, arr, optionalJsonString(params, QStringLiteral("mode")));
-        applyColumnMetadataObject(t, idx, params);
+        QStringList dataWarnings;
+        writeBulkColumnArray(t, idx, arr, optionalJsonString(params, QStringLiteral("mode")),
+                             &dataWarnings);
+        applyColumnMetadataObject(t, idx, params, &dataWarnings);
         d_app->updateCurves(t, fullColumnName(t, idx));
         outResult = serializeColumnMeta(t, idx);
+        if (!dataWarnings.isEmpty())
+            outResult[QStringLiteral("warnings")] = QJsonArray::fromStringList(dataWarnings);
         outResult[QStringLiteral("rows")] = t->numRows();
         outResult[QStringLiteral("ok")] = true;
         return true;
@@ -6988,6 +7059,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         }
         nameNewColumns(t, preexistingCols, newColumnKeys);
 
+        QStringList dataWarnings;
         for (int k = 0; k < keys.size(); ++k) {
             const QString colKey = keys[k];
             const int c = targetCol[k];
@@ -7015,7 +7087,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     modeHint = QStringLiteral("text");
             }
             if (dataDict.value(colKey).isArray()) {
-                writeBulkColumnArray(t, c, dataDict.value(colKey).toArray(), modeHint);
+                writeBulkColumnArray(t, c, dataDict.value(colKey).toArray(), modeHint,
+                                     &dataWarnings);
             }
             if (unitsMap.contains(colKey))
                 t->setColUnits(c, unitsMap.value(colKey).toString());
@@ -7029,12 +7102,14 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 applyColumnMetadataObject(t, c, dm);
             }
             if (metaMap.contains(colKey) && metaMap.value(colKey).isObject()) {
-                applyColumnMetadataObject(t, c, metaMap.value(colKey).toObject());
+                applyColumnMetadataObject(t, c, metaMap.value(colKey).toObject(), &dataWarnings);
             }
             d_app->updateCurves(t, fullColumnName(t, c));
         }
         d_app->refreshAllGraphsAutoAxisTitles();
         outResult = serializeTableInfo(t);
+        if (!dataWarnings.isEmpty())
+            outResult[QStringLiteral("warnings")] = QJsonArray::fromStringList(dataWarnings);
         outResult[QStringLiteral("ok")] = true;
         return true;
     }
@@ -7465,9 +7540,12 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         || method == QStringLiteral("table.set_col_metadata")) {
         Table *t = resolveTable(d_app, params);
         const int colIdx = resolveColumnIndex(t, params.value(QStringLiteral("col")), true);
-        applyColumnMetadataObject(t, colIdx, params);
+        QStringList dataWarnings;
+        applyColumnMetadataObject(t, colIdx, params, &dataWarnings);
         d_app->refreshAllGraphsAutoAxisTitles();
         outResult = serializeColumnMeta(t, colIdx);
+        if (!dataWarnings.isEmpty())
+            outResult[QStringLiteral("warnings")] = QJsonArray::fromStringList(dataWarnings);
         outResult[QStringLiteral("ok")] = true;
         return true;
     }

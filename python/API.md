@@ -395,6 +395,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 
 - Numbers, text, dates and `None`. `True` and `False` become 1 and 0. For other types you get a `TypeError`; convert a duration first, for example with `values / np.timedelta64(1, "s")`.
 - Dates are stored as text, and a text column as X gives evenly spaced points. For a time axis call `tbl.set_meta("Date", mode="datetime")` before plotting.
+- New values for a date/time column are read as dates and the column stays date/time. Values that cannot be read become empty cells, and a `UserWarning` names them.
 - Writing values into a column with a formula removes the formula from the rows you write.
 - If a DataFrame has two columns named `A`, the second one becomes `A 1`.
 

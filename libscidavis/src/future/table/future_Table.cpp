@@ -4885,6 +4885,33 @@ void Table::dropMixedCellTextsInRows(Column *col, int firstRow, int lastRow)
         pushMixedTextsMapChange(this, col, oldMap, next);
 }
 
+QMap<int, QString> Table::textsWithValue(const Column *col)
+{
+    QMap<int, QString> texts;
+    if (!col || col->columnMode() != SciDAVis::ColumnMode::Text)
+        return texts;
+    const int rows = col->rowCount();
+    for (int r = 0; r < rows; ++r) {
+        if (col->isInvalid(r))
+            continue;
+        const QString raw = col->textAt(r);
+        const QString trimmed = raw.trimmed();
+        if (!trimmed.isEmpty() && !AsciiTableImportFilter::isMissingDataToken(trimmed))
+            texts.insert(r, raw);
+    }
+    return texts;
+}
+
+QMap<int, QString> Table::unreadTexts(const Column *col, const QMap<int, QString> &texts)
+{
+    QMap<int, QString> unread;
+    for (auto it = texts.constBegin(); it != texts.constEnd(); ++it) {
+        if (col->isInvalid(it.key()))
+            unread.insert(it.key(), it.value());
+    }
+    return unread;
+}
+
 void Table::changeColumnModeKeepingMixed(Column *col, SciDAVis::ColumnMode mode,
                                          AbstractFilter *conversionFilter)
 {
@@ -4903,16 +4930,7 @@ void Table::changeColumnModeKeepingMixed(Column *col, SciDAVis::ColumnMode mode,
         owner = qobject_cast<Table *>(p);
     if (mode == SciDAVis::ColumnMode::Numeric) {
         if (col->columnMode() == SciDAVis::ColumnMode::Text) {
-            QMap<int, QString> candidates;
-            const int rows = col->rowCount();
-            for (int r = 0; r < rows; ++r) {
-                if (col->isInvalid(r))
-                    continue;
-                const QString raw = col->textAt(r);
-                const QString trimmed = raw.trimmed();
-                if (!trimmed.isEmpty() && !AsciiTableImportFilter::isMissingDataToken(trimmed))
-                    candidates.insert(r, raw);
-            }
+            const QMap<int, QString> candidates = textsWithValue(col);
             if (candidates.isEmpty()) {
                 col->setColumnMode(mode, conversionFilter);
                 return;

@@ -266,6 +266,11 @@ protected slots:
     void applyType();
 
 protected:
+    //! Tells which texts (\a unread by row) a change of the type of \a col has emptied.
+    static QString unreadTextsNotice(const Column *col, const QMap<int, QString> &unread);
+    void applySelectedType(QStringList *notices);
+    //! Shows the notices of a type change; does nothing if there are none.
+    void showUnreadTexts(QWidget *parent, const QStringList &notices);
     //! Pointer to the item delegate
     TableItemDelegate *d_delegate;
     //! Pointer to the current underlying model

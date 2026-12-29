@@ -3150,6 +3150,49 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225am: Column > Type tells which texts a date/time column cannot hold; Undo brings them back
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(false);
+        app.applyUserSettings();
+        Table *t = table225(app, "Type225", { "t", "y" }, { 1, 2, 3, 4 });
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        const QStringList texts{ QStringLiteral("23:59:00"), QStringLiteral("24:00:00"),
+                                 QStringLiteral("-"), QStringLiteral("25:30:00") };
+        t->column(0)->replaceTexts(0, texts);
+        t->deselectAll();
+        t->setCellSelected(0, 0, true);
+        t->goToCell(0, 0);
+        QComboBox *types = t->findChild<QComboBox *>(QStringLiteral("type_box"));
+        check225(types != nullptr, "225am: the type box");
+        if (types) {
+            QString shown;
+            QTimer poll;
+            QObject::connect(&poll, &QTimer::timeout, [&]() {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                    shown += box->text();
+                    box->button(QMessageBox::Ok)->click();
+                }
+            });
+            poll.start(20);
+            types->setCurrentIndex(types->findData(int(SciDAVis::ColumnMode::DateTime)));
+            QMetaObject::invokeMethod(t, "applyType", Qt::DirectConnection);
+            poll.stop();
+            check225(t->column(0)->columnMode() == SciDAVis::ColumnMode::DateTime
+                             && !t->column(0)->isInvalid(0) && t->column(0)->isInvalid(1),
+                     "225am: the column is date/time");
+            check225(shown.contains(QLatin1String("24:00:00")) && shown.contains(QLatin1Char('2'))
+                             && !shown.contains(QLatin1String("25:30:00")),
+                     "225am: the notice names the first text that was lost");
+            t->d_future_table->undoStack()->undo();
+            QStringList now;
+            for (int r = 0; r < texts.size(); ++r)
+                now << t->column(0)->textAt(r);
+            check225(now == texts, "225am: Undo brings the texts back");
+        }
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;
