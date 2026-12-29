@@ -29,6 +29,7 @@
 #include "VectorCurve.h"
 #include "Plot.h"
 #include "core/column/Column.h"
+#include "core/datatypes/NumericDateTimeBaseFilter.h"
 
 #include <qwt_painter.h>
 #include <qwt_double_rect.h>
@@ -129,7 +130,7 @@ bool extractFiniteVectorValue(const Column *col, int row, double &outVal)
         const QDateTime dt = col->dateTimeAt(row);
         if (!dt.isValid())
             return false;
-        outVal = dt.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+        outVal = NumericDateTimeBaseFilter::axisValue(dt);
         return std::isfinite(outVal);
     }
     default:

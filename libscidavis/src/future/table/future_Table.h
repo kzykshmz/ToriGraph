@@ -462,6 +462,12 @@ public:
     //! without Undo). Every path that changes the type of a column holding user data uses it.
     static void changeColumnModeKeepingMixed(Column *col, SciDAVis::ColumnMode mode,
                                              AbstractFilter *conversionFilter = nullptr);
+    //! The texts of a Text column that hold a value (no blank cells, no missing-value tokens),
+    //! by row.
+    static QMap<int, QString> textsWithValue(const Column *col);
+    //! Of \a texts (textsWithValue() before the type of \a col was changed) those whose cells
+    //! are empty now, because the new type cannot read them.
+    static QMap<int, QString> unreadTexts(const Column *col, const QMap<int, QString> &texts);
     //! The one way to turn a column into a Text column: the texts left in the empty cells of a
     //! numeric column become the text of those cells (rows that hold a value keep the value as
     //! text), and Undo brings back the numeric column with its texts. \a exactNumbers writes

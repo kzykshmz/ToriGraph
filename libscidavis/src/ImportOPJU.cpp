@@ -4561,8 +4561,7 @@ void ImportOPJU::setImportedTexts(Column *col, const QStringList &texts)
 
 double ImportOPJU::originDateToPlotCoordinate(double originDate)
 {
-    // The wall-clock time the value stands for, as a DateTime cell holds it (local wall clock,
-    // NumericDateTimeBaseFilter::localWallClock), then PlotCurve's coordinate of that cell.
+    // The wall-clock time the value stands for, then PlotCurve's coordinate of a cell with it.
     const double days = originDate - kJulianDayUnixEpoch;
     if (!std::isfinite(days) || std::fabs(days) > 3.0e6)
         return originDate + kOriginDateAxisShift;
@@ -4571,10 +4570,7 @@ double ImportOPJU::originDateToPlotCoordinate(double originDate)
     const QDateTime wall = QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC)
                                    .addDays(static_cast<qint64>(whole))
                                    .addMSecs(ms);
-    const QDateTime cell = NumericDateTimeBaseFilter::localWallClock(wall);
-    if (!cell.isValid())
-        return originDate + kOriginDateAxisShift;
-    return cell.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+    return NumericDateTimeBaseFilter::axisValue(wall);
 }
 
 double ImportOPJU::originAxisValueToPlotCoordinate(double value, OriginAxisValueKind kind)

@@ -43,6 +43,7 @@
 #include "QwtErrorPlotCurve.h"
 #include "QwtBarCurve.h"
 #include "QwtHistogram.h"
+#include "core/datatypes/NumericDateTimeBaseFilter.h"
 
 #include <qwt_double_interval.h>
 #include <qwt_plot.h>
@@ -220,7 +221,6 @@ public:
     bool localDays() const { return d_local_days; }
 
 private:
-    static constexpr double kUnixEpochJd = 2440587.5;
     static constexpr double kMsPerDay = 86400000.0;
 
     static bool isDateRange(double x1, double x2)
@@ -231,19 +231,15 @@ private:
     //! Julian day number of the local date + the part of the local day that has passed
     static double toLocalDay(double x)
     {
-        const QDateTime t = QDateTime::fromMSecsSinceEpoch(
-                std::llround((x - kUnixEpochJd) * kMsPerDay));
+        const QDateTime t = NumericDateTimeBaseFilter::axisDateTime(x);
         return double(t.date().toJulianDay()) + t.time().msecsSinceStartOfDay() / kMsPerDay;
     }
     static double fromLocalDay(double d)
     {
         const double day = std::floor(d + 1e-7);
         const int ms = qBound(0, int(std::lround((d - day) * kMsPerDay)), 86399999);
-        const QDate date = QDate::fromJulianDay(qint64(day));
-        QDateTime t(date, QTime::fromMSecsSinceStartOfDay(ms));
-        if (!t.isValid()) // the hour skipped when daylight saving time starts
-            t = QDateTime(date, QTime::fromMSecsSinceStartOfDay(ms).addSecs(3600));
-        return kUnixEpochJd + t.toMSecsSinceEpoch() / kMsPerDay;
+        return NumericDateTimeBaseFilter::axisValue(QDateTime(
+                QDate::fromJulianDay(qint64(day)), QTime::fromMSecsSinceStartOfDay(ms), Qt::UTC));
     }
     static bool hasSeveralMidnights(double d1, double d2)
     {

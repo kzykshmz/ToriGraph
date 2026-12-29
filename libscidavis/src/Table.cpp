@@ -7015,8 +7015,13 @@ void Table::showColumnPropertiesDialog(int col)
             cp->setLabelRole(wantLabel);
         if (newPd != cp->plotDesignation())
             cp->setPlotDesignation(newPd);
-        if (modeChanged)
+        QString unreadNotice;
+        if (modeChanged) {
+            const QMap<int, QString> texts = future::Table::textsWithValue(cp);
             future::Table::changeColumnModeKeepingMixed(cp, newMode);
+            if (newMode != SciDAVis::ColumnMode::Numeric) // there the texts stay in their cells
+                unreadNotice = unreadTextsNotice(cp, future::Table::unreadTexts(cp, texts));
+        }
 
         if (fxChanged) {
             if (!newFx.isEmpty()) {
@@ -7037,6 +7042,8 @@ void Table::showColumnPropertiesDialog(int col)
             }
         }
         d_future_table->endMacro();
+        if (!unreadNotice.isEmpty())
+            showUnreadTexts(dlg, { unreadNotice });
 
         const QString errMsg = cp->formulaError();
         lblFormulaError->setText(errMsg);

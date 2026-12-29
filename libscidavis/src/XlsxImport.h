@@ -83,6 +83,7 @@ struct SheetLayout
     int textColumns = 0;
     int dateColumns = 0;
     int nonNumericCells = 0; //!< stray non-numeric cells marked invalid in >=90% numeric columns
+    int skippedRows = 0; //!< rows of numbers above the column names of the table, not imported
     int trimmedStrayCells = 0; //!< distant isolated outlier cells omitted before dense allocation
 };
 
@@ -106,6 +107,7 @@ struct ImportResult
     int uncachedFormulas = 0; //!< formula cells lacking cached values across imported sheets
     int nonNumericCells = 0; //!< stray non-numeric cells marked invalid across numeric columns
     int trimmedStrayCells = 0; //!< distant isolated outlier cells omitted before dense allocation
+    QStringList warnings; //!< English notices for scripts (app.import_xlsx)
     QString summary; //!< one-line translated summary for the status bar
     QString workbook; //!< workbook holding the sheets (empty: separate worksheets)
 };

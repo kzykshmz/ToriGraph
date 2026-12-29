@@ -49,6 +49,7 @@
 #include "SafeModalDialog.h"
 #include <qwt_symbol.h>
 #include "core/column/Column.h"
+#include "core/datatypes/NumericDateTimeBaseFilter.h"
 
 #include <QColorDialog>
 #include <QCheckBox>
@@ -318,13 +319,12 @@ double evalAxisScalarOrEmptyFallback(const QString &raw, double fallback, bool *
 // origin date (DateScaleDraw; a QDate Julian day when the origin is invalid), DateTime = absolute
 // Julian day (DateTimeScaleDraw). The origin is parsed from the axis format info the same way
 // Graph::setLabelsDateTimeFormat() does. Time and Date are converted in UTC so that no daylight
-// saving shift enters the round trip; DateTime keeps its local-time conversion.
+// saving shift enters the round trip; DateTime converts like the curves.
 // Time values are milliseconds, so the Time text always carries ".zzz"; Date/DateTime show it
 // only when a millisecond part is present. Input accepts both spellings.
 const QString kScaleDateTimeTextFormat = QStringLiteral("yyyy-MM-dd hh:mm:ss");
 const QString kScaleDateTimeTextFormatMs = QStringLiteral("yyyy-MM-dd hh:mm:ss.zzz");
 constexpr double kScaleMsPerDay = 86400000.0;
-constexpr double kScaleJulianUnixEpoch = 2440587.5;
 
 bool isDateTimeAxisType(Graph::AxisType type)
 {
@@ -397,10 +397,7 @@ QDateTime dateTimeAxisValueToDateTime(Graph::AxisType type, const QString &forma
         const QDateTime dayStart(QDate::fromJulianDay(qint64(day)), QTime(0, 0, 0), Qt::UTC);
         return dayStart.addMSecs(qint64(std::llround((v - day) * kScaleMsPerDay)));
     }
-    if (std::fabs(v) > 1e11)
-        return QDateTime();
-    return QDateTime::fromMSecsSinceEpoch(
-            qint64(std::llround((v - kScaleJulianUnixEpoch) * kScaleMsPerDay)));
+    return NumericDateTimeBaseFilter::axisDateTime(v);
 }
 
 bool dateTimeAxisTextToValue(Graph::AxisType type, const QString &formatInfo, const QString &text,
@@ -410,13 +407,14 @@ bool dateTimeAxisTextToValue(Graph::AxisType type, const QString &formatInfo, co
     QDateTime dt = QDateTime::fromString(trimmed, kScaleDateTimeTextFormatMs);
     if (!dt.isValid())
         dt = QDateTime::fromString(trimmed, kScaleDateTimeTextFormat);
+    // (a clock time skipped when daylight saving time starts is not valid as a local time)
+    dt = QDateTime(dt.date(), dt.time(), Qt::UTC);
     if (!dt.isValid())
         return false;
     if (type != Graph::AxisType::Time && type != Graph::AxisType::Date) {
-        *out = dt.toMSecsSinceEpoch() / kScaleMsPerDay + kScaleJulianUnixEpoch;
+        *out = NumericDateTimeBaseFilter::axisValue(dt);
         return true;
     }
-    dt = QDateTime(dt.date(), dt.time(), Qt::UTC);
     bool julian = false;
     const QDateTime zero = dateTimeAxisZero(type, formatInfo, &julian);
     if (type == Graph::AxisType::Time)

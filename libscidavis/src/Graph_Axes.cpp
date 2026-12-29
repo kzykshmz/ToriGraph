@@ -1527,6 +1527,21 @@ void Graph::setLabelsMonthFormat(int axis, int format)
     d_plot->setAxisScaleDraw(axis, sd);
 }
 
+//! The scale draw stays when it shows these texts already: a new one would measure every label
+//! again (seconds for 50,000 rows after each edit of another column).
+void Graph::showCategoryTexts(int axis, const QMap<int, QString> &texts)
+{
+    const auto *shown = dynamic_cast<const ScaleDraw *>(d_plot->axisScaleDraw(axis));
+    auto *sd = dynamic_cast<QwtTextScaleDraw *>(d_plot->axisScaleDraw(axis));
+    const bool keep = sd && sd->labelsMap() == texts;
+    if (!keep)
+        sd = shown ? new QwtTextScaleDraw(*shown, texts) : new QwtTextScaleDraw(texts);
+    sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
+    sd->setMinorTicksStyle(ScaleDraw::None);
+    if (!keep)
+        d_plot->setAxisScaleDraw(axis, sd);
+}
+
 void Graph::setLabelsTextFormat(int axis, const Column *column, int startRow, int endRow)
 {
     // TODO: The whole text labels functionality is very limited. Specifying
@@ -1554,11 +1569,7 @@ void Graph::setLabelsTextFormat(int axis, const Column *column, int startRow, in
     for (int row = startRow; row <= endRow; row++)
         if (!column->isInvalid(row))
             list.insert(row + 1, column->textAt(row));
-    QwtTextScaleDraw *sd = new QwtTextScaleDraw(
-            *static_cast<const ScaleDraw *>(d_plot->axisScaleDraw(axis)), list);
-    sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
-    sd->setMinorTicksStyle(ScaleDraw::None);
-    d_plot->setAxisScaleDraw(axis, sd);
+    showCategoryTexts(axis, list);
     d_plot->setAxisMaxMinor(axis, 0);
     d_plot->setAxisMaxMajor(axis, qMax(8, list.size() + 2));
     d_user_step[axis] = 1.0;
@@ -4194,12 +4205,7 @@ void Graph::setCategoryLabels(int axis, const QStringList &labels, bool keepUser
         map.insert(i + 1, labels[i]);
 
     axisType[axis] = AxisType::Txt;
-    const ScaleDraw *prevSd = dynamic_cast<const ScaleDraw *>(d_plot->axisScaleDraw(axis));
-    QwtTextScaleDraw *tsd =
-            prevSd ? new QwtTextScaleDraw(*prevSd, map) : new QwtTextScaleDraw(map);
-    tsd->enableComponent(QwtAbstractScaleDraw::Labels, true);
-    tsd->setMinorTicksStyle(ScaleDraw::None);
-    d_plot->setAxisScaleDraw(axis, tsd);
+    showCategoryTexts(axis, map);
 
     double cLo = 0.5;
     double cHi = double(labels.size()) + 0.5;

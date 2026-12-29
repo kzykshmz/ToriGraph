@@ -29,6 +29,7 @@
 #include "TranslateCurveTool.h"
 #include "future/table/TableModel.h"
 #include "future/core/datatypes/DateTime2StringFilter.h"
+#include "future/core/datatypes/NumericDateTimeBaseFilter.h"
 #include "future/core/datatypes/String2DateTimeFilter.h"
 
 #include <QComboBox>
@@ -3147,6 +3148,125 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
             check225((read(path) == QLatin1String("PRECIOUS")) == !overwrite,
                      "225ak: the answer decides");
         }
+        app.saved = true;
+    }
+
+    // 225al: a date axis counts the clock times of the cells, also across the night the clocks
+    // change; without daylight saving time the axis values are the UTC instants as before
+    {
+        const QByteArray zoneBefore = qgetenv("TZ");
+        for (const char *zone : { "", "JST-9", "EST5EDT" }) {
+            if (*zone) {
+                _putenv_s("TZ", zone);
+                _tzset();
+            }
+            const bool dst = QByteArray(zone) == "EST5EDT";
+            if (dst) // stays 0 in a process that was started in a zone without it
+                *__dstbias() = -3600;
+            bool even = true, back = true, instant = true;
+            for (const QDate &day : { QDate(2026, 3, 7), QDate(2026, 10, 31) }) {
+                double before = 0.0;
+                for (int k = 0; k <= 96; ++k) {
+                    const QDateTime wall =
+                            QDateTime(day, QTime(0, 0), Qt::UTC).addSecs(1800 * k);
+                    const QDateTime cell = NumericDateTimeBaseFilter::localWallClock(wall);
+                    const double x = NumericDateTimeBaseFilter::axisValue(cell);
+                    even = even && (k == 0 || std::fabs((x - before) * 48.0 - 1.0) < 1e-6);
+                    before = x;
+                    const QDateTime again = NumericDateTimeBaseFilter::axisDateTime(x);
+                    back = back && again.date() == wall.date() && again.time() == wall.time();
+                    instant = instant && x == cell.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+                }
+            }
+            const QByteArray label = QByteArray("225al: zone ") + (*zone ? zone : "of the PC");
+            check225(even, (label + ": even steps").constData());
+            check225(back, (label + ": the clock time of an axis value").constData());
+            if (*zone)
+                check225(instant == !dst, (label + ": the instants of UTC").constData());
+        }
+        if (zoneBefore.isNull())
+            _putenv_s("TZ", "");
+        else
+            _putenv_s("TZ", zoneBefore.constData());
+        _tzset();
+    }
+
+    // 225am: Column > Type tells which texts a date/time column cannot hold; Undo brings them back
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(false);
+        app.applyUserSettings();
+        Table *t = table225(app, "Type225", { "t", "y" }, { 1, 2, 3, 4 });
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        const QStringList texts{ QStringLiteral("23:59:00"), QStringLiteral("24:00:00"),
+                                 QStringLiteral("-"), QStringLiteral("25:30:00") };
+        t->column(0)->replaceTexts(0, texts);
+        t->deselectAll();
+        t->setCellSelected(0, 0, true);
+        t->goToCell(0, 0);
+        QComboBox *types = t->findChild<QComboBox *>(QStringLiteral("type_box"));
+        check225(types != nullptr, "225am: the type box");
+        if (types) {
+            QString shown;
+            QTimer poll;
+            QObject::connect(&poll, &QTimer::timeout, [&]() {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                    shown += box->text();
+                    box->button(QMessageBox::Ok)->click();
+                }
+            });
+            poll.start(20);
+            types->setCurrentIndex(types->findData(int(SciDAVis::ColumnMode::DateTime)));
+            QMetaObject::invokeMethod(t, "applyType", Qt::DirectConnection);
+            poll.stop();
+            check225(t->column(0)->columnMode() == SciDAVis::ColumnMode::DateTime
+                             && !t->column(0)->isInvalid(0) && t->column(0)->isInvalid(1),
+                     "225am: the column is date/time");
+            check225(shown.contains(QLatin1String("24:00:00")) && shown.contains(QLatin1Char('2'))
+                             && !shown.contains(QLatin1String("25:30:00")),
+                     "225am: the notice names the first text that was lost");
+            t->d_future_table->undoStack()->undo();
+            QStringList now;
+            for (int r = 0; r < texts.size(); ++r)
+                now << t->column(0)->textAt(r);
+            check225(now == texts, "225am: Undo brings the texts back");
+        }
+        app.saved = true;
+    }
+
+    // 225an: an edit of a Y value does not lay out the names of the X axis again
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const int n = 3000;
+        Table *t = app.newTable(QStringLiteral("Names225"), n, 2);
+        t->setColName(0, QStringLiteral("x"));
+        t->setColName(1, QStringLiteral("y"));
+        QStringList names;
+        for (int r = 0; r < n; ++r) {
+            names << QStringLiteral("%1:%2").arg(r / 60, 2, 10, QLatin1Char('0')).arg(
+                    r % 60, 2, 10, QLatin1Char('0'));
+            t->setCell(r, 1, r % 7);
+        }
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        t->column(0)->replaceTexts(0, names);
+        MultiLayer *ml = app.multilayerPlot(t, QStringList() << QStringLiteral("Names225_y"),
+                                            Graph::Line);
+        Graph *g = ml->activeGraph();
+        g->setCategoryLabels(QwtPlot::xBottom, names);
+        const QwtScaleDraw *before = g->plotWidget()->axisScaleDraw(QwtPlot::xBottom);
+        t->setCell(1, 1, 50.0);
+        app.updateCurves(t, QStringLiteral("Names225_y"));
+        const auto *draw = dynamic_cast<const QwtTextScaleDraw *>(
+                g->plotWidget()->axisScaleDraw(QwtPlot::xBottom));
+        check225(draw && draw == before, "225an: the labels stay as they are");
+        t->column(0)->setTextAt(2, QStringLiteral("new"));
+        app.updateCurves(t, QStringLiteral("Names225_x"));
+        draw = dynamic_cast<const QwtTextScaleDraw *>(
+                g->plotWidget()->axisScaleDraw(QwtPlot::xBottom));
+        check225(draw && draw->labelsMap().value(3) == QLatin1String("new"),
+                 "225an: a new name is shown");
         app.saved = true;
     }
 

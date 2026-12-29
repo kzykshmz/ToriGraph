@@ -9008,3 +9008,6 @@ Panels left empty, because there are no more Y columns for them: %1	割り当て
 The PDF file could not be written completely. The disk may be full.	PDF ファイルを最後まで書き込めませんでした。ディスクの空き容量が足りない可能性があります。
 Another ToriGraph window is saving this file.	別の ToriGraph がこのファイルを保存しています。
 The plot shows one box of all values, because the group column '%1' has %2 different entries.	グループ列「%1」の項目が %2 種類あるため、すべての値を 1 つの箱にまとめて表示しています。
+Column %1: %2 cell(s) could not be read and are empty now (first: row %3, "%4").	列 %1: 読み取れなかったセルが %2 個あり、空になりました (最初は %3 行目の「%4」)。
+Undo (Ctrl+Z) brings the texts back.	元に戻す (Ctrl+Z) と、もとの文字列に戻ります。
+Column type	列の型

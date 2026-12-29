@@ -87,6 +87,16 @@ public:
     //! be checked on a PC whose own zone has none.
     static QDateTime wallClockInZone(const QDateTime &wall, const QTimeZone &zone);
 
+    //! \name Date/time axes
+    //! A date/time axis counts Julian days (UTC). The clock time of a cell gets the UTC offset
+    //! that the PC's zone has without daylight saving time, all year round: two cells are as far
+    //! apart as their clock times (as in the conversion to numbers above). Every curve, fit,
+    //! label and dialog converts with these two.
+    //@{
+    static double axisValue(const QDateTime &wall);
+    static QDateTime axisDateTime(double value);
+    //@}
+
 protected:
     //! `dt`'s date and time fields as a Qt::UTC date/time (the zone-free wall-clock time).
     static QDateTime wallClock(const QDateTime &dt)

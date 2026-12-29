@@ -171,6 +171,10 @@ public:
                                                const QVector<bool> &isNumber,
                                                const QVector<ColumnContent> &below,
                                                const QVector<QStringList> &labelsBelow = {});
+    //! Same text as one of the labels below, or a text with a number at the same place ("A1" /
+    //! "A12", "2024-01-05" / "2024-01-06"). A name above its column ("Alloy" / "A") does not
+    //! read like that.
+    static bool readsLikeLabel(const QString &cell, const QStringList &labels);
     //! Rows of the data that are enough for `labelsBelow`, the cells of each column.
     static constexpr int kLabelRows = 64;
     //! Shared missing / Excel-error sentinel test ("", "-", "--", "---", "—", "nan", "na",

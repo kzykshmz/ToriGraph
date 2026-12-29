@@ -186,6 +186,6 @@ The table below only matters if you used a version before 1.0.0.
 | Item | Now | What you need to do |
 |---|---|---|
 | `log(x)` in column formulas | base 10; the natural logarithm is `ln(x)` | your saved user functions are changed to `ln` automatically at the first start |
-| Dates as numbers | local time 1970-01-01 00:00 is day 0 | add 0.375 to columns converted by an old version in Japan time |
+| Dates as numbers in worksheets | local time 1970-01-01 00:00 is day 0 | add 0.375 to columns converted by an old version in Japan time |
 | X of histogram points | middle of the bin (it was the left edge) | the centre of a Gauss fit moves right by half a bin |
 | Look of new graphs | box frame, inward ticks, Arial | old projects open with their original look |

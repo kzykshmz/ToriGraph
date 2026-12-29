@@ -28,6 +28,7 @@
  ***************************************************************************/
 #include "ScaleDraw.h"
 #include "MyParser.h"
+#include "core/datatypes/NumericDateTimeBaseFilter.h"
 
 #include <QApplication>
 #include <QDateTime>
@@ -1297,21 +1298,17 @@ QDateTime DateTimeScaleDraw::dateTimeAt(double value) const
     // records the first sample's QDateTime in d_origin. Small offsets (< 1721058.0, i.e. before
     // Julian Day 0001-01-01) represent days elapsed relative to d_origin when d_origin is valid.
     constexpr double kJulianDayAd1 = 1721058.0;
-    constexpr double kJulianUnixEpoch = 2440587.5;
     constexpr double kMsPerDay = 86400000.0;
 
     if (d_origin.isValid() && value < kJulianDayAd1) {
         if (std::fabs(value) > 1e11)
             return QDateTime();
         const qint64 offsetMs = static_cast<qint64>(std::llround(value * kMsPerDay));
-        return d_origin.addMSecs(offsetMs);
+        return NumericDateTimeBaseFilter::localWallClock(
+                QDateTime(d_origin.date(), d_origin.time(), Qt::UTC).addMSecs(offsetMs));
     }
 
-    const double epochDays = value - kJulianUnixEpoch;
-    if (std::fabs(epochDays) > 1e11)
-        return QDateTime();
-    const qint64 epochMs = static_cast<qint64>(std::llround(epochDays * kMsPerDay));
-    return QDateTime::fromMSecsSinceEpoch(epochMs);
+    return NumericDateTimeBaseFilter::axisDateTime(value);
 }
 
 QwtText DateTimeScaleDraw::tickText(double value) const

@@ -48,6 +48,7 @@
 #include "CurveMathTools.h"
 #include "future/core/column/Column.h"
 #include "core/datatypes/DateTime2StringFilter.h"
+#include "core/datatypes/NumericDateTimeBaseFilter.h"
 #include "I18nJapanese.h"
 
 #include <gsl/gsl_statistics.h>
@@ -3210,7 +3211,7 @@ bool Fit::setDataFromTable(Table *t, const QString &xColName, const QString &yCo
             const QDateTime dt = col->dateTimeAt(row);
             if (!dt.isValid())
                 return false;
-            out = dt.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+            out = NumericDateTimeBaseFilter::axisValue(dt);
             return std::isfinite(out);
         }
         case SciDAVis::ColumnMode::Month:

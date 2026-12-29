@@ -1281,8 +1281,83 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
         }
     }
 
+    // Names of which some are numbers, above a column of texts ("Alloy | 2020 | 2021"): the numbers
+    // rise or fall, and the text is no label like those below it. "Steel | 1 | 2" above
+    // "Copper | 3 | 5" may be a record, "Alloy | 2020 | 2021" above it may not: there the numbers
+    // have to be far from the values of their columns.
+    auto isNamesRowWithNumbers = [&](int row) {
+        if (row < 0 || row >= lastRow || countRowNonBlank(row) != targetCols.size())
+            return false;
+        const int minNames = std::min<int>(2, targetCols.size());
+        for (int r = firstRow; r < row; ++r) {
+            if (countRowNonBlankEff(r, true) >= minNames)
+                return false; // the names are above
+        }
+        auto letters = [](const QString &s) {
+            QString out;
+            for (const QChar ch : s) {
+                const QChar kind = ch.isLetter() ? (ch.isUpper() ? 'A' : 'a')
+                        : ch.isDigit()           ? QChar('0')
+                                                 : ch;
+                if (!out.endsWith(kind))
+                    out += kind;
+            }
+            return out;
+        };
+        QVector<double> numbers;
+        bool anyText = false, likeText = false, far = true;
+        for (int c : targetCols) {
+            const Cell &cell = cellAt(sheet, row, c);
+            const bool numbersBelow = columnMostlyNumericFrom(c, row + 1);
+            double v = 0.0;
+            if (numericValue(cell, v)) {
+                if (!numbersBelow
+                    || (v != std::floor(v) && QString::number(v, 'g', 2).toDouble() != v))
+                    return false;
+                numbers << v;
+                for (int r = row + 1; r <= lastRow && far; ++r) {
+                    double below = 0.0;
+                    if (numericValue(cellAt(sheet, r, c), below))
+                        far = std::fabs(v) > 10.0 * std::fabs(below);
+                }
+                continue;
+            }
+            if (isMissingOrErrorCell(cell))
+                return false;
+            anyText = true;
+            const QString name = cellDisplayText(cell, date1904).trimmed();
+            QStringList labels;
+            for (int r = row + 1; r <= lastRow
+                 && r <= row + AsciiTableImportFilter::kLabelRows; ++r) {
+                const Cell &label = cellAt(sheet, r, c);
+                if (!isBlank(label) && !isNumericCell(label))
+                    labels << cellDisplayText(label, date1904).trimmed();
+            }
+            if ((!numbersBelow && labels.isEmpty())
+                || AsciiTableImportFilter::readsLikeLabel(name, labels))
+                return false;
+            for (const QString &label : labels)
+                likeText = likeText || letters(label) == letters(name);
+        }
+        if (!anyText || numbers.isEmpty() || (!far && (likeText || numbers.size() < 2)))
+            return false;
+        bool rising = true, falling = numbers.size() >= 3;
+        for (int i = 1; i < numbers.size(); ++i) {
+            rising = rising && numbers.at(i) > numbers.at(i - 1);
+            falling = falling && numbers.at(i) < numbers.at(i - 1);
+        }
+        return rising || falling;
+    };
+    int namesWithNumbers = -1;
+    if (isNamesRowWithNumbers(firstNumericRow)) {
+        namesWithNumbers = firstNumericRow++;
+        while (firstNumericRow < lastRow && !rowHasNumeric(firstNumericRow))
+            ++firstNumericRow;
+    }
+
     // Detect data start row even when row 1+ contains title / comment preamble or mixed headers.
     int detectedDataStart = -1;
+    QVector<int> numberRowsAbove; // rows of numbers between firstNumericRow and the data
     if (firstNumericRow >= 0) {
         for (int r = firstNumericRow; r <= lastRow; ++r) {
             if (!rowHasNumeric(r))
@@ -1333,6 +1408,9 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
                 if (columnMostlyNumericFrom(c, detectedDataStart))
                     numericDataCols.insert(c);
             }
+            int lastTextRow = detectedDataStart - 1;
+            while (lastTextRow >= firstNumericRow && !rowHasNonMissingText(lastTextRow))
+                --lastTextRow;
             for (int r = firstNumericRow; r < detectedDataStart; ++r) {
                 int numInNumCols = 0;
                 int textInNumCols = 0;
@@ -1349,17 +1427,52 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
                 }
                 if (numInNumCols > 0 && textInNumCols == 0) {
                     // P1-D3(a): only rewind to r when no text header row sits in [r, detectedDataStart-1]
-                    bool textHeaderBetween = false;
-                    for (int rr = r; rr < detectedDataStart; ++rr) {
-                        if (rowHasNonMissingText(rr)) {
-                            textHeaderBetween = true;
-                            break;
-                        }
-                    }
-                    if (!textHeaderBetween) {
+                    if (r > lastTextRow) {
                         detectedDataStart = r;
                         break;
                     }
+                    numberRowsAbove << r;
+                }
+            }
+            // Rows of numbers above a row of texts: the data start there when that row is a note
+            // or repeats the names, not when it holds the names of a longer table below.
+            if (!numberRowsAbove.isEmpty()) {
+                const int first = numberRowsAbove.first();
+                const int minNames = std::min<int>(2, targetCols.size());
+                auto textsOf = [&](int r) {
+                    QStringList texts;
+                    for (int c : targetCols)
+                        texts << cellDisplayText(cellAt(sheet, r, c), date1904).trimmed();
+                    return texts;
+                };
+                auto isNamesRow = [&](int r) {
+                    return r == namesWithNumbers
+                            || (!rowHasNumeric(r) && countRowNonBlank(r) >= minNames);
+                };
+                QVector<QStringList> namesAbove;
+                for (int r = firstRow; r < first; ++r) {
+                    if (isNamesRow(r))
+                        namesAbove << textsOf(r);
+                }
+                int pureRows = 0;
+                for (int r : numberRowsAbove)
+                    pureRows += rowHasNonMissingText(r) ? 0 : 1;
+                bool newNames = false, repeated = false;
+                for (int r = first; r < detectedDataStart; ++r) {
+                    if (targetCols.size() >= 2 && isNamesRow(r)) {
+                        newNames = true;
+                        repeated = repeated || namesAbove.contains(textsOf(r));
+                    }
+                }
+                int rowsBelow = 0;
+                for (int r = detectedDataStart; r <= lastRow; ++r)
+                    rowsBelow += rowHasNumeric(r) ? 1 : 0;
+                const bool isData = !namesAbove.isEmpty() || pureRows == numberRowsAbove.size();
+                if (repeated
+                    || (newNames ? isData && numberRowsAbove.size() >= rowsBelow
+                                 : !namesAbove.isEmpty() || pureRows >= 2)) {
+                    detectedDataStart = first;
+                    numberRowsAbove.clear();
                 }
             }
         }
@@ -1398,7 +1511,7 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
         };
         int top = detectedDataStart;
         int r = detectedDataStart - 1;
-        for (; r >= firstRow; --r) {
+        for (; r >= firstRow && r != namesWithNumbers; --r) {
             const Filter::RowBelowNames row = classifyRow(r);
             if (row.kind == Filter::RowBelowNames::Data || row.record) // "A1 | broken" above "A2 | 300"
                 top = r;
@@ -1421,8 +1534,9 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
         dataStart = detectedDataStart;
         const bool allDataColsNumeric = allColsNumericFrom(dataStart);
         auto isMixedHeaderRow = [&](int r) {
-            return allDataColsNumeric && targetCols.size() >= 2 && rowHasNonMissingText(r)
-                    && countRowNonBlankEff(r, true) == targetCols.size();
+            return r == namesWithNumbers
+                    || (allDataColsNumeric && targetCols.size() >= 2 && rowHasNonMissingText(r)
+                        && countRowNonBlankEff(r, true) == targetCols.size());
         };
         auto hasFallbackUnitSyntax = [](const QString &raw) {
             const QString s = raw.trimmed();
@@ -1585,6 +1699,8 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
     layout.commentsRow = hasComments;
     layout.trimmedStrayCells = sheet.trimmedStrayCells;
     layout.dataRows = nRows;
+    for (int r : numberRowsAbove)
+        layout.skippedRows += (r < dataStart && r != headerRowIdx) ? 1 : 0;
 
     if (qint64(nRows) * qint64(targetCols.size()) > kMaxTotalCells) {
         layout.dataRows = -1;
@@ -1906,6 +2022,12 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
             part += trX(", %1 text column(s)").arg(layout.textColumns);
         if (layout.nonNumericCells > 0)
             part += trX(", %1 non-numeric cell(s) marked invalid").arg(layout.nonNumericCells);
+        if (layout.skippedRows > 0) {
+            part += trX(", %1 row(s) of numbers above the table left out").arg(layout.skippedRows);
+            result.warnings << QStringLiteral("Sheet '%1': %2 row(s) of numbers above the column "
+                                              "names of the table were left out.")
+                                       .arg(sh.name, QString::number(layout.skippedRows));
+        }
         if (sh.uncachedFormulas > 0)
             part += trX(", %1 uncached formula(s)").arg(sh.uncachedFormulas);
         if (sh.trimmedStrayCells > 0)
@@ -2131,6 +2253,8 @@ void registerTranslations()
     reg(", %1 date column(s)", "、日時 %1 列");
     reg(", %1 text column(s)", "、文字列 %1 列");
     reg(", %1 non-numeric cell(s) marked invalid", "、非数値セル %1 個を無効値化");
+    reg(", %1 row(s) of numbers above the table left out",
+        "、表より上の数値の行 %1 行は読み込んでいません");
     reg(", %1 uncached formula(s)", "、未計算の数式 %1 個");
     reg(", %1 stray cell(s) trimmed", "、離れた孤立セル %1 個を除外");
     reg("%1: %2 sheet(s) imported - %3", "%1: %2 シートを読み込みました - %3");

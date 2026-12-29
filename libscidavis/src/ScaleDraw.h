@@ -70,9 +70,14 @@ public:
     void setAxisBreakIndicator(bool enabled, double breakValue = 0.0, double breakTo = 0.0,
                                bool logBefore = false, bool logAfter = false)
     {
+        const double to = (breakTo != 0.0 || breakValue == 0.0) ? breakTo : breakValue;
+        if (enabled == d_break_enabled && breakValue == d_break_value && to == d_break_to
+            && (enabled && logBefore) == d_break_log_before
+            && (enabled && logAfter) == d_break_log_after)
+            return; // the measured labels stay
         d_break_enabled = enabled;
         d_break_value = breakValue;
-        d_break_to = (breakTo != 0.0 || breakValue == 0.0) ? breakTo : breakValue;
+        d_break_to = to;
         d_break_log_before = enabled && logBefore;
         d_break_log_after = enabled && logAfter;
         invalidateCache();

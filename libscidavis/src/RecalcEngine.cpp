@@ -34,6 +34,7 @@
 #include "core/Project.h"
 #include "core/column/Column.h"
 #include "core/datatypes/DateTime2StringFilter.h"
+#include "core/datatypes/NumericDateTimeBaseFilter.h"
 #include "core/datatypes/Double2StringFilter.h"
 #include "table/future_Table.h"
 
@@ -2649,7 +2650,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
             if (dst->column(0)->columnMode() == SciDAVis::ColumnMode::DateTime) {
                 for (int i = 0; i < nPts; ++i)
                     dst->column(0)->setDateTimeAt(
-                            i, QDateTime::fromMSecsSinceEpoch(llround((xv[size_t(i)] - 2440587.5) * 86400000.0)));
+                            i, NumericDateTimeBaseFilter::axisDateTime(xv[size_t(i)]));
             } else {
                 for (int i = 0; i < nPts; ++i)
                     dst->column(0)->setValueAt(i, xv[size_t(i)]);
@@ -4367,7 +4368,7 @@ bool RecalcManager::readTableXYData(Table *t, const QString &xColName, const QSt
             const QDateTime dt = col->dateTimeAt(row);
             if (!dt.isValid())
                 return false;
-            out = dt.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+            out = NumericDateTimeBaseFilter::axisValue(dt);
             return std::isfinite(out);
         }
         case SciDAVis::ColumnMode::Month:
@@ -4500,10 +4501,8 @@ void RecalcManager::copySourceXColumn(const Column *srcX, Column *dstX,
                 dstFmt->setFormat(srcFmt->format());
         }
         ScopedColumnFill fill({ dstX });
-        for (int i = 0; i < n; ++i) {
-            const qint64 ms = llround((xVals[size_t(i)] - 2440587.5) * 86400000.0);
-            dstX->setDateTimeAt(i, QDateTime::fromMSecsSinceEpoch(ms));
-        }
+        for (int i = 0; i < n; ++i)
+            dstX->setDateTimeAt(i, NumericDateTimeBaseFilter::axisDateTime(xVals[size_t(i)]));
     } else {
         dstX->setColumnMode(SciDAVis::ColumnMode::Numeric);
         ScopedColumnFill fill({ dstX });

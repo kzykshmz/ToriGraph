@@ -1837,7 +1837,7 @@ class TableProxy:
                 if mkey in s_attrs and meta_kwargs.get(mkey) is None:
                     meta_kwargs[mkey] = s_attrs[mkey]
             coerced_data = _coerce_1d_sequence(data)
-        return self.session.call(
+        res = self.session.call(
             "table.add_column",
             table=self.name,
             name=name,
@@ -1846,6 +1846,8 @@ class TableProxy:
             data=coerced_data,
             **meta_kwargs,
         )
+        _emit_warnings(res)
+        return res
 
     def remove_column(self, col: Union[int, str]) -> Dict[str, Any]:
         return self.session.call("table.remove_column", table=self.name, col=col)
@@ -1874,6 +1876,7 @@ class TableProxy:
             mode=mode,
             **meta_kwargs,
         )
+        _emit_warnings(res)
         return res
 
     set_column_data = _deprecated_alias("set_column", "set_column_data")
@@ -1948,7 +1951,7 @@ class TableProxy:
         explicit_desig = _coerce_designations_mapping(designations, ordered)
         merged_designations = {**inf_designations, **explicit_desig} or None
 
-        return self.session.call(
+        res = self.session.call(
             "table.set_data_dict",
             table=self.name,
             data=payload_data,
@@ -1959,6 +1962,8 @@ class TableProxy:
             comments=merged_comments,
             designations=merged_designations,
         )
+        _emit_warnings(res)
+        return res
 
     def get_data_dict(
         self, columns: Optional[Sequence[Union[int, str]]] = None
@@ -2084,7 +2089,7 @@ class TableProxy:
         numeric_format: Optional[str] = None,
         precision: Optional[int] = None,
     ) -> Dict[str, Any]:
-        return self.session.call(
+        res = self.session.call(
             "table.set_column_meta",
             table=self.name,
             col=col,
@@ -2097,6 +2102,8 @@ class TableProxy:
             numeric_format=numeric_format,
             precision=precision,
         )
+        _emit_warnings(res)
+        return res
 
     set_column_meta = _deprecated_alias("set_meta", "set_column_meta")
 
@@ -2240,7 +2247,7 @@ class TableProxy:
         start_col: int = 0,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        return self.session.call(
+        res = self.session.call(
             "table.paste_tsv",
             table=self.name,
             text=text,
@@ -2253,6 +2260,8 @@ class TableProxy:
             start_col=int(start_col),
             **kwargs,
         )
+        _emit_warnings(res)
+        return res
 
     def undo(self) -> Dict[str, Any]:
         return self.session.call("app.undo", table=self.name)
@@ -4464,6 +4473,7 @@ class Session:
             start_col=int(start_col),
             **kwargs,
         )
+        _emit_warnings(res)
         return TableProxy(self, res["name"])
 
     def import_opj(
@@ -4491,6 +4501,7 @@ class Session:
         res = self.call(
             "app.import_xlsx", path=_abs_path(path), sheet=(sheet or ""), workbook=bool(workbook)
         )
+        _emit_warnings(res)
         return [TableProxy(self, str(n)) for n in res.get("tables", [])]
 
     def new_workbook(

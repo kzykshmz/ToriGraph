@@ -1901,6 +1901,7 @@ private:
     void applyZeroSnapOnAutoAxes();
     //! Range and ticks of the axes with text categories.
     void layOutCategoryAxes();
+    void showCategoryTexts(int axis, const QMap<int, QString> &texts);
     void applyAxisLabelRotation(int axis, int rotation);
     //! Texts of the text column that names the categories of \a axis (empty: there is none).
     QStringList categoryColumnTexts(int axis) const;
