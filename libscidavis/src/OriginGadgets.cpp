@@ -2966,8 +2966,10 @@ void RoiGadgetTool::recalculate()
             d_output_metrics << qMakePair(QString("EC50"), ec50)
                              << qMakePair(QString("EC50_SE"), seEc50)
                              << qMakePair(QString("R2"), r2)
-                             << qMakePair(QString("A1_Bottom"), p[0])
-                             << qMakePair(QString("A2_Top"), p[1])
+                             << qMakePair(p[0] > p[1] ? QString("A1_Top") : QString("A1_Bottom"),
+                                          p[0])
+                             << qMakePair(p[0] > p[1] ? QString("A2_Bottom") : QString("A2_Top"),
+                                          p[1])
                              << qMakePair(logX ? QString("dx_SlopeWidth_log10X")
                                                : QString("dx_SlopeWidth"),
                                           p[3]);

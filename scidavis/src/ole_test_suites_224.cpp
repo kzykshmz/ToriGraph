@@ -1176,6 +1176,36 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
                  qPrintable("224o: A far from 0: " + away.join(", ")));
     }
 
+    // 224p: the plateaus of a falling sigmoid carry the right names.
+    {
+        for (const bool falling : { false, true }) {
+            std::vector<double> x, y;
+            for (int i = 0; i <= 60; ++i) {
+                x.push_back(0.1 * i);
+                const double s = 1.0 / (1.0 + std::exp((x.back() - 3.0) / 0.4));
+                y.push_back(5.0 + 95.0 * (falling ? s : 1.0 - s));
+            }
+            Graph *g = plot224(mw, table224(mw, falling ? "S224Fall" : "S224Rise", { "X", "Y" }, 61,
+                                            { x, y }), "Y");
+            RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::QuickSigmoidal);
+            check224(roi != nullptr, "224p: gadget");
+            if (!roi)
+                continue;
+            roi->setRoiRect(QRectF(0.0, 0.0, 6.0, 110.0));
+            const QStringList rows = gadgetSheet224(roi);
+            const auto has = [&](const char *name, double want) {
+                for (const QString &r : rows)
+                    if (r.startsWith(QString(name) + "="))
+                        return std::fabs(r.section('=', 1).toDouble() - want) < 0.1;
+                return false;
+            };
+            check224(falling ? has("A1_Top", 100.0) && has("A2_Bottom", 5.0)
+                             : has("A1_Bottom", 5.0) && has("A2_Top", 100.0),
+                     qPrintable("224p: plateaus: " + rows.join(", ")));
+            RoiGadgetTool::clearGadget(g);
+        }
+    }
+
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
     if (g224Failures == 0)
         std::cout << "[PASS] Suite 224 passed.\n";

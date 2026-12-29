@@ -116,3 +116,19 @@ def test_date_axis_stays_a_date_axis(tg_app: tg.Session, tmp_path: Any, kind: st
     tg_app.save_project(str(path))
     tg_app.open_project(str(path), force=True)
     assert labels() == shown
+
+
+def _metrics(app: tg.Session, table: str) -> Dict[str, Any]:
+    t = app.table(table)
+    return dict(zip(t.get_column(0), t.get_column(1)))
+
+
+@pytest.mark.parametrize("falling", [False, True])
+def test_quick_sigmoidal_names_the_plateaus(tg_app: tg.Session, falling: bool) -> None:
+    x = [0.1 * i for i in range(61)]
+    y = [5 + 95 / (1 + math.exp((v - 3) / (0.4 if falling else -0.4))) for v in x]
+    g = tg_app.plot_xy(tg_app.create_table(data={"x": x, "y": y}), "x", ["y"])
+    tg_app.attach_gadget(g, "quick_sigmoidal")
+    values = _metrics(tg_app, tg_app.query_gadget(g, create_table=True)["table"])
+    assert values["A1_Top" if falling else "A2_Top"] == pytest.approx(100, abs=0.1)
+    assert values["A2_Bottom" if falling else "A1_Bottom"] == pytest.approx(5, abs=0.1)
