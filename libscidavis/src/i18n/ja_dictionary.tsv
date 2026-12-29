@@ -5068,6 +5068,7 @@ You have already defined a Y column!	Y 列は既に定義されています。
 You have already defined a Z column!	Z 列は既に定義されています。
 You have already defined an error-bars column!	エラーバー列は既に定義されています。
 You must add a new curve first!	先に新規曲線を追加してください。
+All columns of a curve must come from one worksheet. This curve uses "%1": choose that worksheet or add a new curve.	1 本の曲線の列は、すべて同じワークシートから選んでください。この曲線は「%1」の列を使っています。そのワークシートを選ぶか、新しい曲線を追加してください。
 You must define a X column first!	先に X 列を定義してください。
 You must define a Y column first!	先に Y 列を定義してください。
 You must provide a list containing at least one parameter for this type of fit. Operation aborted!	少なくとも 1 つのパラメータを指定する必要があります。操作を中止しました。

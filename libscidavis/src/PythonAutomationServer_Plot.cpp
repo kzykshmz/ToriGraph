@@ -5806,6 +5806,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         }
         const bool showConnectors = optionalJsonBool(params, QStringLiteral("show_connectors"), true);
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Add Inset Layer"));
+        // rect in pixels means the page at 100 %
+        auto at100 = std::make_unique<const MultiLayer::LayoutAt100>(ml);
         Graph *insetG = ml->addInsetLayer(srcG, roi, showConnectors);
         if (insetG)
             ml->setInsetShowConnectors(insetG, showConnectors);
@@ -5877,6 +5879,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 insetG->raise();
             }
         }
+        at100.reset(); // Undo and the answer show the page as it is
         const QList<Graph *> curLayers = ml->layersList();
         const int newIdx = insetG ? curLayers.indexOf(insetG) : std::max(0, ml->layers() - 1);
         const int srcIdx = srcG ? curLayers.indexOf(srcG) : 0;

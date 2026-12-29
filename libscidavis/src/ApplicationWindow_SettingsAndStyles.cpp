@@ -4350,6 +4350,7 @@ struct CopiedLayerFormatSpec
     bool isNumericAxis[4] = { true, true, true, true };
     int labelNumFormat[4] = { 0, 0, 0, 0 };
     int labelNumPrecision[4] = { 6, 6, 6, 6 };
+    int labelAutoDigits[4] = { -1, -1, -1, -1 };
     QStringList axisFormulas;
 
     bool framed = false;
@@ -4498,6 +4499,7 @@ static CopiedLayerFormatSpec captureLayerFormat(Graph *g)
                 (a < aTypes.size()) ? (aTypes[a] == Graph::AxisType::Numeric) : true;
         spec.labelNumFormat[a] = g->plotWidget()->axisLabelFormat(a);
         spec.labelNumPrecision[a] = g->plotWidget()->axisLabelPrecision(a);
+        spec.labelAutoDigits[a] = g->autoLabelDigits(a);
     }
     spec.axesColors = g->axesColors();
     spec.axesNumColors = g->axesNumColors();
@@ -4685,6 +4687,7 @@ static void applyLayerFormatNonDestructive(
                     dstG->setLabelsNumericFormat(a, spec.labelNumFormat[a],
                                                  spec.labelNumPrecision[a],
                                                  spec.axisFormulas.value(a));
+                    dstG->setAutoLabelDigits(a, spec.labelAutoDigits[a]);
                     if (!labelsOn) // hidden numbers stay hidden
                         dstG->plotWidget()->axisScaleDraw(a)->enableComponent(
                                 QwtAbstractScaleDraw::Labels, false);

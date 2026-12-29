@@ -197,9 +197,23 @@ void PlotWizard::changeColumnsList(const QString &table)
     setColumnsListBoxContents(newList);
 }
 
+bool PlotWizard::otherWorksheet()
+{
+    // The columns of a curve are looked up in the worksheet that its entry begins with.
+    const QString text = plotAssociations->currentItem()->text();
+    if (text.startsWith(boxTables->currentText() + ": "))
+        return false;
+    SafeModal::warning(this, tr("Error"),
+                       tr("All columns of a curve must come from one worksheet. This curve uses "
+                          "\"%1\": choose that worksheet or add a new curve.")
+                               .arg(text.left(text.indexOf(": "))));
+    return true;
+}
+
 void PlotWizard::addXCol()
 {
-    if (noCurves() || !columnsList->currentItem()) // the worksheet may have no columns
+    // the worksheet may have no columns
+    if (noCurves() || !columnsList->currentItem() || otherWorksheet())
         return;
 
     QString text = plotAssociations->currentItem()->text();
@@ -212,7 +226,8 @@ void PlotWizard::addXCol()
 
 void PlotWizard::addYCol()
 {
-    if (noCurves() || !columnsList->currentItem()) // the worksheet may have no columns
+    // the worksheet may have no columns
+    if (noCurves() || !columnsList->currentItem() || otherWorksheet())
         return;
 
     QString text = plotAssociations->currentItem()->text();
@@ -228,7 +243,8 @@ void PlotWizard::addYCol()
 
 void PlotWizard::addZCol()
 {
-    if (noCurves() || !columnsList->currentItem()) // the worksheet may have no columns
+    // the worksheet may have no columns
+    if (noCurves() || !columnsList->currentItem() || otherWorksheet())
         return;
 
     QString text = plotAssociations->currentItem()->text();
@@ -247,7 +263,8 @@ void PlotWizard::addZCol()
 
 void PlotWizard::addXErrCol()
 {
-    if (noCurves() || !columnsList->currentItem()) // the worksheet may have no columns
+    // the worksheet may have no columns
+    if (noCurves() || !columnsList->currentItem() || otherWorksheet())
         return;
 
     QString text = plotAssociations->currentItem()->text();
@@ -269,7 +286,8 @@ void PlotWizard::addXErrCol()
 
 void PlotWizard::addYErrCol()
 {
-    if (noCurves() || !columnsList->currentItem()) // the worksheet may have no columns
+    // the worksheet may have no columns
+    if (noCurves() || !columnsList->currentItem() || otherWorksheet())
         return;
 
     QString text = plotAssociations->currentItem()->text();

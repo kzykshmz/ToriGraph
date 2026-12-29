@@ -63,18 +63,21 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QGlyphRun>
 #include <QHash>
 #include <QImageWriter>
 #include <QLineEdit>
 #include <QPaintEngine>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QRawFont>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
 #include <QTextEdit>
+#include <QTextLayout>
 #include <QTimer>
 #include <QTransform>
 #include <QVariant>
@@ -1470,7 +1473,7 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
     }
 
     if (dataFront) {
-        emitSvgClip(true);
+        emitSvgClip(false); // these symbols stand out of the canvas
         drawEdgeDataSymbols(painter, rect, map, edgeInner);
     }
 
@@ -4841,6 +4844,45 @@ void Plot::setDisplayFontScale(double scale)
         canvas()->update();
 }
 
+namespace {
+//! QSvgGenerator names only the font that was asked for. The places of the text runs are computed
+//! with the fonts Qt takes for the characters that this one does not have (kana in Arial), so a
+//! text with such characters names them as well; a viewer with a wider font let the runs overlap.
+void nameSvgFallbackFonts(QString &xml)
+{
+    static const QRegularExpression kTextRx(
+            QStringLiteral("<text\\b[^>]*\\bfont-family=\"([^\"]+)\"[^>]*>([^<]*)</text>"));
+    QString out;
+    int lastPos = 0;
+    auto it = kTextRx.globalMatch(xml);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        const QString text = m.captured(2);
+        if (std::all_of(text.cbegin(), text.cend(), [](QChar c) { return c.unicode() < 0x80; }))
+            continue;
+        const QString family = m.captured(1);
+        QTextLayout layout(text, QFont(family));
+        layout.beginLayout();
+        layout.createLine();
+        layout.endLayout();
+        QStringList used { family };
+        for (const QGlyphRun &run : layout.glyphRuns()) {
+            const QString name = run.rawFont().familyName();
+            if (!name.isEmpty() && !used.contains(name, Qt::CaseInsensitive))
+                used << name;
+        }
+        if (used.size() < 2)
+            continue;
+        out += xml.midRef(lastPos, m.capturedEnd(1) - lastPos);
+        for (int i = 1; i < used.size(); ++i)
+            out += QStringLiteral(", '%1'").arg(used[i].toHtmlEscaped());
+        lastPos = m.capturedEnd(1);
+    }
+    if (lastPos > 0)
+        xml = out + xml.midRef(lastPos);
+}
+} // namespace
+
 void Plot::injectSvgClipPaths(QByteArray &svg)
 {
     if (svg.isEmpty())
@@ -4860,6 +4902,7 @@ void Plot::injectSvgClipPaths(QByteArray &svg)
         head.remove(kProfRx);
         xml.replace(svgPos, svgEnd - svgPos, head);
     }
+    nameSvgFallbackFonts(xml);
 
     static const QRegularExpression kSentinelRx(QStringLiteral(
             "<g\\b([^>]*)fill=\"#(010203|010204)\"([^>]*)>\\s*<rect\\b([^>]*)/>\\s*</g>"));

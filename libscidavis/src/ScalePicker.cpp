@@ -628,16 +628,23 @@ ScalePicker::ScaleEndZone ScalePicker::hitTestNumericEndZone(const QwtScaleWidge
     if (!scale || titleRect(scale).contains(pos) || !scaleRect(scale).contains(pos))
         return ScaleEndZone::None;
 
-    const int axisId = Plot::scaleAlignmentToAxis(scale->alignment());
+    int axisId = Plot::scaleAlignmentToAxis(scale->alignment());
     if (axisId < 0 || axisId >= QwtPlot::axisCnt)
         return ScaleEndZone::None;
-    if (outAxisId)
-        *outAxisId = axisId;
 
     Graph *g = const_cast<ScalePicker *>(this)->graph();
     Plot *p = dynamic_cast<Plot *>(const_cast<ScalePicker *>(this)->plot());
     if (!g || !p)
         return ScaleEndZone::None;
+    // As for the wheel and the drag: the ticks opposite the numbers show the scale of the axis
+    // with the numbers.
+    const int primaryId = (axisId == QwtPlot::xTop)
+            ? QwtPlot::xBottom
+            : ((axisId == QwtPlot::yRight) ? QwtPlot::yLeft : -1);
+    if (primaryId >= 0 && p->isMirrorOppositeAxis(primaryId, axisId))
+        axisId = primaryId;
+    if (outAxisId)
+        *outAxisId = axisId;
 
     const QList<Graph::AxisType> types = g->axesType();
     if (axisId < types.size() && types[axisId] != Graph::AxisType::Numeric)
@@ -706,7 +713,8 @@ void ScalePicker::openInlineScaleEditor(QwtScaleWidget *scale, int axisId, bool 
     const double rawMax = std::max(scDiv->lowerBound(), scDiv->upperBound());
     const double targetRaw = editMaxEnd ? rawMax : rawMin;
 
-    const ScaleDraw *scDraw = dynamic_cast<const ScaleDraw *>(scale->scaleDraw());
+    // axisId is the axis with the numbers when scale is the one opposite to it
+    const ScaleDraw *scDraw = dynamic_cast<const ScaleDraw *>(p->axisScaleDraw(axisId));
     const double divFactor = (scDraw && std::isfinite(scDraw->divideByFactor())
                               && std::fabs(scDraw->divideByFactor()) > 1e-300)
             ? scDraw->divideByFactor()
@@ -829,7 +837,7 @@ bool ScalePicker::commitInlineScaleEditor(bool openOppositeEnd)
     double enteredDisp = 0.0;
     const bool ok = AsciiTableImportFilter::parseCellNumber(txt, enteredDisp);
 
-    const ScaleDraw *scDraw = dynamic_cast<const ScaleDraw *>(sc->scaleDraw());
+    const ScaleDraw *scDraw = dynamic_cast<const ScaleDraw *>(p->axisScaleDraw(axisId));
     const double divFactor = (scDraw && std::isfinite(scDraw->divideByFactor())
                               && std::fabs(scDraw->divideByFactor()) > 1e-300)
             ? scDraw->divideByFactor()

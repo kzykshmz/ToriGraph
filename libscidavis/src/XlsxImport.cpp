@@ -137,22 +137,30 @@ bool typeEndsWith(const QString &type, const char *suffix)
     return type.endsWith(QLatin1String(suffix), Qt::CaseInsensitive);
 }
 
-// Characters that XML cannot hold are written as _xHHHH_, most often _x000D_ for the carriage
-// return in a cell with a line break typed in Windows; the break itself is a line feed here.
-QString decodeEscapes(QString text)
+// Characters that XML cannot hold, or would change, are written as _xHHHH_ in the texts of a
+// workbook (ST_Xstring): "_x000D_" is a carriage return, "_x005F_" an underscore. Line ends become
+// "\n" as everywhere else in XML.
+QString unescapedText(QString text)
 {
+    static const QRegularExpression code(QStringLiteral("_x([0-9A-Fa-f]{4})_"));
     if (!text.contains(QLatin1String("_x")))
         return text;
-    static const QRegularExpression rx(QStringLiteral("_x([0-9A-Fa-f]{4})_"));
-    int pos = 0;
-    for (QRegularExpressionMatch m = rx.match(text); m.hasMatch(); m = rx.match(text, pos)) {
-        const ushort code = m.captured(1).toUShort(nullptr, 16);
-        const bool kept = code >= 0x20 || code == '\t' || code == '\n';
-        const QString c = kept ? QString(QChar(code)) : QString();
-        text.replace(m.capturedStart(), m.capturedLength(), c);
-        pos = m.capturedStart() + c.size(); // "_x005F_x000D_" is the text "_x000D_"
+    QString out;
+    int last = 0;
+    auto it = code.globalMatch(text);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        out += text.midRef(last, m.capturedStart() - last);
+        const ushort c = ushort(m.capturedRef(1).toUInt(nullptr, 16));
+        if (c >= 0x20 || c == '\t' || c == '\n' || c == '\r') // other control codes are dropped
+            out += QChar(c);
+        last = m.capturedEnd();
     }
-    return text;
+    if (last == 0)
+        return text;
+    out += text.midRef(last);
+    return out.replace(QLatin1String("\r\n"), QLatin1String("\n"))
+            .replace(QLatin1Char('\r'), QLatin1Char('\n'));
 }
 
 // Text of an <si> / <is> element: every <t>, phonetic guides (<rPh>, furigana) left out.
@@ -171,7 +179,7 @@ QString readRichText(QXmlStreamReader &r)
             break;
         }
     }
-    return decodeEscapes(text);
+    return unescapedText(text);
 }
 
 // Returns false (with `outErr` set) when the XML is malformed instead of silently handing
@@ -453,12 +461,12 @@ bool parseWorksheet(const QByteArray &xml, const QStringList &sharedStrings,
         } else if (type == QLatin1String("inlineStr")) {
             if (hasInline || hasValue) {
                 cell.type = Cell::Text;
-                cell.text = hasInline ? inlineText : decodeEscapes(valueText);
+                cell.text = hasInline ? inlineText : unescapedText(valueText);
             }
         } else if (type == QLatin1String("str")) {
             if (hasValue) {
                 cell.type = Cell::Text;
-                cell.text = decodeEscapes(valueText);
+                cell.text = unescapedText(valueText);
             }
         } else if (type == QLatin1String("b")) {
             if (hasValue) {

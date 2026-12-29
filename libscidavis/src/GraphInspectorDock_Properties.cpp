@@ -2139,10 +2139,14 @@ void GraphInspectorDock::applyTickFormatFromUi(int mergeId)
                 lg->setTickLabelTransform(axis, std::pow(10.0, 3 * si), lg->tickPrefix(axis), suffix);
             }
         }
-        if (prec < 0)
+        int autoDigits = precisionOnly ? -1 : lg->autoLabelDigits(axis);
+        if (prec < 0) { // "Auto"
             prec = format == Plot::Automatic ? 6 : qMax(2, lg->precisionForTicks(axis, format));
+            autoDigits = 2;
+        }
         const bool labelsOn = lg->hasTickLabelsOnAxis(axis);
         lg->setLabelsNumericFormat(axis, format, prec, lg->getAxesFormulas().value(axis));
+        lg->setAutoLabelDigits(axis, autoDigits);
         if (!labelsOn) // hidden numbers stay hidden
             lg->plotWidget()->axisScaleDraw(axis)->enableComponent(QwtAbstractScaleDraw::Labels, false);
         lg->replot();
