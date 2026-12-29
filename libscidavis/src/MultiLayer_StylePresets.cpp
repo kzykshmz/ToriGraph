@@ -1146,12 +1146,20 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 QwtScaleDiv newDiv =
                         newEng->divideScale(lo, hi, maj, maxMinInt, isLog ? 0.0 : step);
                 if (!isInset && !isLog && a == QwtPlot::xBottom && crowdedHorizTicks) {
+                    // One label gives no scale: at least two ticks stay, dates break into lines.
+                    while (step <= 0.0 && maj < 5
+                           && newDiv.ticks(QwtScaleDiv::MajorTick).size() < 2)
+                        newDiv = newEng->divideScale(lo, hi, ++maj, maxMinInt, 0.0);
                     while (maj > 2 && newDiv.ticks(QwtScaleDiv::MajorTick).size() >= 3
                            && measureTickListWidthPx(newDiv.ticks(QwtScaleDiv::MajorTick))
                                    > qRound(0.90 * double(estCanvasW))) {
+                        const QwtScaleDiv fewer =
+                                newEng->divideScale(lo, hi, maj - 1, maxMinInt, 0.0);
+                        if (fewer.ticks(QwtScaleDiv::MajorTick).size() < 2)
+                            break;
                         --maj;
                         step = 0.0;
-                        newDiv = newEng->divideScale(lo, hi, maj, maxMinInt, 0.0);
+                        newDiv = fewer;
                     }
                 }
                 if (!isLog && targetMinTicks == 1
@@ -1931,10 +1939,14 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         const double ySpan = yHi - yLo;
         if (!std::isfinite(ySpan) || ySpan <= 0.0)
             return false;
-        const double newLo = (botFrac > 0.0 && std::abs(yLo) > 1e-12 * ySpan)
-                ? (yLo - botFrac * ySpan)
-                : yLo;
-        const double newHi = yHi + topFrac * ySpan;
+        if (std::abs(yLo) <= 1e-12 * ySpan)
+            botFrac = 0.0;
+        const double left = gr->headroomLeft(QwtPlot::yLeft);
+        if (left < 0.02)
+            return false;
+        const double part = qMin(1.0, left / (topFrac + botFrac));
+        const double newLo = yLo - part * botFrac * ySpan;
+        const double newHi = yHi + part * topFrac * ySpan;
         gr->setScale(QwtPlot::yLeft, newLo, newHi, 0.0,
                      qMax(4, plt->axisMaxMajor(QwtPlot::yLeft)), 1, 0, false);
         gr->syncCustomAndWeibullAxes();
@@ -2077,9 +2089,24 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             for (Legend *mrk : callouts)
                 mrk->setVisible(true);
         }
+        Plot *plC = gr->plotWidget();
+        const int y = QwtPlot::yLeft;
         for (Legend *mrk : callouts) {
+            // More room does not help a box that has the legend or other boxes in its way: it
+            // gets the smallest range among those in which it covers clearly less.
+            const QwtScaleDiv yStart = *plC->axisScaleDiv(y);
+            const double startStep = gr->axisStep(y);
+            const int startMajor = plC->axisMaxMajor(y);
+            const int startMinor = plC->axisMaxMinor(y);
+            const bool startLocked = gr->isAxisUserLocked(y);
+            Legend *leg = autoLegendAllowed ? gr->legend() : nullptr;
+            const QFont startFont = leg ? leg->font() : QFont();
+            const int startColumns = leg ? leg->numColumns() : 1;
+            const QPointF startOrigin = leg ? QPointF(leg->xValue(), leg->yValue()) : QPointF();
             double cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
             int calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);
+            double leastCovered = cScore + calloutHits;
+            QwtScaleDiv yBest = yStart;
             for (int hPass = 0; hPass < 6 && (cScore >= 25.0 || calloutHits > 0); ++hPass) {
                 const QRect crNow = gr->plotWidget()->plotLayout()->canvasRect();
                 // an axis that starts at zero is not extended below it
@@ -2099,6 +2126,28 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                     cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
                     calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);
                 }
+                if (cScore + calloutHits < 0.9 * leastCovered) {
+                    leastCovered = cScore + calloutHits;
+                    yBest = *plC->axisScaleDiv(y);
+                }
+            }
+            if (*plC->axisScaleDiv(y) != yBest) {
+                const bool toStart = yBest == yStart;
+                gr->setScale(y, yBest.lowerBound(), yBest.upperBound(), toStart ? startStep : 0.0,
+                             toStart ? startMajor : qMax(4, startMajor),
+                             toStart ? startMinor : 1, 0, false);
+                if (leg && toStart) {
+                    leg->setFont(startFont);
+                    leg->setNumColumns(startColumns);
+                    leg->setOriginCoord(startOrigin.x(), startOrigin.y());
+                } else if (leg) {
+                    mrk->setVisible(false);
+                    gr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 6);
+                    mrk->setVisible(true);
+                }
+                GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
+                if (toStart)
+                    gr->setAxisUserLocked(y, startLocked);
             }
             gr->syncCustomAndWeibullAxes();
             gr->syncChildLinkedLayers();

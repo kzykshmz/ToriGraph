@@ -3698,6 +3698,36 @@ void Graph::setAutoScale()
     emit modifiedGraph();
 }
 
+double Graph::headroomLeft(int axis, double limit) const
+{
+    const QwtScaleDiv *div = d_plot->axisScaleDiv(axis);
+    const bool isX = (axis == QwtPlot::xBottom || axis == QwtPlot::xTop);
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (int i = 0; i < n_curves; ++i) {
+        const QwtPlotCurve *c = curve(i);
+        if (!c || !c->isVisible() || (isX ? c->xAxis() : c->yAxis()) != axis)
+            continue;
+        // The size of symbols grows with the scale in use, so it does not count.
+        const QwtDoubleRect r = c->symbol().style() == QwtSymbol::NoSymbol
+                ? c->boundingRect()
+                : c->QwtPlotCurve::boundingRect();
+        if (!r.isValid())
+            continue;
+        lo = qMin(lo, isX ? r.left() : r.top());
+        hi = qMax(hi, isX ? r.right() : r.bottom());
+    }
+    const double span = std::fabs(div->upperBound() - div->lowerBound());
+    if (!std::isfinite(lo) || !std::isfinite(hi) || !(span > 0.0))
+        return 0.0;
+    if (div->lowerBound() == 0.0 || div->upperBound() == 0.0) { // an axis that starts at zero
+        lo = qMin(lo, 0.0);
+        hi = qMax(hi, 0.0);
+    }
+    double step = 0.0;
+    QwtLinearScaleEngine().autoScale(d_plot->axisMaxMajor(axis), lo, hi, step);
+    return qMax(0.0, limit * (hi - lo) / span - 1.0);
+}
+
 bool Graph::hasAutomaticTicks(int axis) const
 {
     return axis >= 0 && axis < d_user_step.size() && d_user_step[axis] == 0.0

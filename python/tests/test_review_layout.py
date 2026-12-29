@@ -66,3 +66,40 @@ def test_auto_layout_leaves_top_and_right_following_the_data(tg_app: tg.Session)
     assert axes["x"]["max"] >= 330 and axes["y"]["max"] >= 50
     for follower, axis in (("top", "x"), ("right", "y")):
         assert [axes[follower][k] for k in ("min", "max")] == [axes[axis][k] for k in ("min", "max")]
+
+
+@pytest.mark.parametrize("preset", ["isij_85mm", "lab_slide_83mm"])
+@pytest.mark.parametrize("specimens", [2, 3])
+def test_result_boxes_do_not_blow_up_the_axes(
+    tg_app: tg.Session, preset: str, specimens: int
+) -> None:
+    """R14-labday-1: three boxes drew 554 MPa on an axis of 5e7, 330 times longer at each call."""
+    data: Dict[str, Any] = {}
+    for i in range(specimens):
+        strain = [0.02 * j * (1 + 0.1 * i) for j in range(600)]
+        data[f"e{i}"] = strain
+        data[f"s{i}"] = [
+            min(700 * e, 480 - 20 * i + 80 * (1 - 2.718 ** (-e / 3))) for e in strain
+        ]
+    t = tg_app.create_table(data)
+    g = tg_app.plot_xy(t, "e0", ["s0"], style="line")
+    for i in range(1, specimens):
+        g.add_curve(t, f"s{i}", x_col=f"e{i}", style="line")
+
+    def spans() -> Tuple[float, float]:
+        axes = g.info()["layers"][0]["axes"]
+        return tuple(axes[k]["max"] - axes[k]["min"] for k in ("x", "y"))  # type: ignore[return-value]
+
+    x0, y0 = spans()
+    for i in range(specimens):
+        g.analyze_tensile(curve=i)
+    g.apply_style_preset(preset)
+    seen = [spans()]
+    for _ in range(3):
+        g.auto_layout()
+        seen.append(spans())
+    g.apply_style_preset(preset)
+    seen.append(spans())
+    for x, y in seen:
+        assert x <= 3.3 * x0 and y <= 3.3 * y0, seen
+    assert seen[2] == seen[3], seen

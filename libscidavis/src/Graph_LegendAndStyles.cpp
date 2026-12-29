@@ -4702,6 +4702,8 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
                 scoreSkipsYLeftCurves = false;
                 headroomCanClear = (topFloor <= 12.0);
             }
+            // Every placement widens the axis anew, so there is a limit.
+            headroomCanClear = headroomCanClear && headroomLeft(QwtPlot::yLeft) >= 0.22;
             const QwtScaleDiv *yDiv = d_plot->axisScaleDiv(QwtPlot::yLeft);
             const QwtScaleEngine *yEng = d_plot->axisScaleEngine(QwtPlot::yLeft);
             if (headroomCanClear && !hasSpectrogram && yDiv && yEng
