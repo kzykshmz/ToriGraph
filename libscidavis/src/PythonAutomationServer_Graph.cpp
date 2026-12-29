@@ -2596,13 +2596,16 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         const double yHi = ysd->upperBound();
                         const double ySpan = yHi - yLo;
                         if (std::isfinite(ySpan) && ySpan > 0.0) {
-                            const double newLo = (botFrac > 0.0 && std::abs(yLo) > 1e-12 * ySpan)
-                                    ? (yLo - botFrac * ySpan)
-                                    : yLo;
-                            g->setScale(QwtPlot::yLeft, newLo, yHi + frac * ySpan, 0.0,
-                                        std::max(4, plt->axisMaxMajor(QwtPlot::yLeft)), 1, 0,
-                                        false);
-                            added = true;
+                            const double bottom = std::abs(yLo) > 1e-12 * ySpan ? botFrac : 0.0;
+                            const double left = g->headroomLeft(QwtPlot::yLeft);
+                            const double part = std::min(1.0, left / (frac + bottom));
+                            if (left >= 0.02) {
+                                g->setScale(QwtPlot::yLeft, yLo - part * bottom * ySpan,
+                                            yHi + part * frac * ySpan, 0.0,
+                                            std::max(4, plt->axisMaxMajor(QwtPlot::yLeft)), 1, 0,
+                                            false);
+                                added = true;
+                            }
                         }
                     }
                     if (plt->axisEnabled(QwtPlot::yRight)) {
@@ -2626,8 +2629,10 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             const double yrLo = yrsd->lowerBound();
                             const double yrHi = yrsd->upperBound();
                             const double yrSpan = yrHi - yrLo;
-                            if (std::isfinite(yrSpan) && yrSpan > 0.0) {
-                                g->setScale(QwtPlot::yRight, yrLo, yrHi + frac * yrSpan, 0.0,
+                            const double left = g->headroomLeft(QwtPlot::yRight);
+                            if (std::isfinite(yrSpan) && yrSpan > 0.0 && left >= 0.02) {
+                                g->setScale(QwtPlot::yRight, yrLo,
+                                            yrHi + std::min(frac, left) * yrSpan, 0.0,
                                             std::max(4, plt->axisMaxMajor(QwtPlot::yRight)), 1, 0,
                                             false);
                                 added = true;
@@ -3232,10 +3237,14 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             const double xSpan = xHi - xLo;
                             if (!std::isfinite(xSpan) || xSpan <= 0.0)
                                 return false;
+                            const double left = g->headroomLeft(QwtPlot::xBottom, 1.3);
+                            if (left < 0.02)
+                                return false;
+                            const double part = std::min(1.0, left / (leftFrac + rightFrac));
                             const double newLo = (leftFrac > 0.0 && std::abs(xLo) > 1e-12 * xSpan)
-                                    ? (xLo - leftFrac * xSpan)
+                                    ? (xLo - part * leftFrac * xSpan)
                                     : xLo;
-                            const double newHi = xHi + rightFrac * xSpan;
+                            const double newHi = xHi + part * rightFrac * xSpan;
                             if (newLo == xLo && newHi == xHi)
                                 return false;
                             g->setScale(QwtPlot::xBottom, newLo, newHi, 0.0,
@@ -3248,6 +3257,32 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                     cg->replot();
                             }
                             return true;
+                        };
+
+                        // Room that does not make the overlap clearly smaller is given back below.
+                        struct AxisRange
+                        {
+                            int axis;
+                            QwtScaleDiv div;
+                            double step;
+                            int major, minor;
+                            bool locked;
+                        };
+                        const auto currentRanges = [&]() {
+                            QVector<AxisRange> r;
+                            for (int a : { QwtPlot::yLeft, QwtPlot::yRight, QwtPlot::xBottom })
+                                r.append({ a, *plt->axisScaleDiv(a), g->axisStep(a),
+                                           plt->axisMaxMajor(a), plt->axisMaxMinor(a),
+                                           g->isAxisUserLocked(a) });
+                            return r;
+                        };
+                        QVector<AxisRange> bestRanges = currentRanges();
+                        int fewestHits = bestHits;
+                        const auto noteRanges = [&]() {
+                            if (bestHits < 0.9 * fewestHits) {
+                                fewestHits = bestHits;
+                                bestRanges = currentRanges();
+                            }
                         };
 
                         // Dual-Y / dense canvas / tall XRD peak headroom escalation
@@ -3264,6 +3299,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                 actionsTaken.append(
                                         QStringLiteral("Added Y-axis headroom on layer %1 for callout clearance")
                                                 .arg(li));
+                                noteRanges();
                             }
                         }
 
@@ -3295,6 +3331,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                         QStringLiteral("Reduced text callout font to %1 pt on layer %2 for clearance")
                                                 .arg(curPt, 0, 'f', 1)
                                                 .arg(li));
+                                noteRanges();
                             }
                             for (int yr = 0; yr < 2 && bestHits > 0; ++yr) {
                                 if (!expandLinearYHeadroom(0.25, 0.24))
@@ -3306,6 +3343,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                 actionsTaken.append(
                                         QStringLiteral("Expanded Y-axis headroom on layer %1 after callout fit")
                                                 .arg(li));
+                                noteRanges();
                             }
                             if (bestHits > 0 && expandLinearXHeadroom(0.16, 0.08)) {
                                 refreshAfterHeadroom();
@@ -3315,7 +3353,32 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                 actionsTaken.append(
                                         QStringLiteral("Expanded X-axis headroom on layer %1 for callout clearance")
                                                 .arg(li));
+                                noteRanges();
                             }
+                        }
+                        bool gaveBack = false;
+                        for (const AxisRange &r : bestRanges) {
+                            const QwtScaleDiv *now = plt->axisScaleDiv(r.axis);
+                            if (now->lowerBound() == r.div.lowerBound()
+                                && now->upperBound() == r.div.upperBound())
+                                continue;
+                            // the frame line on the right follows the left axis by itself
+                            if (r.axis == QwtPlot::yRight && !plt->hasVisibleItemOnAxis(r.axis))
+                                continue;
+                            g->setScale(r.axis, r.div.lowerBound(), r.div.upperBound(), r.step,
+                                        r.major, r.minor, 0, false);
+                            gaveBack = true;
+                        }
+                        if (gaveBack) {
+                            refreshAfterHeadroom();
+                            searchCalloutPocket(bestOrigin, bestHits, !isPinnedX);
+                            if (bestHits > 0)
+                                tryJointLegendCallout(bestOrigin, bestHits);
+                            for (const AxisRange &r : bestRanges)
+                                g->setAxisUserLocked(r.axis, r.locked);
+                            actionsTaken.append(
+                                    QStringLiteral("Gave back axis headroom on layer %1 that did not clear the callout")
+                                            .arg(li));
                         }
 
                         if (bestOrigin != curRect.topLeft()) {

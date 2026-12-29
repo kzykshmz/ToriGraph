@@ -502,6 +502,10 @@ public slots:
     void setScale(int axis, double start, double end, double step = 0.0, int majorTicks = 5,
                   int minorTicks = 5, int type = 0, bool inverted = false);
     double axisStep(int axis) { return d_user_step[axis]; };
+    //! How much automatic layout may still widen a linear axis to make room for the legend and
+    //! result boxes, as a share of its range: up to `limit` times the range that the data ask
+    //! for, however many boxes there are and however often the layout runs.
+    double headroomLeft(int axis, double limit = 3.25) const;
     //! The major ticks follow from the range and the max-major count (no step set, no ticks of
     //! their own).
     bool hasAutomaticTicks(int axis) const;

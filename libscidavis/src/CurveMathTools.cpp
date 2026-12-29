@@ -2835,6 +2835,8 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
                 const int origMaj = pw->axisMaxMajor(QwtPlot::yLeft);
                 const int origMin = pw->axisMaxMinor(QwtPlot::yLeft);
                 const double origStep = g->axisStep(QwtPlot::yLeft);
+                // the boxes placed before have widened the axis, too
+                const double limitHi = yHi + g->headroomLeft(QwtPlot::yLeft) * ySpan;
                 const bool wasLocked = g->isAxisUserLocked(QwtPlot::yLeft);
                 const QVariant savedLegAnc = pw->property("_toriLegendAnchor");
                 const double savedLegX = mainLeg ? mainLeg->xValue() : 0.0;
@@ -2874,7 +2876,7 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
                             ? std::ceil((rawTarget - 1e-9 * ySpan) / step) * step
                             : yLo + std::ceil((rawTarget - yLo - 1e-9 * ySpan) / step) * step;
                     if (snapped > yHi + 1e-4 * ySpan && snapped <= yLo + 2.25 * ySpan
-                        && snapped <= maxYHigh) {
+                        && snapped <= maxYHigh && snapped <= limitHi) {
                         bool dup = false;
                         for (double existing : rawCands) {
                             if (std::fabs(existing - snapped) <= 1e-6 * step) {
