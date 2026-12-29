@@ -1617,6 +1617,23 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
         }
     }
 
+    // --- 232ak: the unit in the name of a temperature column (R11-regr10-1) ---
+    {
+        Column c(QStringLiteral("T"), SciDAVis::ColumnMode::Numeric);
+        const auto unitOf = [&c](const char *name, const char *unit = "") {
+            c.setName(QString::fromUtf8(name));
+            c.setUnits(QString::fromUtf8(unit));
+            return CurveMathTools::temperatureUnitOf(&c);
+        };
+        for (const char *name : { "Tp (K)", "Tp / K", "T/K", "T [K]", "T (Kelvin)", "T（K）", "T ／ K" })
+            check232(unitOf(name) == 0, (QByteArray("ak: kelvin in ") + name).constData());
+        for (const char *name : { "Tp (C)", "T / C", "T [C]", "T (°C)", "T (℃)", "T_degC" })
+            check232(unitOf(name) == 1, (QByteArray("ak: Celsius in ") + name).constData());
+        for (const char *name : { "C", "K", "T_C", "T_K", "T C", "1/K", "1000 / K", "Rate (K/min)", "(1/K)", "T (k)" })
+            check232(unitOf(name) == -1, (QByteArray("ak: no unit in ") + name).constData());
+        check232(unitOf("Tp (C)", "K") == 0 && unitOf("Tp (K)", "°C") == 1, "ak: the unit goes first");
+    }
+
     // --- 232al: a curve that reads the numbers of text columns (R11-mistakes-2, R11-masks-4) ---
     {
         Table *t = mw->newHiddenTable(5, 3, QStringLiteral("text232"));

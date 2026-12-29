@@ -204,6 +204,16 @@ namespace {
 bool temperatureIsCelsius(const QJsonObject &params, const Column *tempColumn, bool fallback)
 {
     const int unit = CurveMathTools::temperatureUnitOf(tempColumn);
+    const auto given = [&params](const QString &key) {
+        return params.contains(key) && !params.value(key).isNull();
+    };
+    if (tempColumn && unit < 0 && !given(QStringLiteral("temp_in_celsius"))
+        && !given(QStringLiteral("celsius"))) {
+        warnInAnswer(QStringLiteral("Column '%1' does not tell its unit: its temperatures were taken "
+                                    "as %2. Set temp_in_celsius, or give the column a unit.")
+                             .arg(tempColumn->name(), fallback ? QStringLiteral("degrees Celsius")
+                                                               : QStringLiteral("kelvin")));
+    }
     return optionalJsonBool(params, QStringLiteral("temp_in_celsius"),
                             optionalJsonBool(params, QStringLiteral("celsius"),
                                              unit < 0 ? fallback : unit == 1));

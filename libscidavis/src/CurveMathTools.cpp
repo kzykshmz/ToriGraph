@@ -9757,6 +9757,16 @@ int CurveMathTools::temperatureUnitOf(const Column *col)
     if (unit.compare(QLatin1String("K"), Qt::CaseInsensitive) == 0
         || unit.compare(QLatin1String("Kelvin"), Qt::CaseInsensitive) == 0)
         return 0;
+    // A unit in brackets or after a slash at the end of the name: "Tp (K)", "T / K", "T [C]".
+    // A letter alone is none ("Tp_K", "T C" may be sample names), nor is that of "1/K".
+    static const QRegularExpression unitAtEnd(QString::fromUtf8(
+            "(?:[(\\[（［]\\s*(K|[Kk]elvin|C)\\s*[)\\]）］]"
+            "|(?<![\\d\\s])\\s*[/／]\\s*(K|[Kk]elvin|C))\\s*$"));
+    for (const QString &name : { col->longName(), col->name() }) {
+        const QRegularExpressionMatch m = unitAtEnd.match(name);
+        if (unit.isEmpty() && m.hasMatch())
+            return m.captured(m.lastCapturedIndex()) == QLatin1String("C") ? 1 : 0;
+    }
     const QString text = unit + QLatin1Char(' ') + col->longName() + QLatin1Char(' ')
             + col->comment().section(QLatin1Char('\n'), 0, 0) + QLatin1Char(' ') + col->name();
     const bool celsius = unit.compare(QLatin1String("C"), Qt::CaseInsensitive) == 0
@@ -10033,16 +10043,10 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         for (Table *ft : selTabs) {
             const int cCenter = findColumnByHeader(ft, "Center", "MultiPeakFit");
             if (cCenter >= 0 && ft->column(cCenter)) {
-                const QString u = ft->column(cCenter)->units().trimmed();
-                if (u.compare(QLatin1String("K"), Qt::CaseInsensitive) == 0
-                    || u.compare(QLatin1String("Kelvin"), Qt::CaseInsensitive) == 0) {
-                    chkTempC->setChecked(false);
-                    chkTopC->setChecked(false);
-                    break;
-                } else if (u.contains(QString::fromUtf8("°C"), Qt::CaseInsensitive)
-                           || u.contains(QString::fromUtf8("℃"))) {
-                    chkTempC->setChecked(true);
-                    chkTopC->setChecked(true);
+                const int unit = temperatureUnitOf(ft->column(cCenter));
+                if (unit >= 0) {
+                    chkTempC->setChecked(unit == 1);
+                    chkTopC->setChecked(unit == 1);
                     break;
                 }
             }
@@ -10108,22 +10112,12 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
         }
         if (!col)
             return false;
-        const QString u0 = col->units().trimmed();
-        if (u0.compare(QLatin1String("K"), Qt::CaseInsensitive) == 0
-            || u0.compare(QLatin1String("Kelvin"), Qt::CaseInsensitive) == 0) {
-            chkTempC->setChecked(false);
-            chkTopC->setChecked(false);
-            return true;
+        const int unit = temperatureUnitOf(col);
+        if (unit >= 0) {
+            chkTempC->setChecked(unit == 1);
+            chkTopC->setChecked(unit == 1);
         }
-        if (u0.contains(QString::fromUtf8("°C"), Qt::CaseInsensitive)
-            || u0.contains(QString::fromUtf8("℃"))
-            || u0.compare(QLatin1String("C"), Qt::CaseInsensitive) == 0
-            || u0.compare(QLatin1String("degC"), Qt::CaseInsensitive) == 0) {
-            chkTempC->setChecked(true);
-            chkTopC->setChecked(true);
-            return true;
-        }
-        return false;
+        return unit >= 0;
     };
 
     // The heating rates of the TDS columns follow the selection until the user types some.
