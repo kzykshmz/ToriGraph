@@ -16,21 +16,17 @@ ImageChops = pytest.importorskip("PIL.ImageChops")
 
 
 def _has_graphics_driver() -> bool:
-    """False if Windows has only its own display drivers, whose OpenGL is that of 1996."""
-    import ctypes
-    from ctypes import wintypes
+    """False if no display adapter brings an OpenGL driver: Windows' own OpenGL is that of 1996."""
+    import winreg
 
-    class Device(ctypes.Structure):
-        _fields_ = [("cb", wintypes.DWORD), ("name", wintypes.WCHAR * 32),
-                    ("text", wintypes.WCHAR * 128), ("flags", wintypes.DWORD),
-                    ("id", wintypes.WCHAR * 128), ("key", wintypes.WCHAR * 128)]
-
-    dev, i = Device(), 0
-    dev.cb = ctypes.sizeof(dev)
-    while ctypes.windll.user32.EnumDisplayDevicesW(None, i, ctypes.byref(dev), 0):
-        if dev.flags & 1 and not dev.text.startswith("Microsoft"):  # part of the desktop
-            return True
-        i += 1
+    path = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+    for i in range(16):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"{path}\{i:04d}") as key:
+                if winreg.QueryValueEx(key, "OpenGLDriverName")[0]:
+                    return True
+        except OSError:  # no such adapter, or none of its own
+            continue
     return False
 
 
