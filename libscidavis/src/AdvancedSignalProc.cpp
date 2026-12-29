@@ -330,6 +330,15 @@ void attachSignalResultToSource(Graph *g, QwtPlotCurve *result, const QString &c
     CurveMathTools::attachToSourceAxes(g, result, resolveSignalCurve(g, curveTitle));
 }
 
+// The time axis of a spectrogram of a curve over dates shows dates, as the graph of the curve.
+void copyDateAxis(Graph *source, const QString &curveTitle, Graph *map)
+{
+    const QwtPlotCurve *c = resolveSignalCurve(source, curveTitle);
+    if (c && source->axesType()[c->xAxis()] == Graph::AxisType::DateTime)
+        map->setLabelsDateTimeFormat(QwtPlot::xBottom, Graph::AxisType::DateTime,
+                                     source->axisFormatInfo(c->xAxis()));
+}
+
 // What extractUniformSignal() did to the input (sorting, duplicate merging, resampling).
 // Single GUI thread: read it right after the extraction call.
 QString s_lastSignalPrepNote;
@@ -1883,6 +1892,7 @@ Matrix *AdvancedSignalProc::computeSTFT(ApplicationWindow *app, Graph *g,
         if (ml && ml->activeGraph()) {
             ml->activeGraph()->setXAxisTitle(trSig("Time"));
             ml->activeGraph()->setYAxisTitle(trSig("Frequency (Hz)"));
+            copyDateAxis(g, curveTitle, ml->activeGraph());
             ml->activeGraph()->replot();
         }
     }
@@ -2060,6 +2070,7 @@ Matrix *AdvancedSignalProc::waveletCWT(ApplicationWindow *app, Graph *g,
             ml->activeGraph()->setXAxisTitle(trSig("Time"));
             ml->activeGraph()->setYAxisTitle(QStringLiteral("log<sub>2</sub>(")
                                              + trSig("Wavelet Scale") + QStringLiteral(")"));
+            copyDateAxis(g, curveTitle, ml->activeGraph());
             ml->activeGraph()->replot();
         }
     }

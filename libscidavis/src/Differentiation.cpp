@@ -234,12 +234,17 @@ void Differentiation::output()
     QString xLongName;
     QString xUnits;
     QString yUnits;
+    const Column *dateX = nullptr;
 
     if (DataCurve *dc = curveAlive ? dynamic_cast<DataCurve *>(d_curve) : nullptr) {
         if (Table *srcTbl = dc->table()) {
             Column *srcX = srcTbl->column(dc->xColumnName());
             Column *srcY = srcTbl->column(dc->yColumnName());
+            if (dc->type() == Graph::HorizontalBars) // their X is the value column
+                std::swap(srcX, srcY);
             if (srcX) {
+                if (srcX->columnMode() == SciDAVis::ColumnMode::DateTime)
+                    dateX = srcX;
                 const QString ln = srcX->longName().trimmed();
                 xLongName = ln.isEmpty() ? srcX->name() : ln;
                 xUnits = srcX->units().trimmed();
@@ -312,9 +317,13 @@ void Differentiation::output()
         return;
     }
 
+    if (dateX) { // d_x are days: show the dates again, the slope is per day
+        RecalcManager::copySourceXColumn(dateX, xCol, d_x);
+        xUnits = QStringLiteral("d");
+    }
     if (!xLongName.isEmpty())
         xCol->setLongName(xLongName);
-    if (!xUnits.isEmpty())
+    if (!xUnits.isEmpty() && !dateX)
         xCol->setUnits(xUnits);
     yCol->setLongName(derivLabel);
     yCol->setComment(derivLabel);
@@ -322,6 +331,8 @@ void Differentiation::output()
         yCol->setUnits(yUnits);
     else if (!yUnits.isEmpty() && !xUnits.isEmpty())
         yCol->setUnits(QStringLiteral("%1 / %2").arg(yUnits, xUnits));
+    else if (dateX)
+        yCol->setUnits(QStringLiteral("1/d"));
 
     if (auto *d2sX = qobject_cast<Double2StringFilter *>(xCol->outputFilter())) {
         d2sX->setNumericFormat('g');

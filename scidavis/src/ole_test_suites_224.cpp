@@ -13,6 +13,7 @@
 #include "Convolution.h"
 #include "Correlation.h"
 #include "CurveMathTools.h"
+#include "Differentiation.h"
 #include "ExtraPlotTypes.h"
 #include "FFT.h"
 #include "FFTDialog.h"
@@ -27,6 +28,7 @@
 #include "TranslateCurveTool.h"
 #include "core/Project.h"
 #include "core/column/Column.h"
+#include "core/datatypes/DateTime2StringFilter.h"
 #include "lib/XmlStreamReader.h"
 #include "matrix/future_Matrix.h"
 
@@ -245,6 +247,19 @@ PeakDialog224 peakDialog224(ApplicationWindow *mw, const QString &name, double x
     qApp->setProperty("torigraph_noninteractive", true);
     return out;
 }
+// The window of type W that run() adds (the newest one), or null.
+template<class W, class Run>
+W *made224(ApplicationWindow *mw, const Run &run)
+{
+    const QList<MyWidget *> before = mw->windowsList();
+    run();
+    W *found = nullptr;
+    for (MyWidget *w : mw->windowsList())
+        if (W *is = before.contains(w) ? nullptr : qobject_cast<W *>(w))
+            found = is;
+    return found;
+}
+
 } // namespace
 
 int runSuite224ReviewSignalMath(ApplicationWindow *mw)
@@ -833,6 +848,59 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
         stack->undo();
         stack->clear();
         check224(u->valueAt(4) == 1.0, "224l: the cells without the undo history");
+    }
+
+    // 224n: the derivative of a curve over dates keeps the dates, and its unit names the day.
+    {
+        const int n = 60;
+        Table *t = table224(mw, "S224Date", { "X", "Y" }, n, { {}, {} });
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::DateTime);
+        static_cast<DateTime2StringFilter *>(t->column(0)->outputFilter())
+                ->setFormat("yyyy/MM/dd hh:mm");
+        t->column(0)->setLongName("Time");
+        t->column(1)->setUnits(QString::fromUtf8("\xC2\xB0" "C"));
+        const QDateTime t0(QDate(2026, 12, 21), QTime(9, 0));
+        for (int i = 0; i < n; ++i) {
+            t->column(0)->setDateTimeAt(i, t0.addSecs(60 * i));
+            t->column(1)->setValueAt(i, 25.0 + 5.0 * i); // 5 K/min = 7200 K/d
+        }
+        const auto derivative = [&](Graph *g, Graph **out) {
+            Table *res = nullptr;
+            MultiLayer *ml = made224<MultiLayer>(mw, [&]() {
+                res = made224<Table>(mw, [&]() {
+                    Differentiation diff(mw, g, t->name() + "_Y");
+                    diff.setSilent(true);
+                    diff.run();
+                });
+            });
+            *out = ml ? ml->activeGraph() : nullptr;
+            return res;
+        };
+        Graph *g = plot224(mw, t, "Y"), *dg = nullptr;
+        Table *res = derivative(g, &dg);
+        check224(res && res->column(0)->columnMode() == SciDAVis::ColumnMode::DateTime
+                         && res->column(0)->dateTimeAt(7) == t->column(0)->dateTimeAt(7)
+                         && res->text(7, 0) == t->text(7, 0),
+                 "224n: dates in the result table");
+        check224(res && std::fabs(res->cell(30, 1) - 7200.0) < 1e-2, "224n: slope per day");
+        check224(res && res->column(1)->units() == QString::fromUtf8("\xC2\xB0" "C / d"),
+                 "224n: unit of the slope");
+        check224(dg && dg->axesType()[QwtPlot::xBottom] == Graph::AxisType::DateTime
+                         && dg->axisFormatInfo(QwtPlot::xBottom)
+                                 == g->axisFormatInfo(QwtPlot::xBottom),
+                 "224n: date axis of the derivative");
+        t->column(1)->setUnits(QString());
+        res = derivative(g, &dg);
+        check224(res && res->column(1)->units() == "1/d", "224n: unit without a unit of Y");
+
+        // Horizontal bars: the abscissa of the curve is the value column, not the dates.
+        t->setColPlotDesignation(0, SciDAVis::X);
+        MultiLayer *bars = mw->multilayerPlot(t, QStringList() << (t->name() + "_Y"),
+                                              Graph::HorizontalBars);
+        res = bars ? derivative(bars->activeGraph(), &dg) : nullptr;
+        check224(res && res->column(0)->columnMode() == SciDAVis::ColumnMode::Numeric
+                         && res->cell(7, 0) == 60.0,
+                 "224n: derivative of horizontal bars");
     }
 
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
