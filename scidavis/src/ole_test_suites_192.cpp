@@ -439,6 +439,21 @@ int runSuite192Graph3DFramingAndExport(ApplicationWindow * /*mw*/)
                 g3b->setAxesLabels(QStringList{ QStringLiteral("Row"), QStringLiteral("Col"),
                                                 QStringLiteral("Height") });
                 g3b->setRotation(30.0, 0.0, 40.0);
+                // The range of the data: bars have 0 on their axis by themselves, which is a
+                // shorter label and another colour of the leftmost bar.
+                double zMin = mBars->cell(0, 0), zMax = zMin;
+                for (int r = 0; r < 8; ++r) {
+                    for (int c = 0; c < 8; ++c) {
+                        zMin = qMin(zMin, mBars->cell(r, c));
+                        zMax = qMax(zMax, mBars->cell(r, c));
+                    }
+                }
+                const QJsonObject range = rpc.call(
+                        QStringLiteral("graph.set_3d_options"),
+                        QJsonObject{ { QStringLiteral("graph"), QStringLiteral("G192Bars") },
+                                     { QStringLiteral("z_range"), QJsonArray{ zMin, zMax } } });
+                CHECK192(!range.contains(QStringLiteral("error")),
+                         "c: z_range failed: " << compact192(range));
                 verify3DExportsUnclipped(rpc, dir, QStringLiteral("G192Bars"),
                                          QStringLiteral("bars_z40"), 6);
 

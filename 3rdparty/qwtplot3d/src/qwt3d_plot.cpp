@@ -289,6 +289,14 @@ ParallelEpiped Plot3D::box() const
                           Triple(qMax(a.x, b.x), qMax(a.y, b.y), qMax(a.z, b.z)));
 }
 
+double Plot3D::barFoot() const
+{
+    const ParallelEpiped b = box();
+    if (coordinates_p.axes[Z1].isLogarithmic())
+        return b.minVertex.z;
+    return qBound(b.minVertex.z, 0.0, b.maxVertex.z);
+}
+
 Triple Plot3D::boxCenter() const
 {
     const Triple beg = coordinates_p.first();

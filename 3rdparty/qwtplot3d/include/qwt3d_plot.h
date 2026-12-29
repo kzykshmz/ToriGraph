@@ -101,6 +101,8 @@ public:
     Qwt3D::ParallelEpiped hull() const { return hull_; } //!< Returns rectangular hull
     //! Returns the box of the coordinate system, which the user may have given other limits than hull()
     Qwt3D::ParallelEpiped box() const;
+    //! Z where bars stand: 0 or the end of the axis next to it; on a logarithmic axis its lower end
+    double barFoot() const;
     //! Half the size of a mark in units of each axis; \a rel is relative to the diagonal of the box
     Qwt3D::Triple markRadius(double rel) const;
 

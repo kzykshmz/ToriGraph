@@ -355,6 +355,11 @@ void Axis::setScale(Scale *val)
     scale_ = qwt3d_ptr<Scale>(val);
 }
 
+bool Axis::isLogarithmic() const
+{
+    return dynamic_cast<const LogScale *>(scale_.operator->()) != nullptr;
+}
+
 /*!
   Sets one of the predefined scaling types.
   \warning Too small intervals in logarithmic scales lead to
