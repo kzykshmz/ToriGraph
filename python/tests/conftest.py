@@ -57,6 +57,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list) -> None:
             item.add_marker(pytest.mark.app)
 
 
+_shared_app: list = []
+
+
 @pytest.fixture(scope="session")
 def torigraph_exe() -> Path:
     exe = _find_exe()
@@ -69,7 +72,24 @@ def torigraph_exe() -> Path:
 def tg_app(torigraph_exe: Path) -> Iterator[tg.Session]:
     """One headless Japanese-UI ToriGraph session shared by every ``app`` test."""
     with tg.launch(exe_path=torigraph_exe, headless=True, language="ja") as app:
+        _shared_app.append(app)
         yield app
+        _shared_app.clear()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _start_with_an_empty_project() -> None:
+    """The windows of a thousand tests in one project make every save and open slow: on the CI
+    runner a project was not open again after two minutes, and all later tests failed with it."""
+    for app in _shared_app:
+        try:
+            app.new_project(force=True)
+        except tg.ToriGraphError:  # no answer in an earlier test: do not fail all later ones
+            try:
+                app.reconnect()
+                app.new_project(force=True)
+            except tg.ToriGraphError:
+                pass
 
 
 @pytest.fixture(scope="session")

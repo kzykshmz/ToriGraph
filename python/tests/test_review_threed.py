@@ -15,9 +15,30 @@ Image = pytest.importorskip("PIL.Image")
 ImageChops = pytest.importorskip("PIL.ImageChops")
 
 
+def _has_graphics_driver() -> bool:
+    """False if Windows has only its own display drivers, whose OpenGL is that of 1996."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Device(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("name", wintypes.WCHAR * 32),
+                    ("text", wintypes.WCHAR * 128), ("flags", wintypes.DWORD),
+                    ("id", wintypes.WCHAR * 128), ("key", wintypes.WCHAR * 128)]
+
+    dev, i = Device(), 0
+    dev.cb = ctypes.sizeof(dev)
+    while ctypes.windll.user32.EnumDisplayDevicesW(None, i, ctypes.byref(dev), 0):
+        if dev.flags & 1 and not dev.text.startswith("Microsoft"):  # part of the desktop
+            return True
+        i += 1
+    return False
+
+
 @pytest.fixture(scope="module")
 def driver(torigraph_exe: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[tg.Session]:
     """ToriGraph with the OpenGL driver of the machine, as users start it."""
+    if not _has_graphics_driver():
+        pytest.skip("no graphics driver here (virtual machine or remote desktop)")
     with pytest.MonkeyPatch.context() as env:
         env.delenv("QT_OPENGL", raising=False)
         env.delenv("QT_OPENGL_DLL", raising=False)

@@ -745,6 +745,19 @@ def test_text_angle_turns_the_text(fresh_app: tg.Session, tmp_path: Path) -> Non
     assert (tmp_path / "again.png").read_bytes() == (tmp_path / "T45.png").read_bytes()
 
 
+def _installed_fonts() -> str:
+    import winreg
+
+    names = []
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            with winreg.OpenKey(root, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") as key:
+                names += [winreg.EnumValue(key, i)[0] for i in range(winreg.QueryInfoKey(key)[1])]
+        except OSError:
+            pass
+    return "\n".join(names)
+
+
 def test_pdf_text_has_the_size_of_its_font(fresh_app: tg.Session, tmp_path: Path) -> None:
     """Qt scales embedded outlines by 1 / ascent: Arial came out 10 % too large, Courier New and
     MS Gothic 16-20 %, Yu Gothic UI 23 % too small."""
@@ -754,7 +767,10 @@ def test_pdf_text_has_the_size_of_its_font(fresh_app: tg.Session, tmp_path: Path
     # ascent in em; the text size written must be this part of the 40 pt (53.3 px) asked for
     ascents = {"Arial": 0.905, "Courier New": 0.833, "Times New Roman": 0.891, "Meiryo": 1.060,
                "MS Gothic": 0.859, "Yu Gothic UI": 1.079, "BIZ UDPGothic": 0.8795}
+    installed = _installed_fonts()
     for i, (family, ascent) in enumerate(ascents.items()):
+        if family not in installed:  # an English Windows has no Meiryo
+            continue
         g.add_text("HHH", x=0.1, y=0.0, font_size=40, font_family=family)
         path = tmp_path / f"f{i}.pdf"
         g.export(path)

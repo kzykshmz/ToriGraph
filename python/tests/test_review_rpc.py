@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ast
 import inspect
+import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -648,6 +650,22 @@ def test_execute_option_runs_a_python_script(
         [str(torigraph_exe), *options, str(script), "a", "b c"], capture_output=True, timeout=60
     )
     assert b"ran ['a', 'b c']" in res.stdout and res.returncode == 7
+
+
+def test_execute_option_skips_a_py_exe_in_scripts(torigraph_exe: Path, tmp_path: Path) -> None:
+    """micromamba leaves a py.exe that cannot start in the Scripts folder of an environment."""
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    scripts = tmp_path / "env" / "Scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy(system / "where.exe", scripts / "py.exe")
+    script = tmp_path / "s.py"
+    script.write_text("print('started')\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k.upper() != "TORIGRAPH_PYTHON_EXECUTABLE"}
+    env["PATH"] = os.pathsep.join([str(scripts), str(Path(sys.executable).parent), env["PATH"]])
+    res = subprocess.run(
+        [str(torigraph_exe), "--headless", "-x", str(script)], capture_output=True, timeout=60, env=env
+    )
+    assert b"started" in res.stdout and res.returncode == 0, res.stderr
 
 
 def test_execute_option_reports_a_failing_script(torigraph_exe: Path, tmp_path: Path) -> None:

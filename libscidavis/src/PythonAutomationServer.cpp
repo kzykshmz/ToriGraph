@@ -6572,6 +6572,11 @@ QString PythonAutomationServer::resolvePythonExecutable(bool *explicitInvalidOut
             if (hit.contains(QStringLiteral("WindowsApps"), Qt::CaseInsensitive)
                 && name != QStringLiteral("py"))
                 continue;
+            // The Python launcher is never in the Scripts folder of an environment: micromamba
+            // turns the "py.test" command of pytest into a "py.exe" there that cannot start.
+            if (name == QStringLiteral("py")
+                && QDir(dir).dirName().compare(QStringLiteral("Scripts"), Qt::CaseInsensitive) == 0)
+                continue;
             return hit;
         }
         return QString();

@@ -316,6 +316,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Signal results** have the new keys `frequency_unit` and `time_unit`. When X is not in seconds, the result columns are called `Frequency` and `InstFreq`, without `Hz`.
 - **With `--headless`**, a file that cannot be opened or an unknown option ends ToriGraph with exit code 2, and the script is not run. The same applies to a pipe name that is in use.
 - **`--run-python`**: `input()` no longer waits for ever, a missing Python is reported, and line ends of the output are no longer doubled.
+- **Scripts started by ToriGraph** (`-x`, script window) failed in a micromamba environment with pytest: a `py.exe` that cannot start was taken for the Python launcher.
 - **`import_csv()`** can now warn (`UserWarning`) about rows or cells that were left out.
 - **`fit_label`** names the fitted curve. Before, it could go to one of several peaks, or to the limit of a band when a graph got a second fit.
 - **`new_project(force=False)`** refuses in more cases: changes made by a script and renamed windows or folders now count as unsaved.
@@ -634,6 +635,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **信号処理の結果** に `frequency_unit` と `time_unit` が加わりました。X が秒でないとき、結果の列名は `Hz` の付かない `Frequency` と `InstFreq` になります。
 - **`--headless`** で、開けないファイルや知らないオプションを渡すと、スクリプトを実行せずに終了コード 2 で終わります。使用中のパイプ名も同じです。
 - **`--run-python`**：`input()` で止まったままにならず、Python が見つからないときは知らせます。出力の改行が二重になることもなくなりました。
+- **ToriGraph から起動するスクリプト**（`-x`、スクリプト画面）が、pytest の入った micromamba の環境で失敗していました。起動できない `py.exe` を、Python のランチャーと取り違えていました。
 - **`import_csv()`** は、省いた行やセルがあると警告（`UserWarning`）を出すことがあります。
 - **`fit_label`** の名前が、フィット曲線に付きます。以前は、複数のピークの 1 つや、2 回目のフィットの帯の線に付くことがありました。
 - **`new_project(force=False)`** が拒否する場合が増えます。スクリプトで行った変更と、ウィンドウやフォルダの名前の変更も、未保存として扱うためです。

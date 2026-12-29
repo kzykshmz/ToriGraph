@@ -234,6 +234,7 @@ def _z_range(app: tg.Session, g: tg.GraphProxy) -> List[float]:
 )
 def test_3d_bars_have_0_on_the_axis(tg_app: tg.Session, tmp_path: Path, z: List[float], want: Any) -> None:
     """R11-chartzoo-8: the bar of the smallest value had no height."""
+    tg_app.new_project(force=True)
     t = tg_app.create_table({"x": [1.0, 2, 3], "y": [1.0, 1, 1], "z": [float(v) for v in z]})
     own = [min(z), max(z)]
     g = tg_app.plot_3d_xyz(t, 0, 1, 2, style="bars")
