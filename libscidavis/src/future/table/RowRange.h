@@ -34,7 +34,9 @@ public:
 
     int first() const { return d_first; }
     int last() const { return d_last; }
-    bool isWhole() const { return d_first == 0 && d_last < 0; }
+    //! False for a range up to the end that starts at row 0 since the rows above it were removed:
+    //! their Undo and later insertions move it.
+    bool isWhole() const { return d_first == 0 && d_last < 0 && d_steps.isEmpty(); }
     bool isOf(const Table *table) const;
     //! Takes in the insertions and removals since the last call; true if the rows changed.
     bool follow();

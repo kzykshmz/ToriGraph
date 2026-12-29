@@ -541,6 +541,123 @@ void fallingSigmoid246(ApplicationWindow *w)
         check246(ok, QStringLiteral("246i: from %1 to %2: ").arg(p[0]).arg(p[1]) + found.join(' '));
     }
 }
+//! A link made by a worksheet tool, its result sheet and what the sheet shows.
+struct Tool246
+{
+    QString name;
+    int link;
+    QString sheet;
+    QString values;
+};
+
+//! Every worksheet tool of the Analysis menu on the rows \a from to the last one of \a t.
+QVector<Tool246> toolsToEnd246(ApplicationWindow *w, Table *t, int from)
+{
+    QVector<Tool246> out;
+    RecalcManager *rm = RecalcManager::instance(w);
+    for (int i = 0; i < 6; ++i) {
+        QScopedPointer<QDialog> d;
+        if (i == 0) {
+            d.reset(new LinearFitXDialog(w, nullptr, t, w));
+        } else if (i == 1) {
+            auto *poly = new PolynomFitDialog(w);
+            poly->setSourceTable(t);
+            d.reset(poly);
+        } else if (i == 2) {
+            auto *smooth = new SmoothCurveDialog(SmoothFilter::Average, w);
+            smooth->setSourceTable(t);
+            d.reset(smooth);
+        } else if (i == 3) {
+            auto *interp = new InterpolationDialog(w);
+            interp->setSourceTable(t);
+            d.reset(interp);
+        } else if (i == 4) {
+            d.reset(new IntegrationXDialog(w, nullptr, t, w));
+        } else {
+            d.reset(new DifferentiationXDialog(w, nullptr, t, w));
+        }
+        for (QSpinBox *s : d->findChildren<QSpinBox *>()) {
+            if (s->objectName().startsWith(QLatin1String("xfRowFromSpin_")))
+                s->setValue(from);
+        }
+        const QString name = d->windowTitle();
+        const QVector<int> before = rm->linkIds();
+        d->accept();
+        d.reset();
+        pump246(20);
+        const QVector<int> after = rm->linkIds();
+        check246(after.size() == before.size() + 1, "246j: no link: " + name);
+        if (after.size() != before.size() + 1)
+            continue;
+        Table *sheet = rm->linkResultTable(after.last());
+        check246(sheet && rm->linkParams(after.last()).value("endRow").toInt() == -1, "246j: rows of the link: " + name);
+        if (sheet)
+            out << Tool246{ name, after.last(), sheet->name(), values246(sheet) };
+    }
+    return out;
+}
+
+// 246j: a link on 'row n to the last one' stays with its data when all rows above it are removed;
+// one on the whole worksheet goes on meaning the whole worksheet
+void linkToEnd246(ApplicationWindow *w)
+{
+    RecalcManager *rm = RecalcManager::instance(w);
+    Table *t = table246(w, 20);
+    future::Table *ft = t->d_future_table;
+    const QVector<Tool246> tools = toolsToEnd246(w, t, 5);
+    const auto same = [&](const QString &what, int startRow, int touched) {
+        if (touched >= 0) // an edit (an Undo step) that starts a recalculation
+            t->setCell(touched, 1, t->cell(touched, 1));
+        pump246(20);
+        rm->recalculateAll();
+        pump246(20);
+        for (const Tool246 &tool : tools) {
+            const QString now = values246(w->table(tool.sheet));
+            check246(!now.isEmpty() && now == tool.values, "246j: " + what + tool.name + ": " + tool.values + " -> " + now);
+            const QVariantMap p = rm->linkParams(tool.link);
+            check246(p.value("startRow").toInt() == startRow && p.value("endRow").toInt() == -1,
+                     QStringLiteral("246j: %1%2: rows %3 to %4").arg(what, tool.name).arg(p.value("startRow").toInt()).arg(p.value("endRow").toInt()));
+        }
+    };
+    same("before: ", 4, 6);
+    ft->removeRows(0, 4);
+    same("rows above removed: ", 0, 2);
+    reopened246(w, "246j: ", [&](ApplicationWindow *back) {
+        Table *src = back->table(t->name());
+        src->setCell(2, 1, src->cell(2, 1));
+        pump246(20);
+        RecalcManager::instance(back)->recalculateAll();
+        pump246(20);
+        for (const Tool246 &tool : tools)
+            check246(values246(back->table(tool.sheet)) == tool.values,
+                     "246j: reopened: " + tool.name + ": " + values246(back->table(tool.sheet)));
+    });
+    ft->undoStack()->undo(); // the edit
+    ft->undoStack()->undo();
+    same("Undo: ", 4, -1);
+    ft->undoStack()->redo();
+    same("Redo: ", 0, -1);
+    same("Redo, edited: ", 0, 2);
+    ft->insertRows(0, 2);
+    t->setCell(0, 0, 90.0);
+    t->setCell(0, 1, 9.0);
+    same("rows inserted above: ", 2, 4);
+
+    Table *all = table246(w, 20);
+    const QVector<Tool246> whole = toolsToEnd246(w, all, 1);
+    all->d_future_table->insertRows(0, 1);
+    all->setCell(0, 0, 0.5);
+    all->setCell(0, 1, 9.0);
+    pump246(20);
+    rm->recalculateAll();
+    pump246(20);
+    for (const Tool246 &tool : whole) {
+        const QVariantMap p = rm->linkParams(tool.link);
+        check246(values246(w->table(tool.sheet)) != tool.values && p.value("startRow").toInt() == 0
+                         && p.value("endRow").toInt() == -1,
+                 "246j: whole worksheet: " + tool.name);
+    }
+}
 } // namespace
 
 int runSuite246ReviewAnalyses(ApplicationWindow *mw)
@@ -556,6 +673,7 @@ int runSuite246ReviewAnalyses(ApplicationWindow *mw)
             rowRangeGraphUndo246(win.w);
             rowStatistics246(win.w);
             fallingSigmoid246(win.w);
+            linkToEnd246(win.w);
         }
         worksheetLink246(win.w);
         fitColumns246(win.w);
