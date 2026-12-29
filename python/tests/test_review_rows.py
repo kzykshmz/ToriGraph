@@ -67,3 +67,21 @@ def test_hilbert_envelope_of_a_signal_with_an_offset(tg_app, offset):
         assert upper[i] == pytest.approx(offset + amp[i], abs=1.5)
         assert lower[i] == pytest.approx(offset - amp[i], abs=1.5)
         assert freq[i] == pytest.approx(1, abs=0.05)
+
+
+def test_xlsx_import_decodes_carriage_returns(tg_app, tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Load_x000D_\n(N)", "Note"])
+    ws.append([1, "a_x000D_\nb"])
+    ws.append([2, "c_x000D_"])
+    ws.append([3, "x_x005F_x000D_y_x0041_ _x00zz_"])
+    path = tmp_path / "cr.xlsx"
+    wb.save(path)
+    before = {w["name"] for w in tg_app.list_windows()}
+    tg_app.import_xlsx(path)
+    (name,) = [w["name"] for w in tg_app.list_windows() if w["name"] not in before]
+    table = tg_app.table(name)
+    assert "_x000D_" not in str(table.info()["columns"])
+    assert table.get_column(1) == ["a\nb", "c", "x_x000D_yA _x00zz_"]

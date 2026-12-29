@@ -137,6 +137,24 @@ bool typeEndsWith(const QString &type, const char *suffix)
     return type.endsWith(QLatin1String(suffix), Qt::CaseInsensitive);
 }
 
+// Characters that XML cannot hold are written as _xHHHH_, most often _x000D_ for the carriage
+// return in a cell with a line break typed in Windows; the break itself is a line feed here.
+QString decodeEscapes(QString text)
+{
+    if (!text.contains(QLatin1String("_x")))
+        return text;
+    static const QRegularExpression rx(QStringLiteral("_x([0-9A-Fa-f]{4})_"));
+    int pos = 0;
+    for (QRegularExpressionMatch m = rx.match(text); m.hasMatch(); m = rx.match(text, pos)) {
+        const ushort code = m.captured(1).toUShort(nullptr, 16);
+        const bool kept = code >= 0x20 || code == '\t' || code == '\n';
+        const QString c = kept ? QString(QChar(code)) : QString();
+        text.replace(m.capturedStart(), m.capturedLength(), c);
+        pos = m.capturedStart() + c.size(); // "_x005F_x000D_" is the text "_x000D_"
+    }
+    return text;
+}
+
 // Text of an <si> / <is> element: every <t>, phonetic guides (<rPh>, furigana) left out.
 QString readRichText(QXmlStreamReader &r)
 {
@@ -153,7 +171,7 @@ QString readRichText(QXmlStreamReader &r)
             break;
         }
     }
-    return text;
+    return decodeEscapes(text);
 }
 
 // Returns false (with `outErr` set) when the XML is malformed instead of silently handing
@@ -435,12 +453,12 @@ bool parseWorksheet(const QByteArray &xml, const QStringList &sharedStrings,
         } else if (type == QLatin1String("inlineStr")) {
             if (hasInline || hasValue) {
                 cell.type = Cell::Text;
-                cell.text = hasInline ? inlineText : valueText;
+                cell.text = hasInline ? inlineText : decodeEscapes(valueText);
             }
         } else if (type == QLatin1String("str")) {
             if (hasValue) {
                 cell.type = Cell::Text;
-                cell.text = valueText;
+                cell.text = decodeEscapes(valueText);
             }
         } else if (type == QLatin1String("b")) {
             if (hasValue) {
