@@ -14,6 +14,7 @@
 #include "GraphStatsAndSurfaceFit.h"
 #include "Legend.h"
 #include "MultiLayer.h"
+#include "MultiPeakFit.h"
 #include "Plot.h"
 #include "QwtHistogram.h"
 #include "Table.h"
@@ -467,6 +468,54 @@ void pieLegendOutside247(ApplicationWindow *w)
                               .arg(g->legend()->numColumns()).arg(columns));
     }
 }
+
+// 247j (R14-labday-2, R14-guiday-1, -2): the peak analyzer with a constant baseline
+void peakAnalyzer247(ApplicationWindow *w)
+{
+    // Three Gauss peaks on a background that rises by 0.2 per degree, and a small fourth one
+    const double centers[4] = { 38.45, 44.7, 65.1, 74.0 };
+    const double heights[4] = { 800.0, 400.0, 250.0, 50.0 };
+    const double fwhm[4] = { 0.28, 0.35, 0.47, 0.5 };
+    const int n = 1200;
+    Table *t = w->newTable(w->generateUniqueName(QStringLiteral("S247P")), n, 2);
+    for (int r = 0; r < n; ++r) {
+        const double x = 20.0 + 0.05 * r;
+        double y = 30.0 + 0.2 * x + 2.0 * std::sin(12.9898 * r * r);
+        for (int k = 0; k < 4; ++k)
+            y += heights[k] * std::exp(-4.0 * M_LN2 * std::pow((x - centers[k]) / fwhm[k], 2));
+        t->setCell(r, 0, x);
+        t->setCell(r, 1, y);
+    }
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!g) {
+        check247(false, "247j: graph");
+        return;
+    }
+    MultiPeakFit fit(w, g, MultiPeakFit::Gauss, 4);
+    check247(fit.setDataFromCurve(g->curve(0)->title().text(), g), "247j: data");
+    fit.setBaselineMode(MultiPeakFit::BaselineConstant);
+    fit.setNumPeaks(4);
+    fit.autoDetectPeaks(4);
+    fit.fit();
+    const std::vector<double> res = fit.results();
+    PlotCurve *base = fit.insertBaselineCurve();
+    check247(base && std::fabs(base->y(0) - res.back()) < 1e-6 * res.back()
+                     && std::fabs(base->y(0) - 40.0) < 4.0,
+             QStringLiteral("247j: baseline drawn at %1, fitted %2").arg(base ? base->y(0) : 0.0)
+                     .arg(res.back()));
+    Table *areas = fit.integratePeaksToTable();
+    for (int k = 0; areas && k < 4; ++k) {
+        const double want = heights[k] * fwhm[k] * std::sqrt(M_PI / (4.0 * M_LN2));
+        const double got = areas->column(4)->valueAt(k);
+        // the constant lies 5 counts too low under the last peak, which is 50 counts high
+        check247(std::fabs(areas->column(1)->valueAt(k) - centers[k]) < 0.15
+                         && std::fabs(got - want) < (k == 3 ? 0.5 : 0.1) * want,
+                 QStringLiteral("247j: peak at %1 with the area %2, not %3")
+                         .arg(areas->column(1)->valueAt(k)).arg(got).arg(want));
+    }
+    check247(areas, "247j: table of the areas");
+}
 } // namespace
 
 int runSuite247ReviewFigures(ApplicationWindow *mw)
@@ -486,6 +535,7 @@ int runSuite247ReviewFigures(ApplicationWindow *mw)
         repeatedNormality247(win.w);
         oldHistograms247(win.w);
         copiedHistograms247(win.w);
+        peakAnalyzer247(win.w);
         if (g247Failures > before)
             std::cerr << "  (language " << lang.toStdString() << ")" << std::endl;
     }
