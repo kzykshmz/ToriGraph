@@ -249,7 +249,7 @@ Usage: `ToriGraph.exe [options] [file]`
 |---|---|---|
 | `--lang=XX`, `-l=XX` | language (`ja` or `en`) | `ToriGraph.exe --lang=en` |
 | `--ui-style <name>` | interface: `gui_1_0_0` (default) or `torigraph` (ribbon) | `--ui-style torigraph` |
-| `--run-python <script> [args]` | run a Python script | `--headless --run-python plot.py data.csv` |
+| `--run-python <script> [args]` | run a Python script | `--headless --run-python plot.py D:\data\data.csv` |
 | `--headless` | start without a window | see above |
 | `--rpc-port <number>` | TCP port for automation (0 = automatic) | `--rpc-port 0` |
 | `--rpc-port-file <path>` | write the address to a file | `--rpc-port-file ep.txt` |
@@ -257,7 +257,7 @@ Usage: `ToriGraph.exe [options] [file]`
 | `-m`, `--manual` | open the Quick Guide | |
 | `-v`, `--version` / `-h`, `--help` | show the version / the usage | |
 
-Exit codes and other details are in [CLI and automation](cli-and-automation.md).
+A script started with `--run-python` runs in its own folder, so give data files with their full paths. Exit codes and other details are in [CLI and automation](cli-and-automation.md).
 
 ## 10. Environment variables
 

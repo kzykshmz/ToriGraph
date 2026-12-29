@@ -5766,6 +5766,7 @@ ApplicationWindow *ApplicationWindow::importOPJ(const QString &filename [[maybe_
             QApplication::restoreOverrideCursor();
         if (!ok) {
             delete app;
+            setProperty("torigraph_last_import_error", opjuErr);
             if (!nonInteractive) {
                 SafeModal::warning(
                         this, tr("Origin OPJU Import Error"),

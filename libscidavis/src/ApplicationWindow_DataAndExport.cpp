@@ -1151,6 +1151,7 @@ ApplicationWindow *ApplicationWindow::plotFile(const QString &fn)
         QApplication::restoreOverrideCursor();
         app->savedProject();
         delete app;
+        setProperty("torigraph_last_import_error", err);
         if (!isNonInteractiveContext(this))
             SafeModal::warning(this, tr("ASCII Import Failed"), err);
         return nullptr;
