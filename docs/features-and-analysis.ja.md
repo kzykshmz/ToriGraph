@@ -175,6 +175,8 @@ print(r["beta"], r["censored_count"])  # 4.11, 4
 | 積分、微分、補間 | `integrate_curve`、`differentiate_curve`、`interpolate_curve` |
 | 交点、値の読み取り、閉じた曲線の面積 | `intersections`、`lookup_xy`、`polygon_area` |
 
+周波数の単位は 1/(X の単位) です。X が秒か単位なしなら Hz、ms なら kHz、日付なら 1/d になります。単位は、列の「単位」の欄から読み取ります。
+
 IIR フィルタの遮断周波数は、サンプリング周波数の 100 万分の 1 以上、半分未満で指定します。範囲の外の値はエラーになります。
 
 ## 7. 統計

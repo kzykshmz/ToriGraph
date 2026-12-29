@@ -175,6 +175,8 @@ Use **Analysis → Signal Processing** and **Analysis → Mathematics**.
 | Integrate, differentiate, interpolate | `integrate_curve`, `differentiate_curve`, `interpolate_curve` |
 | Intersections, reading values, area of a loop | `intersections`, `lookup_xy`, `polygon_area` |
 
+Frequencies are given in 1/(unit of X): Hz when X is in seconds or has no unit, kHz for ms, 1/d for dates. The unit is read from the unit field of the column.
+
 The cutoff of the IIR filter must lie between one millionth of the sampling rate and just below half of it. Values outside this range are refused.
 
 ## 7. Statistics

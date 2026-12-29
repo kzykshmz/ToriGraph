@@ -257,9 +257,9 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.savgol_derivative(*, order=1, window=9, poly_order=3, graph, curve)`<br><sub>signal.savgol_derivative</sub> | Savitzky-Golay 微分（1〜3 次） |
 | `app.fft(*, graph, curve, table, real_col, imag_col, sampling, inverse, normalize, shift)`<br><sub>signal.fft</sub> | 1 次元 FFT・逆 FFT |
 | `app.fft_filter(*, filter_type="lowpass", cutoff=1, high_cutoff, graph)`<br><sub>signal.fft_filter</sub> | FFT フィルタ（`lowpass`、`highpass`、`bandpass`、`bandblock`）。`keep_dc=False` にしない限り、データの平均値は残る |
-| `app.iir_filter(*, design="butterworth", mode="lowpass", order=4, cutoff=10, cutoff_high, high_cutoff, zero_phase=True, ripple_db=1, graph)`<br><sub>signal.iir_filter</sub> | 位相のずれない IIR フィルタ。`design`：`butterworth`、`chebyshev1`、`bessel`。`mode`：`lowpass`、`highpass`、`bandpass`、`bandstop`。遮断周波数は Hz で、サンプリング周波数の 100 万分の 1 以上、半分未満 |
+| `app.iir_filter(*, design="butterworth", mode="lowpass", order=4, cutoff=10, cutoff_high, high_cutoff, zero_phase=True, ripple_db=1, graph)`<br><sub>signal.iir_filter</sub> | 位相のずれない IIR フィルタ。`design`：`butterworth`、`chebyshev1`、`bessel`。`mode`：`lowpass`、`highpass`、`bandpass`、`bandstop`。遮断周波数の単位は 1/(X の単位)（X が秒なら Hz、ms なら kHz）で、サンプリング周波数の 100 万分の 1 以上、半分未満 |
 | `app.stft(*, window_size=64, overlap, hop_size, graph)`<br><sub>signal.stft</sub> | 短時間フーリエ変換。指定しなければ、隣り合う窓を 75 % 重ねる |
-| `app.envelope(*, graph, curve)`<br><sub>signal.envelope</sub> | 包絡線（上・下） |
+| `app.envelope(*, graph, curve)`<br><sub>signal.envelope</sub> | 包絡線（上・下）：平均 ± 振幅 |
 | `app.wavelet_cwt(*, scales=32, wavelet="morlet", graph)`<br><sub>signal.wavelet_cwt</sub> | 連続ウェーブレット変換。`wavelet`：`morlet`、`ricker` |
 | `app.wavelet_denoise(*, levels=4, graph)`<br><sub>signal.wavelet_denoise</sub> | ウェーブレットによるノイズ除去 |
 | `app.welch_psd(*, segment_len=128, graph)`<br><sub>signal.welch_psd</sub> | パワースペクトル密度（Welch 法） |
