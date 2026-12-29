@@ -3279,13 +3279,13 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     g->setScale(QwtPlot::xBottom, lo, hi);
                     g->setAxisUserLocked(QwtPlot::xBottom, true);
                     const QString catTitle = t->column(xIdx)->formattedAxisTitle().trimmed();
-                    const QString valTitle = (!yIdxs.isEmpty() && t->column(yIdxs.first()))
-                            ? t->column(yIdxs.first())->formattedAxisTitle().trimmed()
-                            : QString();
                     g->setAxisTitleAuto(QwtPlot::yLeft, false);
                     g->setYAxisTitle(catTitle);
-                    g->setAxisTitleAuto(QwtPlot::xBottom, false);
-                    g->setXAxisTitle(valTitle);
+                    // the title of several columns is the one of vertical bars
+                    if (yIdxs.size() == 1 && t->column(yIdxs.first())) {
+                        g->setAxisTitleAuto(QwtPlot::xBottom, false);
+                        g->setXAxisTitle(t->column(yIdxs.first())->formattedAxisTitle().trimmed());
+                    }
                 } else {
                     invokeGraphSetCategoryLabels(d_app, g, QwtPlot::xBottom, cats);
                 }

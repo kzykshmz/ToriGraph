@@ -7801,11 +7801,10 @@ void ApplicationWindow::plotStackedArea()
                 }
             }
         }
-        if (isTextX && !catLabels.isEmpty()) {
+        if (isTextX && !catLabels.isEmpty())
             ag->setCategoryLabels(QwtPlot::xBottom, catLabels);
-        } else if (srcX) {
+        if (srcX)
             ag->setXAxisTitle(srcX->formattedAxisTitle());
-        }
         ag->setAutoScale();
         // The height of a band is its value only if the axis starts at 0.
         if (const QwtScaleDiv *y = ag->plotWidget()->axisScaleDiv(QwtPlot::yLeft)) {
