@@ -2791,9 +2791,10 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                                       .toLower();
         QString canonicalPosthoc = QStringLiteral("holm");
         if (rawPh.isEmpty() || rawPh == QStringLiteral("holm") || rawPh == QStringLiteral("welch")
-            || rawPh == QStringLiteral("holm_welch") || rawPh == QStringLiteral("welch_holm")
-            || rawPh == QStringLiteral("bonferroni")) {
+            || rawPh == QStringLiteral("holm_welch") || rawPh == QStringLiteral("welch_holm")) {
             canonicalPosthoc = QStringLiteral("holm");
+        } else if (rawPh == QStringLiteral("bonferroni")) {
+            canonicalPosthoc = QStringLiteral("bonferroni");
         } else if (rawPh == QStringLiteral("tukey") || rawPh == QStringLiteral("tukey_hsd")
                    || rawPh == QStringLiteral("tukey-hsd")
                    || rawPh == QStringLiteral("tukey_kramer") || rawPh == QStringLiteral("hsd")) {
@@ -2805,7 +2806,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
             canonicalPosthoc = QStringLiteral("dunnett");
         } else {
             throwInvalidParams(
-                    QStringLiteral("Unsupported ANOVA posthoc '%1' (expected 'holm', 'tukey', 'games_howell', or 'dunnett').")
+                    QStringLiteral("Unsupported ANOVA posthoc '%1' (expected 'holm', 'bonferroni', 'tukey', 'games_howell', or 'dunnett').")
                             .arg(rawPh));
         }
 
@@ -2953,6 +2954,7 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                                    "but not the within-group variance%2.")
                             .arg(singletonGroups.join(QStringLiteral(", ")))
                             .arg((canonicalPosthoc == QStringLiteral("holm")
+                                  || canonicalPosthoc == QStringLiteral("bonferroni")
                                   || canonicalPosthoc == QStringLiteral("games_howell"))
                                          ? QStringLiteral("; in the Welch / Games-Howell "
                                                           "comparisons their variance is the "

@@ -1012,7 +1012,13 @@ bool looksLikeEuropeanSemicolonLines(const QStringList &lines)
         });
     }
 
+    // "1.096" is a number with thousands separators here, if a cell such as "0,14" shows that
+    // the ',' is the decimal mark ("1,250;1.500" does not)
+    static const QRegularExpression pointGroups(QStringLiteral("^[+-]?[1-9]\\d{0,2}(?:\\.\\d{3})+$"));
+    static const QRegularExpression maybeCommaGroups(QStringLiteral("^[+-]?[1-9]\\d{0,2},\\d{3}$"));
     int commaDec = 0;
+    int clearCommaDec = 0;
+    int pointGrouped = 0;
     int dotDec = 0;
     int bareInt = 0;
     for (int i = 0; i < semiLines.size(); ++i) {
@@ -1026,8 +1032,11 @@ bool looksLikeEuropeanSemicolonLines(const QStringList &lines)
             const QString tok = parts[c].trimmed();
             if (tok.isEmpty() || isMissingNumericToken(tok, false))
                 continue;
-            if (isDigitCommaDecimalToken(tok))
+            if (isDigitCommaDecimalToken(tok)) {
                 ++commaDec;
+                clearCommaDec += maybeCommaGroups.match(tok).hasMatch() ? 0 : 1;
+            } else if (pointGroups.match(tok).hasMatch())
+                ++pointGrouped;
             else if (isDotDecimalToken(tok))
                 ++dotDec;
             else if (isPureDigitsString(tok.startsWith(QLatin1Char('-')) || tok.startsWith(QLatin1Char('+'))
@@ -1036,8 +1045,9 @@ bool looksLikeEuropeanSemicolonLines(const QStringList &lines)
                 ++bareInt;
         }
     }
-    if (commaDec <= 0 || dotDec > 0)
+    if (commaDec <= 0 || dotDec > 0 || (pointGrouped > 0 && clearCommaDec == 0))
         return false;
+    bareInt += pointGrouped;
     if (modeFreq >= 2)
         return commaDec >= 2 || (commaDec >= 1 && (commaDec + bareInt) >= 2);
     return commaDec >= 2 || (commaDec >= 1 && (commaDec + bareInt) >= modeSemi + 1);
@@ -5214,6 +5224,8 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
     const bool decimalComma = primaryLoc.decimalPoint() == QLatin1Char(',');
     std::vector<QVector<GroupedCell>> groupedCells(static_cast<size_t>(maxCols));
     QVector<int> pendingGrouped(maxCols, 0);
+    // "1.096" read as a number with a decimal point, in a file that may have decimal commas
+    QVector<bool> maybePointGroups(maxCols, false);
 
     for (int c = 0; c < maxCols; ++c) {
         if (!useText[c]) {
@@ -5286,6 +5298,9 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                         continue;
                 }
                 if (isNumber) {
+                    if (!decimalComma && !maybePointGroups[c])
+                        maybePointGroups[c] = AsciiTableImportFilter::parseGroupedNumber(
+                                tPtr, tLen, true, groupedVal);
                     (*numVecs[static_cast<size_t>(c)])[r] = numVal;
                     anyFiniteNumber[c] = true;
                     ++validNumCount[c];
@@ -5317,13 +5332,20 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
         }
     }
 
-    bool anyGrouped = false;
-    for (int c = 0; c < maxCols; ++c)
+    bool anyGrouped = false, anyPointGroups = false, anyText = false;
+    for (int c = 0; c < maxCols; ++c) {
         anyGrouped = anyGrouped || (!useText[c] && !groupedCells[static_cast<size_t>(c)].isEmpty());
+        maybePointGroups[c] = maybePointGroups[c] && !useText[c];
+        anyPointGroups = anyPointGroups || maybePointGroups[c];
+        anyText = anyText || useText[c] || strayNonNumCount[c] > 0; // decimal commas are texts
+    }
+    anyPointGroups = anyPointGroups && anyText;
     QVector<int> undecidedCells(maxCols, 0);
     QVector<QString> undecidedExample(maxCols);
-    if (anyGrouped) {
-        QVector<AsciiTableImportFilter::GroupedNumbers> found(maxCols);
+    if (anyGrouped || anyPointGroups) {
+        QVector<AsciiTableImportFilter::GroupedNumbers> found(maxCols), foundPoint(maxCols);
+        std::vector<QVector<GroupedCell>> pointCells(static_cast<size_t>(maxCols));
+        int row = 0;
         int streamPos = dataStartPos;
         bool seenData = allowAlphaAtDataStart;
         while (streamPos < len) {
@@ -5343,10 +5365,27 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 found[c].add(tPtr, tLen, decimalComma);
                 if (before == 0 && found[c].cells == 1)
                     undecidedExample[c] = QString(tPtr, tLen);
+                double value = 0.0;
+                if (anyPointGroups && maybePointGroups[c]) {
+                    foundPoint[c].add(tPtr, tLen, true);
+                    if (row < dataRowCount
+                        && AsciiTableImportFilter::parseGroupedNumber(tPtr, tLen, true, value))
+                        pointCells[static_cast<size_t>(c)].append({ row, value, true });
+                }
             }
+            ++row;
         }
+        const QVector<bool> pointGrouped =
+                AsciiTableImportFilter::pointGroupedColumns(found, foundPoint);
+        for (int c = 0; c < maxCols; ++c) {
+            if (!pointGrouped.at(c))
+                continue;
+            for (const GroupedCell &cell : pointCells[static_cast<size_t>(c)])
+                (*numVecs[static_cast<size_t>(c)])[cell.row] = cell.value;
+        }
+        const bool semicolons = !whitespaceDelim && normSep == QLatin1String(";");
         const QVector<bool> grouped = AsciiTableImportFilter::groupedColumns(
-                found, decimalComma, !whitespaceDelim && normSep == QLatin1String(";"));
+                found, decimalComma, semicolons);
         for (int c = 0; c < maxCols; ++c) {
             const QVector<GroupedCell> &cells = groupedCells[static_cast<size_t>(c)];
             if (useText[c] || cells.isEmpty())
@@ -5358,11 +5397,19 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 anyFiniteNumber[c] = true;
                 continue;
             }
-            // not numbers: stray cells like any other text
+            // not numbers: stray cells like any other text. A "1.234" of a ';' file with decimal
+            // commas is a number only if another cell of the column has a decimal point ("2.5").
+            const bool unclearPoints = decimalComma && semicolons && !found.at(c).refused;
             QVector<int> rows;
             for (const GroupedCell &cell : cells) {
-                if (!cell.number)
-                    rows << cell.row;
+                if (cell.number && !unclearPoints)
+                    continue;
+                rows << cell.row;
+                if (cell.number) {
+                    (*numVecs[static_cast<size_t>(c)])[cell.row] =
+                            std::numeric_limits<double>::quiet_NaN();
+                    --validNumCount[c];
+                }
             }
             if (rows.isEmpty())
                 continue;
@@ -6256,6 +6303,7 @@ void AsciiTableImportFilter::GroupedNumbers::add(const QChar *ptr, int len, bool
     }
     if (decimalComma ? hasPoint : hasComma) {
         refused = true;
+        ++refusedCells;
     } else if (decimalComma ? hasComma : hasPoint) {
         certain = true;
         point = !decimalComma;
@@ -6285,6 +6333,36 @@ QVector<bool> AsciiTableImportFilter::groupedColumns(const QVector<GroupedNumber
                     && (f.certain || (!commaInFile && (pointInFile || besideWholeNumbers))));
     }
     return grouped;
+}
+
+QVector<bool>
+AsciiTableImportFilter::pointGroupedColumns(const QVector<GroupedNumbers> &found,
+                                            const QVector<GroupedNumbers> &foundPoint)
+{
+    int decimalCommas = 0;
+    for (const GroupedNumbers &f : found)
+        decimalCommas += f.certain ? 0 : f.refusedCells;
+    if (decimalCommas < 2) // one may be a typing error
+        return QVector<bool>(foundPoint.size(), false);
+    QVector<bool> grouped = groupedColumns(foundPoint, true, true);
+    for (int c = 0; c < grouped.size(); ++c) {
+        grouped[c] = grouped.at(c) && found.at(c).cells == 0
+                && (!found.at(c).refused || found.at(c).refusedCells >= 2);
+    }
+    return grouped;
+}
+
+QVector<bool> AsciiTableImportFilter::pointGroupedColumns(const QList<QStringList> &rows, int cols)
+{
+    QVector<GroupedNumbers> found(cols), foundPoint(cols);
+    for (const QStringList &row : rows) {
+        for (int c = 0; c < row.size() && c < cols; ++c) {
+            const QString cell = row.at(c).trimmed();
+            found[c].add(cell.constData(), cell.size(), false);
+            foundPoint[c].add(cell.constData(), cell.size(), true);
+        }
+    }
+    return pointGroupedColumns(found, foundPoint);
 }
 
 bool AsciiTableImportFilter::isOverflowNumberToken(const QString &trimmed)

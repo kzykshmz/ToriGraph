@@ -415,6 +415,8 @@ void Matrix::pasteIntoSelection()
 
             rows = last_row - first_row + 1;
             cols = last_col - first_col + 1;
+            const QVector<bool> pointGroups =
+                    AsciiTableImportFilter::pointGroupedColumns(cell_texts, input_col_count);
             const QVector<bool> decimalComma =
                     AsciiTableImportFilter::decimalCommaColumns(cell_texts, input_col_count);
             QVector<QVector<qreal>> columns = d_matrix_private->allColumns();
@@ -426,7 +428,10 @@ void Matrix::pasteIntoSelection()
                         const QString token = cell_texts.at(r).at(c).trimmed();
                         // an empty cell or a text is a missing value, not 0
                         double val = 0.0;
-                        const bool ok = parseCellText(token, val, decimalComma.value(c));
+                        const bool ok = (pointGroups.value(c)
+                                         && AsciiTableImportFilter::parseGroupedNumber(
+                                                 token.constData(), token.size(), true, val))
+                                || parseCellText(token, val, decimalComma.value(c));
                         columns[first_col + c][first_row + r] =
                                 ok ? val : std::numeric_limits<double>::quiet_NaN();
                     }

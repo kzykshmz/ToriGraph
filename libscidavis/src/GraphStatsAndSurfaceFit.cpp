@@ -2973,7 +2973,7 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
     const QString controlRaw =
             srcTable->property("torigraph_anova_control").toString().trimmed();
 
-    enum class PostHocMode { HolmWelch, TukeyHSD, GamesHowell, Dunnett };
+    enum class PostHocMode { HolmWelch, BonferroniWelch, TukeyHSD, GamesHowell, Dunnett };
     PostHocMode posthocMode = PostHocMode::HolmWelch;
     if (posthocRaw == QStringLiteral("tukey") || posthocRaw == QStringLiteral("tukey_hsd")
         || posthocRaw == QStringLiteral("tukey_kramer")
@@ -2987,6 +2987,8 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
     } else if (posthocRaw == QStringLiteral("dunnett")
                || posthocRaw == QStringLiteral("dunnetts")) {
         posthocMode = PostHocMode::Dunnett;
+    } else if (posthocRaw == QStringLiteral("bonferroni")) {
+        posthocMode = PostHocMode::BonferroniWelch;
     }
 
     struct GroupData
@@ -3249,7 +3251,7 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
                         pr.pAdj = 0.0;
                     }
                 } else {
-                    // Default: Welch t-test + Holm-Bonferroni step-down adjustment. A t test has
+                    // Welch t-test + Holm step-down (default) or Bonferroni adjustment. A t test has
                     // one number of degrees of freedom (df1); the second cell stays empty.
                     pr.dfDen = std::numeric_limits<double>::quiet_NaN();
                     if (vSum > varZero * (1.0 / ni + 1.0 / nj)) {
@@ -3286,6 +3288,9 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
                 runningMax = std::max(runningMax, adj);
                 pairs[idx].pAdj = runningMax;
             }
+        } else if (posthocMode == PostHocMode::BonferroniWelch) {
+            for (PairResult &pr : pairs)
+                pr.pAdj = std::min(1.0, pr.pRaw * static_cast<double>(pairs.size()));
         }
     }
 
@@ -3299,7 +3304,10 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
             resultOut->pairs.push_back({ groups[static_cast<size_t>(pr.i)].label,
                                          groups[static_cast<size_t>(pr.j)].label, pr.meanDiff, pr.se,
                                          pr.statVal,
-                                         posthocMode == PostHocMode::HolmWelch ? pr.dfNum : pr.dfDen,
+                                         (posthocMode == PostHocMode::HolmWelch
+                                          || posthocMode == PostHocMode::BonferroniWelch)
+                                                 ? pr.dfNum
+                                                 : pr.dfDen,
                                          pr.pRaw, pr.pAdj });
         }
     }
@@ -3321,6 +3329,9 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
         break;
     case PostHocMode::Dunnett:
         posthocTitle = QObject::tr("One-Way ANOVA & Dunnett Post-Hoc Summary");
+        break;
+    case PostHocMode::BonferroniWelch:
+        posthocTitle = QObject::tr("One-Way ANOVA & Bonferroni-Welch Post-Hoc Summary");
         break;
     case PostHocMode::HolmWelch:
     default:

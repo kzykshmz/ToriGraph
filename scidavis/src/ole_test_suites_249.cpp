@@ -18,6 +18,7 @@
 #include <QTemporaryDir>
 
 #include <cmath>
+#include <functional>
 #include <memory>
 
 namespace {
@@ -234,6 +235,56 @@ void checkMonthFirst249()
         check249(got == QLatin1String(c.first), "249d: " + c.cells.join(' ') + " -> " + got);
     }
 }
+
+//! 249e: "1.096" beside decimal commas is 1096, not 1.096 (R14-regr13-1): opened files and paste
+void checkPointGroups249(ApplicationWindow *w)
+{
+    const QLocale de(QLocale::German);
+    QString two = QStringLiteral("Kraft (N);Weg (mm)\n");
+    QString three = QStringLiteral("Zeit (s);Kraft (N);Weg (mm)\n");
+    QString cells;
+    for (int k = 0; k < 60; ++k) {
+        const QString row = de.toString(137 * k) + ';' + de.toString(0.02 * k, 'f', 2) + '\n';
+        two += row;
+        three += de.toString(0.1 * k, 'f', 1) + ';' + row;
+        cells += row;
+    }
+    QString tabs = two;
+    tabs.replace(';', '\t');
+    cells.replace(';', '\t');
+    auto check = [](const char *what, int rows, const std::function<double(int)> &force) {
+        for (int k = 0; k < rows; ++k) {
+            if (force(k) != 137 * k) {
+                check249(false, QStringLiteral("249e: %1: row %2 is %3").arg(what).arg(k + 1).arg(
+                                        force(k)));
+                return;
+            }
+        }
+    };
+    const Read249 r2(two), r3(three), rt(tabs, QStringLiteral("t.txt"));
+    check249(r2.table && r2.table->columnCount() == 2 && r2.table->rowCount() == 60
+                     && r3.table && r3.table->columnCount() == 3 && r3.table->rowCount() == 60
+                     && std::fabs(r2.at(1, 59) - 1.18) < 1e-9
+                     && std::fabs(r3.at(2, 59) - 1.18) < 1e-9 && r3.at(0, 5) == 0.5,
+             "249e: columns and rows");
+    check("two columns", 60, [&](int k) { return r2.at(0, k); });
+    check("three columns", 60, [&](int k) { return r3.at(1, k); });
+    check("TAB file", 60, [&](int k) { return rt.at(0, k); });
+    Table *t = w->newTable(QStringLiteral("paste249"), 60, 2);
+    check249(t->pasteText(cells), "249e: paste");
+    check("paste", 60, [&](int k) { return t->column(0)->valueAt(k); });
+    check249(std::fabs(t->column(1)->valueAt(59) - 1.18) < 1e-9, "249e: pasted decimal commas");
+    // one mistyped comma does not turn 1.234 into 1234
+    t->pasteText(QStringLiteral("1.234\t1\n1.345\t1,5\n1.456\t2\n"));
+    check249(t->column(0)->valueAt(0) == 1.234, "249e: one comma");
+    // a column that stays a text column keeps the texts as they are
+    t->setNumRows(61);
+    t->setColumnType(0, SciDAVis::ColumnMode::Text);
+    t->setText(60, 0, QStringLiteral("note"));
+    t->pasteText(cells);
+    check249(t->text(8, 0) == QLatin1String("1.096"), "249e: text column: " + t->text(8, 0));
+    w->closeWindow(t);
+}
 } // namespace
 
 int runSuite249ReviewCalculations(ApplicationWindow *mw)
@@ -247,6 +298,7 @@ int runSuite249ReviewCalculations(ApplicationWindow *mw)
         checkNames249(lang);
         checkHashExport249(win.w);
         checkMonthFirst249();
+        checkPointGroups249(win.w);
     }
     if (g249Failures == 0)
         std::cout << "[PASS] Suite 249 passed.\n";
