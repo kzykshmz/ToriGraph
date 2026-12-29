@@ -37,7 +37,7 @@ class FFT : public Filter
 
 public:
     FFT(ApplicationWindow *parent, Table *t, const QString &realColName,
-        const QString &imagColName = QString());
+        const QString &imagColName = QString(), const QString &xColName = QString());
     FFT(ApplicationWindow *parent, Graph *g, const QString &curveTitle);
 
     void setInverseFFT(bool inverse = true) { d_inverse = inverse; };
@@ -57,7 +57,8 @@ private:
     QList<Column *> fftTable();
 
     void setDataFromTable(Table *t, const QString &realColName,
-                          const QString &imagColName = QString());
+                          const QString &imagColName = QString(),
+                          const QString &xColName = QString());
 
     double d_sampling;
     //! Step of the grid the transform works on / interval between neighbouring source points.

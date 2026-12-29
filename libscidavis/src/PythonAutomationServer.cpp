@@ -2001,7 +2001,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "order:int=1; window:int=9; poly_order:int=3; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; layer:int=null; new_graph:bool=false",
       "app.savgol_derivative(graph=g, order=1, window=11)" },
     { "signal.fft", "signal", "Session.fft(*, graph=None, table=None, sampling=None, inverse=False)",
-      "Compute 1D forward or inverse Fast Fourier Transform.",
+      "Compute 1D forward or inverse Fast Fourier Transform. With 'table', real_col (or curve, a Y column) is transformed; x_col gives the sampling interval, otherwise the X column of real_col does.",
       "graph:str=''; curve:int|str=null; table:str=''; real_col:int|str=null; imag_col:int|str=null; sampling:float=null; inverse:bool=false; normalize:bool=true; shift:bool=false; x_col:int|str=null; layer:int=null; new_graph:bool=false",
       "app.fft(graph=g)" },
     { "signal.fft_filter", "signal", "Session.fft_filter(*, filter_type='lowpass', cutoff=1.0, graph=None)",

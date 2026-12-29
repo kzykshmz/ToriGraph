@@ -253,8 +253,8 @@ public:
         d_silent = true;
     }
     RpcFFT(ApplicationWindow *app, Table *t, const QString &realCol,
-           const QString &imagCol = QString())
-        : FFT(app, t, realCol, imagCol)
+           const QString &imagCol = QString(), const QString &xCol = QString())
+        : FFT(app, t, realCol, imagCol, xCol)
     {
         d_silent = true;
     }
@@ -4203,19 +4203,52 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         bool ok = false;
         if (params.contains(QStringLiteral("table")) && !params.contains(QStringLiteral("graph"))) {
             Table *t = resolveTable(d_app, params);
-            const int rCol = resolveColumnIndex(
-                    t, params.contains(QStringLiteral("real_col"))
-                            ? params.value(QStringLiteral("real_col"))
-                            : params.value(QStringLiteral("y_col")),
-                    true);
-            int validRows = 0;
-            if (Column *colPtr = t->column(rCol)) {
-                for (int r = 0; r < t->numRows(); ++r) {
-                    if (!colPtr->isInvalid(r) && !colPtr->isMasked(r)
-                        && std::isfinite(colPtr->valueAt(r)))
-                        ++validRows;
+            const auto given = [&params](const QString &key) {
+                const QJsonValue v = params.value(key);
+                return !v.isUndefined() && !v.isNull()
+                        && !(v.isString() && v.toString().trimmed().isEmpty());
+            };
+            const bool hasReal = given(QStringLiteral("real_col"));
+            const QString realKey = hasReal ? QStringLiteral("real_col") : QStringLiteral("y_col");
+            const int xCol = given(QStringLiteral("x_col"))
+                    ? resolveColumnIndex(t, params.value(QStringLiteral("x_col")), true)
+                    : -1;
+            int rCol = -1;
+            if (given(QStringLiteral("curve"))) { // a Y column, as in the other analyses of a table
+                const QJsonValue spec = params.value(QStringLiteral("curve"));
+                if (spec.isDouble()) {
+                    QList<int> yColumns;
+                    for (int c = 0; c < t->numCols(); ++c) {
+                        if (c != xCol && t->colPlotDesignation(c) == SciDAVis::Y)
+                            yColumns << c;
+                    }
+                    const int n = parseStrictJsonInt(spec, QStringLiteral("curve"));
+                    rCol = (n == 0 && given(realKey))
+                            ? resolveColumnIndex(t, params.value(realKey), true)
+                            : yColumns.value(n, -1);
+                    if (rCol < 0)
+                        throwInvalidParams(QStringLiteral("'curve' %1: '%2' has %3 Y column(s).")
+                                                   .arg(QString::number(n), t->name(),
+                                                        QString::number(yColumns.size())));
+                } else {
+                    rCol = resolveColumnIndex(t, spec, true);
                 }
+                if (given(realKey) && rCol != resolveColumnIndex(t, params.value(realKey), true))
+                    throwInvalidParams(QStringLiteral("'curve' and '%1' are different columns of "
+                                                      "'%2'; give one of them.")
+                                               .arg(realKey, t->name()));
+            } else {
+                rCol = resolveColumnIndex(t, params.value(realKey), true);
             }
+            requireNumbersInTextColumn(t, rCol);
+            if (xCol >= 0) {
+                requireNumbersInTextColumn(t, xCol);
+                if (xCol == rCol || countUnmaskedNumbersInTableColumn(t, xCol) < 2)
+                    throwInvalidParams(QStringLiteral("signal.fft: 'x_col' must be another column "
+                                                      "with at least 2 numbers, but '%1' is not.")
+                                               .arg(t->colLabel(xCol)));
+            }
+            const int validRows = countUnmaskedNumbersInTableColumn(t, rCol);
             if (validRows < 2) {
                 throwInvalidParams(
                         QStringLiteral("signal.fft requires >= 2 valid unmasked numeric rows in column '%1' (got %2).")
@@ -4227,8 +4260,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 && !params.value(QStringLiteral("imag_col")).isNull()) {
                 imagName = fullColumnName(
                         t, resolveColumnIndex(t, params.value(QStringLiteral("imag_col")), true));
+                requireNumbersInTextColumn(t, t->colIndex(imagName));
             }
-            RpcFFT fft(d_app, t, fullColumnName(t, rCol), imagName);
+            RpcFFT fft(d_app, t, fullColumnName(t, rCol), imagName, fullColumnName(t, xCol));
             if (hasExplicitSampling)
                 fft.setSampling(explicitDt);
             fft.setInverseFFT(params.value(QStringLiteral("inverse")).toBool(false));

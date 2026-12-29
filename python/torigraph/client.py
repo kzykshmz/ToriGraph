@@ -6330,8 +6330,10 @@ class Session:
 
         Args:
             graph, curve: transform a plotted curve (active graph when omitted).
-            table, real_col, imag_col: transform worksheet columns instead.
-            sampling: sampling interval (``dt``); taken from the X spacing when omitted.
+            table, real_col, imag_col: transform worksheet columns instead (``curve`` then names
+                a Y column, like ``real_col``).
+            sampling: sampling interval (``dt``); taken from the X spacing when omitted
+                (with ``table``: of ``x_col``, or of the X column of ``real_col``).
             inverse: inverse transform (default ``False``).
             normalize: normalise the amplitudes (default ``True``).
             shift: put zero frequency in the centre (default ``False``).
