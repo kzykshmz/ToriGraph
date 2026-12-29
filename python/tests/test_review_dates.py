@@ -6,7 +6,7 @@ import datetime as dt
 import os
 import warnings
 from pathlib import Path
-from typing import Any, Iterator, List, Optional, Sequence
+from typing import Any, List, Optional, Sequence
 from xml.sax.saxutils import escape
 
 import pytest
@@ -15,13 +15,6 @@ import torigraph as tg
 from test_review_io import _write_xlsx
 
 UNREADABLE = r"could not be read as a date/time"
-
-
-@pytest.fixture()
-def fresh_app(torigraph_exe: Path) -> Iterator[tg.Session]:
-    with tg.launch(exe_path=torigraph_exe, headless=True, language="en") as app:
-        app.new_project(force=True)
-        yield app
 
 
 def _stamps(start: dt.datetime, step: dt.timedelta, count: int) -> List[str]:
