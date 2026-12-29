@@ -8162,56 +8162,6 @@ void Table::assignImportedPlotDesignations(QList<Column *> &cols, const QVector<
         return idx >= 0 && idx < colIsNumeric.size() && colIsNumeric[idx];
     };
 
-    int firstXIdx = 0;
-    if (n >= 3 && !isColNum(0) && isColNum(1) && isColNum(2)) {
-        if (cols[0])
-            cols[0]->setPlotDesignation(SciDAVis::noDesignation);
-        firstXIdx = 1;
-    }
-    if (cols[firstXIdx])
-        cols[firstXIdx]->setPlotDesignation(SciDAVis::X);
-
-    auto isPureDigits = [](const QString &s) -> bool {
-        if (s.isEmpty())
-            return false;
-        for (QChar ch : s) {
-            if (!ch.isDigit())
-                return false;
-        }
-        return true;
-    };
-
-    auto stripTrailingIndex = [&isPureDigits](const QString &raw, QString &outBase, int &outNum) {
-        outBase.clear();
-        outNum = 0;
-        const QString s = raw.trimmed();
-        if (s.isEmpty())
-            return;
-        static const QRegularExpression kIdxRe(QStringLiteral("^(.+?)[_\\-\\s]*(\\d+)$"));
-        const QRegularExpressionMatch m = kIdxRe.match(s);
-        if (m.hasMatch()) {
-            const QString b = m.captured(1).trimmed();
-            bool ok = false;
-            const int num = m.captured(2).toInt(&ok);
-            if (ok && !b.isEmpty() && !isPureDigits(b)) {
-                outBase = b.toLower();
-                outNum = num;
-                return;
-            }
-        }
-        if (!isPureDigits(s))
-            outBase = s.toLower();
-    };
-
-    Column *firstX = cols[firstXIdx];
-    QString xShortBase, xLongBase;
-    int xShortNum = 0, xLongNum = 0;
-    if (firstX) {
-        stripTrailingIndex(firstX->name(), xShortBase, xShortNum);
-        stripTrailingIndex(firstX->longName(), xLongBase, xLongNum);
-    }
-    const QString xUnits = firstX ? firstX->units().trimmed() : QString();
-
     auto looksLikeYErr = [](const Column *col) -> bool {
         if (!col)
             return false;
@@ -8261,6 +8211,64 @@ void Table::assignImportedPlotDesignations(QList<Column *> &cols, const QVector<
         }
         return false;
     };
+
+    // Names, values and their errors ("Condition,HV,SD"): the names are the X categories.
+    static const QRegularExpression kErrorJaRe(QStringLiteral("(?:標準偏差|(?<!相対)誤差)$"));
+    const bool namesValuesErrors = n == 3 && !isColNum(0) && isColNum(1) && isColNum(2) && cols[1]
+            && cols[2]
+            && (looksLikeYErr(cols[2]) || isSigmaOf(cols[2], cols[1])
+                || kErrorJaRe.match(cols[2]->name().trimmed()).hasMatch()
+                || kErrorJaRe.match(cols[2]->longName().trimmed()).hasMatch());
+
+    int firstXIdx = 0;
+    if (n >= 3 && !isColNum(0) && isColNum(1) && isColNum(2) && !namesValuesErrors) {
+        if (cols[0])
+            cols[0]->setPlotDesignation(SciDAVis::noDesignation);
+        firstXIdx = 1;
+    }
+    if (cols[firstXIdx])
+        cols[firstXIdx]->setPlotDesignation(SciDAVis::X);
+
+    auto isPureDigits = [](const QString &s) -> bool {
+        if (s.isEmpty())
+            return false;
+        for (QChar ch : s) {
+            if (!ch.isDigit())
+                return false;
+        }
+        return true;
+    };
+
+    auto stripTrailingIndex = [&isPureDigits](const QString &raw, QString &outBase, int &outNum) {
+        outBase.clear();
+        outNum = 0;
+        const QString s = raw.trimmed();
+        if (s.isEmpty())
+            return;
+        static const QRegularExpression kIdxRe(QStringLiteral("^(.+?)[_\\-\\s]*(\\d+)$"));
+        const QRegularExpressionMatch m = kIdxRe.match(s);
+        if (m.hasMatch()) {
+            const QString b = m.captured(1).trimmed();
+            bool ok = false;
+            const int num = m.captured(2).toInt(&ok);
+            if (ok && !b.isEmpty() && !isPureDigits(b)) {
+                outBase = b.toLower();
+                outNum = num;
+                return;
+            }
+        }
+        if (!isPureDigits(s))
+            outBase = s.toLower();
+    };
+
+    Column *firstX = cols[firstXIdx];
+    QString xShortBase, xLongBase;
+    int xShortNum = 0, xLongNum = 0;
+    if (firstX) {
+        stripTrailingIndex(firstX->name(), xShortBase, xShortNum);
+        stripTrailingIndex(firstX->longName(), xLongBase, xLongNum);
+    }
+    const QString xUnits = firstX ? firstX->units().trimmed() : QString();
 
     auto looksLikeSecondaryX = [&](const Column *col, int colIdx) -> bool {
         if (!col)
@@ -8328,7 +8336,9 @@ void Table::assignImportedPlotDesignations(QList<Column *> &cols, const QVector<
             continue;
         SciDAVis::PlotDesignation pd = SciDAVis::Y;
         if (isColNum(c)) {
-            if (seenY && (looksLikeYErr(cols[c]) || isSigmaOf(cols[c], cols[c - 1]))) {
+            if (seenY
+                && (namesValuesErrors || looksLikeYErr(cols[c])
+                    || isSigmaOf(cols[c], cols[c - 1]))) {
                 pd = SciDAVis::yErr;
             } else if (seenY && looksLikeSecondaryX(cols[c], c)) {
                 pd = SciDAVis::X;
