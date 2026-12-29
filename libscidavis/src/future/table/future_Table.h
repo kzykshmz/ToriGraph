@@ -36,6 +36,7 @@
 #include "AbstractScriptingEngine.h"
 #endif
 #include "globals.h"
+#include "RowRange.h"
 #include <QList>
 #include <QLocale>
 #include <QStringList>
@@ -744,6 +745,10 @@ public:
         int d_current_column;
     };
 
+    //! The row insertions and removals so far, their Undo and Redo included.
+    const QVector<RowShift> &rowShifts() const { return d_row_shifts; }
+    void addRowShift(const RowShift &shift) { d_row_shifts.append(shift); }
+
     void adjustMixedShiftSuppressDepth(int delta)
     {
         d_mixed_shift_suppress_depth = qMax(0, d_mixed_shift_suppress_depth + delta);
@@ -756,6 +761,7 @@ private:
     int d_formula_recalc_defer_depth = 0;
     int d_masking_change_depth = 0;
     int d_mixed_shift_suppress_depth = 0;
+    QVector<RowShift> d_row_shifts;
     QString d_import_source_path;
     QString d_import_source_sheet;
     QString d_import_source_separator;

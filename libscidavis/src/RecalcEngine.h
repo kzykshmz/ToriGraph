@@ -15,6 +15,7 @@
 #include <QStringList>
 #include <QVariantMap>
 #include <QVector>
+#include "table/RowRange.h"
 
 class ApplicationWindow;
 class Column;
@@ -229,6 +230,9 @@ private:
         QStringList extraCurveTitles;
         OpType op = OpLinearFit;
         QVariantMap params;
+        //! Worksheet input: the rows "startRow" to "endRow" of the parameters, as they move when
+        //! rows are inserted or removed (paramsNow()). The whole worksheet: nothing to follow.
+        mutable future::RowRange rows;
         QPointer<Table> resultTable;
         //! Hidden table of a result drawn on a graph of its own (derivative graph, N1-03).
         QPointer<Table> plotTable;
@@ -292,6 +296,10 @@ private:
     void connectLinkSources(Graph *g, Table *srcTable, Table *resultTable = nullptr);
     //! Finds the worksheet with the weights of the link and watches it for changes.
     void bindWeightTable(RecalcLink &link);
+    //! The rows of a link with worksheet input (RecalcLink::rows).
+    static future::RowRange inputRows(const RecalcLink &link);
+    //! The parameters of the link with the rows as they are numbered now.
+    static QVariantMap paramsNow(const RecalcLink &link);
     QString serializeLinksXml(const QVector<const RecalcLink *> &links, const Graph *g) const;
     void restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, const QString &xml,
                                  const QStringList &renamedTables = QStringList());

@@ -259,6 +259,12 @@ public:
     int startRow() const { return d_start_row; };
     int endRow() const { return d_end_row; };
     void setRowRange(int startRow, int endRow);
+    //! The rows of the curve (the whole worksheet for a curve of the full columns), which follow
+    //! rows inserted or removed.
+    const future::RowRange &rowRange();
+    //! Gives the curve the rows it had when \a rows was noted, moved with the rows inserted or
+    //! removed since. True if they are others than now: loadData() is up to the caller.
+    bool restoreRowRange(const future::RowRange &rows);
 
     bool isFullRange();
     bool isFullColumn() const { return d_full_column; }
@@ -416,8 +422,12 @@ private:
     bool d_held_empty = false;
     //! Empty data, row mapping and error bars (see loadData()).
     void setEmptyData();
-    void syncFullColumnRange();
+    //! Brings #d_start_row and #d_end_row up to date with the rows of the table.
+    void syncRowRange();
     bool validCurveType();
     bool d_full_column = false;
+    //! The rows of a curve of a part of the columns. Follows #d_start_row and #d_end_row when a
+    //! subclass sets them.
+    future::RowRange d_rows;
 };
 #endif

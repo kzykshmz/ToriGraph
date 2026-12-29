@@ -263,10 +263,8 @@ bool QwtPieCurve::loadData()
     const int startR = qMax(0, d_start_row);
     const int endR = (d_end_row < 0) ? (y_col_ptr->rowCount() - 1)
                                      : qMin(d_end_row, y_col_ptr->rowCount() - 1);
-    if (startR > endR)
-        return false;
 
-    QVarLengthArray<double> Y(endR - startR + 1);
+    QVarLengthArray<double> Y(qMax(0, endR - startR + 1)); // none: all its rows were removed
     QVector<int> rows;
     int size = 0;
     const auto yColType = (ycol >= 0 && ycol < d_table->numCols())

@@ -1049,7 +1049,7 @@ QVector<int> RecalcManager::linkIds(Graph *g) const
 QVariantMap RecalcManager::linkParams(int linkId) const
 {
     const int idx = findLinkIndexById(linkId);
-    return idx >= 0 ? d_links[idx].params : QVariantMap();
+    return idx >= 0 ? paramsNow(d_links[idx]) : QVariantMap();
 }
 
 Table *RecalcManager::linkResultTable(int linkId) const
@@ -1175,6 +1175,26 @@ void RecalcManager::bindWeightTable(RecalcLink &link)
     connectLinkSources(nullptr, link.weightTable);
 }
 
+future::RowRange RecalcManager::inputRows(const RecalcLink &link)
+{
+    if (link.graph || !link.srcTable || !link.params.contains(QStringLiteral("startRow")))
+        return future::RowRange();
+    return future::RowRange(link.srcTable->d_future_table,
+                            qMax(0, link.params.value(QStringLiteral("startRow")).toInt()),
+                            link.params.value(QStringLiteral("endRow"), -1).toInt());
+}
+
+QVariantMap RecalcManager::paramsNow(const RecalcLink &link)
+{
+    QVariantMap params = link.params;
+    if (!link.rows.isWhole()) {
+        link.rows.follow();
+        params.insert(QStringLiteral("startRow"), link.rows.first());
+        params.insert(QStringLiteral("endRow"), link.rows.last());
+    }
+    return params;
+}
+
 void RecalcManager::storeSelectedRange(Graph *g, const QString &curveTitle, QVariantMap &params)
 {
     if (!g || !g->rangeSelectorsEnabled())
@@ -1254,7 +1274,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
         const bool sameOutput = !effOut.isEmpty()
                 ? (existing.outCurveTitle == effOut || existing.desiredOutTitle == outCurveTitle)
                 : (existing.resultTable == resultTable && existing.plotTable == plotTable
-                   && (existing.outCurveTitle.isEmpty() || existing.params == params));
+                   && (existing.outCurveTitle.isEmpty() || paramsNow(existing) == params));
         const bool sameTarget = g
                 ? (existing.graph == g && existing.srcTable == effSrcTable
                    && existing.srcCurveTitle == resolvedSrc && existing.op == op && sameOutput)
@@ -1264,6 +1284,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
             const int existingId = existing.id;
             existing.app = effApp;
             existing.params = params;
+            existing.rows = inputRows(existing);
             bindWeightTable(existing);
             existing.resultTable = resultTable;
             existing.plotTable = plotTable;
@@ -1294,6 +1315,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
     link.desiredOutTitle = outCurveTitle;
     link.op = op;
     link.params = params;
+    link.rows = inputRows(link);
     bindWeightTable(link);
     link.resultTable = resultTable;
     link.plotTable = plotTable;
@@ -1644,6 +1666,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         link.lastError = tr("The graph or the source table of the link no longer exists.");
         return false;
     }
+    link.params = paramsNow(link);
 
     QScopedValueRollback<bool> recalcGuard(d_recalculating, true);
     ScopedProjectUndoSuppressor undoSuppress(app->project());
@@ -3194,7 +3217,7 @@ QString RecalcManager::serializeLinksXml(const QVector<const RecalcLink *> &link
             w.writeAttribute(QStringLiteral("summaryMarkerIndex"), QString::number(smIdx));
         for (const QString &extra : lnk.extraCurveTitles)
             w.writeTextElement(QStringLiteral("Extra"), extra);
-        const QByteArray json = QJsonDocument::fromVariant(QVariant(lnk.params))
+        const QByteArray json = QJsonDocument::fromVariant(QVariant(paramsNow(lnk)))
                                         .toJson(QJsonDocument::Compact);
         w.writeTextElement(QStringLiteral("Params"), QString::fromUtf8(json));
         w.writeEndElement(); // Link
@@ -3477,6 +3500,7 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         link.app = effApp;
         link.graph = g;
         link.srcTable = src;
+        link.rows = inputRows(link);
         link.resultTable = res;
         link.plotTable = plotTbl;
         link.weightTable = findExactTable(mappedTableName(savedWeightTblName));
@@ -4325,8 +4349,8 @@ bool RecalcManager::readTableXYData(Table *t, const QString &xColName, const QSt
     if (outYCol)
         *outYCol = yCol;
 
-    const int r0 = qBound(0, startRow, t->numRows() - 1);
-    const int r1 = (endRow < 0) ? (t->numRows() - 1) : qBound(r0, endRow, t->numRows() - 1);
+    const int r0 = qMax(0, startRow);
+    const int r1 = (endRow < 0) ? (t->numRows() - 1) : qMin(endRow, t->numRows() - 1);
     if (xFrom > xTo)
         std::swap(xFrom, xTo);
 
@@ -4362,7 +4386,7 @@ bool RecalcManager::readTableXYData(Table *t, const QString &xColName, const QSt
     };
 
     std::vector<std::tuple<double, double, size_t>> pts;
-    pts.reserve(size_t(r1 - r0 + 1));
+    pts.reserve(size_t(qMax(0, r1 - r0 + 1)));
     for (int r = r0; r <= r1; ++r) {
         double yv = 0.0;
         if (!readColScalar(yCol, r, yv))

@@ -72,10 +72,11 @@ protected:
 private:
     QPointer<Table> d_base;
     Type d_type;
-    //! Sets d_targets to the present positions of the target columns, which move when columns of
-    //! the base table are inserted, moved or removed.
+    //! Sets d_targets to the present positions of the target columns or rows, which move when
+    //! columns or rows of the base table are inserted, moved or removed.
     void syncTargets();
     QList<int> d_targets;
+    QList<future::RowRange> d_target_rows; // StatRow: all rows, those removed since included
     QList<QPointer<Column>> d_target_columns; // StatColumn: the columns of d_targets
     bool d_has_source_columns = false; // StatRow: setSourceColumns() was called
     QList<QPointer<Column>> d_source_columns;

@@ -921,7 +921,87 @@ private:
     QPointer<Table> d_table;
     bool d_opening;
 };
+
+//! Notes an insertion or removal of rows (Table::rowShifts()) at each end of its macro: the row
+//! ranges have to be moved before the columns report their change, in both directions.
+class RowShiftMarkerCmd : public QUndoCommand
+{
+public:
+    RowShiftMarkerCmd(Table *table, bool opening, const RowShift &shift)
+        : d_table(table), d_opening(opening), d_shift(shift)
+    {
+    }
+    void redo() override { note(d_opening, false); }
+    void undo() override { note(!d_opening, true); }
+
+private:
+    void note(bool now, bool undone)
+    {
+        if (!d_table || !now)
+            return;
+        d_shift.undone = undone;
+        d_table->addRowShift(d_shift);
+    }
+
+    QPointer<Table> d_table;
+    bool d_opening;
+    RowShift d_shift;
+};
 } // namespace
+
+RowRange::RowRange(const Table *table, int first, int last)
+    : d_table(const_cast<Table *>(table)),
+      d_first(first),
+      d_last(last),
+      d_seen(table ? table->rowShifts().size() : 0)
+{
+}
+
+bool RowRange::isOf(const Table *table) const
+{
+    return table && d_table.data() == table;
+}
+
+bool RowRange::follow()
+{
+    const auto *table = static_cast<const Table *>(d_table.data());
+    if (!table || isWhole())
+        return false;
+    const int oldFirst = d_first, oldLast = d_last;
+    const QVector<RowShift> &shifts = table->rowShifts();
+    for (; d_seen < shifts.size(); ++d_seen) {
+        const RowShift &s = shifts.at(d_seen);
+        if (!d_steps.isEmpty() && d_steps.last().id == s.id && d_steps.last().undone != s.undone) {
+            // taken back: exactly the rows before the step, also those it had removed
+            d_first = d_steps.last().first;
+            d_last = d_steps.last().last;
+            d_steps.removeLast();
+            continue;
+        }
+        d_steps.append({ s.id, s.undone, d_first, d_last });
+        const bool toEnd = d_last < 0;
+        const int n = qAbs(s.count);
+        if ((s.count > 0) != s.undone) { // rows inserted
+            if (s.first <= d_first) {
+                d_first += n;
+                d_last += toEnd ? 0 : n;
+            } else if (!toEnd && s.first <= d_last) {
+                d_last += n;
+            }
+        } else {
+            const int end = d_last + 1;
+            d_first -= qBound(0, d_first - s.first, n);
+            if (!toEnd) {
+                d_last = end - qBound(0, end - s.first, n) - 1;
+                if (d_last < d_first) { // empty; not [0, -1], the whole worksheet
+                    d_first = qMax(1, d_first);
+                    d_last = d_first - 1;
+                }
+            }
+        }
+    }
+    return d_first != oldFirst || d_last != oldLast;
+}
 
 void Table::insertColumns(int before, QList<Column *> new_cols)
 {
@@ -1018,6 +1098,8 @@ void Table::removeRows(int first, int count)
     WAIT_CURSOR;
     const int new_row_count = d_table_private.rowCount() - count;
     beginMacro(QObject::tr("%1: remove %2 row(s)").arg(name()).arg(count));
+    const RowShift shift{ d_row_shifts.size(), false, first, -count };
+    exec(new RowShiftMarkerCmd(this, true, shift));
     exec(new MixedShiftSuppressMarkerCmd(this, true));
     // Defer formula auto-recalculation until all columns and the table row count have been
     // shrunk; otherwise removing rows from a later source column triggers dependent recalc
@@ -1051,6 +1133,7 @@ void Table::removeRows(int first, int count)
             legacy->scheduleOrRunDependentRecalc(-1, 0);
         }
     }
+    exec(new RowShiftMarkerCmd(this, false, shift));
     endMacro();
     RESET_CURSOR;
 }
@@ -1067,6 +1150,10 @@ void Table::insertRows(int before, int count)
     WAIT_CURSOR;
     const int new_row_count = static_cast<int>(new_row_count64);
     beginMacro(QObject::tr("%1: insert %2 row(s)").arg(name()).arg(count));
+    const bool appended = before == old_row_count; // moves no row
+    const RowShift shift{ d_row_shifts.size(), false, before, count };
+    if (!appended)
+        exec(new RowShiftMarkerCmd(this, true, shift));
     exec(new MixedShiftSuppressMarkerCmd(this, true));
     // Defer formula auto-recalculation until all columns have inserted the new rows and had
     // full-column formulas extended; otherwise col 0's rowsAboutToBeInserted -> setRowCount()
@@ -1103,6 +1190,8 @@ void Table::insertRows(int before, int count)
         runAsCommand([&]() { emit dataChanged(before, 0, new_row_count - 1, end - 1); });
         setProperty("_tg_recalc_include_changed", prevIncludeChanged);
     }
+    if (!appended)
+        exec(new RowShiftMarkerCmd(this, false, shift));
     endMacro();
     RESET_CURSOR;
 }

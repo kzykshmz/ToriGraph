@@ -1777,6 +1777,8 @@ QVector<MultiLayer::LayerIdentity> MultiLayer::layerIdentities()
         for (int i = 0; i < g->curves(); ++i) {
             li.keys << int(g->curveKey(i));
             li.curves << g->curveIdentity(i);
+            auto *dc = dynamic_cast<DataCurve *>(g->curve(i));
+            li.rows << (dc ? dc->rowRange() : ::future::RowRange());
         }
         d_layer_last_keys[li.id] = qMax(d_layer_last_keys.value(li.id), li.lastKey);
         ids << li;
@@ -2987,6 +2989,21 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
                 }
             }
             d_layer_last_keys[w.id] = qMax(d_layer_last_keys.value(w.id), g->lastCurveKey());
+            // The snapshot names the rows as they were numbered then; rows inserted or removed
+            // since have moved them.
+            if (snapshotIds) {
+                QList<DataCurve *> moved;
+                for (int c = 0; c < g->curves(); ++c) {
+                    auto *dc = dynamic_cast<DataCurve *>(g->curve(c));
+                    const int k = w.keys.indexOf(int(g->curveKey(c)));
+                    if (dc && k >= 0 && k < w.rows.size() && dc->restoreRowRange(w.rows.at(k)))
+                        moved << dc;
+                }
+                for (DataCurve *dc : moved)
+                    dc->loadData();
+                if (!moved.isEmpty())
+                    g->replot();
+            }
         }
     }
 

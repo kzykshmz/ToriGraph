@@ -88,6 +88,8 @@ TableStatistics::TableStatistics(ScriptingEnv *env, QWidget *parent, Table *base
     if (!d_base)
         return;
     if (d_type == TableStatistics::StatRow) {
+        for (int target : d_targets)
+            d_target_rows << future::RowRange(d_base->d_future_table, target, target);
         setName(QString(d_base->name()) + "-" + tr("RowStats"));
         setWindowLabel(tr("Row Statistics of %1").arg(d_base->name()));
         d_future_table->setRowCount(d_targets.size());
@@ -167,6 +169,15 @@ TableStatistics::TableStatistics(ScriptingEnv *env, QWidget *parent, Table *base
 
 void TableStatistics::syncTargets()
 {
+    if (d_type == TableStatistics::StatRow) {
+        d_targets.clear();
+        for (future::RowRange &r : d_target_rows) {
+            r.follow();
+            if (r.first() <= r.last())
+                d_targets << r.first();
+        }
+        return;
+    }
     for (int k = 0; k < d_target_columns.size(); ++k) {
         const int idx = d_base->d_future_table->columnIndex(d_target_columns.at(k));
         if (idx >= 0)
@@ -206,6 +217,7 @@ void TableStatistics::update(Table *t, const QString &colName)
             for (int col = 0; col < d_base->numCols(); col++)
                 columns << d_base->column(col);
         }
+        d_future_table->setRowCount(d_targets.size()); // rows were removed, or came back
         for (int destRow = 0; destRow < d_targets.size(); destRow++) {
             int srcRow = d_targets[destRow];
 
