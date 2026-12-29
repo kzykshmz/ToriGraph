@@ -16,7 +16,7 @@ ToriGraph をコマンドラインから起動する方法と、外部プログ�
 
 ```powershell
 # Python スクリプトを、画面を出さずに実行する
-ToriGraph.exe --headless --run-python batch.py data.csv
+ToriGraph.exe --headless --run-python batch.py D:\measured\data.csv
 
 # 英語の画面で、ファイルを開いて起動する
 ToriGraph.exe --lang=en experiment.sciprj
@@ -31,6 +31,8 @@ ToriGraph.exe --headless --rpc-port-file endpoint.txt
 import torigraph as tg
 app = tg.connect()
 ```
+
+スクリプトは、コマンドを入力したフォルダーではなく、**スクリプトのあるフォルダー**で動きます。`data.csv` や `fig.png` のような相対パスは、スクリプトと同じ場所のファイルを指します。ほかのフォルダーのファイルは、フルパスで指定してください。
 
 ## 2. 起動オプション
 
@@ -54,6 +56,7 @@ app = tg.connect()
 
 - `--headless` と `--rpc-*` は、スクリプト名より後ろに書いても ToriGraph のオプションとして扱われます。同じ名前の引数をスクリプトに渡すときは、`--` の後ろに書きます。
 - `--headless` や `--run-python` だけを付けたときは、名前付きパイプを使います。
+- `--headless -x` で実行した muParser スクリプトが失敗すると、ToriGraph は終了コード `1` で終わります。成功したときは、終了せずに接続を受け付けます。
 
 開けるファイルは、`.sciprj`、`.sciprj.gz`、`.qti`、`.opju`、`.opj`、`.xlsx`、`.xlsm`、`.py`、テキストのデータです。
 `-Embedding` は、PowerPoint や Word が内部で使うものです。
@@ -63,7 +66,7 @@ app = tg.connect()
 | コード | 意味 |
 |---|---|
 | `0` | 正常に終わった |
-| `2` | オプションの値がない・正しくない、または接続の受け付けを始められなかった |
+| `2` | オプションの値がない・正しくない、または接続の受け付けを始められなかった（ポートやパイプの名前が使用中のときなど）。`--headless` では、知らないオプションがあるときと、指定したファイルを開けないときも含む。理由は標準エラー出力に書き、スクリプトは実行しない |
 | そのほか | `--headless --run-python` では、スクリプトの終了コードをそのまま返す（起動できない、異常終了のときは `1`） |
 
 ## 4. 環境変数

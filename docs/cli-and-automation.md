@@ -16,7 +16,7 @@ How to start ToriGraph from the command line and how other programs connect to i
 
 ```powershell
 # run a Python script without a window
-ToriGraph.exe --headless --run-python batch.py data.csv
+ToriGraph.exe --headless --run-python batch.py D:\measured\data.csv
 
 # start in English and open a file
 ToriGraph.exe --lang=en experiment.sciprj
@@ -31,6 +31,8 @@ In a script started with `--run-python`, `tg.connect()` is all you need:
 import torigraph as tg
 app = tg.connect()
 ```
+
+The script runs in **its own folder**, not in the folder where you typed the command. A relative name such as `data.csv` or `fig.png` is therefore looked up, or written, next to the script. Give full paths for files in other folders.
 
 ## 2. Launch options
 
@@ -54,6 +56,7 @@ app = tg.connect()
 
 - `--headless` and `--rpc-*` are options of ToriGraph even after the script name. To pass such a name to your script, write it after `--`.
 - With only `--headless` or `--run-python`, a named pipe is used.
+- With `--headless -x`, a muParser script that fails ends ToriGraph with code `1`. After a script that succeeds, ToriGraph keeps running and accepts connections.
 
 These files can be opened: `.sciprj`, `.sciprj.gz`, `.qti`, `.opju`, `.opj`, `.xlsx`, `.xlsm`, `.py` and text data.
 `-Embedding` is used by PowerPoint and Word.
@@ -63,7 +66,7 @@ These files can be opened: `.sciprj`, `.sciprj.gz`, `.qti`, `.opju`, `.opj`, `.x
 | Code | Meaning |
 |---|---|
 | `0` | finished normally |
-| `2` | the value of an option is missing or not valid, or the connection could not be opened |
+| `2` | the value of an option is missing or not valid, or the connection could not be opened (for example, the port or the pipe name is in use). With `--headless` also: an unknown option, or a file that could not be opened. The reason is written to standard error, and no script is run |
 | other | with `--headless --run-python`, the exit code of the script (`1` if it could not start or crashed) |
 
 ## 4. Environment variables

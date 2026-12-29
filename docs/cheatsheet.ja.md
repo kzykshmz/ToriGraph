@@ -249,7 +249,7 @@ GUI は **解析 → 非線形曲線フィット...**（`Ctrl+Y`）と **解析 
 |---|---|---|
 | `--lang=XX`, `-l=XX` | 表示言語（`ja` か `en`） | `ToriGraph.exe --lang=en` |
 | `--ui-style <名前>` | 画面の種類。`gui_1_0_0`（既定）か `torigraph`（リボン） | `--ui-style torigraph` |
-| `--run-python <スクリプト> [引数]` | Python スクリプトを実行する | `--headless --run-python plot.py data.csv` |
+| `--run-python <スクリプト> [引数]` | Python スクリプトを実行する | `--headless --run-python plot.py D:\data\data.csv` |
 | `--headless` | 画面を出さずに起動する | 上の例 |
 | `--rpc-port <番号>` | 自動操作を受け付ける TCP ポート（0 = 自動） | `--rpc-port 0` |
 | `--rpc-port-file <パス>` | 接続先をファイルに書き出す | `--rpc-port-file ep.txt` |
@@ -257,7 +257,7 @@ GUI は **解析 → 非線形曲線フィット...**（`Ctrl+Y`）と **解析 
 | `-m`, `--manual` | かんたんガイドを開く | |
 | `-v`, `--version` / `-h`, `--help` | 版数 / 使い方を表示する | |
 
-終了コードなどの詳細は [CLI と自動化](cli-and-automation.ja.md) にあります。
+`--run-python` のスクリプトは、スクリプトのあるフォルダーで動きます。データのファイルはフルパスで指定してください。終了コードなどの詳細は [CLI と自動化](cli-and-automation.ja.md) にあります。
 
 ## 10. 環境変数
 
