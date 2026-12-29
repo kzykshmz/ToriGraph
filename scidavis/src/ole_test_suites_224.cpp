@@ -1494,6 +1494,23 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
                  "224t: calls are served again after the export");
     }
 
+    // 224u: closing the window while an image is imported ends the import.
+    {
+        Win224 win;
+        QImage img(60, 40, QImage::Format_RGB32);
+        img.fill(Qt::gray);
+        Matrix *kept = win.w->importImage(img, "kept.png");
+        check224(kept && kept->numCols() == 60 && kept->numRows() == 40, "224u: import");
+        ApplicationWindow *w = win.w;
+        QTimer::singleShot(0, w, [w]() {
+            w->savedProject();
+            w->setOleEmbeddedMode(true);
+            delete w;
+        });
+        Matrix *m = w->importImage(img, "gone.png");
+        check224(!win.w && !m, "224u: import into a window that is gone");
+    }
+
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
     if (g224Failures == 0)
         std::cout << "[PASS] Suite 224 passed.\n";

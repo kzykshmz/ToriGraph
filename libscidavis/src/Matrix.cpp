@@ -1030,9 +1030,14 @@ void Matrix::copy(Matrix *m)
 
 Matrix *Matrix::fromImage(const QImage &image, ScriptingEnv *env)
 {
+    QPointer<ScriptingEnv> envGuard(env);
     future::Matrix *fm = future::Matrix::fromImage(image);
     if (!fm)
         return NULL;
+    if (env && !envGuard) { // the window was closed while the progress was shown
+        delete fm;
+        return NULL;
+    }
     return new Matrix(fm, env, image.height(), image.width(), tr("Matrix %1").arg(1));
 }
 
