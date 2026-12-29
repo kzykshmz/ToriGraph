@@ -5561,23 +5561,27 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             }
             const int oldFmt = plt ? plt->axisLabelFormat(ax) : fmtCode;
             int prec = plt ? plt->axisLabelPrecision(ax) : 6;
+            // Digits the caller does not give follow the ticks, also after a change of the range.
+            int autoDigits = plt && fmtCode == oldFmt ? g->autoLabelDigits(ax) : -1;
             if (params.contains(QStringLiteral("precision"))
                 && !params.value(QStringLiteral("precision")).isNull()) {
                 prec = std::clamp(
                         parseStrictJsonInt(params.value(QStringLiteral("precision")),
                                            QStringLiteral("precision")),
                         0, 15);
+                autoDigits = -1;
             } else if (plt && fmtCode != oldFmt) {
-                if (oldFmt == Plot::Superscripts && prec == 0) // the default of a log axis
+                if (fmtCode == Plot::Decimal || fmtCode == Plot::Scientific)
+                    autoDigits = prec;
+                else if (oldFmt == Plot::Superscripts && prec == 0) // the default of a log axis
                     prec = g->precisionForTicks(ax, fmtCode);
-                else if (fmtCode == Plot::Decimal || fmtCode == Plot::Scientific)
-                    prec = std::max(prec, g->precisionForTicks(ax, fmtCode));
             }
             const QStringList axFormulas = g->getAxesFormulas();
             const QString curFormula = (ax >= 0 && ax < axFormulas.size()) ? axFormulas[ax] : QString();
             if (g->axesType().value(ax) == Graph::AxisType::Txt)
                 g->setCategoryLabels(ax, QStringList()); // numbers replace the names
             g->setLabelsNumericFormat(ax, fmtCode, prec, curFormula);
+            g->setAutoLabelDigits(ax, autoDigits);
         }
 
         if ((params.contains(QStringLiteral("label_rotation"))

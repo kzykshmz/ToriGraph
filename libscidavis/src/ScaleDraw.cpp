@@ -315,7 +315,9 @@ ScaleDraw::ScaleDraw(const ScaleDraw &other, const QString &s)
       d_axis_font(other.d_axis_font),
       d_has_axis_font(other.d_has_axis_font)
 {
-    other.labelFormat(d_fmt, d_prec);
+    d_fmt = other.d_fmt;
+    d_prec = other.d_prec;
+    d_auto_digits = other.d_auto_digits;
     invalidateCache();
 }
 
@@ -385,8 +387,57 @@ void ScaleDraw::setLabelFormat(char f, int prec)
 {
     d_fmt = f;
     d_prec = prec;
+    d_auto_digits = false;
     forgetTexts();
     d_choice_made = false;
+}
+
+void ScaleDraw::setAutoDigits(int least)
+{
+    if (least < 0) {
+        if (d_auto_digits)
+            setLabelFormat(d_fmt, shownDigits());
+        return;
+    }
+    if (d_fmt != 'f' && d_fmt != 'e')
+        return; // the other formats raise the digits by themselves
+    d_prec = least;
+    d_auto_digits = true;
+    invalidateCache();
+}
+
+int ScaleDraw::digitsForTicks(const QwtScaleDiv &div, char format) const
+{
+    QVector<double> ticks;
+    for (double v : div.ticks(QwtScaleDiv::MajorTick)) {
+        const double shown = transformValue(v);
+        if (div.contains(v) && std::isfinite(shown))
+            ticks.append(shown);
+    }
+    std::sort(ticks.begin(), ticks.end());
+    double gap = std::numeric_limits<double>::infinity();
+    for (int i = 0; i + 1 < ticks.size(); ++i) {
+        if (ticks[i + 1] > ticks[i])
+            gap = qMin(gap, ticks[i + 1] - ticks[i]);
+    }
+    int prec = 0;
+    const auto exact = [&](double v) {
+        const QString text = QLocale::c().toString(v, format, prec);
+        return std::fabs(text.toDouble() - v) <= qMin(1e-3 * std::fabs(v), 1e-2 * gap);
+    };
+    while (prec < 10 && !std::all_of(ticks.begin(), ticks.end(), exact))
+        ++prec;
+    return prec;
+}
+
+int ScaleDraw::shownDigits() const
+{
+    if (!d_auto_digits)
+        return d_prec;
+    majorTicks(); // forgets the digits when the ticks have changed
+    if (d_major.autoDigits < 0)
+        d_major.autoDigits = qMax(d_prec, digitsForTicks(scaleDiv(), d_fmt));
+    return d_major.autoDigits;
 }
 
 /*!
@@ -404,7 +455,7 @@ void ScaleDraw::setLabelFormat(char f, int prec)
 void ScaleDraw::labelFormat(char &f, int &prec) const
 {
     f = d_fmt;
-    prec = d_prec;
+    prec = shownDigits();
 }
 
 double tickLabelGapPx(double distPx, const QSizeF &a, const QSizeF &b, double rotationDeg,
@@ -805,7 +856,7 @@ QwtText ScaleDraw::tickText(double value) const
         const bool inLogBefore = d_break_log_before && bf > 0.0 && value > 0.0
                 && value <= bf * (1.0 + 1e-11);
         if ((inLogAfter || inLogBefore) && d_fmt != 'f') {
-            return formatSuperscriptScientificLabel(v, d_fmt, d_prec, d_prefix, d_suffix);
+            return formatSuperscriptScientificLabel(v, d_fmt, shownDigits(), d_prefix, d_suffix);
         }
     }
 
@@ -828,12 +879,12 @@ QwtText ScaleDraw::tickText(double value) const
     QString num;
 
     if (d_fmt == 'f') {
-        num = cLoc.toString(v, 'f', qMax(0, d_prec));
+        num = cLoc.toString(v, 'f', qMax(0, shownDigits()));
         stripNegativeZeroString(num);
     } else if (d_fmt == 'e') {
         if (v == 0.0)
             v = 0.0;
-        num = cLoc.toString(v, 'e', qMax(0, d_prec));
+        num = cLoc.toString(v, 'e', qMax(0, shownDigits()));
         stripNegativeZeroString(num);
     } else {
         bool formattedLinear = false;

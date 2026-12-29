@@ -1222,6 +1222,13 @@ QString Graph::saveToString(bool saveAsTemplate)
         for (int a = 0; a < QwtPlot::axisCnt; ++a)
             s += QStringLiteral(" a%1=\"%2\"").arg(a).arg(int(d_label_angle[a]));
         s += QStringLiteral("/>\n");
+        // The digits in the LabelsFormat line that nobody chose go on following the range.
+        for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+            if (axisType.value(a) == AxisType::Numeric && autoLabelDigits(a) >= 0)
+                s += QStringLiteral("<ToriAutoDigits axis=\"%1\" least=\"%2\"/>\n")
+                             .arg(a)
+                             .arg(autoLabelDigits(a));
+        }
         s += QString("<ToriAutoscaleFonts val=\"%1\"/>\n").arg(autoScaleFonts ? 1 : 0);
         s += QString("<ToriDataInFront val=\"%1\"/>\n").arg(dataInFront() ? 1 : 0);
 
@@ -1965,6 +1972,8 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
             sd = d_plot->axisScaleDraw(i);
             sd->enableComponent(QwtAbstractScaleDraw::Labels, false);
         }
+        if (axisType[i] == AxisType::Numeric)
+            setAutoLabelDigits(i, g->autoLabelDigits(i));
     }
     for (i = 0; i < QwtPlot::axisCnt; i++) { // set same scales
         const QwtScaleEngine *se = plot->axisScaleEngine(i);
@@ -2929,6 +2938,13 @@ bool Graph::restorePhase5Tag(const QString &line)
         return true;
     }
 
+    if (s.startsWith("<ToriAutoDigits")) {
+        const int a = attrs.value("axis", "-1").toInt();
+        if (a >= 0 && a < QwtPlot::axisCnt && axisType.value(a) == AxisType::Numeric)
+            setAutoLabelDigits(a, qBound(0, attrs.value("least", "0").toInt(), 15));
+        return true;
+    }
+
     if (s.startsWith("<ToriErrorBand")) {
         const QString xName = attrs.value("x");
         const QString yName = attrs.value("y");
@@ -3510,7 +3526,7 @@ bool Graph::restorePhase5Tag(const QString &line)
         for (int k = 0; k < QwtPlot::axisCnt; ++k) {
             if (prevType[k] == AxisType::Numeric && axisType[k] == AxisType::Numeric
                 && (d_plot->axisLabelFormat(k) != prevFmt[k]
-                    || d_plot->axisLabelPrecision(k) != prevPrec[k])
+                    || (d_plot->axisLabelPrecision(k) != prevPrec[k] && autoLabelDigits(k) < 0))
                 && d_plot->axisScaleDraw(k)
                 && d_plot->axisScaleDraw(k)->hasComponent(QwtAbstractScaleDraw::Labels)) {
                 setLabelsNumericFormat(k, prevFmt[k], prevPrec[k], axesFormulas[k]);

@@ -1171,30 +1171,28 @@ int Graph::precisionForTicks(int axis, int format) const
     const QwtScaleDiv *div = d_plot->axisScaleDiv(axis);
     if (!sd || !div)
         return 6;
-    QVector<double> ticks;
-    for (double v : div->ticks(QwtScaleDiv::MajorTick)) {
-        const double shown = sd->transformValue(v);
-        if (div->contains(v) && std::isfinite(shown))
-            ticks.append(shown);
-    }
-    std::sort(ticks.begin(), ticks.end());
-    double gap = std::numeric_limits<double>::infinity();
-    for (int i = 0; i + 1 < ticks.size(); ++i) {
-        if (ticks[i + 1] > ticks[i])
-            gap = qMin(gap, ticks[i + 1] - ticks[i]);
-    }
-    int prec = 0;
-    const auto exact = [&](double v) {
-        const QString text = QLocale::c().toString(v, format == Plot::Decimal ? 'f' : 'e', prec);
-        return std::fabs(text.toDouble() - v) <= qMin(1e-3 * std::fabs(v), 1e-2 * gap);
-    };
-    while (prec < 10 && !std::all_of(ticks.begin(), ticks.end(), exact))
-        ++prec;
-    return prec;
+    return sd->digitsForTicks(*div, format == Plot::Decimal ? 'f' : 'e');
+}
+
+int Graph::autoLabelDigits(int axis) const
+{
+    const auto *sd = dynamic_cast<const ScaleDraw *>(d_plot->axisScaleDraw(axis));
+    return sd ? sd->autoDigits() : -1;
+}
+
+void Graph::setAutoLabelDigits(int axis, int least)
+{
+    if (auto *sd = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(axis)))
+        sd->setAutoDigits(least);
 }
 
 void Graph::setLabelsNumericFormat(int axis, int format, int prec, const QString &formula)
 {
+    // The same digits again (a dialog writes back what it has shown) are not a choice of the user.
+    const int autoDigits = format == d_plot->axisLabelFormat(axis)
+                    && prec == d_plot->axisLabelPrecision(axis)
+            ? autoLabelDigits(axis)
+            : -1;
     const AxisBreakSpec &brk = d_axis_breaks[axis];
     const bool log10 = brk.enabled ? brk.log10Before && brk.log10After
                                    : Plot::isLog10ScaleEngine(d_plot->axisScaleEngine(axis));
@@ -1225,6 +1223,8 @@ void Graph::setLabelsNumericFormat(int axis, int format, int prec, const QString
             sd->setLabelFormat('e', prec);
         else if (format == Plot::Decimal)
             sd->setLabelFormat('f', prec);
+        if (autoDigits >= 0)
+            sd->setAutoDigits(autoDigits);
 
         d_plot->setAxisScaleDraw(axis, sd);
     }
@@ -1243,6 +1243,7 @@ void Graph::setLabelsNumericFormat(int axis, const QStringList &l)
     int format = l[2 * axis].toInt();
     int prec = l[2 * axis + 1].toInt();
     setLabelsNumericFormat(axis, format, prec, axesFormulas[axis]);
+    setAutoLabelDigits(axis, -1); // <ToriAutoDigits> may tell more
     // Hidden labels stay hidden, but keep their format for when they are shown again.
     if (!labelsOn)
         d_plot->axisScaleDraw(axis)->enableComponent(QwtAbstractScaleDraw::Labels, false);

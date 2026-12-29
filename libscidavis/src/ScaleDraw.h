@@ -129,7 +129,15 @@ public:
     void labelFormat(char &f, int &prec) const;
     void setLabelFormat(char f, int prec);
 
-    int labelNumericPrecision() const { return d_prec; };
+    int labelNumericPrecision() const { return shownDigits(); };
+    //! Digits after the point chosen by the program, not by the user ('f' and 'e' only): at least
+    //! \a least, more where the major ticks need them. A negative number makes the present digits
+    //! the user's; so does setLabelFormat().
+    void setAutoDigits(int least);
+    //! The least number given to setAutoDigits(); -1 if the digits are the user's.
+    int autoDigits() const { return d_auto_digits ? d_prec : -1; }
+    //! Digits after the point with which the major ticks of \a div are exact in format 'f' or 'e'.
+    int digitsForTicks(const QwtScaleDiv &div, char format) const;
 
     int majorTicksStyle() const { return d_majTicks; };
     void setMajorTicksStyle(TicksStyle type) { d_majTicks = type; };
@@ -147,6 +155,8 @@ protected:
     //! The decimals of the numbers written as m x 10^n: those of the label format, more if
     //! neighbouring major ticks would share a number.
     int superscriptDigits() const;
+    //! The precision of the label format, or the digits found for the present ticks.
+    int shownDigits() const;
     void drawTick(QPainter *p, double value, int len) const;
     void drawBackbone(QPainter *p) const override;
     void drawLabel(QPainter *p, double value) const override;
@@ -183,6 +193,7 @@ private:
         double minGap = 0.0;    //!< smallest distance between two of them (0 = unknown)
         int decimals = -1;      //!< with which all of them are exact; -1 = none
         int mantissaDigits = -1; //!< see superscriptDigits(); -1 = not counted yet
+        int autoDigits = -1;     //!< see shownDigits(); -1 = not counted yet
     };
 
     QGradientStops shownColorBarStops(double pLo, double pHi) const;
@@ -212,6 +223,7 @@ private:
     QString formula_string;
     char d_fmt;
     int d_prec;
+    bool d_auto_digits = false; //!< see setAutoDigits()
     int d_minTicks, d_majTicks;
     double d_divide_factor;
     QString d_prefix;
