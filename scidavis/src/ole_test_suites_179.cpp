@@ -2842,9 +2842,8 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
               "3 cols ; 1|A|||Load,1,2,12 ; 0|B|||-,234,345,500 ; 0|C|||31,32,33" },
             { "Load\n1,234\n2,345\n\"12,500\"",
               "1 cols ; 0|A|Load||1234,2345,12500",
-              // the quoted "12,500" is a number (R12-batchcsv-1); 9db7c1e0 kept a text column:
-              // "2 cols ; 1|Load|||1,2,12,500 ; 0|2|||234,345"
-              "2 cols ; 0|Load|||1,2,12500 ; 0|2|||234,345",
+              // 12500 or 12.5: the 1 and 2 above do not tell (R13-regr12data-1)
+              "2 cols ; 1|Load|||1,2,12,500 ; 0|2|||234,345",
               "2 cols ; 1|A|||Load,1,2,12,500 ; 0|B|||-,234,345",
               "3 cols ; 0|A|Load||1234,2345,12500 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
               "3 cols ; 1|A|||Load,1,2,12,500 ; 0|B|||-,234,345 ; 0|C|||31,32,33" },

@@ -36,6 +36,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <limits>
 
 namespace future {
 class Table;
@@ -209,24 +210,26 @@ public:
     //! group is not zero. `certain`: it cannot be a number with a decimal mark only ("1,010").
     static bool parseGroupedNumber(const QChar *ptr, int len, bool decimalComma, double &outValue,
                                    bool *certain = nullptr);
-    //! Are the "1,010" cells of an imported column grouped numbers? They are if a cell of the
-    //! column shows the other mark as the decimal mark, if the numbers of the file do
-    //! (`pointInFile`, with the decimal point only), or beside whole numbers below 1000. They are
-    //! not if a cell shows the group separator as the decimal mark ("0,5"). Shared with the
-    //! JSON-RPC import.
+    //! Evidence for reading the "1,010" cells of an imported column as grouped numbers
+    //! (groupedColumns()). Shared with the JSON-RPC import.
     struct GroupedNumbers
     {
         void add(const QChar *ptr, int len, bool decimalComma);
-        bool accepted(bool pointInFile) const
-        {
-            return cells > 0 && !refused
-                    && (certain || pointInFile || (smallIntegers >= 2 && !largeIntegers));
-        }
         int cells = 0;
         bool certain = false, refused = false, largeIntegers = false;
         int smallIntegers = 0;
+        double largestSmall = 0.0; //!< largest size of the whole numbers below 1000
+        double smallestGrouped = std::numeric_limits<double>::infinity();
         bool point = false; //!< a number with a decimal point (not with `decimalComma`)
     };
+    //! Are the "1,010" cells of each column grouped numbers? They are if a cell of the column
+    //! shows the other mark as the decimal mark. Otherwise a cell with the group separator as the
+    //! decimal mark ("0,5") rules it out, for a decimal point in every column of the file. Without
+    //! one, numbers with a decimal point elsewhere tell (not in a ';' file, which has them for
+    //! dates and sample numbers beside decimal commas), or whole numbers of a similar size:
+    //! "850" beside "1,010", but not "1" beside "2,345".
+    static QVector<bool> groupedColumns(const QVector<GroupedNumbers> &found, bool decimalComma,
+                                        bool semicolons);
     //! What a script is told about "1,010" cells left empty because their meaning is not clear.
     static QString undecidedGroupsNotice(const QString &column, int cells, const QString &example);
     //! True for a plain number that overflows a double ("1e400"): the import reads it as a

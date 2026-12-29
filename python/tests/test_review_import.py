@@ -66,12 +66,25 @@ def test_thousands_separators_are_read(
         ("a\tb\n1\t1,125\n2\t1,250\n3\t2,250\n", ["1,125", "1,250", "2,250"]),
         # 1.250 next to 2.5 is a decimal point in a ';' file too
         ("a;b;c\n0,5;1.250;1\n0,6;2.5;2\n0,7;3.250;3\n", [1.25, 2.5, 3.25]),
+        # the decimal comma of another column counts more than a point (sample numbers, dates)
+        (
+            "No\tm (g)\td (mm)\n1.1\t12,345\t0,512\n1.2\t13,345\t0,612\n1.3\t14,021\t1,012\n",
+            ["12,345", "13,345", "14,021"],
+        ),
+        ("Tag;mm;N\n01.03;12,345;100,125\n02.03;13,345;101,125\n03.03;14,345;102,125\n", None),
+        ('x,y,z\n0.5,"2,125","2,12"\n0.6,"3,125","3,12"\n', ["2,125", "3,125"]),
+        # 2.345 between 1 and 3, written without zeros at the end
+        ("N\tmm\n1\t1\n2\t2,345\n3\t3,345\n4\t4\n", ["1", "2,345", "3,345", "4"]),
     ],
 )
 def test_other_commas_are_not_taken_for_thousands(
     tg_app: tg.Session, tmp_path: Path, text: str, want: Any
 ) -> None:
-    assert _csv(tg_app, tmp_path / "a.txt", text)[1][2] == want
+    got = _csv(tg_app, tmp_path / "a.txt", text)[1][2]
+    if want is None:  # text or empty, but no number 1000 times too large
+        assert not [v for v in got if isinstance(v, (int, float))], got
+    else:
+        assert got == want
 
 
 def test_cells_left_empty_for_an_unclear_comma_are_reported(

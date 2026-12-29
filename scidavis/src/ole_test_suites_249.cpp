@@ -126,6 +126,14 @@ void checkGrouped249()
                              .arg(r.at(1, 99)));
         }
     }
+    // decimal commas with three digits are not multiplied by 1000 (R13-regr12data-1)
+    for (const char *text : { "No\tm\td\n1.1\t12,345\t0,512\n1.2\t13,345\t0,612\n1.3\t14,021\t1,012\n",
+                              "Tag;mm;N\n01.03;12,345;100,125\n02.03;13,345;101,125\n",
+                              "N\tmm\n1\t1\n2\t2,345\n3\t3,345\n4\t4\n" }) {
+        const Read249 r(QString::fromLatin1(text), QStringLiteral("t.txt"));
+        check249(r.table && !(r.at(1, 0) > 1000) && !(r.at(1, 1) > 1000),
+                 QStringLiteral("249a: decimal comma read as %1").arg(r.at(1, 1)));
+    }
     // an empty cell, a word and an unclear "1,520" stay empty; the numbers keep their rows
     QString rows = QStringLiteral("t\tn\n");
     for (int k = 0; k < 40; ++k) {

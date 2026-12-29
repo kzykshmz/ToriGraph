@@ -5326,13 +5326,13 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                     undecidedExample[c] = QString(tPtr, tLen);
             }
         }
-        const bool pointInFile = std::any_of(found.cbegin(), found.cend(),
-                                             [](const auto &f) { return f.point; });
+        const QVector<bool> grouped = AsciiTableImportFilter::groupedColumns(
+                found, decimalComma, !whitespaceDelim && normSep == QLatin1String(";"));
         for (int c = 0; c < maxCols; ++c) {
             const QVector<GroupedCell> &cells = groupedCells[static_cast<size_t>(c)];
             if (useText[c] || cells.isEmpty())
                 continue;
-            if (found[c].accepted(pointInFile)) {
+            if (grouped.at(c)) {
                 for (const GroupedCell &cell : cells)
                     (*numVecs[static_cast<size_t>(c)])[cell.row] = cell.value;
                 validNumCount[c] += pendingGrouped[c];
@@ -6224,6 +6224,7 @@ void AsciiTableImportFilter::GroupedNumbers::add(const QChar *ptr, int len, bool
     if (parseGroupedNumber(ptr, len, decimalComma, v, &sure)) {
         ++cells;
         certain = certain || sure;
+        smallestGrouped = std::min(smallestGrouped, std::abs(v));
         return;
     }
     const bool isNumber = tryParseAsciiDoubleSpan(ptr, len, v, false);
@@ -6243,7 +6244,28 @@ void AsciiTableImportFilter::GroupedNumbers::add(const QChar *ptr, int len, bool
         largeIntegers = true;
     } else if (v != 0.0) {
         ++smallIntegers;
+        largestSmall = std::max(largestSmall, std::abs(v));
     }
+}
+
+QVector<bool> AsciiTableImportFilter::groupedColumns(const QVector<GroupedNumbers> &found,
+                                                     bool decimalComma, bool semicolons)
+{
+    const bool commaInFile = !decimalComma
+            && std::any_of(found.cbegin(), found.cend(),
+                           [](const GroupedNumbers &f) { return f.refused && !f.certain; });
+    const bool pointInFile = !semicolons
+            && std::any_of(found.cbegin(), found.cend(),
+                           [](const GroupedNumbers &f) { return f.point; });
+    QVector<bool> grouped;
+    grouped.reserve(found.size());
+    for (const GroupedNumbers &f : found) {
+        const bool besideWholeNumbers = f.smallIntegers >= 2 && !f.largeIntegers
+                && f.smallestGrouped <= 10.0 * f.largestSmall;
+        grouped << (f.cells > 0 && !f.refused
+                    && (f.certain || (!commaInFile && (pointInFile || besideWholeNumbers))));
+    }
+    return grouped;
 }
 
 bool AsciiTableImportFilter::isOverflowNumberToken(const QString &trimmed)

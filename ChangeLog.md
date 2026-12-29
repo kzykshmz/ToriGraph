@@ -187,7 +187,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **Years or numbers as column names** in Excel (`Alloy | 2020 | 2021`) became a data row.
 - **Codes such as `_x000D_`** no longer appear in Excel texts.
 - **Changing a column from text to date/time or numbers** emptied cells that could not be read, without a message. You now see how many; **Undo** brings them back.
-- **Thousands separators** (`1,010.0`): the largest values of a column became empty, or the whole column became text. They are now read as numbers. Cells that cannot be decided stay empty and are named in a warning.
+- **Thousands separators** (`1,010.0`): the largest values of a column became empty, or the whole column became text. They are now read as numbers, but not in a file that also has decimal commas such as `0,5`. Cells that cannot be decided stay empty and are named in a warning, or the column stays text.
 - **Instrument files with settings above the table** (`Width,12.5,Thickness,1.02`): the settings were taken as data or as column names.
 - **A file with two tables**: the first one was left out without a message. A warning now says how many rows.
 - **Dates such as 03/13/2026** are read with the month first when a row shows that only this is possible.
@@ -494,7 +494,7 @@ Corrections of 1.1.0. Each line names what was affected.
 - **年や数値が列名の Excel の表**（`Alloy | 2020 | 2021`）で、列名がデータの行になっていました。
 - **`_x000D_` のような記号** が、Excel から読んだ文字に残らなくなりました。
 - **列の種類を文字から日付や数値に変えたとき**、読めないセルが、何も知らせずに空になっていました。個数を知らせます。**元に戻す** で戻せます。
-- **桁区切りのある数値**（`1,010.0`）で、列の大きな値が空になるか、列全体が文字になっていました。数値として読みます。判断できないセルは空のまま残し、警告で知らせます。
+- **桁区切りのある数値**（`1,010.0`）で、列の大きな値が空になるか、列全体が文字になっていました。数値として読みます（`0,5` のような小数点のカンマもあるファイルを除く）。判断できないセルは空のまま残して警告で知らせるか、列全体を文字のまま残します。
 - **表の上に測定条件がある装置のファイル**（`Width,12.5,Thickness,1.02`）で、条件をデータや列名として読んでいました。
 - **表が 2 つあるファイル** で、最初の表が何も知らせずに省かれていました。省いた行数を警告で知らせます。
 - **03/13/2026 のような日付** は、月が先としか読めない行があれば、月を先に読みます。

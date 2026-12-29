@@ -2532,9 +2532,10 @@ bool firstRecordIsData(const QVector<QVector<ParsedCsvCell>> &records, bool deci
 }
 
 //! Per column: the number of cells that may hold thousands separators ("1,010") and whether they
-//! are read as such numbers (AsciiTableImportFilter::GroupedNumbers).
+//! are read as such numbers (AsciiTableImportFilter::groupedColumns()).
 QVector<QPair<int, bool>> groupedNumberColumns(const QVector<QVector<ParsedCsvCell>> &records,
-                                               int firstRow, int cols, bool decimalComma)
+                                               int firstRow, int cols, bool decimalComma,
+                                               bool semicolons)
 {
     QVector<QPair<int, bool>> out(cols, { 0, false });
     auto trimmedCell = [](const ParsedCsvCell &cell) { return cell.value.trimmed(); };
@@ -2558,10 +2559,10 @@ QVector<QPair<int, bool>> groupedNumberColumns(const QVector<QVector<ParsedCsvCe
             found[c].add(text.constData(), text.size(), decimalComma);
         }
     }
-    const bool pointInFile =
-            std::any_of(found.cbegin(), found.cend(), [](const auto &f) { return f.point; });
+    const QVector<bool> grouped =
+            AsciiTableImportFilter::groupedColumns(found, decimalComma, semicolons);
     for (int c = 0; c < cols; ++c)
-        out[c] = { found.at(c).cells, found.at(c).accepted(pointInFile) };
+        out[c] = { found.at(c).cells, grouped.at(c) };
     return out;
 }
 
@@ -2570,7 +2571,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                                        int unitsRowHint, bool convertNumeric, int startRowOffset,
                                        int startColOffset, bool assignDefaultPlotDesignations,
                                        bool decimalComma, bool keepExistingColumnTypes = false,
-                                       QStringList *warnings = nullptr)
+                                       QStringList *warnings = nullptr, bool semicolons = false)
 {
     QVector<ParsedCsvCell> headerRow;
     QVector<ParsedCsvCell> unitsRowCells;
@@ -2627,7 +2628,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
 
     // "1,010.5": which columns hold numbers with thousands separators (as in the GUI import)
     const QVector<QPair<int, bool>> grouped = convertNumeric
-            ? groupedNumberColumns(records, dataStartIdx, maxCols, decimalComma)
+            ? groupedNumberColumns(records, dataStartIdx, maxCols, decimalComma, semicolons)
             : QVector<QPair<int, bool>>(maxCols);
     auto parseCell = [&](int c, const QString &trimmed, double &out) {
         return (grouped.at(c).second
@@ -4940,7 +4941,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         QStringList warnings;
         populateDelimitedRecordsIntoTable(t, records, maxCols, hasHeader, withComments,
                                           unitsRowHint, convertNumeric, 0, 0, true, decimalComma,
-                                          false, &warnings);
+                                          false, &warnings,
+                                          sep == QStringLiteral(";"));
 
         if (!hasHeader && isXy) {
             if (t->numCols() >= 1) {

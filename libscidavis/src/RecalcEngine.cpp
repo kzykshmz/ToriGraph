@@ -834,9 +834,13 @@ RecalcManager *RecalcManager::existing(ApplicationWindow *app)
 namespace {
 //! The text a fit writes on the graph itself (not the result box of the fit dialog) keeps its
 //! place: it was not put clear of the data, and looking for such a place takes very long for the
-//! large text of several peaks.
+//! large text of several peaks. The box of a single peak widened the axis for its place, which
+//! changes with the data: it is placed anew.
 bool summaryStaysInPlace(const QVariantMap &params)
 {
+    const QString text = params.value(QStringLiteral("legendText")).toString();
+    if (text == QLatin1String("peaks") && params.value(QStringLiteral("peaks")).toInt() == 1)
+        return false;
     return params.contains(QStringLiteral("legendText"));
 }
 } // namespace

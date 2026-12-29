@@ -582,6 +582,44 @@ void peakBox248(ApplicationWindow *w, bool ja)
     w->pasteFitResultsToPlot = paste;
 }
 
+// 248j: the box of a single peak stays inside the frame and off the legend when a cell changes
+// the range of the axis (R13-regr12graph-1)
+void onePeakBox248(ApplicationWindow *w)
+{
+    QVector<double> ys;
+    for (int i = 0; i < 601; ++i)
+        ys << 20 + 500 * std::exp(-std::pow(i * 0.1 - 30, 2) / 8) + 6 * std::sin(i * 2.3);
+    Table *t = table248(w, QStringLiteral("OnePeak248"), { ys });
+    for (int r = 0; r < ys.size(); ++r)
+        t->setCell(r, 0, 30 + r * 0.1);
+    const bool paste = w->pasteFitResultsToPlot;
+    w->pasteFitResultsToPlot = true;
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    w->activateSubWindow(ml);
+    pump248();
+    const QVector<int> before = g->textMarkerKeys();
+    w->fitAutoPeakGauss();
+    pump248(60);
+    for (int step = 0; step < 2; ++step) {
+        Legend *box = nullptr;
+        for (int key : g->textMarkerKeys())
+            if (!before.contains(key))
+                box = g->textMarker(key);
+        const QRect canvas = g->plotWidget()->canvas()->rect();
+        check248(box && canvas.contains(box->rect())
+                         && !(g->legend() && g->legend()->rect().intersects(box->rect())),
+                 QStringLiteral("j: the box of one peak %1").arg(step ? "after an edit" : "at first"));
+        if (step == 0) {
+            RecalcManager *rm = RecalcManager::instance(w);
+            t->setCell(20, 1, ys.at(20) + 2);
+            rm->recalculateAll(g);
+            pump248(60);
+        }
+    }
+    w->pasteFitResultsToPlot = paste;
+}
+
 // 248i: names, values and their errors are read as X, Y and Y error
 void namesValuesErrors248(ApplicationWindow *w)
 {
@@ -658,6 +696,7 @@ int runSuite248ReviewSession(ApplicationWindow *mw)
         importedBook248(win.w);
         activeAfterDialog248(win.w);
         peakBox248(win.w, lang == QLatin1String("ja"));
+        onePeakBox248(win.w);
         namesValuesErrors248(win.w);
     }
     if (g248Failures == 0)
