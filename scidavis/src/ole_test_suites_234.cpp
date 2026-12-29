@@ -16,6 +16,7 @@
 #include "Filter.h"
 #include "GraphInspectorDock.h"
 #include "GraphMiniToolbar.h"
+#include "GraphStatsAndSurfaceFit.h"
 #include "I18nJapanese.h"
 #include "ImportASCIIDialog.h"
 #include "LineDialog.h"
@@ -1156,6 +1157,47 @@ int runSuite234ReviewWorksheetInput(ApplicationWindow *mw)
         g->setActiveTool(new TranslateCurveTool(g, mw, TranslateCurveTool::Horizontal));
         check234(!g->zoomOn() && g->activeTool(), "234z: Zoom In stays on during Translate");
         g->disableTools();
+    }
+
+    // 234ab: values far from zero with a small spread, 101325.4 +- 0.5: the texts said 1.0133e+05
+    {
+        const QVector<double> ys { 101325.4, 101326.1, 101324.9, 101325.7, 101325.2, 101326.3 };
+        const auto digitsLost = [](const QString &text) {
+            return text.contains(QLatin1String("e+05")) || !text.contains(QLatin1String("10132"));
+        };
+        Graph *g = graph234(mw, 1.0, 1.0, ys);
+        Table *t = dynamic_cast<DataCurve *>(g->curve(0))->table();
+        RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::RegionStats);
+        roi->setRoiRect(QRectF(0.0, 101300.0, 10.0, 50.0));
+        check234(roi->summaryText().contains(QLatin1String("101325.6"))
+                         && roi->summaryText().contains(QLatin1String("101324.9")),
+                 "234ab: Region Stats: " + roi->summaryText());
+        g->disableTools();
+
+        QString shown;
+        const auto link = QObject::connect(t, &TableView::selectionStatsChanged,
+                                           [&shown](const QString &s) { shown = s; });
+        mw->activateSubWindow(t);
+        t->deselectAll();
+        t->setCellsSelected(0, 1, 5, 1);
+        QCoreApplication::processEvents();
+        QObject::disconnect(link);
+        LocaleGuard234 loc("en_US");
+        check234(!digitsLost(shown), "234ab: selected cells: " + shown);
+
+        const bool log = mw->writeFitResultsToLog;
+        mw->writeFitResultsToLog = true;
+        const QString before = mw->logInfo;
+        const auto res = GraphStatsAndSurfaceFit::runTTest(
+                mw, t, t->colName(1), QString(), GraphStatsAndSurfaceFit::TTestOneSample);
+        mw->writeFitResultsToLog = log;
+        const QString added = mw->logInfo.mid(before.size());
+        check234(res.valid && added.contains(QLatin1String("Mean=101325.6"))
+                         && added.contains(QLatin1String("CI=[101325.04, 101326.16]")),
+                 "234ab: log of the t test: " + added);
+        check234(res.resultTable && !digitsLost(res.resultTable->column(4)->textAt(1)),
+                 "234ab: confidence interval: "
+                         + (res.resultTable ? res.resultTable->column(4)->textAt(1) : QString()));
     }
 
     if (g234Failures == 0)

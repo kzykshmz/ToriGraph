@@ -10,6 +10,7 @@
 #include "core/Project.h"
 #include "ApplicationWindow.h"
 #include "DataValueSpinBox.h"
+#include "Fit.h"
 #include "Graph.h"
 #include "Grid.h"
 #include "I18nJapanese.h"
@@ -1503,26 +1504,28 @@ ExtraPlotTypes::plotProbability(ApplicationWindow *app, Table *t, const QString 
     static const char *const kPos[] = { "median rank", "mean rank i/(n+1)", "Hazen", "Blom" };
     QString summary;
     if (dist == LogNormal) {
+        const double median = std::exp(qBound(-700.0, a, 700.0));
         summary = QStringLiteral("Lognormal (LSQ, %1)\n"
                                  "<i>μ</i> = %2, <i>σ</i> = %3 (ln x)\n"
                                  "median = %4\n"
                                  "<i>R</i><sup>2</sup> = %5 (<i>n</i> = %6)")
                           .arg(QString::fromLatin1(kPos[qBound(0, int(pos), 3)]))
-                          .arg(a, 0, 'g', 5)
+                          .arg(a, 0, 'g', Fit::digitsForError(a, b, 5))
                           .arg(b, 0, 'g', 4)
-                          .arg(std::exp(qBound(-700.0, a, 700.0)), 0, 'g', 5)
+                          .arg(median, 0, 'g', Fit::digitsForError(median, median * b, 5))
                           .arg(r2, 0, 'f', 4)
                           .arg(n);
     } else {
         summary = QStringLiteral("Gumbel (LSQ, %1)\n"
                                  "<i>λ</i> = %2, <i>δ</i> = %3\n")
                           .arg(QString::fromLatin1(kPos[qBound(0, int(pos), 3)]))
-                          .arg(a, 0, 'g', 5)
+                          .arg(a, 0, 'g', Fit::digitsForError(a, b, 5))
                           .arg(b, 0, 'g', 4);
         if (res.returnPeriod > 1.0)
             summary += QStringLiteral("<i>x</i><sub>T</sub> (T = %1) = %2\n")
                                .arg(res.returnPeriod, 0, 'g', 6)
-                               .arg(res.returnValue, 0, 'g', 5);
+                               .arg(res.returnValue, 0, 'g',
+                                    Fit::digitsForError(res.returnValue, b, 5));
         summary += QStringLiteral("<i>R</i><sup>2</sup> = %1 (<i>n</i> = %2)")
                            .arg(r2, 0, 'f', 4)
                            .arg(n);

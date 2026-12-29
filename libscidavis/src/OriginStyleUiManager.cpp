@@ -10,6 +10,7 @@
 #include "OriginStyleSideRail.h"
 
 #include "ApplicationWindow.h"
+#include "Fit.h"
 #include "Graph.h"
 #include "Graph3D.h"
 #include "I18nJapanese.h"
@@ -698,8 +699,8 @@ void OriginStyleUiManager::updateWorksheetSelectionStats(int count, double mean,
         } else {
             const QLocale loc;
             d_status_stats->setText(tr("Mean = %1   Sum = %2   SD = %3   Count = %4")
-                                            .arg(loc.toString(mean, 'g', 5),
-                                                 loc.toString(sum, 'g', 5),
+                                            .arg(loc.toString(mean, 'g', Fit::digitsForError(mean, sd, 5)),
+                                                 loc.toString(sum, 'g', Fit::digitsForError(sum, sd, 5)),
                                                  loc.toString(sd, 'g', 5))
                                             .arg(count));
         }

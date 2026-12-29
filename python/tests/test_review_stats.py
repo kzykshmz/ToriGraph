@@ -648,3 +648,61 @@ def test_kaplan_meier_leaves_out_rows_with_an_unknown_status(tg_app):
     )
     assert got["log_rank_p"] == pytest.approx(want["log_rank_p"], rel=1e-9)
     assert "1" in got["notice"] and "notice" not in want
+
+
+# --------------------------------------------------------------------------------------------------
+# Values far from zero: the text shows the digits that the spread of the data makes meaningful
+# --------------------------------------------------------------------------------------------------
+
+
+def _offset_table(app):
+    rng = random.Random(5)
+    a = [101325.4 + rng.gauss(0, 0.5) for _ in range(20)]
+    b = [101326.3 + rng.gauss(0, 0.5) for _ in range(20)]
+    return _table(
+        app,
+        "Off",
+        A=a,
+        B=b,
+        C=[v + 0.4 for v in reversed(a)],
+        X=[v - 101320.0 + rng.gauss(0, 0.05) for v in a],
+        Low=[rng.gauss(0, 0.2) for _ in range(20)],
+        S=[0.0] * 10 + [1.0] * 10,
+        P=a[:10] + b[:10],
+    )
+
+
+OFFSET_CASES = {
+    "normality": lambda app, t: app.normality(t, "A"),
+    "normality_callout": lambda app, t: app.normality(t, "A", graph=app.plot_histogram(t, ["A"]).name),
+    "anova": lambda app, t: app.anova_oneway(t, ["A", "B", "C"]),
+    "roc": lambda app, t: app.roc(t, "S", ["P"]),
+    "bland_altman": lambda app, t: app.bland_altman(t, "A", "Low"),
+    "passing_bablok": lambda app, t: app.passing_bablok(t, "X", "A"),
+    "weibull": lambda app, t: app.weibull(t, "A"),
+    "weibull_mle": lambda app, t: app.weibull(t, "A", mle=True),
+    "weibull_three": lambda app, t: app.weibull(t, "A", three_param=True),
+    "gumbel": lambda app, t: app.probability_plot(t, "A", distribution="gumbel", return_period=100),
+    "lognormal": lambda app, t: app.probability_plot(t, "A", distribution="lognormal"),
+}
+
+
+@pytest.mark.parametrize("name", OFFSET_CASES)
+def test_statistics_texts_keep_the_digits_of_data_far_from_zero(tg_app, tmp_path, name):
+    """The mean 101325.4 with an SD of 0.5 was written 1.0133e+05: 5 Pa off, ten times the SD."""
+    tg_app.new_project(force=True)
+    OFFSET_CASES[name](tg_app, _offset_table(tg_app))
+    path = tmp_path / "offset.sciprj"
+    tg_app.save_project(str(path))
+    log = re.search(r"<log>(.*?)</log>", path.read_text(encoding="utf-8"), re.S)
+    shown = [log.group(1) if log else ""]
+    for w in tg_app.list_windows():
+        if w["type"] == "MultiLayer":
+            for layer in tg_app.graph(w["name"]).inspect()["layers"]:
+                shown += [m["text"] for m in layer.get("text_markers", [])]
+        elif w["type"] == "Table" and w["name"] != "Off":
+            for cells in tg_app.table(w["name"]).get_data_dict().values():
+                shown += [c for c in cells if isinstance(c, str)]
+    values = [m for s in shown for m in re.findall(r"\d+(?:\.\d+)?(?:e[+-]\d+)?", s) if 9e4 < float(m) < 1.1e5]
+    assert values, shown
+    assert not [v for v in values if not re.fullmatch(r"\d{5,6}\.\d+", v)], shown

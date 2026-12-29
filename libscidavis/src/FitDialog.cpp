@@ -1156,6 +1156,9 @@ void FitDialog::showBootstrapDialog()
     const int prec = qMax(1, boxPrecision ? boxPrecision->value() : 6);
     const QString bootDatasetLabel = boxCurve && d_graph ? boxCurve->currentText()
                                                       : d_fitter->sourceDatasetLabel();
+    const auto number = [&](double v, int i) {
+        return QLocale().toString(v, 'g', Fit::digitsForError(v, boot.sdParams[i], prec));
+    };
     if (app && app->writeFitResultsToLog) {
         QString msg = QString("[%1 - %2 (%3 %4, %5% CI)]\n")
                               .arg(tr("Bootstrap CI"), bootDatasetLabel,
@@ -1165,10 +1168,9 @@ void FitDialog::showBootstrapDialog()
             QString pName = boxParams->item(i, 0) ? boxParams->item(i, 0)->text()
                                                   : QString("p%1").arg(i + 1);
             msg += QString("  %1: %2 = %3, %4 = %5, CI = [%6, %7]\n")
-                           .arg(pName, tr("Mean"), QLocale().toString(boot.meanParams[i], 'g', prec),
+                           .arg(pName, tr("Mean"), number(boot.meanParams[i], i),
                                 tr("SE"), QLocale().toString(boot.sdParams[i], 'g', prec),
-                                QLocale().toString(boot.ciLow[i], 'g', prec),
-                                QLocale().toString(boot.ciHigh[i], 'g', prec));
+                                number(boot.ciLow[i], i), number(boot.ciHigh[i], i));
         }
         app->updateLog(msg);
     }
@@ -1198,10 +1200,10 @@ void FitDialog::showBootstrapDialog()
             const QString pName =
                     boxParams->item(i, 0) ? boxParams->item(i, 0)->text() : QString("p%1").arg(i + 1);
             tbl->setItem(i, 0, new QTableWidgetItem(pName));
-            tbl->setItem(i, 1, new QTableWidgetItem(QLocale().toString(boot.meanParams[i], 'g', prec)));
+            tbl->setItem(i, 1, new QTableWidgetItem(number(boot.meanParams[i], i)));
             tbl->setItem(i, 2, new QTableWidgetItem(QLocale().toString(boot.sdParams[i], 'g', prec)));
-            tbl->setItem(i, 3, new QTableWidgetItem(QLocale().toString(boot.ciLow[i], 'g', prec)));
-            tbl->setItem(i, 4, new QTableWidgetItem(QLocale().toString(boot.ciHigh[i], 'g', prec)));
+            tbl->setItem(i, 3, new QTableWidgetItem(number(boot.ciLow[i], i)));
+            tbl->setItem(i, 4, new QTableWidgetItem(number(boot.ciHigh[i], i)));
         }
         rvl->addWidget(tbl, 1);
 

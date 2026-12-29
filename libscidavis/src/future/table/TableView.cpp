@@ -90,6 +90,7 @@
 #include <algorithm>
 #include <cmath>
 #include "ApplicationWindow.h"
+#include "Fit.h"
 #include "Graph.h"
 #include "GraphInspectorDock.h"
 #include <qwt_plot.h>
@@ -2018,7 +2019,8 @@ void TableView::updateSelectionStats()
     }
     emitIfChanged(tr("N = %1  |  Mean = %2  |  SD = %3")
                           .arg(count)
-                          .arg(loc.toString(mean, 'g', 5), loc.toString(sd, 'g', 5)));
+                          .arg(loc.toString(mean, 'g', Fit::digitsForError(mean, sd, 5)),
+                               loc.toString(sd, 'g', 5)));
 }
 
 void TableView::updateFormatBox()
