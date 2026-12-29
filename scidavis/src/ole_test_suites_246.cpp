@@ -15,6 +15,7 @@
 #include "PlotWizard.h"
 #include "PolynomFitDialog.h"
 #include "RecalcEngine.h"
+#include "SigmoidalFit.h"
 #include "SmoothCurveDialog.h"
 #include "Table.h"
 #include "TableStatistics.h"
@@ -29,6 +30,7 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QUndoStack>
+#include <cmath>
 
 namespace {
 int g246Failures = 0;
@@ -515,6 +517,30 @@ void plotWizard246(ApplicationWindow *w)
     }
     check246(curves == QStringList(QStringLiteral("Empty: 1(X), 1(Y)")), "246h: " + curves.join('|'));
 }
+
+// 246i: Fit Sigmoidal: A1 is the initial and A2 the final value also of a falling curve.
+void fallingSigmoid246(ApplicationWindow *w)
+{
+    const double cases[][4] = { { 9, 1, 5, 0.7 }, { 1, 9, 2, 0.3 }, { 9, 1, 2, 0.3 }, { 300, 20, 8, 0.5 } };
+    for (const auto &p : cases) {
+        Table *t = table246(w, 51);
+        for (int r = 0; r < 51; ++r) {
+            const double x = 0.2 * r;
+            t->setCell(r, 0, x);
+            t->setCell(r, 1, p[1] + (p[0] - p[1]) / (1 + std::exp((x - p[2]) / p[3])));
+        }
+        Graph *g = w->multilayerPlot(t, { t->colName(1) }, Graph::Scatter)->activeGraph();
+        SigmoidalFit fit(w, g, g->curve(0)->title().text());
+        fit.fit();
+        QStringList found;
+        bool ok = fit.results().size() == 4;
+        for (int i = 0; ok && i < 4; ++i) {
+            found << QString::number(fit.results()[i], 'g', 6);
+            ok = std::fabs(fit.results()[i] - p[i]) < 1e-3 * p[i];
+        }
+        check246(ok, QStringLiteral("246i: from %1 to %2: ").arg(p[0]).arg(p[1]) + found.join(' '));
+    }
+}
 } // namespace
 
 int runSuite246ReviewAnalyses(ApplicationWindow *mw)
@@ -529,6 +555,7 @@ int runSuite246ReviewAnalyses(ApplicationWindow *mw)
             rowRangeOther246(win.w);
             rowRangeGraphUndo246(win.w);
             rowStatistics246(win.w);
+            fallingSigmoid246(win.w);
         }
         worksheetLink246(win.w);
         fitColumns246(win.w);
