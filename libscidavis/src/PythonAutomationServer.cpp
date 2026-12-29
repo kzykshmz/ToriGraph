@@ -1779,7 +1779,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "g.set_grid(x_major=True, y_major=True)" },
     { "graph.set_curve_style", "graph",
       "GraphProxy.set_curve_style(curve=0, *, color=None, line_width=None, lw=None, line_style=None, ls=None, symbol_style=None, marker=None, symbol_size=None, ms=None, symbol_hollow=None, symbol_skip=None, alpha=None, layer=None)",
-      "Set curve color, line width/style ('-','--',':','-.'), marker shape ('o','s','^','v','D','x','+','none'), size, hollow fill, and N-th symbol decimation (symbol_skip).",
+      "Set curve color, line width/style ('-','--',':','-.'), marker shape ('o','s','^','v','D','x','+','none'), size, hollow fill, and N-th symbol decimation (symbol_skip). fill_area / fill_color fill the area under a curve or its bars.",
       "graph:str=''; curve:int|str=0; color:str=''; line_width:float=null; lw:float=null; line_style:str|int=null[-|--|:|-.|solid|dash|dot|dashdot|none]; ls:str|int=null; symbol_style:str|int=null[o|s|^|v|<|>|D|x|+|*|h|none]; marker:str|int=null; symbol_size:float=null; ms:float=null; symbol_hollow:bool=null; symbol_skip:int=null; alpha:float=null; layer:int=null; label:str=null; visible:bool=null; y_axis:str=null; fill_area:bool=null; fill_color:str=null; bar_gap:int=null; bar_offset:int=null; head_length:int=null; head_angle:int=null",
       "g.set_curve_style(0, color='#0072B2', lw=2.0, ls='-', marker='o', ms=6, symbol_skip=10)" },
     { "graph.set_curve_visible", "graph", "GraphProxy.set_curve_visible(curve, visible=True, *, layer=None)",
