@@ -66,6 +66,7 @@ The other keys are in the [shortcut section of the cheat sheet](cheatsheet.md#12
 | Column formulas | write `col("Stress") / 1000`; refer to another table with `col("Table/B")`. LabTalk is not available |
 | Logarithms | in column formulas `log(x)` is base 10 and `ln(x)` is natural |
 | Text in numeric columns | you can put `ND` in a cell; the column stays numeric and the text is kept |
-| Dates as numbers | days since 1970-01-01 00:00; this differs from Origin's Julian days |
+| Dates as numbers in worksheets | days since 1970-01-01 00:00; this differs from Origin's Julian days |
+| Numbers on a date axis | Julian days in UTC, also in result sheets; in Japan local midnight ends in .125. See [date axes](../python/API.md#what-tables-accept) |
 | Automation | Python instead of LabTalk; see [Python SDK](../python/README.en.md) |
 | Pasting into slides | with the preset `lab_slide_83mm` graphs are pasted at 140 % and the text becomes 18 pt; see the [PowerPoint guide](powerpoint-ole.md) |

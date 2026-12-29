@@ -396,6 +396,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 - Numbers, text, dates and `None`. `True` and `False` become 1 and 0. For other types you get a `TypeError`; convert a duration first, for example with `values / np.timedelta64(1, "s")`.
 - Dates are stored as text, and a text column as X gives evenly spaced points. For a time axis call `tbl.set_meta("Date", mode="datetime")` before plotting.
 - New values for a date/time column are read as dates and the column stays date/time. Values that cannot be read become empty cells, and a `UserWarning` names them.
+- Two kinds of numbers stand for dates. Column formulas and type conversion count days from 1970-01-01 00:00. A date axis counts Julian days in UTC: `set_axis(min=...)`, reference lines, `major_ticks` and the result sheets of fits and curve operations. `axis = days + 2440587.5 - utc_offset_hours / 24`; in Japan that is `days + 2440587.125`, and local midnight ends in .125. Where the clocks change, use the UTC offset of standard time all year.
 - Writing values into a column with a formula removes the formula from the rows you write.
 - If a DataFrame has two columns named `A`, the second one becomes `A 1`.
 
