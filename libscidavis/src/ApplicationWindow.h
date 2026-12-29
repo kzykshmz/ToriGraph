@@ -1317,6 +1317,8 @@ public slots:
 
     //!  starts renaming the selected folder by creating a built-in text editor
     void startRenameFolder();
+    //! Opens the name editor of a folder in the tree; the open folder stays open
+    void editFolderName(Folder *f);
 
     //  //!  starts renaming the selected folder by creating a built-in text editor
     void startRenameFolder(QTreeWidgetItem *item, int);
@@ -1335,6 +1337,7 @@ public slots:
 
     //!  pops up folder information
     void folderProperties();
+    void folderProperties(Folder *f);
 
     //!  pops up information about the selected window item
     void windowProperties();

@@ -45,7 +45,7 @@ app.import_opj("old.opj", codec="Shift-JIS")
 | Plot Details | 作図の詳細 | 曲線をダブルクリック |
 | Axis ダイアログ | 軸の設定 | 軸をダブルクリック、またはオブジェクトマネージャの「軸」タブ |
 | Object Manager | オブジェクトマネージャ | `Alt+8` |
-| Layer Contents | レイヤー内容 | `F12` |
+| Layer Contents | レイヤの内容 | `F12` |
 | Merge Graph Windows | グラフウィンドウを結合 | **グラフ** メニュー |
 | Theme、Copy / Paste Format | スタイルプリセット、書式のコピー・貼り付け | **書式 → スタイルプリセット**、`Ctrl+Alt+C` / `Ctrl+Alt+V` |
 | Graph Template（`.otpu`） | テンプレート（`.qpt`） | **ファイル → テンプレート (.qpt)** |

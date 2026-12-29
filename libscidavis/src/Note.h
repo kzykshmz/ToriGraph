@@ -62,7 +62,8 @@ public slots:
 
     // ScriptEdit methods
     QString text() { return te->toPlainText(); };
-    void setText(const QString &s) { te->setText(s); };
+    //! Plain text: QTextEdit::setText() would take "<a>" for a tag
+    void setText(const QString &s) { te->setPlainText(s); };
     void print() { te->print(); };
     void exportPDF(const QString &fileName) { te->exportPDF(fileName); };
     QString exportASCII(const QString &file = {}) { return te->exportASCII(file); };

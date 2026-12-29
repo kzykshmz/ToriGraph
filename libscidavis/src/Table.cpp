@@ -7950,6 +7950,7 @@ void Table::handleAspectDescriptionChange(const AbstractAspect *aspect)
         ++s_tableRenamePropagations;
         aw->updateTableNames(oldTableName, newTableName);
         aw->renameListViewItem(oldTableName, newTableName);
+        aw->modifiedProject();
         const bool forwardEdit = !isUndoRedoReplaying()
                 && (!d_future_table->undoStack()
                     || isUndoStackInMacro(d_future_table->undoStack()));

@@ -443,8 +443,8 @@ int main(int argc, char **argv)
                 + QStringLiteral("\n\n");
         s += QStringLiteral("'") + QObject::tr("file") + QStringLiteral("_")
                 + QObject::tr("name") + QStringLiteral("' ")
-                + QObject::tr("can be any .sciprj, .sciprj.gz, .qti, qti.gz, .opj, .ogm, "
-                              ".ogw, .ogg, .org, .py or ASCII file")
+                + QObject::tr("can be any .sciprj, .sciprj.gz, .qti, .qti.gz, .opju, .opj, .ogm, "
+                              ".ogw, .ogg, .org, .xlsx, .xlsm, .py or ASCII file")
                 + QStringLiteral("\n");
         const QByteArray helpUtf8 = s.toUtf8();
         std::fwrite(helpUtf8.constData(), 1, static_cast<size_t>(helpUtf8.size()), stdout);
@@ -522,8 +522,8 @@ int main(int argc, char **argv)
                     + QStringLiteral("\n\n");
             s += QStringLiteral("'") + QObject::tr("file") + QStringLiteral("_")
                     + QObject::tr("name") + QStringLiteral("' ")
-                    + QObject::tr("can be any .sciprj, .sciprj.gz, .qti, qti.gz, .opj, .ogm, "
-                                  ".ogw, .ogg, .org, .py or ASCII file")
+                    + QObject::tr("can be any .sciprj, .sciprj.gz, .qti, .qti.gz, .opju, .opj, .ogm, "
+                                  ".ogw, .ogg, .org, .xlsx, .xlsm, .py or ASCII file")
                     + QStringLiteral("\n");
 #ifdef Q_OS_WIN
             if (!headlessMode) {
