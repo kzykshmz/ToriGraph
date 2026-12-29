@@ -4670,23 +4670,24 @@ static void applyLayerFormatNonDestructive(
             if (doScales) {
                 dstG->setTickLabelTransform(a, spec.tickDivideFactors[a], spec.tickPrefixes[a],
                                             spec.tickSuffixes[a]);
-                if (spec.isNumericAxis[a]
-                    && dstG->axesType().value(a, Graph::AxisType::Numeric)
-                            == Graph::AxisType::Numeric) {
-                    const bool labelsOn = dstG->hasTickLabelsOnAxis(a);
-                    dstG->setLabelsNumericFormat(a, spec.labelNumFormat[a],
-                                                 spec.labelNumPrecision[a],
-                                                 spec.axisFormulas.value(a));
-                    if (!labelsOn) // hidden numbers stay hidden
-                        dstG->plotWidget()->axisScaleDraw(a)->enableComponent(
-                                QwtAbstractScaleDraw::Labels, false);
-                }
+                const bool labelsOn = dstG->hasTickLabelsOnAxis(a);
+                // The range comes first: a change between linear and log sets a format of its own.
                 if (spec.hasAxisScale[a] && !dstG->hasColorScaleOnAxis(a)) {
                     dstG->setScale(a, spec.scaleStart[a], spec.scaleEnd[a], spec.scaleStep[a],
                                    spec.scaleMaxMajor[a], spec.scaleMaxMinor[a], spec.scaleType[a],
                                    spec.scaleInverted[a]);
                     if (dstG->plotWidget()->axisEnabled(a))
                         dstG->keepSecondaryScale(a);
+                }
+                if (spec.isNumericAxis[a]
+                    && dstG->axesType().value(a, Graph::AxisType::Numeric)
+                            == Graph::AxisType::Numeric) {
+                    dstG->setLabelsNumericFormat(a, spec.labelNumFormat[a],
+                                                 spec.labelNumPrecision[a],
+                                                 spec.axisFormulas.value(a));
+                    if (!labelsOn) // hidden numbers stay hidden
+                        dstG->plotWidget()->axisScaleDraw(a)->enableComponent(
+                                QwtAbstractScaleDraw::Labels, false);
                 }
             }
             if (doBreaksRef) {

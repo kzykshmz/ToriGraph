@@ -61,3 +61,21 @@ def test_batch_peaks_reports_the_columns_after_an_empty_one(tg_app: tg.Session, 
     found = [row["Curve"].split("_")[-1] for row in result["summary"]["data"]]
     assert found == ["a", "b", "c"]
     assert len(messages) == 1 and "'none'" in messages[0]
+
+
+def test_pasted_scale_keeps_the_copied_number_format(tg_app: tg.Session) -> None:
+    """The copied format of a log axis is not replaced by powers of ten on a linear axis."""
+    table = tg_app.create_table(data={"x": [1.0, 2.0, 3.0], "y": [1.0, 10.0, 1000.0]})
+    source = tg_app.plot_xy(table, "x", "y")
+    source.set_axis("y", scale="log10", min=1, max=1000)
+    source.set_axis("y", tick_format="auto")
+    target = tg_app.plot_xy(table, "x", "y")
+    source.copy_format()
+    target.paste_format(scopes="scales")
+
+    def left(graph: tg.GraphProxy) -> Any:
+        axis = graph.inspect()["layers"][0]["axes"]["y"]
+        return axis["scale"], axis["tick_format"]
+
+    assert left(source)[0] == "log10"
+    assert left(target) == left(source)
