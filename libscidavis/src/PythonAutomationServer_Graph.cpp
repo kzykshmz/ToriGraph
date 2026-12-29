@@ -5100,6 +5100,10 @@ void harmonizeFitCurveLabelsOnGraph(Graph *g, int curvesBefore, bool hadJapanese
                         : yFull;
                 if (Column *colY = dc->table()->column(colShort)) {
                     colY->setComment(explicitLabel);
+                    // The long name goes before the comment when the legend is written anew
+                    // (undo, redo, reopening): the column of a peak fit has one.
+                    if (!colY->longName().trimmed().isEmpty())
+                        colY->setLongName(explicitLabel);
                     QString safeCol = explicitLabel;
                     safeCol.replace(QRegularExpression(QStringLiteral("[\\s,;()\\[\\]/\\\\]+")),
                                     QStringLiteral("_"));

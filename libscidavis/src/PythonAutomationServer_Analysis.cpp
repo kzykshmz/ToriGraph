@@ -1591,7 +1591,11 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         const int curvesBefore = g->curves();
         const bool hadJpBefore = graphHasJapaneseContext(g, curvesBefore);
         ScopedGraphUndoGuard undoGuard(plotCurve ? ml : nullptr, QObject::tr("Linear Fit"));
-        lf.fit();
+        {
+            // commit() records the step, with the labels set below
+            const ScopedMultiLayerUndoSuppressor oneStep(plotCurve ? ml : nullptr);
+            lf.fit();
+        }
         const auto &res = lf.results();
         if (lf.error() || res.size() < 2 || !std::isfinite(res[0]) || !std::isfinite(res[1])) {
             while (g->curves() > curvesBefore)
@@ -1703,7 +1707,12 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         const bool hadJpBefore = graphHasJapaneseContext(g, curvesBefore);
         const bool plotYorkCurve = params.value(QStringLiteral("plot_curve")).toBool(true);
         ScopedGraphUndoGuard undoGuard(plotYorkCurve ? ml : nullptr, QObject::tr("York Fit"));
-        const bool ok = lf.fitWithXYErrors(xErrFull, yErrFull);
+        bool ok = false;
+        {
+            // commit() records the step, with the labels set below
+            const ScopedMultiLayerUndoSuppressor oneStep(plotYorkCurve ? ml : nullptr);
+            ok = lf.fitWithXYErrors(xErrFull, yErrFull);
+        }
         if (!ok)
             throwRpcRuntime(QStringLiteral("York XY-error regression failed to converge."));
         sanitizeGraphFunctionCurves(d_app, g);
@@ -1768,7 +1777,11 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         const bool hadJpBefore = graphHasJapaneseContext(g, curvesBefore);
         const bool plotPolyCurve = params.value(QStringLiteral("plot_curve")).toBool(true);
         ScopedGraphUndoGuard undoGuard(plotPolyCurve ? ml : nullptr, QObject::tr("Polynomial Fit"));
-        pf.fit();
+        {
+            // commit() records the step, with the labels set below
+            const ScopedMultiLayerUndoSuppressor oneStep(plotPolyCurve ? ml : nullptr);
+            pf.fit();
+        }
         sanitizeGraphFunctionCurves(d_app, g);
         harmonizeFitCurveLabelsOnGraph(g, curvesBefore, hadJpBefore, params);
         enforceArialGraphFonts(g);
@@ -2083,6 +2096,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         ScopedGraphUndoGuard undoGuard(plotCurve ? ml : nullptr, QObject::tr("Nonlinear Fit"));
         bool fitExecuted = false;
         if (customFormulaSyntaxOk) {
+            // commit() records the step, with the labels set below
+            const ScopedMultiLayerUndoSuppressor oneStep(plotCurve ? ml : nullptr);
             nlf.fit();
             fitExecuted = true;
         }
@@ -3513,9 +3528,13 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         const bool shapeFitted = !shapeGiven && mpf.optimizeShape();
 
         ScopedGraphUndoGuard undoGuard(plotFit ? ml : nullptr, QObject::tr("Peak Analysis"));
-        mpf.fit();
-        if (plotBase && plotFit)
-            mpf.insertBaselineCurve();
+        {
+            // commit() records the step, with the labels set below
+            const ScopedMultiLayerUndoSuppressor oneStep(plotFit ? ml : nullptr);
+            mpf.fit();
+            if (plotBase && plotFit)
+                mpf.insertBaselineCurve();
+        }
 
         Table *summaryTbl = createSummary ? mpf.createPeakSummaryTable() : nullptr;
         Table *integTbl = doIntegrate ? mpf.integratePeaksToTable() : nullptr;
