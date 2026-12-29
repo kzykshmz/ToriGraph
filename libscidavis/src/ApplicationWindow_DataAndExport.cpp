@@ -3514,7 +3514,12 @@ Matrix *ApplicationWindow::importImage(const QString &fileName)
 
 Matrix *ApplicationWindow::importImage(const QImage &image, const QString &fileName)
 {
+    QPointer<ApplicationWindow> self(this);
     Matrix *m = image.isNull() ? nullptr : Matrix::fromImage(image, scriptEnv);
+    if (!self) { // closed while the progress was shown
+        delete m;
+        return nullptr;
+    }
     if (!m) {
         if (!isNonInteractiveContext(this))
             SafeModal::information(nullptr, tr("Error importing image"),

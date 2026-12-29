@@ -2083,6 +2083,24 @@ public:
     bool isBatchWindowUpdatesActive() const { return d_batch_window_updates_depth > 0; }
     //! Whether setStatusBarText() is processing events for a running operation
     bool isProcessingStatusEvents() const { return d_status_events_depth > 0; }
+    //! While graphs are changed for an export and put back afterwards, scripts have to wait:
+    //! their edits would be put back as well.
+    struct RpcHold
+    {
+        QPointer<ApplicationWindow> d_app;
+        explicit RpcHold(ApplicationWindow *app) : d_app(app)
+        {
+            if (d_app)
+                ++d_app->d_rpc_hold_depth;
+        }
+        ~RpcHold()
+        {
+            if (d_app)
+                --d_app->d_rpc_hold_depth;
+        }
+        Q_DISABLE_COPY(RpcHold)
+    };
+    bool isRpcHeld() const { return d_rpc_hold_depth > 0; }
     void syncBatchWindowName(MyWidget *w);
     void removeBatchWindow(MyWidget *w);
     bool isBatchNameUsedByOther(const QString &candName, MyWidget *exclude = nullptr) const;
@@ -2119,6 +2137,7 @@ private:
     QString d_last_tool_mode_text;
     int d_batch_window_updates_depth = 0;
     int d_status_events_depth = 0;
+    int d_rpc_hold_depth = 0;
     bool d_batch_pending_explorer_filter = false;
     bool d_batch_pending_lv_resize = false;
     bool d_batch_pending_auto_axis_refresh = false;

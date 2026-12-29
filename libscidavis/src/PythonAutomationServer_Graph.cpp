@@ -8357,6 +8357,18 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         }
 
         Graph3D *g3d = resolveGraph3D(d_app, params);
+        // Few of the setters below report a change; also a refused option may follow a valid one.
+        struct MarkModified
+        {
+            ApplicationWindow *app;
+            Graph3D *g3d;
+            QString before;
+            ~MarkModified()
+            {
+                if (g3d->saveToString(QString()) != before)
+                    app->modifiedProject();
+            }
+        } markModified { d_app, g3d, g3d->saveToString(QString()) };
         if (params.contains(QStringLiteral("x_rotation"))
             || params.contains(QStringLiteral("y_rotation"))
             || params.contains(QStringLiteral("z_rotation"))) {

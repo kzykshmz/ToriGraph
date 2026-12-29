@@ -1824,8 +1824,11 @@ void MultiLayer::pushUndoSnapshot(const QString &label, const QString &beforeSna
     d_undo_stack->push(new MultiLayerSnapshotUndoCommand(
             this, app, label, beforeSnapshot, afterSnapshot, beforeActiveIdx, qMax(0, activeIdx),
             mergeId, beforeIds ? *beforeIds : QVector<LayerIdentity>(), layerIdentities()));
-    if (app)
+    if (app) {
+        // The snapshot is what the project file holds: a step means there is something to save.
+        app->modifiedProject();
         app->updateUndoRedoActionsForActiveWindow();
+    }
 }
 
 namespace {

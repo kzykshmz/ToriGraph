@@ -21,12 +21,15 @@
 #include "FilterDialog.h"
 #include "Graph.h"
 #include "FunctionCurve.h"
+#include "GraphInspectorDock.h"
 #include "GraphStatsAndSurfaceFit.h"
 #include "Legend.h"
 #include "Matrix.h"
 #include "MultiLayer.h"
 #include "OriginGadgets.h"
 #include "Plot.h"
+#include "PptxExport.h"
+#include "PythonAutomationServer.h"
 #include "Table.h"
 #include "TranslateCurveTool.h"
 #include "core/Project.h"
@@ -37,19 +40,28 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QRadioButton>
 #include <QTableWidget>
 #include <QTabWidget>
+#include <QTemporaryDir>
 #include <QTextEdit>
 #include <QTimer>
+#include <QToolButton>
 #include <QUndoStack>
 #include <QXmlStreamWriter>
 #include <qwt_plot_canvas.h>
@@ -288,6 +300,64 @@ QStringList gadgetSheet224(RoiGadgetTool *roi)
                                    ? QString()
                                    : QString::number(t->column(1)->valueAt(r), 'g', 6));
     return rows;
+}
+
+void pump224(int ms)
+{
+    QElapsedTimer t;
+    t.start();
+    do {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    } while (t.elapsed() < ms);
+}
+
+//! A second application window, deleted without questions.
+struct Win224
+{
+    QPointer<ApplicationWindow> w;
+    bool prevQuit = QApplication::quitOnLastWindowClosed();
+    Win224() : w(new ApplicationWindow())
+    {
+        QApplication::setQuitOnLastWindowClosed(false);
+        w->setHeadlessMode(true);
+        w->setAttribute(Qt::WA_DontShowOnScreen, true);
+        w->applyUserSettings();
+        w->resize(1300, 800);
+        w->show();
+        pump224(30);
+    }
+    ~Win224()
+    {
+        if (w) {
+            w->savedProject();
+            w->setOleEmbeddedMode(true);
+            delete w.data();
+        }
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::setQuitOnLastWindowClosed(prevQuit);
+    }
+    QJsonObject rpc(const QString &method, const QJsonObject &params)
+    {
+        QJsonObject req;
+        req["jsonrpc"] = "2.0";
+        req["id"] = 1;
+        req["method"] = method;
+        req["params"] = params;
+        return w->pythonAutomationServer()->handleRpcRequest(req);
+    }
+};
+
+//! Send \a text to the focus widget key by key.
+void type224(const QString &text)
+{
+    for (const QChar c : text) {
+        for (QEvent::Type type : { QEvent::KeyPress, QEvent::KeyRelease }) {
+            QKeyEvent e(type, c == QLatin1Char('\r') ? int(Qt::Key_Return) : int(c.unicode()),
+                        Qt::NoModifier, QString(c));
+            if (QWidget *f = QApplication::focusWidget())
+                QCoreApplication::sendEvent(f, &e);
+        }
+    }
 }
 } // namespace
 
@@ -1242,6 +1312,203 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
         gadget("Up", RoiGadgetTool::RiseTime, true, false, "Fall_Time_90_10=");
         gadget("Flat", RoiGadgetTool::RiseTime, false, false, "Rise_Time_10_90=");
         gadget("Line", RoiGadgetTool::QuickPeaks, true, false, "Max_Peak_Center=");
+    }
+
+    // 224r: a change of a graph that becomes an Undo step is also one to save.
+    {
+        Win224 win;
+        Table *t = table224(win.w, "S224Saved", { "X", "Y" }, 4, { { 1, 2, 3, 4 }, { 1, 4, 2, 5 } });
+        Graph *g = plot224(win.w, t, "Y");
+        MultiLayer *ml = g ? g->multiLayerParent() : nullptr;
+        win.w->activateSubWindow(ml);
+        const auto marks = [&](const char *what, bool wanted, const std::function<void()> &change) {
+            pump224(40);
+            win.w->markProjectSaved();
+            const QString before = ml->saveToString(QString());
+            change();
+            pump224(40);
+            check224((ml->saveToString(QString()) != before) == wanted,
+                     qPrintable(QString("224r: content: ") + what));
+            check224(win.w->isWindowModified() == wanted,
+                     qPrintable(QString("224r: unsaved mark: ") + what));
+        };
+        const auto call = [&](const char *method, QJsonObject params) {
+            return [&win, ml, method, params]() mutable {
+                params["graph"] = ml->name();
+                const QJsonObject r = win.rpc(method, params);
+                check224(r.contains("result"), qPrintable(QString("224r: call ") + method));
+            };
+        };
+        marks("text", true, call("graph.add_text", { { "text", "note" }, { "x", 2 }, { "y", 3 } }));
+        marks("curve style", true,
+              call("graph.set_curve_style", { { "curve", 0 }, { "line_width", 4 } }));
+        marks("same curve style", false,
+              call("graph.set_curve_style", { { "curve", 0 }, { "line_width", 4 } }));
+        marks("info", false, call("graph.get_info", {}));
+        for (const char *name : { "actionPlotP", "actionPlotVerticalBars", "actionPlotL" })
+            marks(name, true, [&win, name]() { win.rpc("app.trigger_action", { { "name", name } }); });
+        marks("selected curve", false, [g]() {
+            Graph::GraphSelection sel;
+            sel.kind = Graph::GraphSelection::Curve;
+            sel.primaryId = 0;
+            g->setCurrentSelection(sel);
+        });
+        ml->setPageZoom(ml->pageZoom() * 1.25);
+        pump224(40);
+        check224(!win.w->isWindowModified(), "224r: the zoom of the page is only a view");
+    }
+
+    // 224s: what the user is typing in the inspector survives a change made by a script.
+    {
+        Win224 win;
+        Table *t = table224(win.w, "S224Typed", { "X", "Y" }, 4, { { 0, 3, 6, 9 }, { 1, 4, 2, 5 } });
+        Graph *g = plot224(win.w, t, "Y");
+        MultiLayer *ml = g ? g->multiLayerParent() : nullptr;
+        GraphInspectorDock *dock = win.w->graphInspectorDock();
+        dock->show();
+        dock->setCollapsedRail(false);
+        win.w->activateSubWindow(ml);
+        dock->setTargetMultiLayer(ml, true);
+        g->setScale(QwtPlot::xBottom, 0, 9);
+        QApplication::setActiveWindow(win.w);
+        int cell = 0;
+        // Types `first`, lets a script change something, types `rest`; `field` is a line edit, or
+        // the box around one.
+        const auto type = [&](GraphInspectorDock::InspectorPageIndex page, const char *name,
+                              const QString &first, const QString &rest, const QString &shown) {
+            dock->switchToInspectorPage(page);
+            dock->refreshAll(false);
+            pump224(40);
+            QWidget *field = dock->findChild<QWidget *>(name);
+            QLineEdit *edit = qobject_cast<QLineEdit *>(field);
+            if (field && !edit)
+                edit = field->findChild<QLineEdit *>();
+            if (!edit) {
+                check224(false, qPrintable(QString("224s: no field ") + name));
+                return;
+            }
+            field->setFocus();
+            edit->selectAll();
+            type224(first);
+            t->setCell(1, 1, 3.0 + 0.25 * (++cell % 3));
+            emit g->modifiedGraph();
+            pump224(80);
+            check224(edit->text().startsWith(first),
+                     qPrintable(QString("224s: %1 became '%2'").arg(name, edit->text())));
+            type224(rest);
+            check224(edit->text().startsWith(shown),
+                     qPrintable(QString("224s: %1 reads '%2'").arg(name, edit->text())));
+        };
+        const auto limits = [&]() {
+            const QwtScaleDiv *d = g->plotWidget()->axisScaleDiv(QwtPlot::xBottom);
+            return QString("%1..%2").arg(d->lowerBound()).arg(d->upperBound());
+        };
+        const auto axis = GraphInspectorDock::PageTabAxis;
+        type(axis, "InspectorAxisMinEdit", "-1", "2.5", "-12.5");
+        // The limit a script sets meanwhile stays: only the one typed changes.
+        g->setScale(QwtPlot::xBottom, 0, 20);
+        emit g->modifiedGraph();
+        pump224(60);
+        type224("\r");
+        pump224(60);
+        check224(limits() == "-12.5..20", qPrintable("224s: Min: " + limits()));
+        QLineEdit *lo = dock->findChild<QLineEdit *>("InspectorAxisMinEdit");
+        g->setScale(QwtPlot::xBottom, 1, 9);
+        emit g->modifiedGraph();
+        pump224(60);
+        check224(lo && lo->text() == "1", "224s: after Enter the field follows the graph again");
+        type(axis, "InspectorAxisMaxEdit", "1", "5\r", "15");
+        check224(limits() == "1..15", qPrintable("224s: Max: " + limits()));
+
+        type(axis, "InspectorAxisTitleSize", "1", "8\r", "18");
+        check224(qRound(g->axisTitleFont(QwtPlot::xBottom).pointSizeF()) == 18,
+                 "224s: size of the axis title");
+        type(axis, "InspectorMinorTicksCombo", "1", "1\r", "11");
+        check224(g->plotWidget()->axisMaxMinor(QwtPlot::xBottom) == 11, "224s: minor ticks");
+        ml->setPageSizePhysical(200, 150, MultiLayer::UnitMm, 96); // a px page follows its window
+        type(GraphInspectorDock::PageTabPageLayer, "InspectorPageWidth", "1", "60", "160");
+        dock->findChild<QWidget *>("InspectorPageHeight")->setFocus();
+        pump224(60);
+        check224(ml->currentPageSize() == QSizeF(160, 150),
+                 qPrintable(QString("224s: page width %1").arg(ml->currentPageSize().width())));
+
+        // A click on another axis drops the entry, as before; so does another graph.
+        type(axis, "InspectorAxisMinEdit", "-", "4", "-4");
+        for (QToolButton *b : dock->findChildren<QToolButton *>("InspectorAxisPillBtn")) {
+            if (b->text() == GraphInspectorDock::tr("Left Y"))
+                b->click();
+        }
+        pump224(60);
+        check224(lo && lo->text() != "-4", "224s: the entry went to another axis");
+    }
+
+    // 224t: edits of a script while graphs are sent to PowerPoint with the preset for slides are
+    // refused, not accepted and undone with the preset.
+    {
+        Win224 win;
+        QTemporaryDir dir;
+        Table *t = table224(win.w, "S224Send", { "X", "Y" }, 4, { { 1, 2, 3, 4 }, { 1, 4, 2, 5 } });
+        MultiLayer *ml = plot224(win.w, t, "Y")->multiLayerParent();
+        pump224(40);
+        win.w->markProjectSaved();
+        QStringList accepted;
+        int refused = 0, calls = 0;
+        bool sending = false;
+        QTimer script;
+        QObject::connect(&script, &QTimer::timeout, win.w, [&]() {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                sending = false;
+                box->reject(); // never "Open"
+            } else if (QDialog *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                dlg->findChild<QLineEdit *>("pptxPath")->setText(dir.filePath("deck.pptx"));
+                dlg->findChild<QCheckBox *>("pptxApplyPreset")->setChecked(true);
+                sending = true;
+                dlg->accept();
+            } else if (sending && calls < 20) {
+                const QString note = QString("note%1").arg(calls++);
+                const QJsonObject r = win.rpc("graph.add_text",
+                                              { { "graph", ml->name() }, { "text", note },
+                                                { "x", 2 }, { "y", 3 } });
+                if (r.contains("result"))
+                    accepted << note;
+                else if (r["error"].toObject()["code"].toInt() == -32003)
+                    ++refused;
+            }
+        });
+        script.start(0);
+        win.w->setHeadlessMode(false);
+        qApp->setProperty("torigraph_noninteractive", false);
+        ToriGraphPptx::sendGraphsToPowerPoint(win.w);
+        qApp->setProperty("torigraph_noninteractive", true);
+        win.w->setHeadlessMode(true);
+        script.stop();
+        const QString now = ml->saveToString(QString());
+        for (const QString &note : accepted)
+            check224(now.contains(note), qPrintable("224t: accepted and undone: " + note));
+        check224(refused > 0 && refused + accepted.size() == calls,
+                 qPrintable(QString("224t: %1 calls, %2 refused").arg(calls).arg(refused)));
+        const QJsonObject after = win.rpc("graph.add_text", { { "graph", ml->name() },
+                                                              { "text", "later" }, { "x", 2 },
+                                                              { "y", 3 } });
+        check224(after.contains("result") && win.w->isWindowModified(),
+                 "224t: calls are served again after the export");
+    }
+
+    // 224u: closing the window while an image is imported ends the import.
+    {
+        Win224 win;
+        QImage img(60, 40, QImage::Format_RGB32);
+        img.fill(Qt::gray);
+        Matrix *kept = win.w->importImage(img, "kept.png");
+        check224(kept && kept->numCols() == 60 && kept->numRows() == 40, "224u: import");
+        ApplicationWindow *w = win.w;
+        QTimer::singleShot(0, w, [w]() {
+            w->savedProject();
+            w->setOleEmbeddedMode(true);
+            delete w;
+        });
+        Matrix *m = w->importImage(img, "gone.png");
+        check224(!win.w && !m, "224u: import into a window that is gone");
     }
 
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);

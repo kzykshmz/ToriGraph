@@ -70,6 +70,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 
 #ifdef Q_OS_WIN
 #include <objbase.h>
@@ -2608,6 +2609,10 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
     };
     QVector<PresetRollbackState> rollbackStates;
     const bool wasProjectSaved = appGuard->saved;
+    // The export processes events; an edit made by a script meanwhile would be undone below.
+    std::unique_ptr<ApplicationWindow::RpcHold> rpcHold;
+    if (applyPreset)
+        rpcHold.reset(new ApplicationWindow::RpcHold(appGuard.data()));
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
     if (applyPreset) {
@@ -2668,6 +2673,7 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
         if (GraphInspectorDock *insp = appGuard->graphInspectorDock())
             insp->refreshAll();
     }
+    rpcHold.reset();
     QApplication::restoreOverrideCursor();
 
     if (!res.ok) {

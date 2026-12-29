@@ -669,10 +669,36 @@ void setLineEditPendingCue(QLineEdit *ed, bool pending)
     ed->update();
 }
 
+bool keepsTypedText(const QWidget *field)
+{
+    for (const QWidget *w = field; w; w = w->parentWidget()) {
+        if (auto *dock = qobject_cast<const GraphInspectorDock *>(w))
+            return const_cast<GraphInspectorDock *>(dock)->keepsTypedText(field);
+    }
+    return false;
+}
+
+void syncSpinValue(QSpinBox *box, int value)
+{
+    if (!keepsTypedText(box))
+        box->setValue(value);
+}
+
+void syncSpinValue(QDoubleSpinBox *box, double value)
+{
+    if (!keepsTypedText(box))
+        box->setValue(value);
+}
+
 void syncLineEditClean(QLineEdit *ed, const QString &text)
 {
     if (!ed)
         return;
+    if (keepsTypedText(ed)) {
+        ed->setProperty("_syncedText", text.trimmed());
+        setLineEditPendingCue(ed, lineEditChanged(ed));
+        return;
+    }
     QSignalBlocker blk(ed);
     if (ed->text() != text)
         ed->setText(text);
@@ -1027,7 +1053,7 @@ void updateColorSwatchButton(QPushButton *btn, const QColor &c)
 // AxesDialog through PlotStyleLimits) and selects `current`, adding it when it is not a preset.
 void fillMinorTickCombo(QComboBox *cb, bool log10Axis, int current)
 {
-    if (!cb)
+    if (!cb || keepsTypedText(cb))
         return;
     QSignalBlocker blocker(cb);
     cb->clear();
@@ -1278,8 +1304,134 @@ void GraphInspectorDock::updatePropScrollCue()
     d_scroll_more_cue->setVisible(hasMore && vp->height() >= 36);
 }
 
+namespace {
+
+//! Spin boxes and combo boxes hold the focus for the line edit inside them.
+QWidget *typedFieldOf(QObject *obj)
+{
+    auto *w = qobject_cast<QWidget *>(obj);
+    if (w && (qobject_cast<QAbstractSpinBox *>(w->parentWidget())
+              || qobject_cast<QComboBox *>(w->parentWidget())))
+        w = w->parentWidget();
+    return w;
+}
+
+const QLineEdit *lineEditOf(const QWidget *field)
+{
+    const auto *edit = qobject_cast<const QLineEdit *>(field);
+    return edit ? edit : field->findChild<QLineEdit *>();
+}
+
+//! Sees the events of the whole application while a field of the inspector is typed in.
+class TypingWatch : public QObject
+{
+public:
+    explicit TypingWatch(GraphInspectorDock *dock) : QObject(dock), d_dock(dock) { }
+    QPointer<QWidget> field;
+
+    bool eventFilter(QObject *obj, QEvent *event) override
+    {
+        bool done = false;
+        switch (event->type()) {
+        case QEvent::KeyPress: {
+            const int key = static_cast<QKeyEvent *>(event)->key();
+            done = key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Escape;
+            break;
+        }
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonDblClick: {
+            // Many buttons do not take the focus; what they do must show in the field.
+            auto *w = qobject_cast<QWidget *>(obj);
+            done = w && field && w != field && !field->isAncestorOf(w);
+            break;
+        }
+        case QEvent::Shortcut:
+            done = true;
+            break;
+        case QEvent::FocusOut:
+            done = obj == field
+                    && static_cast<QFocusEvent *>(event)->reason() != Qt::PopupFocusReason;
+            break;
+        default:
+            break;
+        }
+        if (done)
+            d_dock->endTyping();
+        return false;
+    }
+
+private:
+    GraphInspectorDock *d_dock;
+};
+
+} // namespace
+
+QString GraphInspectorDock::typedTargetKey() const
+{
+    Graph *g = activeLayer();
+    QString key = QStringLiteral("%1/%2/%3")
+                          .arg(quintptr(d_target_ml.data()))
+                          .arg(quintptr(g))
+                          .arg(d_active_axis);
+    const int page = d_prop_stack ? d_prop_stack->currentIndex() : -1;
+    if (g && (page == PageTabCurve || page == PageTabLegend)) {
+        const Graph::GraphSelection sel = g->currentSelection();
+        key += QStringLiteral("/%1/%2").arg(int(sel.kind)).arg(sel.primaryId);
+        if (sel.kind == Graph::GraphSelection::Curve && sel.primaryId >= 0
+            && sel.primaryId < g->curves())
+            key += QStringLiteral("/%1").arg(g->curveKey(sel.primaryId));
+    }
+    return key;
+}
+
+bool GraphInspectorDock::keepsTypedText(const QWidget *field)
+{
+    if (!d_typed_field || field != d_typed_field || !field->hasFocus())
+        return false;
+    const QLineEdit *edit = lineEditOf(field);
+    // A spin box writes its suffix after every key, which clears QLineEdit::isModified().
+    if (!edit || (!edit->isModified() && edit->text() == d_typed_from)
+        || d_typed_target != typedTargetKey())
+        return false;
+    d_typed_sync_skipped = true;
+    return true;
+}
+
+void GraphInspectorDock::endTyping()
+{
+    d_typed_field = nullptr;
+    if (d_typing_watch)
+        qApp->removeEventFilter(d_typing_watch);
+    // The other changes are shown once the entry has been applied (or dropped).
+    if (d_typed_sync_skipped && d_coalesce_refresh_timer && !d_coalesce_refresh_timer->isActive())
+        d_coalesce_refresh_timer->start();
+    d_typed_sync_skipped = false;
+}
+
 bool GraphInspectorDock::eventFilter(QObject *obj, QEvent *event)
 {
+    if (event && (event->type() == QEvent::KeyPress || event->type() == QEvent::InputMethod)) {
+        const int key =
+                event->type() == QEvent::KeyPress ? static_cast<QKeyEvent *>(event)->key() : 0;
+        QWidget *field = typedFieldOf(obj);
+        const bool typeable = qobject_cast<QLineEdit *>(field)
+                || qobject_cast<QAbstractSpinBox *>(field) || qobject_cast<QComboBox *>(field);
+        if (typeable && key != Qt::Key_Return && key != Qt::Key_Enter
+            && key != Qt::Key_Escape) {
+            const QLineEdit *edit = lineEditOf(field);
+            if (edit
+                && (field != d_typed_field
+                    || (!edit->isModified() && edit->text() == d_typed_from))) {
+                if (!d_typing_watch)
+                    d_typing_watch = new TypingWatch(this);
+                static_cast<TypingWatch *>(d_typing_watch)->field = field;
+                d_typed_field = field;
+                d_typed_from = edit->text();
+                d_typed_target = typedTargetKey();
+                qApp->installEventFilter(d_typing_watch);
+            }
+        }
+    }
     if (event) {
         if (obj == d_edit_annot_text && d_edit_annot_text && event->type() == QEvent::KeyPress) {
             // Item 20: Enter confirms like every other text field; Shift+Enter starts a line.

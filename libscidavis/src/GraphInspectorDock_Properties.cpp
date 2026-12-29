@@ -274,6 +274,8 @@ void GraphInspectorDock::configurePageSizeSpins(int unitInt, double wMm, double 
         maxVal = 10000.0;
     }
     for (QDoubleSpinBox *sb : { d_spin_page_w_mm, d_spin_page_h_mm }) {
+        if (sb->suffix() == suffix && keepsTypedText(sb))
+            continue; // the calls below write the text again
         QSignalBlocker blk(sb);
         sb->setDecimals(decimals);
         sb->setSingleStep(step);
@@ -283,8 +285,8 @@ void GraphInspectorDock::configurePageSizeSpins(int unitInt, double wMm, double 
     {
         QSignalBlocker bw(d_spin_page_w_mm);
         QSignalBlocker bh(d_spin_page_h_mm);
-        d_spin_page_w_mm->setValue(wMm / f);
-        d_spin_page_h_mm->setValue(hMm / f);
+        syncSpinValue(d_spin_page_w_mm, wMm / f);
+        syncSpinValue(d_spin_page_h_mm, hMm / f);
     }
     d_spin_page_w_mm->setProperty("_mmValue", wMm);
     d_spin_page_h_mm->setProperty("_mmValue", hMm);
@@ -325,7 +327,7 @@ void GraphInspectorDock::syncPageLayerControls()
             d_combo_page_unit->setCurrentIndex(uIdx >= 0 ? uIdx : 0);
         }
         configurePageSizeSpins(int(shownUnit), wMm, hMm);
-        d_spin_page_dpi->setValue(d_target_ml->pageDpi());
+        syncSpinValue(d_spin_page_dpi, d_target_ml->pageDpi());
         d_chk_page_view->setChecked(d_target_ml->pageViewMode());
 
         d_chk_panel_labels->setChecked(d_target_ml->hasPanelLabels());
@@ -587,8 +589,8 @@ void GraphInspectorDock::syncAxisControls()
             // 制約を外してから現在の層の値を入れ、そのあと制約を付け直す
             d_spin_tick_major_len->setRange(0, qMax(1000, pw->majorTickLength()));
             d_spin_tick_minor_len->setRange(0, qMax(1000, pw->minorTickLength()));
-            d_spin_tick_major_len->setValue(pw->majorTickLength());
-            d_spin_tick_minor_len->setValue(pw->minorTickLength());
+            syncSpinValue(d_spin_tick_major_len, pw->majorTickLength());
+            syncSpinValue(d_spin_tick_minor_len, pw->minorTickLength());
             updateTickLengthLimits();
         }
         syncLineWidthControls(g);
@@ -606,12 +608,12 @@ void GraphInspectorDock::syncAxisControls()
             const int fmt = pw->axisLabelFormat(ax);
             const int prec = pw->axisLabelPrecision(ax);
             if (fmt == Plot::Automatic && (prec == 4 || prec == 6))
-                d_spin_tick_prec->setValue(-1);
+                syncSpinValue(d_spin_tick_prec, -1);
             else
-                d_spin_tick_prec->setValue(qBound(-1, prec, 9));
+                syncSpinValue(d_spin_tick_prec, qBound(-1, prec, 9));
             d_spin_tick_prec->setEnabled(hasNumberTicks(g, ax));
         }
-        if (d_combo_tick_divide) {
+        if (d_combo_tick_divide && !keepsTypedText(d_combo_tick_divide)) {
             const double div = g->tickDivideFactor(ax);
             const QString divTxt = QString::number(div, 'g', 12);
             const int foundDiv = d_combo_tick_divide->findText(divTxt);
@@ -650,11 +652,11 @@ void GraphInspectorDock::syncAxisControls()
 
         const QFont tf = g->axisTitleFont(ax);
         const double tfPt = tf.pointSizeF() > 0.0 ? tf.pointSizeF() : 14.0;
-        d_spin_axis_title_pt->setValue(tfPt);
+        syncSpinValue(d_spin_axis_title_pt, tfPt);
         updateSlidePtHintLabel(d_lbl_axis_title_slide_pt, tfPt);
         const QFont nf = g->axisFont(ax);
         const double nfPt = nf.pointSizeF() > 0.0 ? nf.pointSizeF() : 12.0;
-        d_spin_axis_tick_pt->setValue(nfPt);
+        syncSpinValue(d_spin_axis_tick_pt, nfPt);
         updateSlidePtHintLabel(d_lbl_axis_tick_slide_pt, nfPt);
     }
 
@@ -721,12 +723,12 @@ void GraphInspectorDock::syncCurveControls()
         if (d_spec_cb_sym_bar)
             d_spec_cb_sym_bar->setEnabled(hasCb);
         d_spin_spec_cb_width->setEnabled(hasCb);
-        d_spin_spec_cb_width->setValue(qBound(6, sp->colorBarWidth(), 64));
+        syncSpinValue(d_spin_spec_cb_width, qBound(6, sp->colorBarWidth(), 64));
 
         const bool hasContours = sp->testDisplayMode(QwtPlotSpectrogram::ContourMode);
         d_chk_spec_contours->setChecked(hasContours);
         d_spin_spec_levels->setEnabled(hasContours);
-        d_spin_spec_levels->setValue(qBound(2, sp->levels(), 1000));
+        syncSpinValue(d_spin_spec_levels, qBound(2, sp->levels(), 1000));
 
         const bool customZ = sp->hasCustomValueRange();
         d_chk_spec_custom_z->setChecked(customZ);
@@ -925,7 +927,7 @@ void GraphInspectorDock::syncCurveControls()
         updateColorSwatchButton(d_btn_line_color, col);
 
         const double lw = lp.widthF() > 0.0 ? lp.widthF() : double(qMax(1, lp.width()));
-        d_spin_line_width->setValue(qBound(0.5, lw, double(PlotStyleLimits::kLineWidthMax)));
+        syncSpinValue(d_spin_line_width, qBound(0.5, lw, double(PlotStyleLimits::kLineWidthMax)));
         // Item 18: a value the list does not have (set elsewhere, e.g. a custom dash pattern) is
         // shown as "Other (...)" so the field never keeps the previous curve's value.
         while (d_combo_line_pen->count() > 6)
@@ -942,7 +944,7 @@ void GraphInspectorDock::syncCurveControls()
 
         if (d_spin_curve_opacity) {
             const int alpha = col.isValid() ? col.alpha() : 255;
-            d_spin_curve_opacity->setValue(qBound(0, qRound(alpha * 100.0 / 255.0), 100));
+            syncSpinValue(d_spin_curve_opacity, qBound(0, qRound(alpha * 100.0 / 255.0), 100));
         }
 
         // Item 18: Qwt's plain Triangle draws the same as the up triangle of the list; other
@@ -972,11 +974,11 @@ void GraphInspectorDock::syncCurveControls()
             symIdx = d_combo_sym_shape->count() - 1;
         }
         d_combo_sym_shape->setCurrentIndex(symIdx);
-        d_spin_sym_size->setValue(sym.size().width() > 0 ? sym.size().width() : 8);
+        syncSpinValue(d_spin_sym_size, sym.size().width() > 0 ? sym.size().width() : 8);
         if (d_spin_sym_skip) {
             QSignalBlocker bSkip(d_spin_sym_skip);
             const PlotCurve *pc = dynamic_cast<const PlotCurve *>(cv);
-            d_spin_sym_skip->setValue(pc ? qBound(0, pc->symbolSkip(), 500) : 0);
+            syncSpinValue(d_spin_sym_skip, pc ? qBound(0, pc->symbolSkip(), 500) : 0);
         }
         const bool isHollow = Graph::isSymbolWhiteHollow(sym);
         d_chk_sym_hollow->setChecked(isHollow);
@@ -1012,9 +1014,9 @@ void GraphInspectorDock::syncCurveControls()
         if (d_spin_sym_edge_width) {
             const double ew = sym.pen().widthF() > 0.0 ? sym.pen().widthF()
                                                        : double(qMax(1, sym.pen().width()));
-            d_spin_sym_edge_width->setValue(
-                    qBound(PlotStyleLimits::kSymbolEdgeWidthMin, ew,
-                           PlotStyleLimits::kSymbolEdgeWidthMax));
+            syncSpinValue(d_spin_sym_edge_width,
+                          qBound(PlotStyleLimits::kSymbolEdgeWidthMin, ew,
+                                 PlotStyleLimits::kSymbolEdgeWidthMax));
         }
 
         d_chk_curve_right_y->setChecked(cv->yAxis() == QwtPlot::yRight);
@@ -1075,10 +1077,10 @@ void GraphInspectorDock::syncCurveControls()
             QSignalBlocker be2(d_spin_err_cap);
             QSignalBlocker be3(d_combo_err_dir);
             const double ew = er->widthF() > 0.0 ? er->widthF() : double(qMax(1, er->width()));
-            d_spin_err_width->setValue(
-                    qBound(PlotStyleLimits::kErrorBarWidthMin, ew,
-                           PlotStyleLimits::kErrorBarWidthMax));
-            d_spin_err_cap->setValue(qBound(0, er->capLength(), 32));
+            syncSpinValue(d_spin_err_width,
+                          qBound(PlotStyleLimits::kErrorBarWidthMin, ew,
+                                 PlotStyleLimits::kErrorBarWidthMax));
+            syncSpinValue(d_spin_err_cap, qBound(0, er->capLength(), 32));
             int dirMode = 0;
             if (er->plusSide() && !er->minusSide())
                 dirMode = 1;
@@ -1096,8 +1098,8 @@ void GraphInspectorDock::syncCurveControls()
                 d_lbl_err_band_opacity->setVisible(isBand);
                 d_spin_err_band_opacity->setVisible(isBand);
                 d_spin_err_band_opacity->setEnabled(isBand);
-                d_spin_err_band_opacity->setValue(
-                        qBound(5, qRound(double(er->bandAlpha()) * 100.0 / 255.0), 100));
+                syncSpinValue(d_spin_err_band_opacity,
+                              qBound(5, qRound(double(er->bandAlpha()) * 100.0 / 255.0), 100));
             }
         }
     }
@@ -1614,7 +1616,7 @@ void GraphInspectorDock::syncLegendControls()
             if (d_combo_ref_style && stIdx >= 0)
                 d_combo_ref_style->setCurrentIndex(stIdx);
             if (d_spin_ref_width)
-                d_spin_ref_width->setValue(qBound(0.5, spec.width, 20.0));
+                syncSpinValue(d_spin_ref_width, qBound(0.5, spec.width, 20.0));
             if (d_btn_ref_color)
                 updateColorSwatchButton(d_btn_ref_color, spec.color);
         }
@@ -1648,13 +1650,13 @@ void GraphInspectorDock::syncLegendControls()
 
             updateColorSwatchButton(d_btn_arrow_color, am->color());
             const double aw = am->widthF() > 0.0 ? am->widthF() : double(qMax(1, am->width()));
-            d_spin_arrow_width->setValue(qBound(0.5, aw, 20.0));
+            syncSpinValue(d_spin_arrow_width, qBound(0.5, aw, 20.0));
             const int stIdx = d_combo_arrow_style->findData(int(am->style()));
             d_combo_arrow_style->setCurrentIndex(stIdx >= 0 ? stIdx : 0);
             d_chk_arrow_start->setChecked(am->hasStartArrow());
             d_chk_arrow_end->setChecked(am->hasEndArrow());
-            d_spin_arrow_head_len->setValue(qBound(1, am->headLength(), 60));
-            d_spin_arrow_head_angle->setValue(qBound(5, am->headAngle(), 85));
+            syncSpinValue(d_spin_arrow_head_len, qBound(1, am->headLength(), 60));
+            syncSpinValue(d_spin_arrow_head_angle, qBound(5, am->headAngle(), 85));
             d_chk_arrow_filled->setChecked(am->filledArrowHead());
             const bool anyHead = am->hasStartArrow() || am->hasEndArrow();
             d_spin_arrow_head_len->setEnabled(anyHead);
@@ -1702,7 +1704,7 @@ void GraphInspectorDock::syncLegendControls()
             // Any image is shown as it is: a change of one field writes all four.
             const auto show = [](QSpinBox *box, int v) {
                 box->setRange(qMin(box->minimum(), v), qMax(box->maximum(), v));
-                box->setValue(v);
+                syncSpinValue(box, v);
             };
             show(d_spin_img_x, r.x());
             show(d_spin_img_y, r.y());
@@ -1730,7 +1732,7 @@ void GraphInspectorDock::syncLegendControls()
             const double ptVal = qBound(PlotStyleLimits::kFontSizeMin,
                                         tf.pointSizeF() > 0.0 ? tf.pointSizeF() : 16.0,
                                         PlotStyleLimits::kFontSizeMax);
-            d_spin_plot_title_pt->setValue(ptVal);
+            syncSpinValue(d_spin_plot_title_pt, ptVal);
             updateSlidePtHintLabel(d_lbl_plot_title_slide_pt, ptVal);
             d_chk_plot_title_bold->setChecked(tf.bold());
             updateColorSwatchButton(d_btn_plot_title_color,
@@ -1825,12 +1827,12 @@ void GraphInspectorDock::syncLegendControls()
             } else {
                 syncLineEditClean(d_edit_leg_header, QString());
             }
-            d_spin_leg_cols->setValue(qBound(1, leg->numColumns(), 4));
+            syncSpinValue(d_spin_leg_cols, qBound(1, leg->numColumns(), 4));
         }
 
         const QFont lf = leg->font();
         const double legPt = lf.pointSizeF() > 0.0 ? lf.pointSizeF() : 12.0;
-        d_spin_leg_font_pt->setValue(legPt);
+        syncSpinValue(d_spin_leg_font_pt, legPt);
         updateSlidePtHintLabel(d_lbl_leg_slide_pt, legPt);
         fillFontFamilyCombo(d_combo_leg_font_family, lf.family().trimmed().isEmpty()
                                                              ? QStringLiteral("Arial")
@@ -2211,15 +2213,15 @@ void GraphInspectorDock::syncLineWidthControls(Graph *g)
         // 共通上限 (20 px) を超える既存値 (旧ファイル由来) を黙って切り詰めないよう、上限だけ広げる
         d_spin_frame_line_width->setMaximum(
                 qMax(int(PlotStyleLimits::kAxisLineWidthMax), frameW));
-        d_spin_frame_line_width->setValue(frameW);
+        syncSpinValue(d_spin_frame_line_width, frameW);
     }
-    if (d_spin_tick_line_width) {
+    if (d_spin_tick_line_width && !keepsTypedText(d_spin_tick_line_width)) {
         QSignalBlocker bTick(d_spin_tick_line_width);
         const bool own = g->hasOwnTicksLinewidth();
         const int tickW = own ? g->ticksLinewidth() : 0;
         d_spin_tick_line_width->setSpecialValueText(tr("Same as frame (%1 px)").arg(frameW));
         d_spin_tick_line_width->setMaximum(qMax(int(PlotStyleLimits::kAxisLineWidthMax), tickW));
-        d_spin_tick_line_width->setValue(tickW);
+        syncSpinValue(d_spin_tick_line_width, tickW);
     }
 }
 
