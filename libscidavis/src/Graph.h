@@ -1340,6 +1340,11 @@ public:
                          QwtPlotCurve *source2 = nullptr, Legend *callout = nullptr);
     //! Computes the derived curves and bands again, all or those of column \a colName of \a t.
     void updateDerivedCurves(Table *t = nullptr, const QString &colName = QString());
+    //! The curve of this kind over \a source (null: none) and its text box, if it still has one.
+    QwtPlotCurve *derivedCurve(DerivedCurve::Kind kind, QwtPlotCurve *source, Legend **callout) const;
+    //! Recognises the distribution curves over the histograms of a project written before
+    //! derived curves were saved (ToriGraph 1.1.0). True if there are any.
+    bool linkHistogramCurvesOfOldFile();
     //! One bin width for the histograms with automatic bins, and the curves over them again.
     void shareHistogramBins();
     void setStackOffsets(int mode /*0=Uniform,1=AutoGap*/, double yGapPct = 15.0,
@@ -1839,6 +1844,9 @@ private:
     };
     QVector<ShadedBandSpec> d_shaded_bands;
     QVector<DerivedCurve> d_derived_curves;
+    QVector<int> d_derived_in_progress; //!< keys of the derived curves being computed
+    //! Each derived curve that is drawn from \a helper gets a table of its own.
+    void separateHelperTable(Table *helper);
     //! Arrows, texts and images in the order they are painted; empty for the order a project is
     //! read in (images, arrows, texts).
     QString markerStacking() const;

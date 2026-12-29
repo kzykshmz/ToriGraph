@@ -272,6 +272,8 @@ public:
 
     virtual bool updateData(Table *t, const QString &colName);
     virtual bool loadData();
+    //! Takes the same columns from \a copy, a copy of the table of this curve.
+    void moveToCopiedTable(Table *copy);
 
     //! True when \a col (this curve's X column if \a isXColumn, else its Y column) is a Text /
     //! DateTime column on an axis that does not show text / time labels (HorizontalBars swap

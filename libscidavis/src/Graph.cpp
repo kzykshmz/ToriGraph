@@ -4070,6 +4070,10 @@ void Graph::addDerivedCurve(DerivedCurve::Kind kind, QwtPlotCurve *curve, QwtPlo
     const int c = curveIndex(curve), s = curveIndex(source), s2 = curveIndex(source2);
     if (c < 0 || s < 0 || (kind == DerivedCurve::CurveDifference && s2 < 0))
         return;
+    for (int i = d_derived_curves.size() - 1; i >= 0; --i) {
+        if (d_derived_curves[i].curve == c_keys[c])
+            d_derived_curves.removeAt(i);
+    }
     DerivedCurve d;
     d.kind = kind;
     d.curve = c_keys[c];
@@ -4084,7 +4088,30 @@ void Graph::addDerivedCurve(DerivedCurve::Kind kind, QwtPlotCurve *curve, QwtPlo
     d_derived_curves.append(d);
 }
 
+QwtPlotCurve *Graph::derivedCurve(DerivedCurve::Kind kind, QwtPlotCurve *source,
+                                  Legend **callout) const
+{
+    for (const DerivedCurve &d : d_derived_curves) {
+        const int idx = curveIndex(long(d.curve));
+        if (d.kind != kind || idx < 0 || !source || d_plot->plotItem(d.source) != source)
+            continue;
+        Legend *box = d_texts.contains(d.callout) ? dynamic_cast<Legend *>(d_plot->marker(d.callout))
+                                                  : nullptr;
+        *callout = (box && box->text() == d.calloutText) ? box : nullptr;
+        return curve(idx);
+    }
+    return nullptr;
+}
+
 namespace {
+bool helperColumnHolds(const Column *col, const QVector<double> &v)
+{
+    bool same = col->rowCount() >= v.size();
+    for (int r = 0; same && r < col->rowCount(); ++r)
+        same = r < v.size() ? (!col->isInvalid(r) && col->valueAt(r) == v[r]) : col->isInvalid(r);
+    return same;
+}
+
 //! Fills a column of a helper table without an undo step: it follows other data, also while Undo
 //! or Redo changes them. Rows without a value become empty.
 void fillHelperColumn(Table *t, const QString &colName, const QVector<double> &v)
@@ -4092,10 +4119,7 @@ void fillHelperColumn(Table *t, const QString &colName, const QVector<double> &v
     Column *col = t->column(colName);
     if (!col || col->columnMode() != SciDAVis::ColumnMode::Numeric)
         return;
-    bool same = col->rowCount() >= v.size();
-    for (int r = 0; same && r < col->rowCount(); ++r)
-        same = r < v.size() ? (!col->isInvalid(r) && col->valueAt(r) == v[r]) : col->isInvalid(r);
-    if (same)
+    if (helperColumnHolds(col, v))
         return;
     ScopedProjectUndoSuppressor noUndo(t->d_future_table ? t->d_future_table->project() : nullptr);
     if (t->numRows() < v.size())
@@ -4105,6 +4129,109 @@ void fillHelperColumn(Table *t, const QString &colName, const QVector<double> &v
         col->setInvalid(Interval<int>(v.size(), col->rowCount() - 1), true);
 }
 } // namespace
+
+void Graph::separateHelperTable(Table *helper)
+{
+    ApplicationWindow *app = findGraphAppWindow(this);
+    if (!app)
+        return;
+    bool first = true; // the first graph, usually the original, keeps the table
+    const QList<MyWidget *> windows = app->windowsList();
+    for (MyWidget *w : windows) {
+        auto *ml = qobject_cast<MultiLayer *>(w);
+        const QList<Graph *> layers = ml ? ml->layersList() : QList<Graph *>();
+        for (Graph *g : layers) {
+            for (const DerivedCurve &d : g->d_derived_curves) {
+                auto *dc = dynamic_cast<DataCurve *>(g->d_plot->plotItem(d.curve));
+                if (!dc || dc->table() != helper)
+                    continue;
+                if (first) {
+                    first = false;
+                    continue;
+                }
+                const ScopedProjectUndoSuppressor noUndo(app->project());
+                QList<Column *> columns;
+                for (int c = 0; c < helper->numCols(); ++c) {
+                    const Column *from = helper->column(c);
+                    auto *col = new Column(from->name(), from->columnMode());
+                    col->copy(from);
+                    col->setPlotDesignation(from->plotDesignation());
+                    col->setLongName(from->longName());
+                    col->setUnits(from->units());
+                    col->setComment(from->comment());
+                    columns << col;
+                }
+                static const QRegularExpression number(QStringLiteral("\\d+$"));
+                dc->moveToCopiedTable(app->newHiddenTable(
+                        app->generateUniqueName(QString(helper->name()).remove(number)),
+                        helper->windowLabel(), columns));
+            }
+        }
+    }
+}
+
+bool Graph::linkHistogramCurvesOfOldFile()
+{
+    if (!d_derived_curves.isEmpty())
+        return false;
+    QVector<QwtHistogram *> hists;
+    QVector<DataCurve *> pdfs; // of the automation server
+    QVector<DataCurve *> normals; // of the normality test
+    static const QRegularExpression pdfColumn(QStringLiteral("^HistPdf\\d+_PDF$"));
+    for (int i = 0; i < n_curves; ++i) {
+        auto *dc = dynamic_cast<DataCurve *>(curve(i));
+        if (!dc || !dc->table())
+            continue;
+        if (auto *h = dynamic_cast<QwtHistogram *>(dc))
+            hists << h;
+        else if (pdfColumn.match(dc->title().text()).hasMatch())
+            pdfs << dc;
+        else if (dc->table()->name().startsWith(QLatin1String("NormalOverlay")))
+            normals << dc;
+    }
+    // The curve of a histogram: it was computed for the bins which that has without the others.
+    const auto isOver = [](DataCurve *dc, QwtHistogram *h, DerivedCurve::Kind kind) {
+        QwtHistogram own(h->table(), h->title().text(), h->startRow(), h->endRow());
+        if (!h->autoBinning())
+            own.setBinning(false, h->binSize(), h->begin(), h->end());
+        QVector<double> x, y;
+        if (!own.loadData())
+            return false;
+        if (kind == DerivedCurve::NormalityPdf)
+            GraphStatsAndSurfaceFit::normalityOverHistogram(&own, x, y);
+        else
+            ExtraPlotTypes::histogramPdf(&own, kind == DerivedCurve::HistogramLognormalPdf, x, y);
+        bool same = !y.isEmpty() && y.size() == dc->dataSize();
+        const double peak = same ? *std::max_element(y.constBegin(), y.constEnd()) : 0.0;
+        const double width = same ? std::fabs(x.last() - x.first()) : 0.0;
+        for (int k = 0; same && k < y.size(); ++k)
+            same = std::fabs(dc->y(k) - y[k]) <= 1e-4 * peak
+                    && std::fabs(dc->x(k) - x[k]) <= 1e-4 * width;
+        return same;
+    };
+    for (const auto &curves : { pdfs, normals }) {
+        for (int k = 0; k < curves.size(); ++k) {
+            DataCurve *dc = curves[k];
+            const Column *yCol = dc->table()->column(dc->table()->colIndex(dc->title().text()));
+            const DerivedCurve::Kind kind = normals.contains(dc) ? DerivedCurve::NormalityPdf
+                    : (yCol && yCol->comment().startsWith(QLatin1String("Lognormal")))
+                    ? DerivedCurve::HistogramLognormalPdf
+                    : DerivedCurve::HistogramNormalPdf;
+            QwtHistogram *source = nullptr;
+            for (QwtHistogram *h : hists) {
+                if (!source && isOver(dc, h, kind))
+                    source = h;
+            }
+            // The data were edited since: the curves were drawn in the order of the histograms.
+            if (!source && kind != DerivedCurve::NormalityPdf && hists.size() == pdfs.size()
+                && hists[k]->sharesAutoBins())
+                source = hists[k];
+            if (source)
+                addDerivedCurve(kind, dc, source);
+        }
+    }
+    return !d_derived_curves.isEmpty();
+}
 
 void Graph::updateDerivedCurves(Table *t, const QString &colName)
 {
@@ -4140,6 +4267,8 @@ void Graph::updateDerivedCurves(Table *t, const QString &colName)
 
     for (int i = 0; i < d_derived_curves.size(); ++i) {
         const DerivedCurve d = d_derived_curves[i];
+        if (d_derived_in_progress.contains(d.curve)) // its own table changes, see below
+            continue;
         auto *dc = dynamic_cast<DataCurve *>(curveOf(d.curve));
         QwtPlotCurve *src = curveOf(d.source), *src2 = curveOf(d.source2);
         Table *helper = dc ? dc->table() : nullptr;
@@ -4149,8 +4278,7 @@ void Graph::updateDerivedCurves(Table *t, const QString &colName)
         if (d.kind != DerivedCurve::CurveDifference && (!hist || !hist->table()))
             continue;
 
-        QVector<double> x, y;
-        const QString xName = dc->xColumnName(), yName = dc->title().text();
+        QVector<double> x, y, counts;
         if (d.kind == DerivedCurve::CurveDifference) {
             std::vector<double> xs, ya, yb;
             if (src2 && CurveMathTools::sampleBetweenCurves(src, src2, false, xs, ya, yb)) {
@@ -4160,9 +4288,7 @@ void Graph::updateDerivedCurves(Table *t, const QString &colName)
                 }
             }
         } else if (d.kind == DerivedCurve::HistogramCumulative) {
-            QVector<double> counts;
             ExtraPlotTypes::histogramCumulative(hist, x, counts, y);
-            fillHelperColumn(helper, helper->name() + QStringLiteral("_CumCount"), counts);
         } else if (d.kind == DerivedCurve::NormalityPdf) {
             const QString text = GraphStatsAndSurfaceFit::normalityOverHistogram(hist, x, y);
             Legend *box = d_texts.contains(d.callout) ? textMarker(d.callout) : nullptr;
@@ -4173,9 +4299,21 @@ void Graph::updateDerivedCurves(Table *t, const QString &colName)
         } else {
             ExtraPlotTypes::histogramPdf(hist, d.kind == DerivedCurve::HistogramLognormalPdf, x, y);
         }
-        // each column reloads the curves drawn from it, here and in other graphs
+        // The curve of a copy of this graph can have other values: its histograms have other bins.
+        const Column *xCol = helper->column(dc->xColumnName());
+        const Column *yCol = helper->column(dc->title().text());
+        if ((xCol && !helperColumnHolds(xCol, x)) || (yCol && !helperColumnHolds(yCol, y))) {
+            separateHelperTable(helper);
+            helper = dc->table();
+        }
+        const QString xName = dc->xColumnName(), yName = dc->title().text();
+        // Each column reloads the curves drawn from it, which can bring us here again.
+        d_derived_in_progress << d.curve;
+        if (d.kind == DerivedCurve::HistogramCumulative)
+            fillHelperColumn(helper, helper->name() + QStringLiteral("_CumCount"), counts);
         fillHelperColumn(helper, xName, x);
         fillHelperColumn(helper, yName, y);
+        d_derived_in_progress.removeOne(d.curve);
     }
     if (bandsMoved && !t) // after a change of data the caller draws the graph
         d_plot->replot();

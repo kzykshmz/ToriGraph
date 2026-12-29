@@ -6025,7 +6025,9 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
                     out.append(remappedLine);
                 continue;
             } else if (line.trimmed().startsWith("<ToriDerivedCurve")) {
-                continue; // its helper table belongs to the curves of the original
+                if (sameData) // otherwise its helper table belongs to the curves of the original
+                    out.append(line);
+                continue;
             } else if (line.trimmed().startsWith("<ToriCurveLabel")) {
                 // 独自ラベルは元の表の曲線に付けた名前なので、別の表へ差し替える複製には
                 // 持ち越さない（凡例は複製先の表の列名から作り直す）。Y 列が同じ表に

@@ -271,6 +271,13 @@ void DataCurve::updateColumnNames(const QString &oldName, const QString &newName
     }
 }
 
+void DataCurve::moveToCopiedTable(Table *copy)
+{
+    const QString oldName = d_table ? d_table->name() : QString();
+    d_table = copy;
+    updateColumnNames(oldName, copy->name(), true);
+}
+
 bool DataCurve::updateData(Table *t, const QString &colName)
 {
     if (d_table != t)

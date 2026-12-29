@@ -1488,7 +1488,9 @@ void MultiLayer::setGivenPlace(Graph *g, const QRect &geometry, const QRect &fra
 bool MultiLayer::keepsFrame(Graph *g, const QSize &frame) const
 {
     return (d_frame_mm.isValid()
-            || (d_keep_aspect_ratio && hasLockedShape(frame, d_target_aspect_ratio)))
+            || (d_keep_aspect_ratio && hasLockedShape(frame, d_target_aspect_ratio)
+                // a pie has no frame to keep: the legend beside it takes the width only
+                && !(g->isPiePlot() && g->plotWidget()->property("_outsideRightMargin").toInt() > 0)))
             && gridLayers().contains(g);
 }
 
