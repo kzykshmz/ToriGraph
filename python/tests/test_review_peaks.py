@@ -79,3 +79,86 @@ def test_a_shoulder_is_found_before_a_small_bump(tg_app: tg.Session, bump: float
         ]
         r = tg_app.analyze_peaks(graph=_plot(tg_app, x, y), curve=0, profile="Gauss", baseline="constant", peak_count=2)
         assert [p["center"] for p in r["peaks"]] == pytest.approx([15, 17], abs=0.15), shoulder
+
+
+# ------------------------------------------------------------------ integration (R14-guiday-1)
+
+XRD = ((38.45, 800, 0.2826), (44.7, 400, 0.3532), (65.1, 250, 0.471))
+G_AREA = math.sqrt(math.pi / (4 * LN2))
+
+
+def _xrd(slope: float, sigma: float = 2.0, shape: Any = _gauss) -> Tuple[List[float], List[float]]:
+    rnd = random.Random(1)
+    x = _grid(20, 80, 0.05)
+    return x, [30 + slope * v + sum(shape(v, h, c, w) for c, h, w in XRD) + rnd.gauss(0, sigma) for v in x]
+
+
+def _areas(app: tg.Session, x: Sequence[float], y: Sequence[float], **kw: Any) -> Any:
+    r = app.analyze_peaks(graph=_plot(app, x, y), curve=0, integrate=True, **kw)
+    return app.table(r["integration_table"]).get_data_dict()
+
+
+def test_integration_does_not_collect_a_sloping_background(tg_app: tg.Session) -> None:
+    true = [h * w * G_AREA for _, h, w in XRD]
+    for baseline in ("constant", "linear"):
+        for slope in (0.0, 0.1, 0.2, 0.5, -0.2):
+            t = _areas(tg_app, *_xrd(slope), profile="Gauss", baseline=baseline, peak_count=3)
+            # the constant is wrong by up to 10 counts under the third peak at 0.5 counts/deg
+            steep = baseline == "constant" and abs(slope) > 0.2
+            for got, want in zip(t["IntegratedArea"], true):
+                assert got == pytest.approx(want, rel=0.18 if steep else 0.07), (baseline, slope)
+            assert t["AreaPercent"] == pytest.approx([46.6, 29.1, 24.3], abs=4 if steep else 2), (baseline, slope)
+
+
+def test_integration_after_a_noisy_linear_baseline(tg_app: tg.Session) -> None:
+    """The line went above the noise at the ends; the constant that the fit found was left out."""
+    rnd = random.Random(7)
+    x = _grid(0, 100, 0.05)
+    peaks = ((20, 100, 1.0), (45, 50, 1.5), (75, 40, 2.0))
+    y = [20 + sum(_gauss(v, h, c, w) for c, h, w in peaks) + rnd.gauss(0, 4) for v in x]
+    for baseline in ("linear", "constant"):
+        t = _areas(tg_app, x, y, profile="Gauss", baseline=baseline, peak_count=3)
+        want = [h * w * G_AREA for _, h, w in peaks]
+        assert t["IntegratedArea"] == pytest.approx(want, abs=12), baseline
+
+
+def test_integration_keeps_the_tails_of_a_peak(tg_app: tg.Session) -> None:
+    """Without a slope, the whole tail counts, whatever profile was fitted."""
+    x = _grid(0, 100, 0.05)
+    y = [_lorentz(v, 100, 50, 1.0) for v in x]
+    whole = 100 * math.atan(100.0)  # -50 .. 50 of a Lorentz peak of this width
+    for profile in ("Lorentz", "Gauss", "PseudoVoigt"):
+        t = _areas(tg_app, x, y, profile=profile, baseline="none", peak_count=1)
+        assert t["IntegratedArea"][0] == pytest.approx(whole, rel=0.002), profile
+    # an exponential decay on one side
+    y = [0.0 if v < 20 else 100 * math.exp(-(v - 20) / 5) * (1 - math.exp(-(v - 20) / 0.5)) for v in x]
+    t = _areas(tg_app, x, y, profile="Gauss", baseline="none", peak_count=1)
+    assert t["IntegratedArea"][0] == pytest.approx(0.05 * sum(y), rel=0.002)
+
+
+# ------------------------------------------------------------------ baseline curve (R14-guiday-2)
+
+
+@pytest.mark.parametrize("baseline, subtract", [("constant", False), ("constant", True), ("linear", True)])
+def test_drawn_baseline_is_the_fitted_one(tg_app: tg.Session, baseline: str, subtract: bool) -> None:
+    rnd = random.Random(6)
+    x = _grid(0, 60, 0.1)
+    y = [100 + _gauss(v, 500, 20, 2) + _gauss(v, 300, 40, 3) + rnd.gauss(0, 20) for v in x]
+    g = _plot(tg_app, x, y)
+    r = tg_app.analyze_peaks(
+        graph=g,
+        curve=0,
+        profile="Gauss",
+        baseline=baseline,
+        peak_count=2,
+        plot_baseline=True,
+        subtract_baseline=subtract,
+    )
+    title = g.info()["layers"][0]["curves"][-1]["title"]
+    table, _, column = title.partition("_")
+    drawn = tg_app.table(table).get_column(column)
+    assert "ベースライン" in title and len(drawn) == len(x)
+    for p in r["peaks"]:
+        at = min(range(len(x)), key=lambda i: abs(x[i] - p["center"]))
+        assert drawn[at] == pytest.approx(p["baseline"], abs=0.1)
+        assert baseline == "linear" or drawn[at] == pytest.approx(100, abs=4)

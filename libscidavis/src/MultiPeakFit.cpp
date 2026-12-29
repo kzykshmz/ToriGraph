@@ -3771,6 +3771,14 @@ PlotCurve *MultiPeakFit::insertBaselineCurve()
             : computeBaseline(d_x, d_y);
     if (base.size() != d_x.size())
         return nullptr;
+    // The constant y0 is fitted together with the peaks, also after another baseline was
+    // subtracted: computeBaseline() alone is only the first guess for the feet of the peaks.
+    if ((d_baseline_subtracted || d_baseline_mode == BaselineConstant)
+        && d_last_results.size() >= size_t(3 * d_peaks + 1)
+        && std::isfinite(d_last_results[3 * d_peaks])) {
+        for (double &b : base)
+            b = (d_baseline_subtracted ? b : 0.0) + d_last_results[3 * d_peaks];
+    }
 
     QString title = d_graph->generateFunctionName(tr("Baseline"));
     FunctionCurve *c =
@@ -3798,13 +3806,12 @@ Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
         autoDetectPeaks(d_peaks);
 
     std::vector<double> base(n, 0.0);
-    if (!d_baseline_subtracted) {
-        if (d_baseline_mode == BaselineConstant && !d_last_results.empty()
-            && d_last_results.size() >= size_t(3 * d_peaks + 1)) {
-            std::fill(base.begin(), base.end(), d_last_results[3 * d_peaks]);
-        } else {
-            base = computeBaseline(d_x, d_y);
-        }
+    if ((d_baseline_subtracted || d_baseline_mode == BaselineConstant)
+        && d_last_results.size() >= size_t(3 * d_peaks + 1)) {
+        // after a subtraction, this is what the fit still found below the peaks
+        std::fill(base.begin(), base.end(), d_last_results[3 * d_peaks]);
+    } else if (!d_baseline_subtracted) {
+        base = computeBaseline(d_x, d_y);
     }
 
     std::vector<double> y_signed(n, 0.0);
@@ -3814,16 +3821,7 @@ Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
         y_net[i] = d_negative_peaks_allowed ? std::abs(y_signed[i]) : std::max(0.0, y_signed[i]);
     }
 
-    // Noise of the data, from the median size of the 4th differences (a smooth curve has almost none)
-    double noise = 0.0;
-    if (n > 4) {
-        std::vector<double> d4(n - 4, 0.0);
-        for (size_t i = 0; i + 4 < n; ++i)
-            d4[i] = std::abs(y_signed[i] - 4.0 * y_signed[i + 1] + 6.0 * y_signed[i + 2]
-                             - 4.0 * y_signed[i + 3] + y_signed[i + 4]);
-        std::nth_element(d4.begin(), d4.begin() + ptrdiff_t(d4.size() / 2), d4.end());
-        noise = d4[d4.size() / 2] / (0.6745 * std::sqrt(70.0));
-    }
+    const double noise = noiseLevel(y_signed);
 
     // Determine peak centers from fitted results or initial guesses
     const std::vector<double> &parSrc = !d_last_results.empty() ? d_last_results : d_results;
@@ -3835,6 +3833,16 @@ Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
             centers[m] = gsl_vector_get(d_param_init, 3 * m + 1);
         else
             centers[m] = d_x[(size_t(m + 1) * n) / size_t(d_peaks + 1)];
+    }
+    // The fitted peaks in the same order
+    std::vector<int> fitted(d_peaks, -1);
+    std::vector<PeakSummaryRow> fitRows;
+    if (!d_last_results.empty())
+        fitRows = computePeakSummary(d_last_results);
+    if (fitRows.size() == size_t(d_peaks)) {
+        std::iota(fitted.begin(), fitted.end(), 0);
+        std::stable_sort(fitted.begin(), fitted.end(),
+                         [&](int a, int b) { return centers[a] < centers[b]; });
     }
     std::sort(centers.begin(), centers.end());
 
@@ -3882,6 +3890,72 @@ Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
     };
     std::vector<IntRow> rows(d_peaks);
     double totalArea = 0.0;
+
+    // Beyond 5 widths a peak has at most 3 to 4 % of its area on either side (Lorentz tail,
+    // exponential decay). More than that comes from a baseline that does not fit the data there:
+    // the area then ends where the fitted peak is down to 1 % of its height (3 widths without a
+    // fit).
+    auto limitToPeak = [&](size_t &iFrom, size_t &iTo, size_t maxIdx, double fwhm, int peak,
+                           const std::function<double(size_t)> &yPk) {
+        const double xc = d_x[maxIdx];
+        // The noise ends the width at half height too early: it is the mean of 5 values that counts.
+        auto halfWidth = [&](int dir) {
+            for (long k = long(maxIdx) + dir; k >= long(iFrom) && k <= long(iTo); k += dir) {
+                double sum = 0.0;
+                int count = 0;
+                for (long q = k; q >= long(iFrom) && q <= long(iTo) && count < 5; q += dir, ++count)
+                    sum += yPk(size_t(q));
+                if (sum <= 0.5 * count * yPk(maxIdx))
+                    return std::abs(d_x[size_t(k)] - xc);
+            }
+            return 0.0;
+        };
+        double width = std::max(fwhm, 2.0 * std::max(halfWidth(-1), halfWidth(1)));
+        if (peak >= 0 && std::isfinite(fitRows[size_t(peak)].fwhm))
+            width = std::max(width, fitRows[size_t(peak)].fwhm);
+        if (!(width > 0.0))
+            return;
+
+        double inside = 0.0;
+        double outside[2] = { 0.0, 0.0 };
+        double tails[2] = { 0.0, 0.0 }; // of all fitted peaks, the neighbours included
+        double squares[2] = { 0.0, 0.0 };
+        for (size_t i = iFrom; i < iTo; ++i) {
+            const double dx = std::abs(d_x[i + 1] - d_x[i]);
+            const double a = 0.5 * (yPk(i) + yPk(i + 1)) * dx;
+            if (std::abs(0.5 * (d_x[i] + d_x[i + 1]) - xc) <= 5.0 * width) {
+                inside += a;
+            } else {
+                const int side = i < maxIdx ? 0 : 1;
+                outside[side] += a;
+                squares[side] += dx * dx;
+                for (int j = 0; peak >= 0 && j < d_peaks; ++j)
+                    tails[side] += std::abs(evalPeakAt(d_last_results, j, d_x[i], true)) * dx;
+            }
+        }
+        bool wrongBaseline = false;
+        for (int side = 0; side < 2; ++side)
+            wrongBaseline = wrongBaseline
+                    || std::abs(outside[side])
+                            > std::max(0.04 * std::abs(inside), 1.2 * tails[side])
+                                    + 3.0 * noise * std::sqrt(squares[side]);
+        if (!wrongBaseline)
+            return;
+
+        auto within = [&](size_t i) {
+            const double d = std::abs(d_x[i] - xc) / width;
+            if (peak < 0)
+                return d <= 3.0;
+            return d <= 2.0
+                    || (d <= 5.0
+                        && std::abs(evalPeakAt(d_last_results, peak, d_x[i], true))
+                                > 0.01 * std::abs(fitRows[size_t(peak)].height));
+        };
+        while (iFrom < maxIdx && !within(iFrom))
+            ++iFrom;
+        while (iTo > maxIdx && !within(iTo))
+            --iTo;
+    };
 
     for (int m = 0; m < d_peaks; ++m) {
         size_t iStart = bounds[m];
@@ -3940,6 +4014,7 @@ Table *MultiPeakFit::integratePeaksToTable(const QString &tableName)
             while (iTo > maxIdx && yPk(iTo) < 0.0)
                 --iTo;
         }
+        limitToPeak(iFrom, iTo, maxIdx, fwhm, fitted[m], yPk);
         // Far from the peak, noise would dominate the first moment: more than 3 FWHM away, the
         // centroid only takes what still stands out from it.
         size_t cFrom = iFrom, cTo = iTo;
