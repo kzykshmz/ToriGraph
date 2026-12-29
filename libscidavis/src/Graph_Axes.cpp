@@ -336,11 +336,13 @@ public:
     FormulaLinkedScaleTransformation(const QVector<double> &xp, const QVector<double> &uc,
                                      double parentLo = std::numeric_limits<double>::quiet_NaN(),
                                      double parentHi = std::numeric_limits<double>::quiet_NaN(),
-                                     bool parentLog = false)
+                                     bool parentLog = false,
+                                     const Graph::AxisBreakSpec &parentBreak = {})
         : QwtScaleTransformation(QwtScaleTransformation::Other),
           d_xp(xp),
           d_uc(uc),
-          d_parentLog(parentLog)
+          d_parentLog(parentLog),
+          d_parent_break(parentBreak)
     {
         d_parentLo = std::isfinite(parentLo) ? parentLo : (xp.isEmpty() ? 0.0 : xp.first());
         d_parentHi = std::isfinite(parentHi) ? parentHi : (xp.isEmpty() ? 0.0 : xp.last());
@@ -352,8 +354,16 @@ public:
           d_uc(other.d_uc),
           d_parentLo(other.d_parentLo),
           d_parentHi(other.d_parentHi),
-          d_parentLog(other.d_parentLog)
+          d_parentLog(other.d_parentLog),
+          d_parent_break(other.d_parent_break)
     {
+    }
+
+    //! Place of the parent's \a xp along a parent axis with a break: 0 .. 1.
+    double brokenAxisCoord(double xp) const
+    {
+        return PiecewiseBreakScaleTransformation(d_parent_break)
+                .xForm(xp, d_parentLo, d_parentHi, 0.0, 1.0);
     }
 
     //! Parent x for a child scale bound s. The child scale bounds are the table ends; the table
@@ -487,6 +497,13 @@ public:
         const double xp = invertUToParentX(u);
         if (!std::isfinite(xp))
             return std::numeric_limits<double>::quiet_NaN();
+        if (d_parent_break.enabled) {
+            const double c1 = brokenAxisCoord(xpAtS1);
+            const double c2 = brokenAxisCoord(xpAtS2);
+            if (qAbs(c2 - c1) <= 1e-12)
+                return p1Px;
+            return p1Px + (brokenAxisCoord(xp) - c1) / (c2 - c1) * (p2Px - p1Px);
+        }
         if (d_parentLog && xpAtS1 > 0.0 && xpAtS2 > 0.0) {
             const double logS1 = std::log10(xpAtS1);
             const double logS2 = std::log10(xpAtS2);
@@ -513,6 +530,13 @@ public:
         const double xpAtS1 = parentXAtScaleBound(s1);
         const double xpAtS2 = parentXAtScaleBound(s2);
         const double t = (px - p1Px) / (p2Px - p1Px);
+        if (d_parent_break.enabled) {
+            const double c1 = brokenAxisCoord(xpAtS1);
+            const double c2 = brokenAxisCoord(xpAtS2);
+            return evalFromParentX(PiecewiseBreakScaleTransformation(d_parent_break)
+                                           .invXForm(c1 + t * (c2 - c1), 0.0, 1.0, d_parentLo,
+                                                     d_parentHi));
+        }
         if (d_parentLog && xpAtS1 > 0.0 && xpAtS2 > 0.0) {
             const double logS1 = std::log10(xpAtS1);
             const double logS2 = std::log10(xpAtS2);
@@ -532,6 +556,7 @@ private:
     double d_parentLo = 0.0;
     double d_parentHi = 0.0;
     bool d_parentLog = false;
+    Graph::AxisBreakSpec d_parent_break;
 };
 
 class FormulaLinkedScaleEngine : public QwtLinearScaleEngine
@@ -540,19 +565,21 @@ public:
     FormulaLinkedScaleEngine(const QVector<double> &xp, const QVector<double> &uc,
                              double parentLo = std::numeric_limits<double>::quiet_NaN(),
                              double parentHi = std::numeric_limits<double>::quiet_NaN(),
-                             bool parentLog = false)
+                             bool parentLog = false,
+                             const Graph::AxisBreakSpec &parentBreak = {})
         : d_xp(xp),
           d_uc(uc),
           d_parentLo(parentLo),
           d_parentHi(parentHi),
-          d_parentLog(parentLog)
+          d_parentLog(parentLog),
+          d_parent_break(parentBreak)
     {
     }
 
     QwtScaleTransformation *transformation() const override
     {
         return new FormulaLinkedScaleTransformation(d_xp, d_uc, d_parentLo, d_parentHi,
-                                                    d_parentLog);
+                                                    d_parentLog, d_parent_break);
     }
 
     QwtScaleDiv divideScale(double x1, double x2, int maxMajSteps, int maxMinSteps,
@@ -563,19 +590,32 @@ public:
         const double hi = qMax(x1, x2);
         const double span = hi - lo;
         const int maxMaj = qBound(2, maxMajSteps, 6);
+        const bool broken = d_parent_break.enabled;
+        double cutLo = 0.0, cutHi = 0.0; // the values that the parent's break leaves out
+        if (broken) {
+            const FormulaLinkedScaleTransformation tf(d_xp, d_uc);
+            const double cut1 = tf.evalFromParentX(d_parent_break.breakFrom);
+            const double cut2 = tf.evalFromParentX(d_parent_break.breakTo);
+            cutLo = qMin(cut1, cut2);
+            cutHi = qMax(cut1, cut2);
+        }
 
         if (span > 0.0 && stepSize <= 0.0 && d_xp.size() >= 2 && d_uc.size() >= 2) {
             const FormulaLinkedScaleTransformation tf(d_xp, d_uc, d_parentLo, d_parentHi,
-                                                      d_parentLog);
+                                                      d_parentLog, d_parent_break);
             const double xp0 = tf.parentXAtScaleBound(lo);
             const double xp1 = tf.parentXAtScaleBound(hi);
-            const bool useLogParent = d_parentLog && xp0 > 0.0 && xp1 > 0.0;
-            const double coord0 = useLogParent ? std::log10(xp0) : xp0;
-            const double coord1 = useLogParent ? std::log10(xp1) : xp1;
+            const bool useLogParent = !broken && d_parentLog && xp0 > 0.0 && xp1 > 0.0;
+            const double coord0 = broken ? tf.brokenAxisCoord(xp0)
+                                         : (useLogParent ? std::log10(xp0) : xp0);
+            const double coord1 = broken ? tf.brokenAxisCoord(xp1)
+                                         : (useLogParent ? std::log10(xp1) : xp1);
             const double coordSpan = coord1 - coord0;
             if (std::isfinite(coordSpan) && std::fabs(coordSpan) > 0.0) {
                 auto parentCoord = [&](double u) -> double {
                     const double xp = tf.invertUToParentX(u);
+                    if (broken)
+                        return tf.brokenAxisCoord(xp);
                     if (useLogParent)
                         return std::log10(qMax(xp, 1e-300));
                     return xp;
@@ -593,7 +633,7 @@ public:
                     }
                 }
 
-                if (minDx < 1e290 && maxDx > 1.5 * minDx) {
+                if (broken || (minDx < 1e290 && maxDx > 1.5 * minDx)) {
                     auto normT = [&](double u) -> double {
                         return (parentCoord(u) - coord0) / coordSpan;
                     };
@@ -612,6 +652,9 @@ public:
                         const double u = qBound(lo, val, hi);
                         const double t = normT(u);
                         if (!std::isfinite(t))
+                            return;
+                        if (broken
+                            && ((u > cutLo && u < cutHi) || std::fabs(t - normT(cutLo)) < 0.02))
                             return;
                         const bool isInterior = (t >= 0.03 && t <= 0.97);
                         const bool isExactCorner = (baseRank <= 2)
@@ -705,7 +748,8 @@ public:
 
                         QwtValueList minList;
                         auto tryAddMinor = [&](double mv) {
-                            if (!std::isfinite(mv) || mv <= lo + eps || mv >= hi - eps)
+                            if (!std::isfinite(mv) || mv <= lo + eps || mv >= hi - eps
+                                || (broken && mv >= cutLo && mv <= cutHi))
                                 return;
                             const double mt = normT(mv);
                             if (!std::isfinite(mt) || mt < 0.01 || mt > 0.99)
@@ -764,6 +808,16 @@ public:
         const int linMaxMaj = qMin(maxMaj, 5);
         QwtScaleDiv div = QwtLinearScaleEngine::divideScale(lo, hi, linMaxMaj, 2, stepSize);
         ensureLinearHalfStepMinorTicks(div);
+        if (broken) {
+            QwtValueList ticks[QwtScaleDiv::NTickTypes];
+            for (int type = 0; type < QwtScaleDiv::NTickTypes; ++type) {
+                for (double v : div.ticks(static_cast<QwtScaleDiv::TickType>(type))) {
+                    if (v <= cutLo || v >= cutHi)
+                        ticks[type].append(v);
+                }
+            }
+            div = QwtScaleDiv(div.lowerBound(), div.upperBound(), ticks);
+        }
         if (x1 > x2 || testAttribute(QwtScaleEngine::Inverted)) {
             if (div.lowerBound() < div.upperBound())
                 div.invert();
@@ -777,6 +831,7 @@ private:
     double d_parentLo;
     double d_parentHi;
     bool d_parentLog = false;
+    Graph::AxisBreakSpec d_parent_break;
 };
 
 void tryRestoreSuspendedAxisBreak(Graph *graph, Plot *plot, int axis,
@@ -4817,32 +4872,6 @@ void Graph::syncLinkedAxesFromParent()
         return;
     }
 
-    auto evalEndpoint = [](const QString &expr, double val, bool &ok) -> double {
-        ok = false;
-        if (expr.isEmpty()) {
-            ok = true;
-            return val;
-        }
-        try {
-            MyParser parser;
-            double v = val;
-            parser.DefineVar(_T("x"), &v);
-            parser.DefineVar(_T("x1"), &v);
-            parser.DefineVar(_T("X"), &v);
-            parser.DefineVar(_T("y"), &v);
-            parser.DefineVar(_T("y1"), &v);
-            parser.DefineVar(_T("Y"), &v);
-            parser.SetExpr(expr);
-            const double res = parser.Eval();
-            if (std::isfinite(res)) {
-                ok = true;
-                return res;
-            }
-        } catch (...) {
-        }
-        return val;
-    };
-
     auto syncOneLinkedPair = [&](int linkMode, const QString &expr, int srcAxis, int dstPrimary,
                                  int dstSecondary) {
         if (linkMode != 1 && linkMode != 2)
@@ -4860,14 +4889,37 @@ void Graph::syncLinkedAxesFromParent()
         const int maj = parentPlot->axisMaxMajor(srcAxis);
         const int minT = parentPlot->axisMaxMinor(srcAxis);
 
+        // A break of the parent's axis (or of the axis that this frame line copies) is one here.
+        AxisBreakSpec brk = d_linked_parent->axisBreak(srcAxis);
+        if (!brk.enabled && dynamic_cast<const PiecewiseBreakScaleEngine *>(pEng))
+            brk = d_linked_parent->axisBreak(srcAxis == QwtPlot::xTop ? QwtPlot::xBottom
+                                                                      : QwtPlot::yLeft);
+        if (brk.breakFrom > brk.breakTo)
+            std::swap(brk.breakFrom, brk.breakTo);
+        if (!(brk.breakFrom > pLo && brk.breakTo < pHi && brk.breakTo > brk.breakFrom))
+            brk = AxisBreakSpec();
+        // The bottom / left axis has the break; the axis opposite to it follows, as in any layer.
+        const auto takeBreak = [&](const AxisBreakSpec &own) {
+            d_axis_breaks[dstSecondary] = own;
+            d_suspended_axis_breaks[dstSecondary] = AxisBreakSpec();
+            d_axis_breaks[dstPrimary] = d_suspended_axis_breaks[dstPrimary] = AxisBreakSpec();
+            refreshAxisBreakIndicator(dstPrimary);
+            refreshAxisBreakIndicator(dstSecondary);
+        };
+
         if (linkMode == 1) {
             if (qAbs(pHi - pLo) <= 1e-300)
                 return;
             const int scaleType = (Plot::isLog10ScaleEngine(pEng) && pLo > 0.0) ? 1 : 0;
             auto applyDirect = [&](int targetAxis) {
-                QwtScaleEngine *se = scaleType
-                        ? static_cast<QwtScaleEngine *>(new QwtLog10ScaleEngine())
-                        : static_cast<QwtScaleEngine *>(createSafeLinearScaleEngine());
+                QwtScaleEngine *se = nullptr;
+                if (brk.enabled)
+                    se = new PiecewiseBreakScaleEngine(brk,
+                                                       d_linked_parent->breakAxisMaxMajor(srcAxis));
+                else if (scaleType)
+                    se = new QwtLog10ScaleEngine();
+                else
+                    se = createSafeLinearScaleEngine();
                 int maxMinInt = minT;
                 if (minT == 1)
                     maxMinInt = 3;
@@ -4885,6 +4937,7 @@ void Graph::syncLinkedAxesFromParent()
             };
             applyDirect(dstPrimary);
             applyDirect(dstSecondary);
+            takeBreak(brk);
             return;
         }
 
@@ -4902,7 +4955,38 @@ void Graph::syncLinkedAxesFromParent()
 
         constexpr int kTablePts = 129;
         QVector<double> xpTable(kTablePts), ucTable(kTablePts);
-        bool allFinite = true;
+        for (int k = 0; k < kTablePts; ++k) {
+            const double frac = double(k) / double(kTablePts - 1);
+            if (k == 0)
+                xpTable[k] = pLoSafe;
+            else if (k == kTablePts - 1)
+                xpTable[k] = pHiSafe;
+            else if (brk.enabled) // both sides of the break in full, a logarithmic one, too
+                xpTable[k] = PiecewiseBreakScaleTransformation(brk).invXForm(frac, 0.0, 1.0,
+                                                                             pLoSafe, pHiSafe);
+            else
+                xpTable[k] = parentLog ? std::pow(10.0, logLo + frac * (logHi - logLo))
+                                       : (pLoSafe + frac * (pHiSafe - pLoSafe));
+        }
+        if (brk.enabled) {
+            for (double end : { brk.breakFrom, brk.breakTo }) {
+                const auto at = std::lower_bound(xpTable.begin(), xpTable.end(), end);
+                if (at == xpTable.end() || *at != end)
+                    xpTable.insert(at, end);
+            }
+            ucTable.resize(xpTable.size());
+        }
+        // Rather no number than one of a scale that has nothing to do with the formula.
+        const auto showNoNumbers = [&]() {
+            for (int targetAxis : { dstPrimary, dstSecondary }) {
+                QwtValueList none[QwtScaleDiv::NTickTypes];
+                d_plot->setAxisScaleEngine(targetAxis, createSafeLinearScaleEngine());
+                d_plot->setAxisScaleDiv(targetAxis, QwtScaleDiv(pLo, pHi, none));
+            }
+            takeBreak(AxisBreakSpec());
+        };
+        // The formula may have no value at some x: the longest part of the range where it has one.
+        int from = 0, count = 0;
         try {
             MyParser parser;
             double v = pLoSafe;
@@ -4913,61 +4997,69 @@ void Graph::syncLinkedAxesFromParent()
             parser.DefineVar(_T("y1"), &v);
             parser.DefineVar(_T("Y"), &v);
             parser.SetExpr(expr);
-            for (int k = 0; k < kTablePts; ++k) {
-                const double frac = double(k) / double(kTablePts - 1);
-                const double xk = (k == 0)
-                        ? pLoSafe
-                        : ((k == kTablePts - 1)
-                                   ? pHiSafe
-                                   : (parentLog ? std::pow(10.0, logLo + frac * (logHi - logLo))
-                                                : (pLoSafe + frac * (pHiSafe - pLoSafe))));
-                xpTable[k] = xk;
-                v = xk;
-                const double uk = parser.Eval();
-                if (!std::isfinite(uk)) {
-                    allFinite = false;
-                    break;
+            const auto valueAt = [&](double x) {
+                v = x;
+                return double(parser.Eval());
+            };
+            for (int k = 0, run = 0; k < xpTable.size(); ++k) {
+                ucTable[k] = valueAt(xpTable[k]);
+                run = std::isfinite(ucTable[k]) ? run + 1 : 0;
+                if (run > count) {
+                    count = run;
+                    from = k - run + 1;
                 }
-                ucTable[k] = uk;
+            }
+            if (count >= 2) {
+                // Up to the x where the values begin: exactly (sqrt(x-5) at 5) or, when they
+                // run off to infinity there (log10(x) at 0), up to 2 % of the axis from it.
+                const auto extend = [&](int inside, int outside, int farEnd) {
+                    double defined = xpTable[inside], undefined = xpTable[outside];
+                    for (int i = 0; i < 60; ++i) {
+                        const double mid = 0.5 * (defined + undefined);
+                        (std::isfinite(valueAt(mid)) ? defined : undefined) = mid;
+                    }
+                    double x = defined;
+                    const double off = undefined
+                            + (inside > outside ? 0.02 : -0.02) * (pHiSafe - pLoSafe);
+                    const double u = valueAt(x), uOff = valueAt(off);
+                    if (std::isfinite(uOff)
+                        && std::fabs(u - uOff) > std::fabs(uOff - ucTable[farEnd]))
+                        x = off;
+                    return x;
+                };
+                const int to = from + count - 1;
+                const double first = from > 0 ? extend(from, from - 1, to) : xpTable[from];
+                const double last =
+                        to + 1 < xpTable.size() ? extend(to, to + 1, from) : xpTable[to];
+                QVector<double> xs{ first };
+                for (int k = from; k <= to; ++k) {
+                    if (xpTable[k] > first && xpTable[k] < last)
+                        xs.append(xpTable[k]);
+                }
+                xs.append(last);
+                xpTable = xs;
+                ucTable.resize(xs.size());
+                for (int k = 0; k < xs.size(); ++k)
+                    ucTable[k] = valueAt(xs[k]);
             }
         } catch (...) {
-            allFinite = false;
+            return; // not a formula
         }
-
-        if (!allFinite) {
-            bool ok1 = false, ok2 = false;
-            const double c1 = evalEndpoint(expr, pLoSafe, ok1);
-            const double c2 = evalEndpoint(expr, pHiSafe, ok2);
-            if (!ok1 || !ok2 || qAbs(c2 - c1) <= 1e-300)
-                return;
-            const double lo = qMin(c1, c2);
-            const double hi = qMax(c1, c2);
-            const bool shouldInvert = ((c1 > c2) != parentInverted);
-            auto applyFallback = [&](int targetAxis) {
-                QwtLinearScaleEngine *se = createSafeLinearScaleEngine();
-                QwtScaleDiv div = se->divideScale(lo, hi, qMin(qMax(2, maj), 5), 3, 0.0);
-                if (shouldInvert) {
-                    se->setAttribute(QwtScaleEngine::Inverted, true);
-                    div.invert();
-                }
-                d_plot->setAxisMaxMajor(targetAxis, qMin(qMax(2, maj), 5));
-                d_plot->setAxisMaxMinor(targetAxis, 1);
-                d_plot->setAxisScaleEngine(targetAxis, se);
-                d_plot->setAxisScaleDiv(targetAxis, div);
-            };
-            applyFallback(dstPrimary);
-            applyFallback(dstSecondary);
+        if (count < 2) {
+            showNoNumbers();
             return;
         }
 
         const double c1 = ucTable.first();
         const double c2 = ucTable.last();
-        if (qAbs(c2 - c1) <= 1e-300)
+        if (qAbs(c2 - c1) <= 1e-300) {
+            showNoNumbers();
             return;
+        }
 
         bool monoInc = true;
         bool monoDec = true;
-        for (int k = 0; k < kTablePts - 1; ++k) {
+        for (int k = 0; k < ucTable.size() - 1; ++k) {
             if (!(ucTable[k + 1] >= ucTable[k]))
                 monoInc = false;
             if (!(ucTable[k + 1] <= ucTable[k]))
@@ -4984,7 +5076,7 @@ void Graph::syncLinkedAxesFromParent()
         auto applyFormulaAxis = [&](int targetAxis) {
             QwtScaleEngine *se = isMonotone
                     ? static_cast<QwtScaleEngine *>(new FormulaLinkedScaleEngine(
-                              xpTable, ucTable, effParentLo, pHi, parentLog))
+                              xpTable, ucTable, effParentLo, pHi, parentLog, brk))
                     : static_cast<QwtScaleEngine *>(createSafeLinearScaleEngine());
             if (shouldInvert)
                 se->setAttribute(QwtScaleEngine::Inverted, true);
@@ -4999,6 +5091,18 @@ void Graph::syncLinkedAxesFromParent()
 
         applyFormulaAxis(dstPrimary);
         applyFormulaAxis(dstSecondary);
+        if (brk.enabled && isMonotone) {
+            const FormulaLinkedScaleTransformation tf(xpTable, ucTable);
+            brk.breakFrom = tf.evalFromParentX(brk.breakFrom);
+            brk.breakTo = tf.evalFromParentX(brk.breakTo);
+            if (brk.breakFrom > brk.breakTo) {
+                std::swap(brk.breakFrom, brk.breakTo);
+                brk.positionPct = 1.0 - brk.positionPct;
+            }
+            brk.log10Before = brk.log10After = false;
+            brk.stepBefore = brk.stepAfter = 0.0;
+        }
+        takeBreak(isMonotone ? brk : AxisBreakSpec());
     };
 
     const int srcX = parentPlot->axisEnabled(QwtPlot::xBottom) ? QwtPlot::xBottom : QwtPlot::xTop;
@@ -5156,6 +5260,7 @@ void Graph::setAxisBreak(int axis, const AxisBreakSpec &spec)
 
     if (QwtScaleWidget *sw = d_plot->axisWidget(axis))
         sw->repaint();
+    syncChildLinkedLayers();
     d_plot->replot();
     emit modifiedGraph();
 }
