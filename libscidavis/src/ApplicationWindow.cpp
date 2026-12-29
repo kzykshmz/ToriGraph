@@ -8001,7 +8001,14 @@ void ApplicationWindow::clampMdiSubWindowsToViewport()
             y = margin;
         const QRect clamped(x, y, w, h);
         if (clamped != g) {
+            // an opened figure is shown smaller, not made smaller
+            MultiLayer *ml = qobject_cast<MultiLayer *>(sw);
+            const QSize openedPage = ml ? ml->openedPagePx() : QSize();
+            if (openedPage.isValid())
+                ml->holdOpenedPage();
             sw->setGeometry(clamped);
+            if (openedPage.isValid())
+                ml->settleOpenedPage();
             if (MyWidget *mw = qobject_cast<MyWidget *>(sw))
                 mw->setProperty("_tg_normal_geo", clamped);
         }

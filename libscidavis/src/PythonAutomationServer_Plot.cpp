@@ -6300,7 +6300,13 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         const bool pxPage = (unit == MultiLayer::UnitPx);
         if (pxPage)
             applyZoom();
-        ml->setPageSizePhysical(w, h, unit, dpi);
+        {
+            const MultiLayer::LayoutAt100 at100(ml, MultiLayer::LayoutAt100::AllZooms);
+            ml->setPageSizePhysical(w, h, unit, dpi);
+        }
+        // the size asked for, also where the window has no room for it
+        if (pxPage && ml->keepPxPage(QSizeF(w, h).toSize().expandedTo(QSize(120, 120))))
+            ml->fitLayersToPage();
         if (params.contains(QStringLiteral("background_color"))
             || params.contains(QStringLiteral("bg_color"))) {
             const QJsonValue bgV = params.contains(QStringLiteral("background_color"))
@@ -6318,8 +6324,10 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             ml->setPageZoom(1.0);
             ml->setFrameSizeMm(frameMm);
             ml->setPageZoom(viewZoom);
-        } else if (optionalJsonBool(params, QStringLiteral("fit_layers"), true))
+        } else if (optionalJsonBool(params, QStringLiteral("fit_layers"), true)) {
+            const MultiLayer::LayoutAt100 at100(ml, MultiLayer::LayoutAt100::AllZooms);
             ml->fitLayersToPage();
+        }
         LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);

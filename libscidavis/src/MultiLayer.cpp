@@ -821,7 +821,8 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
 
     if (QAbstractEventDispatcher *ed = QAbstractEventDispatcher::instance()) {
         connect(ed, &QAbstractEventDispatcher::awake, this, [this]() {
-            if (!d_suppress_canvas_resize_layout && !d_is_restoring_snapshot && graphs > 0
+            if (!d_suppress_canvas_resize_layout && !d_is_restoring_snapshot
+                && !d_hold_opened_page && graphs > 0
                 && canvas && canvas->size() != lastSize && canvas->width() >= 100
                 && canvas->height() >= 100) {
                 resizeLayers(canvas->size(), lastSize, false);
@@ -2268,7 +2269,7 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
 
         return false;
     } else if (e->type() == QEvent::Resize && object == (QObject *)canvas) {
-        if (!d_suppress_canvas_resize_layout && !d_is_restoring_snapshot
+        if (!d_suppress_canvas_resize_layout && !d_is_restoring_snapshot && !d_hold_opened_page
             && canvas->size() != lastSize)
             resizeLayers((const QResizeEvent *)e);
         updateCanvasStatusPill();
@@ -2417,6 +2418,8 @@ void MultiLayer::showEvent(QShowEvent *event)
         }
     }
     repositionCanvasStatusPill();
+    if (d_hold_opened_page) // after the windows of the project got their places
+        QTimer::singleShot(0, this, &MultiLayer::settleOpenedPage);
 }
 
 void MultiLayer::changeEvent(QEvent *event)
@@ -2618,7 +2621,10 @@ QString MultiLayer::pageSetupTagsString(bool includeWindowSize) const
     QString s;
     double savedPageW = d_page_width_val;
     double savedPageH = d_page_height_val;
-    if (d_page_unit == UnitPx && canvas && canvas->width() >= 80 && canvas->height() >= 80) {
+    if (d_hold_opened_page) {
+        savedPageW = d_base_page_px.width();
+        savedPageH = d_base_page_px.height();
+    } else if (d_page_unit == UnitPx && canvas && canvas->width() >= 80 && canvas->height() >= 80) {
         const double z = qMax(0.25, d_page_zoom);
         savedPageW = double(canvas->width()) / z;
         savedPageH = double(canvas->height()) / z;
