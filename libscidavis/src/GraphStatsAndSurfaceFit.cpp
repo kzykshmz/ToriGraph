@@ -5401,7 +5401,13 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
     if (histogramGraphToOverlay) {
         double areaScale = 1.0;
         QwtHistogram *hist = nullptr;
-        for (int k = 0; k < histogramGraphToOverlay->curves(); ++k) {
+        for (int k = 0; !hist && k < histogramGraphToOverlay->curves(); ++k) {
+            auto *h = dynamic_cast<QwtHistogram *>(histogramGraphToOverlay->curve(k));
+            if (h && h->table() == srcTable && resolveTableColumn(srcTable, h->title().text()) == col)
+                hist = h;
+        }
+        const bool ownBars = hist != nullptr; // else they may be those of another column
+        for (int k = 0; !hist && k < histogramGraphToOverlay->curves(); ++k) {
             QwtPlotCurve *cv = histogramGraphToOverlay->curve(k);
             if (!cv)
                 continue;
@@ -5424,17 +5430,29 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
         const double xDomainMin = gx.first();
         const double xDomainMax = gx.last();
         const double peakY = *std::max_element(gy.constBegin(), gy.constEnd());
-        Column *colX = new Column(QStringLiteral("X"), SciDAVis::ColumnMode::Numeric);
-        Column *colY = new Column(QStringLiteral("NormalPDF"), SciDAVis::ColumnMode::Numeric);
-        colX->setPlotDesignation(SciDAVis::X);
-        colY->setPlotDesignation(SciDAVis::Y);
-        colX->replaceValues(0, gx);
-        colY->replaceValues(0, gy);
+        // Repeating the test brings the curve and the box of the last one up to date.
+        Legend *normBox = nullptr;
+        if (ownBars) {
+            histogramGraphToOverlay->updateDerivedCurves();
+            res.normalOverlayCurve = histogramGraphToOverlay->derivedCurve(
+                    Graph::DerivedCurve::NormalityPdf, hist, &normBox);
+        }
+        Table *backing = nullptr;
+        QString hidName;
+        Column *colX = nullptr, *colY = nullptr;
+        if (!res.normalOverlayCurve) {
+            colX = new Column(QStringLiteral("X"), SciDAVis::ColumnMode::Numeric);
+            colY = new Column(QStringLiteral("NormalPDF"), SciDAVis::ColumnMode::Numeric);
+            colX->setPlotDesignation(SciDAVis::X);
+            colY->setPlotDesignation(SciDAVis::Y);
+            colX->replaceValues(0, gx);
+            colY->replaceValues(0, gy);
 
-        QString hidName = app->generateUniqueName(QStringLiteral("NormalOverlay"));
-        Table *backing = app->newHiddenTable(
-                hidName, QObject::tr("Normal PDF Overlay (%1)").arg(col->name()),
-                QList<Column *>() << colX << colY);
+            hidName = app->generateUniqueName(QStringLiteral("NormalOverlay"));
+            backing = app->newHiddenTable(hidName,
+                                          QObject::tr("Normal PDF Overlay (%1)").arg(col->name()),
+                                          QList<Column *>() << colX << colY);
+        }
         if (backing) {
             DataCurve *pdfCurve = new DataCurve(backing, hidName + "_" + colX->name(),
                                                 hidName + "_" + colY->name());
@@ -5445,16 +5463,16 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
             res.normalOverlayCurve = pdfCurve;
         }
 
-        const QString annot = normalityCallout(col->name(), res);
-        const double boxX = xDomainMin + 0.56 * (xDomainMax - xDomainMin);
-        const double boxY = 0.88 * peakY;
-        Legend *normBox =
-                addFramedBoxOnGraph(histogramGraphToOverlay, boxX, boxY, annot, QColor(20, 30, 50), 9);
-        if (normBox)
-            attachStatsCalloutAutoAvoid(histogramGraphToOverlay, normBox, 14);
-        // the bars may be those of another column
-        if (res.normalOverlayCurve && hist && hist->table() == srcTable
-            && resolveTableColumn(srcTable, hist->title().text()) == col) {
+        if (!normBox) {
+            const QString annot = normalityCallout(col->name(), res);
+            const double boxX = xDomainMin + 0.56 * (xDomainMax - xDomainMin);
+            const double boxY = 0.88 * peakY;
+            normBox = addFramedBoxOnGraph(histogramGraphToOverlay, boxX, boxY, annot,
+                                          QColor(20, 30, 50), 9);
+            if (normBox)
+                attachStatsCalloutAutoAvoid(histogramGraphToOverlay, normBox, 14);
+        }
+        if (res.normalOverlayCurve && ownBars) {
             histogramGraphToOverlay->addDerivedCurve(Graph::DerivedCurve::NormalityPdf,
                                                      res.normalOverlayCurve, hist, nullptr,
                                                      normBox);

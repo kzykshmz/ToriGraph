@@ -281,6 +281,23 @@ struct ScopedLoadingLogBase
     }
 };
 
+//! Histograms of one graph share their bins, up to ToriGraph 1.1.0 each had its own: the curves over
+//! them in such a project have to be computed again. Done for all graphs at once, they may use one helper table.
+static void updateHistogramCurvesOfOldFile(const QList<MyWidget *> &windows)
+{
+    QList<Graph *> linked;
+    for (MyWidget *w : windows) {
+        if (auto *ml = qobject_cast<MultiLayer *>(w)) {
+            for (Graph *g : ml->layersList()) {
+                if (g && g->linkHistogramCurvesOfOldFile())
+                    linked << g;
+            }
+        }
+    }
+    for (Graph *g : linked)
+        g->updateDerivedCurves();
+}
+
 static void syncLegacyLinkedTopTitleSpacingOnLoad(MultiLayer *ml)
 {
     if (!ml)
@@ -2529,6 +2546,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             loadedTables << tbl;
     }
     Table::markFormulaErrorsAfterLoad(loadedTables);
+    updateHistogramCurvesOfOldFile(windowsList());
 
     if (!d_headless_mode && !d_ole_embedded && !m_batch && !isNonInteractiveContext(this))
         show();
@@ -6845,6 +6863,8 @@ void ApplicationWindow::appendProject(const QString &fn)
             }
         }
     }
+
+    updateHistogramCurvesOfOldFile(windowsList());
 
     appendMacro.close();
     if (cf && cf->folderListItem())

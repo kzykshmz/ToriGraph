@@ -434,7 +434,8 @@ void Graph::updateCurvesData(Table *w, const QString &colName)
         bool sharedBins = false;
         for (int i = 0; i < n_curves; ++i) {
             auto *h = dynamic_cast<QwtHistogram *>(plotItem(i));
-            sharedBins = sharedBins || (h && h->sharesAutoBins());
+            sharedBins = sharedBins
+                    || (h && h->sharesAutoBins() && h->table() == w && h->title().text() == colName);
         }
         updateDerivedCurves(sharedBins ? nullptr : w, colName);
         updateStatReferenceLines();
@@ -2378,9 +2379,20 @@ void Graph::adoptCurveKeys(const QVector<int> &keys, int reserved)
     }
     d_plot->rekeyCurves(want, reserved);
     const QMap<int, QwtPlotItem *> now = d_plot->curves();
+    QHash<int, int> newKeys;
     for (int i = 0; i < items.size(); ++i) {
+        const int old = c_keys[i];
         if (items[i])
-            c_keys[i] = now.key(items[i], c_keys[i]);
+            c_keys[i] = now.key(items[i], old);
+        newKeys.insert(old, c_keys[i]);
+    }
+    for (DerivedCurve &d : d_derived_curves) {
+        for (int *key : { &d.curve, &d.source, &d.source2 })
+            *key = newKeys.value(*key, -1);
+    }
+    for (ShadedBandSpec &spec : d_shaded_bands) {
+        for (int *key : { &spec.curveA, &spec.curveB })
+            *key = newKeys.value(*key, -1);
     }
 }
 

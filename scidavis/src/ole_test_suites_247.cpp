@@ -2,21 +2,28 @@
     File                 : ole_test_suites_247.cpp
     Project              : ToriGraph
     --------------------------------------------------------------------
-    Description          : Regression suite 247: drawing, scales and export of figures (review round 11).
+    Description          : Regression suite 247: drawing, scales and export of figures (review rounds 11 and 12).
  ***************************************************************************/
 
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "ExtraPlotTypes.h"
 #include "Graph.h"
 #include "Graph3D.h"
+#include "GraphStatsAndSurfaceFit.h"
 #include "Legend.h"
 #include "MultiLayer.h"
 #include "Plot.h"
+#include "QwtHistogram.h"
 #include "Table.h"
+#include "core/Project.h"
+#include "core/column/Column.h"
 
 #include <QElapsedTimer>
 #include <QStatusBar>
+#include <QTemporaryDir>
+#include <QUndoStack>
 
 #include <limits>
 
@@ -224,6 +231,184 @@ void bars3D247(ApplicationWindow *w)
     check247(z(g) == QLatin1String("0..4"), "247e: automatic again " + z(g));
     g->askOnCloseEvent(false);
 }
+//! The histogram \a c of \a g with a curve over it, as plot_histogram(overlay_pdf=True) makes it.
+//! With \a bins the curve is the one for the bins of that histogram.
+DataCurve *pdfOver247(ApplicationWindow *w, Graph *g, int c, bool linked, QwtHistogram *bins = nullptr)
+{
+    auto *h = dynamic_cast<QwtHistogram *>(g->curve(c));
+    QVector<double> x, y;
+    if (!h || !ExtraPlotTypes::histogramPdf(bins ? bins : h, false, x, y))
+        return nullptr;
+    auto *cx = new Column(QStringLiteral("X"), SciDAVis::ColumnMode::Numeric);
+    auto *cy = new Column(QStringLiteral("PDF"), SciDAVis::ColumnMode::Numeric);
+    cx->setPlotDesignation(SciDAVis::X);
+    cy->setPlotDesignation(SciDAVis::Y);
+    cy->setComment(QStringLiteral("Normal PDF"));
+    cx->replaceValues(0, x);
+    cy->replaceValues(0, y);
+    Table *t = w->newHiddenTable(w->generateUniqueName(QStringLiteral("HistPdf")),
+                                 QStringLiteral("HistogramPDF"), { cx, cy });
+    g->insertCurve(t, t->colName(0), t->colName(1), Graph::Line, 0, x.size() - 1);
+    auto *dc = dynamic_cast<DataCurve *>(g->curve(g->curves() - 1));
+    if (dc && linked)
+        g->addDerivedCurve(Graph::DerivedCurve::HistogramNormalPdf, dc, h);
+    return dc;
+}
+
+double peak247(const QwtPlotCurve *c)
+{
+    double top = 0.0;
+    for (int i = 0; c && i < c->dataSize(); ++i)
+        top = qMax(top, c->y(i));
+    return top;
+}
+
+//! Whether the curve \a c of \a g belongs to the bins that its histogram \a hist shows.
+bool fitsBins247(Graph *g, int hist, int c)
+{
+    auto *h = dynamic_cast<QwtHistogram *>(g->curve(hist));
+    QVector<double> x, y;
+    return h && g->curve(c) && ExtraPlotTypes::histogramPdf(h, false, x, y)
+            && std::fabs(*std::max_element(y.constBegin(), y.constEnd()) - peak247(g->curve(c)))
+            < 1e-6 * peak247(g->curve(c));
+}
+
+Table *twoSamples247(ApplicationWindow *w)
+{
+    QStringList names;
+    QVector<double> a, b;
+    for (int i = 0; i < 40; ++i) {
+        const double z = std::tan(1.2 * (i - 19.5) / 20.0); // many values near 0
+        names << QString::number(i);
+        a << z;
+        b << 2.0 + 0.1 * z;
+    }
+    return table247(w, names, { a, b });
+}
+
+// 247f (R12-regr11draw-1, -2): each graph has the curves for its own bins
+void copiedHistograms247(ApplicationWindow *w)
+{
+    Table *t = twoSamples247(w);
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::Histogram);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!g || !pdfOver247(w, g, 0, true) || !pdfOver247(w, g, 1, true)) {
+        check247(false, "247f: histograms with curves");
+        return;
+    }
+    auto *copy = qobject_cast<MultiLayer *>(w->clone(ml));
+    Graph *c = copy ? copy->activeGraph() : nullptr;
+    check247(c && c->curves() == 4, "247f: clone");
+    if (!c)
+        return;
+    c->removeCurve(1);
+    check247(fitsBins247(c, 0, 1), "247f: the copy after a histogram was removed");
+    check247(fitsBins247(g, 0, 2) && fitsBins247(g, 1, 3), "247f: the original keeps its curves");
+    for (double v : { -9.0, 0.5, 14.0 }) {
+        t->setCell(3, 1, v);
+        check247(fitsBins247(g, 0, 2) && fitsBins247(g, 1, 3) && fitsBins247(c, 0, 1),
+                 QStringLiteral("247f: after the value %1").arg(v));
+    }
+    w->project()->undoStack()->undo();
+    check247(fitsBins247(g, 0, 2) && fitsBins247(g, 1, 3) && fitsBins247(c, 0, 1), "247f: undo");
+    auto *second = qobject_cast<MultiLayer *>(w->clone(ml));
+    t->setCell(3, 1, -7.0); // two graphs with the same bins
+    check247(second && fitsBins247(second->activeGraph(), 0, 2) && fitsBins247(g, 0, 2),
+             "247f: two graphs with the same bins");
+}
+
+// 247g (R12-regr11draw-3): curves over the histograms of a project from ToriGraph 1.1.0
+void oldHistograms247(ApplicationWindow *w)
+{
+    Table *t = twoSamples247(w);
+    const QStringList both { t->colName(1), t->colName(2) };
+    QVector<MultiLayer *> single;
+    for (const QString &col : both)
+        single << w->multilayerPlot(t, { col }, Graph::Histogram);
+    MultiLayer *ml = w->multilayerPlot(t, both, Graph::Histogram);
+    for (int i = 0; i < 2; ++i) {
+        auto *own = dynamic_cast<QwtHistogram *>(single[i]->activeGraph()->curve(0));
+        check247(pdfOver247(w, ml->activeGraph(), i, false, own), "247g: curve of 1.1.0");
+    }
+    // a copy that has one histogram only shows its curve from the same table
+    DataCurve *shared = dynamic_cast<DataCurve *>(ml->activeGraph()->curve(2));
+    single[0]->activeGraph()->insertCurve(shared->table(), shared->xColumnName(),
+                                          shared->title().text(), Graph::Line, 0,
+                                          shared->dataSize() - 1);
+    check247(!fitsBins247(ml->activeGraph(), 0, 2), "247g: the bins must differ");
+
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("old.sciprj"));
+    check247(w->writeProjectFile(w->projectFolder(), path), "247g: save");
+    ApplicationWindow *back = w->openProject(path);
+    check247(back && back != w, "247g: open");
+    if (!back || back == w)
+        return;
+    const auto graph = [back](MultiLayer *of) -> Graph * {
+        for (MyWidget *win : back->windowsList()) {
+            if (win->name() == of->name())
+                return qobject_cast<MultiLayer *>(win) ? qobject_cast<MultiLayer *>(win)->activeGraph()
+                                                       : nullptr;
+        }
+        return nullptr;
+    };
+    Graph *g = graph(ml), *one = graph(single[0]);
+    check247(g && g->curves() == 4 && fitsBins247(g, 0, 2) && fitsBins247(g, 1, 3),
+             "247g: bars and curves of the opened project");
+    check247(one && one->curves() == 2 && fitsBins247(one, 0, 1), "247g: the graph with one histogram");
+    if (Table *bt = back->table(t->name()))
+        bt->setCell(3, 1, 11.0);
+    check247(g && one && fitsBins247(g, 0, 2) && fitsBins247(one, 0, 1), "247g: after an edit");
+    back->savedProject();
+    back->setOleEmbeddedMode(true);
+    delete back;
+}
+
+// 247h (round 12, carried): the normality test once more brings its curve and box up to date
+void repeatedNormality247(ApplicationWindow *w)
+{
+    Table *t = twoSamples247(w);
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::Histogram);
+    Graph *g = ml->activeGraph();
+    const auto run = [&](int col) {
+        return GraphStatsAndSurfaceFit::runNormalityTest(w, t, t->colLabel(col), g);
+    };
+    const auto boxes = [&]() {
+        QStringList texts;
+        for (int key : g->textMarkerKeys()) {
+            if (g->textMarker(key) && g->textMarker(key) != g->legend())
+                texts << g->textMarker(key)->text();
+        }
+        return texts;
+    };
+    QwtPlotCurve *first = run(1).normalOverlayCurve;
+    run(2);
+    check247(g->curves() == 4 && boxes().size() == 2, "247h: two tests");
+    // the bars of the tested column decide the height, also when they are not the first ones
+    t->setCell(39, 2, 2.0);
+    for (int r = 20; r < 40; ++r)
+        t->column(1)->setInvalid(r, true);
+    check247(run(1).normalOverlayCurve == first && run(2).normalOverlayCurve == g->curve(3),
+             "247h: the curves of the last tests");
+    const auto *hb = dynamic_cast<QwtHistogram *>(g->curve(1));
+    const GraphStatsAndSurfaceFit::NormalityResult res = run(2);
+    check247(hb && std::fabs(peak247(g->curve(3)) * res.sd * std::sqrt(2.0 * M_PI)
+                             / (40.0 * hb->binSize()) - 1.0) < 0.01,
+             "247h: height of the second curve");
+    check247(g->curves() == 4 && boxes().size() == 2,
+             QStringLiteral("247h: %1 curves, %2 boxes").arg(g->curves()).arg(boxes().size()));
+    check247(boxes().join('|').contains(QStringLiteral("N = 20")), "247h: box " + boxes().join('|'));
+
+    // a box that was deleted comes back, one with a text of the user stays
+    for (int key : g->textMarkerKeys()) {
+        if (g->textMarker(key)->text().contains(QStringLiteral("N = 20")))
+            g->textMarker(key)->setText(QStringLiteral("mine"));
+    }
+    run(1);
+    run(1);
+    check247(g->curves() == 4 && boxes().size() == 3 && boxes().contains(QStringLiteral("mine")),
+             "247h: text of the user, " + boxes().join('|'));
+}
 } // namespace
 
 int runSuite247ReviewFigures(ApplicationWindow *mw)
@@ -239,6 +424,9 @@ int runSuite247ReviewFigures(ApplicationWindow *mw)
         leftOut247(win.w);
         clone247(win.w);
         bars3D247(win.w);
+        repeatedNormality247(win.w);
+        oldHistograms247(win.w);
+        copiedHistograms247(win.w);
         if (g247Failures > before)
             std::cerr << "  (language " << lang.toStdString() << ")" << std::endl;
     }
