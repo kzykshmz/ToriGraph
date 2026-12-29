@@ -489,6 +489,30 @@ extern QStringList *torigraphIgnoredParamsForTesting;
 
 //! Runs one modular suite from the run's settings baseline, holding the clipboard lock when the
 //! suite uses the clipboard. Every path (--suite lists, the full run) goes through here.
+//! Closes the windows a suite left in the shared main window. Suites 223 and 224 leave about 260;
+//! in a full run (one process, as on the CI runner) every later suite then took up to ten times
+//! as long, and checks with a time limit failed.
+static void closeWindowsLeftBySuite(ApplicationWindow *mw, const QList<MyWidget *> &before)
+{
+    const QVariant prevNonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", true);
+    QList<QPointer<MyWidget>> left;
+    for (MyWidget *w : mw->windowsList())
+        if (!before.contains(w))
+            left.prepend(w); // graphs before the tables they show
+    for (const QPointer<MyWidget> &w : left) {
+        if (!w)
+            continue;
+        w->askOnCloseEvent(false);
+        w->close();
+    }
+    if (!left.isEmpty()) {
+        QCoreApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
+}
+
 static int runIsolatedSuite(const ModularSuiteEntry &entry, ApplicationWindow *mw,
                             const SuiteSettingsBaseline &baseline)
 {
@@ -507,6 +531,7 @@ static int runIsolatedSuite(const ModularSuiteEntry &entry, ApplicationWindow *m
     // suite run on its own (--suite, dev.ps1 test -Parallel) starts with the window hidden:
     // hide it again after each suite, so a full run gives every suite the same start.
     const bool mwWasVisible = mw->isVisible();
+    const QList<MyWidget *> windowsBefore = mw->windowsList();
     // A misspelt parameter is ignored by the server: the suite would check something else than it
     // says and still pass.
     QStringList ignoredParams;
@@ -519,6 +544,7 @@ static int runIsolatedSuite(const ModularSuiteEntry &entry, ApplicationWindow *m
                   << std::endl;
     if (rc == 0 && !ignoredParams.isEmpty())
         rc = 1;
+    closeWindowsLeftBySuite(mw, windowsBefore);
     mw->savedProject();
     if (!mwWasVisible && mw->isVisible()) {
         mw->hide();
