@@ -277,6 +277,18 @@ QString labels224(const QWidget *w)
     return all.join(QLatin1Char('|'));
 }
 
+// Rows of the summary sheet of a gadget: "name=value", "name=" for an empty cell.
+QStringList gadgetSheet224(RoiGadgetTool *roi)
+{
+    QStringList rows;
+    Table *t = roi->createOutputTable();
+    for (int r = 0; t && r < t->numRows(); ++r)
+        rows << t->text(r, 0) + QLatin1Char('=')
+                        + (t->column(1)->isInvalid(r)
+                                   ? QString()
+                                   : QString::number(t->column(1)->valueAt(r), 'g', 6));
+    return rows;
+}
 } // namespace
 
 int runSuite224ReviewSignalMath(ApplicationWindow *mw)
@@ -1102,6 +1114,66 @@ int runSuite224ReviewSignalMath(ApplicationWindow *mw)
         check224(res && res->column(0)->columnMode() == SciDAVis::ColumnMode::Numeric
                          && res->cell(7, 0) == 60.0,
                  "224n: derivative of horizontal bars");
+    }
+
+    // 224o: A of the Quick Fit ExpDec1 is the amplitude at x = 0, as in the fit dialog's ExpDec1.
+    {
+        std::vector<double> x, y;
+        for (int i = 0; i <= 100; ++i) {
+            x.push_back(0.1 * i);
+            y.push_back(100.0 * std::exp(-0.5 * x.back()) + 3.0 + 0.01 * std::sin(37.0 * i));
+        }
+        const auto sheet = [&](const char *name, double x0) {
+            std::vector<double> xs = x;
+            for (double &v : xs)
+                v += x0;
+            Graph *g = plot224(mw, table224(mw, name, { "X", "Y" }, 101, { xs, y }), "Y");
+            RoiGadgetTool *roi = RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::QuickFit);
+            QStringList rows;
+            if (roi) {
+                roi->setQuickFitModel(RoiGadgetTool::FitExpDec1);
+                roi->setRoiRect(QRectF(x0 + 4.0, -10.0, 5.0, 200.0));
+                rows = gadgetSheet224(roi);
+                rows << roi->summaryText();
+                RoiGadgetTool::clearGadget(g);
+            }
+            return rows;
+        };
+        const auto value = [](const QStringList &rows, const char *name) {
+            for (const QString &r : rows)
+                if (r.startsWith(QString(name) + "="))
+                    return r.section('=', 1).isEmpty() ? std::nan("") : r.section('=', 1).toDouble();
+            return -1.0;
+        };
+        const QStringList rows = sheet("S224Decay", 0.0);
+        const double a = value(rows, "A"), se = value(rows, "A_SE");
+        check224(std::fabs(a - 100.0) < 0.5 && std::fabs(value(rows, "t1") - 2.0) < 1e-2,
+                 qPrintable("224o: A at x = 0: " + rows.join(", ")));
+        // The normal fit of the same points: y0 + A exp(-x / t), standard error of A.
+        std::vector<double> J(9, 0.0);
+        double rss = 0.0;
+        int count = 0;
+        const double t1 = value(rows, "t1"), y0 = value(rows, "y0");
+        for (int i = 40; i <= 90; ++i, ++count) {
+            const double e = std::exp(-x[size_t(i)] / t1);
+            const double d[3] = { 1.0, e, a * e * x[size_t(i)] / (t1 * t1) };
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c)
+                    J[size_t(3 * r + c)] += d[r] * d[c];
+            rss += std::pow(y[size_t(i)] - y0 - a * e, 2);
+        }
+        const double det = J[0] * (J[4] * J[8] - J[5] * J[7]) - J[1] * (J[3] * J[8] - J[5] * J[6])
+                + J[2] * (J[3] * J[7] - J[4] * J[6]);
+        const double expected =
+                std::sqrt((J[0] * J[8] - J[2] * J[6]) / det * rss / double(count - 3));
+        check224(std::fabs(se / expected - 1.0) < 0.02,
+                 qPrintable(QString("224o: error of A: %1, expected %2").arg(se).arg(expected)));
+        // Julian days: exp(x / t1) has no value there.
+        const QStringList away = sheet("S224DecayJd", 2461396.0);
+        check224(std::isnan(value(away, "A")) && std::isnan(value(away, "A_SE"))
+                         && std::fabs(value(away, "t1") - 2.0) < 1e-2
+                         && away.last().contains(QObject::tr("n/a")),
+                 qPrintable("224o: A far from 0: " + away.join(", ")));
     }
 
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);

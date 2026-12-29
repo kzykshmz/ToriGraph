@@ -539,14 +539,18 @@ static int nlFitFdf(const gsl_vector *params, void *userData, gsl_vector *f, gsl
 
 // convOut: 0 = converged, 1 = iteration budget exhausted, 2 = stalled away from a minimum,
 // 3 = at a minimum, but the data do not determine every parameter (NaN in seOut)
+// covOut: covariances of the parameters, row by row
 static bool runLmSolver(int modelType, const std::vector<double> &x, const std::vector<double> &y,
                         double xRef, std::vector<double> &pInOut,
-                        std::vector<double> *seOut = nullptr, int *convOut = nullptr)
+                        std::vector<double> *seOut = nullptr, int *convOut = nullptr,
+                        std::vector<double> *covOut = nullptr)
 {
     const size_t n = x.size();
     const size_t p = pInOut.size();
     if (seOut)
         seOut->assign(p, 0.0);
+    if (covOut)
+        covOut->assign(p * p, 0.0);
     if (convOut)
         *convOut = 0;
     if (n < p || p == 0)
@@ -632,6 +636,8 @@ static bool runLmSolver(int modelType, const std::vector<double> &x, const std::
                 } else if (std::isfinite(cjj) && cjj > 0.0 && s2 > 0.0) {
                     (*seOut)[j] = std::sqrt(cjj * s2);
                 }
+                for (size_t k = 0; covOut && k < p; ++k)
+                    (*covOut)[j * p + k] = gsl_matrix_get(cov, j, k) * s2;
             }
             gsl_matrix_free(cov);
         }
@@ -2713,8 +2719,8 @@ void RoiGadgetTool::recalculate()
             const double xRef = xv.front();
             const double span = std::max(kMinPeakWidth, xv.back() - xv.front());
             std::vector<double> p = { yv.back(), yv.front() - yv.back(), span / 3.0 };
-            std::vector<double> se;
-            runLmSolver(4, xv, yv, xRef, p, &se, &convState);
+            std::vector<double> se, cov;
+            runLmSolver(4, xv, yv, xRef, p, &se, &convState, &cov);
             const double t1Safe = clampNonZeroSignPreserving(p[2]);
             for (size_t i = 0; i < n; ++i) {
                 const double u = std::clamp((xv[i] - xRef) / t1Safe, -500.0, 500.0);
@@ -2722,20 +2728,32 @@ void RoiGadgetTool::recalculate()
             }
             const double r2 = computeR2(yv, yHat);
             const double seT1 = (se.size() > 2) ? se[2] : 0.0;
-            const double seA = (se.size() > 1) ? se[1] : 0.0;
             const double seY0 = (se.size() > 0) ? se[0] : 0.0;
+            // The fit runs on x - xRef; A is the amplitude at x = 0, as in the fit dialog. Far from
+            // 0 (dates) it is beyond the range of numbers: not available.
+            const double nan = std::numeric_limits<double>::quiet_NaN();
+            const double toZero = std::exp(xRef / t1Safe);
+            const double dAdt = -p[1] * toZero * xRef / (t1Safe * t1Safe);
+            const double varA = toZero * toZero * cov[4] + 2.0 * toZero * dAdt * cov[5]
+                    + dAdt * dAdt * cov[8];
+            const double ampl = std::isfinite(varA) ? p[1] * toZero : nan;
+            const double seA = (std::isfinite(ampl) && std::isfinite(se[1] + se[2]))
+                    ? std::sqrt(std::max(0.0, varA))
+                    : nan;
+            const auto shown = [](double v, int digits) {
+                return std::isfinite(v) ? QString::number(v, 'g', digits) : QObject::tr("n/a");
+            };
             d_primary_metric = r2;
             d_secondary_metric = p[2]; // t1
             modelLabel = tr("Exponential Decay (ExpDec1)");
             paramLine = QString("t1 = %1 ± %2\nA = %3 ± %4")
                                 .arg(p[2], 0, 'g', Fit::digitsForError(p[2], seT1, 5))
                                 .arg(seT1, 0, 'g', 3)
-                                .arg(p[1], 0, 'g', Fit::digitsForError(p[1], seA, 4))
-                                .arg(seA, 0, 'g', 3);
+                                .arg(shown(ampl, Fit::digitsForError(ampl, seA, 4)), shown(seA, 3));
             d_output_metrics << qMakePair(QString("R2"), r2)
                              << qMakePair(QString("t1"), p[2])
                              << qMakePair(QString("t1_SE"), seT1)
-                             << qMakePair(QString("A"), p[1])
+                             << qMakePair(QString("A"), ampl)
                              << qMakePair(QString("A_SE"), seA)
                              << qMakePair(QString("y0"), p[0])
                              << qMakePair(QString("y0_SE"), seY0);
