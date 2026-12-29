@@ -201,6 +201,14 @@ QRegularExpressionMatch matchShortDate(const QString &text)
     return rx.match(text);
 }
 
+//! A date with a four-digit year at its end ("03/13/2026", "13.3.2026").
+QRegularExpressionMatch matchLongYearDate(const QString &text)
+{
+    static const QRegularExpression rx(
+            QStringLiteral("^\\s*(\\d{1,2})([-/.])(\\d{1,2})\\2(\\d{4})(?=[\\s,]|$)"));
+    return rx.match(text);
+}
+
 QDate shortDate(int year, int month, int day)
 {
     return QDate(year < 50 ? 2000 + year : 1900 + year, month, day);
@@ -290,6 +298,31 @@ String2DateTimeFilter::shortDateOrder(const QString &text) const
     if (column)
         d_short_date_order = order;
     return order;
+}
+
+//! "03/04/2026" is 3 April (d/M/yyyy), but 4 March in a column whose other rows can only be
+//! month first: a second number above 12 in one of them ("03/13/2026"), and no first number above
+//! 12. Not if the format chosen for the column reads one of the rows.
+bool String2DateTimeFilter::monthFirst() const
+{
+    const auto *column = dynamic_cast<const Column *>(d_inputs.value(0));
+    if (!column)
+        return false;
+    if (d_month_first < 0) {
+        bool proof = false, possible = true;
+        for (int row = 0; row < column->rowCount() && possible; ++row) {
+            const QString cell = column->textAt(row);
+            const QRegularExpressionMatch m = matchLongYearDate(cell);
+            if (!m.hasMatch())
+                continue;
+            const int a = m.captured(1).toInt(), b = m.captured(3).toInt();
+            const int year = m.captured(4).toInt();
+            proof = proof || (b > 12 && QDate(year, a, b).isValid());
+            possible = a <= 12 && !QDateTime::fromString(cell, d_format).isValid();
+        }
+        d_month_first = proof && possible ? 1 : 0;
+    }
+    return d_month_first == 1;
 }
 
 QDateTime String2DateTimeFilter::wallClockFromText(const QString &input_value) const
@@ -387,9 +420,13 @@ QDateTime String2DateTimeFilter::wallClockFromText(const QString &input_value) c
 
     // try to find a valid date
     const QRegularExpressionMatch shortMatch = matchShortDate(date_string);
+    const QRegularExpressionMatch longYearMatch = matchLongYearDate(date_string);
     if (shortMatch.hasMatch() && shortDateOrder(date_string) == ShortDateOrder::YearFirst) {
         date_result = shortDate(shortMatch.captured(1).toInt(), shortMatch.captured(3).toInt(),
                                 shortMatch.captured(4).toInt());
+    } else if (longYearMatch.hasMatch() && monthFirst()) {
+        date_result = QDate(longYearMatch.captured(4).toInt(), longYearMatch.captured(1).toInt(),
+                            longYearMatch.captured(3).toInt());
     } else {
         for (const auto &format : date_formats) {
             date_result = withCentury(QDate::fromString(date_string, format), format);
