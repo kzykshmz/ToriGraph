@@ -6752,7 +6752,7 @@ Export JSON...	JSON エクスポート...
 Export Settings	設定を書き出す
 Export stopped at table %1: %2	表 %1 で書き出しを中止しました: %2
 Extra border drawn around the plot area. For a normal 4-sided box use the axis lines (Draw backbones / Frame Presets) instead, otherwise the frame is drawn twice.	プロット領域の外側に重ねる追加の外枠です。通常の4辺の枠は軸線 (Draw backbones / Frame Presets) で描いてください。併用すると二重線になります。
-FFT smoothing assumes equal X spacing; the spacing of the first two points was used.	FFT 平滑化は X の等間隔を前提とし、先頭 2 点の間隔を使いました。
+FFT smoothing assumes equal X spacing; the points were treated as equally spaced.	FFT 平滑化は X の等間隔を前提とするため、点が等間隔に並ぶものとして処理しました。
 Failed to initialize SVG painter.	SVG ペインターの初期化に失敗しました。
 Failed to initialize image painter.	画像ペインターの初期化に失敗しました。
 Failed to render EMF graphics.	EMF グラフィックスの描画に失敗しました。

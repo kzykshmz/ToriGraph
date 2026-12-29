@@ -131,8 +131,8 @@ void registerSmoothNoticeTranslationsOnce()
         "X が単調ではありません。%1 は X 値ではなく点の並び順で処理しました。");
     reg("X is not equally spaced (largest step deviation %1 %); %2 uses the point index, not the X values, so the window width varies along X.",
         "X が等間隔ではありません (刻みのずれ最大 %1 %)。%2 は X 値ではなく点番号で処理するため、X 方向の窓幅が場所によって変わります。");
-    reg("FFT smoothing assumes equal X spacing; the spacing of the first two points was used.",
-        "FFT 平滑化は X の等間隔を前提とし、先頭 2 点の間隔を使いました。");
+    reg("FFT smoothing assumes equal X spacing; the points were treated as equally spaced.",
+        "FFT 平滑化は X の等間隔を前提とするため、点が等間隔に並ぶものとして処理しました。");
     reg("Gaussian smoothing", "ガウス平滑化");
     reg("The window reaches only %1 points to one side: the Gaussian with sigma = %2 is cut off and smooths less.",
         "窓が片側 %1 点しかないため、sigma = %2 のガウス関数が途中で切れ、平滑化が弱くなります。");
@@ -314,7 +314,7 @@ void SmoothFilter::calculateOutputData(std::vector<double>& x, std::vector<doubl
         d_explanation =
                 QString::number(d_right_points) + " " + tr("points") + " " + tr("FFT smoothing");
         if (!uniform)
-            d_notice = tr("FFT smoothing assumes equal X spacing; the spacing of the first two points was used.");
+            d_notice = tr("FFT smoothing assumes equal X spacing; the points were treated as equally spaced.");
         smoothFFT(x, y);
         break;
     case Average:
@@ -353,12 +353,6 @@ void SmoothFilter::smoothFFT(std::vector<double>& x, std::vector<double>&  y)
     if (n < 2 || x.size() < n || y.size() < n || d_right_points <= 0)
         return;
 
-    // Use the magnitude of the step: with X in descending order x[1]-x[0] < 0 would flip the
-    // cutoff test below and turn the low-pass into a high-pass.
-    const double dx = std::fabs(x[1] - x[0]);
-    if (!(dx > 0.0) || !std::isfinite(dx))
-        return;
-
     gsl_fft_real_workspace *work = gsl_fft_real_workspace_alloc(n);
     gsl_fft_real_wavetable *real = gsl_fft_real_wavetable_alloc(n);
     if (!work || !real) {
@@ -375,15 +369,14 @@ void SmoothFilter::smoothFFT(std::vector<double>& x, std::vector<double>&  y)
     // GSL real/half-complex FFT layout: element 0 is DC (k = 0), elements (2k-1, 2k) hold
     // Re(X_k) and Im(X_k) for frequency bin k = (i + 1) / 2, and for even n element n-1 is
     // Nyquist (k = n/2). Pairing via k = (i + 1) / 2 ensures Re(X_k) and Im(X_k) are always
-    // kept or zeroed together. Standard FFT smoothing cutoff: f_c = 1 / (2 * m * dx) = 0.5 * fs / m.
-    const double fs = 1.0 / dx;
-    const double lf = 0.5 * fs / static_cast<double>(d_right_points); // frequency cutoff
-    const double binDf = fs / static_cast<double>(n);
+    // kept or zeroed together. Standard FFT smoothing cutoff: f_c = 1 / (2 * m * dx), i.e.
+    // k / n = 1 / (2 * m) whatever the spacing dx of the points.
+    const double kMax = 0.5 * static_cast<double>(n) / static_cast<double>(d_right_points);
 
     for (size_t i = 0; i < n; i++) {
         x[i] = d_x[i];
         const size_t k = (i + 1) / 2;
-        if (static_cast<double>(k) * binDf > lf)
+        if (static_cast<double>(k) > kMax)
             y[i] = 0.0; // filtering frequencies
     }
 
