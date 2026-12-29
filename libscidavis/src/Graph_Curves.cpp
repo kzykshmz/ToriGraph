@@ -891,6 +891,14 @@ void Graph::updateErrorBars(QwtErrorPlotCurve *er, bool xErr, int width, int cap
     emit modifiedGraph();
 }
 
+int Graph::errorBarsDirection(const QString &yColName, bool xErrorColumn)
+{
+    const int i = curveIndex(yColName);
+    const bool swapped = i >= 0 && curveType(i) == HorizontalBars;
+    return xErrorColumn != swapped ? int(QwtErrorPlotCurve::Horizontal)
+                                   : int(QwtErrorPlotCurve::Vertical);
+}
+
 bool Graph::addErrorBars(const QString &yColName, Table *errTable, const QString &errColName,
                          int type, int width, int cap, const QColor &color, bool through,
                          bool minus, bool plus)
@@ -1415,11 +1423,9 @@ bool Graph::insertCurvesList(Table *w, const QStringList &names, int style, int 
                 if (ycol < 0)
                     continue;
 
-                if (w->colPlotDesignation(j) == SciDAVis::xErr)
-                    ok = addErrorBars(w->colName(ycol), w, lst[i],
-                                      (int)QwtErrorPlotCurve::Horizontal);
-                else
-                    ok = addErrorBars(w->colName(ycol), w, lst[i]);
+                ok = addErrorBars(w->colName(ycol), w, lst[i],
+                                  errorBarsDirection(w->colName(ycol),
+                                                     w->colPlotDesignation(j) == SciDAVis::xErr));
             } else {
                 type_of_i = (CurveType)style;
                 // 呼び出し側が X 列を名指ししたときはそれを使う。表の X 指定列から探すと

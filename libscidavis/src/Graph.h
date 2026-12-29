@@ -473,6 +473,9 @@ public slots:
                       const QColor &color = QColor(Qt::black), bool through = true,
                       bool minus = true, bool plus = true);
 
+    //! The direction (type of addErrorBars()) of the errors in an X or Y error column of the
+    //! curve: horizontal bars show the values of their Y column along the X axis.
+    int errorBarsDirection(const QString &yColName, bool xErrorColumn);
     bool addErrorBars(const QString &yColName, Table *errTable, const QString &errColName,
                       int type = 1, int width = 1, int cap = 8,
                       const QColor &color = QColor(Qt::black), bool through = true,

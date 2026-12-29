@@ -3117,12 +3117,13 @@ void GraphInspectorDock::applyAdjacentErrorBars()
     if (!ml)
         ml = d_target_ml.data();
 
-    auto removeVerticalErrorBarsOnCurve = [&](DataCurve *master, const QString &onlyMatchingCol) -> int {
+    const int yErrors = g->errorBarsDirection(curveName, false);
+    auto removeYErrorBarsOnCurve = [&](DataCurve *master, const QString &onlyMatchingCol) -> int {
         int removed = 0;
         const QList<DataCurve *> errs = master->errorBarsList();
         for (DataCurve *eb : errs) {
             auto *er = dynamic_cast<QwtErrorPlotCurve *>(eb);
-            if (!er || er->direction() != QwtErrorPlotCurve::Vertical)
+            if (!er || er->direction() != yErrors)
                 continue;
             if (!onlyMatchingCol.isEmpty() && er->title().text() != onlyMatchingCol)
                 continue;
@@ -3158,12 +3159,11 @@ void GraphInspectorDock::applyAdjacentErrorBars()
     const QString before = ml ? ml->captureUndoSnapshot() : QString();
     bool changed = false;
 
-    if (removeVerticalErrorBarsOnCurve(dc, errFull) > 0) {
+    if (removeYErrorBarsOnCurve(dc, errFull) > 0) {
         changed = true;
     } else {
-        removeVerticalErrorBarsOnCurve(dc, QString());
-        if (g->addErrorBars(dc->xColumnName(), curveName, tbl, errFull,
-                            QwtErrorPlotCurve::Vertical)) {
+        removeYErrorBarsOnCurve(dc, QString());
+        if (g->addErrorBars(dc->xColumnName(), curveName, tbl, errFull, yErrors)) {
             changed = true;
             if (d_app->statusBar()) {
                 d_app->statusBar()->showMessage(tr("Error bars taken from column %1.").arg(errFull),

@@ -3155,8 +3155,8 @@ void MultiLayer::openQuickLayerColumnsPopup()
                         if (!targetMaster.isEmpty()) {
                             safeGraph->addErrorBars(
                                     targetMaster, tbl, fullCol,
-                                    desig == SciDAVis::xErr ? QwtErrorPlotCurve::Horizontal
-                                                            : QwtErrorPlotCurve::Vertical);
+                                    safeGraph->errorBarsDirection(targetMaster,
+                                                                  desig == SciDAVis::xErr));
                         }
                     } else {
                         int xCol = tbl->colX(colIdx);

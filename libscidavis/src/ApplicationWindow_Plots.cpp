@@ -6370,9 +6370,8 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
                         QString(table->name()) + QLatin1Char('_') + table->colLabel(eIdx);
                 const QString masterCol = resolveErrorMasterCurveName(
                         ag, table, eIdx, QStringList(), fallbackMaster);
-                const int dir = (table->colPlotDesignation(eIdx) == SciDAVis::xErr)
-                        ? QwtErrorPlotCurve::Horizontal
-                        : QwtErrorPlotCurve::Vertical;
+                const int dir = ag->errorBarsDirection(
+                        masterCol, table->colPlotDesignation(eIdx) == SciDAVis::xErr);
                 if (ag->addErrorBars(masterCol, table, errFull, dir))
                     anyAdded = true;
             }
@@ -6525,9 +6524,8 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
                     QString(table->name()) + QLatin1Char('_') + table->colLabel(eIdx);
             const QString masterCol = resolveErrorMasterCurveName(
                     ag, table, eIdx, insertedFullCols, fallbackMaster);
-            const int dir = (table->colPlotDesignation(eIdx) == SciDAVis::xErr)
-                    ? QwtErrorPlotCurve::Horizontal
-                    : QwtErrorPlotCurve::Vertical;
+            const int dir = ag->errorBarsDirection(
+                    masterCol, table->colPlotDesignation(eIdx) == SciDAVis::xErr);
             ag->addErrorBars(masterCol, table, errFull, dir);
         }
     }
@@ -7330,9 +7328,8 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
                             QString(tbl->name()) + QStringLiteral("_") + tbl->colLabel(eIdx);
                     const QString masterCol = resolveErrorMasterCurveName(
                             ag, tbl, eIdx, QStringList(), targetMaster);
-                    const int dir = (tbl->colPlotDesignation(eIdx) == SciDAVis::xErr)
-                            ? QwtErrorPlotCurve::Horizontal
-                            : QwtErrorPlotCurve::Vertical;
+                    const int dir = ag->errorBarsDirection(
+                            masterCol, tbl->colPlotDesignation(eIdx) == SciDAVis::xErr);
                     if (ag->addErrorBars(masterCol, tbl, errFull, dir))
                         anyAdded = true;
                 }
@@ -7464,9 +7461,8 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
                     QString(tbl->name()) + QStringLiteral("_") + tbl->colLabel(eIdx);
             const QString masterCol = resolveErrorMasterCurveName(
                     targetGraph, tbl, eIdx, insertedFullCols, fallbackMaster);
-            const int dir = (tbl->colPlotDesignation(eIdx) == SciDAVis::xErr)
-                    ? QwtErrorPlotCurve::Horizontal
-                    : QwtErrorPlotCurve::Vertical;
+            const int dir = targetGraph->errorBarsDirection(
+                    masterCol, tbl->colPlotDesignation(eIdx) == SciDAVis::xErr);
             targetGraph->addErrorBars(masterCol, tbl, errFull, dir);
         }
     }
