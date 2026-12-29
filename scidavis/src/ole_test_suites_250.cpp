@@ -204,6 +204,67 @@ void legendFollowsName250(ApplicationWindow *w, const QString &lang)
         pump250();
     }
 }
+
+//! d) After a preset a time axis keeps two labelled ticks, whatever the record's start and length.
+//! e) The minor ticks of a preset stay when a cell is edited.
+void presetTicks250(ApplicationWindow *w, const QString &lang)
+{
+    const QList<QPair<int, int>> records = { { 8, 2 }, { 8, 24 }, { 9, 120 }, { 0, 24 }, { 9, 36 } };
+    for (int k = 0; k < records.size(); ++k) {
+        Table *t = w->newTable(41, 2, QString("S250Day%1_%2").arg(k).arg(lang), "");
+        t->column(0)->setColumnMode(SciDAVis::ColumnMode::DateTime);
+        const QDateTime start(QDate(2026, 11, 3), QTime(records[k].first, 0));
+        for (int r = 0; r < 41; ++r) {
+            t->column(0)->setDateTimeAt(r, start.addSecs(records[k].second * 90 * r));
+            t->setCell(r, 1, std::sqrt(double(r)));
+        }
+        for (const char *preset : { "isij_85mm", "lab_slide_83mm" }) {
+            MultiLayer *ml = w->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            check250(g, "d: graph");
+            if (!g)
+                return;
+            ml->applyStylePresetById(preset);
+            pump250();
+            const QwtScaleDiv *div = g->plotWidget()->axisScaleDiv(QwtPlot::xBottom);
+            const int ticks = div->ticks(QwtScaleDiv::MajorTick).size();
+            check250(ticks >= 2 && ticks <= 4,
+                     QString("d: %1 h from %2:00, preset %3: %4 ticks")
+                             .arg(records[k].second).arg(records[k].first).arg(preset).arg(ticks));
+            ml->askOnCloseEvent(false);
+            ml->close();
+        }
+    }
+
+    for (const double scale : { 1.0, 10.0 }) { // steps of 5 and 50
+        Table *t = w->newTable(20, 2, QString("S250Min%1_%2").arg(scale).arg(lang), "");
+        for (int r = 0; r < 20; ++r) {
+            t->setCell(r, 0, scale * (r + 1));
+            t->setCell(r, 1, 2.5 * (r + 1) + 3);
+        }
+        MultiLayer *ml = w->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check250(g, "e: graph");
+        if (!g)
+            return;
+        ml->applyStylePresetById("isij_85mm");
+        const auto minors = [&](int axis) {
+            const QwtScaleDiv *div = g->plotWidget()->axisScaleDiv(axis);
+            return div->ticks(QwtScaleDiv::MinorTick).size()
+                    + div->ticks(QwtScaleDiv::MediumTick).size();
+        };
+        for (const int axis : { int(QwtPlot::xBottom), int(QwtPlot::yLeft) })
+            check250(minors(axis) >= 3, "e: minor ticks of the preset");
+        t->setCell(3, 1, 12.0);
+        w->updateCurves(t, t->colName(1));
+        pump250();
+        for (const int axis : { int(QwtPlot::xBottom), int(QwtPlot::yLeft) })
+            check250(minors(axis) >= 3,
+                     QString("e: axis %1 has %2 minor ticks after the edit").arg(axis).arg(minors(axis)));
+        ml->askOnCloseEvent(false);
+        ml->close();
+    }
+}
 } // namespace
 
 int runSuite250ReviewScreens(ApplicationWindow *mw)
@@ -216,6 +277,7 @@ int runSuite250ReviewScreens(ApplicationWindow *mw)
     for (const QString &lang : { QStringLiteral("en"), QStringLiteral("ja") }) {
         Win250 win(lang);
         legendFollowsName250(win.w, lang);
+        presetTicks250(win.w, lang);
     }
     if (g250Failures == 0)
         std::cout << "[PASS] Suite 250 passed.\n";

@@ -214,7 +214,13 @@ public:
                 ? (x1 > x2)
                 : (x1 > x2 || testAttribute(QwtScaleEngine::Inverted));
         sanitizeBounds(x1, x2, stepSize, inv);
-        return QwtLinearScaleEngine::divideScale(x1, x2, maxMajSteps, maxMinSteps, stepSize);
+        QwtScaleDiv div =
+                QwtLinearScaleEngine::divideScale(x1, x2, maxMajSteps, maxMinSteps, stepSize);
+        // One minor tick per step, as Graph::setScale() and the style presets draw it: Qwt draws
+        // none for steps of 1, 5, 10 ... when it divides an autoscaled axis again.
+        if (maxMinSteps == 1)
+            GraphInternal::ensureLinearHalfStepMinorTicks(div);
+        return div;
     }
 
     //! Date/time axis whose labels show the date only: automatic ticks of one day or longer are

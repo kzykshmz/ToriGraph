@@ -1146,12 +1146,20 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 QwtScaleDiv newDiv =
                         newEng->divideScale(lo, hi, maj, maxMinInt, isLog ? 0.0 : step);
                 if (!isInset && !isLog && a == QwtPlot::xBottom && crowdedHorizTicks) {
+                    // One label gives no scale: at least two ticks stay, dates break into lines.
+                    while (step <= 0.0 && maj < 5
+                           && newDiv.ticks(QwtScaleDiv::MajorTick).size() < 2)
+                        newDiv = newEng->divideScale(lo, hi, ++maj, maxMinInt, 0.0);
                     while (maj > 2 && newDiv.ticks(QwtScaleDiv::MajorTick).size() >= 3
                            && measureTickListWidthPx(newDiv.ticks(QwtScaleDiv::MajorTick))
                                    > qRound(0.90 * double(estCanvasW))) {
+                        const QwtScaleDiv fewer =
+                                newEng->divideScale(lo, hi, maj - 1, maxMinInt, 0.0);
+                        if (fewer.ticks(QwtScaleDiv::MajorTick).size() < 2)
+                            break;
                         --maj;
                         step = 0.0;
-                        newDiv = newEng->divideScale(lo, hi, maj, maxMinInt, 0.0);
+                        newDiv = fewer;
                     }
                 }
                 if (!isLog && targetMinTicks == 1
