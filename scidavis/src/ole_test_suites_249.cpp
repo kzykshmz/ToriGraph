@@ -8,8 +8,17 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Table.h"
+#include "core/column/Column.h"
+#include "core/datatypes/String2DateTimeFilter.h"
+#include "future/table/AsciiTableImportFilter.h"
+#include "future/table/future_Table.h"
 
 #include <QElapsedTimer>
+#include <QTemporaryDir>
+
+#include <cmath>
+#include <memory>
 
 namespace {
 int g249Failures = 0;
@@ -59,6 +68,164 @@ struct Win249
         QApplication::setQuitOnLastWindowClosed(prevQuit);
     }
 };
+
+//! A text file read as File > Open and drag & drop read it.
+struct Read249
+{
+    AsciiTableImportFilter::ImportReport report;
+    std::unique_ptr<future::Table> table;
+    explicit Read249(const QString &text, const QString &file = QStringLiteral("t.csv"))
+        : table(AsciiTableImportFilter::importDroppedTextData(text.toUtf8(), QStringLiteral("t"),
+                                                              file, &report))
+    {
+    }
+    //! "name[unit],..." of the columns; the long name if there is one
+    QString names() const
+    {
+        QStringList out;
+        for (int c = 0; table && c < table->columnCount(); ++c) {
+            const Column *col = table->column(c);
+            const QString name = col->longName().isEmpty() ? col->name() : col->longName();
+            out << name + QLatin1Char('[') + col->units() + QLatin1Char(']');
+        }
+        return out.join(QLatin1Char(','));
+    }
+    //! The number in a cell, NaN for an empty cell or a text column
+    double at(int col, int row) const
+    {
+        const Column *c = table ? table->column(col) : nullptr;
+        return c && c->columnMode() == SciDAVis::ColumnMode::Numeric && row < c->rowCount()
+                        && !c->isInvalid(row)
+                ? c->valueAt(row)
+                : std::nan("");
+    }
+};
+
+//! 249a: numbers with thousands separators (R12-batchcsv-1)
+void checkGrouped249()
+{
+    for (int step : { 11, 40 }) { // 9 % and 74 % of the values are 1,000 or more
+        QString quoted = QStringLiteral("Time (s),Load (N)\n");
+        QString german = QStringLiteral("Zeit (s);Kraft (N)\n");
+        for (int k = 0; k < 100; ++k) {
+            const QString load = QLocale(QLocale::English).toString(k * step + 0.5, 'f', 1);
+            QString swapped = load;
+            swapped.replace(',', '_').replace('.', ',').replace('_', '.');
+            quoted += QStringLiteral("%1,\"%2\"\n").arg(k * 0.5, 0, 'f', 1).arg(load);
+            german += QStringLiteral("%1,5;%2\n").arg(k).arg(swapped);
+        }
+        for (const QString &text : { quoted, german }) {
+            const Read249 r(text);
+            bool ok = r.table && r.table->rowCount() == 100;
+            for (int k = 0; ok && k < 100; ++k)
+                ok = std::fabs(r.at(1, k) - (k * step + 0.5)) < 1e-9;
+            check249(ok && r.report.nonNumericCells == 0,
+                     QStringLiteral("249a: %1: %2 ... %3")
+                             .arg(text.left(12))
+                             .arg(r.at(1, 1))
+                             .arg(r.at(1, 99)));
+        }
+    }
+    // an empty cell, a word and an unclear "1,520" stay empty; the numbers keep their rows
+    QString rows = QStringLiteral("t\tn\n");
+    for (int k = 0; k < 40; ++k) {
+        rows += QString::number(k) + QLatin1Char('\t')
+                + (k == 3         ? QString()
+                           : k == 4 ? QStringLiteral("1,520")
+                           : k == 9 ? QStringLiteral("over")
+                                    : QString::number(1500 + k))
+                + QLatin1Char('\n');
+    }
+    const Read249 r(rows, QStringLiteral("t.txt"));
+    bool ok = r.report.nonNumericCells == 2 && r.report.missingCells == 1;
+    for (int k = 0; ok && k < 40; ++k) {
+        const double v = r.at(1, k);
+        ok = (k == 3 || k == 4 || k == 9) ? std::isnan(v) : v == 1500 + k;
+    }
+    check249(ok, "249a: unclear cells: " + AsciiTableImportFilter::describeImportReport(r.report));
+}
+
+//! 249b: metadata lines with numbers above the names (R12-batchcsv-2, -3), a first table left
+//! out (lead-2), and a "##" header line (R12-batchcsv-5)
+void checkNames249(const QString &lang)
+{
+    QString curve, pairs;
+    for (int k = 0; k < 30; ++k) {
+        curve += QStringLiteral("%1,%2,%3\n").arg(k).arg(k * 0.25).arg(k * 3);
+        pairs += QStringLiteral("%1,%2\n").arg(k).arg(k * 2);
+    }
+    const struct
+    {
+        const char *above;
+        const char *names;
+    } cases[] = {
+        { "Sample,A\nWidth,12.5,Thickness,1.02\nGauge,50,Area,12.75\nRate,1.0,Temp,25\n"
+          "Time,Stroke,Force\ns,mm,N\n",
+          "Time[s],Stroke[mm],Force[N]" },
+        { "Scan range,5.0,90.0\nAngle,Intensity,ESD\n", "Angle[],Intensity[],ESD[]" },
+        { "Temp,300,400\ns,MPa,MPa\n", "Temp[s],300[MPa],400[MPa]" },
+        { "#INST:x\n#\n##Temp./K,Time/min,DSC\n", "Temp./K[],Time/min[],DSC[]" },
+    };
+    for (const auto &c : cases) {
+        const Read249 r(QString::fromUtf8(c.above) + curve);
+        check249(r.names() == QLatin1String(c.names) && r.table && r.table->rowCount() == 30
+                         && r.at(2, 29) == 87.0,
+                 QStringLiteral("249b: ") + QString::fromUtf8(c.above).left(16) + " -> " + r.names());
+    }
+    const Read249 r(QStringLiteral("Time,Load\ns,N\n0,1\n1,2\n\nTime,Disp\ns,mm\n") + pairs);
+    const QString summary = AsciiTableImportFilter::describeImportReport(r.report);
+    check249(r.names() == QLatin1String("Time[s],Disp[mm]") && r.table->rowCount() == 30
+                     && summary.contains(lang == QLatin1String("ja")
+                                                 ? QStringLiteral("表より上の数値の行 2 行")
+                                                 : QStringLiteral("2 row(s) of numbers above")),
+             "249b: first table (" + lang + "): " + summary);
+}
+
+//! 249c: texts with a '#' at the start of a line in the exported file (R12-batchcsv-4)
+void checkHashExport249(ApplicationWindow *w)
+{
+    QTemporaryDir dir;
+    const QStringList labels = { "#A", "# 2", "T6" };
+    Table *t = w->newTable(3, 2);
+    t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+    t->column(0)->replaceTexts(0, labels);
+    t->column(1)->replaceValues(0, { 1.5, 2.5, 3.5 });
+    for (const QString &sep : { QStringLiteral(","), QStringLiteral("\t"), QStringLiteral(" ") }) {
+        const QString path = dir.filePath(QStringLiteral("out.txt"));
+        check249(t->exportASCII(path, sep, true), "249c: export");
+        QFile f(path);
+        f.open(QIODevice::ReadOnly);
+        const Read249 r(QString::fromUtf8(f.readAll()), path);
+        QStringList back;
+        for (int k = 0; r.table && k < r.table->rowCount(); ++k)
+            back << r.table->column(0)->textAt(k);
+        check249(back == labels && r.at(1, 2) == 3.5,
+                 "249c: '" + sep + "': " + back.join(QLatin1Char('|')));
+    }
+}
+
+//! 249d: "03/13/2026" shows that the month comes first in the whole column (lead-3)
+void checkMonthFirst249()
+{
+    const struct
+    {
+        QStringList cells;
+        const char *format;
+        const char *first;
+    } cases[] = {
+        { { "03/04/2026", "", "03/13/2026" }, "yyyy-MM-dd hh:mm:ss.zzz", "2026-03-04" },
+        { { "03/04/2026", "13/04/2026" }, "yyyy-MM-dd hh:mm:ss.zzz", "2026-04-03" },
+        { { "03/04/2026", "05/06/2026" }, "yyyy-MM-dd hh:mm:ss.zzz", "2026-04-03" },
+        { { "03/04/2026", "03/13/2026" }, "dd/MM/yyyy", "2026-04-03" }, // the format decides
+    };
+    for (const auto &c : cases) {
+        Column source(QStringLiteral("d"), c.cells);
+        String2DateTimeFilter filter{ QString::fromLatin1(c.format) };
+        filter.input(0, &source);
+        const QString got = filter.dateTimeAt(0).toString(QStringLiteral("yyyy-MM-dd"));
+        check249(got == QLatin1String(c.first), "249d: " + c.cells.join(' ') + " -> " + got);
+    }
+}
 } // namespace
 
 int runSuite249ReviewCalculations(ApplicationWindow *mw)
@@ -68,7 +235,10 @@ int runSuite249ReviewCalculations(ApplicationWindow *mw)
         return 1;
     for (const QString &lang : { QStringLiteral("en"), QStringLiteral("ja") }) {
         Win249 win(lang);
-        check249(win.w->isVisible(), "the window opens (" + lang + ")");
+        checkGrouped249();
+        checkNames249(lang);
+        checkHashExport249(win.w);
+        checkMonthFirst249();
     }
     if (g249Failures == 0)
         std::cout << "[PASS] Suite 249 passed.\n";

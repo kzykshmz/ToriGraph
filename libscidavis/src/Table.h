@@ -492,6 +492,9 @@ public slots:
     //! ", " a cell "Al,Zn" must still be quoted), a double quote or a line break, and when it is
     //! empty between blanks.
     static QString quoteCsvField(const QString &field, const QString &separator);
+    //! The same for the first field of a line, which is also quoted when the import would take
+    //! the line for a comment ("#A"; between blanks also ";A" and "!A").
+    static QString quoteFirstCsvField(const QString &field, const QString &separator);
     //! What an empty cell of a numeric column is written as: nothing, but "nan" (a missing value
     //! of the import) when blanks separate the columns.
     static QString emptyNumericCsvField(const QString &separator);

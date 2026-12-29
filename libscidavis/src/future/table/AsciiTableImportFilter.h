@@ -94,6 +94,8 @@ public:
         int rasBlocks = 0; //!< number of *RAS_INT_START blocks (Rigaku .ras)
         int invalidChars = 0; //!< characters that could not be decoded with the chosen encoding
         QString preamble; //!< metadata lines above the data (kept as the table comment)
+        int numberRowsLeftOut = 0; //!< rows of another table of numbers in the preamble
+        QStringList notices; //!< English notices for scripts (app.import_csv)
         //! Non-empty when the file was refused because of its size (translated reason).
         QString refusal;
     };
@@ -133,6 +135,9 @@ public:
                                      const QString &encodingHint = QString());
     //! The name in the first cell of a header row written as a comment line (";2θ", "! 2θ").
     static QString withoutCommentSign(const QString &firstHeaderCell);
+    //! What a comment line says: "# x,y" and "##x,y" (NETZSCH) -> "x,y". A JCAMP-DX record
+    //! ("##XYPOINTS= (XY..XY)") keeps its second '#'.
+    static QString commentText(const QString &commentLine);
     static void splitHeaderNameAndUnits(const QString &rawHeader, QString &outShortName,
                                         QString &outLongName, QString &outUnits);
     //! Unit-row test used by the 2-row [Name, Units] detection: true when `cell` (without
@@ -200,6 +205,30 @@ public:
     //! Columns of pasted cells whose ',' is the decimal mark although the locale uses '.':
     //! next to "0,125" or "2,5" the cell "1,250" is 1.25, not 1250.
     static QVector<bool> decimalCommaColumns(const QList<QStringList> &rows, int cols);
+    //! Number with thousands separators: "1,010.5", or with `decimalComma` "1.010,5". The first
+    //! group is not zero. `certain`: it cannot be a number with a decimal mark only ("1,010").
+    static bool parseGroupedNumber(const QChar *ptr, int len, bool decimalComma, double &outValue,
+                                   bool *certain = nullptr);
+    //! Are the "1,010" cells of an imported column grouped numbers? They are if a cell of the
+    //! column shows the other mark as the decimal mark, if the numbers of the file do
+    //! (`pointInFile`, with the decimal point only), or beside whole numbers below 1000. They are
+    //! not if a cell shows the group separator as the decimal mark ("0,5"). Shared with the
+    //! JSON-RPC import.
+    struct GroupedNumbers
+    {
+        void add(const QChar *ptr, int len, bool decimalComma);
+        bool accepted(bool pointInFile) const
+        {
+            return cells > 0 && !refused
+                    && (certain || pointInFile || (smallIntegers >= 2 && !largeIntegers));
+        }
+        int cells = 0;
+        bool certain = false, refused = false, largeIntegers = false;
+        int smallIntegers = 0;
+        bool point = false; //!< a number with a decimal point (not with `decimalComma`)
+    };
+    //! What a script is told about "1,010" cells left empty because their meaning is not clear.
+    static QString undecidedGroupsNotice(const QString &column, int cells, const QString &example);
     //! True for a plain number that overflows a double ("1e400"): the import reads it as a
     //! missing value, like "inf". Shared with the JSON-RPC import.
     static bool isOverflowNumberToken(const QString &trimmed);

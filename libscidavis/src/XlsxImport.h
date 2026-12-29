@@ -84,6 +84,7 @@ struct SheetLayout
     int dateColumns = 0;
     int nonNumericCells = 0; //!< stray non-numeric cells marked invalid in >=90% numeric columns
     int skippedRows = 0; //!< rows of numbers above the column names of the table, not imported
+    bool numbersAsNames = false; //!< the names are a row holding numbers ("Alloy | 2020 | 2021")
     int trimmedStrayCells = 0; //!< distant isolated outlier cells omitted before dense allocation
 };
 

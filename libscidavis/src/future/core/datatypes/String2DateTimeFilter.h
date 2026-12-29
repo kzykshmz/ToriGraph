@@ -104,6 +104,10 @@ private:
     //! Order in the rows of the input, decided once for the whole column
     mutable ShortDateOrder d_short_date_order = ShortDateOrder::Unknown;
     ShortDateOrder shortDateOrder(const QString &text) const;
+    //! Whether the rows of the input show that the month comes first ("03/13/2026"), decided once
+    //! for the whole column: -1 = not looked at yet
+    mutable int d_month_first = -1;
+    bool monthFirst() const;
 
     static const QStringList date_formats;
     static const QStringList time_formats;
@@ -149,6 +153,7 @@ protected:
     void inputDataChanged(const AbstractColumn *source) override
     {
         d_short_date_order = ShortDateOrder::Unknown;
+        d_month_first = -1;
         AbstractSimpleFilter::inputDataChanged(source);
     }
 
