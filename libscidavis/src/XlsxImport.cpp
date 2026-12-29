@@ -159,8 +159,10 @@ QString unescapedText(QString text)
     if (last == 0)
         return text;
     out += text.midRef(last);
-    return out.replace(QLatin1String("\r\n"), QLatin1String("\n"))
-            .replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    out.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+    while (out.endsWith(QLatin1Char('\r'))) // no line follows
+        out.chop(1);
+    return out.replace(QLatin1Char('\r'), QLatin1Char('\n'));
 }
 
 // Text of an <si> / <is> element: every <t>, phonetic guides (<rPh>, furigana) left out.
