@@ -74,3 +74,49 @@ def test_fft_of_dates_is_the_same_from_table_and_graph(torigraph_exe: Path) -> N
         for kw in ({"table": t, "real_col": "y"}, {"graph": g, "curve": 0}):
             f = _frequencies(app, **kw)
             assert f[1] - f[0] == pytest.approx(24 / 64, rel=1e-6), kw
+
+
+# --- R12-numcore-1: "1,5*x" was computed as 5*x --------------------------------------------------
+
+
+def test_decimal_comma_in_a_formula_is_an_error(tg_app: tg.Session) -> None:
+    app = tg_app
+    app.new_project(force=True)
+    t = app.create_table({"X": [1.0, 2, 3, 4, 5, 6], "Y": [2.0, 4, 6, 8, 10, 12], "Z": [3.0, 5, 7, 9, 11, 13], "F": [0.0] * 6})
+    g = app.plot_xy(t, "X", ["Y", "Z"])
+    m = app.create_matrix([[1.0, 2, 3, 4], [2.0, 3, 4, 5], [3.0, 4, 5, 6], [4.0, 5, 6, 7]])
+    calls: List[Callable[[str], Any]] = [
+        lambda c: t.set_formula("F", f"X*1{c}5"),
+        lambda c: m.set_formula(f"0{c}5*i"),
+        lambda c: app.plot_function(f"0{c}5*x", 0, 10, points=11),
+        lambda c: app.plot_function([f"0{c}5*t", "t"], 0, 1, type="parametric", variable="t"),
+        lambda c: app.plot_3d_function(f"0{c}5*x+y"),
+        lambda c: app.fit_nonlinear(formula=f"a*x+0{c}5", param_names=["a"], graph=g, curve=0),
+        lambda c: app.fit_global(formula=f"a*x+0{c}5", param_names=["a"], graph=g),
+    ]
+    calls.append(lambda c: app.fit_surface_3d(matrix=m, model="custom", formula=f"a*x+0{c}5*y+c"))
+    for i, call in enumerate(calls):
+        try:
+            res = call(",")
+        except tg.RpcError:
+            pass
+        else:  # as for every other formula with an error
+            assert isinstance(res, dict) and (res.get("ok") is False or res.get("converged") is False), (i, res)
+        if i == 0:
+            assert t.get_column("F") == [None] * 6
+        call(".")
+    assert t.get_column("F") == pytest.approx([1.5 * k for k in range(1, 7)])
+
+
+def test_commas_between_arguments_still_work(tg_app: tg.Session) -> None:
+    tg_app.new_project(force=True)
+    t = tg_app.create_table({"X": [1.0, 2, 3], "Y": [3.0, 2, 1], "F": [0.0] * 3})
+    for formula, expected in (
+        ("max(X,Y)", [3, 2, 3]),
+        ("if(X>1,5,1)", [1, 5, 5]),
+        ("k=2, k*X", [2, 4, 6]),
+        ("k=2\nmin(k*X,\n5)", [2, 4, 5]),
+        ('cell("Y",1)*X', [3, 6, 9]),
+    ):
+        t.set_formula("F", formula)
+        assert t.get_column("F") == pytest.approx(expected), formula

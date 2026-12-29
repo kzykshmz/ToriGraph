@@ -9,13 +9,17 @@
 
 #include "ApplicationWindow.h"
 #include "FFTDialog.h"
+#include "FunctionCurve.h"
 #include "Graph.h"
 #include "InterpolationDialog.h"
+#include "Matrix.h"
 #include "MultiLayer.h"
+#include "MyParser.h"
 #include "PlotCurve.h"
 #include "PlotWizard.h"
 #include "PolynomFitDialog.h"
 #include "RecalcEngine.h"
+#include "ScriptingEnv.h"
 #include "SigmoidalFit.h"
 #include "SmoothCurveDialog.h"
 #include "Table.h"
@@ -661,6 +665,77 @@ void linkToEnd246(ApplicationWindow *w)
     }
 }
 
+// 246l: "1,5*x" is a list for the formula parser, which returned its last item, 5*x
+void decimalComma246(ApplicationWindow *w)
+{
+    const double none = qQNaN();
+    const QVector<QPair<QString, double>> formulas = {
+        { "1.5*x", 3 },
+        { "1,5*x", none },
+        { "x*1,5", none },
+        { "x+0,25", none },
+        { "x, 5", none },
+        { "(1,5)*x", none },
+        { "sqrt(x)+0,5", none },
+        { "y=1,5*x", none },
+        { "k=1,5\nk*x", none },
+        { "k=1,5; k*x", none },
+        { "k=0,5*2\nk*x", none },
+        { "k=3 # 1,5\nk*x # 2,5", 6 },
+        { "E=70, E*x", 140 },
+        { "E=70,2*E*x", 280 },
+        { "E=70,\nE*x", 140 },
+        { "E=70, n=2, E*x+\nn", 142 },
+        { "max(1,5)*x", 10 },
+        { "max(x,\n 7)", 7 },
+        { "if(x>1,5,1)", 5 },
+        { "min(x, max(1,5), 3)", 2 },
+    };
+    ScriptingEnv *env = ScriptingLangManager::newEnv("muParser", w);
+    env->incref();
+    for (const auto &f : formulas) {
+        QScopedPointer<Script> script(env->newScript(f.first, nullptr, "246l"));
+        QString error;
+        QObject::connect(script.data(), &Script::error, script.data(),
+                         [&error](const QString &message, const QString &, int) { error = message; });
+        script->setDouble(2.0, "x");
+        const QVariant v = script->eval();
+        const bool refused = !v.isValid() && !error.isEmpty();
+        check246(std::isnan(f.second) ? refused : (v.isValid() && qAbs(v.toDouble() - f.second) < 1e-12),
+                 "246l: " + f.first + " = " + v.toString() + " " + error);
+        if (f.first == QLatin1String("1,5*x"))
+            check246(error.contains(QLatin1String("1.5")), "246l: message: " + error);
+    }
+    env->decref();
+    for (const QString &f : { QStringLiteral("1,5*x"), QStringLiteral("x+0,25"), QStringLiteral("max(1,5)*x") }) {
+        double x = 2.0, v = none;
+        try {
+            MyParser parser;
+            parser.DefineVar(_T("x"), &x);
+            parser.SetExpr(f);
+            v = parser.Eval();
+        } catch (const mu::ParserError &) {
+        }
+        check246(f.startsWith("max") ? v == 10 : std::isnan(v), "246l: MyParser: " + f + " = " + QString::number(v));
+    }
+
+    // a column shows the error in place of values, a matrix keeps them
+    Table *t = table246(w, 4);
+    t->setCommand(2, QStringLiteral("col(\"%1\")*1,5").arg(t->colLabel(0)));
+    check246(!t->recalculate(2, false) && std::isnan(cell246(t, 1, 2)), "246l: column: " + values246(t));
+    Matrix *m = w->newMatrix(w->generateUniqueName(QStringLiteral("M246")), 2, 2);
+    m->setCell(1, 1, 7);
+    m->setFormula(QStringLiteral("0,5*i"));
+    check246(!m->recalculate() && m->cell(1, 1) == 7, QStringLiteral("246l: matrix: %1").arg(m->cell(1, 1)));
+    // a function curve
+    Graph *g = w->multilayerPlot(t, { t->colName(1) }, Graph::Scatter)->activeGraph();
+    QList<double> range = { 0, 10 };
+    check246(!g->addFunctionCurve(w, FunctionCurve::Normal, { "0,5*x" }, "x", range, 11) && g->curves() == 1,
+             "246l: function curve");
+    check246(g->addFunctionCurve(w, FunctionCurve::Normal, { "E=70, E*x" }, "x", range, 11) && g->curves() == 2,
+             "246l: function curve with a parameter");
+}
+
 // 246m: the FFT dialog proposes the interval of the X that the transform takes: the row index for
 // a column of names with a few numbers
 void fftNames246(ApplicationWindow *w)
@@ -700,6 +775,7 @@ int runSuite246ReviewAnalyses(ApplicationWindow *mw)
             fftNames246(win.w);
             linkToEnd246(win.w);
         }
+        decimalComma246(win.w);
         worksheetLink246(win.w);
         fitColumns246(win.w);
         plotBox246(win.w);

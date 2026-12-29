@@ -32,6 +32,7 @@
 #include <QLocale>
 #include <QObject>
 #include <QPair>
+#include <QRegularExpression>
 #include <QSet>
 #include <QVector>
 
@@ -201,6 +202,77 @@ bool parseLocaleOrCScalar(const QString &trimmed, double *outVal)
 }
 
 } // namespace
+
+void MyParser::SetExpr(const QString &x)
+{
+    const QString error = strayCommaError(x);
+    if (!error.isEmpty())
+        throw mu::ParserError(toString<mu::string_type>(error));
+    Parser::SetExpr(toString<string_type>(x));
+}
+
+QString strayCommaError(const QString &formula)
+{
+    if (!formula.contains(QLatin1Char(',')))
+        return QString();
+    // The items of the list and the character before each: a comma, ';', a line end or none.
+    QStringList items = { QString() };
+    QString separators = QStringLiteral(" ");
+    const auto lineEnds = [&items]() { // not within "a +\n b"
+        const QString item = items.last().trimmed();
+        return item.isEmpty()
+                || !QStringLiteral("+-*/^=<>&|?:").contains(item.at(item.size() - 1));
+    };
+    int depth = 0;
+    const int n = formula.size();
+    for (int i = 0; i < n; ++i) {
+        const QChar c = formula.at(i);
+        if (c == QLatin1Char('#')) { // a comment
+            while (i + 1 < n && formula.at(i + 1) != QLatin1Char('\n'))
+                ++i;
+            continue;
+        }
+        const int start = i;
+        if (c == QLatin1Char('"')) {
+            for (++i; i < n && formula.at(i) != QLatin1Char('"'); ++i) {
+                if (formula.at(i) == QLatin1Char('\\'))
+                    ++i;
+            }
+        } else if (c == QLatin1Char('(') || c == QLatin1Char('[')) {
+            ++depth;
+        } else if (c == QLatin1Char(')') || c == QLatin1Char(']')) {
+            --depth;
+        } else if (depth == 0
+                   && (c == QLatin1Char(',') || c == QLatin1Char(';')
+                       || (c == QLatin1Char('\n') && lineEnds()))) {
+            items << QString();
+            separators += c;
+            continue;
+        }
+        items.last() += formula.midRef(start, i - start + 1);
+    }
+
+    static const QRegularExpression assignment(QStringLiteral("^\\s*(\\w+)\\s*=(?!=)"),
+                                               QRegularExpression::UseUnicodePropertiesOption);
+    for (int i = 1; i < items.size(); ++i) {
+        if (separators.at(i) != QLatin1Char(','))
+            continue;
+        const QString &before = items.at(i - 1), &after = items.at(i);
+        const QRegularExpressionMatch m = assignment.match(before);
+        bool decimal = !m.hasMatch();
+        if (!decimal && !before.isEmpty() && !after.isEmpty() && before.at(before.size() - 1).isDigit()
+            && after.at(0).isDigit()) {
+            // "k=1,5" or "y=0,5*x"; the item after the parameter in "E=70,2*E*x" uses it
+            decimal = !after.contains(
+                    QRegularExpression(QStringLiteral("\\b%1\\b").arg(m.captured(1)),
+                                       QRegularExpression::UseUnicodePropertiesOption));
+        }
+        if (decimal)
+            return MuParserScript::tr("Unexpected comma in formula. Write decimal numbers with a "
+                                      "point: 1.5, not 1,5.");
+    }
+    return QString();
+}
 
 QString normalizeExprDecimalCommas(const QString &expr)
 {

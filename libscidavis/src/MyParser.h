@@ -53,7 +53,8 @@ class MyParser : public Parser
 public:
     MyParser();
 
-    void SetExpr(const QString &x) { Parser::SetExpr(toString<string_type>(x)); }
+    //! Throws a ParserError for a formula with a strayCommaError(), too.
+    void SetExpr(const QString &x);
 
     static QStringList functionsList();
     static QString explainFunction(int index);
@@ -80,6 +81,11 @@ public:
 
 //! "1,5" -> "1.5" where the locale writes decimals with a comma (argument lists stay as they are).
 QString normalizeExprDecimalCommas(const QString &expr);
+
+//! muParser takes "1,5*x" for a list and returns its last item, 5*x. The message for a formula with
+//! such a comma outside brackets; empty for a formula without one. The parameters of a fit curve,
+//! "E=70, E*x", are a valid list.
+QString strayCommaError(const QString &formula);
 
 //! Value of one number or expression typed by the user (locale or C notation). False with a
 //! message for empty text, a syntax error, a comma-separated list or a non-finite value.
