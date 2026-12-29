@@ -6300,6 +6300,7 @@ Normalize (%1): Y at Reference X = %2 is zero, so division by it is undefined.	�
 Normalize (%1): the normalization factor is zero or undefined (e.g. a constant or all-zero curve).	規格化 (%1): 規格化係数が 0 または未定義です (定数曲線や全点が 0 の曲線など)。
 Not a valid ToriGraph template file.	有効な ToriGraph テンプレートファイルではありません。
 Off	オフ
+One-Way ANOVA & Bonferroni-Welch Post-Hoc Summary	一元配置分散分析 (ANOVA) と Bonferroni-Welch 多重比較の結果
 One-Way ANOVA & Dunnett Post-Hoc Summary	一元配置分散分析 (ANOVA) と Dunnett 多重比較の結果
 One-Way ANOVA & Games-Howell Post-Hoc Summary	一元配置分散分析 (ANOVA) と Games-Howell 多重比較の結果
 One-Way ANOVA & Holm-Welch Post-Hoc Summary	一元配置分散分析 (ANOVA) と Holm-Welch 多重比較の結果

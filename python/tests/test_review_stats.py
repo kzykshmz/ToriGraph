@@ -420,6 +420,27 @@ def test_anova_reply_is_the_report_sheet(tg_app, posthoc):
             assert row["df2"] is None
 
 
+def test_anova_bonferroni_is_not_holm(tg_app):
+    """R14-statsig-2: posthoc="bonferroni" gave Holm's p values, 0.0376 for the pair A-C."""
+    t = _table(
+        tg_app,
+        A=[10.4, 10.1, 11.0, 9.5, 10.4, 10.6],
+        B=[11.6, 11.3, 10.6, 12.2, 11.4, 11.8],
+        C=[10.9, 11.3, 10.3, 11.4, 12.1, 11.4],
+    )
+    holm = tg_app.anova_oneway(t, ["A", "B", "C"], posthoc="holm")
+    res = tg_app.anova_oneway(t, ["A", "B", "C"], posthoc="bonferroni")
+    assert res["posthoc"] == "bonferroni"
+    raw = [c["p_raw"] for c in holm["comparisons"]]
+    assert [c["p_raw"] for c in res["comparisons"]] == raw
+    want = [min(1.0, 3 * p) for p in raw]
+    assert [c["p_adj"] for c in res["comparisons"]] == pytest.approx(want, rel=1e-12)
+    assert [c["significant"] for c in res["comparisons"]] == [True, False, False]
+    rows = res["report"]["data"][1:]
+    assert [r["p_adj"] for r in rows] == pytest.approx(want, rel=1e-12)
+    assert [r["df1"] for r in rows] == pytest.approx([c["df"] for c in res["comparisons"]], rel=1e-12)
+
+
 def test_anova_of_equal_groups_is_not_significant(tg_app):
     t = _table(tg_app, c1=[5.1] * 4, c2=[5.1] * 4)
     res = tg_app.anova_oneway(t, ["c1", "c2"])
